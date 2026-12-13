@@ -1689,6 +1689,9 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   Each answer is labeled with the turn that undoes the one applied.
   The labels assume the sampled photos are upright.
   The few that are not are label noise, which a linear classifier tolerates, and the spike measures how much.
+  Training runs after the model check, and only where no classifier is stored for the key or the reference check retired it.
+  It needs at least 100 assets it can sample, and fewer ends the scan saying there are too few to train on.
+  So the held-out fifth and the five references always exist.
   A fifth of the sample is held out by asset, before the four turns are generated.
   All four turns of an asset therefore stay in one split.
   The held-out accuracy is stored with the classifier and shown on the tab.
@@ -1698,8 +1701,6 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   The scan first counts the owner's admitted assets with a `smart_search` row and no edit.
   Where there are none, it ends saying there is nothing to score, before the model check or any training.
   Where there are fewer than five, it ends saying there are too few to check the model against.
-  Training needs at least 100 assets it can sample under the training rule above, which also leaves out queued assets.
-  Fewer ends the scan saying there are too few to train on, so the held-out fifth and the five references always exist.
 - **The model check.**
   Before it trains or scans, the scan re-encodes unturned previews, sent as fetched.
   It samples up to 20 admitted assets that have a `smart_search` row and no edit.
@@ -1785,7 +1786,9 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   A config read refused with 401 or 403 answers 503 naming `adminConfig.read`, and any other failed config read answers 502.
   The duplicate scan keeps `POST /api/orientation/scan` and its own lock, since each source writes in its own transaction under the source rules.
 - `GET /api/orientation/clip` answers `{state, phase, done, total, added, updated, kept, unscored, error, classifier, model_check}`.
-  `model_check` holds the check's median cosine and the share of sampled assets below the floor, or `null` before the check runs.
+  `model_check` is `null` before the check runs, and otherwise holds `answers`, `median_cosine`, and `below_floor_share`.
+  `answers` counts the assets that answered, the share is taken over them, and skipped assets count in neither.
+  `median_cosine` is `null` where no cosine could be computed, a wrong dimension or fewer than five answers, and `error` then names which.
   Where that share is above zero, the tab shows it with Immich's remedy, even on a scan that passed.
   `phase` is `checking` (the model check and the reference check), `training`, `scoring`, or `confirming`.
   `classifier` carries the model, version, and held-out accuracy of the classifier the scan used.
