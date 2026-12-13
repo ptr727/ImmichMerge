@@ -347,6 +347,7 @@ class StubImmich:
     refuse_put: str | None = None
     # Paths answered with HTTP 500.
     fail_routes: set[str] = field(default_factory=set[str])
+    fail_status: int = 500
     # Apply a PUT, then drop the connection before answering, as a read timeout would.
     drop_put_answer: bool = False
     # Apply a PUT only when this is true; with drop_put_answer it models a write that never arrived.
@@ -451,7 +452,7 @@ class StubImmich:
                 record, "adminConfig.read", lambda: _ok(self._fields())
             )
         if request.url.path in self.fail_routes:
-            return _error(500, "Internal server error")
+            return _error(self.fail_status, "Internal server error")
         asset_response = self._asset_route(request, record)
         if asset_response is not None:
             return asset_response
