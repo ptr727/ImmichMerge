@@ -86,8 +86,8 @@ describe("the fixed list's words", () => {
       [
         "Face detection was requested for 1 photo. Immich runs it in its own time, and Refresh brings the new faces in.",
         "Immich refused the request for 1 photo: Immich answered 400: Bad Request.",
-        "Immich gave no answer for 1 photo, and may have queued it.",
-        "1 photo was not sent, since a chunk with no answer ended the request.",
+        "Immich did not confirm the request for 1 photo, so its job may be running.",
+        "1 photo was not sent, since a chunk Immich did not confirm ended the request.",
       ].join(" "),
     );
   });
