@@ -400,6 +400,11 @@ export function useMergePolling(runId: string | null, onState: (run: MergeRun) =
 
 function usePollLoop<T>(url: string | null, onAnswer: (value: T) => boolean, onMissing: (() => void) | null): string | null {
   const [error, setError] = useState<string | null>(null);
+  const [polled, setPolled] = useState(url);
+  if (polled !== url) {
+    setPolled(url);
+    setError(null);
+  }
   useEffect(() => {
     if (url === null) return;
     let active = true;
