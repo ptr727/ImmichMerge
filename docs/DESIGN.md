@@ -1723,10 +1723,10 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   An asset carrying any edit is skipped, since its stored embedding may predate the edit.
   Stage 1 is cheap, so every scan scores every such asset again.
   A candidate stage 2 already checked with the current classifier is skipped (State and routes, below), so a later scan confirms only new candidates.
-  The one exception is a candidate whose queue row is now `pending` with no proposed turn, which is confirmed again.
   So is a candidate whose queue row is `dismissed`, shows `fixed`, or is `pending` with a proposed turn.
   The source rules would keep its proposal out.
-  A `pending` row with no proposed turn is confirmed, so the scan can fill in its turn.
+  A `pending` row with no proposed turn is confirmed, so the scan can fill in its turn, unless the current classifier already checked it.
+  The user then picks its turn on the tab, as for a flag.
 - **Stage 2, confirming.**
   For each candidate it fetches the edited preview and encodes it turned 0, 90, 180, and 270 degrees clockwise, as PNG like the training images.
   The classifier gives, for the image turned by `r`, the probability `P_r(c)` that turn `c` makes it upright.
@@ -1756,7 +1756,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   The scan's error names what came back.
   That is the boundary check on the internal endpoint.
 - **One asset failing.**
-  A preview that answers 404 or cannot be decoded skips the asset and counts it as `unscored`.
+  A preview that answers 4xx or cannot be decoded skips the asset and counts it as `unscored`.
   So does a `/predict` answer of 4xx for that image.
   A preview fetch that answers 5xx skips the asset the same way, since one asset's file can fail while Immich is up.
   Ten skipped assets in a row end the scan, since that is Immich failing rather than one asset.
@@ -1785,7 +1785,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   A config read refused with 401 or 403 answers 503 naming `adminConfig.read`, and any other failed config read answers 502.
   The duplicate scan keeps `POST /api/orientation/scan` and its own lock, since each source writes in its own transaction under the source rules.
 - `GET /api/orientation/clip` answers `{state, phase, done, total, added, updated, kept, unscored, error, classifier}`.
-  `phase` is `checking` (the model check), `training`, `scoring`, or `confirming`.
+  `phase` is `checking` (the model check and the reference check), `training`, `scoring`, or `confirming`.
   `classifier` carries the model, version, and held-out accuracy of the classifier the scan used.
   `state` is `idle` before any scan since the process started, then `running`, `finished`, `stopped`, or `failed`.
   An `idle` document has no phase, zero counts, and no error.
