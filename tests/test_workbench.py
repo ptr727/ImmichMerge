@@ -1100,14 +1100,21 @@ def test_a_load_records_its_lookups_so_a_later_read_with_older_ones_reuses_them(
     assert [read.journaled for read in source.reads if read is not None] == [["lookup-1"], ["lookup-1"]]
 
 
+class AscendingLookupSource(DescendingLookupSource):
+    """A source whose each lookup answers a newer journal read than the one before."""
+
+    def prefetch_assignments(self) -> AssignmentPrefetch:
+        self.lookups += 1
+        return AssignmentPrefetch([f"lookup-{self.lookups}"], None, self.lookups)
+
+
 def test_a_read_that_met_a_loading_store_takes_its_lookups_again_once_ready(
     corpus: Corpus, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    source = DescendingLookupSource(FixtureSource(corpus.faces, corpus.assignments))
+    source = AscendingLookupSource(FixtureSource(corpus.faces, corpus.assignments))
     bench = Workbench(source)
     assert bench.load().state == "ready"
     source.reads.clear()
-    source.lookups = 0
     real_prefetch = bench._prefetch
     calls: list[int] = []
 
@@ -1118,5 +1125,5 @@ def test_a_read_that_met_a_loading_store_takes_its_lookups_again_once_ready(
     monkeypatch.setattr(bench, "_prefetch", raced_prefetch)
     bench.refresh()
     assert len(calls) == 2
-    assert source.lookups == 1
-    assert [read.journaled for read in source.reads if read is not None] == [["lookup-1"]]
+    assert source.lookups == 2
+    assert [read.journaled for read in source.reads if read is not None] == [["lookup-2"]]
