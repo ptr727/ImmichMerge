@@ -315,6 +315,21 @@ describe("FixedList", () => {
     await screen.findByRole("article", { name: "Photo 000101" });
   });
 
+  it("steps back to the last page where the shown page empties", async () => {
+    let total = 101;
+    const { reads } = serve((url) =>
+      url.endsWith("offset=0") ? answer(200, { ...page, total }) : answer(200, total > 100 ? { total, assets: [fixedAsset(101)] } : { total, assets: [] }),
+    );
+    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runActive={false} />);
+    await screen.findByRole("article", { name: "Photo 000001" });
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await screen.findByRole("article", { name: "Photo 000101" });
+    total = 100;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByRole("article", { name: "Photo 000001" });
+    expect(reads.slice(-2)).toEqual(["/api/orientation/fixed?limit=100&offset=100", "/api/orientation/fixed?limit=100&offset=0"]);
+  });
+
   it("says when no photo is fixed", async () => {
     serve(() => answer(200, { total: 0, assets: [] }));
     render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runActive={false} />);

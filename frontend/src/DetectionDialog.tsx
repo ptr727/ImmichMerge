@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ApiError, fixedImageUrl, messageOf, requestFaceDetection } from "./api";
+import { fixedImageUrl, messageOf, requestFaceDetection } from "./api";
 import { TILE, TileSheet } from "./ContactSheet";
 import { WarnIcon } from "./icons";
 import { DRY_RUN_REASON, formatCount, grants, keyUnknown, listedWarning, plural, unknownKeyBlock, untestedReason, type ListedWarning } from "./merge";
@@ -93,7 +93,7 @@ export default function DetectionConfirm({ assets, status, onDone, onCancel }: P
       (rows) => onDone(rows, ids),
       (error: unknown) => {
         setSending(false);
-        setRefusal(error instanceof ApiError ? error.detail : messageOf(error));
+        setRefusal(messageOf(error));
       },
     );
   };

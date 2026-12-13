@@ -15,15 +15,10 @@ const CROP = 44;
 export type Selection = ReadonlyMap<string, FixedAsset>;
 
 export function reconcileSelection(selected: Selection, read: readonly FixedAsset[]): Selection {
-  const listed = new Map(read.map((asset) => [asset.asset_id, asset]));
-  let next: Map<string, FixedAsset> | null = null;
-  for (const id of selected.keys()) {
-    const asset = listed.get(id);
-    next ??= new Map(selected);
-    if (asset?.ready) next.set(id, asset);
-    else next.delete(id);
-  }
-  return next ?? selected;
+  if (selected.size === 0) return selected;
+  const next = new Map<string, FixedAsset>();
+  for (const asset of read) if (asset.ready && selected.has(asset.asset_id)) next.set(asset.asset_id, asset);
+  return next;
 }
 
 export function faceCounts(asset: FixedAsset): string {
