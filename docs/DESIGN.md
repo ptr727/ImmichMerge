@@ -287,7 +287,7 @@ One container, one process.
 | `state` | exists | SQLite `state.db` creation and schema-versioned migrations |
 | `fingerprint` | exists | The stable hash a write's confirmation compares: the settings write's over the config read, and the Orientation tab's over an asset's edit list (section 14) |
 | `immich_schema` | exists | The only module containing SQL. Names every table and column read, checks on request that each exists, and reports counts. It also holds the face, count, assignment, people, and person-faces queries that `postgres_source` runs, all scoped to one owner. The Orientation tab's image, edit, and face count reads live there too, scoped the same way. The schema check and `postgres_source` both read through the read-only session it opens. |
-| `immich_client` | exists | REST client: server version and features, current user, key permissions, admin config, user preferences, and queues, plus `merge_people`, `reassign_face`, and `asset_image` with a streaming variant. It also holds the Orientation tab's calls: an asset's edits read, replaced, and cleared, the face detection request, and smart search. Each id it puts in a path is checked where it enters. `merge` checks a merge's ids as UUIDs, and an asset route serves only a face store asset or an asset in the orientation queue. |
+| `immich_client` | exists | REST client: server version and features, current user, key permissions, admin config, user preferences, and queues, plus `merge_people`, `reassign_face`, and `asset_image` with a streaming variant. It also holds the Orientation tab's calls: an asset's edits read, replaced, and cleared, the face detection request, and smart search. A second client there calls Immich's machine-learning service for the CLIP detector, with no key (section 14, CLIP Detector). Each id it puts in a path is checked where it enters. `merge` checks a merge's ids as UUIDs, and an asset route serves only a face store asset or an asset in the orientation queue. |
 | `api` | exists | FastAPI routes: `/healthz`, `/api/status`, `/api/settings`, the `/api/face-settings` routes, the workbench routes, the merge routes, and the `/img` routes (HTTP API below), then the built frontend |
 | `face_settings` | exists | The Face Settings explorer (section 6): the covered settings and their text, the document the page shows, and the gated one-field write |
 | `face_store` | exists | Embeddings in memory as one L2-normalized float32 matrix (N x D, with D taken from the data and 512 in Immich today). The matrix is indexed by face id, with per-face asset id, person id, and box alongside. A `FaceSource` protocol has a `FixtureSource` for tests and the Postgres source below, so most tests need no database. The store adopts a float32 C-contiguous matrix as it is, with spare rows after the used ones. New faces are appended into the spare rows, and vanished faces are swap-removed. The last used row moves into the gap across every per-row array. |
@@ -296,7 +296,7 @@ One container, one process.
 | `merge` | exists | The run machinery every run kind shares (section 14, Apply). `Run` is a run on a background thread with Stop and its state document. `RunKind` says how a kind's journal rows read and how the startup sweep closes them. `RunManager` holds one run of any kind at a time, the run reads, and the startup sweep. Work that is not a run, such as the face detection request, can hold its slot too. The merge flow is built on it. Its `MergeExecutor` protocol is satisfied by `ImmichClient` for a live run and by `DryRunExecutor` for a dry one. `MergeManager` validates and classifies a merge, and `MergeRun` is the journal-first merge run, with chunking and verification |
 | `workbench` | exists | The face store, its source, and the candidate engine behind one lock. It holds the load state and the reads the API serializes: people, a person's faces, an asset's faces, and candidate search. Every re-read of assignments also brings the face set up to date. |
 | `media` | exists | Face crops cut from Immich previews and the disk cache that holds them |
-| `orientation` | exists | The Orientation tab's suspect queue, its four sources, its listing with the status reads, and its owner-scoped database reads. Also the apply and undo runs over asset edits, as run kinds of `merge`'s machinery and journal, and readiness (section 14) |
+| `orientation` | exists | The Orientation tab's suspect queue, its sources, its listing with the status reads, and its owner-scoped database reads. Also the apply and undo runs over asset edits, as run kinds of `merge`'s machinery and journal, and readiness (section 14) |
 | `orientation_runs` | planned | The face phase's detection request (section 14) |
 | `orientation_api` | exists | The `/api/orientation` router, which `api` includes. It holds the suspect, unpair, apply, undo, and change routes (section 14) |
 
@@ -388,7 +388,8 @@ The coupling to Immich is kept small and in two files, so a new Immich version i
 
    People, faces, and the Orientation tab's assets are listed from the database, not from paginated list endpoints.
 5. **Only non-deprecated endpoints are used**, always with a JSON content type.
-   The one exception is `GET /server/features` on 3.x, called only where `GET /admin/config/fields` is absent.
+   The machine-learning service's `/predict` takes a multipart form, so it is the one exception to the content type.
+   The one exception to the deprecation rule is `GET /server/features` on 3.x, called only where `GET /admin/config/fields` is absent.
    It is deprecated since 3.2.0.
    It is the only 3.x response reporting a config file in use, which 3.x needs for the settings lock gate (section 6, Write Flow).
    A `null` or empty person name both mean unnamed.
@@ -435,7 +436,8 @@ The schema check opens its session through the same read-only helper as the face
 - `person("ownerId", "personGroupId", name, "faceAssetId", "isHidden")`
 - `asset(id, "ownerId", "localDateTime", "deletedAt", visibility, width, height)`, and for the Orientation tab also `type`, `"livePhotoVideoId"`, `"originalFileName"`, and `"duplicateId"`
 - `asset_edit("assetId", action, parameters)`, and for the Orientation tab also `sequence`
-- `smart_search("assetId", embedding)`, for the Orientation tab's CLIP detector, `vector` at 3.4.2 and `halfvec` at 4.0, both read as `real[]`
+- `smart_search("assetId", embedding)`, for the Orientation tab's CLIP detector, reported apart from the tables the workbench needs.
+  It is `vector` at 3.4.2 and `halfvec` at 4.0, both read as `real[]`.
 
 Every table above except `smart_search` is identical in 3.4.2 and `v4.0.0-rc.0`, compared column by column.
 `smart_search` has the same columns in 3.4.2 and `v4.0.0-rc.1`, and only its `embedding` type differs, as listed.
@@ -677,8 +679,10 @@ Production wiring uses `PostgresSource` once a database URL, an Immich URL, and 
   CREATE ROLE peoplemerge_ro LOGIN PASSWORD '<password>';
   GRANT CONNECT ON DATABASE immich TO peoplemerge_ro;
   GRANT USAGE ON SCHEMA public TO peoplemerge_ro;
-  GRANT SELECT ON face_search, asset_face, person, asset, asset_edit TO peoplemerge_ro;
+  GRANT SELECT ON face_search, asset_face, person, asset, asset_edit, smart_search TO peoplemerge_ro;
   ```
+
+  `smart_search` is read only by the Orientation tab's CLIP detector, and a role without it still passes the schema check.
 
 - **Two keys with separate powers.**
   The main key carries the people, face, and asset permissions.
@@ -1184,6 +1188,7 @@ It is torn down after the run.
   Repeat with minimum recognized faces at 1 and at 3.
   The run then covers both single-face people and loose faces, including the real loose-face assignment call.
 - **Covers:** the schema check and SQL against a real Immich schema, and ranking quality against the labels.
+  It also covers the CLIP detector's `/ping` and `/predict` calls and its `smart_search` read, once its harness changes land (section 14, CLIP Detector).
   It also covers real merges through the real API, key-permission handling, the journal, and the settings write flow against a real config.
 - **Version matrix:** the same run against each supported Immich version, starting with 3.4.2 and `v4.0.0-rc.1` (then 4.0.0).
   Each run uses the database image that version's Compose file names.
@@ -1607,8 +1612,8 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   At 4.0 it defaults to `ViT-B-16-SigLIP2__webli` (768 dimensions) for a new install.
   A 4.0 migration pins `ViT-B-32__openai` on an existing install that never set a model.
   Changing the model deletes every row, retyping the column where the dimension changes, and queues no job.
-  The machine-learning service downloads the `main` model files at 3.4.2 and the `v2` files at 4.0.
-  So one model name may embed slightly differently across the two versions (inferred, measured by the spike).
+  A change of the service's model files deletes no row, so stored rows can predate the files the service now runs.
+  Immich's Compose file pins the `v2` model files at both versions.
 - **Which image is encoded.**
   The smart search job encodes the preview, the edited one where it exists.
   An edit write queues only the edited-thumbnail job, never smart search.
@@ -1620,7 +1625,8 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   The service applies no EXIF orientation, so the tool sends pixels already turned.
   It resizes and crops each image by the model's own preprocessing settings, so a preview sent as is encodes the same as Immich's own job.
   It checks no credential and enforces no rate or size limit.
-  It runs one worker and unloads an idle model after `MACHINE_LEARNING_MODEL_TTL` (300 seconds by default), so the first request after a pause loads the model.
+  It runs one worker and unloads an idle model after `MACHINE_LEARNING_MODEL_TTL` (300 seconds by default).
+  So the first request after a pause loads the model, and on a first use downloads it.
   `GET {url}/ping` answers `pong`.
 - **Where it is.**
   `machineLearning.urls` lists the service's URLs, `http://immich-machine-learning:3003` by default, and Immich tries the healthy ones first in order.
@@ -1640,7 +1646,11 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   An environment file shared with Immich would then lock it by accident.
   The README tells the user to put the tool's container on Immich's network.
 - **A database grant.**
-  The read-only role gains `SELECT` on `smart_search`, and the schema check gains `smart_search("assetId", embedding)` (section 5, Database Reads).
+  The read-only role gains `SELECT` on `smart_search` (section 5, Database Reads and Security).
+  The schema check reports `smart_search` apart from the tables the workbench needs.
+  So a role created before the detector existed still passes the check, and the Status page names the grant the detector lacks.
+  The README carries an upgrade note naming the grant, as it does for `asset_edit`.
+  A scan without the grant answers 503 naming it.
 
 **The classifier.**
 
@@ -1656,21 +1666,28 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   The labels assume the sampled photos are upright.
   The few that are not are label noise, which a linear classifier tolerates, and the spike measures how much.
   A fifth of the sample is held out, and its accuracy is stored with the classifier and shown on the tab.
-  A classifier below a floor accuracy (set by the spike) is not used, and the scan ends naming its accuracy.
+  A classifier below a floor accuracy (set by the spike) is not stored, and the scan ends naming its accuracy.
+  So the next scan trains again on a new sample.
 - **The model check.**
-  Before it trains or scans, the scan re-encodes one sampled asset's unturned preview and compares the answer to its stored embedding.
-  A cosine below a floor (set by the spike), or a dimension that differs, ends the scan as a model mismatch.
+  Before it trains or scans, the scan re-encodes the unturned previews of 20 sampled assets with no edit.
+  It compares each answer to that asset's stored embedding.
+  A median cosine below a floor (set by the spike), or a dimension that differs, ends the scan as a model mismatch.
   That catches a model or model-file change the config read alone cannot.
+  The median is used so that one asset with a stale embedding cannot fail the check.
+  A library whose rows mix two model-file revisions passes where most rows match, and its minority is scored with a small error.
+  An owner with no `smart_search` row ends the scan before training, saying there is nothing to score.
 
 **The scan.**
 
 - **Stage 1, scoring.**
   It reads the stored embeddings of the owner's admitted assets with no edit, through a binary `COPY` in chunks.
+  The read reuses the face load's binary reader, `postgres_source.BinaryCopyReader` and `float4_array_values`.
   It scores each chunk with the classifier.
   It never holds the whole table.
   An asset whose classifier output gives "upright" a probability below a threshold (set by the spike) is a candidate.
   An asset carrying any edit is skipped, since its stored embedding may predate the edit.
-  An asset already checked by the current classifier is skipped too (State, below), so a later scan works only on new assets.
+  Stage 1 is cheap, so every scan scores every such asset again.
+  A candidate stage 2 already checked with the current classifier is skipped (State, below), so a later scan confirms only new candidates.
 - **Stage 2, confirming.**
   For each candidate it fetches the edited preview and encodes it turned 0, 90, 180, and 270 degrees clockwise.
   The classifier gives, for the image turned by `r`, the probability `P_r(c)` that turn `c` makes it upright.
@@ -1683,24 +1700,39 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   Requests go one at a time, so Immich's own jobs keep running.
 - **Queuing.**
   A proposal joins the queue by the source rules above, with source `clip`, its turn, and its confidence.
+  Each confirmed candidate's `clip_checks` row, and its proposal where it has one, are written in one `state.db` transaction.
+  So a stop or a restart never leaves a candidate marked checked whose proposal did not land.
+  Stage 1's negatives get no row.
+  The source list, the grid's source filter, its sort, and the per-source counts gain `clip`, sorted after `duplicates` (State and Routes).
+- **The client.**
+  The machine-learning calls use a client of their own, in `immich_client`, bound to the service's URL and sending no API key.
+  `/predict` is a multipart form, the one exception to the JSON rule (section 5, Compatibility Rules item 5).
+  Its timeout is 120 seconds, sized for a model load, and `/ping` keeps the 10 second read timeout.
 - **Validation.**
   An answer whose `clip` does not parse as an array of numbers of the stored dimension ends the scan, naming what came back.
   That is the boundary check on the internal endpoint.
   A scan writes nothing to Immich, so the untested-version gate on writes does not apply to it.
-  Tier 2 calls `/predict` at each tested version, as it checks the Postgres schema (section 8).
+- **Tier 2** calls `/ping` and `/predict` at each tested version, as it checks the Postgres schema (section 8).
+  Its Compose file publishes the machine-learning port on 127.0.0.1, and its driver leaves CLIP on so `smart_search` holds rows.
+  So the `real[]` read and the model check run against real embeddings.
 
 **State and routes.**
 
 - A new migration adds two tables to `state.db`.
   `clip_classifiers` holds `id`, `model_name`, `immich_version`, `dimension`, `weights`, `sample_count`, `holdout_accuracy`, and `trained_at`.
   `clip_checks` holds `asset_id`, `classifier_id`, `best_turn`, `confidence`, and `checked_at`, one row per asset and classifier.
-- `POST /api/orientation/scan` with `{source: "clip"}` starts the scan in the background and answers 202.
-  It answers 409 while any scan runs, and 503 naming what is missing: the admin key, CLIP turned off, or an unreachable service.
-- `GET /api/orientation/scan/clip` answers `{state, phase, done, total, added, updated, kept, error, classifier}`.
+- `POST /api/orientation/clip` starts the scan in the background and answers 202.
+  It answers 409 while a CLIP scan runs.
+  It answers 503 naming what is missing: the admin key, the grant, CLIP turned off, or an unreachable service.
+  The duplicate scan keeps `POST /api/orientation/scan` and its own lock, since each source writes in its own transaction under the source rules.
+- `GET /api/orientation/clip` answers `{state, phase, done, total, added, updated, kept, error, classifier}`.
   `phase` is `training`, `scoring`, or `confirming`, and `classifier` carries the model, version, and held-out accuracy.
-- `POST /api/orientation/scan/clip/stop` stops it after the current request.
-- The scan's progress lives in memory, since it writes nothing to Immich and needs no journal.
-  A restart loses a running scan, and the next one starts again, skipping every asset `clip_checks` already holds.
+- `POST /api/orientation/clip/stop` stops it after the current request.
+- The scan is a background thread with a stop flag and a state document of its own, not a `merge` `Run`.
+  A `Run` is bound to a `merge_journal` row and runs in `RunManager`'s one slot.
+  Training alone can take many minutes, and holding that slot would block every merge, apply, and undo for that long.
+  The scan writes nothing to Immich, so it has nothing to journal, and its progress lives in memory.
+  A restart loses a running scan, and the next one starts again, skipping every candidate `clip_checks` already holds.
 - Running it on a schedule is #182.
 
 **Known limits.**
@@ -1982,7 +2014,7 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only.
 
 | Route | Answer |
 | --- | --- |
-| `GET /api/orientation/suspects?source=&status=&faces=&limit=&offset=` | `{total, counts, suspects}`, each suspect with its asset's size, edits in order, edit fingerprint, face count from `asset_face`, source, pair, proposed turn, confidence, and status. The status includes `fixed` and `partner fixed`. A suspect showing `fixed` also has `undo`: its fix's change id, and the reason its undo would be refused as `edited-space faces`, or `null`. Any other suspect has `undo` `null`. `source` is `duplicates`, `import`, `search`, or `flag`, `status` is one of the four statuses, and `faces` is `any` (the default), `at-most-one`, or `none`. `limit` is 1 to 500 with a default of 100. Suspects sort by source in that order, then by confidence descending with none last. `counts` holds each source's and each status's count over the whole queue. Only rows whose asset the owner-scoped read still admits are listed or counted, so a trashed photo leaves the grid until it is restored |
+| `GET /api/orientation/suspects?source=&status=&faces=&limit=&offset=` | `{total, counts, suspects}`, each suspect with its asset's size, edits in order, edit fingerprint, face count from `asset_face`, source, pair, proposed turn, confidence, and status. The status includes `fixed` and `partner fixed`. A suspect showing `fixed` also has `undo`: its fix's change id, and the reason its undo would be refused as `edited-space faces`, or `null`. Any other suspect has `undo` `null`. `source` is `duplicates`, `clip`, `import`, `search`, or `flag`, `status` is one of the four statuses, and `faces` is `any` (the default), `at-most-one`, or `none`. `limit` is 1 to 500 with a default of 100. Suspects sort by source in that order, then by confidence descending with none last. `counts` holds each source's and each status's count over the whole queue. Only rows whose asset the owner-scoped read still admits are listed or counted, so a trashed photo leaves the grid until it is restored |
 | `POST /api/orientation/scan` | `{source: "duplicates"}` runs the duplicate scan and answers `{pairs, added, updated, kept, unscored, error}`. 409 while a scan runs |
 | `POST /api/orientation/search` | `{prompt, limit}` runs a smart search and answers `{results, rejected, added, updated, kept}`. A 400 from Immich answers 502 with its reason |
 | `POST /api/orientation/import` | `{csv}` answers `{added, updated, kept, rejected}`, each rejected row with its line, `asset_id`, and reason. A CSV without its header, past 100,000 rows, or unreadable as CSV answers 422 and imports nothing |
