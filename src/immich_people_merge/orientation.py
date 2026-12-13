@@ -18,7 +18,7 @@ import threading
 import time
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, ClassVar, Literal, Protocol, cast
@@ -964,11 +964,7 @@ class Orientation:
             return False
         if not work.detection:
             work.detection.append(None if self._environment is None else self._environment.detection_running())
-        running = work.detection[0]
-        if running is not None:
-            return running
-        now = self._clock()
-        return any(now < datetime.fromisoformat(created) + DETECTION_FALLBACK for created in opened)
+        return _detection_may_run(work.detection[0], opened, self._clock())
 
     def fixed(self, limit: int, offset: int) -> dict[str, Any]:
         """`{total, assets}`, the fixed assets newest fix first, each with its faces and its current change's readiness.
@@ -1066,7 +1062,7 @@ class Orientation:
                 journaled = self._send_detection(ids, mode, version, client)
             finally:
                 client.close()
-        return [_job_json(request) for request in state.job_requests(self._config_dir, journaled)]
+        return [asdict(request) for request in state.job_requests(self._config_dir, journaled)]
 
     def _detection_refusals(self, asset_ids: Sequence[str], client: OrientationClient) -> list[tuple[str, str]]:
         """Each asset the face detection request refuses, with the reason, in the order given.
@@ -1100,9 +1096,10 @@ class Orientation:
         """Journal and send the request in chunks of `DETECTION_CHUNK`, and answer the journal rows' ids.
 
         Each live chunk is journaled `pending` before it is sent, and then has its outcome.
-        An error Immich answered is `refused`, and a chunk with no answer is `unknown`, since Immich may have queued it.
-        Every chunk is sent, so a refused one leaves the others theirs.
-        Any other exception also sets the chunk `unknown` before it propagates, since the chunk may have reached Immich.
+        An error Immich answered is `refused`, and the chunks after it are still sent.
+        A chunk with no answer is `unknown`, since Immich may have queued it.
+        It ends the request, so the chunks after it are neither journaled nor sent, and no slow Immich holds the slot
+        for every chunk's timeout.
         """
         journaled: list[int] = []
         for start in range(0, len(asset_ids), DETECTION_CHUNK):
@@ -1121,10 +1118,8 @@ class Orientation:
             except ImmichError as error:
                 outcome = "refused" if error.status is not None else "unknown"
                 state.set_job_request_outcome(self._config_dir, request_id, outcome, str(error)[:500])
-            except BaseException as error:
-                detail = f"{type(error).__name__}: {error}"[:500]
-                state.set_job_request_outcome(self._config_dir, request_id, "unknown", detail)
-                raise
+                if outcome == "unknown":
+                    break
             else:
                 state.set_job_request_outcome(self._config_dir, request_id, "sent", None)
         return journaled
@@ -1138,10 +1133,7 @@ class Orientation:
         """
         running = None if self._environment is None else self._environment.detection_running()
         last = state.last_detection_request(self._config_dir)
-        if running is not None:
-            warn = running
-        else:
-            warn = last is not None and self._clock() < datetime.fromisoformat(last) + DETECTION_FALLBACK
+        warn = _detection_may_run(running, [] if last is None else [last], self._clock())
         return {"running": running, "last_request_at": last, "warn": warn}
 
     def scan_duplicates(self) -> dict[str, Any]:
@@ -1446,17 +1438,15 @@ def _detection_refusal(refused: Sequence[tuple[str, str]]) -> str:
     )
 
 
-def _job_json(request: state.JobRequest) -> dict[str, Any]:
-    return {
-        "id": request.id,
-        "created_at": request.created_at,
-        "name": request.name,
-        "asset_ids": request.asset_ids,
-        "mode": request.mode,
-        "immich_version": request.immich_version,
-        "outcome": request.outcome,
-        "detail": request.detail,
-    }
+def _detection_may_run(running: bool | None, requested: Sequence[str], now: datetime) -> bool:
+    """Whether face detection may be running in Immich: as the queue status says, else within the fallback window.
+
+    `running` is None where the admin key cannot read queues.
+    Then it is while `DETECTION_FALLBACK` has not passed since any of the `requested` creation times.
+    """
+    if running is not None:
+        return running
+    return any(now < datetime.fromisoformat(created) + DETECTION_FALLBACK for created in requested)
 
 
 def edit_results(items: list[dict[str, Any]], dry_run_reason: str | None, error: str | None) -> dict[str, Any]:

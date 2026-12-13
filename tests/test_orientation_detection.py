@@ -168,6 +168,29 @@ def test_a_chunk_immich_refuses_is_refused_and_one_with_no_answer_is_unknown(tmp
     assert "unreachable" in unknown["detail"]
 
 
+def test_a_refused_chunk_leaves_the_rest_sent_and_one_with_no_answer_ends_the_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = [asset_id(n) for n in range(1, 6)]
+    wire = Wire(make_stub(*ids))
+    harness = fixed(tmp_path, *ids, wire=wire)
+    harness.queue.fixed(10, 0)
+    monkeypatch.setattr(orientation, "DETECTION_CHUNK", 2)
+    answers = iter([lambda: wire.stub.fail_routes.add(JOBS), wire.stub.fail_routes.clear, None])
+
+    def during() -> None:
+        step = next(answers)
+        if step is not None:
+            step()
+
+    wire.on_job = during
+    assert [row["outcome"] for row in harness.queue.refresh_faces(ids)] == ["refused", "sent", "sent"]
+    wire.on_job = None
+    wire.stub.unreachable = True
+    rows = harness.queue.refresh_faces(ids)
+    assert [(row["asset_ids"], row["outcome"]) for row in rows] == [(ids[:2], "unknown")]
+
+
 def test_the_request_refuses_an_asset_that_is_not_a_ready_fix_and_sends_nothing(tmp_path: Path) -> None:
     """A redraw still not seen after 24 hours expires the change, which detection still refuses."""
     stub = make_stub(A, B, C)

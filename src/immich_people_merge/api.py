@@ -510,20 +510,19 @@ def create_app(deps: Dependencies) -> FastAPI:
         finally:
             client.close()
 
-    def store_reread() -> None:
-        """Read the store's assignments after an apply or undo run, as a merge chunk does, where the store is ready."""
-        if workbench.status().state != "ready":
-            return
-        try:
-            workbench.refresh()
-        except NotReady:
-            return
-
     def require_store() -> None:
         """Raise `NotReady` while the face store is not ready, as every workbench route answers 503 then."""
         current = workbench.status()
         if current.state != "ready":
             raise NotReady(current.state, current.error)
+
+    def store_reread() -> None:
+        """Read the store's assignments after an apply or undo run, as a merge chunk does, where the store is ready."""
+        try:
+            require_store()
+            workbench.refresh()
+        except NotReady:
+            return
 
     queue = (
         None
