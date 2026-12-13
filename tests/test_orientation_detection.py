@@ -171,14 +171,45 @@ def test_a_chunk_immich_refuses_is_refused_and_one_with_no_answer_is_unknown(tmp
     harness = fixed(tmp_path, A)
     harness.queue.fixed(10, 0)
     harness.stub.fail_routes.add(JOBS)
+    harness.stub.fail_status = 400
     (refused,) = harness.queue.refresh_faces([A])
     assert refused["outcome"] == "refused"
-    assert "500" in refused["detail"]
+    assert "400" in refused["detail"]
     harness.stub.fail_routes.clear()
     harness.stub.unreachable = True
     (unknown,) = harness.queue.refresh_faces([A])
     assert unknown["outcome"] == "unknown"
     assert "unreachable" in unknown["detail"]
+
+
+@pytest.mark.parametrize(
+    ("status", "outcome"), [(400, "refused"), (403, "refused"), (500, "unknown"), (502, "unknown"), (504, "unknown")]
+)
+def test_a_chunk_is_unknown_for_a_5xx_answer_and_refused_for_a_4xx_one(
+    tmp_path: Path, status: int, outcome: str
+) -> None:
+    harness = fixed(tmp_path, A)
+    harness.queue.fixed(10, 0)
+    harness.stub.fail_routes.add(JOBS)
+    harness.stub.fail_status = status
+    (row,) = harness.queue.refresh_faces([A])
+    assert row["outcome"] == outcome
+    assert str(status) in row["detail"]
+
+
+def test_a_5xx_chunk_holds_its_asset_as_detection_pending_and_ends_the_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = [asset_id(n) for n in range(1, 4)]
+    harness = fixed(tmp_path, *ids)
+    harness.queue.fixed(10, 0)
+    monkeypatch.setattr(orientation, "DETECTION_CHUNK", 2)
+    harness.stub.fail_routes.add(JOBS)
+    harness.stub.fail_status = 502
+    rows = harness.queue.refresh_faces(ids)
+    assert [(row["asset_ids"], row["outcome"]) for row in rows] == [(ids[:2], "unknown")]
+    assert only(harness.undo(ids[0]))["outcome"] == "detection pending"
+    assert harness.queue.detection_warning()["last_request_at"] is not None
 
 
 def test_a_refused_chunk_leaves_the_rest_sent_and_one_with_no_answer_ends_the_request(
@@ -189,6 +220,7 @@ def test_a_refused_chunk_leaves_the_rest_sent_and_one_with_no_answer_ends_the_re
     harness = fixed(tmp_path, *ids, wire=wire)
     harness.queue.fixed(10, 0)
     monkeypatch.setattr(orientation, "DETECTION_CHUNK", 2)
+    wire.stub.fail_status = 400
     answers = iter([lambda: wire.stub.fail_routes.add(JOBS), wire.stub.fail_routes.clear, None])
 
     def during() -> None:

@@ -1749,9 +1749,10 @@ The reasons are `not a fix`, `pending redraw`, and `redraw expired`.
 A start meanwhile is refused with 409, as "A face detection request is active".
 Each request is journaled in `immich_job_requests` as `pending`, with the Immich version, before it is sent.
 Its outcome is then `sent`, `refused`, `unknown`, or `simulated` for a dry run.
-A chunk Immich answers with an error is `refused`, and one with no answer is `unknown`, since Immich may have queued it.
+A chunk Immich answers with a 4xx error is `refused`.
+A chunk with no answer or a 5xx answer is `unknown`, since Immich may have queued it.
 A refused chunk leaves the chunks after it to be sent with their own outcomes.
-A chunk with no answer ends the request, so the chunks after it are neither journaled nor sent.
+An `unknown` chunk ends the request, so the chunks after it are neither journaled nor sent.
 So a slow Immich holds the slot for one timeout rather than one for each chunk.
 At startup a request still `pending` becomes `unknown`, since Immich may have accepted it.
 The tool does not wait for the job itself.
