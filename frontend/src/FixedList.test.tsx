@@ -84,7 +84,7 @@ describe("the fixed list's words", () => {
     expect(mixed.text).toBe(
       [
         "Face detection was requested for 1 photo. Immich runs it in its own time, and Refresh brings the new faces in.",
-        "Immich refused the request for 1 photo: Immich answered 400: Bad Request",
+        "Immich refused the request for 1 photo: Immich answered 400: Bad Request.",
         "Immich gave no answer for 1 photo, and may have queued it.",
         "1 photo was not sent, since a chunk with no answer ended the request.",
       ].join(" "),

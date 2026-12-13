@@ -45,7 +45,8 @@ export function detectionNote(rows: readonly JobRequest[], assetIds: readonly st
   if (sent > 0) parts.push(`Face detection was requested for ${plural(sent, "photo", "photos")}. Immich runs it in its own time, and Refresh brings the new faces in.`);
   if (refused.length > 0) {
     const count = refused.reduce((sum, row) => sum + row.asset_ids.length, 0);
-    parts.push(`Immich refused the request for ${plural(count, "photo", "photos")}${refused[0].detail === null ? "." : `: ${refused[0].detail}`}`);
+    const detail = refused[0].detail;
+    parts.push(`Immich refused the request for ${plural(count, "photo", "photos")}${detail === null ? "." : `: ${detail}${/[.!?]$/.test(detail) ? "" : "."}`}`);
   }
   if (unknown > 0) parts.push(`Immich gave no answer for ${plural(unknown, "photo", "photos")}, and may have queued ${unknown === 1 ? "it" : "them"}.`);
   if (unsent > 0) parts.push(`${plural(unsent, "photo was", "photos were")} not sent, since a chunk with no answer ended the request.`);
