@@ -284,10 +284,12 @@ An edit you make later in Immich's own editor ends the fix, and the suspect show
 
 Below Immich 4.0.0, or where the version cannot be read, Immich stores a face detected on an edited photo in the edited space.
 So a fix that leaves a rotate edit cannot be undone once such a face exists, and the card says so.
-Undo then lasts only until Immich stores a face detected after the fix.
+Undo then lasts only while Immich stores no face after the fix, whether detected or added by hand in Immich.
+Deleting every such face in Immich allows the undo again.
+A box drawn by hand is drawn on the rotated image, so undo would misplace it.
 A detection that finds no face leaves the undo allowed.
 A fix that removed a rotate edit can still be undone.
-On 4.0.0 and later Immich stores those faces in the unedited space, and the undo goes ahead, with a warning on the confirmation.
+On 4.0.0 and later Immich stores a detected face in the unedited space, and the undo goes ahead, with a warning on the confirmation.
 
 ### Detecting Faces Again
 

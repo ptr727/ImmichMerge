@@ -253,7 +253,10 @@ Ideas worth borrowing are the audit log and backup discipline of Face Workbench,
    It shows every ML face option, explains what each does to existing data, and says what to run after a change (section 6).
 8. **An Orientation tab.**
    It finds photos stored the wrong way up and fixes them with a gated rotate edit that can be undone exactly.
-   Below 4.0.0, or with the version unread, undo of a fix that left a rotate edit ends once Immich stores a face detected after it.
+   Below 4.0.0, or with the version unread, undo of a fix that left a rotate edit is refused.
+   That holds while Immich stores any face after the fix, detected or added by hand.
+   Deleting every such face allows the undo again.
+   A hand-drawn box is drawn on the rotated image, so undo would misplace it.
    A detection that finds no face leaves the undo allowed, and a fix that removed the rotate edit stays undoable.
    It then detects their faces again (section 14).
 
@@ -1386,7 +1389,13 @@ No `v4.0.0` tag existed yet.
   That covers the clockwise rotate angle and the edited-thumbnail job updating `asset.width` and `asset.height`.
   It also covers `refresh-faces` on a rotate-edited asset at 3.4.2 and 4.0.
   Also that `POST /assets/jobs` needs no admin key, which the controller states and no test has confirmed.
-  Also whether the readiness baseline's `GET /assets/{id}/thumbnail?size=preview&edited=true` answers an image for an asset with no edits, since a 404 skips every first apply as `read failed`.
+- **The readiness baseline's edited preview for an asset with no edits.**
+  Checked on Immich v3.4.2 and recorded on #6.
+  `GET /assets/{id}/thumbnail?size=preview&edited=true` for an asset with no edits answers the original preview, not a 404.
+  The answer is a 200 with identical bytes.
+  So a first apply is not skipped as `read failed` on 3.4.2.
+  The 4.0.0 half of the check is owned by #37.
+  #166 depended on it and was closed on 2026-12-13 as not needed.
 
 ## 13. README Requirements
 
@@ -1689,7 +1698,7 @@ A face the change journaled is taken as pre-edit.
 Below 4.0.0 no change is made over a face the size test places in an edited space.
 Where the size test cannot tell, after a half-turn edit or on a square or unsized photo, that face can be in an edited space.
 So its crop is cut wrong with no warning, the gap section 5 already names, and the README states it.
-A face it did not journal was detected after it, in the space of the asset's live edits.
+A face it did not journal was stored after it, detected or added by hand, in the space of the asset's live edits.
 The tool's request or Immich's own action may have run that detection.
 That fails after a round trip in Immich's own editor, where the rotate is removed, faces are detected, and the same rotate returns.
 The change is then current again, so those faces are taken as edited although they were detected unedited.
@@ -1698,7 +1707,7 @@ That gap is accepted over the size test's.
 The size test misjudges the journaled faces until Immich updates the asset's size.
 It also misjudges later faces for good, on a half turn or a square photo, which is the stronger reason to keep the journal.
 On an asset with no current change, the size test decides.
-A face it places in the edited space was detected after an edit made in Immich's own editor.
+A face it places in the edited space was stored after an edit made in Immich's own editor.
 Either kind, where the live edits hold a rotate, is in a space no edit describes once they change again.
 So the undo, and any apply to that asset, is refused as `edited-space faces` while the asset holds one.
 The refusal names the faces, and the asset's link to Immich, whose own editor still makes the change.
