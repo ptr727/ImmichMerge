@@ -156,8 +156,11 @@ ASSET_FACE_COUNTS_SQL: LiteralString = (
 # Each face that is not deleted on the owner's given assets, with the size of the image its box was detected on.
 # The parameters are the owner and the asset ids.
 ASSET_FACES_SQL: LiteralString = (
-    'SELECT asset_face."assetId"::text, asset_face.id::text, asset_face."imageWidth", asset_face."imageHeight" '
+    'SELECT asset_face."assetId"::text, asset_face.id::text, asset_face."imageWidth", asset_face."imageHeight", '
+    "coalesce(person.name, '') <> '' "
     'FROM asset_face JOIN asset ON asset.id = asset_face."assetId" '
+    'LEFT JOIN person ON person."personGroupId" = asset_face."personGroupId" '
+    'AND person."ownerId" = asset_face."ownerId" '
     'WHERE asset."ownerId" = %s AND asset_face."assetId" = ANY(%s::uuid[]) AND asset_face."deletedAt" IS NULL '
     'ORDER BY asset_face."assetId", asset_face.id'
 )

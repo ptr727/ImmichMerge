@@ -558,7 +558,7 @@ def test_the_postgres_reads_scope_each_query_to_the_resolved_owner(monkeypatch: 
             immich_schema.DUPLICATE_IMAGES_SQL: [(A, 400, 300, "g1")],
             immich_schema.ASSET_EDITS_SQL: [(A, "crop", {"x": 0}), (A, "rotate", {"angle": 90})],
             immich_schema.ASSET_FACE_COUNTS_SQL: [(A, 2)],
-            immich_schema.ASSET_FACES_SQL: [(A, B, 400, 300), (A, C, None, None)],
+            immich_schema.ASSET_FACES_SQL: [(A, B, 400, 300, True), (A, C, None, None, None)],
         }
     )
     monkeypatch.setattr(orientation, "connect_read_only", lambda _url: conn)  # pyright: ignore[reportUnknownLambdaType]
@@ -577,7 +577,9 @@ def test_the_postgres_reads_scope_each_query_to_the_resolved_owner(monkeypatch: 
         }
     with reads.open() as session:
         assert session.face_counts([A]) == {A: 2}
-        assert session.faces([A]) == {A: [orientation.AssetFace(B, 400, 300), orientation.AssetFace(C, 0, 0)]}
+        assert session.faces([A]) == {
+            A: [orientation.AssetFace(B, 400, 300, named=True), orientation.AssetFace(C, 0, 0)]
+        }
     assert calls == [1, 1]
     assert all(params[0] == OWNER for _sql, params in conn.executed)
 

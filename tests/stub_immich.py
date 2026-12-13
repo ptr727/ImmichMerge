@@ -107,6 +107,7 @@ class StubAsset:
     The fields after those are the database's view, which `StubImmich.suspect_reads` answers.
     `face_sizes` maps each face that is not deleted to the image size its box was detected on.
     Where it holds any face, it also gives the face count in place of `faces`.
+    `named_faces` holds those of its faces that sit on a person with a name.
     An asset with a `picture` has its thumbnail route served from it, its edits applied where the request asks.
     """
 
@@ -123,6 +124,7 @@ class StubAsset:
     duplicate_id: str | None = None
     faces: int = 0
     face_sizes: dict[str, tuple[int, int]] = field(default_factory=lambda: {})
+    named_faces: set[str] = field(default_factory=set[str])
     picture: Image.Image | None = None
     drawn: list[dict[str, Any]] | None = None
 
@@ -273,7 +275,10 @@ class _StubSuspectSession:
         self._stub.read_calls.append(("faces", list(asset_ids)))
         with self._stub.lock:
             return {
-                asset_id: [AssetFace(face_id, *size) for face_id, size in sorted(asset.face_sizes.items())]
+                asset_id: [
+                    AssetFace(face_id, *size, named=face_id in asset.named_faces)
+                    for face_id, size in sorted(asset.face_sizes.items())
+                ]
                 for asset_id in asset_ids
                 if (asset := self._stub.assets.get(asset_id)) is not None and asset.owned and asset.face_sizes
             }

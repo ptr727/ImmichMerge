@@ -1,8 +1,9 @@
 """The `/api/orientation` router, which `api` includes (docs/DESIGN.md section 14, State and Routes).
 
 Every body is a pydantic model, so a request whose content type is not JSON is refused with 422.
-No route here needs the face store, so each answers while the store loads.
+Only the fixed list needs the face store, for its crops, so every other route answers while the store loads.
 The apply and undo routes start runs, which the merge run routes read.
+The face detection request holds the run slot while it sends, which `GET /api/merge/current` answers then.
 """
 
 from collections.abc import Callable
@@ -54,7 +55,7 @@ class FlagBody(_Body):
 
 
 class AssetIdsBody(_Body):
-    """The suspects a dismiss, a restore, an unpair, or an undo acts on."""
+    """The assets a dismiss, a restore, an unpair, an undo, or a face detection request acts on."""
 
     asset_ids: Annotated[list[str], Field(min_length=1, max_length=IMPORT_MAX_ROWS)]
 
@@ -133,6 +134,20 @@ def build_router(orientation: Callable[[], Orientation]) -> APIRouter:
     @router.post("/undo", status_code=202)
     def undo(body: AssetIdsBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         return run(lambda queue: queue.undo(body.asset_ids))
+
+    @router.get("/fixed")
+    def fixed(  # pyright: ignore[reportUnusedFunction]
+        limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0)
+    ) -> dict[str, Any]:
+        return run(lambda queue: queue.fixed(limit, offset))
+
+    @router.post("/refresh-faces")
+    def refresh_faces(body: AssetIdsBody) -> list[dict[str, Any]]:  # pyright: ignore[reportUnusedFunction]
+        return run(lambda queue: queue.refresh_faces(body.asset_ids))
+
+    @router.get("/detection")
+    def detection() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        return run(lambda queue: queue.detection_warning())
 
     @router.get("/changes")
     def changes(  # pyright: ignore[reportUnusedFunction]

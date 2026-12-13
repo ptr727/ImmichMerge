@@ -128,6 +128,10 @@ class ImmichApi(SettingsClient, Protocol):
         """Remove every edit of an asset."""
         ...
 
+    def refresh_faces(self, asset_ids: list[str]) -> None:
+        """Queue face detection again for each asset."""
+        ...
+
     def close(self) -> None:
         """Release resources."""
         ...
@@ -515,6 +519,12 @@ def create_app(deps: Dependencies) -> FastAPI:
         except NotReady:
             return
 
+    def require_store() -> None:
+        """Raise `NotReady` while the face store is not ready, as every workbench route answers 503 then."""
+        current = workbench.status()
+        if current.state != "ready":
+            raise NotReady(current.state, current.error)
+
     queue = (
         None
         if deps.orientation_reads is None
@@ -531,6 +541,7 @@ def create_app(deps: Dependencies) -> FastAPI:
                 deps.env.immich_external_url,
                 face_detection_running,
                 store_reread,
+                require_store,
             ),
         )
     )

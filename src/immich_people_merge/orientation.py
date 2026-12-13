@@ -4,6 +4,8 @@ The queue lives in `state.db`, and every source admits only images an owner-scop
 A suspect's `fixed` and `partner fixed` statuses are read from the asset's live edits and the edit change journal.
 The apply and undo runs (section 14, Apply) are run kinds of `merge`'s run machinery.
 They journal each change in `asset_edit_changes` before they send it, and readiness follows each asset's current change.
+The fixed list and the face detection request (section 14, Then Faces) follow a fix once it is ready.
+The request holds the run slot while it sends, and journals each chunk in `immich_job_requests` before it is sent.
 """
 
 import csv
@@ -77,6 +79,11 @@ RESULTS_SAVE_SECONDS = 2.0
 # Where the admin key cannot read queues, how long a detection request holds an asset as `detection pending`.
 DETECTION_FALLBACK = timedelta(hours=1)
 EDIT_PERMISSIONS = ("asset.edit.get", "asset.edit.create", "asset.edit.delete")
+DETECTION_PERMISSION = "job.create"
+DETECTION_KIND = "detection"
+DETECTION_WORK = "face detection request"
+DETECTION_CHUNK = 100
+REFUSALS_NAMED = 20
 EDITED_SPACE_VERSION = (4, 0, 0)
 # Why step 1 refuses an asset, why steps 2 to 4 skip it, and why a stopped run never reached it.
 PENDING_REDRAW = "pending redraw"
@@ -88,15 +95,21 @@ DETECTION_PENDING = "detection pending"
 CHANGED = "changed"
 READ_FAILED = "read failed"
 NOT_ATTEMPTED = "not attempted"
+NOT_A_FIX = "not a fix"
+REDRAW_EXPIRED = "redraw expired"
 
 
 @dataclass(frozen=True)
 class AssetFace:
-    """One face on an asset that is not deleted, with the size of the image its box was detected on."""
+    """One face on an asset that is not deleted, with the size of the image its box was detected on.
+
+    `named` says whether it sits on a person with a name.
+    """
 
     face_id: str
     width: int
     height: int
+    named: bool = False
 
 
 @dataclass(frozen=True)
@@ -168,6 +181,10 @@ class OrientationClient(Protocol):
         """Remove every edit of an asset."""
         ...
 
+    def refresh_faces(self, asset_ids: list[str]) -> None:
+        """Queue face detection again for each asset."""
+        ...
+
     def close(self) -> None:
         """Release resources."""
         ...
@@ -209,10 +226,12 @@ class _PostgresSession:
 
     def faces(self, asset_ids: Sequence[str]) -> dict[str, list[AssetFace]]:
         found: dict[str, list[AssetFace]] = {}
-        for asset_id, face_id, width, height in self._conn.execute(
+        for asset_id, face_id, width, height, named in self._conn.execute(
             ASSET_FACES_SQL, (self._owner, list(asset_ids))
         ).fetchall():
-            found.setdefault(str(asset_id), []).append(AssetFace(str(face_id), int(width or 0), int(height or 0)))
+            found.setdefault(str(asset_id), []).append(
+                AssetFace(str(face_id), int(width or 0), int(height or 0), bool(named))
+            )
         return found
 
 
@@ -524,6 +543,7 @@ class RunEnvironment:
     read queues.
     `immich_external_url` is the address the browser reaches Immich at, for the editor link a refusal gives.
     `after_run` reads the store's assignments where the store is ready, after a live run.
+    `require_store` raises the workbench's `NotReady` while the face store is not ready, which the fixed list needs.
     """
 
     runs: RunManager
@@ -534,6 +554,7 @@ class RunEnvironment:
     immich_external_url: str | None = None
     detection_running: Callable[[], bool | None] = _unknown
     after_run: Callable[[], None] = _nothing
+    require_store: Callable[[], None] = _nothing
 
 
 @dataclass(frozen=True)
@@ -559,7 +580,7 @@ class EditWork:
 
 
 class Orientation:
-    """The tab's routes' work: the listing, the four sources, dismiss and restore, and the apply and undo runs."""
+    """The tab's routes' work: the listing, the four sources, dismiss and restore, the runs, and the face phase."""
 
     def __init__(
         self,
@@ -949,6 +970,180 @@ class Orientation:
         now = self._clock()
         return any(now < datetime.fromisoformat(created) + DETECTION_FALLBACK for created in opened)
 
+    def fixed(self, limit: int, offset: int) -> dict[str, Any]:
+        """`{total, assets}`, the fixed assets newest fix first, each with its faces and its current change's readiness.
+
+        Only assets the owner-scoped read still admits are listed.
+        Faces and their counts are read from `asset_face`, since the store can lag, but the crops need the store.
+        So the list answers the store's `NotReady` until it is ready.
+        """
+        if self._environment is not None:
+            self._environment.require_store()
+        changes = state.asset_changes(self._config_dir)
+        if not changes:
+            return {"total": 0, "assets": []}
+        with self._reads.open() as session:
+            ids = sorted(changes)
+            admitted = session.admitted(ids)
+            edits = session.edits(ids)
+            fixes: dict[str, tuple[EditChange, EditChange]] = {}
+            for asset_id in ids:
+                live = edits.get(asset_id, [])
+                fix = fix_of(changes[asset_id], live) if asset_id in admitted else None
+                if fix is not None:
+                    fixes[asset_id] = (fix, current_change(changes[asset_id], live) or fix)
+            ordered = sorted(fixes, key=lambda asset_id: fixes[asset_id][0].id, reverse=True)
+            window = ordered[offset : offset + limit]
+            faces = session.faces(window) if window else {}
+        readiness = self._readiness([fixes[asset_id][1] for asset_id in window])
+        return {
+            "total": len(ordered),
+            "assets": [
+                _fixed_json(
+                    asset_id,
+                    admitted[asset_id],
+                    edits.get(asset_id, []),
+                    fixes[asset_id],
+                    readiness[asset_id],
+                    faces.get(asset_id, []),
+                )
+                for asset_id in window
+            ],
+        }
+
+    def _readiness(self, changes: Sequence[EditChange]) -> dict[str, tuple[str | None, bool]]:
+        """Each change's `ready_at` and whether it expired, by its asset, checking only a change not yet ready."""
+        found = {change.asset_id: (change.ready_at, change.redraw_expired) for change in changes}
+        waiting = [change for change in changes if change.ready_at is None]
+        if not waiting:
+            return found
+        client = self._client()
+        try:
+            for change in waiting:
+                found[change.asset_id] = self.ready(change, client)
+        finally:
+            client.close()
+        return found
+
+    def refresh_faces(self, asset_ids: Sequence[str]) -> list[dict[str, Any]]:
+        """Send the face detection request for the assets, gated and journaled, and answer its journal rows.
+
+        A live request is refused with 403 where the key's permissions are unread or lack `job.create`, or the version
+        is untested. A dry run is allowed on any version, and journals each chunk as `simulated` with nothing sent.
+        It holds the run slot while it checks and sends, so it is refused with 409 while any run is active.
+        Meanwhile `GET /api/merge/current` answers the held document of kind `DETECTION_KIND`, and a start is refused
+        naming `DETECTION_WORK`.
+        It is refused with 409 too unless every asset is a fix whose current change is ready, and not expired.
+        """
+        environment = self._run_environment()
+        ids = _unique_ids(asset_ids)
+        mode: Mode = "dry_run" if environment.dry_run() else "live"
+        if mode == "live":
+            permissions = environment.permissions()
+            if permissions is None:
+                raise RunRefused(
+                    403,
+                    "The API key's permissions could not be read, "
+                    f"so whether it holds {DETECTION_PERMISSION} is unknown",
+                )
+            if not has_permission(permissions, DETECTION_PERMISSION):
+                raise RunRefused(
+                    403,
+                    f"The API key lacks {DETECTION_PERMISSION}, which the face detection request needs. "
+                    "Each photo's menu in Immich holds the same action",
+                )
+        version = environment.server_version()
+        if mode == "live":
+            refusal = write_refusal(lambda: version, environment.allow_untested_version)
+            if refusal is not None:
+                raise RunRefused(403, refusal)
+        with environment.runs.hold(DETECTION_KIND, DETECTION_WORK, mode):
+            client = self._client()
+            try:
+                refused = self._detection_refusals(ids, client)
+                if refused:
+                    raise RunRefused(409, _detection_refusal(refused))
+                journaled = self._send_detection(ids, mode, version, client)
+            finally:
+                client.close()
+        return [_job_json(request) for request in state.job_requests(self._config_dir, journaled)]
+
+    def _detection_refusals(self, asset_ids: Sequence[str], client: OrientationClient) -> list[tuple[str, str]]:
+        """Each asset the face detection request refuses, with the reason, in the order given.
+
+        An asset is refused unless the owner-scoped read admits it, it has a fix, and its current change is ready.
+        A change whose redraw was not seen before it expired is refused too, since detection on the old preview finds
+        the same faces again.
+        The reasons are `NOT_A_FIX`, `PENDING_REDRAW`, and `REDRAW_EXPIRED`.
+        """
+        with self._reads.open() as session:
+            admitted = session.admitted(asset_ids)
+            edits = session.edits(asset_ids)
+        changes = state.asset_changes(self._config_dir, asset_ids)
+        refused: list[tuple[str, str]] = []
+        for asset_id in asset_ids:
+            live, mine = edits.get(asset_id, []), changes.get(asset_id, [])
+            fix = fix_of(mine, live) if asset_id in admitted else None
+            if fix is None:
+                refused.append((asset_id, NOT_A_FIX))
+                continue
+            ready_at, expired = self.ready(current_change(mine, live) or fix, client)
+            if ready_at is None:
+                refused.append((asset_id, PENDING_REDRAW))
+            elif expired:
+                refused.append((asset_id, REDRAW_EXPIRED))
+        return refused
+
+    def _send_detection(
+        self, asset_ids: Sequence[str], mode: Mode, version: str | None, client: OrientationClient
+    ) -> list[int]:
+        """Journal and send the request in chunks of `DETECTION_CHUNK`, and answer the journal rows' ids.
+
+        Each live chunk is journaled `pending` before it is sent, and then has its outcome.
+        An error Immich answered is `refused`, and a chunk with no answer is `unknown`, since Immich may have queued it.
+        Every chunk is sent, so a refused one leaves the others theirs.
+        Any other exception also sets the chunk `unknown` before it propagates, since the chunk may have reached Immich.
+        """
+        journaled: list[int] = []
+        for start in range(0, len(asset_ids), DETECTION_CHUNK):
+            chunk = list(asset_ids[start : start + DETECTION_CHUNK])
+            if mode == "dry_run":
+                journaled.append(
+                    state.journal_job_request(self._config_dir, state.DETECTION_JOB, chunk, mode, version, "simulated")
+                )
+                continue
+            request_id = state.journal_job_request(
+                self._config_dir, state.DETECTION_JOB, chunk, mode, version, "pending"
+            )
+            journaled.append(request_id)
+            try:
+                client.refresh_faces(chunk)
+            except ImmichError as error:
+                outcome = "refused" if error.status is not None else "unknown"
+                state.set_job_request_outcome(self._config_dir, request_id, outcome, str(error)[:500])
+            except BaseException as error:
+                detail = f"{type(error).__name__}: {error}"[:500]
+                state.set_job_request_outcome(self._config_dir, request_id, "unknown", detail)
+                raise
+            else:
+                state.set_job_request_outcome(self._config_dir, request_id, "sent", None)
+        return journaled
+
+    def detection_warning(self) -> dict[str, Any]:
+        """Whether a merge confirmation warns that a face detection Immich runs may still be deleting faces.
+
+        It warns while the queue status shows face detection running.
+        Where the admin key cannot read queues, it warns for `DETECTION_FALLBACK` after the newest live request that
+        may have reached Immich.
+        """
+        running = None if self._environment is None else self._environment.detection_running()
+        last = state.last_detection_request(self._config_dir)
+        if running is not None:
+            warn = running
+        else:
+            warn = last is not None and self._clock() < datetime.fromisoformat(last) + DETECTION_FALLBACK
+        return {"running": running, "last_request_at": last, "warn": warn}
+
     def scan_duplicates(self) -> dict[str, Any]:
         """Queue both copies of each duplicate pair with swapped sizes, linked, each with the turn that matches."""
         if not self._scan_lock.acquire(blocking=False):
@@ -1204,6 +1399,63 @@ def _change_json(change: EditChange, is_fix: bool) -> dict[str, Any]:
         "ready_at": change.ready_at,
         "redraw_expired": change.redraw_expired,
         "is_fix": is_fix,
+    }
+
+
+def _fixed_json(
+    asset_id: str,
+    size: tuple[int, int],
+    live: Edits,
+    changes: tuple[EditChange, EditChange],
+    readiness: tuple[str | None, bool],
+    faces: Sequence[AssetFace],
+) -> dict[str, Any]:
+    """One fixed asset: its fix, its current change's readiness, and its faces, each named and journaled or not.
+
+    `ready` says whether the face detection request would take it: its current change is ready and did not expire.
+    """
+    fix, current = changes
+    ready_at, expired = readiness
+    journaled = set(fix.face_ids)
+    shown = [{"face_id": face.face_id, "named": face.named, "journaled": face.face_id in journaled} for face in faces]
+    return {
+        "asset_id": asset_id,
+        "width": size[0],
+        "height": size[1],
+        "edits_fingerprint": edits_fingerprint(live),
+        "change_id": fix.id,
+        "current_change_id": current.id,
+        "ready_at": ready_at,
+        "redraw_expired": expired,
+        "ready": ready_at is not None and not expired,
+        "faces": shown,
+        "face_count": len(shown),
+        "named_face_count": sum(1 for face in shown if face["named"]),
+        "journaled_face_count": sum(1 for face in shown if face["journaled"]),
+    }
+
+
+def _detection_refusal(refused: Sequence[tuple[str, str]]) -> str:
+    """The 409 a face detection request answers, naming at most `REFUSALS_NAMED` assets and counting the rest."""
+    named = ", ".join(f"{asset_id} ({reason})" for asset_id, reason in refused[:REFUSALS_NAMED])
+    rest = len(refused) - REFUSALS_NAMED
+    more = f", and {rest} more" if rest > 0 else ""
+    return (
+        "Face detection is sent only for fixed photos whose new edited preview Immich has drawn, "
+        f"and these are not: {named}{more}"
+    )
+
+
+def _job_json(request: state.JobRequest) -> dict[str, Any]:
+    return {
+        "id": request.id,
+        "created_at": request.created_at,
+        "name": request.name,
+        "asset_ids": request.asset_ids,
+        "mode": request.mode,
+        "immich_version": request.immich_version,
+        "outcome": request.outcome,
+        "detail": request.detail,
     }
 
 
