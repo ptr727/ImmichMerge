@@ -1173,6 +1173,9 @@ def test_a_read_retakes_its_lookups_at_most_once(corpus: Corpus, monkeypatch: py
         return None
 
     monkeypatch.setattr(bench, "_prefetch", empty_prefetch)
-    bench.refresh()
+    thread = threading.Thread(target=bench.refresh, daemon=True)
+    thread.start()
+    thread.join(10)
+    assert not thread.is_alive(), "the retake did not stop"
     assert len(calls) == 2
     assert [read.journaled for read in source.reads if read is not None] == [["lookup-1"]]
