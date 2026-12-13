@@ -459,6 +459,49 @@ for (const size of sizes) {
 
       // A reload drops the note and the turns the shots above left, and reads the status again in dry-run mode.
       await useTheme(page, theme);
+      const anchor = (await (await fetch(`${SMALL}/api/people?limit=1`)).json()) as { people: { id: string }[] };
+      const found = (await (await fetch(`${SMALL}/api/candidates?anchor=${anchor.people[0].id}`)).json()) as { candidates: { best_face: { id: string } }[] };
+      const crops = found.candidates.slice(0, 6).map((candidate) => candidate.best_face.id);
+      const face = (index: number, named: boolean, journaled: boolean) => ({ face_id: crops[index], named, journaled });
+      const fixed = (n: number, faces: { face_id: string; named: boolean; journaled: boolean }[], patch: object = {}) => ({
+        asset_id: orientationAsset(n),
+        width: 300,
+        height: 400,
+        edits_fingerprint: `shot-${n}`,
+        change_id: n,
+        current_change_id: n,
+        ready_at: "2026-01-01T00:00:00+00:00",
+        redraw_expired: false,
+        ready: true,
+        faces,
+        face_count: faces.length,
+        named_face_count: faces.filter((item) => item.named).length,
+        journaled_face_count: faces.filter((item) => item.journaled).length,
+        ...patch,
+      });
+      const listed = {
+        total: 4,
+        assets: [
+          fixed(8, [face(0, true, true), face(1, false, true), face(2, true, false)]),
+          fixed(16, [face(3, false, false)]),
+          fixed(3, [face(4, true, true)], { ready: false, ready_at: null }),
+          fixed(6, [face(5, false, true)], { ready: false, redraw_expired: true }),
+        ],
+      };
+      await page.route("**/api/orientation/fixed?**", (route) => route.fulfill({ json: listed }));
+      await page.reload();
+      await page.getByRole("radiogroup", { name: "View" }).getByRole("radio", { name: "Fixed photos" }).click();
+      await page.getByTestId("fixed-grid").waitFor();
+      await page.getByRole("button", { name: "Select ready" }).click();
+      await settle(page, problems);
+      await take("39-orientation-fixed-list");
+      await page.getByRole("button", { name: "Detect faces again" }).click();
+      await page.getByRole("dialog", { name: "Confirm face detection" }).getByTestId("detection-warnings").waitFor();
+      await settle(page, problems);
+      await take("40-orientation-detection-confirm");
+      await page.keyboard.press("Escape");
+      await page.unroute("**/api/orientation/fixed?**");
+
       await page.route("**/api/orientation/suspects?**", (route) =>
         route.fulfill({ json: { total: 0, counts: { source: { duplicates: 0, import: 0, search: 0, flag: 0 }, status: { pending: 0, dismissed: 0, fixed: 0, "partner fixed": 0 } }, suspects: [] } }),
       );

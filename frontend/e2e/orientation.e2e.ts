@@ -1,6 +1,23 @@
 import { expect, test, type Page } from "@playwright/test";
 import { MERGE, SMALL } from "./env";
-import { acceptTurn, firstPersonId, openOrientation, orientationAsset, orientationFilter, orientationRun, runItem, suspectCard, suspectCards, suspectsOf } from "./helpers";
+import {
+  acceptTurn,
+  cards,
+  firstPersonId,
+  fixedCard,
+  heldDetection,
+  openFixed,
+  openOrientation,
+  openWorkbench,
+  orientationAsset,
+  orientationFilter,
+  orientationRun,
+  runItem,
+  showFixed,
+  suspectCard,
+  suspectCards,
+  suspectsOf,
+} from "./helpers";
 
 // The specs read the stub's synthetic Orientation photos, which tests/stub_server.py seeds and numbers.
 // Each spec on the small stub puts back what it changes, except the source actions, which run last and only add suspects.
@@ -281,6 +298,33 @@ test.describe("Orientation tab", () => {
     await expect(suspectCard(page, 2)).toHaveAttribute("data-status", "pending");
   });
 
+  test("says a live face detection request is off where the key lacks job.create, and shows the server's own refusal", async ({ page }) => {
+    test.skip(MERGE === "", "the live requests need the merge stub");
+    await openFixed(page, MERGE);
+    await expect(page.getByTestId("detection-off")).toContainText("The API key lacks job.create, which the face detection request needs.");
+    await expect(fixedCard(page, 8).getByRole("link", { name: "Open in Immich" })).toHaveAttribute("href", new RegExp(`/photos/${orientationAsset(8)}$`));
+
+    await page.route("**/api/status", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { key: { permissions: string[] } };
+      body.key.permissions.push("job.create");
+      await route.fulfill({ response, json: body });
+    });
+    await page.reload();
+    await suspectCards(page).first().waitFor();
+    await showFixed(page);
+    await expect(page.getByTestId("detection-off")).toHaveCount(0);
+    await fixedCard(page, 8).getByRole("checkbox").check();
+    await page.getByRole("button", { name: "Detect faces again" }).click();
+    const dialog = page.getByRole("dialog", { name: "Confirm face detection" });
+    await expect(dialog.getByTestId("detection-mode")).toHaveAttribute("data-mode", "live");
+    await dialog.getByRole("checkbox", { name: "Each photo above is upright" }).check();
+    await dialog.getByRole("button", { name: "Detect faces on 1 photo" }).click();
+    await expect(dialog.getByTestId("detection-refusal")).toContainText("The API key lacks job.create, which the face detection request needs.");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await page.unroute("**/api/status");
+  });
+
   test("turns only the first copy of a pair, names the refusal of the second, and unpairs it", async ({ page }) => {
     test.skip(MERGE === "", "the live runs need the merge stub");
     await openOrientation(page, MERGE);
@@ -314,6 +358,70 @@ test.describe("Orientation tab", () => {
     await expect(suspectCard(page, 10)).toHaveCount(0);
     await orientationFilter(page, "Status", /^Pending/);
     await expect(suspectCard(page, 10)).toHaveAttribute("data-status", "pending");
+  });
+
+  test("lists the fixed photos with their faces, and simulates a face detection request once they are confirmed upright", async ({ page }) => {
+    await openFixed(page, SMALL);
+    await expect(page.getByTestId("fixed-count")).toHaveText(/ fixed photos?$/);
+    const sixteen = fixedCard(page, 16);
+    await expect(sixteen).toHaveAttribute("data-ready", "true");
+    await expect(sixteen.getByTestId("fixed-counts")).toHaveText("1 face, 0 on named people, 0 from before the fix");
+    await expect(sixteen.getByTestId("fixed-face")).toHaveAttribute("data-journaled", "false");
+    await expect(fixedCard(page, 8).getByTestId("fixed-counts")).toHaveText("No faces");
+    await sixteen.getByRole("checkbox").check();
+    await fixedCard(page, 8).getByRole("checkbox").check();
+    await expect(page.getByTestId("selected-fixed")).toHaveText("2 photos selected");
+    await page.getByRole("button", { name: "Detect faces again" }).click();
+
+    const dialog = page.getByRole("dialog", { name: "Confirm face detection" });
+    await expect(dialog.getByTestId("detection-mode")).toHaveAttribute("data-mode", "dry_run");
+    await expect(dialog.getByTestId("contact-sheet")).toHaveAttribute("data-count", "2");
+    await expect(dialog.locator('[data-warning="deleted"]')).toContainText("No face on these photos sits on a named person.");
+    await expect(dialog.locator('[data-warning="below-4"]')).toContainText("most or all existing machine-learning faces on these photos are deleted");
+    await expect(dialog.locator('[data-warning="undo"]')).toContainText("A fix that removed the photo's rotate edit can still be undone.");
+    const send = dialog.getByRole("button", { name: "Simulate detecting faces on 2 photos" });
+    await expect(send).toBeDisabled();
+    await dialog.getByRole("checkbox", { name: "Each photo above is upright" }).check();
+    await send.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByTestId("fixed-note")).toHaveText("Face detection was simulated for 2 photos, and nothing was sent to Immich.");
+    await expect(page.getByTestId("selected-fixed")).toHaveText("0 photos selected");
+
+    const detail = `Face detection is sent only for fixed photos whose new edited preview Immich has drawn, and these are not: ${orientationAsset(8)} (pending redraw)`;
+    await page.route("**/api/orientation/refresh-faces", (route) => route.fulfill({ status: 409, json: { detail } }));
+    await fixedCard(page, 8).getByRole("checkbox").check();
+    await page.getByRole("button", { name: "Detect faces again" }).click();
+    await dialog.getByRole("checkbox", { name: "Each photo above is upright" }).check();
+    await dialog.getByRole("button", { name: "Simulate detecting faces on 1 photo" }).click();
+    await expect(dialog.getByTestId("detection-refusal")).toHaveText(detail);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await page.unroute("**/api/orientation/refresh-faces");
+  });
+
+  test("holds off a merge while a face detection request holds the slot, and warns while a detection may run", async ({ page }) => {
+    const anchor = await firstPersonId(SMALL);
+    let held = true;
+    await page.route("**/api/merge/current", (route) => (held ? route.fulfill({ json: heldDetection }) : route.continue()));
+    await openWorkbench(page, SMALL, anchor);
+    const note = "A face detection request is active, so no merge can start until it ends.";
+    await expect(page.getByTestId("other-run-note")).toHaveText(note);
+    held = false;
+    await expect(page.getByTestId("other-run-note")).toHaveCount(0);
+    await page.unroute("**/api/merge/current");
+
+    await cards(page).first().click();
+    await page.keyboard.press("m");
+    const merge = page.getByTestId("merge-dialog");
+    await expect(merge.getByTestId("merge-summary")).toBeVisible();
+    await expect(merge.locator('[data-warning="detection"]')).toHaveCount(0);
+    await merge.getByRole("button", { name: "Cancel" }).click();
+    await page.route("**/api/orientation/detection", (route) =>
+      route.fulfill({ json: { running: null, last_request_at: new Date().toISOString(), warn: true } }),
+    );
+    await page.keyboard.press("m");
+    await expect(merge.locator('[data-warning="detection"]')).toContainText("The admin key cannot read Immich's queues, and this tool last requested face detection at ");
+    await merge.getByRole("button", { name: "Cancel" }).click();
+    await page.unroute("**/api/orientation/detection");
   });
 
   test("the source actions queue what the scan, the smart search, and an import find", async ({ page }) => {
