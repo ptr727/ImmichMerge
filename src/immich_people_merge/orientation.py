@@ -1092,7 +1092,8 @@ class Orientation:
 
         Each live chunk is journaled `pending` before it is sent, and then has its outcome.
         An error Immich answered from 400 to 499 is `refused`, and the chunks after it are still sent.
-        A chunk with no answer, or any other answer, is `unknown`, since Immich may have queued it.
+        A chunk with no answer, or an answer other than 204 and 400 to 499, is `unknown`.
+        Immich may have queued it.
         It ends the request, so the chunks after it are neither journaled nor sent, and no slow Immich holds the slot
         for every chunk's timeout.
         """

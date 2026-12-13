@@ -188,6 +188,7 @@ def test_a_chunk_immich_refuses_is_refused_and_one_with_no_answer_is_unknown(tmp
         (400, "refused"),
         (403, "refused"),
         (499, "refused"),
+        (399, "unknown"),
         (200, "unknown"),
         (202, "unknown"),
         (500, "unknown"),
