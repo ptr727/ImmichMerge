@@ -128,7 +128,7 @@ class FaceSource(Protocol):
 class AssignmentPrefetch:
     """What an assignments read needs from outside Postgres: the owner, the journaled assets, and their Immich version.
 
-    `owner` is the library owner the source resolved, None for a source that has no resolver.
+    `owner` is the library owner the source resolved, None from a source that does not name one.
     `immich_version` is None where no asset is journaled, and where the version could not be read.
     `sequence` numbers the journal reads in the order they happened, so a later one holds the newer journal.
     A source that does not number them leaves it 0.

@@ -244,3 +244,38 @@ def test_a_stalled_owner_lookup_does_not_hold_the_lock_and_its_answer_reaches_th
         search.join(10)
     assert not search.is_alive()
     assert source.owners_read == [OWNER]
+
+
+def test_the_assignments_read_takes_the_owner_from_the_prefetch_and_never_resolves(
+    corpus: Corpus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+
+    def resolver() -> str:
+        calls.append("resolve")
+        return OWNER
+
+    class Conn:
+        def __enter__(self) -> Conn:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+        def execute(self, sql: str, params: tuple[Any, ...] = ()) -> Conn:
+            calls.append(params[0])
+            return self
+
+        def fetchall(self) -> list[Any]:
+            return []
+
+    monkeypatch.setattr("immich_people_merge.postgres_source.connect_read_only", lambda url: Conn())
+    source = PostgresSource(DATABASE, resolver)
+    prefetched = source.prefetch_assignments()
+    assert calls == ["resolve"]
+    source._owner = None  # pyright: ignore[reportPrivateUsage]
+    snapshot = source.load_assignments(prefetched)
+    assert snapshot.people == []
+    assert calls == ["resolve", OWNER, OWNER, OWNER]
+    with pytest.raises(ValueError, match="names the owner"):
+        source.load_assignments(AssignmentPrefetch([], None))

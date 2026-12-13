@@ -330,6 +330,12 @@ class PostgresSource:
             self._owner = owner
             return owner
 
+    def _resolved_owner(self) -> str:
+        """The owner a read that may run under a lock uses. It never looks the owner up, so it cannot retry."""
+        if self._owner is None:
+            raise RuntimeError("The owner is resolved by the faces read or the prefetch, before a locked read")
+        return self._owner
+
     def _back_off(self, seconds: float, checkpoint: Callable[[], None]) -> None:
         checkpoint()
         end = self._clock() + seconds
@@ -355,7 +361,7 @@ class PostgresSource:
     def load_faces_by_id(self, face_ids: Sequence[str]) -> FaceSnapshot:
         """The named faces that are still store faces, with no spare rows."""
         ids = list(face_ids)
-        owner = self._owner_id(lambda: None)
+        owner = self._resolved_owner()
         with (
             connect_read_only(self._url) as conn,
             conn.cursor() as cur,
@@ -369,7 +375,7 @@ class PostgresSource:
         A hidden face, a face on an archived or trashed asset, and a face with no embedding are all included.
         """
         ids = list(person_ids)
-        owner = self._owner_id(lambda: None)
+        owner = self._resolved_owner()
         faces: dict[str, list[str]] = {person_id: [] for person_id in ids}
         with connect_read_only(self._url) as conn:
             for group, face in conn.execute(PERSON_FACES_SQL, (owner, ids)).fetchall():
@@ -394,7 +400,8 @@ class PostgresSource:
         if prefetched is None:
             prefetched = self.prefetch_assignments()
         owner = prefetched.owner
-        assert owner is not None, "the prefetch of a Postgres source names the owner"
+        if owner is None:
+            raise ValueError("The assignments read needs the prefetch of a Postgres source, which names the owner")
         journaled = list(prefetched.journaled)
         with connect_read_only(self._url) as conn:
             people = [
