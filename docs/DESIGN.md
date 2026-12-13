@@ -1212,7 +1212,7 @@ It is torn down after the run.
   Adding a version means adding its entry and its matrix line in `.github/workflows/test-immich-tier2.yml`.
 - The driver waits for the server and the schema, and creates the admin.
   It sets recognition to a maximum distance of 0.3 with the minimum faces under test.
-  It also turns off smart search, OCR, and duplicate detection.
+  It also turns off smart search, OCR, and duplicate detection, until the CLIP detector's harness changes leave smart search on (section 14, CLIP Detector).
   It then uploads the corpus, and waits until every queue is idle and the face counts hold still.
   It names one person per identity, the one holding most faces from that identity's single-person portraits.
   Every wait is bounded and ends as met, timed out, or the check failing, and the driver logs which.
@@ -1613,7 +1613,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   A 4.0 migration pins `ViT-B-32__openai` on an existing install that never set a model.
   Changing the model deletes every row, retyping the column where the dimension changes, and queues no job.
   A change of the service's model files deletes no row, so stored rows can predate the files the service now runs.
-  Immich's Compose file pins the `v2` model files at both versions.
+  Immich's Compose file pins the `v2` model files at 3.4.2, and at 4.0 the service defaults to them.
 - **Which image is encoded.**
   The smart search job encodes the preview, the edited one where it exists.
   An edit write queues only the edited-thumbnail job, never smart search.
@@ -1648,9 +1648,11 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
 - **A database grant.**
   The read-only role gains `SELECT` on `smart_search` (section 5, Database Reads and Security).
   The schema check reports `smart_search` apart from the tables the workbench needs.
-  So a role created before the detector existed still passes the check, and the Status page names the grant the detector lacks.
+  So a role created before the detector existed still passes the check.
+  `information_schema.columns` lists nothing both for a table the role cannot read and for one that is absent.
+  So the check reads `to_regclass('smart_search')` for presence, then `has_table_privilege` for the grant, which errors on an absent table.
+  So the Status page says whether the table is missing or not granted, and a scan refused for either answers 503 naming which.
   The README carries an upgrade note naming the grant, as it does for `asset_edit`.
-  A scan without the grant answers 503 naming it.
 
 **The classifier.**
 
@@ -1758,7 +1760,7 @@ It reports:
 
 Those results set the floors and the threshold above.
 The spike needs a library with machine learning and smart search on, larger than the Tier 2 corpus.
-That corpus has 50 photos, and its driver turns smart search off.
+That corpus has 50 photos, too few to train and measure on.
 
 ### Review
 
@@ -2014,6 +2016,7 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only.
 
 | Route | Answer |
 | --- | --- |
+| `POST /api/orientation/clip`, `GET /api/orientation/clip`, `POST /api/orientation/clip/stop` | Start, read, and stop the CLIP scan, as section 14, CLIP Detector, State and routes, states |
 | `GET /api/orientation/suspects?source=&status=&faces=&limit=&offset=` | `{total, counts, suspects}`, each suspect with its asset's size, edits in order, edit fingerprint, face count from `asset_face`, source, pair, proposed turn, confidence, and status. The status includes `fixed` and `partner fixed`. A suspect showing `fixed` also has `undo`: its fix's change id, and the reason its undo would be refused as `edited-space faces`, or `null`. Any other suspect has `undo` `null`. `source` is `duplicates`, `clip`, `import`, `search`, or `flag`, `status` is one of the four statuses, and `faces` is `any` (the default), `at-most-one`, or `none`. `limit` is 1 to 500 with a default of 100. Suspects sort by source in that order, then by confidence descending with none last. `counts` holds each source's and each status's count over the whole queue. Only rows whose asset the owner-scoped read still admits are listed or counted, so a trashed photo leaves the grid until it is restored |
 | `POST /api/orientation/scan` | `{source: "duplicates"}` runs the duplicate scan and answers `{pairs, added, updated, kept, unscored, error}`. 409 while a scan runs |
 | `POST /api/orientation/search` | `{prompt, limit}` runs a smart search and answers `{results, rejected, added, updated, kept}`. A 400 from Immich answers 502 with its reason |
