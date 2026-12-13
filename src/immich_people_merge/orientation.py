@@ -34,7 +34,6 @@ from immich_people_merge.face_store import AssetEdit
 from immich_people_merge.fingerprint import edit_actions, edits_fingerprint
 from immich_people_merge.immich_client import ImageBytes, ImmichError, check_uuid, has_permission
 from immich_people_merge.immich_schema import (
-    ASSET_EDITS_SQL,
     ASSET_FACE_COUNTS_SQL,
     ASSET_FACES_SQL,
     DUPLICATE_IMAGES_SQL,
@@ -43,9 +42,10 @@ from immich_people_merge.immich_schema import (
 )
 from immich_people_merge.media import CLOCKWISE, plan_crop
 from immich_people_merge.merge import EARLIER_FAILURE, Mode, Run, RunKind, RunManager, RunRefused
-from immich_people_merge.postgres_source import OwnerLookupError
+from immich_people_merge.postgres_source import OwnerLookupError, read_edit_lists
 from immich_people_merge.state import EditChange, NewChange, Proposal, Suspect
-from immich_people_merge.tested_versions import parse_version, write_refusal
+from immich_people_merge.tested_versions import PRE_EDIT_DETECTION_VERSION, parse_version, write_refusal
+from immich_people_merge.workbench import matching_change
 
 Source = Literal["duplicates", "import", "search", "flag"]
 Status = Literal["pending", "dismissed", "fixed", "partner fixed"]
@@ -84,7 +84,6 @@ DETECTION_KIND = "detection"
 DETECTION_WORK = "face detection request"
 DETECTION_CHUNK = 100
 REFUSALS_NAMED = 20
-EDITED_SPACE_VERSION = (4, 0, 0)
 # Why step 1 refuses an asset, why steps 2 to 4 skip it, and why a stopped run never reached it.
 PENDING_REDRAW = "pending redraw"
 NOT_A_SUSPECT = "not a suspect"
@@ -213,12 +212,7 @@ class _PostgresSession:
         return [DuplicateImage(str(row[0]), int(row[1]), int(row[2]), str(row[3])) for row in rows]
 
     def edits(self, asset_ids: Sequence[str]) -> dict[str, Edits]:
-        found: dict[str, Edits] = {}
-        for asset_id, action, parameters in self._conn.execute(
-            ASSET_EDITS_SQL, (self._owner, list(asset_ids))
-        ).fetchall():
-            found.setdefault(str(asset_id), []).append({"action": str(action), "parameters": parameters})
-        return found
+        return read_edit_lists(self._conn, self._owner, asset_ids)
 
     def face_counts(self, asset_ids: Sequence[str]) -> dict[str, int]:
         rows = self._conn.execute(ASSET_FACE_COUNTS_SQL, (self._owner, list(asset_ids))).fetchall()
@@ -322,8 +316,7 @@ def current_change(changes: Sequence[EditChange], live: Edits) -> EditChange | N
 
     `changes` is the asset's changes newest first, and an asset whose edits match none has no current change.
     """
-    target = edits_fingerprint(live)
-    return next((change for change in changes if change.landed and edits_fingerprint(change.after) == target), None)
+    return matching_change(changes, edits_fingerprint(live))
 
 
 def fix_of(changes: Sequence[EditChange], live: Edits) -> EditChange | None:
@@ -334,7 +327,7 @@ def fix_of(changes: Sequence[EditChange], live: Edits) -> EditChange | None:
 def edited_space_version(version: str | None) -> bool:
     """Whether a version stores a box detected after a rotate edit in that edit's space: below 4.0.0, or unread."""
     parsed = parse_version(version)
-    return parsed is None or parsed < EDITED_SPACE_VERSION
+    return parsed is None or parsed < PRE_EDIT_DETECTION_VERSION
 
 
 def edited_space_faces(

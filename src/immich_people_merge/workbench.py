@@ -26,7 +26,7 @@ from immich_people_merge.face_store import (
 from immich_people_merge.fingerprint import edits_fingerprint
 from immich_people_merge.media import Space
 from immich_people_merge.state import EditChange
-from immich_people_merge.tested_versions import parse_version
+from immich_people_merge.tested_versions import PRE_EDIT_DETECTION_VERSION, parse_version
 
 State = Literal["unconfigured", "loading", "ready", "error", "cancelled"]
 NamedFilter = Literal["named", "unnamed", "all"]
@@ -34,7 +34,6 @@ PeopleSort = Literal["name", "faces"]
 MICROSECOND = np.timedelta64(1, "us")
 # Full loads one load may run when faces keep appearing between its two reads.
 LOAD_ATTEMPTS = 3
-PRE_EDIT_DETECTION_VERSION = (4, 0, 0)
 
 
 class NotReady(Exception):  # noqa: N818 - the name is the API's vocabulary for a store that is not ready
@@ -694,16 +693,23 @@ def journal_fingerprints(store: FaceStore) -> Mapping[str, str]:
     return store.edit_fingerprints
 
 
+def matching_change(changes: Sequence[EditChange], fingerprint: str) -> EditChange | None:
+    """The newest landed change whose after list has the given edit fingerprint, or None where none has.
+
+    `changes` is one asset's changes newest first. With the fingerprint of the asset's edits, the result is its
+    current change (docs/DESIGN.md section 14, Apply), which `orientation.current_change` reads through here.
+    """
+    return next(
+        (change for change in changes if change.landed and edits_fingerprint(change.after) == fingerprint), None
+    )
+
+
 def journaled_faces(changes: Sequence[EditChange], fingerprint: str) -> frozenset[str] | None:
     """The faces the asset's current change journaled, or None where the asset has no current change.
 
-    `changes` is the asset's landed changes newest first. The current change is the newest whose after list has
-    the fingerprint of the asset's edits. This matches `orientation.current_change`, which this module cannot
-    import, since `orientation` imports `merge` and `merge` imports this module.
+    `fingerprint` is that of the asset's edits, as the last assignments read recorded it.
     """
-    current = next(
-        (change for change in changes if change.landed and edits_fingerprint(change.after) == fingerprint), None
-    )
+    current = matching_change(changes, fingerprint)
     return None if current is None else frozenset(current.face_ids)
 
 

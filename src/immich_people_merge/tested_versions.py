@@ -10,6 +10,7 @@ Version = tuple[int, int, int]
 # Immich 4.0.0 release candidates report 4.0.0, so a release candidate and the final release are the same version here.
 TESTED_LOWEST: Version = (3, 4, 2)
 TESTED_HIGHEST: Version = (4, 0, 0)
+PRE_EDIT_DETECTION_VERSION: Version = (4, 0, 0)
 
 _VERSION = re.compile(r"^\s*v?(\d+)\.(\d+)\.(\d+)\s*$")
 

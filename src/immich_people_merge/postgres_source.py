@@ -10,8 +10,10 @@ import time
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Any
 
 import numpy as np
+import psycopg
 from numpy.typing import NDArray
 
 from immich_people_merge.face_store import (
@@ -240,6 +242,17 @@ OWNER_LOOKUP_MAX_DELAY = 30.0
 OWNER_LOOKUP_SLICE = 0.5
 
 
+def read_edit_lists(conn: psycopg.Connection, owner: str, asset_ids: Sequence[str]) -> dict[str, list[dict[str, Any]]]:
+    """The edit list of each of the owner's given assets that has any, each edit as its action and parameters.
+
+    The lists are in Immich's sequence order, the order `edits_fingerprint` reads them in.
+    """
+    found: dict[str, list[dict[str, Any]]] = {}
+    for asset_id, action, parameters in conn.execute(ASSET_EDITS_SQL, (owner, list(asset_ids))).fetchall():
+        found.setdefault(str(asset_id), []).append({"action": str(action), "parameters": parameters})
+    return found
+
+
 class OwnerLookupError(Exception):
     """The owner could not be resolved. `retryable` is true for a failure that a later attempt may not repeat."""
 
@@ -376,14 +389,11 @@ class PostgresSource:
                 str(asset): AssetEdit(int(angle), int(width), int(height))
                 for asset, angle, width, height in conn.execute(ROTATE_EDITS_SQL, (owner,)).fetchall()
             }
-            edits: dict[str, list[dict[str, object]]] = {asset: [] for asset in journaled}
-            if journaled:
-                for asset, action, parameters in conn.execute(ASSET_EDITS_SQL, (owner, journaled)).fetchall():
-                    edits.setdefault(str(asset), []).append({"action": str(action), "parameters": parameters})
+            edits = read_edit_lists(conn, owner, journaled) if journaled else {}
         return AssignmentSnapshot(
             people=people,
             face_person=face_person,
             asset_edits=asset_edits,
-            edit_fingerprints={asset: edits_fingerprint(listed) for asset, listed in edits.items()},
+            edit_fingerprints={asset: edits_fingerprint(edits.get(asset, [])) for asset in journaled},
             immich_version=self._server_version() if journaled else None,
         )
