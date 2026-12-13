@@ -1596,7 +1596,8 @@ The CLIP detector is a suspect source built into the tool (#125).
 It finds mis-rotated photos that have no duplicate and match no search prompt, which the other sources miss.
 It scores the CLIP embeddings Immich already stores for smart search, then confirms each candidate through Immich's own machine-learning service.
 No machine-learning runtime goes into the image: the tool runs a linear classifier in numpy, and Immich's service does every encoding.
-So the encoder always matches the stored embeddings.
+Using Immich's service avoids bundling an encoder, but it does not guarantee a match with every stored embedding.
+The model check below verifies that the current encoder matches the stored embeddings before any scan.
 The design comes first and an accuracy spike comes second (The Spike, below), so the thresholds below marked "set by the spike" are measured before the full build.
 
 **Immich facts it rests on.**
@@ -1667,7 +1668,9 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   Each answer is labeled with the turn that undoes the one applied.
   The labels assume the sampled photos are upright.
   The few that are not are label noise, which a linear classifier tolerates, and the spike measures how much.
-  A fifth of the sample is held out, and its accuracy is stored with the classifier and shown on the tab.
+  A fifth of the sample is held out by asset, before the four turns are generated.
+  All four turns of an asset therefore stay in one split.
+  The held-out accuracy is stored with the classifier and shown on the tab.
   A classifier below a floor accuracy (set by the spike) is not stored, and the scan ends naming its accuracy.
   So the next scan trains again on a new sample.
 - **The model check.**
