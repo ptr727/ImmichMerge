@@ -42,7 +42,7 @@ It runs as a container beside Immich, and the [Setup][setup] section below gives
 - Adds an Orientation tab that finds sideways and upside-down photos from duplicates, smart search, imported proposals, and the workbench.
 - Turns them with a rotate edit through Immich's edit API, with dry run on by default, and can undo a fix.
 - Asks Immich to detect faces again on the photos it fixed, and only those.
-- Cuts face crops to follow the fix, apart from a few documented cases that still crop wrong.
+- Cuts face crops to follow the fix, with the known exceptions listed under The Orientation Tab.
 - Tested against Immich 3.4.2 and a 4.0.0 release candidate.
 
 See [Release History][history] for complete release notes and older versions.
