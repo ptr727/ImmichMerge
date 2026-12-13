@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, FACE_CROP_VERSION, detailText, faceUrl, getJsonDetailed, postJson, putJson, suspectImageUrl, suspectsUrl } from "./api";
+import { ApiError, FACE_CROP_VERSION, detailText, faceUrl, getJsonDetailed, postJson, putJson, fixedImageUrl, suspectImageUrl, suspectsUrl } from "./api";
 
 describe("detailText", () => {
   it("reads a string detail", () => {
@@ -76,5 +76,10 @@ describe("orientation URLs", () => {
     expect(suspectImageUrl({ asset_id: "a", edits: [{ action: "rotate", parameters: { angle: 90 } }], edits_fingerprint: "f1" })).toBe(
       "/img/asset/a?size=preview&edited=true&f=f1",
     );
+  });
+
+  it("asks for the unedited preview of a fixed asset left with no edits", () => {
+    expect(fixedImageUrl({ asset_id: "a", edited: false, edits_fingerprint: "f0" })).toBe("/img/asset/a?size=preview&f=f0");
+    expect(fixedImageUrl({ asset_id: "a", edited: true, edits_fingerprint: "f1" })).toBe("/img/asset/a?size=preview&edited=true&f=f1");
   });
 });

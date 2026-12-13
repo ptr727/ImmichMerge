@@ -1409,6 +1409,7 @@ def _fixed_json(
         "width": size[0],
         "height": size[1],
         "edits_fingerprint": edits_fingerprint(live),
+        "edited": bool(live),
         "change_id": fix.id,
         "current_change_id": current.id,
         "ready_at": ready_at,

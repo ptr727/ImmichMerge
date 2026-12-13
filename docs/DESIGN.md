@@ -1732,7 +1732,8 @@ Every reader of an asset's readiness checks it itself while its current change, 
 Those readers are the fixed list, step 1 of an apply or undo, the detection request's gate, and the asset proxy.
 So a change nobody lists still turns ready the first time the asset is shown or worked on.
 A thumbnail job Immich still held from an earlier edit can also change it, so the signal can come early.
-So the confirmation shows each asset's current edited preview, and the user confirms they are upright before anything is sent.
+So the confirmation shows each asset's current preview, the edited one while any edit remains.
+The user confirms they are upright before anything is sent.
 "Detect faces again" sends `POST /assets/jobs` with `refresh-faces` for the selected assets, in chunks of 100.
 The server sends it only for fixed assets whose current change is ready, and refuses the request with 409 otherwise.
 It also refuses with 409 while a merge or orientation run is active, since the detection deletes faces a merge may be moving.
@@ -1821,7 +1822,7 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only.
 | `POST /api/orientation/apply` | `{items: [{asset_id, turn, edits_fingerprint}]}` starts an apply run and answers 202 with its state document. 403 for a live run on an untested version, 409 while any run is active |
 | `POST /api/orientation/undo` | `{asset_ids}` starts an undo run of each asset's fix, with the same answers as apply |
 | `GET /api/orientation/changes?asset_id=&limit=` | Journal rows newest first, with their ids, outcomes, and whether each is an asset's fix. Each also carries its before and after lists, its face ids, `undo_of`, `ready_at`, and whether its redraw expired. `limit` is 1 to 500 with a default of 50 |
-| `GET /api/orientation/fixed?limit=&offset=` | `{total, assets}`, the fixed assets newest fix first, each with its size, edit fingerprint, fix's `change_id`, and `current_change_id`. Each also has its current change's `ready_at` and `redraw_expired`, and `ready`, which says whether the detection request would take it. `faces` lists each face with `named` and `journaled`, beside `face_count`, `named_face_count`, and `journaled_face_count`. `limit` is 1 to 500 with a default of 100. Only assets the owner-scoped read still admits are listed. 503 until the store is ready |
+| `GET /api/orientation/fixed?limit=&offset=` | `{total, assets}`, the fixed assets newest fix first, each with its size, edit fingerprint, fix's `change_id`, and `current_change_id`. `edited` says whether any edit remains, which decides whether its preview is the edited one. Each also has its current change's `ready_at` and `redraw_expired`, and `ready`, which says whether the detection request would take it. `faces` lists each face with `named` and `journaled`, beside `face_count`, `named_face_count`, and `journaled_face_count`. `limit` is 1 to 500 with a default of 100. Only assets the owner-scoped read still admits are listed. 503 until the store is ready |
 | `POST /api/orientation/refresh-faces` | `{asset_ids}` sends the detection request, gated as above, and answers a journal row for each chunk it reached. An asset in no row was not sent, since a chunk with no answer ended the request. 403 for a live request on an untested version, or where the key's permissions are unread or lack `job.create`. 409 for an asset that is not a ready fix, or while any run is active. 422 for a repeated id or one that is not a UUID |
 | `GET /api/orientation/detection` | `{running, last_request_at, warn}`, the merge confirmation's warning. `running` is the queue status's face detection, `null` where the admin key cannot read queues. `last_request_at` is the newest live request that may have reached Immich |
 

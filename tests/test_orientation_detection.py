@@ -75,6 +75,7 @@ def test_the_fixed_list_shows_each_fix_with_its_faces_counts_and_readiness(tmp_p
         "current_change_id": fix.id,
     }
     assert entry["edits_fingerprint"] == edits_fingerprint(stub.assets[A].edits)
+    assert entry["edited"] is True
     assert entry["ready"] is True and entry["redraw_expired"] is False and entry["ready_at"] is not None
     assert entry["faces"] == [
         {"face_id": FACE_1, "named": False, "journaled": True},
@@ -82,6 +83,18 @@ def test_the_fixed_list_shows_each_fix_with_its_faces_counts_and_readiness(tmp_p
         {"face_id": FACE_3, "named": True, "journaled": False},
     ]
     assert (entry["face_count"], entry["named_face_count"], entry["journaled_face_count"]) == (3, 2, 2)
+
+
+def test_a_fix_that_cancels_the_only_rotate_edit_lists_the_asset_as_not_edited(tmp_path: Path) -> None:
+    stub = make_stub()
+    stub.assets[A].edits = [{"action": "rotate", "parameters": {"angle": 90}, "id": "e1"}]
+    harness = Harness(tmp_path, stub)
+    harness.suspect(A)
+    document = harness.finish(harness.queue.apply([(A, 270, edits_fingerprint(stub.assets[A].edits))]))
+    assert {item["outcome"] for item in document["items"]} == {"verified"}
+    assert stub.assets[A].edits == []
+    (entry,) = harness.queue.fixed(10, 0)["assets"]
+    assert entry["edited"] is False
 
 
 def test_the_fixed_list_pages_newest_fix_first_and_drops_an_undone_or_trashed_asset(tmp_path: Path) -> None:

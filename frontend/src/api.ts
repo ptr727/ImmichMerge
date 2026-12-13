@@ -28,7 +28,8 @@ export function suspectsUrl(query: SuspectQuery, offset: number, limit: number):
 
 export const FIXED_PAGE = 100;
 
-export const fixedImageUrl = (asset: Pick<FixedAsset, "asset_id" | "edits_fingerprint">): string => previewUrl(asset.asset_id, true, `f=${encodeURIComponent(asset.edits_fingerprint)}`);
+export const fixedImageUrl = (asset: Pick<FixedAsset, "asset_id" | "edited" | "edits_fingerprint">): string =>
+  previewUrl(asset.asset_id, asset.edited, `f=${encodeURIComponent(asset.edits_fingerprint)}`);
 
 export class HttpError extends Error {
   readonly status: number;
