@@ -348,12 +348,11 @@ class Workbench:
             checkpoint()
             store = FaceStore(faces, AssignmentSnapshot([], dict.fromkeys(faces.face_ids)))
             del faces
-            prefetched = self._prefetch()
-            assignments = (
-                self._source.load_assignments(prefetched)
-                if isinstance(self._source, PrefetchingSource)
-                else self._source.load_assignments()
-            )
+            if isinstance(self._source, PrefetchingSource):
+                prefetched = self._source.prefetch_assignments()
+                assignments = self._source.load_assignments(prefetched)
+            else:
+                prefetched, assignments = None, self._source.load_assignments()
             checkpoint()
             if self._reconcile(store, assignments) is not None:
                 # The provisional assignments are not a change a reader saw, so a fresh store starts at 0.
