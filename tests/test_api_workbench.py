@@ -1041,9 +1041,8 @@ def test_the_version_cache_makes_one_call_per_burst_and_keeps_a_failure_briefly(
     assert len(calls) == 3
 
 
-def test_landed_asset_ids_are_kept_until_the_journal_commits_a_write(tmp_path: Path) -> None:
+def test_landed_asset_ids_are_kept_until_the_journal_is_written(tmp_path: Path) -> None:
     config_dir = tmp_path / "config"
-    assert state.landed_asset_ids(config_dir) == frozenset()
     queries: list[str] = []
     real_open = state.open_state
 
@@ -1055,7 +1054,7 @@ def test_landed_asset_ids_are_kept_until_the_journal_commits_a_write(tmp_path: P
     try:
         assert state.landed_asset_ids(config_dir) == frozenset()
         assert state.landed_asset_ids(config_dir) == frozenset()
-        assert len(queries) <= 1
+        assert len(queries) == 1
         change = journal(config_dir, "asset-1", ROTATED, [], "verified")
         journal(config_dir, "asset-2", ROTATED, [], "refused")
         before = len(queries)

@@ -1032,3 +1032,43 @@ def test_a_slow_lookup_does_not_hold_the_lock_and_its_answer_reaches_the_read(co
         for thread in searches:
             thread.join(10)
     assert source.reads == [AssignmentPrefetch(["asset-1"], "3.4.2")] * 2
+
+
+class OrderedLookupSource(SlowLookupSource):
+    """A source whose first lookup stalls and answers an older journal than the second."""
+
+    def __init__(self, inner: FaceSource, entered: threading.Event, release: threading.Event) -> None:
+        super().__init__(inner, entered, release)
+        self.lookups = 0
+        self.second_applied = threading.Event()
+
+    def prefetch_assignments(self) -> AssignmentPrefetch:
+        self.lookups += 1
+        if self.lookups == 1:
+            self.entered.set()
+            assert self.release.wait(10)
+            return AssignmentPrefetch(["old"], None)
+        return AssignmentPrefetch(["new"], None)
+
+    def load_assignments(self, prefetched: AssignmentPrefetch | None = None) -> AssignmentSnapshot:
+        if prefetched is not None and prefetched.journaled == ["new"]:
+            self.second_applied.set()
+        return super().load_assignments(prefetched)
+
+
+def test_a_read_that_waited_does_not_apply_lookups_older_than_the_last_read(corpus: Corpus) -> None:
+    entered, release = threading.Event(), threading.Event()
+    source = OrderedLookupSource(FixtureSource(corpus.faces, corpus.assignments), entered, release)
+    bench = Workbench(source)
+    assert bench.load().state == "ready"
+    source.reads.clear()
+    first = threading.Thread(target=bench.refresh)
+    first.start()
+    try:
+        assert entered.wait(10)
+        bench.refresh()
+        assert source.second_applied.is_set()
+    finally:
+        release.set()
+        first.join(10)
+    assert source.reads == [AssignmentPrefetch(["new"], None)] * 2

@@ -211,6 +211,9 @@ class Workbench:
     def __init__(self, source: FaceSource | None = None, unconfigured_reason: str | None = None) -> None:
         self._source = source
         self._lock = threading.Lock()
+        self._prefetch_lock = threading.Lock()
+        self._prefetch_started = 0
+        self._prefetch_applied: tuple[int, AssignmentPrefetch | None] = (0, None)
         self._transition = threading.Lock()
         self._settled = threading.Event()
         self._thread: threading.Thread | None = None
@@ -412,17 +415,34 @@ class Workbench:
         self._is_named = np.empty(0, dtype=np.bool_)
         self._is_hidden = np.empty(0, dtype=np.bool_)
 
-    def _prefetch(self) -> AssignmentPrefetch | None:
-        """The lookups an assignments read needs outside Postgres. The caller holds no lock while it runs.
+    def _prefetch(self) -> tuple[int, AssignmentPrefetch | None]:
+        """The lookups an assignments read needs outside Postgres, numbered by when they began.
 
-        They reach the journal and Immich, which can be slow, so a read takes them before it takes the lock.
+        The caller holds no lock while it runs. They reach the journal and Immich, which can be slow, so a read
+        takes them before it takes the lock.
         """
-        return self._source.prefetch_assignments() if isinstance(self._source, PrefetchingSource) else None
+        with self._prefetch_lock:
+            self._prefetch_started += 1
+            number = self._prefetch_started
+        if not isinstance(self._source, PrefetchingSource):
+            return number, None
+        return number, self._source.prefetch_assignments()
 
-    def _reread(self, store: FaceStore, prefetched: AssignmentPrefetch | None) -> bool:
+    def _current_prefetch(self, taken: tuple[int, AssignmentPrefetch | None]) -> AssignmentPrefetch | None:
+        """The lookups to read with: the given ones, unless a later-numbered read already applied newer ones.
+
+        A read that waited for the lock may hold lookups older than the last read applied, which the journal has
+        since moved past. Caller holds the lock.
+        """
+        if taken[0] < self._prefetch_applied[0]:
+            return self._prefetch_applied[1]
+        self._prefetch_applied = taken
+        return taken[1]
+
+    def _reread(self, store: FaceStore, taken: tuple[int, AssignmentPrefetch | None]) -> bool:
         """Re-read the assignments and bring the face set up to date. Caller holds the lock.
 
-        `prefetched` is what `_prefetch` answered before the lock was taken.
+        `taken` is what `_prefetch` answered before the lock was taken.
 
         New faces are fetched by id and appended, vanished faces are swap-removed, and then the assignments are
         applied. Where the new faces exceed the spare rows, the store is released and a background reload starts,
@@ -430,6 +450,7 @@ class Workbench:
         """
         assert self._source is not None
         source = self._source
+        prefetched = self._current_prefetch(taken)
         assignments = (
             source.load_assignments(prefetched) if isinstance(source, PrefetchingSource) else source.load_assignments()
         )
@@ -483,10 +504,10 @@ class Workbench:
         if self._state in ("error", "cancelled"):
             self.start()
             return self._status
-        prefetched = self._prefetch()
+        taken = self._prefetch()
         with self._lock:
             store, _ = self._ready()
-            self._reread(store, prefetched)
+            self._reread(store, taken)
             del store
             return self._status
 
@@ -498,10 +519,10 @@ class Workbench:
         The `face_ids` of each person named in `every_face_of` is read from the source and holds the faces the store
         leaves out. Every other person's `face_ids` is its store faces, which need no source read of their own.
         """
-        prefetched = self._prefetch()
+        taken = self._prefetch()
         with self._lock:
             store, _ = self._ready()
-            if self._reread(store, prefetched):
+            if self._reread(store, taken):
                 del store
                 raise NotReady(self._state, self._error)
             rows = {pid: store.person_index[pid] for pid in person_ids if pid in store.person_index}
@@ -531,10 +552,10 @@ class Workbench:
 
     def search(self, anchor_id: str, cap: float) -> Searched:
         """Re-read assignments and search, as one step, so the answer matches Immich as of this call."""
-        prefetched = self._prefetch()
+        taken = self._prefetch()
         with self._lock:
             store, engine = self._ready()
-            if self._reread(store, prefetched):
+            if self._reread(store, taken):
                 del store, engine
                 raise NotReady(self._state, self._error)
             try:

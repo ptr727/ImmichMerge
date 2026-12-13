@@ -1,11 +1,10 @@
 """SQLite state kept in the config directory."""
 
 import json
-import os
 import sqlite3
 import threading
-from collections.abc import Callable, Collection, Mapping
-from contextlib import closing
+from collections.abc import Callable, Collection, Iterator, Mapping
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -231,21 +230,24 @@ def interrupt_open_merges(config_dir: Path, sweeps: Mapping[str, SweepHook] | No
     if not (config_dir / "state.db").exists():
         return 0
     hooks: Mapping[str, SweepHook] = {MERGE_KIND: sweep_merge} if sweeps is None else sweeps
-    with closing(open_state(config_dir)) as conn, conn:
-        open_rows = conn.execute(
-            "SELECT id, kind, payload_json, results_json FROM merge_journal WHERE outcome IS NULL"
-        ).fetchall()
-        finished = now()
-        for journal_id, kind, payload_json, results_json in open_rows:
-            results: dict[str, Any] = json.loads(results_json)
-            hook = hooks.get(kind)
-            if hook is not None:
-                results = hook(conn, journal_id, json.loads(payload_json), results)
-            conn.execute(
-                "UPDATE merge_journal SET outcome = 'interrupted', finished_at = ?, results_json = ? WHERE id = ?",
-                (finished, json.dumps(results), journal_id),
-            )
-        return len(open_rows)
+    try:
+        with closing(open_state(config_dir)) as conn, conn:
+            open_rows = conn.execute(
+                "SELECT id, kind, payload_json, results_json FROM merge_journal WHERE outcome IS NULL"
+            ).fetchall()
+            finished = now()
+            for journal_id, kind, payload_json, results_json in open_rows:
+                results: dict[str, Any] = json.loads(results_json)
+                hook = hooks.get(kind)
+                if hook is not None:
+                    results = hook(conn, journal_id, json.loads(payload_json), results)
+                conn.execute(
+                    "UPDATE merge_journal SET outcome = 'interrupted', finished_at = ?, results_json = ? WHERE id = ?",
+                    (finished, json.dumps(results), journal_id),
+                )
+            return len(open_rows)
+    finally:
+        _journal_changed(config_dir)
 
 
 _MERGE_COLUMNS = "id, created_at, finished_at, anchor_person_id, mode, outcome, results_json, kind"
@@ -622,7 +624,7 @@ def journal_change(config_dir: Path, change: NewChange, *, clear_proposal: bool)
     A live change clears the proposal, since a turn is relative to the edits it was proposed against.
     A dry run clears nothing.
     """
-    with closing(open_state(config_dir)) as conn:
+    with closing(open_state(config_dir)) as conn, _noting_journal_change(config_dir):
         _begin(conn)
         try:
             cursor = conn.execute(
@@ -662,7 +664,7 @@ def _clear_proposal(conn: sqlite3.Connection, asset_id: str) -> None:
 
 def set_change_outcome(config_dir: Path, change_id: int, outcome: str, detail: str | None) -> None:
     """Record a change's outcome in place, on the row step 5 journaled, which `change_mark`'s race guard relies on."""
-    with closing(open_state(config_dir)) as conn, conn:
+    with closing(open_state(config_dir)) as conn, _noting_journal_change(config_dir), conn:
         conn.execute("UPDATE asset_edit_changes SET outcome = ?, detail = ? WHERE id = ?", (outcome, detail, change_id))
 
 
@@ -713,50 +715,56 @@ def asset_changes(
     return found
 
 
-_CHANGE_COUNTER_OFFSET = 24
-_landed_lock = threading.Lock()
-_landed_cache: dict[Path, tuple[tuple[int, int], frozenset[str]]] = {}
+_generation_lock = threading.Lock()
+_generations: dict[Path, int] = {}
+_landed_cache: dict[Path, tuple[int, frozenset[str]]] = {}
 
 
-def _journal_version(config_dir: Path) -> tuple[int, int] | None:
-    """The change counter in state.db's header and the file size, or None where unreadable.
+def _generation(config_dir: Path) -> int:
+    with _generation_lock:
+        return _generations.get(config_dir.resolve(), 0)
 
-    Every committed write increments the counter, in the default rollback-journal mode state.db runs in.
-    A reader that sees it unchanged knows no write has committed since.
+
+def _journal_changed(config_dir: Path) -> None:
+    """Note that the journal's changes were written, so the kept landed assets are read again.
+
+    Every writer of `asset_edit_changes` calls it once its transaction has ended, whether it committed or not.
+    This process is the only writer of state.db, and a header read would drop SQLite's own file locks.
     """
+    with _generation_lock:
+        key = config_dir.resolve()
+        _generations[key] = _generations.get(key, 0) + 1
+
+
+@contextmanager
+def _noting_journal_change(config_dir: Path) -> Iterator[None]:
+    """Run a write of the journal's changes, and note it once its transaction has ended."""
     try:
-        with (config_dir / "state.db").open("rb") as handle:
-            header = handle.read(_CHANGE_COUNTER_OFFSET + 4)
-            size = os.fstat(handle.fileno()).st_size
-    except OSError:
-        return None
-    if len(header) < _CHANGE_COUNTER_OFFSET + 4:
-        return None
-    return int.from_bytes(header[_CHANGE_COUNTER_OFFSET:], "big"), size
+        yield
+    finally:
+        _journal_changed(config_dir)
 
 
 def landed_asset_ids(config_dir: Path) -> frozenset[str]:
     """The assets the journal holds a landed change for, without decoding any change.
 
-    The answer is kept until state.db commits a write, which `_journal_version` notices, so a burst of reads queries
-    the journal once. The version is read before the query, so a write racing the query only costs one more query.
+    The answer is kept until a writer notes a change, so a burst of reads queries the journal once.
+    The generation is read before the query, so a write racing the query only costs one more query.
     """
-    version = _journal_version(config_dir)
+    generation = _generation(config_dir)
     key = config_dir.resolve()
-    if version is not None:
-        with _landed_lock:
-            cached = _landed_cache.get(key)
-        if cached is not None and cached[0] == version:
-            return cached[1]
+    with _generation_lock:
+        cached = _landed_cache.get(key)
+    if cached is not None and cached[0] == generation:
+        return cached[1]
     marks = ", ".join("?" for _ in LANDED_OUTCOMES)
     with closing(open_state(config_dir)) as conn:
         rows = conn.execute(
             f"SELECT DISTINCT asset_id FROM asset_edit_changes WHERE outcome IN ({marks})", LANDED_OUTCOMES
         ).fetchall()
     found = frozenset(str(row[0]) for row in rows)
-    if version is not None:
-        with _landed_lock:
-            _landed_cache[key] = (version, found)
+    with _generation_lock:
+        _landed_cache[key] = (generation, found)
     return found
 
 
