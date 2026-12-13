@@ -12,15 +12,22 @@ const FACES_SHOWN = 12;
 const PREVIEW = 112;
 const CROP = 44;
 
-export type Selection = ReadonlyMap<string, FixedAsset>;
+export interface Selected {
+  asset: FixedAsset;
+  offset: number;
+}
 
-export function reconcileSelection(selected: Selection, read: readonly FixedAsset[]): Selection {
-  let next: Map<string, FixedAsset> | null = null;
-  for (const asset of read) {
-    if (!selected.has(asset.asset_id)) continue;
+export type Selection = ReadonlyMap<string, Selected>;
+
+export function reconcileSelection(selected: Selection, read: readonly FixedAsset[], offset: number): Selection {
+  const listed = new Map(read.map((asset) => [asset.asset_id, asset]));
+  let next: Map<string, Selected> | null = null;
+  for (const [id, entry] of selected) {
+    const asset = listed.get(id);
+    if (asset === undefined && entry.offset !== offset) continue;
     next ??= new Map(selected);
-    if (asset.ready) next.set(asset.asset_id, asset);
-    else next.delete(asset.asset_id);
+    if (asset?.ready) next.set(id, { asset, offset });
+    else next.delete(id);
   }
   return next ?? selected;
 }
@@ -228,7 +235,7 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
             return;
           }
           setRead((previous) => ({ generation: previous.generation + 1, page, offset, error: null }));
-          setSelected((previous) => reconcileSelection(previous, page.assets));
+          setSelected((previous) => reconcileSelection(previous, page.assets, offset));
         },
         (error: unknown) => {
           if (isAbort(error)) return;
@@ -246,20 +253,23 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
     };
   }, [offset, version, refreshKey]);
 
-  const toggle = useCallback((asset: FixedAsset) => {
-    setSelected((previous) => {
-      const next = new Map(previous);
-      if (next.has(asset.asset_id)) next.delete(asset.asset_id);
-      else if (asset.ready) next.set(asset.asset_id, asset);
-      return next;
-    });
-  }, []);
+  const toggle = useCallback(
+    (asset: FixedAsset) => {
+      setSelected((previous) => {
+        const next = new Map(previous);
+        if (next.has(asset.asset_id)) next.delete(asset.asset_id);
+        else if (asset.ready) next.set(asset.asset_id, { asset, offset });
+        return next;
+      });
+    },
+    [offset],
+  );
 
   const { generation, page, error } = read;
   const current = page !== null && read.offset === offset;
   const assets = useMemo(() => (current ? page.assets : []), [current, page]);
   const readyHere = assets.filter((asset) => asset.ready);
-  const chosen = [...selected.values()];
+  const chosen = [...selected.values()].map((entry) => entry.asset);
   const mode = status === null ? null : detectionMode(status);
   const total = page?.total ?? null;
   const last = total === null ? 0 : Math.min(offset + FIXED_PAGE, total);
@@ -267,7 +277,7 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
   const selectReady = () =>
     setSelected((previous) => {
       const next = new Map(previous);
-      for (const asset of readyHere) next.set(asset.asset_id, asset);
+      for (const asset of readyHere) next.set(asset.asset_id, { asset, offset });
       return next;
     });
   const onDone = (rows: JobRequest[], assetIds: string[]) => {

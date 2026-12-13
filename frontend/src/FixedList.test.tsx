@@ -91,16 +91,18 @@ describe("the fixed list's words", () => {
     );
   });
 
-  it("keeps a selection the read still finds ready, with the read's own data, and drops one no longer ready", () => {
+  it("keeps a selection its page's read still finds ready, with the read's own data, and drops one no longer ready or listed", () => {
     const selected = new Map([
-      [id(1), fixedAsset(1)],
-      [id(2), fixedAsset(2)],
-      [id(9), fixedAsset(9)],
+      [id(1), { asset: fixedAsset(1), offset: 0 }],
+      [id(2), { asset: fixedAsset(2), offset: 0 }],
+      [id(4), { asset: fixedAsset(4), offset: 0 }],
+      [id(9), { asset: fixedAsset(9), offset: 100 }],
     ]);
-    const next = reconcileSelection(selected, [fixedAsset(1, { face_count: 4 }), fixedAsset(2, { ready: false }), fixedAsset(3)]);
+    const next = reconcileSelection(selected, [fixedAsset(1, { face_count: 4 }), fixedAsset(2, { ready: false }), fixedAsset(3)], 0);
     expect([...next.keys()]).toEqual([id(1), id(9)]);
-    expect(next.get(id(1))?.face_count).toBe(4);
-    expect(reconcileSelection(selected, [fixedAsset(3)])).toBe(selected);
+    expect(next.get(id(1))?.asset.face_count).toBe(4);
+    const kept = new Map([[id(9), { asset: fixedAsset(9), offset: 100 }]]);
+    expect(reconcileSelection(kept, [fixedAsset(3)], 0)).toBe(kept);
   });
 });
 
