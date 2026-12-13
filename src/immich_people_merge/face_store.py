@@ -129,10 +129,13 @@ class AssignmentPrefetch:
     """What an assignments read needs from outside Postgres: the journaled assets, and the Immich version for them.
 
     `immich_version` is None where no asset is journaled, and where the version could not be read.
+    `sequence` numbers the journal reads in the order they happened, so a later one holds the newer journal.
+    A source that does not number them leaves it 0.
     """
 
     journaled: Sequence[str]
     immich_version: str | None
+    sequence: int = 0
 
 
 @runtime_checkable

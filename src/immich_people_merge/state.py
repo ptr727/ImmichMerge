@@ -675,7 +675,7 @@ def set_ready(config_dir: Path, change_id: int, *, expired: bool = False) -> tup
     An expired change also gains `REDRAW_EXPIRED` in its detail, after any detail its outcome recorded.
     """
     stamp = now()
-    with closing(open_state(config_dir)) as conn, conn:
+    with closing(open_state(config_dir)) as conn, _noting_journal_change(config_dir), conn:
         conn.execute(
             "UPDATE asset_edit_changes SET ready_at = ?, "
             "detail = CASE WHEN ? THEN coalesce(detail || '; ', '') || ? ELSE detail END "

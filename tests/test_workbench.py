@@ -1047,8 +1047,8 @@ class OrderedLookupSource(SlowLookupSource):
         if self.lookups == 1:
             self.entered.set()
             assert self.release.wait(10)
-            return AssignmentPrefetch(["old"], None)
-        return AssignmentPrefetch(["new"], None)
+            return AssignmentPrefetch(["old"], None, 1)
+        return AssignmentPrefetch(["new"], None, 2)
 
     def load_assignments(self, prefetched: AssignmentPrefetch | None = None) -> AssignmentSnapshot:
         if prefetched is not None and prefetched.journaled == ["new"]:
@@ -1071,4 +1071,4 @@ def test_a_read_that_waited_does_not_apply_lookups_older_than_the_last_read(corp
     finally:
         release.set()
         first.join(10)
-    assert source.reads == [AssignmentPrefetch(["new"], None)] * 2
+    assert source.reads == [AssignmentPrefetch(["new"], None, 2)] * 2

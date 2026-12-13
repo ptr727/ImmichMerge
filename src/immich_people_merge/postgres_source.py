@@ -6,6 +6,7 @@ with numpy, never one Python float per value.
 """
 
 import struct
+import threading
 import time
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
@@ -287,6 +288,8 @@ class PostgresSource:
         self._url = url
         self._journaled = journaled
         self._server_version = server_version
+        self._sequence_lock = threading.Lock()
+        self._sequence = 0
         self._owner: str | None = None
         self._resolver: Callable[[], str] | None = None
         if callable(owner):
@@ -374,8 +377,11 @@ class PostgresSource:
 
     def prefetch_assignments(self) -> AssignmentPrefetch:
         """The journaled assets, and the Immich version where any is journaled. It reads no Postgres."""
-        journaled = sorted(self._journaled())
-        return AssignmentPrefetch(journaled, self._server_version() if journaled else None)
+        with self._sequence_lock:
+            journaled = sorted(self._journaled())
+            self._sequence += 1
+            sequence = self._sequence
+        return AssignmentPrefetch(journaled, self._server_version() if journaled else None, sequence)
 
     def load_assignments(self, prefetched: AssignmentPrefetch | None = None) -> AssignmentSnapshot:
         """The owner's people, the person of every store face, None for a loose one, and the rotate-edited assets.

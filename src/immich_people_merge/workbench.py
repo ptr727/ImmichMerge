@@ -211,9 +211,7 @@ class Workbench:
     def __init__(self, source: FaceSource | None = None, unconfigured_reason: str | None = None) -> None:
         self._source = source
         self._lock = threading.Lock()
-        self._prefetch_lock = threading.Lock()
-        self._prefetch_started = 0
-        self._prefetch_applied: tuple[int, AssignmentPrefetch | None] = (0, None)
+        self._prefetch_applied: AssignmentPrefetch | None = None
         self._transition = threading.Lock()
         self._settled = threading.Event()
         self._thread: threading.Thread | None = None
@@ -415,31 +413,27 @@ class Workbench:
         self._is_named = np.empty(0, dtype=np.bool_)
         self._is_hidden = np.empty(0, dtype=np.bool_)
 
-    def _prefetch(self) -> tuple[int, AssignmentPrefetch | None]:
-        """The lookups an assignments read needs outside Postgres, numbered by when they began.
+    def _prefetch(self) -> AssignmentPrefetch | None:
+        """The lookups an assignments read needs outside Postgres. The caller holds no lock while it runs.
 
-        The caller holds no lock while it runs. They reach the journal and Immich, which can be slow, so a read
-        takes them before it takes the lock.
+        They reach the journal and Immich, which can be slow, so a read takes them before it takes the lock.
         """
-        with self._prefetch_lock:
-            self._prefetch_started += 1
-            number = self._prefetch_started
-        if not isinstance(self._source, PrefetchingSource):
-            return number, None
-        return number, self._source.prefetch_assignments()
+        return self._source.prefetch_assignments() if isinstance(self._source, PrefetchingSource) else None
 
-    def _current_prefetch(self, taken: tuple[int, AssignmentPrefetch | None]) -> AssignmentPrefetch | None:
-        """The lookups to read with: the given ones, unless a later-numbered read already applied newer ones.
+    def _current_prefetch(self, taken: AssignmentPrefetch | None) -> AssignmentPrefetch | None:
+        """The lookups to read with: the given ones, unless a read already applied lookups of a newer journal read.
 
-        A read that waited for the lock may hold lookups older than the last read applied, which the journal has
-        since moved past. Caller holds the lock.
+        A read that waited for the lock may hold lookups the journal has since moved past. Caller holds the lock.
         """
-        if taken[0] < self._prefetch_applied[0]:
-            return self._prefetch_applied[1]
+        if taken is None:
+            return None
+        applied = self._prefetch_applied
+        if applied is not None and taken.sequence < applied.sequence:
+            return applied
         self._prefetch_applied = taken
-        return taken[1]
+        return taken
 
-    def _reread(self, store: FaceStore, taken: tuple[int, AssignmentPrefetch | None]) -> bool:
+    def _reread(self, store: FaceStore, taken: AssignmentPrefetch | None) -> bool:
         """Re-read the assignments and bring the face set up to date. Caller holds the lock.
 
         `taken` is what `_prefetch` answered before the lock was taken.
