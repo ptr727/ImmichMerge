@@ -1120,10 +1120,23 @@ def test_a_read_that_met_a_loading_store_takes_its_lookups_again_once_ready(
 
     def raced_prefetch() -> AssignmentPrefetch | None:
         calls.append(1)
-        return None if len(calls) == 1 else real_prefetch()
+        if len(calls) == 1:
+            return None
+        assert not bench._lock.locked()
+        return real_prefetch()
 
     monkeypatch.setattr(bench, "_prefetch", raced_prefetch)
     bench.refresh()
     assert len(calls) == 2
     assert source.lookups == 2
     assert [read.journaled for read in source.reads if read is not None] == [["lookup-2"]]
+
+
+def test_a_read_on_a_store_that_is_not_ready_is_refused_without_taking_lookups(corpus: Corpus) -> None:
+    source = AscendingLookupSource(FixtureSource(corpus.faces, corpus.assignments))
+    bench = Workbench(source)
+    with pytest.raises(NotReady):
+        bench.search(corpus.largest_person[0], 0.6)
+    with pytest.raises(NotReady):
+        bench.merge_view([], [])
+    assert source.lookups == 0
