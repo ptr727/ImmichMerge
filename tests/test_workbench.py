@@ -387,6 +387,10 @@ def test_the_journal_fingerprint_follows_the_assignments_read_and_its_version(
     assert bench.asset_faces(asset_id).journal_fingerprint == expected
     other = next(asset.id for asset in corpus.faces.assets if asset.id != asset_id)
     assert bench.asset_faces(other).journal_fingerprint is None
+    person = corpus.assignments.face_person[face_id]
+    assert person is not None
+    rows = bench.person_faces(person, limit=10_000).faces
+    assert all(row.journal_fingerprint == (expected if row.asset_id == asset_id else None) for row in rows)
     source.assignments = corpus.assignments
     bench.refresh()
     assert bench.face(face_id).journal_fingerprint is None

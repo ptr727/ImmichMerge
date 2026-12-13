@@ -182,8 +182,7 @@ class _Lookup:
         row = self.face_index.get(face_id)
         if row is None:
             raise UnknownIdError(face_id)
-        found = _face_row(self, face_id, row)
-        return replace(found, journal_fingerprint=self.journal_fingerprints.get(found.asset_id))
+        return _face_row(self, face_id, row, self.journal_fingerprints)
 
 
 @dataclass(frozen=True)
@@ -625,8 +624,11 @@ class Workbench:
                 keys = times
             order = np.lexsort((rows, keys))
             page = rows[order][:limit]
+            journal = journal_fingerprints(store)
             return PersonFaces(
-                person_id, int(rows.size), tuple(_face_row(store, store.face_ids[int(row)], int(row)) for row in page)
+                person_id,
+                int(rows.size),
+                tuple(_face_row(store, store.face_ids[int(row)], int(row), journal) for row in page),
             )
 
     def asset_faces(self, asset_id: str) -> AssetFaces:
@@ -742,8 +744,11 @@ class _FaceRows(Protocol):
     def asset_edits(self) -> Mapping[str, AssetEdit]: ...
 
 
-def _face_row(rows: _FaceRows, face_id: str, row: int) -> FaceRow:
-    """The one place a `FaceRow` is built, so every reader of a face sees the same fields."""
+def _face_row(rows: _FaceRows, face_id: str, row: int, journal: Mapping[str, str]) -> FaceRow:
+    """The one place a `FaceRow` is built, so every reader of a face sees the same fields.
+
+    `journal` is the journal fingerprints `journal_fingerprints` gives for the same read as `rows`.
+    """
     asset = rows.assets[int(rows.face_asset[row])]
     box = rows.boxes[row]
     return FaceRow(
@@ -754,6 +759,7 @@ def _face_row(rows: _FaceRows, face_id: str, row: int) -> FaceRow:
         image_height=int(rows.image_sizes[row][1]),
         photo_date=asset.local_datetime,
         edit=rows.asset_edits.get(asset.id),
+        journal_fingerprint=journal.get(asset.id),
     )
 
 

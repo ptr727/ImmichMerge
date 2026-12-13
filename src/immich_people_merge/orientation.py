@@ -45,7 +45,7 @@ from immich_people_merge.merge import EARLIER_FAILURE, Mode, Run, RunKind, RunMa
 from immich_people_merge.postgres_source import OwnerLookupError, read_edit_lists
 from immich_people_merge.state import EditChange, NewChange, Proposal, Suspect
 from immich_people_merge.tested_versions import PRE_EDIT_DETECTION_VERSION, parse_version, write_refusal
-from immich_people_merge.workbench import matching_change
+from immich_people_merge.workbench import journal_space, matching_change
 
 Source = Literal["duplicates", "import", "search", "flag"]
 Status = Literal["pending", "dismissed", "fixed", "partner fixed"]
@@ -348,11 +348,13 @@ def edited_space_faces(
     angle = rotate_angle(live)
     if angle == 0:
         return []
-    if current is not None:
-        journaled = set(current.face_ids)
-        return [face.face_id for face in faces if face.face_id not in journaled]
+    journaled = None if current is None else frozenset(current.face_ids)
     edit = AssetEdit(angle, size[0], size[1])
-    return [face.face_id for face in faces if plan_crop((face.width, face.height), edit).edited]
+    return [
+        face.face_id
+        for face in faces
+        if plan_crop((face.width, face.height), edit, journal_space(face.face_id, journaled)).edited
+    ]
 
 
 def detection_running(queues: list[dict[str, Any]]) -> bool:

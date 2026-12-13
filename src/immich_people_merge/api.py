@@ -271,12 +271,7 @@ def _permissions(deps: Dependencies, key: str | None, name: str) -> tuple[list[s
         return None, f"Reading the {name}'s permissions: {error}"
 
 
-def _server_version_or_none(deps: Dependencies) -> str | None:
-    """The Immich version read now with the main key, or None when it cannot be read."""
-    return _read_server_version(deps.env, deps.client_factory)
-
-
-def _read_server_version(env: Environment, client_factory: ClientFactory) -> str | None:
+def _server_version_or_none(env: Environment, client_factory: ClientFactory) -> str | None:
     """The Immich version read now with the main key, or None when it cannot be read."""
     if env.immich_url is None:
         return None
@@ -296,7 +291,9 @@ def _gates(deps: Dependencies) -> Gates:
         writes_allowed=deps.settings.get().allow_immich_config_writes,
         admin_error=admin_error,
         user_error=user_error,
-        version_refusal=write_refusal(lambda: _server_version_or_none(deps), deps.env.allow_untested_version),
+        version_refusal=write_refusal(
+            lambda: _server_version_or_none(deps.env, deps.client_factory), deps.env.allow_untested_version
+        ),
     )
 
 
@@ -499,7 +496,7 @@ def create_app(deps: Dependencies) -> FastAPI:
             tool_settings,
             key_permissions,
             immich_client,
-            lambda: _server_version_or_none(deps),
+            lambda: _server_version_or_none(deps.env, deps.client_factory),
             deps.env.allow_untested_version,
         ),
         runs,
@@ -542,7 +539,7 @@ def create_app(deps: Dependencies) -> FastAPI:
                 runs,
                 lambda: deps.settings.get().dry_run,
                 key_permissions,
-                lambda: _server_version_or_none(deps),
+                lambda: _server_version_or_none(deps.env, deps.client_factory),
                 deps.env.allow_untested_version,
                 deps.env.immich_external_url,
                 face_detection_running,
@@ -928,7 +925,7 @@ def _database_reads(env: Environment, client_factory: ClientFactory) -> tuple[Po
         env.database_url,
         owner,
         journaled=lambda: _journaled_assets(env.config_dir),
-        server_version=lambda: _read_server_version(env, client_factory),
+        server_version=lambda: _server_version_or_none(env, client_factory),
     )
     return source, PostgresSuspectReads(env.database_url, owner)
 
