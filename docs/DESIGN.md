@@ -1649,6 +1649,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
 - **The admin key with `adminConfig.read`.**
   A scan reads `machineLearning.enabled`, `machineLearning.clip.enabled`, `machineLearning.clip.modelName`, and `machineLearning.urls` through `GET /admin/config`, which the tool already calls.
   Without the admin key the source is unavailable, and the tab says why.
+  A config read refused with 401 or 403 answers 503 naming `adminConfig.read`, and any other failed read answers 502 with Immich's reason.
   A scan refuses where machine learning or CLIP is off, naming the setting.
 - **The service's URL.**
   The tool tries the `machineLearning.urls` entries in order, the first that answers `/ping` winning.
@@ -1674,7 +1675,9 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   With it are kept the ids of five reference assets from its training sample, and the service's answers for their unturned PNGs.
   Each scan re-encodes those five, and where their median cosine to the kept answers falls below the model check's floor, it trains a new classifier.
   So a change of the service's model files retires a classifier trained on the old ones, even where the stored embeddings were renewed to match.
-  A reference asset whose preview can no longer be fetched counts as below the floor in that median.
+  A reference asset whose preview answers 404 counts as below the floor in that median.
+  A 5xx or a timeout on a reference ends the scan instead, and retires nothing.
+  A classifier is replaced only when its successor is stored, so a failed retrain leaves the old one in place.
   So enough deleted references retire the classifier too.
 - **Training.**
   It samples up to 2,000 of the owner's assets that the owner-scoped read admits.
@@ -1695,7 +1698,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   The scan first counts the owner's admitted assets with a `smart_search` row and no edit.
   Where there are none, it ends saying there is nothing to score, before the model check or any training.
   Where there are fewer than five, it ends saying there are too few to check the model against.
-  Training needs at least 100 assets it can sample, the rule below that also leaves out queued assets.
+  Training needs at least 100 assets it can sample under the training rule above, which also leaves out queued assets.
   Fewer ends the scan saying there are too few to train on, so the held-out fifth and the five references always exist.
 - **The model check.**
   Before it trains or scans, the scan re-encodes unturned previews, sent as fetched.
@@ -1794,7 +1797,8 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   A `Run` is bound to a `merge_journal` row and runs in `RunManager`'s one slot.
   Training alone can take many minutes, and holding that slot would block every merge, apply, and undo for that long.
   The scan writes nothing to Immich, so it has nothing to journal, and its progress lives in memory.
-  A restart loses a running scan, and the next one starts again, skipping every candidate `clip_checks` already holds.
+  A restart loses a running scan, and the next one starts again.
+  It skips every candidate `clip_checks` holds for the current classifier.
 - Running it on a schedule is #182.
 
 **Known limits.**
