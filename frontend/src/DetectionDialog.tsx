@@ -44,7 +44,7 @@ export function detectionWarnings(assets: readonly FixedAsset[], version: string
     found.push(
       listedWarning(
         "below-4",
-        `${subject} There a new box is stored in the edited space, so it rarely overlaps a face from before the fix, and most or all existing machine-learning faces on these photos are deleted. Immich's own views also draw the new boxes off their faces.`,
+        `${subject} On such a version a new box is stored in the edited space, so it rarely overlaps a face from before the fix, and most or all existing machine-learning faces on these photos are deleted. Immich's own views also draw the new boxes off their faces.`,
       ),
       listedWarning(
         "undo",

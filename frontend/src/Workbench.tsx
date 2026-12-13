@@ -3,7 +3,7 @@ import Busy from "./Busy";
 import CandidateGrid, { DENSITIES, GAP, PAD, type Density, type Reveal } from "./CandidateGrid";
 import DistanceSlider from "./DistanceSlider";
 import { Chip, Segmented, chip } from "./controls";
-import { faceUrl, getJson } from "./api";
+import { faceUrl, getJson, readCurrentRun } from "./api";
 import { PanelIcon } from "./icons";
 import Inspector from "./Inspector";
 import Lightbox from "./Lightbox";
@@ -403,7 +403,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
   useEffect(() => {
     const controller = new AbortController();
     // A 404 means no run is going, and any other failure leaves the workbench as it is.
-    getJson<ActiveRun>("/api/merge/current", controller.signal).then(onCurrent, () => undefined);
+    readCurrentRun(controller.signal).then(onCurrent, () => undefined);
     return () => controller.abort();
   }, [onCurrent]);
 

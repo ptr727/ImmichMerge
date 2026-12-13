@@ -113,9 +113,11 @@ export async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> 
   return (await response.json()) as T;
 }
 
+export const isNotFound = (error: unknown): boolean => (error instanceof ApiError || error instanceof HttpError) && error.status === 404;
+
 export const readCurrentRun = (signal?: AbortSignal): Promise<ActiveRun | null> =>
   getJsonDetailed<ActiveRun>("/api/merge/current", signal).catch((error: unknown) => {
-    if (error instanceof ApiError && error.status === 404) return null;
+    if (isNotFound(error)) return null;
     throw error;
   });
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { ApiError, HttpError, getJson, isAbort, messageOf, postJson } from "./api";
+import { ApiError, HttpError, getJson, isAbort, isNotFound, messageOf, postJson } from "./api";
 import { isCurrentResponse } from "./logic";
 import { shortId } from "./merge";
 import { PEOPLE_PAGE, missingPages, pagesForRange, peopleUrl, queryKey } from "./people";
@@ -414,7 +414,7 @@ function usePollLoop<T>(url: string | null, onAnswer: (value: T) => boolean, onM
         },
         (failure: unknown) => {
           if (!active || isAbort(failure)) return;
-          if (onMissing !== null && failure instanceof HttpError && failure.status === 404) {
+          if (onMissing !== null && isNotFound(failure)) {
             setError(null);
             onMissing();
             return;
