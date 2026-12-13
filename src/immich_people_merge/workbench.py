@@ -426,17 +426,20 @@ class Workbench:
         """The lookups an assignments read needs outside Postgres. The caller holds no lock while it runs.
 
         They reach the journal and Immich, which can be slow, so a read takes them before it takes the lock.
+        A read that finds the store not ready takes none, since it is refused at once.
         """
-        return self._source.prefetch_assignments() if isinstance(self._source, PrefetchingSource) else None
+        if self._state != "ready" or not isinstance(self._source, PrefetchingSource):
+            return None
+        return self._source.prefetch_assignments()
 
     def _current_prefetch(self, taken: AssignmentPrefetch | None) -> AssignmentPrefetch | None:
         """The lookups to read with: the given ones, unless a read already applied lookups of a newer journal read.
 
         A read that waited for the lock may hold lookups the journal has since moved past. Caller holds the lock.
         """
-        if taken is None:
-            return None
         applied = self._prefetch_applied
+        if taken is None:
+            return applied
         if applied is not None and taken.sequence < applied.sequence:
             return applied
         self._prefetch_applied = taken
