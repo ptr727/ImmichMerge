@@ -1,0 +1,191 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import FixedList, { detectionNote, faceCounts, readinessText, reconcileSelection } from "./FixedList";
+import { IdleObserver } from "./testStubs";
+import type { FixedAsset, FixedPage, JobRequest, Status } from "./types";
+
+const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+function fixedAsset(n: number, patch: Partial<FixedAsset> = {}): FixedAsset {
+  return {
+    asset_id: id(n),
+    width: 300,
+    height: 400,
+    edits_fingerprint: `fp-${n}`,
+    change_id: n,
+    current_change_id: n,
+    ready_at: "2026-01-01T00:00:00+00:00",
+    redraw_expired: false,
+    ready: true,
+    faces: [],
+    face_count: 0,
+    named_face_count: 0,
+    journaled_face_count: 0,
+    ...patch,
+  };
+}
+
+function row(n: number, assetIds: string[], outcome: JobRequest["outcome"], detail: string | null = null): JobRequest {
+  return { id: n, created_at: "2026-01-01T00:00:00+00:00", name: "refresh-faces", asset_ids: assetIds, mode: "live", immich_version: "3.4.2", outcome, detail };
+}
+
+const status: Status = {
+  tool: { version: "1.2.3", config_dir: "/config", settings_error: null },
+  settings: { schema_version: 1, default_distance_cap: 0.6, merge_chunk_size: 50, dry_run: true, theme: "dark", allow_immich_config_writes: false },
+  immich: { url: "http://immich.example.invalid", external_url: null, reachable: true, version: "3.4.2", error: null },
+  key: { present: true, permissions: ["asset.read"], error: null },
+  admin_key: { present: false, permissions: null, error: null },
+  modes: { merge_enabled: true, settings_readable: false, settings_writable: false },
+  version_check: { tested_lowest: "3.4.2", tested_highest: "4.0.0", in_range: true, override: false, merge_allowed: true },
+  database: { reachable: true, schema_ok: true, missing: [], counts: {}, error: null },
+};
+
+const answer = (code: number, body: unknown) =>
+  Promise.resolve({ ok: code < 300, status: code, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", IdleObserver);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("the fixed list's words", () => {
+  it("counts an asset's faces, named and journaled, and says why one is not ready", () => {
+    expect(faceCounts(fixedAsset(1))).toBe("No faces");
+    expect(faceCounts(fixedAsset(1, { face_count: 3, named_face_count: 1, journaled_face_count: 2 }))).toBe("3 faces, 1 on named people, 2 from before the fix");
+    expect(readinessText(fixedAsset(1))).toBe("Ready for face detection");
+    expect(readinessText(fixedAsset(1, { ready: false, ready_at: null }))).toBe("Waiting for Immich to draw the new preview");
+    expect(readinessText(fixedAsset(1, { ready: false, redraw_expired: true }))).toMatch(/^Immich's redraw was not seen within a day/);
+  });
+
+  it("says what each chunk's outcome did, and which photos no chunk reached", () => {
+    expect(detectionNote([row(1, [id(1), id(2)], "simulated")], [id(1), id(2)])).toEqual({
+      text: "Face detection was simulated for 2 photos, and nothing was sent to Immich.",
+      failed: false,
+    });
+    const mixed = detectionNote([row(1, [id(1)], "sent"), row(2, [id(2)], "refused", "Immich answered 400: Bad Request"), row(3, [id(3)], "unknown")], [id(1), id(2), id(3), id(4)]);
+    expect(mixed.failed).toBe(true);
+    expect(mixed.text).toBe(
+      [
+        "Face detection was requested for 1 photo. Immich runs it in its own time, and Refresh brings the new faces in.",
+        "Immich refused the request for 1 photo: Immich answered 400: Bad Request",
+        "Immich gave no answer for 1 photo, and may have queued it.",
+        "1 photo was not sent, since a chunk with no answer ended the request.",
+      ].join(" "),
+    );
+  });
+
+  it("keeps a selection the read still finds ready, with the read's own data, and drops one no longer ready", () => {
+    const selected = new Map([
+      [id(1), fixedAsset(1)],
+      [id(2), fixedAsset(2)],
+      [id(9), fixedAsset(9)],
+    ]);
+    const next = reconcileSelection(selected, [fixedAsset(1, { face_count: 4 }), fixedAsset(2, { ready: false }), fixedAsset(3)]);
+    expect([...next.keys()]).toEqual([id(1), id(9)]);
+    expect(next.get(id(1))?.face_count).toBe(4);
+    expect(reconcileSelection(selected, [fixedAsset(3)])).toBe(selected);
+  });
+});
+
+describe("FixedList", () => {
+  function serve(pages: () => Promise<unknown>, detection: () => Promise<unknown> = () => answer(200, [])) {
+    const posts: unknown[] = [];
+    const reads: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url.startsWith("/api/orientation/fixed")) {
+          reads.push(url);
+          return pages();
+        }
+        if (url === "/api/orientation/refresh-faces" && init?.method === "POST") {
+          posts.push(JSON.parse(String(init.body)));
+          return detection();
+        }
+        return answer(404, { detail: "not here" });
+      }),
+    );
+    return { posts, reads };
+  }
+
+  const page: FixedPage = {
+    total: 2,
+    assets: [
+      fixedAsset(1, {
+        faces: [
+          { face_id: "face-a", named: true, journaled: true },
+          { face_id: "face-b", named: false, journaled: false },
+        ],
+        face_count: 2,
+        named_face_count: 1,
+        journaled_face_count: 1,
+      }),
+      fixedAsset(2, { ready: false, ready_at: null }),
+    ],
+  };
+
+  it("lists each fixed photo with its faces, offers only a ready one, and sends the confirmed request", async () => {
+    const { posts, reads } = serve(
+      () => answer(200, page),
+      () => answer(200, [row(1, [id(1)], "simulated")]),
+    );
+    render(<FixedList lead={null} panel={null} status={status} externalUrl="http://immich.example.invalid" refreshKey={0} runActive={false} />);
+    expect((await screen.findByTestId("fixed-count")).textContent).toBe("2 fixed photos");
+    expect(reads[0]).toBe("/api/orientation/fixed?limit=100&offset=0");
+    const first = screen.getByRole("article", { name: "Photo 000001" });
+    expect(within(first).getByTestId("fixed-counts").textContent).toBe("2 faces, 1 on named people, 1 from before the fix");
+    expect(first.querySelectorAll('[data-testid="fixed-face"]')).toHaveLength(2);
+    expect(within(first).getByRole("link", { name: "Open in Immich" }).getAttribute("href")).toBe(`http://immich.example.invalid/photos/${id(1)}`);
+    const second = screen.getByRole("article", { name: "Photo 000002" });
+    expect((within(second).getByRole("checkbox") as HTMLInputElement).disabled).toBe(true);
+    expect(within(second).getByTestId("fixed-readiness").textContent).toBe("Waiting for Immich to draw the new preview");
+
+    const detect = screen.getByRole("button", { name: "Detect faces again" }) as HTMLButtonElement;
+    expect(detect.disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Select ready" }));
+    expect(screen.getByTestId("selected-fixed").textContent).toBe("1 photo selected");
+    fireEvent.click(detect);
+    const dialog = screen.getByRole("dialog", { name: "Confirm face detection" });
+    expect(within(dialog).getByTestId("contact-sheet").dataset.count).toBe("1");
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Each photo above is upright" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Simulate detecting faces on 1 photo" }));
+    await waitFor(() => expect(screen.getByTestId("fixed-note").textContent).toBe("Face detection was simulated for 1 photo, and nothing was sent to Immich."));
+    expect(posts).toEqual([{ asset_ids: [id(1)] }]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByTestId("selected-fixed").textContent).toBe("0 photos selected");
+    await waitFor(() => expect(reads).toHaveLength(2));
+  });
+
+  it("says a live request is off where the key lacks job.create, and holds the request while a run is active", async () => {
+    serve(() => answer(200, page));
+    render(
+      <FixedList lead={null} panel={null} status={{ ...status, settings: { ...status.settings, dry_run: false } }} externalUrl={null} refreshKey={0} runActive />,
+    );
+    await screen.findByRole("article", { name: "Photo 000001" });
+    expect(screen.getByTestId("detection-off").textContent).toContain("The API key lacks job.create");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Photo 000001" }));
+    expect((screen.getByRole("button", { name: "Detect faces again" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Wait until the run ends.")).toBeTruthy();
+  });
+
+  it("waits for the face store, reading the list again until it answers", async () => {
+    let ready = false;
+    serve(() => (ready ? answer(200, page) : answer(503, { detail: { state: "loading", error: null } })));
+    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runActive={false} />);
+    expect((await screen.findByTestId("fixed-error")).textContent).toBe("The fixed photos need the face store, which is not ready yet. The list is read again until it is.");
+    ready = true;
+    await waitFor(() => expect(screen.getByTestId("fixed-count").textContent).toBe("2 fixed photos"), { timeout: 4000 });
+    expect(screen.queryByTestId("fixed-error")).toBeNull();
+  });
+
+  it("says when no photo is fixed", async () => {
+    serve(() => answer(200, { total: 0, assets: [] }));
+    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runActive={false} />);
+    expect((await screen.findByTestId("fixed-empty")).textContent).toContain("No fixed photos");
+  });
+});

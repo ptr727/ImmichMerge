@@ -126,6 +126,44 @@ describe("MergeDialog", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("warns while a face detection may still run in Immich, and not otherwise", async () => {
+    let detection = { running: true, last_request_at: null, warn: true };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) =>
+        url === "/api/orientation/detection"
+          ? Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(detection), text: () => Promise.resolve(JSON.stringify(detection)) })
+          : new Promise(() => {}),
+      ),
+    );
+    const { unmount } = render(<MergeDialog confirm={info} initialRun={null} lookup={new Map()} onClose={vi.fn()} />);
+    await waitFor(() => expect(document.querySelector('[data-warning="detection"]')?.textContent).toContain("Immich's queue status shows face detection running."));
+    expect((screen.getByRole("button", { name: "Merge 1 person" }) as HTMLButtonElement).disabled).toBe(false);
+    unmount();
+    detection = { running: false, last_request_at: null, warn: false };
+    render(<MergeDialog confirm={info} initialRun={null} lookup={new Map()} onClose={vi.fn()} />);
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(2));
+    await act(async () => new Promise((settle) => setTimeout(settle, 20)));
+    expect(document.querySelector('[data-warning="detection"]')).toBeNull();
+  });
+
+  it("names a held face detection request rather than opening a merge view for it", async () => {
+    const held = { run_id: null, journal_id: null, kind: "detection", state: "running", mode: "live", outcome: null, work: "face detection request", started_at: "2026-01-01T00:00:00+00:00", finished_at: null };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) =>
+        url === "/api/merge/current"
+          ? Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(held), text: () => Promise.resolve(JSON.stringify(held)) })
+          : Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve(JSON.stringify({ detail: "A face detection request is active" })) }),
+      ),
+    );
+    render(<MergeDialog confirm={info} initialRun={null} lookup={new Map()} onClose={vi.fn()} />);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Merge 1 person" })));
+    await act(async () => fireEvent.click(await screen.findByRole("button", { name: "Show the running merge" })));
+    await waitFor(() => expect(screen.getByTestId("merge-refusal").textContent).toBe("A face detection request is active, so no merge can start until it ends."));
+    expect(screen.queryByTestId("merge-progress-text")).toBeNull();
+  });
+
   it("explains an untested Immich version and disables the live merge button", () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);

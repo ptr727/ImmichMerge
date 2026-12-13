@@ -50,7 +50,7 @@ export function detectionNote(rows: readonly JobRequest[], assetIds: readonly st
     const count = refused.reduce((sum, row) => sum + row.asset_ids.length, 0);
     parts.push(`Immich refused the request for ${plural(count, "photo", "photos")}${refused[0].detail === null ? "." : `: ${refused[0].detail}`}`);
   }
-  if (unknown > 0) parts.push(`Immich gave no answer for ${plural(unknown, "photo", "photos")}, and may have queued them.`);
+  if (unknown > 0) parts.push(`Immich gave no answer for ${plural(unknown, "photo", "photos")}, and may have queued ${unknown === 1 ? "it" : "them"}.`);
   if (unsent > 0) parts.push(`${plural(unsent, "photo was", "photos were")} not sent, since a chunk with no answer ended the request.`);
   return { text: parts.join(" "), failed: refused.length > 0 || unknown > 0 || unsent > 0 };
 }

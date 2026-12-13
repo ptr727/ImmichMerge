@@ -72,6 +72,7 @@ function serve(queue: Suspect[]): Server {
       if (parsed.pathname.startsWith("/api/merge/")) {
         return server.run === null ? Promise.resolve({ ok: false, status: 404, text: () => Promise.resolve('{"detail":"No run is active"}') }) : answer(server.run);
       }
+      if (parsed.pathname === "/api/orientation/fixed") return answer({ total: 0, assets: [] });
       server.gets.push(parsed);
       if (server.gate !== null) {
         const held = server.gate;
@@ -671,6 +672,23 @@ describe("OrientationPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "toggle" }));
     await waitFor(() => expect(card(1)?.dataset.accepted).toBe("true"));
     expect(card(1).dataset.shownTurn).toBe("180");
+  });
+
+  it("switches to the fixed photos and back, keeping the view and the accepted turns while another page is shown", async () => {
+    serve([suspect(1)]);
+    render(<Toggle />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    press(1, "3");
+    press(1, "Enter");
+    fireEvent.click(screen.getByRole("radio", { name: "Fixed photos" }));
+    expect(await screen.findByTestId("fixed-empty")).toBeTruthy();
+    expect(screen.queryByTestId("suspect-grid")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "toggle" }));
+    fireEvent.click(screen.getByRole("button", { name: "toggle" }));
+    expect(await screen.findByTestId("fixed-list")).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "Suspects" }));
+    await waitFor(() => expect(card(1)?.dataset.accepted).toBe("true"));
+    expect(screen.getByTestId("accepted-count").textContent).toBe("1 turn accepted");
   });
 
   it("drops a pick when a fresh read shows the suspect's edits changed", async () => {

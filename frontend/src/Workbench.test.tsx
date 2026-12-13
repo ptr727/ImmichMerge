@@ -533,6 +533,31 @@ describe("AnchorView", () => {
     expect(screen.queryByTestId("merge-headline")).toBeNull();
   });
 
+  it("holds off merging while a face detection request holds the slot, reading the slot again until it is free", async () => {
+    const held: ActiveRun = {
+      run_id: null,
+      journal_id: null,
+      kind: "detection",
+      state: "running",
+      mode: "live",
+      outcome: null,
+      work: "face detection request",
+      started_at: "2026-01-01T00:00:00+00:00",
+      finished_at: null,
+    };
+    const server: Server = { people: { "anchor-y": personOf("anchor-y", "Person Y") }, candidates: { "anchor-y": result("anchor-y", ["c0", "c1"]) }, current: held };
+    serve(server);
+    window.history.replaceState(null, "", workbenchHash("anchor-y", "unknown"));
+    render(<Workbench status={status} />);
+    const note = "A face detection request is active, so no merge can start until it ends.";
+    expect((await screen.findByTestId("other-run-note")).textContent).toBe(note);
+    expect((screen.getByTitle(note) as HTMLButtonElement).disabled).toBe(true);
+    server.current = undefined;
+    await waitFor(() => expect(screen.queryByTestId("other-run-note")).toBeNull(), { timeout: 3000 });
+    expect(screen.queryByTitle(note)).toBeNull();
+    expect(screen.queryByTestId("merge-headline")).toBeNull();
+  });
+
   it("reopens no merge view over the people browser for an orientation run", async () => {
     serve({ people: {}, candidates: {}, current: orientationRun("running") });
     window.history.replaceState(null, "", "#/");
