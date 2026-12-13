@@ -286,7 +286,7 @@ One container, one process.
 | `config` | exists | Environment and secret files, `Settings` model, and `SettingsStore` with live reload |
 | `state` | exists | SQLite `state.db` creation and schema-versioned migrations |
 | `fingerprint` | exists | The stable hash a write's confirmation compares: the settings write's over the config read, and the Orientation tab's over an asset's edit list (section 14) |
-| `immich_schema` | exists | The only module containing SQL. Names every table and column read, checks on request that each exists, and reports counts. It also holds the face, count, assignment, people, and person-faces queries that `postgres_source` runs, all scoped to one owner. The Orientation tab's image, edit, and face count reads live there too, scoped the same way. The CLIP detector's `smart_search` count, model-check sample, and stage-1 reads live there as well (section 14). The schema check and `postgres_source` both read through the read-only session it opens. |
+| `immich_schema` | exists | The only module containing SQL. Names every table and column read, checks on request that each exists, and reports counts. It also holds the face, count, assignment, people, and person-faces queries that `postgres_source` runs, all scoped to one owner. The Orientation tab's image, edit, and face count reads live there too, scoped the same way. The CLIP detector's `smart_search` count, training sample, model-check sample, and stage-1 reads live there as well (section 14). The schema check and `postgres_source` both read through the read-only session it opens. |
 | `immich_client` | exists | REST client: server version and features, current user, key permissions, admin config, user preferences, and queues, plus `merge_people`, `reassign_face`, and `asset_image` with a streaming variant. It also holds the Orientation tab's calls: an asset's edits read, replaced, and cleared, the face detection request, and smart search. A second client there calls Immich's machine-learning service for the CLIP detector, with no key (section 14, CLIP Detector). Each id it puts in a path is checked where it enters. `merge` checks a merge's ids as UUIDs, and an asset route serves only a face store asset or an asset in the orientation queue. |
 | `api` | exists | FastAPI routes: `/healthz`, `/api/status`, `/api/settings`, the `/api/face-settings` routes, the workbench routes, the merge routes, and the `/img` routes (HTTP API below), then the built frontend |
 | `face_settings` | exists | The Face Settings explorer (section 6): the covered settings and their text, the document the page shows, and the gated one-field write |
@@ -1330,8 +1330,8 @@ No other operating system is required.
 | P14 | The workbench flag: "Photo is sideways" in the inspector and the lightbox | A flag adds the suspect and the tab shows it |
 | P15 | The face phase: the detection request, its confirmation, the link fallback, and the crop rule the journal decides. It reads the readiness P12 records | The request is gated and journaled against the stub, refuses an asset that is not a ready fix, and the version warning shows below 4.0.0 |
 | P16 | README: the Orientation tab, its permissions, and the jobs rule | The README covers section 13's Orientation items |
-| P17 | CLIP spike: the classifier and the angle choice in `clip_detector`, the `smart_search` read in `immich_schema`, and the machine-learning client in `immich_client`. Also the read-only `scripts/clip_spike.py`, which uses them (section 14, CLIP Detector, The Spike) | The unit tests pass on synthetic embeddings, and the spike's report on a real library sets the floors and the threshold |
-| P18 | CLIP build: the scan, its routes, and the optional schema entry for `smart_search`. Also the migration, the Tier 2 harness changes, the tab's controls, and the README | A stub scan proposes the right turn on synthetic embeddings and writes each check with its proposal. Tier 2 calls `/ping` and `/predict` at each tested version |
+| P17 | CLIP spike: the classifier and the angle choice in `clip_detector`. The `smart_search` read and its optional schema entry in `immich_schema`, and the machine-learning client in `immich_client`. Also the read-only `scripts/clip_spike.py`, which uses them (section 14, CLIP Detector, The Spike) | The unit tests pass on synthetic embeddings, and the spike's report on a real library sets the floors and the threshold |
+| P18 | CLIP build: the scan and its routes. Also the migration, the Tier 2 harness changes, the tab's controls, and the README | A stub scan proposes the right turn on synthetic embeddings and writes each check with its proposal. Tier 2 calls `/ping` and `/predict` at each tested version |
 
 ## 12. Verify Before Relying On
 
@@ -1695,6 +1695,8 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   The scan first counts the owner's admitted assets with a `smart_search` row and no edit.
   Where there are none, it ends saying there is nothing to score, before the model check or any training.
   Where there are fewer than five, it ends saying there are too few to check the model against.
+  Training needs at least 100 assets it can sample, the rule below that also leaves out queued assets.
+  Fewer ends the scan saying there are too few to train on, so the held-out fifth and the five references always exist.
 - **The model check.**
   Before it trains or scans, the scan re-encodes unturned previews, sent as fetched.
   It samples up to 20 admitted assets that have a `smart_search` row and no edit.
@@ -1717,7 +1719,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   An asset whose classifier output gives "upright" a probability below a threshold (set by the spike) is a candidate.
   An asset carrying any edit is skipped, since its stored embedding may predate the edit.
   Stage 1 is cheap, so every scan scores every such asset again.
-  A candidate stage 2 already checked with the current classifier is skipped (State, below), so a later scan confirms only new candidates.
+  A candidate stage 2 already checked with the current classifier is skipped (State and routes, below), so a later scan confirms only new candidates.
   So is a candidate whose queue row is `dismissed`, shows `fixed`, or is `pending` with a proposed turn.
   The source rules would keep its proposal out.
   A `pending` row with no proposed turn is confirmed, so the scan can fill in its turn.
@@ -1752,7 +1754,9 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
 - **One asset failing.**
   A preview that answers 404 or cannot be decoded skips the asset and counts it as `unscored`.
   So does a `/predict` answer of 4xx for that image.
-  A preview fetch that meets a connection failure, a timeout, or a 5xx from Immich ends the scan, as a service failure does below.
+  A preview fetch that answers 5xx skips the asset the same way, since one asset's file can fail while Immich is up.
+  Ten skipped assets in a row end the scan, since that is Immich failing rather than one asset.
+  A preview fetch that meets a connection failure or a timeout ends the scan, as a service failure does below.
   In training a skipped asset is replaced from the sample, and in the model check it is left out of the median.
   In stage 2 it gets no `clip_checks` row, so a later scan tries it again.
   The model check needs at least five answers, and fewer ends the scan saying the model could not be checked.
@@ -1771,13 +1775,19 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
 - `POST /api/orientation/clip` takes the body `{}`, starts the scan in the background, and answers 202.
   The empty body is the cross-site form guard every other body-less POST route carries (section 5, HTTP API).
   It answers 409 while a CLIP scan runs.
-  It answers 503 naming what is missing: the admin key, the grant, CLIP turned off, or an unreachable service.
+  It answers 503 naming what is missing: the admin key, or a missing or ungranted `smart_search`.
+  So it does for machine learning or CLIP turned off, and for an unreachable service.
   The duplicate scan keeps `POST /api/orientation/scan` and its own lock, since each source writes in its own transaction under the source rules.
 - `GET /api/orientation/clip` answers `{state, phase, done, total, added, updated, kept, unscored, error, classifier}`.
   `phase` is `checking` (the model check), `training`, `scoring`, or `confirming`.
-  `classifier` carries the model, version, and held-out accuracy.
+  `classifier` carries the model, version, and held-out accuracy of the classifier the scan used.
   `state` is `idle` before any scan since the process started, then `running`, `finished`, `stopped`, or `failed`.
   An `idle` document has no phase, zero counts, and no error.
+  Its `classifier` is the most recently trained one in `state.db`, or `null`, so the tab shows the stored accuracy after a restart.
+  A scan that had nothing to do ends `finished`, with `error` naming why.
+  That is nothing to score, or too few assets to check the model or to train.
+  A scan that could not run ends `failed`, with `error` naming why.
+  That covers a model mismatch, a model that could not be checked, accuracy below the floor, and a failure of Immich or the service.
 - `POST /api/orientation/clip/stop` takes the body `{}` and stops the scan after the current request.
   It answers the state document, and 409 where no scan is running.
 - The scan is a background thread with a stop flag and a state document of its own, not a `merge` `Run`.
