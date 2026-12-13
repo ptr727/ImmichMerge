@@ -710,7 +710,11 @@ def journaled_faces(changes: Sequence[EditChange], fingerprint: str) -> frozense
 
     `fingerprint` is that of the asset's edits, as the last assignments read recorded it.
     """
-    current = matching_change(changes, fingerprint)
+    return journaled_by(matching_change(changes, fingerprint))
+
+
+def journaled_by(current: EditChange | None) -> frozenset[str] | None:
+    """The faces a current change journaled, or None where there is no current change, as `journal_space` takes them."""
     return None if current is None else frozenset(current.face_ids)
 
 

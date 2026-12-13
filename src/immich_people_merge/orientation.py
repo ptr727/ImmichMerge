@@ -45,7 +45,7 @@ from immich_people_merge.merge import EARLIER_FAILURE, Mode, Run, RunKind, RunMa
 from immich_people_merge.postgres_source import OwnerLookupError, read_edit_lists
 from immich_people_merge.state import EditChange, NewChange, Proposal, Suspect
 from immich_people_merge.tested_versions import stores_pre_edit, write_refusal
-from immich_people_merge.workbench import journal_space, matching_change
+from immich_people_merge.workbench import journal_space, journaled_by, matching_change
 
 Source = Literal["duplicates", "import", "search", "flag"]
 Status = Literal["pending", "dismissed", "fixed", "partner fixed"]
@@ -347,7 +347,7 @@ def edited_space_faces(
     angle = rotate_angle(live)
     if angle == 0:
         return []
-    journaled = None if current is None else frozenset(current.face_ids)
+    journaled = journaled_by(current)
     edit = AssetEdit(angle, size[0], size[1])
     return [
         face.face_id

@@ -408,10 +408,11 @@ def test_an_asset_whose_edits_match_no_change_keeps_the_size_test(tmp_path: Path
 
 
 def test_the_newest_landed_change_matching_the_edits_decides(tmp_path: Path, corpus: Corpus) -> None:
-    subject = journaled_asset(tmp_path, corpus, 180)
+    """The size test takes every face here as edited, so only the newest landed change cuts them all unedited."""
+    subject = journaled_asset(tmp_path, corpus, 90)
     config = tmp_path / "cfg"
-    journal(config, subject.asset, rotated(180), [subject.first, *subject.later], "unknown")
-    journal(config, subject.asset, rotated(180), [], "refused")
+    journal(config, subject.asset, rotated(90), [subject.first, *subject.later], "unknown")
+    journal(config, subject.asset, rotated(90), [], "refused")
     assert not any(crop_edited(subject, face) for face in [subject.first, *subject.later])
 
 
