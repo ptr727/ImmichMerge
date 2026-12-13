@@ -53,7 +53,7 @@ export function detectionWarnings(assets: readonly FixedAsset[], version: string
     found.push(
       listedWarning(
         "undo",
-        "Afterwards, while Immich is below 4.0.0, a fix that leaves a rotate edit cannot be undone once Immich stores new faces on its photo, since they are in an edited space. A fix that removed the photo's rotate edit can still be undone.",
+        `${rotated > 0 ? "" : `${subject} `}Afterwards, while Immich is below 4.0.0, a fix that leaves a rotate edit cannot be undone once Immich stores new faces on its photo, since they are in an edited space. A fix that removed the photo's rotate edit can still be undone.`,
       ),
     );
   }

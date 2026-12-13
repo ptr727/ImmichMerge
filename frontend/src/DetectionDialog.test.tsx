@@ -101,6 +101,9 @@ describe("detectionWarnings", () => {
     expect(keys(none, "3.4.2")).toEqual(["deleted", "undo"]);
     expect(keys(none, null)).toEqual(["deleted", "undo"]);
     expect(keys(none, "4.0.0")).toEqual(["deleted"]);
+    expect(detectionWarnings(none, null)[1].text).toMatch(/^The Immich version could not be read, so it is taken as below 4\.0\.0\. Afterwards, /);
+    expect(detectionWarnings(none, "3.4.2")[1].text).toMatch(/^Immich 3\.4\.2 is below 4\.0\.0\. Afterwards, /);
+    expect(detectionWarnings([fixedAsset(1)], "3.4.2")[2].text).toMatch(/^Afterwards, /);
     const all = detectionWarnings([fixedAsset(1), fixedAsset(2)], "3.4.2");
     expect(all.map((item) => item.key)).toEqual(["deleted", "below-4", "undo"]);
     expect(all[1].text).not.toContain("that still have a rotate edit");
