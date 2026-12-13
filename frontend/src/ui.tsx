@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { WarnIcon } from "./icons";
+import { formatCount, type ListedWarning } from "./merge";
 
 export function Card({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -37,4 +39,26 @@ export function Chips({ items }: { items: string[] }) {
 
 export function Note({ children }: { children: ReactNode }) {
   return <p className="text-xs text-muted">{children}</p>;
+}
+
+export function WarningList({ warnings, testId }: { warnings: readonly ListedWarning[]; testId: string }) {
+  if (warnings.length === 0) return null;
+  return (
+    <ul className="space-y-2" aria-label="Warnings" data-testid={testId}>
+      {warnings.map((item) => (
+        <li key={item.key} data-warning={item.key} className="rounded bg-warn-bg px-3 py-2 text-warn-fg">
+          <p className="flex items-start gap-2">
+            <WarnIcon className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{item.text}</span>
+          </p>
+          {item.items.length > 0 && (
+            <p className="mt-1 pl-6 text-xs">
+              {item.items.join(", ")}
+              {item.more > 0 && `, and ${formatCount(item.more)} more`}
+            </p>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
 }

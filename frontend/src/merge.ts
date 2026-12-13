@@ -139,19 +139,26 @@ export function reportEntry(
   return { label: "Person", face: null };
 }
 
-export interface MergeWarning {
-  key: "co-occurrence" | "named" | "hidden" | "out-of-view" | "no-face-update" | "detection";
+export interface ListedWarning<K extends string = string> {
+  key: K;
   text: string;
-  count: number;
   // The first few labels, for the reviewer to recognize them.
   items: string[];
   more: number;
 }
 
+export function listedWarning<K extends string>(key: K, text: string, labels: readonly string[] = []): ListedWarning<K> {
+  return { key, text, items: labels.slice(0, SHOWN_ITEMS), more: Math.max(0, labels.length - SHOWN_ITEMS) };
+}
+
+export interface MergeWarning extends ListedWarning<"co-occurrence" | "named" | "hidden" | "out-of-view" | "no-face-update" | "detection"> {
+  count: number;
+}
+
 function warning(key: MergeWarning["key"], text: (count: number) => string, found: readonly Candidate[]): MergeWarning | null {
   if (found.length === 0) return null;
   const labels = found.map((candidate) => `${candidateLabel(candidate)} (${shortId(candidate.id)})`);
-  return { key, text: text(found.length), count: found.length, items: labels.slice(0, SHOWN_ITEMS), more: Math.max(0, labels.length - SHOWN_ITEMS) };
+  return { ...listedWarning(key, text(found.length), labels), count: found.length };
 }
 
 // `hiddenSelected` holds the selected candidates that the slider or a filter hides, which a merge leaves out.
@@ -203,7 +210,7 @@ export function detectionWarning(state: DetectionState | null): MergeWarning | n
     state.running === true
       ? `Immich's queue status shows face detection running. ${deletes} Waiting until the queue is idle is safest.`
       : `The admin key cannot read Immich's queues, and this tool last requested face detection ${state.last_request_at === null ? "within the hour" : `at ${formatMoment(state.last_request_at)}`}, so it may still be running. ${deletes} Waiting an hour after the request is safest.`;
-  return { key: "detection", text, count: 0, items: [], more: 0 };
+  return { ...listedWarning("detection" as const, text), count: 0 };
 }
 
 export const isHeldRun = (run: ActiveRun): run is HeldRun => run.run_id === null;

@@ -2,14 +2,14 @@ import { useState } from "react";
 import { ApiError, fixedImageUrl, messageOf, requestFaceDetection } from "./api";
 import { TILE, TileSheet } from "./ContactSheet";
 import { WarnIcon } from "./icons";
-import { DRY_RUN_REASON, formatCount, grants, keyUnknown, plural, unknownKeyBlock, untestedReason } from "./merge";
+import { DRY_RUN_REASON, formatCount, grants, keyUnknown, listedWarning, plural, unknownKeyBlock, untestedReason, type ListedWarning } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import { editedSpaceStored, type EditModeInfo } from "./OrientationDialog";
 import { photoLabel } from "./SuspectCard";
 import type { FixedAsset, JobRequest, Status } from "./types";
+import { WarningList } from "./ui";
 
 export const DETECTION_PERMISSION = "job.create";
-const SHOWN_ITEMS = 5;
 
 export function detectionMode(status: Status): EditModeInfo {
   const dryRun = status.settings.dry_run;
@@ -26,40 +26,30 @@ export function detectionMode(status: Status): EditModeInfo {
   return { dryRun: false, reason: null, blocked };
 }
 
-export interface DetectionWarning {
-  key: "deleted" | "below-4" | "undo";
-  text: string;
-  items: string[];
-  more: number;
-}
+export type DetectionWarning = ListedWarning<"deleted" | "below-4" | "undo">;
 
 export function detectionWarnings(assets: readonly FixedAsset[], version: string | null): DetectionWarning[] {
   const named = assets.reduce((sum, asset) => sum + asset.named_face_count, 0);
   const atRisk = named === 0 ? "No face on these photos sits on a named person." : `Up to ${plural(named, "face", "faces")} on named people ${named === 1 ? "is" : "are"} at risk.`;
   const labels = assets.filter((asset) => asset.named_face_count > 0).map((asset) => `${photoLabel(asset)} (${formatCount(asset.named_face_count)} named)`);
   const found: DetectionWarning[] = [
-    {
-      key: "deleted",
-      text: `Immich keeps an existing face, and its person, only where a new box overlaps it. Every other machine-learning face on these photos is deleted with its person assignment. ${atRisk}`,
-      items: labels.slice(0, SHOWN_ITEMS),
-      more: Math.max(0, labels.length - SHOWN_ITEMS),
-    },
+    listedWarning(
+      "deleted",
+      `Immich keeps an existing face, and its person, only where a new box overlaps it. Every other machine-learning face on these photos is deleted with its person assignment. ${atRisk}`,
+      labels,
+    ),
   ];
   if (!editedSpaceStored(version)) {
     const subject = version === null ? "The Immich version could not be read, so it is taken as below 4.0.0." : `Immich ${version} is below 4.0.0.`;
     found.push(
-      {
-        key: "below-4",
-        text: `${subject} There a new box is stored in the edited space, so it rarely overlaps a face from before the fix, and most or all existing machine-learning faces on these photos are deleted. Immich's own views also draw the new boxes off their faces.`,
-        items: [],
-        more: 0,
-      },
-      {
-        key: "undo",
-        text: "Afterwards, while Immich is below 4.0.0, a fix that leaves a rotate edit cannot be undone once Immich stores new faces on its photo, since they are in an edited space. A fix that removed the photo's rotate edit can still be undone.",
-        items: [],
-        more: 0,
-      },
+      listedWarning(
+        "below-4",
+        `${subject} There a new box is stored in the edited space, so it rarely overlaps a face from before the fix, and most or all existing machine-learning faces on these photos are deleted. Immich's own views also draw the new boxes off their faces.`,
+      ),
+      listedWarning(
+        "undo",
+        "Afterwards, while Immich is below 4.0.0, a fix that leaves a rotate edit cannot be undone once Immich stores new faces on its photo, since they are in an edited space. A fix that removed the photo's rotate edit can still be undone.",
+      ),
     );
   }
   return found;
@@ -159,24 +149,7 @@ export default function DetectionConfirm({ assets, status, onDone, onCancel }: P
           The request is sent to Immich, which runs the detection in its own time.
         </p>
       )}
-      {warnings.length > 0 && (
-        <ul className="space-y-2" aria-label="Warnings" data-testid="detection-warnings">
-          {warnings.map((item) => (
-            <li key={item.key} data-warning={item.key} className="rounded bg-warn-bg px-3 py-2 text-warn-fg">
-              <p className="flex items-start gap-2">
-                <WarnIcon className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{item.text}</span>
-              </p>
-              {item.items.length > 0 && (
-                <p className="mt-1 pl-6 text-xs">
-                  {item.items.join(", ")}
-                  {item.more > 0 && `, and ${formatCount(item.more)} more`}
-                </p>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
+      <WarningList warnings={warnings} testId="detection-warnings" />
       <TileSheet items={assets} keyOf={sheetKey} tile={sheetTile} />
       <label className="flex items-center gap-2 font-medium">
         <input

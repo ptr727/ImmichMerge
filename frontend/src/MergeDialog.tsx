@@ -25,6 +25,7 @@ import {
 } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import type { ActiveRun, Candidate, DetectionState, MergeRun, OtherRun, RunPerson } from "./types";
+import { WarningList } from "./ui";
 
 const ROW = 44;
 
@@ -145,24 +146,7 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
           This merge is sent to Immich.
         </p>
       )}
-      {warnings.length > 0 && (
-        <ul className="space-y-2" aria-label="Warnings" data-testid="merge-warnings">
-          {warnings.map((item) => (
-            <li key={item.key} data-warning={item.key} className="rounded bg-warn-bg px-3 py-2 text-warn-fg">
-              <p className="flex items-start gap-2">
-                <WarnIcon className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{item.text}</span>
-              </p>
-              {item.items.length > 0 && (
-                <p className="mt-1 pl-6 text-xs">
-                  {item.items.join(", ")}
-                  {item.more > 0 && `, and ${formatCount(item.more)} more`}
-                </p>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
+      <WarningList warnings={warnings} testId="merge-warnings" />
       <ContactSheet candidates={chosen} />
       {refusal !== null && (
         <div role="alert" data-testid="merge-refusal" className="space-y-2 rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">

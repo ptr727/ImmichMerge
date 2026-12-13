@@ -1,8 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import FixedList, { detectionNote, faceCounts, readinessText, reconcileSelection } from "./FixedList";
+import FixedList, { detectionNote, errorText, faceCounts, readinessText, reconcileSelection } from "./FixedList";
 import { IdleObserver } from "./testStubs";
-import type { FixedAsset, FixedPage, JobRequest, Status } from "./types";
+import type { FixedAsset, FixedPage, JobRequest, Status, StoreState, StoreStatus } from "./types";
 
 const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
@@ -28,6 +28,18 @@ function fixedAsset(n: number, patch: Partial<FixedAsset> = {}): FixedAsset {
 function row(n: number, assetIds: string[], outcome: JobRequest["outcome"], detail: string | null = null): JobRequest {
   return { id: n, created_at: "2026-01-01T00:00:00+00:00", name: "refresh-faces", asset_ids: assetIds, mode: "live", immich_version: "3.4.2", outcome, detail };
 }
+
+const storeStatus: StoreStatus = {
+  state: "ready",
+  error: null,
+  faces: 0,
+  people: 0,
+  named_people: 0,
+  loose_faces: 0,
+  dimension: 512,
+  assignment_generation: 1,
+  expected_faces: null,
+};
 
 const status: Status = {
   tool: { version: "1.2.3", config_dir: "/config", settings_error: null },
@@ -93,12 +105,15 @@ describe("the fixed list's words", () => {
 });
 
 describe("FixedList", () => {
-  function serve(pages: () => Promise<unknown>, detection: () => Promise<unknown> = () => answer(200, [])) {
+  function serve(pages: () => Promise<unknown>, detection: () => Promise<unknown> = () => answer(200, []), store: () => StoreState = () => "ready") {
     const posts: unknown[] = [];
     const reads: string[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string, init?: RequestInit) => {
+        if (url === "/api/store" || (url === "/api/refresh" && init?.method === "POST")) {
+          return answer(200, { ...storeStatus, state: store() });
+        }
         if (url.startsWith("/api/orientation/fixed")) {
           reads.push(url);
           return pages();
@@ -173,14 +188,62 @@ describe("FixedList", () => {
     expect(screen.getByText("Wait until the run ends.")).toBeTruthy();
   });
 
-  it("waits for the face store, reading the list again until it answers", async () => {
-    let ready = false;
-    serve(() => (ready ? answer(200, page) : answer(503, { detail: { state: "loading", error: null } })));
+  it("waits for a loading face store, reading the list again once it is ready", async () => {
+    let state: StoreState = "loading";
+    serve(
+      () => (state === "ready" ? answer(200, page) : answer(503, { detail: { state, error: null } })),
+      undefined,
+      () => state,
+    );
     render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runActive={false} />);
-    expect((await screen.findByTestId("fixed-error")).textContent).toBe("The fixed photos need the face store, which is not ready yet. The list is read again until it is.");
-    ready = true;
+    await waitFor(() =>
+      expect(screen.getByTestId("fixed-error").textContent).toBe("The fixed photos need the face store, which is still loading. The list is read again once it is ready."),
+    );
+    state = "ready";
     await waitFor(() => expect(screen.getByTestId("fixed-count").textContent).toBe("2 fixed photos"), { timeout: 4000 });
     expect(screen.queryByTestId("fixed-error")).toBeNull();
+  });
+
+  it("stops reading the list while a cancelled store waits for Refresh, which loads it again", async () => {
+    let state: StoreState = "cancelled";
+    const { reads } = serve(
+      () => (state === "ready" ? answer(200, page) : answer(503, { detail: { state, error: null } })),
+      undefined,
+      () => state,
+    );
+    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runActive={false} />);
+    await waitFor(() => expect(screen.getByTestId("fixed-error").textContent).toBe("The fixed photos need the face store, whose load was cancelled. Refresh loads it again."));
+    const settled = reads.length;
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    expect(reads).toHaveLength(settled);
+    state = "ready";
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(screen.getByTestId("fixed-count").textContent).toBe("2 fixed photos"));
+  });
+
+  it("says why the list cannot be read for each store state", () => {
+    const unavailable = { status: 503, detail: "Not ready" };
+    expect(errorText({ status: 500, detail: "Boom" }, null)).toBe("The fixed photos could not be read: Boom");
+    expect(errorText(unavailable, { ...storeStatus, state: "error", error: "Database unreachable" })).toBe(
+      "The fixed photos need the face store, which failed to load: Database unreachable. Refresh loads it again.",
+    );
+    expect(errorText(unavailable, { ...storeStatus, state: "ready" })).toBe("The fixed photos cannot be listed yet: Not ready. Refresh reads them again.");
+  });
+
+  it("shows a failed store refresh and holds the button while it runs", async () => {
+    serve(() => answer(200, page));
+    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runActive={false} />);
+    await screen.findByRole("article", { name: "Photo 000001" });
+    const fetchMock = vi.mocked(fetch);
+    const original = fetchMock.getMockImplementation()!;
+    let fail: (value: Response) => void = () => undefined;
+    fetchMock.mockImplementation((url, init) =>
+      url === "/api/refresh" ? new Promise((resolve) => (fail = resolve)) : original(url, init),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect((screen.getByRole("button", { name: "Refreshing..." }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => fail((await answer(502, { detail: "The database read failed" })) as unknown as Response));
+    expect((await screen.findByTestId("store-error")).textContent).toBe("The face store could not be refreshed: The database read failed");
   });
 
   it("reads the store's assignments on Refresh before it reads the list again, and retries a face crop that failed", async () => {

@@ -4,14 +4,14 @@ import { ApiError, getJsonDetailed, immichLink, messageOf, postJson, suspectImag
 import { TILE, TileBadge, TileSheet } from "./ContactSheet";
 import { useCurrentRunPolling, useMergePolling } from "./hooks";
 import { CheckIcon, WarnIcon } from "./icons";
-import { DRY_RUN_REASON, formatCount, grants, heldRunName, isHeldRun, keyUnknown, plural, reasonText, shortId, unknownKeyBlock, untestedReason } from "./merge";
+import { DRY_RUN_REASON, formatCount, grants, heldRunName, isHeldRun, keyUnknown, listedWarning, plural, reasonText, shortId, unknownKeyBlock, untestedReason, type ListedWarning } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import { describeEdits, photoLabel, rotation, type ReviewEntry } from "./SuspectCard";
 import { useFaceSettings } from "./useFaceSettings";
 import type { ActiveRun, OrientationRun, OrientationRunItem, Status, Suspect, Turn } from "./types";
+import { WarningList } from "./ui";
 
 export const EDIT_PERMISSIONS = ["asset.edit.get", "asset.edit.create", "asset.edit.delete"] as const;
-const SHOWN_ITEMS = 5;
 // Rows of a run's results drawn at once, the ones needing attention first.
 export const RESULTS_SHOWN = 500;
 
@@ -64,16 +64,7 @@ export function editedSpaceStored(version: string | null): boolean {
 
 const holdsRotate = (suspect: Suspect): boolean => suspect.edits.some((edit) => edit.action === "rotate");
 
-export interface EditWarning {
-  key: "edits" | "pair" | "detection" | "edited-faces";
-  text: string;
-  items: string[];
-  more: number;
-}
-
-function warning(key: EditWarning["key"], text: string, labels: readonly string[]): EditWarning {
-  return { key, text, items: labels.slice(0, SHOWN_ITEMS), more: Math.max(0, labels.length - SHOWN_ITEMS) };
-}
+export type EditWarning = ListedWarning<"edits" | "pair" | "detection" | "edited-faces">;
 
 // `detection` is whether Immich's queue status shows face detection running, and null where it cannot be read.
 export function editWarnings(request: EditRequest, mode: EditModeInfo, detection: boolean | null, version: string | null): EditWarning[] {
@@ -83,7 +74,7 @@ export function editWarnings(request: EditRequest, mode: EditModeInfo, detection
     const edited = suspects.filter((suspect) => suspect.edits.length > 0);
     if (edited.length > 0) {
       found.push(
-        warning(
+        listedWarning(
           "edits",
           `${plural(edited.length, "photo has", "photos have")} other edits in Immich. The turn is added to them rather than replacing them.`,
           edited.map((suspect) => `${photoLabel(suspect)} (${describeEdits(suspect.edits)})`),
@@ -98,7 +89,7 @@ export function editWarnings(request: EditRequest, mode: EditModeInfo, detection
     });
     if (seconds.length > 0 && !mode.dryRun) {
       found.push(
-        warning(
+        listedWarning(
           "pair",
           `Both copies are accepted for ${plural(seconds.length, "duplicate pair", "duplicate pairs")}. The run turns the first copy and refuses the second as partner fixed. Where both copies are wrong, unpair the second once the first is fixed, then turn it.`,
           seconds.map(photoLabel),
@@ -108,7 +99,7 @@ export function editWarnings(request: EditRequest, mode: EditModeInfo, detection
   }
   if (detection === true) {
     found.push(
-      warning(
+      listedWarning(
         "detection",
         "Immich's queue status shows face detection running. A detection started from Immich's own menu is not tracked here, so the run cannot hold a photo back from it. Waiting until the queue is idle is safest.",
         [],
@@ -119,7 +110,7 @@ export function editWarnings(request: EditRequest, mode: EditModeInfo, detection
     const rotated = suspects.filter((suspect) => holdsRotate(suspect) && suspect.face_count > 0);
     if (rotated.length > 0) {
       found.push(
-        warning(
+        listedWarning(
           "edited-faces",
           `${plural(rotated.length, "photo holds", "photos hold")} a rotate edit and faces. Any face Immich detected after that edit was detected on the edited photo. On Immich 4.0 and later the change still goes ahead.`,
           rotated.map(photoLabel),
@@ -284,24 +275,7 @@ export function EditConfirm({ request, status, onStarted, onCancel }: ConfirmPro
           {apply ? "Each turn is sent to Immich as a rotate edit. The original files are never changed." : "Each photo's edits are sent to Immich as they were before its fix."}
         </p>
       )}
-      {warnings.length > 0 && (
-        <ul className="space-y-2" aria-label="Warnings" data-testid="edit-warnings">
-          {warnings.map((item) => (
-            <li key={item.key} data-warning={item.key} className="rounded bg-warn-bg px-3 py-2 text-warn-fg">
-              <p className="flex items-start gap-2">
-                <WarnIcon className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{item.text}</span>
-              </p>
-              {item.items.length > 0 && (
-                <p className="mt-1 pl-6 text-xs">
-                  {item.items.join(", ")}
-                  {item.more > 0 && `, and ${formatCount(item.more)} more`}
-                </p>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
+      <WarningList warnings={warnings} testId="edit-warnings" />
       <TileSheet items={sheet} keyOf={sheetKey} tile={sheetTile} />
       {refusal !== null && (
         <div role="alert" data-testid="edit-refusal" className="space-y-2 rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">

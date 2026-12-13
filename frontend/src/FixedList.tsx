@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { ApiError, FIXED_PAGE, faceUrl, fixedImageUrl, immichLink, isAbort, messageOf, postJson, readFixed } from "./api";
+import { ApiError, FIXED_PAGE, faceUrl, fixedImageUrl, immichLink, isAbort, messageOf, readFixed } from "./api";
 import DetectionConfirm, { detectionMode } from "./DetectionDialog";
-import { STORE_POLL_MS } from "./hooks";
+import { useStore } from "./hooks";
 import { WarnIcon } from "./icons";
 import { formatCount, plural } from "./merge";
 import { buttonClass, primaryClass } from "./Modal";
 import { photoLabel } from "./SuspectCard";
-import type { FixedAsset, FixedFace, FixedPage, JobRequest, Status } from "./types";
+import type { FixedAsset, FixedFace, FixedPage, JobRequest, Status, StoreStatus } from "./types";
 
 const FACES_SHOWN = 12;
 const PREVIEW = 112;
@@ -159,12 +159,21 @@ interface ReadState {
   error: { status: number | null; detail: string } | null;
 }
 
-const errorText = (error: { status: number | null; detail: string }): string =>
-  error.status === 503 && error.detail.startsWith("The server answered")
-    ? "The fixed photos need the face store, which is not ready yet. The list is read again until it is."
-    : error.status === 503
-      ? `The fixed photos cannot be listed yet: ${error.detail}. The list is read again until they can.`
-      : `The fixed photos could not be read: ${error.detail}`;
+export function errorText(error: { status: number | null; detail: string }, store: StoreStatus | null): string {
+  if (error.status !== 503) return `The fixed photos could not be read: ${error.detail}`;
+  switch (store?.state) {
+    case "ready":
+      return `The fixed photos cannot be listed yet: ${error.detail}. Refresh reads them again.`;
+    case "cancelled":
+      return "The fixed photos need the face store, whose load was cancelled. Refresh loads it again.";
+    case "error":
+      return `The fixed photos need the face store, which failed to load: ${store.error ?? error.detail}. Refresh loads it again.`;
+    case "unconfigured":
+      return "The fixed photos need the face store, which has no Immich database configured.";
+    default:
+      return "The fixed photos need the face store, which is still loading. The list is read again once it is ready.";
+  }
+}
 
 interface Props {
   lead: ReactNode;
@@ -182,38 +191,41 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
   const [selected, setSelected] = useState<Selection>(new Map());
   const [confirming, setConfirming] = useState(false);
   const [note, setNote] = useState<{ text: string; failed: boolean } | null>(null);
+  const store = useStore();
+  const { recheck } = store;
+  const listable = store.data?.state === "ready" || read.error?.status !== 503;
   const reread = useCallback(() => setVersion((previous) => previous + 1), []);
-  const refresh = useCallback(() => {
-    void postJson("/api/refresh", {}).then(reread, reread);
-  }, [reread]);
+  const [refreshFailure, setRefreshFailure] = useState<string | null>(null);
+  const refresh = () => {
+    setRefreshFailure(null);
+    void store.refresh().then((result) => {
+      setRefreshFailure(result.error);
+      reread();
+    });
+  };
+  const storeProblem =
+    refreshFailure !== null ? `The face store could not be refreshed: ${refreshFailure}` : store.error !== null ? `The face store could not be read: ${store.error}` : null;
 
   useEffect(() => {
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const load = () => {
-      readFixed(offset, controller.signal).then(
-        (page) => {
-          if (page.assets.length === 0 && offset > 0) {
-            setOffset(Math.max(0, Math.floor((page.total - 1) / FIXED_PAGE) * FIXED_PAGE));
-            return;
-          }
-          setRead((previous) => ({ generation: previous.generation + 1, page, error: null }));
-          setSelected((previous) => reconcileSelection(previous, page.assets));
-        },
-        (error: unknown) => {
-          if (isAbort(error)) return;
-          const status = error instanceof ApiError ? error.status : null;
-          setRead((previous) => ({ ...previous, error: { status, detail: messageOf(error) } }));
-          if (status === 503) timer = setTimeout(load, STORE_POLL_MS);
-        },
-      );
-    };
-    load();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [offset, version, refreshKey]);
+    readFixed(offset, controller.signal).then(
+      (page) => {
+        if (page.assets.length === 0 && offset > 0) {
+          setOffset(Math.max(0, Math.floor((page.total - 1) / FIXED_PAGE) * FIXED_PAGE));
+          return;
+        }
+        setRead((previous) => ({ generation: previous.generation + 1, page, error: null }));
+        setSelected((previous) => reconcileSelection(previous, page.assets));
+      },
+      (error: unknown) => {
+        if (isAbort(error)) return;
+        const status = error instanceof ApiError ? error.status : null;
+        setRead((previous) => ({ ...previous, error: { status, detail: messageOf(error) } }));
+        if (status === 503) recheck();
+      },
+    );
+    return () => controller.abort();
+  }, [offset, version, refreshKey, recheck, listable]);
 
   const toggle = useCallback((asset: FixedAsset) => {
     setSelected((previous) => {
@@ -250,8 +262,8 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
       <div className="space-y-2 border-b border-line bg-panel px-3 py-2">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           {lead}
-          <button type="button" className={buttonClass} onClick={refresh}>
-            Refresh
+          <button type="button" className={buttonClass} disabled={store.refreshing} onClick={refresh}>
+            {store.refreshing ? "Refreshing..." : "Refresh"}
           </button>
           {total !== null && total > FIXED_PAGE && (
             <span className="flex items-center gap-2 text-sm">
@@ -314,9 +326,14 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
             {note.text}
           </p>
         )}
+        {storeProblem !== null && (
+          <p role="alert" data-testid="store-error" className="text-sm text-bad-fg">
+            {storeProblem}
+          </p>
+        )}
         {error !== null && page !== null && (
           <p role="alert" data-testid="fixed-error" className="text-sm text-bad-fg">
-            {errorText(error)}
+            {errorText(error, store.data)}
           </p>
         )}
       </div>
@@ -324,7 +341,7 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         {error !== null && page === null && (
           <div role="alert" className="max-w-xl rounded-lg border border-bad-fg bg-bad-bg p-4 text-sm text-bad-fg" data-testid="fixed-error">
-            {errorText(error)}
+            {errorText(error, store.data)}
           </div>
         )}
         {total === 0 && (
