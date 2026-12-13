@@ -1784,7 +1784,9 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   So it does for machine learning or CLIP turned off, and for an unreachable service.
   A config read refused with 401 or 403 answers 503 naming `adminConfig.read`, and any other failed config read answers 502.
   The duplicate scan keeps `POST /api/orientation/scan` and its own lock, since each source writes in its own transaction under the source rules.
-- `GET /api/orientation/clip` answers `{state, phase, done, total, added, updated, kept, unscored, error, classifier}`.
+- `GET /api/orientation/clip` answers `{state, phase, done, total, added, updated, kept, unscored, error, classifier, model_check}`.
+  `model_check` holds the check's median cosine and the share of sampled assets below the floor, or `null` before the check runs.
+  Where that share is above zero, the tab shows it with Immich's remedy, even on a scan that passed.
   `phase` is `checking` (the model check and the reference check), `training`, `scoring`, or `confirming`.
   `classifier` carries the model, version, and held-out accuracy of the classifier the scan used.
   `state` is `idle` before any scan since the process started, then `running`, `finished`, `stopped`, or `failed`.
