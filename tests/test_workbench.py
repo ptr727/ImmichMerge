@@ -1159,3 +1159,20 @@ def test_a_read_that_found_the_store_ready_takes_its_lookups_once(corpus: Corpus
     assert source.lookups == 1
     bench.refresh()
     assert source.lookups == 2
+
+
+def test_a_read_retakes_its_lookups_at_most_once(corpus: Corpus, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = AscendingLookupSource(FixtureSource(corpus.faces, corpus.assignments))
+    bench = Workbench(source)
+    assert bench.load().state == "ready"
+    source.reads.clear()
+    calls: list[int] = []
+
+    def empty_prefetch() -> AssignmentPrefetch | None:
+        calls.append(1)
+        return None
+
+    monkeypatch.setattr(bench, "_prefetch", empty_prefetch)
+    bench.refresh()
+    assert len(calls) == 2
+    assert [read.journaled for read in source.reads if read is not None] == [["lookup-1"]]
