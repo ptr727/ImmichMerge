@@ -229,3 +229,12 @@ def test_required_is_exactly_what_the_queries_read() -> None:
     required = {(table, column) for table, columns in REQUIRED.items() for column in columns}
     assert sorted(read - required) == []
     assert sorted(required - read) == []
+
+
+def test_the_asset_faces_query_names_a_face_by_its_owners_person_alone() -> None:
+    query = immich_schema.ASSET_FACES_SQL
+    assert "coalesce(person.name, '') <> ''" in query
+    assert (
+        'LEFT JOIN person ON person."personGroupId" = asset_face."personGroupId" '
+        'AND person."ownerId" = asset_face."ownerId"'
+    ) in query

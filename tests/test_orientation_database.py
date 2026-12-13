@@ -22,7 +22,8 @@ CREATE TABLE {schema}.asset (id uuid PRIMARY KEY, "ownerId" uuid, "localDateTime
 CREATE TABLE {schema}.asset_edit (id serial PRIMARY KEY, "assetId" uuid, action text, parameters jsonb,
     sequence integer);
 CREATE TABLE {schema}.asset_face (id uuid PRIMARY KEY, "assetId" uuid, "deletedAt" timestamptz,
-    "imageWidth" integer, "imageHeight" integer);
+    "imageWidth" integer, "imageHeight" integer, "personGroupId" uuid, "ownerId" uuid);
+CREATE TABLE {schema}.person ("personGroupId" uuid, "ownerId" uuid, name text);
 """
 )
 DROP_SQL = sql.SQL("DROP SCHEMA {schema} CASCADE")
@@ -34,9 +35,10 @@ INSERT_EDIT = sql.SQL(
     'INSERT INTO {schema}.asset_edit ("assetId", action, parameters, sequence) VALUES (%s, %s, %s::jsonb, %s)'
 )
 INSERT_FACE = sql.SQL(
-    'INSERT INTO {schema}.asset_face (id, "assetId", "deletedAt", "imageWidth", "imageHeight") '
-    "VALUES (%s, %s, %s, 400, 300)"
+    'INSERT INTO {schema}.asset_face (id, "assetId", "deletedAt", "imageWidth", "imageHeight", "personGroupId", '
+    '"ownerId") VALUES (%s, %s, %s, 400, 300, %s, %s)'
 )
+INSERT_PERSON = sql.SQL('INSERT INTO {schema}.person ("personGroupId", "ownerId", name) VALUES (%s, %s, %s)')
 UPDATE_ASSET = sql.SQL("UPDATE {schema}.asset SET {column} = %s WHERE id = %s")
 
 
@@ -47,6 +49,8 @@ def asset_id(n: int) -> str:
 MINE = "0c0c0c0c-0c0c-4c0c-8c0c-0c0c0c0c0c0c"
 OTHER = "0d0d0d0d-0d0d-4d0d-8d0d-0d0d0d0d0d0d"
 GROUP = "0e0e0e0e-0e0e-4e0e-8e0e-0e0e0e0e0e0e"
+NAMED = "0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a"
+UNNAMED = "0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b"
 
 
 class Scratch:
@@ -109,6 +113,7 @@ def test_only_the_owners_editable_images_on_the_timeline_are_admitted(scratch: S
 
 
 def test_the_duplicate_images_edits_and_face_counts_are_the_owners_only(scratch: Scratch) -> None:
+    """Another owner's named person sharing a group id never names the owner's face."""
     first = scratch.add(1, size=(400, 300), group=GROUP)
     second = scratch.add(2, size=(300, 400), group=GROUP)
     scratch.add(3, owner=OTHER, group=GROUP)
@@ -117,10 +122,14 @@ def test_the_duplicate_images_edits_and_face_counts_are_the_owners_only(scratch:
     scratch.run(INSERT_EDIT, (first, "rotate", '{"angle": 90}', 1))
     scratch.run(INSERT_EDIT, (first, "crop", '{"x": 0, "y": 0, "width": 10, "height": 10}', 0))
     scratch.run(INSERT_EDIT, (theirs, "rotate", '{"angle": 180}', 0))
-    scratch.run(INSERT_FACE, (asset_id(101), first, None))
-    scratch.run(INSERT_FACE, (asset_id(102), first, None))
-    scratch.run(INSERT_FACE, (asset_id(103), first, "2024-01-01"))
-    scratch.run(INSERT_FACE, (asset_id(104), theirs, None))
+    scratch.run(INSERT_PERSON, (NAMED, MINE, "Synthetic Person"))
+    scratch.run(INSERT_PERSON, (UNNAMED, MINE, ""))
+    scratch.run(INSERT_PERSON, (UNNAMED, OTHER, "Someone Else"))
+    scratch.run(INSERT_FACE, (asset_id(101), first, None, None, MINE))
+    scratch.run(INSERT_FACE, (asset_id(102), first, None, NAMED, MINE))
+    scratch.run(INSERT_FACE, (asset_id(103), first, "2024-01-01", NAMED, MINE))
+    scratch.run(INSERT_FACE, (asset_id(104), theirs, None, None, OTHER))
+    scratch.run(INSERT_FACE, (asset_id(105), second, None, UNNAMED, MINE))
     with scratch.reads().open() as session:
         assert session.duplicate_images() == [
             DuplicateImage(first, 400, 300, GROUP),
@@ -132,7 +141,8 @@ def test_the_duplicate_images_edits_and_face_counts_are_the_owners_only(scratch:
                 {"action": "rotate", "parameters": {"angle": 90}},
             ]
         }
-        assert session.face_counts([first, second, theirs]) == {first: 2, second: 0}
+        assert session.face_counts([first, second, theirs]) == {first: 2, second: 1}
         assert session.faces([first, second, theirs]) == {
-            first: [AssetFace(asset_id(101), 400, 300), AssetFace(asset_id(102), 400, 300)]
+            first: [AssetFace(asset_id(101), 400, 300), AssetFace(asset_id(102), 400, 300, named=True)],
+            second: [AssetFace(asset_id(105), 400, 300)],
         }

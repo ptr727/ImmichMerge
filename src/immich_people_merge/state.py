@@ -537,6 +537,7 @@ def set_suspect_status(
     return changed
 
 
+DETECTION_JOB = "refresh-faces"
 DETECTION_OPEN_OUTCOMES = ("pending", "sent", "unknown")
 REDRAW_EXPIRED = "the new edited preview was not seen within 24 hours, so readiness expired"
 
@@ -747,11 +748,101 @@ def open_detection_requests(config_dir: Path, asset_id: str, since: str | None) 
     outcomes = ", ".join("?" for _ in DETECTION_OPEN_OUTCOMES)
     with closing(open_state(config_dir)) as conn:
         rows = conn.execute(
-            f"SELECT created_at, asset_ids_json FROM immich_job_requests WHERE name = 'refresh-faces' "
+            f"SELECT created_at, asset_ids_json FROM immich_job_requests WHERE name = ? "
             f"AND outcome IN ({outcomes}) AND created_at >= ? ORDER BY id",
-            (*DETECTION_OPEN_OUTCOMES, since or ""),
+            (DETECTION_JOB, *DETECTION_OPEN_OUTCOMES, since or ""),
         ).fetchall()
     return [str(created) for created, ids_json in rows if asset_id in json.loads(ids_json or "[]")]
+
+
+@dataclass(frozen=True)
+class JobRequest:
+    """One row of `immich_job_requests`: an asset job request to Immich, journaled before it is sent.
+
+    `immich_version` is the version read for the request, None where that read failed.
+    """
+
+    id: int
+    created_at: str
+    name: str
+    asset_ids: list[str]
+    mode: str
+    immich_version: str | None
+    outcome: str
+    detail: str | None
+
+
+_JOB_COLUMNS = "id, created_at, name, asset_ids_json, mode, immich_version, outcome, detail"
+
+
+def _job_request(row: tuple[Any, ...]) -> JobRequest:
+    return JobRequest(
+        id=int(row[0]),
+        created_at=str(row[1] or ""),
+        name=str(row[2] or ""),
+        asset_ids=json.loads(row[3] or "[]"),
+        mode=str(row[4] or ""),
+        immich_version=row[5],
+        outcome=str(row[6] or ""),
+        detail=row[7],
+    )
+
+
+def journal_job_request(
+    config_dir: Path, name: str, asset_ids: list[str], mode: str, version: str | None, outcome: str
+) -> int:
+    """Journal one asset job request with its outcome so far, `pending` for one about to be sent; return its id."""
+    with closing(open_state(config_dir)) as conn, conn:
+        cursor = conn.execute(
+            "INSERT INTO immich_job_requests (created_at, name, asset_ids_json, mode, immich_version, outcome, detail) "
+            "VALUES (?, ?, ?, ?, ?, ?, NULL)",
+            (now(), name, json.dumps(asset_ids), mode, version, outcome),
+        )
+        return int(cursor.lastrowid or 0)
+
+
+def set_job_request_outcome(config_dir: Path, request_id: int, outcome: str, detail: str | None) -> None:
+    """Record a journaled job request's outcome once Immich answered it, or did not."""
+    with closing(open_state(config_dir)) as conn, conn:
+        conn.execute(
+            "UPDATE immich_job_requests SET outcome = ?, detail = ? WHERE id = ?", (outcome, detail, request_id)
+        )
+
+
+def job_requests(config_dir: Path, request_ids: Collection[int]) -> list[JobRequest]:
+    """The given job requests, in the order they were journaled."""
+    with closing(open_state(config_dir)) as conn:
+        rows = conn.execute(
+            f"SELECT {_JOB_COLUMNS} FROM immich_job_requests WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",
+            (json.dumps(sorted(set(request_ids))),),
+        ).fetchall()
+    return [_job_request(row) for row in rows]
+
+
+def unknown_pending_job_requests(config_dir: Path) -> int:
+    """At startup, set every job request still `pending` to `unknown`, since Immich may have accepted it.
+
+    Answer how many there were. A missing state.db has nothing to sweep and is left uncreated.
+    """
+    if not (config_dir / "state.db").exists():
+        return 0
+    with closing(open_state(config_dir)) as conn, conn:
+        cursor = conn.execute(
+            "UPDATE immich_job_requests SET outcome = 'unknown', "
+            "detail = coalesce(detail || '; ', '') || 'interrupted before Immich answered' WHERE outcome = 'pending'"
+        )
+        return cursor.rowcount
+
+
+def last_detection_request(config_dir: Path) -> str | None:
+    """The creation time of the newest face detection request that may have reached Immich, or None."""
+    outcomes = ", ".join("?" for _ in DETECTION_OPEN_OUTCOMES)
+    with closing(open_state(config_dir)) as conn:
+        row = conn.execute(
+            f"SELECT max(created_at) FROM immich_job_requests WHERE name = ? AND outcome IN ({outcomes})",
+            (DETECTION_JOB, *DETECTION_OPEN_OUTCOMES),
+        ).fetchone()
+    return None if row is None or row[0] is None else str(row[0])
 
 
 def unpair(config_dir: Path, asset_ids: list[str]) -> list[str]:

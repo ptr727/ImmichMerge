@@ -30,6 +30,7 @@ from immich_people_merge.orientation import (
 )
 from immich_people_merge.orientation import _write as write_edits  # pyright: ignore[reportPrivateUsage]
 from immich_people_merge.state import EditChange, NewChange, Proposal
+from immich_people_merge.workbench import NotReady
 
 URL = "http://immich-server.example.invalid:2283"
 EXTERNAL_URL = "https://photos.example.invalid"
@@ -71,7 +72,10 @@ def make_stub(*ids: str) -> StubImmich:
 
 
 class Harness:
-    """An `Orientation` with its own run manager over the stub, and the settings each test changes."""
+    """An `Orientation` with its own run manager over the stub, and the settings each test changes.
+
+    `store` is the face store's `NotReady` while a test says the store is not ready, or None while it is.
+    """
 
     def __init__(self, tmp_path: Path, stub: StubImmich, transport: httpx.BaseTransport | None = None) -> None:
         self.stub = stub
@@ -81,6 +85,7 @@ class Harness:
         self.allow_untested = False
         self.detection: bool | None = None
         self.after_runs = 0
+        self.store: NotReady | None = None
         self.clock = Clock()
         self.config_dir = tmp_path
         self.runs = RunManager(tmp_path, [APPLY, UNDO])
@@ -88,6 +93,10 @@ class Harness:
 
         def after_run() -> None:
             self.after_runs += 1
+
+        def require_store() -> None:
+            if self.store is not None:
+                raise self.store
 
         environment = RunEnvironment(
             self.runs,
@@ -98,6 +107,7 @@ class Harness:
             EXTERNAL_URL,
             lambda: self.detection,
             after_run,
+            require_store,
         )
         self.queue = Orientation(
             tmp_path, stub.suspect_reads(), lambda: ImmichClient(URL, KEY, transport=wire), environment, self.clock
@@ -373,9 +383,9 @@ def test_a_live_run_is_refused_before_journaling_on_an_untested_version_or_unrea
 def test_a_run_is_refused_with_409_while_another_holds_the_slot(tmp_path: Path) -> None:
     harness = Harness(tmp_path, make_stub())
     harness.suspect(A)
-    with harness.runs.hold("merge"), pytest.raises(RunRefused) as refused:
+    with harness.runs.hold("probe", "probe request", "live"), pytest.raises(RunRefused) as refused:
         harness.queue.apply([(A, 90, edits_fingerprint([]))])
-    assert refused.value.status == 409
+    assert (refused.value.status, refused.value.detail) == (409, "A probe request is active")
 
 
 @pytest.mark.parametrize("items", [[(A, 90, "f"), (A, 180, "f")], [("nope", 90, "f")]], ids=str)

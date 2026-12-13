@@ -1296,20 +1296,33 @@ def test_a_raising_hook_still_releases_the_run_slot(tmp_path: Path, corpus: Corp
 
 def test_work_holding_the_slot_and_a_run_exclude_each_other_with_409(tmp_path: Path, corpus: Corpus) -> None:
     kinds = Kinds(tmp_path, corpus)
-    with kinds.runs.hold("probe request"):
+    with kinds.runs.hold("lookup", "item request", "dry_run"):
         with pytest.raises(RunRefused) as refused:
             kinds.merges.start(kinds.anchor, kinds.sources[:2], [])
-        assert (refused.value.status, refused.value.detail) == (409, "A probe request is active")
-        with pytest.raises(RunRefused), kinds.runs.hold("second request"):
+        assert (refused.value.status, refused.value.detail) == (409, "An item request is active")
+        with pytest.raises(RunRefused) as second, kinds.runs.hold("lookup", "probe request", "live"):
             pass
-        assert kinds.runs.current() is None
+        assert second.value.detail == "An item request is active"
+        held = kinds.runs.current()
+        assert held is not None
+        assert {key: held[key] for key in ("run_id", "journal_id", "kind", "state", "mode", "outcome", "work")} == {
+            "run_id": None,
+            "journal_id": None,
+            "kind": "lookup",
+            "state": "running",
+            "mode": "dry_run",
+            "outcome": None,
+            "work": "item request",
+        }
+        assert held["started_at"] is not None and held["finished_at"] is None
+    assert kinds.runs.current() is None
     probe = kinds.probe()
-    with pytest.raises(RunRefused) as refused, kinds.runs.hold("probe request"):
+    with pytest.raises(RunRefused) as refused, kinds.runs.hold("lookup", "probe request", "live"):
         pass
     assert (refused.value.status, refused.value.detail) == (409, "A probe run is active")
     kinds.probes[0].release.set()
     kinds.finished(probe["run_id"])
-    with kinds.runs.hold("probe request"):
+    with kinds.runs.hold("lookup", "probe request", "live"):
         pass
     merge = kinds.merges.start(kinds.anchor, kinds.sources[:2], [])
     assert kinds.finished(merge["run_id"])["outcome"] == "completed"
