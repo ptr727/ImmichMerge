@@ -1732,7 +1732,8 @@ Every reader of an asset's readiness checks it itself while its current change, 
 Those readers are the fixed list, step 1 of an apply or undo, the detection request's gate, and the asset proxy.
 So a change nobody lists still turns ready the first time the asset is shown or worked on.
 A thumbnail job Immich still held from an earlier edit can also change it, so the signal can come early.
-So the confirmation shows each asset's current edited preview, and the user confirms they are upright before anything is sent.
+So the confirmation shows each asset's current preview, the edited one while any edit remains.
+The user confirms they are upright before anything is sent.
 "Detect faces again" sends `POST /assets/jobs` with `refresh-faces` for the selected assets, in chunks of 100.
 The server sends it only for fixed assets whose current change is ready, and refuses the request with 409 otherwise.
 It also refuses with 409 while a merge or orientation run is active, since the detection deletes faces a merge may be moving.
