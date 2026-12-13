@@ -188,7 +188,7 @@ The tool keeps a journal of every run, listed under Recent merges on the Status 
 | `PEOPLEMERGE_CONFIG_DIR` | Directory for `settings.json` and `state.db` | `/config` |
 | `PEOPLEMERGE_CACHE_DIR` | Face crop cache directory | `/cache` |
 | `PEOPLEMERGE_STATIC_DIR` | Directory the app serves the built frontend from | `/app/static` |
-| `PEOPLEMERGE_ALLOW_UNTESTED_VERSION` | `true` allows live merges, orientation changes, and settings changes on an Immich version outside the tested range | unset |
+| `PEOPLEMERGE_ALLOW_UNTESTED_VERSION` | `true` allows live merges, orientation changes, face detection requests, and settings changes on an Immich version outside the tested range | unset |
 
 `/config` holds `settings.json` and the `state.db` journal, and `/cache` holds the face crop cache.
 Stop the tool while you upgrade Immich across a major version, and check the Status page once it is back.
@@ -206,12 +206,13 @@ The tool applies a hand edit without a restart, and keeps the last good settings
 
 ## The Orientation Tab
 
-Some photos are stored the wrong way up, with no EXIF orientation and no rotate edit.
+Some photos are stored the wrong way up, with no orientation metadata and no rotate edit.
 Their face crops show sideways or upside down, and merging people from bad crops groups the wrong faces.
 The Orientation tab finds such photos, fixes them, and then asks Immich to detect their faces again.
 Do this before you merge people.
 
 A fix is a rotate edit in Immich, added to the photo's other edits or turning its existing rotate edit.
+A turn that brings that angle back to 0 removes the rotate edit instead.
 Immich can undo it, and so can the tool, as described under Undo below.
 The tab only works on your own photos that are on the timeline, not trashed, and have recorded dimensions.
 A video, a live photo, a GIF, and an SVG are never queued.
@@ -225,7 +226,7 @@ No source runs by itself, so nothing is queued until you start one.
   Each gets a proposed turn and a confidence, from comparing its thumbnail with the other copy's.
   Where both turns score the same, or a thumbnail cannot be fetched, a copy gets no proposed turn.
   A copy whose pair partner has a fix shows as "Partner fixed" until you undo that fix.
-  Where both copies are wrong, Unpair on the partner's card lets you turn it too.
+  Where both copies are wrong, clearing the pair link on the partner's card lets you turn it too.
 - **Smart search.**
   Type a prompt, or pick "a photo rotated sideways" or "an upside-down photo", with up to 1000 results.
   It proposes no turn, so you pick one on each card.
@@ -265,11 +266,11 @@ An apply or undo also refuses a photo, with its reason shown, in these cases:
 
 - `pending redraw`, while Immich has not yet drawn the photo's new preview.
 - `detection pending`, while a detection request for it may still run, for up to an hour where the admin key cannot read queues.
-- `partner fixed`, for a duplicate whose partner already has a fix.
+- `partner fixed`, for an apply to a duplicate whose partner already has a fix.
 - `not a suspect`, where the photo is no longer queued.
 
 The tool turns a photo only if its edits are still what the review showed, and it re-reads them afterwards to check the write.
-Each change is journaled, and only one merge or orientation run is active at a time.
+Each change is recorded in the journal, and only one merge or orientation run is active at a time.
 
 ### Undo
 
@@ -303,7 +304,7 @@ Each photo then links to Immich, whose own menu holds the same action.
 
 The confirmation shows each photo's upright preview, and you confirm they are upright before it sends.
 It warns that faces the new detection does not overlap are deleted, with their people.
-It counts the faces on named people that are at risk.
+It gives an upper bound on the faces on named people at risk, since manual faces are counted too.
 Below Immich 4.0.0, or where the version cannot be read, it also warns that most or all existing machine-learning faces on these photos are deleted.
 That is because the new boxes are stored in the edited space and rarely overlap the old ones.
 Immich's own views draw those boxes off their faces.
