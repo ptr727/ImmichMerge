@@ -79,7 +79,8 @@ It never writes to the database.
 
 - Immich 3.4.2 to 4.0.0, the range the tool writes to Immich on.
   It was tested on 3.4.2 and on a 4.0.0 release candidate.
-  On another version you can browse and dry-run, but a live merge or a settings change is refused until you set `PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true`.
+  On another version you can browse and dry-run.
+  A live merge, orientation change, face detection request, or settings change is refused until you set `PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true`.
 - Docker with Compose, on the host that runs Immich's own compose project.
 - An Immich API key, and access to Immich's Postgres to create a read-only role.
 
@@ -108,7 +109,7 @@ The Status page names any table the role cannot read.
 ### 2. Create the API Key
 
 In Immich, open Account Settings, then API Keys, and create a key with these permissions.
-The key belongs to your account, and the tool only reads and merges that account's people and faces.
+The key belongs to your account, and the tool reads and merges that account's people and faces, and with the Orientation tab turns its photos.
 
 | Permission | What it is for |
 | --- | --- |
@@ -187,7 +188,7 @@ The tool keeps a journal of every run, listed under Recent merges on the Status 
 | `PEOPLEMERGE_CONFIG_DIR` | Directory for `settings.json` and `state.db` | `/config` |
 | `PEOPLEMERGE_CACHE_DIR` | Face crop cache directory | `/cache` |
 | `PEOPLEMERGE_STATIC_DIR` | Directory the app serves the built frontend from | `/app/static` |
-| `PEOPLEMERGE_ALLOW_UNTESTED_VERSION` | `true` allows live merges and settings changes on an Immich version outside the tested range | unset |
+| `PEOPLEMERGE_ALLOW_UNTESTED_VERSION` | `true` allows live merges, orientation changes, and settings changes on an Immich version outside the tested range | unset |
 
 `/config` holds `settings.json` and the `state.db` journal, and `/cache` holds the face crop cache.
 Stop the tool while you upgrade Immich across a major version, and check the Status page once it is back.
@@ -197,7 +198,7 @@ The tool applies a hand edit without a restart, and keeps the last good settings
 
 | Field | Meaning | Default |
 | --- | --- | --- |
-| `dry_run` | Simulates merges instead of sending them | `true` |
+| `dry_run` | Simulates merges, photo turns, and detection requests instead of sending them | `true` |
 | `default_distance_cap` | Initial distance cap for a candidate search, above 0 and at most 1 | `0.6` |
 | `merge_chunk_size` | People per merge call | `50` |
 | `theme` | `dark` or `light` | `dark` |
@@ -210,7 +211,7 @@ Their face crops show sideways or upside down, and merging people from bad crops
 The Orientation tab finds such photos, fixes them, and then asks Immich to detect their faces again.
 Do this before you merge people.
 
-A fix is a rotate edit in Immich, added to any edits the photo already has.
+A fix is a rotate edit in Immich, added to the photo's other edits or turning its existing rotate edit.
 Immich can undo it, and so can the tool, as described under Undo below.
 The tab only works on your own photos that are on the timeline, not trashed, and have recorded dimensions.
 A video, a live photo, a GIF, and an SVG are never queued.
@@ -222,6 +223,7 @@ No source runs by itself, so nothing is queued until you start one.
   A scan of Immich's duplicate groups finds groups of exactly two images whose recorded sizes are swapped, neither square.
   Both copies are queued as a pair, since nothing says which one is wrong.
   Each gets a proposed turn and a confidence, from comparing its thumbnail with the other copy's.
+  Where both turns score the same, or a thumbnail cannot be fetched, a copy gets no proposed turn.
   A copy whose pair partner has a fix shows as "Partner fixed" until you undo that fix.
   Where both copies are wrong, Unpair on the partner's card lets you turn it too.
 - **Smart search.**
@@ -230,6 +232,8 @@ No source runs by itself, so nothing is queued until you start one.
   It is weak and noisy, and it needs Immich's smart search and machine learning to be on.
 - **Imported proposals.**
   Paste or upload a CSV with the header `asset_id,turn,confidence`, where the turn is 90, 180, or 270 and the confidence is optional.
+  A confidence must be a number from 0 to 1, or its row is rejected.
+  A file over 100,000 rows is refused whole.
   The turn is the clockwise turn that makes the photo upright as Immich draws it without edits.
   Use it to review the output of an external detector.
   The answer lists each rejected row with its reason.
@@ -249,7 +253,7 @@ The apply action opens a confirmation with the number of photos, the mode, and a
 It warns about photos that have other edits and about face detection running in Immich.
 Accepted turns live in the browser, so a reload drops them.
 
-An apply is a dry run, which sends nothing to Immich, in either of these cases:
+An apply or undo is a dry run, which sends nothing to Immich, in either of these cases:
 
 - `dry_run` is true.
 - The key lacks `asset.edit.get`, `asset.edit.create`, or `asset.edit.delete`.
@@ -257,16 +261,23 @@ An apply is a dry run, which sends nothing to Immich, in either of these cases:
 A live apply or undo is refused on an Immich version outside the tested range, until you set `PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true`.
 It is also refused where Immich does not report the key's permissions.
 The confirmation names whichever applies.
+An apply or undo also refuses a photo, with its reason shown, in these cases:
+
+- `pending redraw`, while Immich has not yet drawn the photo's new preview.
+- `detection pending`, while a detection request for it may still run, for up to an hour where the admin key cannot read queues.
+- `partner fixed`, for a duplicate whose partner already has a fix.
+- `not a suspect`, where the photo is no longer queued.
+
 The tool turns a photo only if its edits are still what the review showed, and it re-reads them afterwards to check the write.
 Each change is journaled, and only one merge or orientation run is active at a time.
 
 ### Undo
 
-A fixed photo's card offers Undo, which restores the edits it had before the fix.
+A fixed photo's card offers Undo fix, which restores the edits it had before the fix.
 It refuses a photo whose edits changed since, rather than overwriting them.
 An edit you make later in Immich's own editor ends the fix, and the suspect shows as pending again.
 
-Below Immich 4.0.0, Immich stores a face detected on an edited photo in the edited space.
+Below Immich 4.0.0, or where the version cannot be read, Immich stores a face detected on an edited photo in the edited space.
 So a fix that leaves a rotate edit cannot be undone once such a face exists, and the card says so.
 Undo then lasts only until Immich stores a face detected after the fix.
 A detection that finds no face leaves the undo allowed.
@@ -277,23 +288,28 @@ On 4.0.0 and later Immich stores those faces in the unedited space, and the undo
 
 After a fix, the tab lists the fixed photos with their faces.
 A photo is ready once Immich has drawn its new preview, since detection on the old preview finds the same faces again.
+A preview not seen within 24 hours is recorded as expired, and detection then refuses the photo as `redraw expired`.
 "Detect faces again" asks Immich to run face detection on the photos you pick, and only photos this tool fixed are ever sent.
-It sends one `POST /api/assets/jobs` request with `refresh-faces`, in chunks of 100, and does not wait for the job.
+It sends `POST /api/assets/jobs` with `refresh-faces`, one request for each chunk of 100 photos, and does not wait for the job.
+A chunk Immich does not answer ends the request, and the later chunks are not sent.
 It is refused while a merge or orientation run is active, and a dry run only simulates it.
+A live request is also refused on an untested Immich version, and where Immich does not report the key's permissions.
 Refresh then brings the newly detected faces into the tool.
 
 Detection needs only the `job.create` permission.
 It does not need `asset.update`.
-Without `job.create`, the request is off, and each photo links to Immich, whose own menu holds the same action.
+Without `job.create`, a live request is off, though a dry run still works.
+Each photo then links to Immich, whose own menu holds the same action.
 
 The confirmation shows each photo's upright preview, and you confirm they are upright before it sends.
 It warns that faces the new detection does not overlap are deleted, with their people.
 It counts the faces on named people that are at risk.
-Below Immich 4.0.0 it also warns that most or all existing machine-learning faces on these photos are deleted.
+Below Immich 4.0.0, or where the version cannot be read, it also warns that most or all existing machine-learning faces on these photos are deleted.
 That is because the new boxes are stored in the edited space and rarely overlap the old ones.
 Immich's own views draw those boxes off their faces.
-After a request, the merge confirmation warns while Immich's queue status shows face detection running.
-Where the admin key cannot read queues, it warns for an hour instead.
+It adds that the fix can then no longer be undone while a rotate edit remains.
+The merge confirmation warns while Immich's queue status shows face detection running.
+Where the admin key cannot read queues, it warns for an hour after the tool's last request instead.
 
 ### Where Face Crops Can Still Be Wrong
 
@@ -301,14 +317,16 @@ Below 4.0.0 the tool decides each face's space from its own journal, for a photo
 These cases still crop wrong, with no warning:
 
 - A face detected after a half-turn rotate edit in Immich can be cropped wrong after a fix.
-  So can one detected on a square photo or one with no recorded size.
+  So can one detected on a square photo, or one with no stored image size.
   The tool cannot tell its space from the sizes alone.
-- A face detected before an upgrade from Immich below 4.0.0 is read at the newer version, since Immich stores no detection version.
+- A face detected after a fix but before an upgrade from Immich below 4.0.0 is read at the newer version.
+  Immich stores no detection version, so the tool cannot tell, and that face's crop can be wrong.
 - A round trip in Immich's own editor removes the rotate, detects faces, and puts the same rotate back.
   The tool then takes those faces as detected on the edited photo, although they were detected unedited.
   Their crops are cut wrong, and they refuse an apply or undo as `edited-space faces`.
 
-A photo holding a face the tool places in an edited space refuses an undo, and any apply, as `edited-space faces`.
+Below 4.0.0, or where the version cannot be read, a photo with a rotate edit and such a face refuses.
+It refuses an undo, and any apply, as `edited-space faces`.
 The refusal names the faces and links the photo in Immich, whose own editor can still make the change.
 
 ## How This Project Is Built
