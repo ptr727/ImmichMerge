@@ -1,5 +1,6 @@
 """The face owner is resolved inside the load, so an Immich that is down at startup only delays the load."""
 
+import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -191,3 +192,55 @@ def test_missing_configuration_is_still_unconfigured(
     assert no_key.status().state == "unconfigured"
     no_database, _ = wire(tmp_path, corpus, Immich("ok"), FakeClock(), monkeypatch, database_url=None)
     assert no_database.status().state == "unconfigured"
+
+
+class UnresolvedOwnerSource(FixtureBacked):
+    """A source whose faces were read without resolving the owner, so the first assignments read must."""
+
+    def load_faces(self, checkpoint: Callable[[], None], expect: Callable[[int], None] | None = None) -> FaceSnapshot:
+        return FixtureSource(self.corpus.faces, self.corpus.assignments).load_faces(checkpoint, expect)
+
+    def load_assignments(self, prefetched: AssignmentPrefetch | None = None) -> AssignmentSnapshot:
+        assert prefetched is not None
+        assert prefetched.owner == OWNER
+        self.owners_read.append(prefetched.owner)
+        return self.corpus.assignments
+
+
+def test_a_stalled_owner_lookup_does_not_hold_the_lock_and_its_answer_reaches_the_read(corpus: Corpus) -> None:
+    entered, release = threading.Event(), threading.Event()
+
+    armed = threading.Event()
+
+    def resolver() -> str:
+        if armed.is_set():
+            entered.set()
+            assert release.wait(10)
+        return OWNER
+
+    source = UnresolvedOwnerSource(DATABASE, resolver)
+    source.corpus, source.owners_read = corpus, []
+    bench = Workbench(source)
+    assert bench.load().state == "ready"
+    source._owner = None  # pyright: ignore[reportPrivateUsage]
+    source.owners_read.clear()
+    armed.set()
+    anchor = corpus.largest_person[0]
+    search = threading.Thread(target=bench.search, args=(anchor, 0.6))
+    search.start()
+    try:
+        assert entered.wait(10)
+        done = threading.Event()
+
+        def other_route() -> None:
+            bench.people()
+            done.set()
+
+        threading.Thread(target=other_route).start()
+        assert done.wait(5), "the owner lookup holds the workbench lock"
+        assert source.owners_read == []
+    finally:
+        release.set()
+        search.join(10)
+    assert not search.is_alive()
+    assert source.owners_read == [OWNER]
