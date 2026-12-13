@@ -1690,6 +1690,10 @@ Where the size test cannot tell, after a half-turn edit or on a square or unsize
 So its crop is cut wrong with no warning, the gap section 5 already names, and the README states it.
 A face it did not journal was detected after it, in the space of the asset's live edits.
 The tool's request or Immich's own action may have run that detection.
+That fails after a round trip in Immich's own editor, where the rotate is removed, faces are detected, and the same rotate returns.
+The change is then current again, so those faces are taken as edited although they were detected unedited.
+Their crops are cut wrong with no warning, and they refuse an apply or undo as `edited-space faces`.
+That gap is accepted over the size test's, which misjudges the journaled faces until Immich updates the asset's size.
 On an asset with no current change, the size test decides.
 A face it places in the edited space was detected after an edit made in Immich's own editor.
 Either kind, where the live edits hold a rotate, is in a space no edit describes once they change again.
@@ -1774,7 +1778,7 @@ The space it decides is the preview the crop's cache key and ETag already name, 
 While that read recorded no version, a face keeps section 5's size test.
 On 4.0.0 and later the journal does not decide either.
 Such a face is pre-edit there, which the crop rules for 4.0 in #37 handle.
-After this phase, the workbench works on correct crops.
+After this phase, the workbench works on correct crops, outside the editor round trip that Apply names.
 
 The asset proxy serves an asset whose current change is not yet ready with `Cache-Control: no-cache`.
 It does so for a day after that change's `ready_at` too, the proxy's own cache lifetime.
