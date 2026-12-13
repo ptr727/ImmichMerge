@@ -174,6 +174,22 @@ describe("MergeDialog", () => {
     });
   });
 
+  it("says the slot has ended where it frees before the running merge is asked for", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) =>
+        url === "/api/merge/current"
+          ? Promise.resolve({ ok: false, status: 404, text: () => Promise.resolve(JSON.stringify({ detail: "No run is active" })) })
+          : Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve(JSON.stringify({ detail: "A face detection request is active" })) }),
+      ),
+    );
+    render(<MergeDialog confirm={info} initialRun={null} lookup={new Map()} onClose={vi.fn()} />);
+    const mergeButton = await screen.findByRole("button", { name: "Merge 1 person" });
+    await act(async () => fireEvent.click(mergeButton));
+    await act(async () => fireEvent.click(await screen.findByRole("button", { name: "Show the running merge" })));
+    await waitFor(() => expect(screen.getByTestId("merge-refusal").textContent).toBe("The run that held the slot has ended, so confirming again may start this merge."));
+  });
+
   it("explains an untested Immich version and disables the live merge button", () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);

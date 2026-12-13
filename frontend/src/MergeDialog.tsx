@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, faceUrl, getJson, isAbort, messageOf, postJson, readDetection } from "./api";
+import { ApiError, faceUrl, isAbort, messageOf, postJson, readCurrentRun, readDetection } from "./api";
 import ContactSheet from "./ContactSheet";
 import { CheckIcon, WarnIcon } from "./icons";
 import { useCurrentRunPolling, useMergePolling, usePersonName } from "./hooks";
@@ -95,9 +95,7 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
   );
   const slotError = useCurrentRunPolling(held, onCurrent);
   const showRunning = () => {
-    getJson<ActiveRun>("/api/merge/current").then(onCurrent, (error: unknown) =>
-      error instanceof ApiError && error.status === 404 ? onCurrent(null) : setRefusal({ status: null, detail: messageOf(error) }),
-    );
+    readCurrentRun().then(onCurrent, (error: unknown) => setRefusal({ status: null, detail: messageOf(error) }));
   };
 
   return (

@@ -1,4 +1,4 @@
-import type { AssetFaces, DetectionState, FixedAsset, FixedPage, JobRequest, StoreState, Suspect, SuspectQuery } from "./types";
+import type { ActiveRun, AssetFaces, DetectionState, FixedAsset, FixedPage, JobRequest, StoreState, Suspect, SuspectQuery } from "./types";
 
 // Gets past the face crops 0.1 served as immutable, and is never raised again.
 // A later crop-rule change raises the server's CROP_RULES_VERSION instead.
@@ -112,6 +112,12 @@ export async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> 
   if (!response.ok) throw new HttpError(url, response.status);
   return (await response.json()) as T;
 }
+
+export const readCurrentRun = (signal?: AbortSignal): Promise<ActiveRun | null> =>
+  getJsonDetailed<ActiveRun>("/api/merge/current", signal).catch((error: unknown) => {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  });
 
 export function isAbort(error: unknown): boolean {
   return error instanceof DOMException && error.name === "AbortError";

@@ -1,6 +1,6 @@
 // The Orientation tab's apply and undo confirmations, and the panel that follows their run (docs/DESIGN.md section 14, Apply).
 import { useCallback, useState, type ReactNode } from "react";
-import { ApiError, getJsonDetailed, immichLink, messageOf, postJson, suspectImageUrl } from "./api";
+import { ApiError, immichLink, messageOf, postJson, readCurrentRun, suspectImageUrl } from "./api";
 import { TILE, TileBadge, TileSheet } from "./ContactSheet";
 import { useCurrentRunPolling, useMergePolling } from "./hooks";
 import { CheckIcon, WarnIcon } from "./icons";
@@ -150,9 +150,8 @@ export function slotRefusal(run: ActiveRun | null, onAttach: (run: OrientationRu
 // Names the run that holds the slot, from `GET /api/merge/current`, and hands an Orientation tab run to `onAttach`.
 async function activeRunText(onAttach: (run: OrientationRun) => void): Promise<SlotRefusal> {
   try {
-    return slotRefusal(await getJsonDetailed<ActiveRun>("/api/merge/current"), onAttach);
+    return slotRefusal(await readCurrentRun(), onAttach);
   } catch (error) {
-    if (error instanceof ApiError && error.status === 404) return slotRefusal(null, onAttach);
     return { text: `The active run could not be read: ${messageOf(error)}`, attach: null, held: false };
   }
 }
