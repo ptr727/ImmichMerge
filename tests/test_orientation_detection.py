@@ -183,11 +183,20 @@ def test_a_chunk_immich_refuses_is_refused_and_one_with_no_answer_is_unknown(tmp
 
 
 @pytest.mark.parametrize(
-    ("status", "outcome"), [(400, "refused"), (403, "refused"), (500, "unknown"), (502, "unknown"), (504, "unknown")]
+    ("status", "outcome"),
+    [
+        (400, "refused"),
+        (403, "refused"),
+        (499, "refused"),
+        (399, "unknown"),
+        (200, "unknown"),
+        (202, "unknown"),
+        (500, "unknown"),
+        (502, "unknown"),
+        (504, "unknown"),
+    ],
 )
-def test_a_chunk_is_unknown_for_a_5xx_answer_and_refused_for_a_4xx_one(
-    tmp_path: Path, status: int, outcome: str
-) -> None:
+def test_a_chunk_is_refused_only_for_a_4xx_answer(tmp_path: Path, status: int, outcome: str) -> None:
     harness = fixed(tmp_path, A)
     harness.queue.fixed(10, 0)
     harness.stub.fail_routes.add(JOBS)

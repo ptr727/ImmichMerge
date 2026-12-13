@@ -296,7 +296,8 @@ A photo is ready once Immich has drawn its new preview, since detection on the o
 A preview not seen within 24 hours is recorded as expired, and detection then refuses the photo as `redraw expired`.
 "Detect faces again" asks Immich to run face detection on the photos you pick, and only photos this tool fixed are ever sent.
 It sends `POST /api/assets/jobs` with `refresh-faces`, one request for each chunk of 100 photos, and does not wait for the job.
-A chunk Immich does not answer, or answers with a 5xx error, ends the request, and the later chunks are not sent.
+A chunk is refused only where Immich answers 400 to 499. A chunk Immich does not answer, or answers with anything but 204 or 400 to 499, ends the request.
+The later chunks are not sent.
 It is refused while a merge or orientation run is active, and a dry run only simulates it.
 A live request is also refused on an untested Immich version, and where Immich does not report the key's permissions.
 Refresh then brings the newly detected faces into the tool.
