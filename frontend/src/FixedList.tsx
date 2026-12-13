@@ -12,21 +12,15 @@ const FACES_SHOWN = 12;
 const PREVIEW = 112;
 const CROP = 44;
 
-export interface Selected {
-  asset: FixedAsset;
-  offset: number;
-}
+export type Selection = ReadonlyMap<string, FixedAsset>;
 
-export type Selection = ReadonlyMap<string, Selected>;
-
-export function reconcileSelection(selected: Selection, read: FixedPage, offset: number): Selection {
-  const listed = new Map(read.assets.map((asset) => [asset.asset_id, asset]));
-  let next: Map<string, Selected> | null = null;
-  for (const [id, entry] of selected) {
+export function reconcileSelection(selected: Selection, read: readonly FixedAsset[]): Selection {
+  const listed = new Map(read.map((asset) => [asset.asset_id, asset]));
+  let next: Map<string, FixedAsset> | null = null;
+  for (const id of selected.keys()) {
     const asset = listed.get(id);
-    if (asset === undefined && entry.offset !== offset && entry.offset < read.total) continue;
     next ??= new Map(selected);
-    if (asset?.ready) next.set(id, { asset, offset });
+    if (asset?.ready) next.set(id, asset);
     else next.delete(id);
   }
   return next ?? selected;
@@ -230,7 +224,7 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
     const load = () => {
       void readFixed(offset, controller.signal).then(
         (page) => {
-          setSelected((previous) => reconcileSelection(previous, page, offset));
+          setSelected((previous) => reconcileSelection(previous, page.assets));
           if (page.assets.length === 0 && offset > 0) {
             setOffset(Math.max(0, Math.floor((page.total - 1) / FIXED_PAGE) * FIXED_PAGE));
             return;
@@ -253,23 +247,24 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
     };
   }, [offset, version, refreshKey]);
 
-  const toggle = useCallback(
-    (asset: FixedAsset) => {
-      setSelected((previous) => {
-        const next = new Map(previous);
-        if (next.has(asset.asset_id)) next.delete(asset.asset_id);
-        else if (asset.ready) next.set(asset.asset_id, { asset, offset });
-        return next;
-      });
-    },
-    [offset],
-  );
+  const toggle = useCallback((asset: FixedAsset) => {
+    setSelected((previous) => {
+      const next = new Map(previous);
+      if (next.has(asset.asset_id)) next.delete(asset.asset_id);
+      else if (asset.ready) next.set(asset.asset_id, asset);
+      return next;
+    });
+  }, []);
+  const goTo = (next: number) => {
+    setSelected(new Map());
+    setOffset(next);
+  };
 
   const { generation, page, error } = read;
   const current = page !== null && read.offset === offset;
   const assets = useMemo(() => (current ? page.assets : []), [current, page]);
   const readyHere = assets.filter((asset) => asset.ready);
-  const chosen = [...selected.values()].map((entry) => entry.asset);
+  const chosen = [...selected.values()];
   const mode = status === null ? null : detectionMode(status);
   const total = page?.total ?? null;
   const last = total === null ? 0 : Math.min(offset + FIXED_PAGE, total);
@@ -277,7 +272,7 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
   const selectReady = () =>
     setSelected((previous) => {
       const next = new Map(previous);
-      for (const asset of readyHere) next.set(asset.asset_id, { asset, offset });
+      for (const asset of readyHere) next.set(asset.asset_id, asset);
       return next;
     });
   const onDone = (rows: JobRequest[], assetIds: string[]) => {
@@ -297,13 +292,13 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
           </button>
           {total !== null && total > FIXED_PAGE && (
             <span className="flex items-center gap-2 text-sm">
-              <button type="button" className={buttonClass} disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - FIXED_PAGE))}>
+              <button type="button" className={buttonClass} disabled={offset === 0} onClick={() => goTo(Math.max(0, offset - FIXED_PAGE))}>
                 Previous
               </button>
               <span className="text-muted tabular-nums">
                 {formatCount(offset + 1)} to {formatCount(last)} of {formatCount(total)}
               </span>
-              <button type="button" className={buttonClass} disabled={last >= total} onClick={() => setOffset(offset + FIXED_PAGE)}>
+              <button type="button" className={buttonClass} disabled={last >= total} onClick={() => goTo(offset + FIXED_PAGE)}>
                 Next
               </button>
             </span>

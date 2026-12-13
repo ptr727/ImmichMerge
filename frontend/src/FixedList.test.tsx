@@ -91,19 +91,17 @@ describe("the fixed list's words", () => {
     );
   });
 
-  it("keeps a selection its page's read still finds ready, with the read's own data, and drops one no longer ready or listed", () => {
+  it("keeps a selection the read still shows ready, with the read's own data, and drops one no longer ready or shown", () => {
     const selected = new Map([
-      [id(1), { asset: fixedAsset(1), offset: 0 }],
-      [id(2), { asset: fixedAsset(2), offset: 0 }],
-      [id(4), { asset: fixedAsset(4), offset: 0 }],
-      [id(9), { asset: fixedAsset(9), offset: 100 }],
+      [id(1), fixedAsset(1)],
+      [id(2), fixedAsset(2)],
+      [id(4), fixedAsset(4)],
     ]);
-    const next = reconcileSelection(selected, { total: 150, assets: [fixedAsset(1, { face_count: 4 }), fixedAsset(2, { ready: false }), fixedAsset(3)] }, 0);
-    expect([...next.keys()]).toEqual([id(1), id(9)]);
-    expect(next.get(id(1))?.asset.face_count).toBe(4);
-    const kept = new Map([[id(9), { asset: fixedAsset(9), offset: 100 }]]);
-    expect(reconcileSelection(kept, { total: 150, assets: [fixedAsset(3)] }, 0)).toBe(kept);
-    expect(reconcileSelection(kept, { total: 100, assets: [fixedAsset(3)] }, 0).size).toBe(0);
+    const next = reconcileSelection(selected, [fixedAsset(1, { face_count: 4 }), fixedAsset(2, { ready: false }), fixedAsset(3)]);
+    expect([...next.keys()]).toEqual([id(1)]);
+    expect(next.get(id(1))?.face_count).toBe(4);
+    const none = new Map();
+    expect(reconcileSelection(none, [fixedAsset(3)])).toBe(none);
   });
 });
 
@@ -300,7 +298,7 @@ describe("FixedList", () => {
     expect(screen.queryByTestId("store-error")).toBeNull();
   });
 
-  it("shows no card of the last page while the next one is read", async () => {
+  it("shows no card of the last page while the next one is read, and drops the last page's selection", async () => {
     let release: (value: unknown) => void = () => undefined;
     const second: FixedPage = { total: 150, assets: [fixedAsset(101)] };
     serve((url) =>
@@ -308,8 +306,11 @@ describe("FixedList", () => {
     );
     render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runActive={false} />);
     await screen.findByRole("article", { name: "Photo 000001" });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Photo 000001" }));
+    expect(screen.getByTestId("selected-fixed").textContent).toBe("1 photo selected");
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(screen.queryByRole("article", { name: "Photo 000001" })).toBeNull();
+    expect(screen.getByTestId("selected-fixed").textContent).toBe("0 photos selected");
     await act(async () => release(null));
     await screen.findByRole("article", { name: "Photo 000101" });
   });

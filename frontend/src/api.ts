@@ -28,8 +28,6 @@ export function suspectsUrl(query: SuspectQuery, offset: number, limit: number):
 
 export const FIXED_PAGE = 100;
 
-export const fixedUrl = (offset: number, limit: number = FIXED_PAGE): string => `/api/orientation/fixed?limit=${limit}&offset=${offset}`;
-
 export const fixedImageUrl = (asset: Pick<FixedAsset, "asset_id" | "edits_fingerprint">): string => previewUrl(asset.asset_id, true, `f=${encodeURIComponent(asset.edits_fingerprint)}`);
 
 export class HttpError extends Error {
@@ -134,7 +132,7 @@ export function immichLink(base: string | null, path: string): string | null {
   return `${base.replace(/\/+$/, "")}${path}`;
 }
 
-export const readFixed = (offset: number, signal?: AbortSignal): Promise<FixedPage> => getJsonDetailed<FixedPage>(fixedUrl(offset), signal);
+export const readFixed = (offset: number, signal?: AbortSignal): Promise<FixedPage> => getJsonDetailed<FixedPage>(`/api/orientation/fixed?limit=${FIXED_PAGE}&offset=${offset}`, signal);
 
 export const requestFaceDetection = (assetIds: readonly string[], signal?: AbortSignal): Promise<JobRequest[]> =>
   postJson<JobRequest[]>("/api/orientation/refresh-faces", { asset_ids: assetIds }, signal);
