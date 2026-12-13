@@ -332,7 +332,7 @@ These cases still crop wrong, with no warning:
   The tool then takes those faces as detected on the edited photo, although they were detected unedited.
   Their crops are cut wrong, and they refuse an apply or undo as `edited-space faces`.
 
-Below 4.0.0, or where the version cannot be read, a photo with a rotate edit and such a face refuses.
+Below 4.0.0, or where the version cannot be read, a photo with a rotate edit and a face stored after the fix refuses.
 It refuses an undo, and any apply, as `edited-space faces`.
 The refusal names the faces and links the photo in Immich, whose own editor can still make the change.
 
