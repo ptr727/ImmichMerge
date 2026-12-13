@@ -1699,7 +1699,8 @@ Below 4.0.0 no change is made over a face the size test places in an edited spac
 Where the size test cannot tell, after a half-turn edit or on a square or unsized photo, that face can be in an edited space.
 So its crop is cut wrong with no warning, the gap section 5 already names, and the README states it.
 A face it did not journal was stored after it, detected or added by hand, in the space of the asset's live edits.
-The tool's request or Immich's own action may have run that detection.
+The tool's request or Immich's own action may have run that detection, or a person may have drawn the face by hand in Immich.
+A box drawn by hand is drawn on the edited image, so it is in that space as well.
 That fails after a round trip in Immich's own editor, where the rotate is removed, faces are detected, and the same rotate returns.
 The change is then current again, so those faces are taken as edited although they were detected unedited.
 Their crops are cut wrong with no warning, and they refuse an apply or undo as `edited-space faces`.

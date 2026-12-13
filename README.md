@@ -339,6 +339,9 @@ These cases still crop wrong, with no warning:
 Below 4.0.0, or where the version cannot be read, a photo with a rotate edit and such a face refuses.
 It refuses an undo, and any apply, as `edited-space faces`.
 The refusal names the faces and links the photo in Immich, whose own editor can still make the change.
+A face added by hand in Immich counts the same as a detected one.
+A box drawn by hand is drawn on the edited image.
+On 4.0.0 and later, where a face added by hand is stored is not yet verified, so nothing is claimed for it.
 
 ## How This Project Is Built
 

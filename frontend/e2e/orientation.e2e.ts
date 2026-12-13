@@ -236,7 +236,7 @@ test.describe("Orientation tab", () => {
     await expect(refused.getByRole("button", { name: "Undo fix" })).toHaveCount(0);
     await refused.getByRole("button", { name: "Undo refused" }).click();
     const note = page.getByTestId("orientation-note");
-    await expect(note).toContainText("Undo is refused. Immich detected face");
+    await expect(note).toContainText("Undo is refused. Face");
     await expect(note).toContainText(`/photos/${orientationAsset(16)}`);
     await expect(refused.getByRole("link", { name: "Open in Immich" })).toHaveAttribute("href", new RegExp(`/photos/${orientationAsset(16)}$`));
 

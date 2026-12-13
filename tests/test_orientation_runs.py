@@ -524,6 +524,18 @@ def test_a_face_detected_after_a_fix_refuses_its_undo_below_4_0_and_the_card_say
     assert only(harness.undo(A))["outcome"] == "edited-space faces"
 
 
+def test_a_face_added_by_hand_after_a_fix_is_named_as_stored_not_detected_in_the_refusal(tmp_path: Path) -> None:
+    stub = make_stub()
+    harness = Harness(tmp_path, stub)
+    harness.suspect(A)
+    harness.apply(A)
+    stub.assets[A].face_sizes = {FACE: (300, 400)}
+    reason = harness.queue.page(None, "fixed", "any", 10, 0)["suspects"][0]["undo"]["refused"]
+    assert f"Face {FACE} was stored on the edited photo, detected or added by hand" in reason
+    assert "Immich detected" not in reason
+    assert f"{EXTERNAL_URL}/photos/{A}" in reason
+
+
 def journal_request(config_dir: Path, asset: str, outcome: str, created: datetime) -> None:
     with closing(state.open_state(config_dir)) as conn, conn:
         conn.execute(
