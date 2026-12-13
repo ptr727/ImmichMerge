@@ -546,7 +546,7 @@ describe("OrientationPage", () => {
   });
 
   it("offers undo on a fixed card, says why a refused one has none, and unpairs a partner-fixed card", async () => {
-    const reason = "Face f1 was stored on the edited photo. Change it in Immich's own editor";
+    const reason = "Faces stored on the edited photo, detected or added by hand: f1. Change it in Immich's own editor";
     const server = serve([
       suspect(1, { status: "fixed", undo: { change_id: 4, refused: null } }),
       suspect(2, { status: "fixed", undo: { change_id: 5, refused: reason } }),
