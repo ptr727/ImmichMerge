@@ -324,6 +324,7 @@ The container health check probes the port `load_environment` returns.
 | `PEOPLEMERGE_PORT` | Listen port | `8080` |
 | `PEOPLEMERGE_STATIC_DIR` | Built frontend files | `/app/static` |
 | `PEOPLEMERGE_ALLOW_UNTESTED_VERSION` | `true` lifts the untested-version gate on every write to Immich, merges and settings changes alike (section 5, Compatibility Rules item 6). Any other value leaves it on | unset |
+| `PEOPLEMERGE_ML_URL` | Immich machine-learning service URL for the CLIP detector, replacing the `machineLearning.urls` list it otherwise reads (section 14, CLIP Detector) | unset |
 
 A secret read from `NAME_FILE` wins over `NAME`.
 The `Environment` representation reports only whether each secret is set.
@@ -382,6 +383,9 @@ The coupling to Immich is kept small and in two files, so a new Immich version i
    - `POST /assets/jobs` with `refresh-faces` only,
    - `POST /search/smart`.
 
+   The CLIP detector also calls Immich's machine-learning service, `GET /ping` and `POST /predict`, which is internal rather than API (section 14, CLIP Detector).
+   Those calls live in `immich_client` too.
+
    People, faces, and the Orientation tab's assets are listed from the database, not from paginated list endpoints.
 5. **Only non-deprecated endpoints are used**, always with a JSON content type.
    The one exception is `GET /server/features` on 3.x, called only where `GET /admin/config/fields` is absent.
@@ -431,8 +435,10 @@ The schema check opens its session through the same read-only helper as the face
 - `person("ownerId", "personGroupId", name, "faceAssetId", "isHidden")`
 - `asset(id, "ownerId", "localDateTime", "deletedAt", visibility, width, height)`, and for the Orientation tab also `type`, `"livePhotoVideoId"`, `"originalFileName"`, and `"duplicateId"`
 - `asset_edit("assetId", action, parameters)`, and for the Orientation tab also `sequence`
+- `smart_search("assetId", embedding)`, for the Orientation tab's CLIP detector, `vector` at 3.4.2 and `halfvec` at 4.0, both read as `real[]`
 
-Every table above is identical in 3.4.2 and `v4.0.0-rc.0`, compared column by column.
+Every table above except `smart_search` is identical in 3.4.2 and `v4.0.0-rc.0`, compared column by column.
+`smart_search` has the same columns in 3.4.2 and `v4.0.0-rc.1`, and only its `embedding` type differs, as listed.
 `asset_edit` was compared on 2026-12-10 and the others on 2026-12-06.
 The Orientation tab's added columns are identical in 3.4.2 and `v4.0.0-rc.1`, the 4.0 tag the tab was read at, compared column by column on 2026-12-11.
 The recognition distance shown as a marker on the slider comes from `GET /admin/config` through `/api/face-settings`, not from the database.
@@ -697,7 +703,7 @@ Production wiring uses `PostgresSource` once a database URL, an Immich URL, and 
   `job.create` sends the face detection request, and a key without it gets the link to Immich instead.
 - **Admin key permissions:**
   The key must belong to an admin, since every admin config route and `GET /queues` require one.
-  `adminConfig.read` shows live settings.
+  `adminConfig.read` shows live settings, and lets the Orientation tab's CLIP detector read its model and service URLs.
   `adminConfig.update` plus the in-app toggle enables settings writes on an Immich version in the tested range.
   `queue.read` shows queue status.
 - **The container runs non-root with a read-only root filesystem** and writable volumes only for `/config` and `/cache`.
@@ -1382,6 +1388,8 @@ No `v4.0.0` tag existed yet.
   The person and API-key controllers swap which verb is the documented update route (`PATCH` becomes the default and `PUT` is excluded from the schema).
   The tool calls neither route.
 - **The `vector` to `real[]` cast on the 4.0 database image.** It is confirmed on the test database image, with the load time in section 5.
+- **The CLIP detector's machine-learning calls**, `/ping` and `/predict`, in Tier 2 at each tested version, and the `halfvec` to `real[]` cast on `smart_search` at 4.0.
+  Also the detector's accuracy, which the spike measures (section 14, CLIP Detector).
 - **Box scaling onto real images** in Tier 2, on `preview` and `fullsize`, including rotated and edited assets.
 - **`fullsize` availability** for formats a browser cannot display from `original`.
 - **Immich's known merge race reports** (issues #31871, #29587, #31507) before choosing the chunk size.
@@ -1566,7 +1574,8 @@ Each source has its own action on the tab, and none runs at startup.
   An asset carrying a mirror edit takes no proposed turn, and the user picks one on the tab.
   The CSV is sent as a JSON body, like every other request, and holds at most 100,000 rows.
   The answer counts the rows added and lists each rejected row with its reason.
-  The tab is then the review and apply step for any external detector, such as the CLIP classifier in #125.
+  The tab is then the review and apply step for any external detector.
+  The CLIP detector (below) is built in rather than imported.
 - **Flagged from the workbench.**
   The inspector and the lightbox offer "Photo is sideways" on the source photo.
   The asset joins the queue with no proposed turn, and the user picks one on the tab.
@@ -1575,6 +1584,149 @@ Each source has its own action on the tab, and none runs at startup.
 - **Face count filter.**
   The grid filters suspects by how many faces their asset holds in `asset_face`: none, at most one, or any.
   A sideways photo often has no detected faces.
+
+### CLIP Detector
+
+The CLIP detector is a suspect source built into the tool (#125).
+It finds mis-rotated photos that have no duplicate and match no search prompt, which the other sources miss.
+It scores the CLIP embeddings Immich already stores for smart search, then confirms each candidate through Immich's own machine-learning service.
+No machine-learning runtime goes into the image: the tool runs a linear classifier in numpy, and Immich's service does every encoding.
+So the encoder always matches the stored embeddings.
+The design comes first and an accuracy spike comes second (The Spike, below), so the thresholds below marked "set by the spike" are measured before the full build.
+
+**Immich facts it rests on.**
+These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-rc.1`, and are the same at both unless stated.
+
+- **Stored embeddings.**
+  `smart_search("assetId", embedding)` holds one row per asset.
+  The column is `vector(n)` at 3.4.2 and `halfvec(n)` at 4.0, and 4.0 converts an existing table at startup.
+  It is read as `embedding::real[]` like the face embeddings (Compatibility Rules item 2), and the dimension is taken from the data.
+  Nothing records which model produced a row.
+- **The model.**
+  `machineLearning.clip.modelName` defaults to `ViT-B-32__openai` (512 dimensions) at 3.4.2.
+  At 4.0 it defaults to `ViT-B-16-SigLIP2__webli` (768 dimensions) for a new install.
+  A 4.0 migration pins `ViT-B-32__openai` on an existing install that never set a model.
+  Changing the model deletes every row, retyping the column where the dimension changes, and queues no job.
+  The machine-learning service downloads the `main` model files at 3.4.2 and the `v2` files at 4.0.
+  So one model name may embed slightly differently across the two versions (inferred, measured by the spike).
+- **Which image is encoded.**
+  The smart search job encodes the preview, the edited one where it exists.
+  An edit write queues only the edited-thumbnail job, never smart search.
+  So a stored embedding can predate the asset's latest edit, and only a forced smart search run renews it.
+- **The machine-learning service.**
+  `POST {url}/predict` takes a multipart form.
+  Its `entries` field is the JSON `{"clip": {"visual": {"modelName": "<model>"}}}`, and its `image` field is the image file's bytes.
+  The answer is `{"clip": "<embedding>", "imageHeight", "imageWidth"}`, where the embedding is a string holding a JSON array literal, not a JSON array.
+  The service applies no EXIF orientation, so the tool sends pixels already turned.
+  It resizes and crops each image by the model's own preprocessing settings, so a preview sent as is encodes the same as Immich's own job.
+  It checks no credential and enforces no rate or size limit.
+  It runs one worker and unloads an idle model after `MACHINE_LEARNING_MODEL_TTL` (300 seconds by default), so the first request after a pause loads the model.
+  `GET {url}/ping` answers `pong`.
+- **Where it is.**
+  `machineLearning.urls` lists the service's URLs, `http://immich-machine-learning:3003` by default, and Immich tries the healthy ones first in order.
+  Immich's Compose file publishes no port for the service.
+  So only a container on Immich's Docker network reaches it.
+
+**What it needs.**
+
+- **The admin key with `adminConfig.read`.**
+  A scan reads `machineLearning.enabled`, `machineLearning.clip.enabled`, `machineLearning.clip.modelName`, and `machineLearning.urls` through `GET /admin/config`, which the tool already calls.
+  Without the admin key the source is unavailable, and the tab says why.
+  A scan refuses where machine learning or CLIP is off, naming the setting.
+- **The service's URL.**
+  The tool tries the `machineLearning.urls` entries in order, the first that answers `/ping` winning.
+  `PEOPLEMERGE_ML_URL`, where set, replaces that list with one URL.
+  It is not named `IMMICH_MACHINE_LEARNING_URL`, because 4.0 maps that name onto its own config and locks the field.
+  An environment file shared with Immich would then lock it by accident.
+  The README tells the user to put the tool's container on Immich's network.
+- **A database grant.**
+  The read-only role gains `SELECT` on `smart_search`, and the schema check gains `smart_search("assetId", embedding)` (section 5, Database Reads).
+
+**The classifier.**
+
+- It is a four-class multinomial logistic regression over L2-normalized embeddings, trained with numpy.
+  A class is the clockwise quarter turn, 0, 90, 180, or 270, that makes the encoded image upright.
+- There is one per CLIP model name and Immich server version, kept in `state.db`.
+  A scan with no classifier for its key trains one first, so the user never starts a training run.
+- **Training.**
+  It samples up to 2,000 of the owner's assets that the owner-scoped read admits, carry no edit, and are not in the queue.
+  It fetches each one's preview, `GET /assets/{id}/thumbnail` with `size=preview` and `edited=true`.
+  It sends the fetched bytes unturned, and the image turned 90, 180, and 270 degrees clockwise as lossless PNG.
+  Each answer is labeled with the turn that undoes the one applied.
+  The labels assume the sampled photos are upright.
+  The few that are not are label noise, which a linear classifier tolerates, and the spike measures how much.
+  A fifth of the sample is held out, and its accuracy is stored with the classifier and shown on the tab.
+  A classifier below a floor accuracy (set by the spike) is not used, and the scan ends naming its accuracy.
+- **The model check.**
+  Before it trains or scans, the scan re-encodes one sampled asset's unturned preview and compares the answer to its stored embedding.
+  A cosine below a floor (set by the spike), or a dimension that differs, ends the scan as a model mismatch.
+  That catches a model or model-file change the config read alone cannot.
+
+**The scan.**
+
+- **Stage 1, scoring.**
+  It reads the stored embeddings of the owner's admitted assets with no edit, through a binary `COPY` in chunks.
+  It scores each chunk with the classifier.
+  It never holds the whole table.
+  An asset whose classifier output gives "upright" a probability below a threshold (set by the spike) is a candidate.
+  An asset carrying any edit is skipped, since its stored embedding may predate the edit.
+  An asset already checked by the current classifier is skipped too (State, below), so a later scan works only on new assets.
+- **Stage 2, confirming.**
+  For each candidate it fetches the edited preview and encodes it turned 0, 90, 180, and 270 degrees clockwise.
+  The classifier gives, for the image turned by `r`, the probability `P_r(c)` that turn `c` makes it upright.
+  If the photo needs turn `k`, the image turned by `r` needs `(k - r) mod 360`.
+  So each `k` scores the sum over `r` of `log P_r((k - r) mod 360)`, and a softmax over the four scores gives `p(k)`.
+  The best `k` other than 0 is proposed where it beats 0, with confidence `p(k) - p(0)`, from 0 to 1.
+  A candidate whose best `k` is 0 is not queued.
+  The turn is relative to the edited preview, as the queue requires, since stage 2 encoded that image.
+  A scan confirms at most 500 candidates, the most likely first, and the next scan takes the rest.
+  Requests go one at a time, so Immich's own jobs keep running.
+- **Queuing.**
+  A proposal joins the queue by the source rules above, with source `clip`, its turn, and its confidence.
+- **Validation.**
+  An answer whose `clip` does not parse as an array of numbers of the stored dimension ends the scan, naming what came back.
+  That is the boundary check on the internal endpoint.
+  A scan writes nothing to Immich, so the untested-version gate on writes does not apply to it.
+  Tier 2 calls `/predict` at each tested version, as it checks the Postgres schema (section 8).
+
+**State and routes.**
+
+- A new migration adds two tables to `state.db`.
+  `clip_classifiers` holds `id`, `model_name`, `immich_version`, `dimension`, `weights`, `sample_count`, `holdout_accuracy`, and `trained_at`.
+  `clip_checks` holds `asset_id`, `classifier_id`, `best_turn`, `confidence`, and `checked_at`, one row per asset and classifier.
+- `POST /api/orientation/scan` with `{source: "clip"}` starts the scan in the background and answers 202.
+  It answers 409 while any scan runs, and 503 naming what is missing: the admin key, CLIP turned off, or an unreachable service.
+- `GET /api/orientation/scan/clip` answers `{state, phase, done, total, added, updated, kept, error, classifier}`.
+  `phase` is `training`, `scoring`, or `confirming`, and `classifier` carries the model, version, and held-out accuracy.
+- `POST /api/orientation/scan/clip/stop` stops it after the current request.
+- The scan's progress lives in memory, since it writes nothing to Immich and needs no journal.
+  A restart loses a running scan, and the next one starts again, skipping every asset `clip_checks` already holds.
+- Running it on a schedule is #182.
+
+**Known limits.**
+
+- An asset with no stored embedding is not scored, such as one smart search has not reached or a library with smart search off.
+- An asset carrying an edit is not scored, since its stored embedding may predate the edit.
+- A photo with no clear "up", such as a top-down shot, gets a low confidence or none.
+- A mis-rotated photo stage 1 scores as upright is never confirmed.
+
+**The spike.**
+
+The first pull request measures the detector before the build.
+It adds the classifier and the angle choice as a module, unit-tested on synthetic embeddings.
+It also adds a script that reads the database read-only, fetches previews, and calls `/predict`.
+The script writes nothing to Immich or `state.db`.
+It reports:
+
+- the held-out accuracy of the four-class classifier,
+- the cosine between stored embeddings and re-encoded previews,
+- stage 1's recall and false-positive rate across thresholds, with held-out photos encoded turned standing in for mis-rotated ones,
+- stage 2's angle accuracy on the same photos,
+- and the time per encode.
+
+Those results set the floors and the threshold above.
+The spike needs a library with machine learning and smart search on, larger than the Tier 2 corpus.
+That corpus has 50 photos, and its driver turns smart search off.
 
 ### Review
 
