@@ -403,6 +403,7 @@ export interface FixedAsset {
   height: number;
   edits_fingerprint: string;
   edited: boolean;
+  rotated: boolean;
   change_id: number;
   current_change_id: number;
   ready_at: string | null;

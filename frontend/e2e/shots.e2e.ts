@@ -469,6 +469,7 @@ for (const size of sizes) {
         height: 400,
         edits_fingerprint: `shot-${n}`,
         edited: true,
+        rotated: true,
         change_id: n,
         current_change_id: n,
         ready_at: "2026-01-01T00:00:00+00:00",

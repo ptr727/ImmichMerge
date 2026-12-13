@@ -26,6 +26,7 @@ function fixedAsset(n: number, patch: Partial<FixedAsset> = {}): FixedAsset {
     height: 400,
     edits_fingerprint: `fp-${n}`,
     edited: true,
+    rotated: true,
     change_id: n,
     current_change_id: n,
     ready_at: "2026-01-01T00:00:00+00:00",
@@ -92,6 +93,19 @@ describe("detectionWarnings", () => {
       "Afterwards, while Immich is below 4.0.0, a fix that leaves a rotate edit cannot be undone once Immich stores new faces on its photo, since they are in an edited space. A fix that removed the photo's rotate edit can still be undone.",
     );
     expect(detectionWarnings([fixedAsset(1)], null)[1].text).toMatch(/^The Immich version could not be read, so it is taken as below 4\.0\.0\. /);
+  });
+
+  it("scopes the below 4.0.0 warning to the photos that still have a rotate edit", () => {
+    const keys = (assets: FixedAsset[], version: string | null) => detectionWarnings(assets, version).map((item) => item.key);
+    const none = [fixedAsset(1, { rotated: false }), fixedAsset(2, { rotated: false })];
+    expect(keys(none, "3.4.2")).toEqual(["deleted"]);
+    expect(keys(none, null)).toEqual(["deleted"]);
+    const all = detectionWarnings([fixedAsset(1), fixedAsset(2)], "3.4.2");
+    expect(all.map((item) => item.key)).toEqual(["deleted", "below-4", "undo"]);
+    expect(all[1].text).not.toContain("that still have a rotate edit");
+    const mixed = detectionWarnings([fixedAsset(1), fixedAsset(2, { rotated: false }), fixedAsset(3)], "3.4.2");
+    expect(mixed.map((item) => item.key)).toEqual(["deleted", "below-4", "undo"]);
+    expect(mixed[1].text).toContain("This holds for the 2 of 3 photos that still have a rotate edit, and not for the others.");
   });
 
   it("labels the confirmation by the mode", () => {
