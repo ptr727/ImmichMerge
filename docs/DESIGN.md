@@ -286,7 +286,7 @@ One container, one process.
 | `config` | exists | Environment and secret files, `Settings` model, and `SettingsStore` with live reload |
 | `state` | exists | SQLite `state.db` creation and schema-versioned migrations |
 | `fingerprint` | exists | The stable hash a write's confirmation compares: the settings write's over the config read, and the Orientation tab's over an asset's edit list (section 14) |
-| `immich_schema` | exists | The only module containing SQL. Names every table and column read, checks on request that each exists, and reports counts. It also holds the face, count, assignment, people, and person-faces queries that `postgres_source` runs, all scoped to one owner. The Orientation tab's image, edit, and face count reads live there too, scoped the same way. The schema check and `postgres_source` both read through the read-only session it opens. |
+| `immich_schema` | exists | The only module containing SQL. Names every table and column read, checks on request that each exists, and reports counts. It also holds the face, count, assignment, people, and person-faces queries that `postgres_source` runs, all scoped to one owner. The Orientation tab's image, edit, and face count reads live there too, scoped the same way. The CLIP detector's `smart_search` count, model-check sample, and stage-1 reads live there as well (section 14). The schema check and `postgres_source` both read through the read-only session it opens. |
 | `immich_client` | exists | REST client: server version and features, current user, key permissions, admin config, user preferences, and queues, plus `merge_people`, `reassign_face`, and `asset_image` with a streaming variant. It also holds the Orientation tab's calls: an asset's edits read, replaced, and cleared, the face detection request, and smart search. A second client there calls Immich's machine-learning service for the CLIP detector, with no key (section 14, CLIP Detector). Each id it puts in a path is checked where it enters. `merge` checks a merge's ids as UUIDs, and an asset route serves only a face store asset or an asset in the orientation queue. |
 | `api` | exists | FastAPI routes: `/healthz`, `/api/status`, `/api/settings`, the `/api/face-settings` routes, the workbench routes, the merge routes, and the `/img` routes (HTTP API below), then the built frontend |
 | `face_settings` | exists | The Face Settings explorer (section 6): the covered settings and their text, the document the page shows, and the gated one-field write |
@@ -1598,7 +1598,8 @@ It scores the CLIP embeddings Immich already stores for smart search, then confi
 No machine-learning runtime goes into the image: the tool runs a linear classifier in numpy, and Immich's service does every encoding.
 Using Immich's service avoids bundling an encoder, but it does not guarantee a match with every stored embedding.
 The model check below verifies that the current encoder matches most stored embeddings before any scan.
-The design comes first and an accuracy spike comes second (The Spike, below), so the thresholds below marked "set by the spike" are measured before the full build.
+The design comes first and an accuracy spike comes second (The Spike, below).
+So the thresholds below marked "set by the spike" are measured before the full build.
 
 **Immich facts it rests on.**
 These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-rc.1`, and are the same at both unless stated.
@@ -1682,7 +1683,8 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   The scan first counts the owner's admitted assets with a `smart_search` row and no edit.
   Where there are none, it ends saying there is nothing to score, before the model check or any training.
 - **The model check.**
-  Before it trains or scans, the scan re-encodes the unturned previews of up to 20 sampled assets with no edit, sent as fetched.
+  Before it trains or scans, the scan re-encodes unturned previews, sent as fetched.
+  It samples up to 20 admitted assets that have a `smart_search` row and no edit.
   It compares each answer to that asset's stored embedding.
   A median cosine below a floor (set by the spike), or a dimension that differs, ends the scan as a model mismatch.
   That catches a model or model-file change the config read alone cannot.
