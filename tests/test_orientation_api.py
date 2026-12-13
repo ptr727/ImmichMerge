@@ -196,7 +196,7 @@ def test_the_store_and_the_tab_share_one_owner_lookup(tmp_path: Path, monkeypatc
     transport = stub.transport()
     sources: list[Callable[[], str]] = []
 
-    def source(_url: str, owner: Callable[[], str]) -> object:
+    def source(_url: str, owner: Callable[[], str], **_hooks: object) -> object:
         sources.append(owner)
         return object()
 
@@ -424,3 +424,63 @@ def test_a_live_run_asks_the_admin_key_for_the_queue_status_and_reads_the_ready_
     stub.queues = face_queues()
     assert finished(client, client.post("/api/orientation/apply", json=body).json())["outcome"] == "completed"
     assert refreshed == [1]
+
+
+def test_the_fixed_list_answers_503_until_the_store_is_ready_while_the_other_routes_answer(tmp_path: Path) -> None:
+    client = live_client(tmp_path, make_stub())
+    assert client.get("/api/orientation/fixed").status_code == 503
+    assert client.get("/api/orientation/suspects").status_code == 200
+    assert client.get("/api/orientation/detection").json() == {"running": None, "last_request_at": None, "warn": False}
+
+
+def test_a_detection_request_holds_the_run_slot_which_the_current_run_route_answers(
+    tmp_path: Path, corpus: Corpus
+) -> None:
+    stub = make_stub(corpus)
+    reached, release = threading.Event(), threading.Event()
+    handle = stub.handle
+
+    def held(request: Any) -> Any:
+        if request.url.path == "/api/assets/jobs":
+            reached.set()
+            release.wait(5)
+        return handle(request)
+
+    stub.handle = held  # type: ignore[method-assign]
+    workbench = Workbench(stub.face_source())
+    workbench.load()
+    client = make_client(tmp_path, stub, workbench)
+    assert client.put("/api/settings", json={"dry_run": False}).status_code == 200
+    client.post("/api/orientation/flags", json={"asset_id": A})
+    body = {"items": [{"asset_id": A, "turn": 90, "edits_fingerprint": edits_fingerprint([])}]}
+    assert finished(client, client.post("/api/orientation/apply", json=body).json())["outcome"] == "completed"
+    listing = client.get("/api/orientation/fixed").json()
+    assert (listing["total"], listing["assets"][0]["asset_id"], listing["assets"][0]["ready"]) == (1, A, True)
+    answers: list[Any] = []
+    sender = threading.Thread(
+        target=lambda: answers.append(client.post("/api/orientation/refresh-faces", json={"asset_ids": [A]}))
+    )
+    sender.start()
+    try:
+        assert reached.wait(5)
+        current = client.get("/api/merge/current")
+        assert current.status_code == 200
+        assert {key: current.json()[key] for key in ("run_id", "journal_id", "kind", "state", "mode", "work")} == {
+            "run_id": None,
+            "journal_id": None,
+            "kind": "detection",
+            "state": "running",
+            "mode": "live",
+            "work": "face detection request",
+        }
+        refused = client.post("/api/orientation/undo", json={"asset_ids": [A]})
+        assert (refused.status_code, refused.json()["detail"]) == (409, "A face detection request is active")
+    finally:
+        release.set()
+        sender.join(5)
+    (answer,) = answers
+    assert answer.status_code == 200
+    (row,) = answer.json()
+    assert (row["asset_ids"], row["mode"], row["outcome"]) == ([A], "live", "sent")
+    assert client.get("/api/merge/current").status_code == 404
+    assert client.get("/api/orientation/detection").json()["last_request_at"] == row["created_at"]

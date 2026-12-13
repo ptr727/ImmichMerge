@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CACHE_LIMIT, MERGE_POLL_MS, clearJsonCache, useCandidates, useJson, useMergePolling, usePeople, useStore, type RefreshResult } from "./hooks";
+import { CACHE_LIMIT, MERGE_POLL_MS, clearJsonCache, useCandidates, useCurrentRunPolling, useJson, useMergePolling, usePeople, useStore, type RefreshResult } from "./hooks";
 import { DEFAULT_PEOPLE_QUERY, PEOPLE_PAGE } from "./people";
 import type { CandidatesResponse, PeopleQuery, Person } from "./types";
 
@@ -476,4 +476,20 @@ describe("useJson when the cache drops a served url", () => {
     expect(served.result.current.loading).toBe(false);
     clearJsonCache();
   }, 30000);
+});
+
+describe("useCurrentRunPolling", () => {
+  it("drops a failed read's error once its poll stops, so a restarted poll does not show it", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}), text: () => Promise.resolve("{}") })),
+    );
+    const onCurrent = vi.fn();
+    const polled = renderHook(({ active }) => useCurrentRunPolling(active, onCurrent), { initialProps: { active: true } });
+    await waitFor(() => expect(polled.result.current).toBe("Request to /api/merge/current failed with HTTP 500"), { timeout: 3000 });
+    polled.rerender({ active: false });
+    expect(polled.result.current).toBeNull();
+    polled.rerender({ active: true });
+    expect(polled.result.current).toBeNull();
+  });
 });

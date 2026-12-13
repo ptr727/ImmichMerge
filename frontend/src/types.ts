@@ -290,8 +290,22 @@ export interface OrientationRun {
   finished_at: string | null;
 }
 
+export interface HeldRun {
+  run_id: null;
+  journal_id: null;
+  kind: "detection";
+  state: "running";
+  mode: MergeMode;
+  outcome: null;
+  work: string;
+  started_at: string;
+  finished_at: null;
+}
+
 // What `GET /api/merge/current` answers: the active run, whatever its kind.
-export type ActiveRun = MergeRun | OrientationRun;
+export type ActiveRun = MergeRun | OrientationRun | HeldRun;
+
+export type OtherRun = Exclude<ActiveRun, MergeRun>;
 
 // The Orientation tab (docs/DESIGN.md section 14).
 export type SuspectSource = "duplicates" | "import" | "search" | "flag";
@@ -375,4 +389,51 @@ export interface StatusChange {
 export interface UnpairResult {
   changed: string[];
   skipped: string[];
+}
+
+export interface FixedFace {
+  face_id: string;
+  named: boolean;
+  journaled: boolean;
+}
+
+export interface FixedAsset {
+  asset_id: string;
+  width: number;
+  height: number;
+  edits_fingerprint: string;
+  edited: boolean;
+  change_id: number;
+  current_change_id: number;
+  ready_at: string | null;
+  redraw_expired: boolean;
+  ready: boolean;
+  faces: FixedFace[];
+  face_count: number;
+  named_face_count: number;
+  journaled_face_count: number;
+}
+
+export interface FixedPage {
+  total: number;
+  assets: FixedAsset[];
+}
+
+export type JobOutcome = "pending" | "sent" | "refused" | "unknown" | "simulated";
+
+export interface JobRequest {
+  id: number;
+  created_at: string;
+  name: string;
+  asset_ids: string[];
+  mode: MergeMode;
+  immich_version: string | null;
+  outcome: JobOutcome;
+  detail: string | null;
+}
+
+export interface DetectionState {
+  running: boolean | null;
+  last_request_at: string | null;
+  warn: boolean;
 }

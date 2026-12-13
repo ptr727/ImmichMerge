@@ -1,13 +1,14 @@
 import asyncio
 import io
 import threading
-from collections.abc import Callable, Generator, Mapping, Sequence
-from dataclasses import replace
+from collections.abc import Callable, Collection, Generator, Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import httpx
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -16,10 +17,21 @@ from support import KEY, URL, library_stub, make_app
 from synthetic import Corpus
 from synthetic_images import identity_look
 
+from immich_people_merge import state
 from immich_people_merge.api import Dependencies
 from immich_people_merge.candidates import CandidateEngine
-from immich_people_merge.face_store import AssetEdit, AssignmentSnapshot, FaceSnapshot, FaceStore, FixtureSource
+from immich_people_merge.face_store import (
+    AssetEdit,
+    AssignmentSnapshot,
+    FaceSnapshot,
+    FaceSource,
+    FaceStore,
+    FixtureSource,
+)
+from immich_people_merge.fingerprint import edits_fingerprint
 from immich_people_merge.immich_client import ImmichClient
+from immich_people_merge.media import CROP_RULES_VERSION
+from immich_people_merge.state import NewChange
 from immich_people_merge.workbench import Searched, Workbench
 
 
@@ -271,6 +283,139 @@ def test_asset_faces_names_the_rotate_edit_and_the_space_of_each_box(
     assert {face["box_edited"] for face in body["faces"]} == {box_edited}
 
 
+def journal(config_dir: Path, asset_id: str, after: list[dict[str, Any]], face_ids: list[str], outcome: str) -> int:
+    change = NewChange(None, asset_id, "live", [], after, "baseline", face_ids, outcome)
+    return state.journal_change(config_dir, change, clear_proposal=False)
+
+
+def rotated(angle: int) -> list[dict[str, Any]]:
+    return [{"action": "rotate", "parameters": {"angle": angle}}]
+
+
+ROTATED = rotated(90)
+
+
+class JournalSource:
+    """The stub's face source with the version and edit fingerprints an assignments read records for the journal."""
+
+    def __init__(self, inner: FaceSource) -> None:
+        self.inner = inner
+        self.version: str | None = "3.4.2"
+        self.fingerprints: dict[str, str] = {}
+
+    def load_faces(self, checkpoint: Callable[[], None], expect: Callable[[int], None] | None = None) -> FaceSnapshot:
+        return self.inner.load_faces(checkpoint, expect)
+
+    def load_faces_by_id(self, face_ids: Sequence[str]) -> FaceSnapshot:
+        return self.inner.load_faces_by_id(face_ids)
+
+    def load_person_faces(self, person_ids: Sequence[str]) -> Mapping[str, Sequence[str]]:
+        return self.inner.load_person_faces(person_ids)
+
+    def load_assignments(self) -> AssignmentSnapshot:
+        snapshot = self.inner.load_assignments()
+        return replace(snapshot, edit_fingerprints=dict(self.fingerprints), immich_version=self.version)
+
+
+@dataclass
+class Journaled:
+    """An asset of two faces or more, whose first face its current change journaled and whose others came later."""
+
+    client: TestClient
+    stub: StubImmich
+    source: JournalSource
+    workbench: Workbench
+    asset: str
+    first: str
+    later: list[str]
+
+
+def journaled_asset(tmp_path: Path, corpus: Corpus, angle: int, edit_size: tuple[int, int] | None = None) -> Journaled:
+    stub = library_stub(corpus)
+    source = JournalSource(stub.face_source())
+    bench = Workbench(source)
+    bench.load()
+    client, _ = make_app(tmp_path, stub, workbench=bench)
+    faces = corpus.faces
+    counts = np.bincount(faces.face_asset)
+    row = int(np.flatnonzero(counts >= 2)[0])
+    asset = faces.assets[row].id
+    rows = np.flatnonzero(faces.face_asset == row).tolist()
+    ids = [faces.face_ids[index] for index in rows]
+    width, height = (int(value) for value in faces.image_sizes[rows[0]])
+    assert stub.library is not None
+    stub.library.asset_edits[asset] = AssetEdit(angle, *(edit_size or (width, height)))
+    journal(tmp_path / "cfg", asset, rotated(angle), [ids[0]], "verified")
+    source.fingerprints[asset] = edits_fingerprint(rotated(angle))
+    bench.refresh()
+    return Journaled(client, stub, source, bench, asset, ids[0], ids[1:])
+
+
+def crop_edited(subject: Journaled, face_id: str) -> bool:
+    """Fetch the face's crop and say whether it was cut from the edited preview."""
+    assert subject.client.get(f"/img/face/{face_id}").status_code == 200
+    preview = [request for request in subject.stub.requests if request.url.path.endswith("/thumbnail")][-1]
+    return dict(preview.url.params)["edited"] == "true"
+
+
+def boxes_edited(subject: Journaled) -> dict[str, bool]:
+    body = subject.client.get(f"/api/assets/{subject.asset}/faces").json()
+    return {face["id"]: face["box_edited"] for face in body["faces"]}
+
+
+@pytest.mark.parametrize(
+    ("angle", "edit_size"), [(90, None), (180, None), (270, None), (90, (500, 500)), (180, (500, 500))]
+)
+def test_the_journal_decides_each_face_space_below_4_0_where_the_size_test_cannot(
+    tmp_path: Path, corpus: Corpus, angle: int, edit_size: tuple[int, int] | None
+) -> None:
+    """The size test takes every face here for one space: edited for a quarter turn, unedited otherwise."""
+    subject = journaled_asset(tmp_path, corpus, angle, edit_size)
+    assert crop_edited(subject, subject.first) is False
+    assert all(crop_edited(subject, face) for face in subject.later)
+    assert boxes_edited(subject) == {subject.first: False} | dict.fromkeys(subject.later, True)
+    first = subject.client.get(f"/img/face/{subject.first}").headers["etag"]
+    later = subject.client.get(f"/img/face/{subject.later[0]}").headers["etag"]
+    assert (first, later) == (f'"r{CROP_RULES_VERSION}-u{angle}"', f'"r{CROP_RULES_VERSION}-e{angle}"')
+
+
+def test_a_journal_decided_crop_answers_304_with_no_immich_call(tmp_path: Path, corpus: Corpus) -> None:
+    subject = journaled_asset(tmp_path, corpus, 180)
+    etag = subject.client.get(f"/img/face/{subject.later[0]}").headers["etag"]
+    before = len(subject.stub.requests)
+    response = subject.client.get(f"/img/face/{subject.later[0]}", headers={"If-None-Match": etag})
+    assert response.status_code == 304
+    assert len(subject.stub.requests) == before
+
+
+@pytest.mark.parametrize("version", [None, "4.0.0", "4.1.2", "not a version"])
+def test_a_read_that_recorded_no_version_below_4_0_keeps_the_size_test(
+    tmp_path: Path, corpus: Corpus, version: str | None
+) -> None:
+    subject = journaled_asset(tmp_path, corpus, 180)
+    subject.source.version = version
+    subject.workbench.refresh()
+    assert not any(crop_edited(subject, face) for face in [subject.first, *subject.later])
+    assert set(boxes_edited(subject).values()) == {False}
+
+
+def test_an_asset_whose_edits_match_no_change_keeps_the_size_test(tmp_path: Path, corpus: Corpus) -> None:
+    subject = journaled_asset(tmp_path, corpus, 180)
+    subject.source.fingerprints[subject.asset] = edits_fingerprint(rotated(270))
+    subject.workbench.refresh()
+    assert not crop_edited(subject, subject.later[0])
+    assert set(boxes_edited(subject).values()) == {False}
+
+
+def test_the_newest_landed_change_matching_the_edits_decides(tmp_path: Path, corpus: Corpus) -> None:
+    """The size test takes every face here as edited, so only the newest landed change cuts them all unedited."""
+    subject = journaled_asset(tmp_path, corpus, 90)
+    config = tmp_path / "cfg"
+    journal(config, subject.asset, rotated(90), [subject.first, *subject.later], "unknown")
+    journal(config, subject.asset, rotated(90), [], "refused")
+    assert not any(crop_edited(subject, face) for face in [subject.first, *subject.later])
+
+
 @pytest.mark.parametrize("edited", [False, True])
 def test_asset_proxy_relays_the_edited_preview_only_when_asked(tmp_path: Path, corpus: Corpus, edited: bool) -> None:
     stub = library_stub(corpus)
@@ -496,16 +641,32 @@ def test_production_wiring_reads_postgres_for_the_key_owner(
     tmp_path: Path, corpus: Corpus, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     built: list[tuple[str, Callable[[], str]]] = []
+    hooks: list[tuple[Callable[[], Collection[str]], Callable[[], str | None]]] = []
 
     class Recording:
-        def __init__(self, url: str, owner: Callable[[], str]) -> None:
+        def __init__(
+            self,
+            url: str,
+            owner: Callable[[], str],
+            *,
+            journaled: Callable[[], Collection[str]],
+            server_version: Callable[[], str | None],
+        ) -> None:
             built.append((url, owner))
+            hooks.append((journaled, server_version))
 
     monkeypatch.setattr("immich_people_merge.api.PostgresSource", Recording)
     deps = production_deps(tmp_path, library_stub(corpus), database_url="postgresql://db.invalid/x")
     assert [url for url, _ in built] == ["postgresql://db.invalid/x"]
     assert built[0][1]() == STUB_USER_ID
     assert deps.workbench._source is not None  # pyright: ignore[reportPrivateUsage]
+    journaled, server_version = hooks[0]
+    assert not journaled()
+    asset = corpus.faces.assets[0].id
+    journal(deps.env.config_dir, asset, ROTATED, [], "verified")
+    journal(deps.env.config_dir, corpus.faces.assets[1].id, ROTATED, [], "refused")
+    assert set(journaled()) == {asset}
+    assert server_version() == "3.4.2"
 
 
 def test_production_wiring_names_a_key_that_cannot_read_its_user(tmp_path: Path, corpus: Corpus) -> None:

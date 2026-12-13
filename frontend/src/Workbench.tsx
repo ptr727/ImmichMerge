@@ -3,18 +3,18 @@ import Busy from "./Busy";
 import CandidateGrid, { DENSITIES, GAP, PAD, type Density, type Reveal } from "./CandidateGrid";
 import DistanceSlider from "./DistanceSlider";
 import { Chip, Segmented, chip } from "./controls";
-import { faceUrl, getJson } from "./api";
+import { faceUrl, getJson, readCurrentRun } from "./api";
 import { PanelIcon } from "./icons";
 import Inspector from "./Inspector";
 import Lightbox from "./Lightbox";
 import MergeBanner from "./MergeBanner";
 import MergeDialog, { otherRunText, type ConfirmInfo } from "./MergeDialog";
-import { formatCount, mergeLabel, mergeMode, plural, pruneMerged } from "./merge";
+import { formatCount, isHeldRun, mergeLabel, mergeMode, plural, pruneMerged } from "./merge";
 import PeopleBrowser, { usePeopleBrowser } from "./PeopleBrowser";
 import { modeFrom, presetChips, workbenchHash, type OpenMode } from "./people";
 import ShortcutHelp from "./ShortcutHelp";
 import StorePanel from "./StorePanel";
-import { clearJsonCache, personLabel, personName, useCandidates, useJson, useLocationChange, useMergePolling, usePerson, useSize, useStore, type RefreshResult } from "./hooks";
+import { clearJsonCache, personLabel, personName, useCandidates, useCurrentRunPolling, useJson, useLocationChange, useMergePolling, usePerson, useSize, useStore, type RefreshResult } from "./hooks";
 import {
   applyRange,
   bandRange,
@@ -40,7 +40,7 @@ import {
   type Row,
   type SortKey,
 } from "./logic";
-import type { ActiveRun, Candidate, CandidatesResponse, FaceSettingsDocument, MergeRun, OrientationRun, Person, Status } from "./types";
+import type { ActiveRun, Candidate, CandidatesResponse, FaceSettingsDocument, MergeRun, OtherRun, Person, Status } from "./types";
 
 export const HOVER_DWELL_MS = 300;
 const EMPTY_BOUNDS = { min: 0, max: 0.6, initial: 0.4 };
@@ -375,10 +375,19 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
   const onCardLeave = cancelDwell;
   useEffect(() => cancelDwell, [cancelDwell]);
 
-  const [otherRun, setOtherRun] = useState<OrientationRun | null>(null);
+  const [otherRun, setOtherRun] = useState<OtherRun | null>(null);
   // The merge views attach only to a merge run, so a run of another kind is polled until it ends, holding off every merge.
   const onOtherState = useCallback((run: ActiveRun) => setOtherRun(run.kind !== "merge" && run.state === "running" ? run : null), []);
   useMergePolling(otherRun?.run_id ?? null, onOtherState);
+  const onCurrent = useCallback((run: ActiveRun | null) => {
+    if (run === null || run.kind !== "merge") {
+      setOtherRun(run !== null && run.state === "running" ? run : null);
+      return;
+    }
+    setOtherRun(null);
+    setDialog((previous) => previous ?? { kind: "run", run, readOnly: false });
+  }, []);
+  const slotError = useCurrentRunPolling(otherRun !== null && isHeldRun(otherRun), onCurrent);
   const mergeInfo = status ? mergeMode(status) : null;
   const canMerge = counts.visible.length > 0 && mergeInfo !== null && otherRun === null;
   // The merge target is the anchor of the result on screen, never the URL's, so no result means no merge.
@@ -394,15 +403,9 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
   useEffect(() => {
     const controller = new AbortController();
     // A 404 means no run is going, and any other failure leaves the workbench as it is.
-    getJson<ActiveRun>("/api/merge/current", controller.signal).then(
-      (run) => {
-        if (run.kind === "merge") setDialog((previous) => previous ?? { kind: "run", run, readOnly: false });
-        else setOtherRun(run);
-      },
-      () => undefined,
-    );
+    readCurrentRun(controller.signal).then(onCurrent, () => undefined);
     return () => controller.abort();
-  }, []);
+  }, [onCurrent]);
 
   const lookup = useMemo(() => (data ? new Map(data.candidates.map((candidate) => [candidate.id, candidate])) : NO_LOOKUP), [data]);
   // A run started from the confirmation reports on the candidates it held, which a result that arrived behind it may not list.
@@ -666,6 +669,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
       {otherRun !== null && (
         <p role="status" className="border-b border-line bg-warn-bg px-3 py-1.5 text-sm text-warn-fg" data-testid="other-run-note">
           {otherRunText(otherRun)}
+          {slotError !== null && ` Whether it has ended could not be read: ${slotError}`}
         </p>
       )}
       {banner !== null && (

@@ -85,7 +85,13 @@ export default function App() {
           <Workbench status={status.data} />
         ) : page === "orientation" ? (
           <>
-            <OrientationPage session={orientation} externalUrl={status.data?.immich.external_url ?? null} onApply={onApply} onUndo={onUndo} />
+            <OrientationPage
+              session={orientation}
+              externalUrl={status.data?.immich.external_url ?? null}
+              status={status.data ?? null}
+              onApply={onApply}
+              onUndo={onUndo}
+            />
             {edit !== null && <EditConfirm request={edit} status={status.data ?? null} onStarted={onAttach} onCancel={closeEdit} />}
           </>
         ) : (

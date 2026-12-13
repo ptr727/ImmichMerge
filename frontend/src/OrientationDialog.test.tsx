@@ -280,6 +280,28 @@ describe("EditConfirm", () => {
     expect(onAttach).toHaveBeenCalledWith(active);
   });
 
+  it("names a held face detection request, and reads the slot again until it is free", async () => {
+    const held = { run_id: null, journal_id: null, kind: "detection", state: "running", mode: "live", outcome: null, work: "face detection request", started_at: "2026-01-01T00:00:00+00:00", finished_at: null };
+    let holding = true;
+    serve((url) =>
+      url === "/api/orientation/apply"
+        ? answer(409, { detail: "A face detection request is active" })
+        : url === "/api/merge/current"
+          ? holding
+            ? answer(200, held)
+            : answer(404, { detail: "No run is active" })
+          : null,
+    );
+    render(<EditConfirm request={applying(suspect(1))} status={status()} onStarted={vi.fn()} onCancel={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Apply 1 turn" }));
+    await waitFor(() => expect(screen.getByTestId("edit-refusal").textContent).toBe("A face detection request is active, so no photo can be turned until it ends."));
+    expect(screen.queryByRole("button", { name: "Show its progress" })).toBeNull();
+    holding = false;
+    await waitFor(() => expect(screen.getByTestId("edit-refusal").textContent).toBe("The run that held the slot has ended, so confirming again may start this one."), {
+      timeout: MERGE_POLL_MS * 6,
+    });
+  });
+
   it("says a workbench merge holds the slot, and shows any other refusal in the server's words", async () => {
     let refusal = 409;
     serve((url) =>

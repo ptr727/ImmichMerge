@@ -12,7 +12,7 @@ from synthetic import Corpus
 from immich_people_merge import media
 from immich_people_merge.face_store import AssetEdit
 from immich_people_merge.immich_client import ImmichError
-from immich_people_merge.media import CACHE_MAX_BYTES, CropPlan, ImageCache, crop_face, plan_crop
+from immich_people_merge.media import CACHE_MAX_BYTES, CropPlan, ImageCache, Space, crop_face, plan_crop
 
 
 def solid(width: int, height: int, color: tuple[int, int, int]) -> bytes:
@@ -280,9 +280,29 @@ def test_a_square_photo_or_an_unknown_asset_size_is_taken_as_unedited(
     assert plan_crop(image_size, edit) == CropPlan(edited=False, angle=edit.angle)
 
 
+@pytest.mark.parametrize("angle", [90, 180, 270])
+@pytest.mark.parametrize("asset_size", [PHOTO, (PHOTO[1], PHOTO[0]), (200, 200), (0, 0)])
+def test_a_space_the_journal_decided_wins_over_the_size_test(angle: int, asset_size: tuple[int, int]) -> None:
+    edit = AssetEdit(angle, *asset_size)
+    assert plan_crop(PHOTO, edit, "unedited") == CropPlan(edited=False, angle=angle)
+    assert plan_crop(PHOTO, edit, "edited") == CropPlan(edited=True, angle=angle)
+
+
+@pytest.mark.parametrize("angle", [90, 180, 270])
+def test_a_journal_decided_box_crops_upright_from_the_preview_its_space_names(angle: int) -> None:
+    unedited = upright_photo()
+    edited = unedited.rotate(-angle, expand=True)
+    before = plan_crop(PHOTO, AssetEdit(angle, *edited.size), "unedited")
+    assert shows(crop_face(encode(unedited), MARKER, PHOTO, 160, turn=before.turn), TURNED[angle])
+    after = plan_crop(PHOTO, AssetEdit(angle, *edited.size), "edited")
+    assert after.turn == 0
+    assert shows(crop_face(encode(edited), edited_box(MARKER, angle), edited.size, 160, turn=after.turn), TURNED[angle])
+
+
+@pytest.mark.parametrize("space", [None, "unedited", "edited"])
 @pytest.mark.parametrize("edit", [None, AssetEdit(0, 200, 300)])
-def test_no_edit_or_a_zero_angle_crops_as_unedited(edit: AssetEdit | None) -> None:
-    plan = plan_crop(PHOTO, edit)
+def test_no_edit_or_a_zero_angle_crops_as_unedited(edit: AssetEdit | None, space: Space | None) -> None:
+    plan = plan_crop(PHOTO, edit, space)
     assert plan == CropPlan(edited=False, angle=0)
     assert plan.key == f"r{media.CROP_RULES_VERSION}-u0"
 

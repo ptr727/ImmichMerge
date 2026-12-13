@@ -119,7 +119,24 @@ def test_interrupt_sweep_lists_the_faces_and_people_never_sent(tmp_path: Path) -
 
 def test_interrupt_sweep_leaves_a_missing_database_uncreated(tmp_path: Path) -> None:
     assert interrupt_open_merges(tmp_path / "none") == 0
+    assert state.unknown_pending_job_requests(tmp_path / "none") == 0
     assert not (tmp_path / "none").exists()
+
+
+def test_the_job_request_sweep_sets_only_pending_requests_unknown_after_any_detail(tmp_path: Path) -> None:
+    pending = state.journal_job_request(tmp_path, state.DETECTION_JOB, ["a"], "live", None, "pending")
+    simulated = state.journal_job_request(tmp_path, state.DETECTION_JOB, ["b"], "dry_run", "3.4.2", "simulated")
+    with closing(open_state(tmp_path)) as conn, conn:
+        conn.execute("UPDATE immich_job_requests SET detail = 'earlier' WHERE id = ?", (pending,))
+    assert state.unknown_pending_job_requests(tmp_path) == 1
+    assert state.unknown_pending_job_requests(tmp_path) == 0
+    first, second = state.job_requests(tmp_path, [simulated, pending])
+    assert (first.outcome, first.detail, first.immich_version) == (
+        "unknown",
+        "earlier; interrupted before Immich answered",
+        None,
+    )
+    assert (second.outcome, second.detail, second.asset_ids) == ("simulated", None, ["b"])
 
 
 def test_migration_three_adds_the_orientation_tables_and_the_run_kind(tmp_path: Path) -> None:

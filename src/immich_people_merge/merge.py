@@ -229,6 +229,31 @@ class Run(ABC):
             self._error = text if self._error is None else f"{self._error}; then {text}"
 
 
+def held_document(kind: str, work: str, mode: Mode, started_at: str) -> dict[str, Any]:
+    """What `RunManager.current` answers while work that is not a journaled run holds the slot.
+
+    It has the shared fields of a state document, with `run_id` and `journal_id` None, since no journal row backs it.
+    So a reader tells it from a run, which it cannot read by id, and from a slot that is free, which answers nothing.
+    `work` names it in the words the 409 refusal uses.
+    """
+    return {
+        "run_id": None,
+        "journal_id": None,
+        "kind": kind,
+        "state": "running",
+        "mode": mode,
+        "outcome": None,
+        "work": work,
+        "started_at": started_at,
+        "finished_at": None,
+    }
+
+
+def _article(noun: str) -> str:
+    """The indefinite article for a noun of the run vocabulary, by its first letter."""
+    return "An" if noun[:1].lower() in "aeiou" else "A"
+
+
 def _chunk_count(people: int, chunk_size: int) -> int:
     return -(-people // chunk_size)
 
@@ -606,6 +631,7 @@ class RunManager:
     It starts runs, keeps the ones started since the process began, and answers for older ones from the journal.
     It sweeps every kind's open rows at its construction, so every kind is given then.
     Work that is not a journaled run can hold the same slot through `hold`.
+    The one such work is the face detection request, whose rows in `immich_job_requests` it sweeps then too.
     """
 
     def __init__(self, config_dir: Path, kinds: Sequence[RunKind]) -> None:
@@ -614,8 +640,9 @@ class RunManager:
         self._lock = threading.Lock()
         self._runs: dict[int, Run] = {}
         self._current: Run | None = None
-        self._held: str | None = None
+        self._held: dict[str, Any] | None = None
         state.interrupt_open_merges(config_dir, {kind.name: kind.sweep for kind in kinds if kind.sweep is not None})
+        state.unknown_pending_job_requests(config_dir)
 
     def knows(self, kind: str) -> bool:
         """Whether runs of the kind are run here."""
@@ -636,15 +663,16 @@ class RunManager:
             return run.snapshot()
 
     @contextmanager
-    def hold(self, work: str) -> Generator[None]:
+    def hold(self, kind: str, work: str, mode: Mode) -> Generator[None]:
         """Hold the slot for work that is not a journaled run, such as a request sent in chunks, until it ends.
 
         It refuses with 409 while a run of any kind is active or the slot is held.
         A start meanwhile is refused the same way, naming `work`.
+        While it holds the slot, `current` answers the held document, of the given kind and mode.
         """
         with self._lock:
             self._refuse_while_busy()
-            self._held = work
+            self._held = held_document(kind, work, mode, state.now())
         try:
             yield
         finally:
@@ -655,15 +683,18 @@ class RunManager:
         """Refuse with 409 while a run is active or the slot is held; the caller holds the lock."""
         active = self._current
         if active is not None and active.running:
-            raise RunRefused(409, f"A {active.kind} run is active")
+            raise RunRefused(409, f"{_article(active.kind)} {active.kind} run is active")
         if self._held is not None:
-            raise RunRefused(409, f"A {self._held} is active")
+            work = self._held["work"]
+            raise RunRefused(409, f"{_article(work)} {work} is active")
 
     def current(self) -> dict[str, Any] | None:
-        """The active run's state document, whatever its kind, or None."""
+        """The active run's state document, whatever its kind, the held document while work holds the slot, or None."""
         with self._lock:
-            run = self._current
-        return run.snapshot() if run is not None and run.running else None
+            run, held = self._current, self._held
+        if run is not None and run.running:
+            return run.snapshot()
+        return None if held is None else dict(held)
 
     def get(self, run_id: str) -> dict[str, Any] | None:
         """A run's state document from memory or the journal, or None for an unknown id."""
