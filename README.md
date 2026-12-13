@@ -4,6 +4,7 @@ Find and merge similar people in Immich using face-embedding distance.
 
 ImmichPeopleMerge is a self-hosted web app for Immich users.
 It finds every person and unassigned face similar to a chosen person and lets you visually verify the candidates and merge them in bulk.
+It also finds photos stored the wrong way up and fixes them with a rotate edit Immich can undo.
 It also explains Immich's face recognition settings.
 It runs as a container beside Immich, and the [Setup][setup] section below gives every step.
 
@@ -52,6 +53,12 @@ See [Release History][history] for complete release notes and older versions.
   - [4. Start It](#4-start-it)
   - [5. Turn Off Dry Run](#5-turn-off-dry-run)
   - [Configuration](#configuration)
+- [The Orientation Tab](#the-orientation-tab)
+  - [What Each Source Finds](#what-each-source-finds)
+  - [Turning Photos](#turning-photos)
+  - [Undo](#undo)
+  - [Detecting Faces Again](#detecting-faces-again)
+  - [Where Face Crops Can Still Be Wrong](#where-face-crops-can-still-be-wrong)
 - [How This Project Is Built](#how-this-project-is-built)
 - [Questions or Issues](#questions-or-issues)
 - [Contributing](#contributing)
@@ -111,6 +118,8 @@ The key belongs to your account, and the tool only reads and merges that account
 | `person.merge` | Merges people. Without it every merge is a dry run |
 | `face.update` | Puts a loose face on a person. Without it loose faces are view-only |
 | `asset.download` | Zooms to the original resolution |
+| `asset.edit.get`, `asset.edit.create`, `asset.edit.delete` | Read, add, and remove the rotate edit of the Orientation tab. Without all three every fix and undo is a dry run |
+| `job.create` | Asks Immich to detect faces again on a photo the tool fixed. Without it that request is off |
 | `userPreference.read`, `userPreference.update` | Show and change your People preferences on the Settings page |
 
 An optional second key, from an admin account, lets the Settings page show Immich's face recognition settings and job queues.
@@ -193,6 +202,114 @@ The tool applies a hand edit without a restart, and keeps the last good settings
 | `merge_chunk_size` | People per merge call | `50` |
 | `theme` | `dark` or `light` | `dark` |
 | `allow_immich_config_writes` | Lets the tool change Immich settings, set by the Settings page checkbox | `false` |
+
+## The Orientation Tab
+
+Some photos are stored the wrong way up, with no EXIF orientation and no rotate edit.
+Their face crops show sideways or upside down, and merging people from bad crops groups the wrong faces.
+The Orientation tab finds such photos, fixes them, and then asks Immich to detect their faces again.
+Do this before you merge people.
+
+A fix is a rotate edit in Immich, added to any edits the photo already has.
+Immich can undo it, and so can the tool, as described under Undo below.
+The tab only works on your own photos that are on the timeline, not trashed, and have recorded dimensions.
+A video, a live photo, a GIF, and an SVG are never queued.
+No source runs by itself, so nothing is queued until you start one.
+
+### What Each Source Finds
+
+- **Duplicates with swapped dimensions.**
+  A scan of Immich's duplicate groups finds groups of exactly two images whose recorded sizes are swapped, neither square.
+  Both copies are queued as a pair, since nothing says which one is wrong.
+  Each gets a proposed turn and a confidence, from comparing its thumbnail with the other copy's.
+  A copy whose pair partner has a fix shows as "Partner fixed" until you undo that fix.
+  Where both copies are wrong, Unpair on the partner's card lets you turn it too.
+- **Smart search.**
+  Type a prompt, or pick "a photo rotated sideways" or "an upside-down photo", with up to 1000 results.
+  It proposes no turn, so you pick one on each card.
+  It is weak and noisy, and it needs Immich's smart search and machine learning to be on.
+- **Imported proposals.**
+  Paste or upload a CSV with the header `asset_id,turn,confidence`, where the turn is 90, 180, or 270 and the confidence is optional.
+  The turn is the clockwise turn that makes the photo upright as Immich draws it without edits.
+  Use it to review the output of an external detector.
+  The answer lists each rejected row with its reason.
+- **Flagged from the workbench.**
+  "Photo is sideways" in the inspector queues that photo with no proposed turn.
+
+The grid filters by source, by face count, and by status.
+A sideways photo often has no detected faces, so the face count filter helps find them.
+Dismiss hides a suspect, and Restore brings it back.
+
+### Turning Photos
+
+Pick a turn on a card with the keys 2, 3, and 4 for 90, 180, and 270 degrees, and 1 for the current picture.
+Enter accepts the picked turn, and D dismisses the photo.
+You see each preview before its turn is accepted, and nothing is sent until you apply.
+The apply action opens a confirmation with the number of photos, the mode, and a contact sheet.
+It warns about photos that have other edits and about face detection running in Immich.
+Accepted turns live in the browser, so a reload drops them.
+
+An apply is a dry run, which sends nothing to Immich, in either of these cases:
+
+- `dry_run` is true.
+- The key lacks `asset.edit.get`, `asset.edit.create`, or `asset.edit.delete`.
+
+A live apply or undo is refused on an Immich version outside the tested range, until you set `PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true`.
+It is also refused where Immich does not report the key's permissions.
+The confirmation names whichever applies.
+The tool turns a photo only if its edits are still what the review showed, and it re-reads them afterwards to check the write.
+Each change is journaled, and only one merge or orientation run is active at a time.
+
+### Undo
+
+A fixed photo's card offers Undo, which restores the edits it had before the fix.
+It refuses a photo whose edits changed since, rather than overwriting them.
+An edit you make later in Immich's own editor ends the fix, and the suspect shows as pending again.
+
+Below Immich 4.0.0, Immich stores a face detected on an edited photo in the edited space.
+So a fix that leaves a rotate edit cannot be undone once such a face exists, and the card says so.
+Undo then lasts only until Immich stores a face detected after the fix.
+A detection that finds no face leaves the undo allowed.
+A fix that removed a rotate edit can still be undone.
+On 4.0.0 and later Immich stores those faces in the unedited space, and the undo goes ahead, with a warning on the confirmation.
+
+### Detecting Faces Again
+
+After a fix, the tab lists the fixed photos with their faces.
+A photo is ready once Immich has drawn its new preview, since detection on the old preview finds the same faces again.
+"Detect faces again" asks Immich to run face detection on the photos you pick, and only photos this tool fixed are ever sent.
+It sends one `POST /api/assets/jobs` request with `refresh-faces`, in chunks of 100, and does not wait for the job.
+It is refused while a merge or orientation run is active, and a dry run only simulates it.
+Refresh then brings the newly detected faces into the tool.
+
+Detection needs only the `job.create` permission.
+It does not need `asset.update`.
+Without `job.create`, the request is off, and each photo links to Immich, whose own menu holds the same action.
+
+The confirmation shows each photo's upright preview, and you confirm they are upright before it sends.
+It warns that faces the new detection does not overlap are deleted, with their people.
+It counts the faces on named people that are at risk.
+Below Immich 4.0.0 it also warns that most or all existing machine-learning faces on these photos are deleted.
+That is because the new boxes are stored in the edited space and rarely overlap the old ones.
+Immich's own views draw those boxes off their faces.
+After a request, the merge confirmation warns while Immich's queue status shows face detection running.
+Where the admin key cannot read queues, it warns for an hour instead.
+
+### Where Face Crops Can Still Be Wrong
+
+Below 4.0.0 the tool decides each face's space from its own journal, for a photo it fixed.
+These cases still crop wrong, with no warning:
+
+- A face detected after a half-turn rotate edit in Immich can be cropped wrong after a fix.
+  So can one detected on a square photo or one with no recorded size.
+  The tool cannot tell its space from the sizes alone.
+- A face detected before an upgrade from Immich below 4.0.0 is read at the newer version, since Immich stores no detection version.
+- A round trip in Immich's own editor removes the rotate, detects faces, and puts the same rotate back.
+  The tool then takes those faces as detected on the edited photo, although they were detected unedited.
+  Their crops are cut wrong, and they refuse an apply or undo as `edited-space faces`.
+
+A photo holding a face the tool places in an edited space refuses an undo, and any apply, as `edited-space faces`.
+The refusal names the faces and links the photo in Immich, whose own editor can still make the change.
 
 ## How This Project Is Built
 
