@@ -3,7 +3,7 @@ import { ApiError, HttpError, getJson, isAbort, messageOf, postJson } from "./ap
 import { isCurrentResponse } from "./logic";
 import { shortId } from "./merge";
 import { PEOPLE_PAGE, missingPages, pagesForRange, peopleUrl, queryKey } from "./people";
-import type { CandidatesResponse, MergeRun, PeoplePage, PeopleQuery, Person, StoreStatus } from "./types";
+import type { ActiveRun, CandidatesResponse, MergeRun, PeoplePage, PeopleQuery, Person, StoreStatus } from "./types";
 
 export const STORE_POLL_MS = 1500;
 export const MERGE_POLL_MS = 500;
@@ -416,6 +416,43 @@ export function useMergePolling(runId: string | null, onState: (run: MergeRun) =
       controller.abort();
     };
   }, [runId, onState]);
+  return error;
+}
+
+export function useCurrentRunPolling(active: boolean, onCurrent: (run: ActiveRun | null) => void): string | null {
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!active) return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const controller = new AbortController();
+    const tick = () => {
+      getJson<ActiveRun>("/api/merge/current", controller.signal).then(
+        (run) => {
+          if (!live) return;
+          setError(null);
+          onCurrent(run);
+          timer = setTimeout(tick, MERGE_POLL_MS);
+        },
+        (failure: unknown) => {
+          if (!live || isAbort(failure)) return;
+          if (failure instanceof HttpError && failure.status === 404) {
+            setError(null);
+            onCurrent(null);
+            return;
+          }
+          setError(messageOf(failure));
+          timer = setTimeout(tick, MERGE_POLL_MS);
+        },
+      );
+    };
+    timer = setTimeout(tick, MERGE_POLL_MS);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [active, onCurrent]);
   return error;
 }
 

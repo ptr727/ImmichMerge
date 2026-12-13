@@ -2,9 +2,9 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { ApiError, getJsonDetailed, immichLink, messageOf, postJson, suspectImageUrl } from "./api";
 import { TILE, TileBadge, TileSheet } from "./ContactSheet";
-import { useMergePolling } from "./hooks";
+import { useCurrentRunPolling, useMergePolling } from "./hooks";
 import { CheckIcon, WarnIcon } from "./icons";
-import { formatCount, grants, keyUnknown, plural, reasonText, shortId, untestedReason } from "./merge";
+import { formatCount, grants, heldRunName, isHeldRun, keyUnknown, plural, reasonText, shortId, untestedReason } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import { describeEdits, photoLabel, rotation, type ReviewEntry } from "./SuspectCard";
 import { useFaceSettings } from "./useFaceSettings";
@@ -146,15 +146,26 @@ export function requestBody(request: EditRequest): unknown {
 
 export const isOrientationRun = (run: ActiveRun): run is OrientationRun => run.kind === "apply" || run.kind === "undo";
 
+export interface SlotRefusal {
+  text: string;
+  attach: (() => void) | null;
+  held: boolean;
+}
+
+export function slotRefusal(run: ActiveRun | null, onAttach: (run: OrientationRun) => void): SlotRefusal {
+  if (run === null) return { text: "The run that held the slot has ended, so confirming again may start this one.", attach: null, held: false };
+  if (isOrientationRun(run)) return { text: `An Orientation tab ${run.kind} run is active, so no other can start until it ends.`, attach: () => onAttach(run), held: false };
+  if (isHeldRun(run)) return { text: `${heldRunName(run)} is active, so no photo can be turned until it ends.`, attach: null, held: true };
+  return { text: "A workbench merge is running, so no photo can be turned until it ends.", attach: null, held: false };
+}
+
 // Names the run that holds the slot, from `GET /api/merge/current`, and hands an Orientation tab run to `onAttach`.
-async function activeRunText(onAttach: (run: OrientationRun) => void): Promise<{ text: string; attach: (() => void) | null }> {
+async function activeRunText(onAttach: (run: OrientationRun) => void): Promise<SlotRefusal> {
   try {
-    const run = await getJsonDetailed<ActiveRun>("/api/merge/current");
-    if (isOrientationRun(run)) return { text: `An Orientation tab ${run.kind} run is active, so no other can start until it ends.`, attach: () => onAttach(run) };
-    return { text: "A workbench merge is running, so no photo can be turned until it ends.", attach: null };
+    return slotRefusal(await getJsonDetailed<ActiveRun>("/api/merge/current"), onAttach);
   } catch (error) {
-    if (error instanceof ApiError && error.status === 404) return { text: "The run that held the slot has ended, so confirming again may start this one.", attach: null };
-    return { text: `The active run could not be read: ${messageOf(error)}`, attach: null };
+    if (error instanceof ApiError && error.status === 404) return slotRefusal(null, onAttach);
+    return { text: `The active run could not be read: ${messageOf(error)}`, attach: null, held: false };
   }
 }
 
@@ -190,7 +201,9 @@ interface ConfirmProps {
 
 export function EditConfirm({ request, status, onStarted, onCancel }: ConfirmProps) {
   const [sending, setSending] = useState(false);
-  const [refusal, setRefusal] = useState<{ text: string; attach: (() => void) | null } | null>(null);
+  const [refusal, setRefusal] = useState<SlotRefusal | null>(null);
+  const onCurrent = useCallback((run: ActiveRun | null) => setRefusal(slotRefusal(run, onStarted)), [onStarted]);
+  useCurrentRunPolling(refusal?.held === true, onCurrent);
   const settings = useFaceSettings();
   const queues = settings.data?.queues ?? null;
   const detection = queues === null ? null : queues.some((queue) => queue.name === "faceDetection" && queue.running);
@@ -213,7 +226,7 @@ export function EditConfirm({ request, status, onStarted, onCancel }: ConfirmPro
         return;
       }
       setSending(false);
-      setRefusal({ text: messageOf(error), attach: null });
+      setRefusal({ text: messageOf(error), attach: null, held: false });
     });
   };
   const sheet: { suspect: Suspect; turn: 0 | Turn }[] = apply

@@ -103,7 +103,7 @@ function serve(queue: Suspect[]): Server {
 
 function Harness({ onApply = () => {}, onUndo = () => {}, shown = true }: { onApply?: (accepted: ReviewEntry[]) => void; onUndo?: (suspect: Suspect) => void; shown?: boolean }) {
   const session = useOrientationSession();
-  return shown ? <OrientationPage session={session} externalUrl="http://immich.example.invalid" onApply={onApply} onUndo={onUndo} /> : <p>elsewhere</p>;
+  return shown ? <OrientationPage session={session} externalUrl="http://immich.example.invalid" status={null} onApply={onApply} onUndo={onUndo} /> : <p>elsewhere</p>;
 }
 
 function Toggle() {

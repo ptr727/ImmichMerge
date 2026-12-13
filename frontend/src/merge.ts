@@ -1,5 +1,5 @@
 import { isNamed } from "./logic";
-import type { Candidate, MergeRequest, MergeRun, RunPerson, Status } from "./types";
+import type { ActiveRun, Candidate, DetectionState, HeldRun, MergeRequest, MergeRun, RunPerson, Status } from "./types";
 
 const number = new Intl.NumberFormat("en-US");
 const SHOWN_ITEMS = 5;
@@ -134,7 +134,7 @@ export function reportEntry(
 }
 
 export interface MergeWarning {
-  key: "co-occurrence" | "named" | "hidden" | "out-of-view" | "no-face-update";
+  key: "co-occurrence" | "named" | "hidden" | "out-of-view" | "no-face-update" | "detection";
   text: string;
   count: number;
   // The first few labels, for the reviewer to recognize them.
@@ -185,6 +185,24 @@ export function mergeWarnings(chosen: readonly Candidate[], hiddenSelected: read
   }
   return found.filter((item) => item !== null);
 }
+
+const momentFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" });
+
+export const formatMoment = (iso: string): string => momentFormat.format(new Date(iso));
+
+export function detectionWarning(state: DetectionState | null): MergeWarning | null {
+  if (state === null || !state.warn) return null;
+  const deletes = "A detection deletes every face on a photo that a new box does not overlap, which can include faces this merge moves.";
+  const text =
+    state.running === true
+      ? `Immich's queue status shows face detection running. ${deletes} Waiting until the queue is idle is safest.`
+      : `The admin key cannot read Immich's queues, and this tool last requested face detection ${state.last_request_at === null ? "within the hour" : `at ${formatMoment(state.last_request_at)}`}, so it may still be running. ${deletes} Waiting an hour after the request is safest.`;
+  return { key: "detection", text, count: 0, items: [], more: 0 };
+}
+
+export const isHeldRun = (run: ActiveRun): run is HeldRun => run.run_id === null;
+
+export const heldRunName = (run: HeldRun): string => `${/^[aeiou]/i.test(run.work) ? "An" : "A"} ${run.work}`;
 
 const REASONS: Record<string, string> = {
   gone: "No longer exists",

@@ -1,14 +1,17 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useCallback, useRef, useState } from "react";
-import { ApiError, faceUrl, getJson, messageOf, postJson } from "./api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiError, faceUrl, getJson, isAbort, messageOf, postJson, readDetection } from "./api";
 import ContactSheet from "./ContactSheet";
 import { CheckIcon, WarnIcon } from "./icons";
 import { useMergePolling, usePersonName } from "./hooks";
 import {
   buildRequest,
   confirmLabel,
+  detectionWarning,
   formatCount,
+  heldRunName,
   headline,
+  isHeldRun,
   isRunning,
   mergeWarnings,
   progressFraction,
@@ -21,12 +24,13 @@ import {
   type MergeModeInfo,
 } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
-import type { ActiveRun, Candidate, MergeRun, OrientationRun, RunPerson } from "./types";
+import type { ActiveRun, Candidate, DetectionState, MergeRun, OtherRun, RunPerson } from "./types";
 
 const ROW = 44;
 
 // The merge views attach only to a merge run, so a run of another kind is named and holds off every merge.
-export const otherRunText = (run: OrientationRun): string => `An Orientation tab ${run.kind} run is active, so no merge can start until it ends.`;
+export const otherRunText = (run: OtherRun): string =>
+  `${isHeldRun(run) ? heldRunName(run) : `An Orientation tab ${run.kind} run`} is active, so no merge can start until it ends.`;
 
 export interface ConfirmInfo {
   anchorId: string;
@@ -54,7 +58,16 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
   const { chosen, mode } = info;
   const [sending, setSending] = useState(false);
   const [refusal, setRefusal] = useState<{ status: number | null; detail: string } | null>(null);
-  const warnings = mergeWarnings(chosen, info.hiddenSelected, mode);
+  const [detection, setDetection] = useState<DetectionState | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    readDetection(controller.signal).then(setDetection, (error: unknown) => {
+      if (!isAbort(error)) setDetection(null);
+    });
+    return () => controller.abort();
+  }, []);
+  const detectionItem = detectionWarning(detection);
+  const warnings = detectionItem === null ? mergeWarnings(chosen, info.hiddenSelected, mode) : [detectionItem, ...mergeWarnings(chosen, info.hiddenSelected, mode)];
 
   const send = () => {
     setSending(true);
@@ -137,10 +150,12 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
                 <WarnIcon className="mt-0.5 h-4 w-4 shrink-0" />
                 <span>{item.text}</span>
               </p>
-              <p className="mt-1 pl-6 text-xs">
-                {item.items.join(", ")}
-                {item.more > 0 && `, and ${formatCount(item.more)} more`}
-              </p>
+              {item.items.length > 0 && (
+                <p className="mt-1 pl-6 text-xs">
+                  {item.items.join(", ")}
+                  {item.more > 0 && `, and ${formatCount(item.more)} more`}
+                </p>
+              )}
             </li>
           ))}
         </ul>

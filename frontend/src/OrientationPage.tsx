@@ -8,6 +8,7 @@ import { useSize } from "./hooks";
 import { cardRows, columnsFor, moveFocus, rowIndexOf, stretchedSize, type MoveKey } from "./logic";
 import { plural } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
+import FixedList from "./FixedList";
 import { RunPanel, isOrientationRun, runningRun, spentTurns } from "./OrientationDialog";
 import ShortcutHelp from "./ShortcutHelp";
 import SuspectCard, {
@@ -41,6 +42,7 @@ import type {
   OrientationRun,
   ScanResult,
   SearchResult,
+  Status,
   StatusChange,
   Suspect,
   SuspectQuery,
@@ -57,6 +59,8 @@ export const SEARCH_PRESETS = ["a photo rotated sideways", "an upside-down photo
 export const SEARCH_LIMIT_MAX = 1000;
 export const SEARCH_LIMIT_DEFAULT = 100;
 
+export type OrientationView = "suspects" | "fixed";
+
 // What the tab keeps across a visit to another tab lives in the app: its filters, its place in the grid, and its turns.
 // The picked and accepted turns are held here and nowhere else, so a reload of the page drops them, and nothing was sent.
 export interface OrientationSession {
@@ -71,6 +75,8 @@ export interface OrientationSession {
   // The tab's apply or undo run, running or ended, until the user closes its results.
   run: OrientationRun | null;
   setRun: Dispatch<SetStateAction<OrientationRun | null>>;
+  view: OrientationView;
+  setView: (view: OrientationView) => void;
 }
 
 export function useOrientationSession(): OrientationSession {
@@ -78,6 +84,7 @@ export function useOrientationSession(): OrientationSession {
   const [review, setReview] = useState<Review>(EMPTY_REVIEW);
   const [focusIndex, setFocusIndex] = useState(0);
   const [run, setRun] = useState<OrientationRun | null>(null);
+  const [view, setView] = useState<OrientationView>("suspects");
   const scroll = useRef(0);
   const queryRef = useRef(query);
   const setQuery = useCallback((patch: Partial<SuspectQuery>) => {
@@ -90,7 +97,7 @@ export function useOrientationSession(): OrientationSession {
     setFocusIndex(0);
     setQueryState(next);
   }, []);
-  return { query, setQuery, review, setReview, focusIndex, setFocusIndex, scroll, run, setRun };
+  return { query, setQuery, review, setReview, focusIndex, setFocusIndex, scroll, run, setRun, view, setView };
 }
 
 interface Listing {
@@ -491,14 +498,15 @@ export function OrientationSources({ onChanged }: SourcesProps) {
 interface Props {
   session: OrientationSession;
   externalUrl: string | null;
+  status: Status | null;
   // Opens the apply confirmation with the accepted turns, in the order they were accepted.
   onApply: (accepted: ReviewEntry[]) => void;
   // Opens the undo confirmation for a fixed suspect.
   onUndo: (suspect: Suspect) => void;
 }
 
-export default function OrientationPage({ session, externalUrl, onApply, onUndo }: Props) {
-  const { query, setQuery, review, setReview, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun } = session;
+export default function OrientationPage({ session, externalUrl, status, onApply, onUndo }: Props) {
+  const { query, setQuery, review, setReview, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, view, setView } = session;
   const runActive = runningRun(run);
   const [version, setVersion] = useState(0);
   const refresh = useCallback(() => setVersion((previous) => previous + 1), []);
@@ -601,6 +609,10 @@ export default function OrientationPage({ session, externalUrl, onApply, onUndo 
   useLayoutEffect(() => {
     virtualizer.measure();
   }, [virtualizer, cardWidth]);
+
+  useEffect(() => {
+    if (view === "fixed") restored.current = false;
+  }, [view]);
 
   useLayoutEffect(() => {
     if (restored.current || scrollEl === null || total === null) return;
@@ -843,10 +855,33 @@ export default function OrientationPage({ session, externalUrl, onApply, onUndo 
   const focusRendered = items.some((item) => item.index === focusRow);
   const noMatch = total === 0;
 
+  const viewSwitch = (
+    <Segmented<OrientationView>
+      label="View"
+      value={view}
+      onChange={setView}
+      options={[
+        { value: "suspects", label: "Suspects" },
+        { value: "fixed", label: "Fixed photos" },
+      ]}
+    />
+  );
+  const runPanel = run !== null && <RunPanel key={run.run_id} run={run} externalUrl={externalUrl} onState={setRun} onClose={() => setRun(null)} />;
+
+  if (view === "fixed") {
+    return (
+      <div className="flex h-full min-h-0 flex-col" data-testid="orientation-page">
+        <FixedList lead={viewSwitch} panel={runPanel} status={status} externalUrl={externalUrl} refreshKey={version} runActive={runActive} />
+        {help && <ShortcutHelp orientation onClose={() => setHelp(false)} />}
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="orientation-page">
       <div className="space-y-2 border-b border-line bg-panel px-3 py-2">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          {viewSwitch}
           <Segmented<SuspectSource | "all">
             label="Source"
             value={query.source ?? "all"}
@@ -914,7 +949,7 @@ export default function OrientationPage({ session, externalUrl, onApply, onUndo 
           </p>
         )}
       </div>
-      {run !== null && <RunPanel key={run.run_id} run={run} externalUrl={externalUrl} onState={setRun} onClose={() => setRun(null)} />}
+      {runPanel}
       <div className="relative min-h-0 flex-1">
         {listing.error !== null && total === null && (
           <div role="alert" className="m-6 max-w-xl rounded-lg border border-bad-fg bg-bad-bg p-4 text-sm text-bad-fg" data-testid="suspects-error">

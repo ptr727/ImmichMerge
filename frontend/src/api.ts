@@ -1,4 +1,4 @@
-import type { AssetFaces, Suspect, SuspectQuery } from "./types";
+import type { AssetFaces, DetectionState, FixedAsset, FixedPage, JobRequest, Suspect, SuspectQuery } from "./types";
 
 // Gets past the face crops 0.1 served as immutable, and is never raised again.
 // A later crop-rule change raises the server's CROP_RULES_VERSION instead.
@@ -22,6 +22,13 @@ export function suspectsUrl(query: SuspectQuery, offset: number, limit: number):
   if (query.status !== null) params.set("status", query.status);
   return `/api/orientation/suspects?${params.toString()}`;
 }
+
+export const FIXED_PAGE = 100;
+
+export const fixedUrl = (offset: number, limit: number = FIXED_PAGE): string => `/api/orientation/fixed?limit=${limit}&offset=${offset}`;
+
+export const fixedImageUrl = (asset: Pick<FixedAsset, "asset_id" | "edits_fingerprint">): string =>
+  `/img/asset/${encodeURIComponent(asset.asset_id)}?size=preview&edited=true&f=${encodeURIComponent(asset.edits_fingerprint)}`;
 
 export class HttpError extends Error {
   readonly status: number;
@@ -109,3 +116,10 @@ export function immichLink(base: string | null, path: string): string | null {
   if (base === null || base === "") return null;
   return `${base.replace(/\/+$/, "")}${path}`;
 }
+
+export const readFixed = (offset: number, signal?: AbortSignal): Promise<FixedPage> => getJsonDetailed<FixedPage>(fixedUrl(offset), signal);
+
+export const requestFaceDetection = (assetIds: readonly string[], signal?: AbortSignal): Promise<JobRequest[]> =>
+  postJson<JobRequest[]>("/api/orientation/refresh-faces", { asset_ids: assetIds }, signal);
+
+export const readDetection = (signal?: AbortSignal): Promise<DetectionState> => getJson<DetectionState>("/api/orientation/detection", signal);

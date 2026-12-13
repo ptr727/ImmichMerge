@@ -61,6 +61,8 @@ const running: MergeRun = {
   finished_at: null,
 };
 
+const postsOf = (mock: ReturnType<typeof vi.fn>) => mock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "POST");
+
 describe("MergeDialog", () => {
   it("closes on Cancel and on Esc without sending a request", () => {
     const fetchMock = vi.fn();
@@ -72,7 +74,7 @@ describe("MergeDialog", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledWith(null);
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(postsOf(fetchMock)).toEqual([]);
   });
 
   it("cannot be dismissed with Esc while the run is going, and Stop reads Stopping and stays disabled", async () => {
@@ -134,7 +136,7 @@ describe("MergeDialog", () => {
     const button = screen.getByRole("button", { name: "Merge" }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
     fireEvent.click(button);
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(postsOf(fetchMock)).toEqual([]);
   });
 
   it("announces no merge when the key is unknown and dry run is off", () => {
