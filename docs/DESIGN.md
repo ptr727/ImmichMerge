@@ -1749,7 +1749,7 @@ The reasons are `not a fix`, `pending redraw`, and `redraw expired`.
 A start meanwhile is refused with 409, as "A face detection request is active".
 Each request is journaled in `immich_job_requests` as `pending`, with the Immich version, before it is sent.
 Its outcome is then `sent`, `refused`, `unknown`, or `simulated` for a dry run.
-A chunk Immich answers with a 4xx error is `refused`.
+A chunk Immich answers with an error below 500 is `refused`.
 A chunk with no answer or a 5xx answer is `unknown`, since Immich may have queued it.
 A refused chunk leaves the chunks after it to be sent with their own outcomes.
 An `unknown` chunk ends the request, so the chunks after it are neither journaled nor sent.
@@ -1824,7 +1824,7 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only.
 | `POST /api/orientation/undo` | `{asset_ids}` starts an undo run of each asset's fix, with the same answers as apply |
 | `GET /api/orientation/changes?asset_id=&limit=` | Journal rows newest first, with their ids, outcomes, and whether each is an asset's fix. Each also carries its before and after lists, its face ids, `undo_of`, `ready_at`, and whether its redraw expired. `limit` is 1 to 500 with a default of 50 |
 | `GET /api/orientation/fixed?limit=&offset=` | `{total, assets}`, the fixed assets newest fix first, each with its size, edit fingerprint, fix's `change_id`, and `current_change_id`. `edited` says whether any edit remains, which decides whether its preview is the edited one. Each also has its current change's `ready_at` and `redraw_expired`, and `ready`, which says whether the detection request would take it. `faces` lists each face with `named` and `journaled`, beside `face_count`, `named_face_count`, and `journaled_face_count`. `limit` is 1 to 500 with a default of 100. Only assets the owner-scoped read still admits are listed. 503 until the store is ready |
-| `POST /api/orientation/refresh-faces` | `{asset_ids}` sends the detection request, gated as above, and answers a journal row for each chunk it reached. An asset in no row was not sent, since a chunk with no answer ended the request. 403 for a live request on an untested version, or where the key's permissions are unread or lack `job.create`. 409 for an asset that is not a ready fix, or while any run is active. 422 for a repeated id or one that is not a UUID |
+| `POST /api/orientation/refresh-faces` | `{asset_ids}` sends the detection request, gated as above, and answers a journal row for each chunk it reached. An asset in no row was not sent, since an `unknown` chunk, one with no answer or a 5xx answer, ended the request. 403 for a live request on an untested version, or where the key's permissions are unread or lack `job.create`. 409 for an asset that is not a ready fix, or while any run is active. 422 for a repeated id or one that is not a UUID |
 | `GET /api/orientation/detection` | `{running, last_request_at, warn}`, the merge confirmation's warning. `running` is the queue status's face detection, `null` where the admin key cannot read queues. `last_request_at` is the newest live request that may have reached Immich |
 
 An apply or undo run is read through the merge run routes, `GET /api/merge/current`, `GET /api/merge/{run_id}`, its stop route, and `GET /api/merges`, which gains a `kind` filter.

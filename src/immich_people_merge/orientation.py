@@ -1091,8 +1091,8 @@ class Orientation:
         """Journal and send the request in chunks of `DETECTION_CHUNK`, and answer the journal rows' ids.
 
         Each live chunk is journaled `pending` before it is sent, and then has its outcome.
-        A 4xx error Immich answered is `refused`, and the chunks after it are still sent.
-        A chunk with no answer, or a 5xx one, is `unknown`, since Immich may have queued it.
+        An error Immich answered below 500 is `refused`, and the chunks after it are still sent.
+        A chunk with no answer, or a 5xx answer, is `unknown`, since Immich may have queued it.
         It ends the request, so the chunks after it are neither journaled nor sent, and no slow Immich holds the slot
         for every chunk's timeout.
         """
