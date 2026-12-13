@@ -341,7 +341,8 @@ It refuses an undo, and any apply, as `edited-space faces`.
 The refusal names the faces and links the photo in Immich, whose own editor can still make the change.
 A face added by hand in Immich counts the same as a detected one.
 A box drawn by hand is drawn on the edited image.
-On 4.0.0 and later, where a face added by hand is stored is not yet verified, so nothing is claimed for it.
+On 4.0.0 and later the tool treats a face added by hand like a detected one, and the undo goes ahead.
+Where Immich stores such a face there is not yet verified.
 
 ## How This Project Is Built
 
