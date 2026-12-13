@@ -255,7 +255,7 @@ Ideas worth borrowing are the audit log and backup discipline of Face Workbench,
    It finds photos stored the wrong way up and fixes them with a gated rotate edit that can be undone exactly.
    Below 4.0.0, or with the version unread, undo of a fix that left a rotate edit is refused.
    That holds while Immich stores any face after the fix, detected or added by hand.
-   Deleting that face allows the undo again.
+   Deleting every such face allows the undo again.
    A hand-drawn box is drawn on the rotated image, so undo would misplace it.
    A detection that finds no face leaves the undo allowed, and a fix that removed the rotate edit stays undoable.
    It then detects their faces again (section 14).

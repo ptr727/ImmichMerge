@@ -285,7 +285,7 @@ An edit you make later in Immich's own editor ends the fix, and the suspect show
 Below Immich 4.0.0, or where the version cannot be read, Immich stores a face detected on an edited photo in the edited space.
 So a fix that leaves a rotate edit cannot be undone once such a face exists, and the card says so.
 Undo then lasts only while Immich stores no face after the fix, whether detected or added by hand in Immich.
-Deleting that face in Immich allows the undo again.
+Deleting every such face in Immich allows the undo again.
 A box drawn by hand is drawn on the rotated image, so undo would misplace it.
 A detection that finds no face leaves the undo allowed.
 A fix that removed a rotate edit can still be undone.
@@ -333,7 +333,7 @@ These cases still crop wrong, with no warning:
   The tool then takes those faces as detected on the edited photo, although they were detected unedited.
   Their crops are cut wrong, and they refuse an apply or undo as `edited-space faces`.
 
-Below 4.0.0, or where the version cannot be read, a photo with a rotate edit and a face stored after the fix refuses.
+Below 4.0.0, or where the version cannot be read, a photo with a rotate edit and such a face refuses.
 It refuses an undo, and any apply, as `edited-space faces`.
 The refusal names the faces and links the photo in Immich, whose own editor can still make the change.
 
