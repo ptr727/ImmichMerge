@@ -1672,7 +1672,8 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   With it are kept the ids of five reference assets from its training sample, and the service's answers for their unturned PNGs.
   Each scan re-encodes those five, and where their median cosine to the kept answers falls below the model check's floor, it trains a new classifier.
   So a change of the service's model files retires a classifier trained on the old ones, even where the stored embeddings were renewed to match.
-  A reference asset whose preview can no longer be fetched counts as below the floor, so a deleted reference retires the classifier too.
+  A reference asset whose preview can no longer be fetched counts as below the floor in that median.
+  So enough deleted references retire the classifier too.
 - **Training.**
   It samples up to 2,000 of the owner's assets that the owner-scoped read admits.
   Each sampled asset has a `smart_search` row, carries no edit, and is not in the queue.
@@ -1742,7 +1743,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
 - **Validation.**
   The model check sends the scan's first `/predict` request.
   An answer of the wrong dimension there ends the scan as a model mismatch, with the remedy above.
-  After the check, an answer whose `clip` is not an array of numbers of the stored dimension ends the scan.
+  After the check, an answer whose `clip` string does not parse to an array of numbers of the stored dimension ends the scan.
   The scan's error names what came back.
   That is the boundary check on the internal endpoint.
 - **One asset failing.**
