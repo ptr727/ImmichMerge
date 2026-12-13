@@ -406,7 +406,7 @@ The coupling to Immich is kept small and in two files, so a new Immich version i
    The Orientation tab still reads it for its own records (section 14).
    The version is read from Immich at the start of each merge run, and for each explorer load, settings preview, and settings apply.
    It is read too at the start of each Orientation run and detection request.
-   An assignments read reads it while the tab's journal holds a change (section 5, Database Reads).
+   An assignments read reads it while the tab's journal holds a landed change (section 5, Database Reads).
    It is never read once at startup and kept.
    So a stack restart that brings Immich up after this tool cannot leave the tool stuck.
    `/api/status` reports the tested range, whether the current version is inside it, and whether the override is set, as `version_check`.
@@ -578,7 +578,9 @@ The slider and Immich's "Maximum recognition distance" setting then mean the sam
   Where the edit is later changed, such as from 90 to 270 degrees, or removed, that box is cut wrong with no warning.
   No stored field tells this case apart either.
   A square photo, or an asset with no recorded size, is taken as pre-edit too.
-  On an asset with an Orientation tab change, every face takes its space from that tab's journal instead (section 14, Then Faces).
+  On an asset with a current Orientation tab change, each face takes its space from that tab's journal instead (section 14, Then Faces).
+  That holds only below 4.0.0, by the version the last assignments read recorded.
+  Where that read recorded no version, a face keeps the size test.
   The size test assumes a crop edit keeps the photo's orientation, and a mirror edit is not applied to the crop.
   Only rotate edits are read, so a box detected after a crop edit is cut from the uncropped preview, off the face, tracked in #85.
   The verify views, the inspector and the lightbox, follow the same rules, so they show a rotate-edited photo upright.
@@ -596,7 +598,9 @@ The slider and Immich's "Maximum recognition distance" setting then mean the sam
   So an edit made later in Immich, read at the next assignments read, gets a new cache entry rather than the old crop.
   The frontend's face URL carries `v` from `frontend/src/api.ts`, which the server ignores.
   It exists once, to get past the crops the 0.1 releases served as immutable for a year.
-  A later change to the crop rules raises `CROP_RULES_VERSION` in `media` instead, which both the ETag and the cache key carry.
+  A later change to how a crop is cut from the preview it names raises `CROP_RULES_VERSION` in `media` instead.
+  Both the ETag and the cache key carry it.
+  A change only to which preview and angle a face takes needs no raise, since the key and ETag name both.
   Responses carry `Cache-Control: no-cache` and an `ETag` naming the crop rules version, the preview, and the angle.
   A request whose `If-None-Match` matches that tag answers 304 with no Immich call.
   The cache is 2 GiB by default and writes atomically.
@@ -1686,6 +1690,10 @@ Where the size test cannot tell, after a half-turn edit or on a square or unsize
 So its crop is cut wrong with no warning, the gap section 5 already names, and the README states it.
 A face it did not journal was detected after it, in the space of the asset's live edits.
 The tool's request or Immich's own action may have run that detection.
+That fails after a round trip in Immich's own editor, where the rotate is removed, faces are detected, and the same rotate returns.
+The change is then current again, so those faces are taken as edited although they were detected unedited.
+Their crops are cut wrong with no warning, and they refuse an apply or undo as `edited-space faces`.
+That gap is accepted over the size test's, which misjudges the journaled faces until Immich updates the asset's size.
 On an asset with no current change, the size test decides.
 A face it places in the edited space was detected after an edit made in Immich's own editor.
 Either kind, where the live edits hold a rotate, is in a space no edit describes once they change again.
@@ -1694,7 +1702,8 @@ The refusal names the faces, and the asset's link to Immich, whose own editor st
 A run whose version read fails takes the version as below 4.0.0, the side that refuses.
 That happens in a dry run, or where `PEOPLEMERGE_ALLOW_UNTESTED_VERSION` lifts the version gate.
 On 4.0.0 and later they go ahead, and the confirmation warns that those faces were detected on an edited photo.
-A face detected before an Immich upgrade from below 4.0.0 is read at the newer version, since no stored field records the detection.
+A face detected before an Immich upgrade from below 4.0.0 is read at the newer version, since Immich stores no detection version.
+The tool's own detection requests journal the version in `immich_job_requests`, but no rule reads it, so it decides no face's space.
 The README names that case.
 
 ### Then Faces
@@ -1767,8 +1776,9 @@ The face image route takes the version and the asset's edit fingerprint from the
 It reads the journal from `state.db`, so a crop makes no Immich call to decide the space.
 The space it decides is the preview the crop's cache key and ETag already name, so a 304 still answers with no Immich call.
 While that read recorded no version, a face keeps section 5's size test.
-On 4.0.0 and later such a face is pre-edit, which the crop rules for 4.0 in #37 handle.
-After this phase, the workbench works on correct crops.
+On 4.0.0 and later the journal does not decide either.
+Such a face is pre-edit there, which the crop rules for 4.0 in #37 handle.
+After this phase, the workbench works on correct crops, outside the editor round trip that Apply names.
 
 The asset proxy serves an asset whose current change is not yet ready with `Cache-Control: no-cache`.
 It does so for a day after that change's `ready_at` too, the proxy's own cache lifetime.

@@ -1,10 +1,11 @@
 """FastAPI application: health, status, the workbench, merge, and orientation routes, images, and the frontend."""
 
 import threading
-from collections.abc import Callable, Iterator, MutableMapping
+from collections.abc import Callable, Collection, Iterator, MutableMapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from fastapi import Body, FastAPI, HTTPException, Query, Request
@@ -46,7 +47,7 @@ from immich_people_merge.orientation import (
 )
 from immich_people_merge.orientation_api import build_router
 from immich_people_merge.postgres_source import OwnerLookupError, PostgresSource
-from immich_people_merge.state import config_changes, record_settings_change
+from immich_people_merge.state import asset_changes, config_changes, record_settings_change
 from immich_people_merge.tested_versions import TESTED_HIGHEST, TESTED_LOWEST, format_version, judge, write_refusal
 from immich_people_merge.workbench import (
     NamedFilter,
@@ -57,6 +58,8 @@ from immich_people_merge.workbench import (
     StoreStatus,
     UnknownIdError,
     Workbench,
+    journal_space,
+    journaled_faces,
 )
 
 NO_DATABASE_URL = "No database URL is configured, so there is no face source"
@@ -268,12 +271,11 @@ def _permissions(deps: Dependencies, key: str | None, name: str) -> tuple[list[s
         return None, f"Reading the {name}'s permissions: {error}"
 
 
-def _server_version_or_none(deps: Dependencies) -> str | None:
+def _server_version_or_none(env: Environment, client_factory: ClientFactory) -> str | None:
     """The Immich version read now with the main key, or None when it cannot be read."""
-    env = deps.env
     if env.immich_url is None:
         return None
-    client = deps.client_factory(env.immich_url, env.api_key)
+    client = client_factory(env.immich_url, env.api_key)
     try:
         return client.server_version_or_none()
     finally:
@@ -289,7 +291,9 @@ def _gates(deps: Dependencies) -> Gates:
         writes_allowed=deps.settings.get().allow_immich_config_writes,
         admin_error=admin_error,
         user_error=user_error,
-        version_refusal=write_refusal(lambda: _server_version_or_none(deps), deps.env.allow_untested_version),
+        version_refusal=write_refusal(
+            lambda: _server_version_or_none(deps.env, deps.client_factory), deps.env.allow_untested_version
+        ),
     )
 
 
@@ -492,7 +496,7 @@ def create_app(deps: Dependencies) -> FastAPI:
             tool_settings,
             key_permissions,
             immich_client,
-            lambda: _server_version_or_none(deps),
+            lambda: _server_version_or_none(deps.env, deps.client_factory),
             deps.env.allow_untested_version,
         ),
         runs,
@@ -535,7 +539,7 @@ def create_app(deps: Dependencies) -> FastAPI:
                 runs,
                 lambda: deps.settings.get().dry_run,
                 key_permissions,
-                lambda: _server_version_or_none(deps),
+                lambda: _server_version_or_none(deps.env, deps.client_factory),
                 deps.env.allow_untested_version,
                 deps.env.immich_external_url,
                 face_detection_running,
@@ -549,6 +553,15 @@ def create_app(deps: Dependencies) -> FastAPI:
         if queue is None:
             raise HTTPException(status_code=503, detail=_unconfigured_reason(deps.env))
         return queue
+
+    def journaled(asset_id: str, fingerprint: str | None) -> frozenset[str] | None:
+        """The faces the asset's current change journaled, read from state.db, where the journal decides its crops.
+
+        The fingerprint is the asset's journal fingerprint from the last assignments read, so no Immich call is made.
+        """
+        if fingerprint is None:
+            return None
+        return journaled_faces(asset_changes(deps.env.config_dir, [asset_id]).get(asset_id, []), fingerprint)
 
     def queued_image(asset_id: str) -> bool:
         """The asset proxy's queue rule, which reads state.db and the database, so it answers while the store loads."""
@@ -751,6 +764,7 @@ def create_app(deps: Dependencies) -> FastAPI:
         except UnknownIdError as error:
             raise _not_found(error) from error
         angle = edit_angle(result.edit)
+        faces = journaled(result.asset_id, result.journal_fingerprint)
         return {
             "asset_id": result.asset_id,
             "photo_date": result.photo_date.isoformat(),
@@ -765,7 +779,9 @@ def create_app(deps: Dependencies) -> FastAPI:
                     "person_id": face.person_id,
                     "name": face.name,
                     "is_hidden": face.is_hidden,
-                    "box_edited": plan_crop((face.image_width, face.image_height), result.edit).edited,
+                    "box_edited": plan_crop(
+                        (face.image_width, face.image_height), result.edit, journal_space(face.id, faces)
+                    ).edited,
                 }
                 for face in result.faces
             ],
@@ -779,7 +795,8 @@ def create_app(deps: Dependencies) -> FastAPI:
             face = workbench.face(face_id)
         except UnknownIdError as error:
             raise _not_found(error) from error
-        plan = plan_crop((face.image_width, face.image_height), face.edit)
+        space = journal_space(face.id, journaled(face.asset_id, face.journal_fingerprint))
+        plan = plan_crop((face.image_width, face.image_height), face.edit, space)
         # The URL names the face and size, so the plan alone tells one crop of it from another.
         etag = f'"{plan.key}"'
         headers = {"Cache-Control": FACE_CACHE_CONTROL, "ETag": etag}
@@ -904,7 +921,18 @@ def _database_reads(env: Environment, client_factory: ClientFactory) -> tuple[Po
     if env.database_url is None or env.immich_url is None or env.api_key is None:
         return None
     owner = _remembered(_owner_resolver(env.immich_url, env.api_key, client_factory))
-    return PostgresSource(env.database_url, owner), PostgresSuspectReads(env.database_url, owner)
+    source = PostgresSource(
+        env.database_url,
+        owner,
+        journaled=lambda: _journaled_assets(env.config_dir),
+        server_version=lambda: _server_version_or_none(env, client_factory),
+    )
+    return source, PostgresSuspectReads(env.database_url, owner)
+
+
+def _journaled_assets(config_dir: Path) -> Collection[str]:
+    """The assets the Orientation tab's journal holds a landed change for, whose crops the journal may decide."""
+    return asset_changes(config_dir).keys()
 
 
 def _remembered(resolve: Callable[[], str]) -> Callable[[], str]:

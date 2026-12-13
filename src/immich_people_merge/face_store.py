@@ -85,11 +85,17 @@ class AssignmentSnapshot:
     A face mapped to None is loose. A store face absent from the mapping has vanished, and a mapped face the store
     does not hold is new. `asset_edits` holds only the assets that carry a rotate edit, by asset id. It is read with
     the assignments because an edit made in Immich changes how a face is cropped, not which faces exist.
+
+    `edit_fingerprints` holds the fingerprint of the whole edit list of each asset the Orientation tab's journal holds
+    a landed change for. `immich_version` is the server version read beside them, None where the read failed. Both
+    stay empty while the journal holds no landed change (docs/DESIGN.md section 5, Database Reads).
     """
 
     people: Sequence[PersonRecord]
     face_person: Mapping[str, str | None]
     asset_edits: Mapping[str, AssetEdit] = field(default_factory=lambda: {})
+    edit_fingerprints: Mapping[str, str] = field(default_factory=lambda: {})
+    immich_version: str | None = None
 
 
 class FaceSource(Protocol):
@@ -207,6 +213,8 @@ class FaceStore:
     face_person: IntMatrix
     person_face_counts: NDArray[np.intp]
     asset_edits: Mapping[str, AssetEdit]
+    edit_fingerprints: Mapping[str, str]
+    immich_version: str | None
 
     def __init__(self, faces: FaceSnapshot, assignments: AssignmentSnapshot) -> None:
         buffer = faces.embeddings
@@ -346,6 +354,8 @@ class FaceStore:
             PersonRecord(person.id, person.name or None, person.is_hidden, person.feature_face_id) for person in people
         ]
         self.asset_edits = dict(assignments.asset_edits)
+        self.edit_fingerprints = dict(assignments.edit_fingerprints)
+        self.immich_version = assignments.immich_version
         self.person_index = person_index
         self.face_person = face_person
         self._count_people()

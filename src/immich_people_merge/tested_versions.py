@@ -10,6 +10,7 @@ Version = tuple[int, int, int]
 # Immich 4.0.0 release candidates report 4.0.0, so a release candidate and the final release are the same version here.
 TESTED_LOWEST: Version = (3, 4, 2)
 TESTED_HIGHEST: Version = (4, 0, 0)
+PRE_EDIT_DETECTION_VERSION: Version = (4, 0, 0)
 
 _VERSION = re.compile(r"^\s*v?(\d+)\.(\d+)\.(\d+)\s*$")
 
@@ -32,6 +33,15 @@ def parse_version(text: str | None) -> Version | None:
     if found is None:
         return None
     return int(found.group(1)), int(found.group(2)), int(found.group(3))
+
+
+def stores_pre_edit(text: str | None) -> bool | None:
+    """Whether a server version stores a box detected after a rotate edit pre-edit, None where it cannot be read.
+
+    Below 4.0.0 such a box stays in that edit's space (docs/DESIGN.md section 5, Images).
+    """
+    version = parse_version(text)
+    return None if version is None else version >= PRE_EDIT_DETECTION_VERSION
 
 
 def in_tested_range(text: str | None) -> bool:

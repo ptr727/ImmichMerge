@@ -23,8 +23,18 @@ from immich_people_merge.face_store import (
     FixtureSource,
     PersonRecord,
 )
+from immich_people_merge.fingerprint import edits_fingerprint
 from immich_people_merge.immich_client import ImmichClient
-from immich_people_merge.workbench import NotLoading, NotReady, Searched, UnknownIdError, Workbench
+from immich_people_merge.state import EditChange
+from immich_people_merge.workbench import (
+    NotLoading,
+    NotReady,
+    Searched,
+    UnknownIdError,
+    Workbench,
+    journal_space,
+    journaled_faces,
+)
 
 
 def loaded(corpus: Corpus) -> Workbench:
@@ -357,6 +367,64 @@ def test_a_faces_rotate_edit_is_read_at_load_and_follows_every_refresh(corpus: C
     # A reader still holding the earlier snapshot sees that read's faces and edits together.
     assert published.face(face_id).edit == edit
     assert all(row.edit is None for row in bench.person_faces(person, limit=10_000).faces)
+
+
+@pytest.mark.parametrize(
+    ("version", "decides"),
+    [("3.4.2", True), ("3.99.0", True), ("4.0.0", False), ("4.1.0", False), (None, False), ("garbled", False)],
+)
+def test_the_journal_fingerprint_follows_the_assignments_read_and_its_version(
+    corpus: Corpus, version: str | None, decides: bool
+) -> None:
+    face_id = corpus.faces.face_ids[0]
+    asset_id = corpus.faces.assets[int(corpus.faces.face_asset[0])].id
+    journaled = replace(corpus.assignments, edit_fingerprints={asset_id: "print"}, immich_version=version)
+    source = FixtureSource(corpus.faces, journaled)
+    bench = Workbench(source)
+    assert bench.load().state == "ready"
+    expected = "print" if decides else None
+    assert bench.face(face_id).journal_fingerprint == expected
+    assert bench.asset_faces(asset_id).journal_fingerprint == expected
+    other = next(asset.id for asset in corpus.faces.assets if asset.id != asset_id)
+    assert bench.asset_faces(other).journal_fingerprint is None
+    person = corpus.assignments.face_person[face_id]
+    assert person is not None
+    rows = bench.person_faces(person, limit=10_000).faces
+    assert all(row.journal_fingerprint == (expected if row.asset_id == asset_id else None) for row in rows)
+    source.assignments = corpus.assignments
+    bench.refresh()
+    assert bench.face(face_id).journal_fingerprint is None
+    assert bench.asset_faces(asset_id).journal_fingerprint is None
+
+
+def change(
+    change_id: int, after: list[dict[str, object]], face_ids: list[str], outcome: str = "verified"
+) -> EditChange:
+    return EditChange(
+        change_id, None, "2026-01-01T00:00:00+00:00", "a", "live", [], after, None, None, face_ids, outcome, None, None
+    )
+
+
+def test_journaled_faces_are_those_of_the_newest_landed_change_matching_the_edits() -> None:
+    turned = [{"action": "rotate", "parameters": {"angle": 90}}]
+    halved = [{"action": "rotate", "parameters": {"angle": 180}}]
+    changes = [
+        change(5, turned, ["refused"], "refused"),
+        change(4, halved, ["half"]),
+        change(3, turned, ["newest"], "interrupted"),
+        change(2, turned, ["older"]),
+    ]
+    assert journaled_faces(changes, edits_fingerprint(turned)) == {"newest"}
+    assert journaled_faces(changes, edits_fingerprint(halved)) == {"half"}
+    assert journaled_faces(changes, edits_fingerprint([])) is None
+    assert journaled_faces([], edits_fingerprint(turned)) is None
+
+
+def test_the_journal_space_is_unedited_for_a_journaled_face_and_edited_for_a_later_one() -> None:
+    assert journal_space("f1", frozenset({"f1"})) == "unedited"
+    assert journal_space("f2", frozenset({"f1"})) == "edited"
+    assert journal_space("f2", frozenset()) == "edited"
+    assert journal_space("f1", None) is None
 
 
 def test_refresh_rereads_without_searching(corpus: Corpus) -> None:

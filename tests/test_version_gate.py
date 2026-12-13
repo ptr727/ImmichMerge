@@ -17,6 +17,7 @@ from immich_people_merge.tested_versions import (
     in_tested_range,
     judge,
     parse_version,
+    stores_pre_edit,
     write_refusal,
 )
 
@@ -159,3 +160,13 @@ def test_status_exposes_the_verdict(tmp_path: Path, corpus: Corpus) -> None:
     overridden = gated(tmp_path / "other", corpus, (4, 1, 0), allow_untested_version=True)
     check = overridden.client.get("/api/status").json()["version_check"]
     assert (check["in_range"], check["override"], check["merge_allowed"]) == (False, True, True)
+
+
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [("3.4.2", False), ("v3.99.9", False), ("4.0.0", True), ("4.1.0", True), (None, None), ("garbled", None)],
+)
+def test_a_version_from_4_0_stores_a_box_detected_after_an_edit_pre_edit(
+    version: str | None, expected: bool | None
+) -> None:
+    assert stores_pre_edit(version) is expected
