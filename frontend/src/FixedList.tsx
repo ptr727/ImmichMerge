@@ -96,7 +96,7 @@ function FixedCard({ asset, selected, externalUrl, generation, onToggle }: CardP
       <div className="flex gap-3">
         <img
           src={fixedImageUrl(asset)}
-          alt={`${label}, its edited preview`}
+          alt={asset.edited ? `${label}, its edited preview` : `${label}, its preview`}
           width={PREVIEW}
           height={PREVIEW}
           loading="lazy"
