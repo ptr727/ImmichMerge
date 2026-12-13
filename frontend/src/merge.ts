@@ -151,7 +151,7 @@ export function listedWarning<K extends string>(key: K, text: string, labels: re
   return { key, text, items: labels.slice(0, SHOWN_ITEMS), more: Math.max(0, labels.length - SHOWN_ITEMS) };
 }
 
-export interface MergeWarning extends ListedWarning<"co-occurrence" | "named" | "hidden" | "out-of-view" | "no-face-update" | "detection"> {
+export interface MergeWarning extends ListedWarning<"co-occurrence" | "named" | "hidden" | "out-of-view" | "no-face-update"> {
   count: number;
 }
 
@@ -203,14 +203,14 @@ const momentFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", tim
 
 export const formatMoment = (iso: string): string => momentFormat.format(new Date(iso));
 
-export function detectionWarning(state: DetectionState | null): MergeWarning | null {
+export function detectionWarning(state: DetectionState | null): ListedWarning<"detection"> | null {
   if (state === null || !state.warn) return null;
   const deletes = "A detection deletes every face on a photo that a new box does not overlap, which can include faces this merge moves.";
   const text =
     state.running === true
       ? `Immich's queue status shows face detection running. ${deletes} Waiting until the queue is idle is safest.`
       : `The admin key cannot read Immich's queues, and this tool last requested face detection ${state.last_request_at === null ? "within the hour" : `at ${formatMoment(state.last_request_at)}`}, so it may still be running. ${deletes} Waiting an hour after the request is safest.`;
-  return { ...listedWarning("detection" as const, text), count: 0 };
+  return listedWarning("detection", text);
 }
 
 export const isHeldRun = (run: ActiveRun): run is HeldRun => run.run_id === null;

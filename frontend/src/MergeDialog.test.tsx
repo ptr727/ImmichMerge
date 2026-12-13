@@ -105,7 +105,7 @@ describe("MergeDialog", () => {
     expect(screen.getByRole("button", { name: "Show the running merge" })).toBeTruthy();
   });
 
-  it("names an orientation run rather than opening a merge view for it", async () => {
+  it("names an orientation run that refuses the merge rather than offering a merge view", async () => {
     const apply = { run_id: "2", journal_id: 2, kind: "apply", state: "running", mode: "live", outcome: null, items: [] };
     vi.stubGlobal(
       "fetch",
@@ -119,7 +119,6 @@ describe("MergeDialog", () => {
     render(<MergeDialog confirm={info} initialRun={null} lookup={new Map()} onClose={onClose} />);
     const mergeButton = await screen.findByRole("button", { name: "Merge 1 person" });
     await act(async () => fireEvent.click(mergeButton));
-    await act(async () => fireEvent.click(await screen.findByRole("button", { name: "Show the running merge" })));
     await waitFor(() =>
       expect(screen.getByTestId("merge-refusal").textContent).toBe("An Orientation tab apply run is active, so no merge can start until it ends."),
     );
@@ -149,7 +148,7 @@ describe("MergeDialog", () => {
     expect(document.querySelector('[data-warning="detection"]')).toBeNull();
   });
 
-  it("names a held face detection request rather than opening a merge view for it, until the slot frees", async () => {
+  it("names a held face detection request that refuses the merge, until the slot frees", async () => {
     const held = { run_id: null, journal_id: null, kind: "detection", state: "running", mode: "live", outcome: null, work: "face detection request", started_at: "2026-01-01T00:00:00+00:00", finished_at: null };
     let freed = false;
     vi.stubGlobal(
@@ -165,7 +164,6 @@ describe("MergeDialog", () => {
     render(<MergeDialog confirm={info} initialRun={null} lookup={new Map()} onClose={vi.fn()} />);
     const mergeButton = await screen.findByRole("button", { name: "Merge 1 person" });
     await act(async () => fireEvent.click(mergeButton));
-    await act(async () => fireEvent.click(await screen.findByRole("button", { name: "Show the running merge" })));
     await waitFor(() => expect(screen.getByTestId("merge-refusal").textContent).toBe("A face detection request is active, so no merge can start until it ends."));
     expect(screen.queryByTestId("merge-progress-text")).toBeNull();
     freed = true;
@@ -174,7 +172,7 @@ describe("MergeDialog", () => {
     });
   });
 
-  it("says the slot has ended where it frees before the running merge is asked for", async () => {
+  it("says the slot has ended where it frees before the refusal is read", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string) =>
@@ -186,7 +184,6 @@ describe("MergeDialog", () => {
     render(<MergeDialog confirm={info} initialRun={null} lookup={new Map()} onClose={vi.fn()} />);
     const mergeButton = await screen.findByRole("button", { name: "Merge 1 person" });
     await act(async () => fireEvent.click(mergeButton));
-    await act(async () => fireEvent.click(await screen.findByRole("button", { name: "Show the running merge" })));
     await waitFor(() => expect(screen.getByTestId("merge-refusal").textContent).toBe("The run that held the slot has ended, so confirming again may start this merge."));
   });
 

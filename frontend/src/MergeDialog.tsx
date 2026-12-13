@@ -21,6 +21,7 @@ import {
   requestSummary,
   shortId,
   toneOf,
+  type ListedWarning,
   type MergeModeInfo,
 } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
@@ -71,7 +72,7 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
     return () => controller.abort();
   }, []);
   const detectionItem = detectionWarning(detection.state);
-  const warnings = detectionItem === null ? mergeWarnings(chosen, info.hiddenSelected, mode) : [detectionItem, ...mergeWarnings(chosen, info.hiddenSelected, mode)];
+  const warnings: ListedWarning[] = detectionItem === null ? mergeWarnings(chosen, info.hiddenSelected, mode) : [detectionItem, ...mergeWarnings(chosen, info.hiddenSelected, mode)];
 
   const send = () => {
     setSending(true);
@@ -80,6 +81,11 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
       setSending(false);
       setRefusal(error instanceof ApiError ? { status: error.status, detail: error.detail } : { status: null, detail: messageOf(error) });
       if (error instanceof ApiError && error.status === 503) onNotReady?.();
+      if (error instanceof ApiError && error.status === 409) {
+        readCurrentRun().then((run) => {
+          if (run === null || run.kind !== "merge") onCurrent(run);
+        }, () => undefined);
+      }
     });
   };
   // Only a merge run opens the merge progress view; a run of another kind is named instead, and offers no view.
