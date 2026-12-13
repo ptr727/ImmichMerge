@@ -1695,7 +1695,7 @@ The change is then current again, so those faces are taken as edited although th
 Their crops are cut wrong with no warning, and they refuse an apply or undo as `edited-space faces`.
 That gap is accepted over the size test's.
 The size test misjudges the journaled faces until Immich updates the asset's size.
-It also misjudges later faces for good, on a half turn or a square photo, which is the stronger reason the journal was kept.
+It also misjudges later faces for good, on a half turn or a square photo, which is the stronger reason to keep the journal.
 On an asset with no current change, the size test decides.
 A face it places in the edited space was detected after an edit made in Immich's own editor.
 Either kind, where the live edits hold a rotate, is in a space no edit describes once they change again.
@@ -1761,11 +1761,11 @@ So the merge confirmation warns while the queue status (section 6) shows face de
 Where the admin key cannot read queues, it warns for an hour after the tool's last detection request instead.
 That request is the newest live one that may have reached Immich, so a `simulated` or `refused` one does not count.
 `GET /api/orientation/detection` answers the warning, which the merge confirmation reads.
-The detection confirmation says that machine-learning faces the new detection does not overlap are deleted with their people.
+The detection confirmation says that machine-learning faces the new detection does not overlap are deleted with their person assignment.
 It counts the faces on named people that are at risk, manual faces included, so the count is an upper bound and reads "Up to".
 On a version below 4.0.0 it also warns, without refusing, that most or all existing machine-learning faces on these assets are deleted.
-It says too that a fix leaving a rotate edit cannot be undone while Immich stays below 4.0.0.
-The new faces are in an edited space.
+It says too that a fix leaving a rotate edit cannot be undone while Immich stays below 4.0.0 and stores new faces on that photo.
+Those faces are in an edited space.
 A fix that removed the rotate edit can still be undone.
 A request whose version read fails warns as below 4.0.0 and journals no version.
 On such a version it says that the new boxes are stored in the edited space and show off their faces in Immich's own views.
