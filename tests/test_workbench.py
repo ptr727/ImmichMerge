@@ -1135,8 +1135,27 @@ def test_a_read_that_met_a_loading_store_takes_its_lookups_again_once_ready(
 def test_a_read_on_a_store_that_is_not_ready_is_refused_without_taking_lookups(corpus: Corpus) -> None:
     source = AscendingLookupSource(FixtureSource(corpus.faces, corpus.assignments))
     bench = Workbench(source)
-    with pytest.raises(NotReady):
-        bench.search(corpus.largest_person[0], 0.6)
-    with pytest.raises(NotReady):
-        bench.merge_view([], [])
+    refused: list[type[BaseException]] = []
+
+    def read() -> None:
+        for call in (lambda: bench.search(corpus.largest_person[0], 0.6), lambda: bench.merge_view([], [])):
+            try:
+                call()
+            except NotReady:
+                refused.append(NotReady)
+
+    thread = threading.Thread(target=read, daemon=True)
+    thread.start()
+    thread.join(10)
+    assert not thread.is_alive(), "a read on a store that is not ready did not return"
+    assert refused == [NotReady, NotReady]
     assert source.lookups == 0
+
+
+def test_a_read_that_found_the_store_ready_takes_its_lookups_once(corpus: Corpus) -> None:
+    source = AscendingLookupSource(FixtureSource(corpus.faces, corpus.assignments))
+    bench = Workbench(source)
+    assert bench.load().state == "ready"
+    assert source.lookups == 1
+    bench.refresh()
+    assert source.lookups == 2

@@ -437,13 +437,18 @@ class Workbench:
         """Take the lookups outside the lock, then hold the lock for the read they belong to.
 
         A read that found the store loading took none. If the load published before this read got the lock,
-        the lookups the load recorded may be older than this read. They are then taken again, outside the lock.
+        the lookups the load recorded may be older than this read. They are then taken again once, outside the lock.
         A read that finds the store not ready still takes none and is refused under the lock.
         """
-        while True:
+        for attempt in range(2):
             taken = self._prefetch()
             with self._lock:
-                if taken is None and self._state == "ready" and isinstance(self._source, PrefetchingSource):
+                if (
+                    attempt == 0
+                    and taken is None
+                    and self._state == "ready"
+                    and isinstance(self._source, PrefetchingSource)
+                ):
                     continue
                 yield taken
                 return
