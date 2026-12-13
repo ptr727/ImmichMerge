@@ -1675,10 +1675,10 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   With it are kept the ids of five reference assets from its training sample, and the service's answers for their unturned PNGs.
   Each scan re-encodes those five, and where their median cosine to the kept answers falls below the model check's floor, it trains a new classifier.
   So a change of the service's model files retires a classifier trained on the old ones, even where the stored embeddings were renewed to match.
-  A reference asset whose preview answers 404 counts as below the floor in that median.
-  A 5xx or a timeout on a reference ends the scan instead, and retires nothing.
+  A reference follows the one-asset rule below: one that fails on its own is left out of the median.
+  Fewer than three answers retire the classifier, so deleted or broken references retire it too.
+  A connection failure or a timeout ends the scan, as anywhere else, and retires nothing.
   A classifier is replaced only when its successor is stored, so a failed retrain leaves the old one in place.
-  So enough deleted references retire the classifier too.
 - **Training.**
   It samples up to 2,000 of the owner's assets that the owner-scoped read admits.
   Each sampled asset has a `smart_search` row, carries no edit, and is not in the queue.
@@ -1723,6 +1723,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   An asset carrying any edit is skipped, since its stored embedding may predate the edit.
   Stage 1 is cheap, so every scan scores every such asset again.
   A candidate stage 2 already checked with the current classifier is skipped (State and routes, below), so a later scan confirms only new candidates.
+  The one exception is a candidate whose queue row is now `pending` with no proposed turn, which is confirmed again.
   So is a candidate whose queue row is `dismissed`, shows `fixed`, or is `pending` with a proposed turn.
   The source rules would keep its proposal out.
   A `pending` row with no proposed turn is confirmed, so the scan can fill in its turn.
@@ -1760,7 +1761,8 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   A preview fetch that answers 5xx skips the asset the same way, since one asset's file can fail while Immich is up.
   Ten skipped assets in a row end the scan, since that is Immich failing rather than one asset.
   A preview fetch that meets a connection failure or a timeout ends the scan, as a service failure does below.
-  In training a skipped asset is replaced from the sample, and in the model check it is left out of the median.
+  In training a skipped asset is replaced from the sample.
+  In the model check and the reference check it is left out of the median.
   In stage 2 it gets no `clip_checks` row, so a later scan tries it again.
   The model check needs at least five answers, and fewer ends the scan saying the model could not be checked.
   A connection failure, a timeout, or a 5xx from the service ends the scan, since the next asset would meet it too.
@@ -1780,6 +1782,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   It answers 409 while a CLIP scan runs.
   It answers 503 naming what is missing: the admin key, or a missing or ungranted `smart_search`.
   So it does for machine learning or CLIP turned off, and for an unreachable service.
+  A config read refused with 401 or 403 answers 503 naming `adminConfig.read`, and any other failed config read answers 502.
   The duplicate scan keeps `POST /api/orientation/scan` and its own lock, since each source writes in its own transaction under the source rules.
 - `GET /api/orientation/clip` answers `{state, phase, done, total, added, updated, kept, unscored, error, classifier}`.
   `phase` is `checking` (the model check), `training`, `scoring`, or `confirming`.
