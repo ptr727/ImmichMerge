@@ -298,6 +298,7 @@ One container, one process.
 | `media` | exists | Face crops cut from Immich previews and the disk cache that holds them |
 | `orientation` | exists | The Orientation tab's suspect queue, its sources, its listing with the status reads, and its owner-scoped database reads. Also the apply and undo runs over asset edits, as run kinds of `merge`'s machinery and journal, and readiness (section 14) |
 | `orientation_runs` | planned | The face phase's detection request (section 14) |
+| `clip_detector` | planned | The CLIP detector (section 14): the classifier, its training and model check, the angle choice, and the scan's background thread and state document |
 | `orientation_api` | exists | The `/api/orientation` router, which `api` includes. It holds the suspect, unpair, apply, undo, and change routes (section 14) |
 
 The synthetic corpus generator and its photo renderer are test code, in `tests/synthetic.py` and `tests/synthetic_images.py`.
@@ -429,6 +430,9 @@ The coupling to Immich is kept small and in two files, so a new Immich version i
 
 The required schema in `immich_schema` is verified against Immich 3.4.2.
 It lists exactly the columns the queries read, and a test derives that list from the queries.
+The list is split into required columns and optional ones, and the test compares the two together with what the queries read.
+Only a missing required column fails the check, and a missing optional one is reported on its own.
+`smart_search` is the one optional table.
 The schema check opens its session through the same read-only helper as the face source.
 
 - `face_search("faceId", embedding)`
@@ -1326,6 +1330,8 @@ No other operating system is required.
 | P14 | The workbench flag: "Photo is sideways" in the inspector and the lightbox | A flag adds the suspect and the tab shows it |
 | P15 | The face phase: the detection request, its confirmation, the link fallback, and the crop rule the journal decides. It reads the readiness P12 records | The request is gated and journaled against the stub, refuses an asset that is not a ready fix, and the version warning shows below 4.0.0 |
 | P16 | README: the Orientation tab, its permissions, and the jobs rule | The README covers section 13's Orientation items |
+| P17 | CLIP spike: the classifier and the angle choice in `clip_detector`, and the read-only `scripts/clip_spike.py` (section 14, CLIP Detector, The Spike) | The unit tests pass on synthetic embeddings, and the spike's report on a real library sets the floors and the threshold |
+| P18 | CLIP build: the scan, its routes, the `smart_search` read, and its optional schema entry. Also the machine-learning client, the migration, the Tier 2 harness changes, the tab's controls, and the README | A stub scan proposes the right turn on synthetic embeddings and writes each check with its proposal. Tier 2 calls `/ping` and `/predict` at each tested version |
 
 ## 12. Verify Before Relying On
 
@@ -1666,8 +1672,11 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   With it are kept the ids of five reference assets from its training sample, and the service's answers for their unturned PNGs.
   Each scan re-encodes those five, and where their median cosine to the kept answers falls below the model check's floor, it trains a new classifier.
   So a change of the service's model files retires a classifier trained on the old ones, even where the stored embeddings were renewed to match.
+  A reference asset whose preview can no longer be fetched counts as below the floor, so a deleted reference retires the classifier too.
 - **Training.**
-  It samples up to 2,000 of the owner's assets that the owner-scoped read admits, carry no edit, and are not in the queue.
+  It samples up to 2,000 of the owner's assets that the owner-scoped read admits.
+  Each sampled asset has a `smart_search` row, carries no edit, and is not in the queue.
+  A stored row means Immich has drawn the asset's preview.
   It fetches each one's preview, `GET /assets/{id}/thumbnail` with `size=preview` and `edited=true`.
   It decodes the preview and sends it unturned and turned 90, 180, and 270 degrees clockwise, all four as lossless PNG.
   One format for every class keeps the image format from becoming a feature that predicts the label.
@@ -1705,6 +1714,9 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   An asset carrying any edit is skipped, since its stored embedding may predate the edit.
   Stage 1 is cheap, so every scan scores every such asset again.
   A candidate stage 2 already checked with the current classifier is skipped (State, below), so a later scan confirms only new candidates.
+  So is a candidate whose queue row is `dismissed`, shows `fixed`, or is `pending` with a proposed turn.
+  The source rules would keep its proposal out.
+  A `pending` row with no proposed turn is confirmed, so the scan can fill in its turn.
 - **Stage 2, confirming.**
   For each candidate it fetches the edited preview and encodes it turned 0, 90, 180, and 270 degrees clockwise, as PNG like the training images.
   The classifier gives, for the image turned by `r`, the probability `P_r(c)` that turn `c` makes it upright.
@@ -1728,8 +1740,17 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   `/predict` is a multipart form, the one exception to the JSON rule (section 5, Compatibility Rules item 5).
   Its timeout is 120 seconds, sized for a model load, and `/ping` keeps the 10 second read timeout.
 - **Validation.**
-  An answer whose `clip` does not parse as an array of numbers of the stored dimension ends the scan, naming what came back.
+  The model check sends the scan's first `/predict` request.
+  An answer of the wrong dimension there ends the scan as a model mismatch, with the remedy above.
+  After the check, an answer whose `clip` is not an array of numbers of the stored dimension ends the scan.
+  The scan's error names what came back.
   That is the boundary check on the internal endpoint.
+- **One asset failing.**
+  A preview that cannot be fetched or decoded, or a `/predict` answer of 4xx for that image, skips the asset and counts it as `unscored`.
+  In training a skipped asset is replaced from the sample, and in the model check it is left out of the median.
+  In stage 2 it gets no `clip_checks` row, so a later scan tries it again.
+  The model check needs at least five answers, and fewer ends the scan saying the model could not be checked.
+  A connection failure, a timeout, or a 5xx from the service ends the scan, since the next asset would meet it too.
   A scan writes nothing to Immich, so the untested-version gate on writes does not apply to it.
 - **Tier 2** calls `/ping` and `/predict` at each tested version, as it checks the Postgres schema (section 8).
   Its Compose file publishes the machine-learning port on 127.0.0.1, and its driver leaves CLIP on so `smart_search` holds rows.
@@ -1738,13 +1759,14 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
 **State and routes.**
 
 - A new migration adds two tables to `state.db`.
-  `clip_classifiers` holds `id`, `model_name`, `immich_version`, `dimension`, `weights`, `sample_count`, `holdout_accuracy`, and `trained_at`.
+  `clip_classifiers` holds `id`, `model_name`, `immich_version`, `dimension`, `weights`, `reference_json`, `sample_count`, `holdout_accuracy`, and `trained_at`.
+  `reference_json` holds the five reference asset ids and the service's answer for each.
   `clip_checks` holds `asset_id`, `classifier_id`, `best_turn`, `confidence`, and `checked_at`, one row per asset and classifier.
 - `POST /api/orientation/clip` starts the scan in the background and answers 202.
   It answers 409 while a CLIP scan runs.
   It answers 503 naming what is missing: the admin key, the grant, CLIP turned off, or an unreachable service.
   The duplicate scan keeps `POST /api/orientation/scan` and its own lock, since each source writes in its own transaction under the source rules.
-- `GET /api/orientation/clip` answers `{state, phase, done, total, added, updated, kept, error, classifier}`.
+- `GET /api/orientation/clip` answers `{state, phase, done, total, added, updated, kept, unscored, error, classifier}`.
   `phase` is `checking` (the model check), `training`, `scoring`, or `confirming`.
   `classifier` carries the model, version, and held-out accuracy.
 - `POST /api/orientation/clip/stop` stops it after the current request.
