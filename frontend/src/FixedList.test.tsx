@@ -98,11 +98,12 @@ describe("the fixed list's words", () => {
       [id(4), { asset: fixedAsset(4), offset: 0 }],
       [id(9), { asset: fixedAsset(9), offset: 100 }],
     ]);
-    const next = reconcileSelection(selected, [fixedAsset(1, { face_count: 4 }), fixedAsset(2, { ready: false }), fixedAsset(3)], 0);
+    const next = reconcileSelection(selected, { total: 150, assets: [fixedAsset(1, { face_count: 4 }), fixedAsset(2, { ready: false }), fixedAsset(3)] }, 0);
     expect([...next.keys()]).toEqual([id(1), id(9)]);
     expect(next.get(id(1))?.asset.face_count).toBe(4);
     const kept = new Map([[id(9), { asset: fixedAsset(9), offset: 100 }]]);
-    expect(reconcileSelection(kept, [fixedAsset(3)], 0)).toBe(kept);
+    expect(reconcileSelection(kept, { total: 150, assets: [fixedAsset(3)] }, 0)).toBe(kept);
+    expect(reconcileSelection(kept, { total: 100, assets: [fixedAsset(3)] }, 0).size).toBe(0);
   });
 });
 

@@ -19,12 +19,12 @@ export interface Selected {
 
 export type Selection = ReadonlyMap<string, Selected>;
 
-export function reconcileSelection(selected: Selection, read: readonly FixedAsset[], offset: number): Selection {
-  const listed = new Map(read.map((asset) => [asset.asset_id, asset]));
+export function reconcileSelection(selected: Selection, read: FixedPage, offset: number): Selection {
+  const listed = new Map(read.assets.map((asset) => [asset.asset_id, asset]));
   let next: Map<string, Selected> | null = null;
   for (const [id, entry] of selected) {
     const asset = listed.get(id);
-    if (asset === undefined && entry.offset !== offset) continue;
+    if (asset === undefined && entry.offset !== offset && entry.offset < read.total) continue;
     next ??= new Map(selected);
     if (asset?.ready) next.set(id, { asset, offset });
     else next.delete(id);
@@ -230,12 +230,12 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
     const load = () => {
       void readFixed(offset, controller.signal).then(
         (page) => {
+          setSelected((previous) => reconcileSelection(previous, page, offset));
           if (page.assets.length === 0 && offset > 0) {
             setOffset(Math.max(0, Math.floor((page.total - 1) / FIXED_PAGE) * FIXED_PAGE));
             return;
           }
           setRead((previous) => ({ generation: previous.generation + 1, page, offset, error: null }));
-          setSelected((previous) => reconcileSelection(previous, page.assets, offset));
         },
         (error: unknown) => {
           if (isAbort(error)) return;
