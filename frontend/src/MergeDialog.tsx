@@ -1,14 +1,17 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useCallback, useRef, useState } from "react";
-import { ApiError, faceUrl, getJson, messageOf, postJson } from "./api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiError, faceUrl, isAbort, messageOf, postJson, readCurrentRun, readDetection } from "./api";
 import ContactSheet from "./ContactSheet";
 import { CheckIcon, WarnIcon } from "./icons";
-import { useMergePolling, usePersonName } from "./hooks";
+import { useCurrentRunPolling, useMergePolling, usePersonName } from "./hooks";
 import {
   buildRequest,
   confirmLabel,
+  detectionWarning,
   formatCount,
+  heldRunName,
   headline,
+  isHeldRun,
   isRunning,
   mergeWarnings,
   progressFraction,
@@ -18,15 +21,18 @@ import {
   requestSummary,
   shortId,
   toneOf,
+  type ListedWarning,
   type MergeModeInfo,
 } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
-import type { ActiveRun, Candidate, MergeRun, OrientationRun, RunPerson } from "./types";
+import type { ActiveRun, Candidate, DetectionState, MergeRun, OtherRun, RunPerson } from "./types";
+import { WarningList } from "./ui";
 
 const ROW = 44;
 
 // The merge views attach only to a merge run, so a run of another kind is named and holds off every merge.
-export const otherRunText = (run: OrientationRun): string => `An Orientation tab ${run.kind} run is active, so no merge can start until it ends.`;
+export const otherRunText = (run: OtherRun): string =>
+  `${isHeldRun(run) ? heldRunName(run) : `An Orientation tab ${run.kind} run`} is active, so no merge can start until it ends.`;
 
 export interface ConfirmInfo {
   anchorId: string;
@@ -54,26 +60,49 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
   const { chosen, mode } = info;
   const [sending, setSending] = useState(false);
   const [refusal, setRefusal] = useState<{ status: number | null; detail: string } | null>(null);
-  const warnings = mergeWarnings(chosen, info.hiddenSelected, mode);
+  const [detection, setDetection] = useState<{ state: DetectionState | null; read: boolean }>({ state: null, read: false });
+  useEffect(() => {
+    const controller = new AbortController();
+    readDetection(controller.signal).then(
+      (state) => setDetection({ state, read: true }),
+      (error: unknown) => {
+        if (!isAbort(error)) setDetection({ state: null, read: true });
+      },
+    );
+    return () => controller.abort();
+  }, []);
+  const detectionItem = detectionWarning(detection.state);
+  const warnings: ListedWarning[] = detectionItem === null ? mergeWarnings(chosen, info.hiddenSelected, mode) : [detectionItem, ...mergeWarnings(chosen, info.hiddenSelected, mode)];
 
   const send = () => {
     setSending(true);
     setRefusal(null);
+    setHeld(false);
     postJson<MergeRun>("/api/merge", buildRequest(info.anchorId, chosen, mode)).then(onStarted, (error: unknown) => {
       setSending(false);
       setRefusal(error instanceof ApiError ? { status: error.status, detail: error.detail } : { status: null, detail: messageOf(error) });
       if (error instanceof ApiError && error.status === 503) onNotReady?.();
+      if (error instanceof ApiError && error.status === 409) {
+        readCurrentRun().then((run) => {
+          if (run === null || run.kind !== "merge") onCurrent(run);
+        }, () => undefined);
+      }
     });
   };
   // Only a merge run opens the merge progress view; a run of another kind is named instead, and offers no view.
+  const [held, setHeld] = useState(false);
+  const onCurrent = useCallback(
+    (run: ActiveRun | null) => {
+      setHeld(run !== null && isHeldRun(run));
+      if (run === null) setRefusal({ status: null, detail: "The run that held the slot has ended, so confirming again may start this merge." });
+      else if (run.kind === "merge") onStarted(run);
+      else setRefusal({ status: null, detail: otherRunText(run) });
+    },
+    [onStarted],
+  );
+  const slotError = useCurrentRunPolling(held, onCurrent);
   const showRunning = () => {
-    getJson<ActiveRun>("/api/merge/current").then(
-      (run) => {
-        if (run.kind === "merge") onStarted(run);
-        else setRefusal({ status: null, detail: otherRunText(run) });
-      },
-      (error: unknown) => setRefusal({ status: null, detail: messageOf(error) }),
-    );
+    readCurrentRun().then(onCurrent, (error: unknown) => setRefusal({ status: null, detail: messageOf(error) }));
   };
 
   return (
@@ -85,8 +114,8 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
           <button type="button" onClick={onCancel} disabled={sending} className={buttonClass}>
             Cancel
           </button>
-          <button type="button" onClick={send} disabled={sending || mode.blocked !== null} className={primaryClass}>
-            {sending ? "Starting..." : confirmLabel(mode, chosen)}
+          <button type="button" onClick={send} disabled={sending || mode.blocked !== null || !detection.read} className={primaryClass}>
+            {sending ? "Starting..." : mode.blocked === null && !detection.read ? "Reading the queue..." : confirmLabel(mode, chosen)}
           </button>
         </>
       }
@@ -129,26 +158,14 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
           This merge is sent to Immich.
         </p>
       )}
-      {warnings.length > 0 && (
-        <ul className="space-y-2" aria-label="Warnings" data-testid="merge-warnings">
-          {warnings.map((item) => (
-            <li key={item.key} data-warning={item.key} className="rounded bg-warn-bg px-3 py-2 text-warn-fg">
-              <p className="flex items-start gap-2">
-                <WarnIcon className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{item.text}</span>
-              </p>
-              <p className="mt-1 pl-6 text-xs">
-                {item.items.join(", ")}
-                {item.more > 0 && `, and ${formatCount(item.more)} more`}
-              </p>
-            </li>
-          ))}
-        </ul>
-      )}
+      <WarningList warnings={warnings} testId="merge-warnings" />
       <ContactSheet candidates={chosen} />
       {refusal !== null && (
         <div role="alert" data-testid="merge-refusal" className="space-y-2 rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
-          <p>{refusal.detail}</p>
+          <p>
+            {refusal.detail}
+            {held && slotError !== null && ` Whether it has ended could not be read: ${slotError}`}
+          </p>
           {refusal.status === 409 && (
             <button type="button" onClick={showRunning} className={buttonClass}>
               Show the running merge

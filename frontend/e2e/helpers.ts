@@ -189,6 +189,30 @@ export async function acceptTurn(page: Page, n: number, key: "2" | "3" | "4"): P
   await page.keyboard.press("Enter");
 }
 
+export const fixedCard = (page: Page, n: number) => page.locator(`[data-fixed-asset="${orientationAsset(n)}"]`);
+
+export async function showFixed(page: Page): Promise<void> {
+  await page.getByRole("radiogroup", { name: "View" }).getByRole("radio", { name: "Fixed photos" }).click();
+  await page.getByTestId("fixed-grid").waitFor();
+}
+
+export async function openFixed(page: Page, base: string): Promise<void> {
+  await openOrientation(page, base);
+  await showFixed(page);
+}
+
+export const heldDetection = {
+  run_id: null,
+  journal_id: null,
+  kind: "detection",
+  state: "running",
+  mode: "dry_run",
+  outcome: null,
+  work: "face detection request",
+  started_at: "2026-01-01T00:00:00+00:00",
+  finished_at: null,
+};
+
 // The tab's panel of its apply or undo run.
 export const orientationRun = (page: Page) => page.getByTestId("orientation-run");
 

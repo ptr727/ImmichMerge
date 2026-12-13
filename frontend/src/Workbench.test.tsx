@@ -265,7 +265,7 @@ describe("AnchorView", () => {
     expect(screen.getByRole("button", { name: /^Merge 1 person -> / }).textContent).toBe("Merge 1 person -> Person A");
     press("m");
     expect(screen.getByTestId("merge-anchor").textContent).toContain("Person A");
-    fireEvent.click(screen.getByRole("button", { name: "Merge 1 person" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Merge 1 person" }));
     await waitFor(() => expect(merges).toHaveLength(1));
     expect(merges[0]).toEqual({ anchor_id: "anchor-a", person_ids: ["c0"], face_ids: [] });
   });
@@ -279,7 +279,7 @@ describe("AnchorView", () => {
     await act(async () => later.resolve(result("anchor-b", ["c0", "c1"])));
     await waitFor(() => expect(shownAnchor("anchor-b")).not.toBeNull());
     expect(screen.getByTestId("merge-anchor").textContent).toContain("Person A");
-    fireEvent.click(screen.getByRole("button", { name: "Merge 1 person" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Merge 1 person" }));
     await waitFor(() => expect(merges).toHaveLength(1));
     expect(merges[0]).toEqual({ anchor_id: "anchor-a", person_ids: ["c0"], face_ids: [] });
   });
@@ -297,7 +297,7 @@ describe("AnchorView", () => {
     // jsdom has no layout, so the report's virtual list renders rows only when its scroller reports a size.
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(220);
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(400);
-    fireEvent.click(screen.getByRole("button", { name: "Merge 1 person" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Merge 1 person" }));
     await screen.findByRole("button", { name: "Close" }, { timeout: 3000 });
     const row = screen.getAllByTestId("report-item").find((item) => item.getAttribute("data-item-id") === "c0");
     expect(row?.textContent).toMatch(/^Unnamed/);
@@ -316,7 +316,7 @@ describe("AnchorView", () => {
     press("ArrowRight", true);
     press("m");
     server.stores = [{ ...store, state: "loading" }];
-    fireEvent.click(screen.getByRole("button", { name: "Merge 1 person" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Merge 1 person" }));
     await waitFor(() => expect(screen.queryByTestId("candidate-count")).toBeNull());
     expect(merges).toHaveLength(1);
 
@@ -350,7 +350,7 @@ describe("AnchorView", () => {
     await waitFor(() => expect(screen.queryByTestId("anchor-notice")).toBeNull());
     expect(screen.getByTestId("selected-count").textContent).toBe("0 selected");
     server.stores = [{ ...store, state: "loading" }];
-    fireEvent.click(screen.getByRole("button", { name: "Merge 2 people" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Merge 2 people" }));
     await waitFor(() => expect(screen.queryByTestId("candidate-count")).toBeNull());
 
     await waitFor(() => expect(screen.getByTestId("candidate-count").textContent).toBe("2 candidates"), { timeout: 5000 });
@@ -379,7 +379,7 @@ describe("AnchorView", () => {
     showAnchor("anchor-a");
     await waitFor(() => expect(screen.queryByTestId("anchor-notice")).toBeNull());
     expect(screen.getByTestId("selected-count").textContent).toBe("0 selected");
-    fireEvent.click(screen.getByRole("button", { name: "Merge 2 people" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Merge 2 people" }));
     await waitFor(() => expect(screen.getByTestId("merge-note").textContent).toContain("The selection is kept."));
     expect(screen.getByTestId("selected-count").textContent).toBe("2 selected");
     expect(screen.getByTestId("slider-value").textContent).toBe("0.50");
@@ -404,7 +404,7 @@ describe("AnchorView", () => {
     delete server.candidates["anchor-a"];
     showAnchor("anchor-a");
     await waitFor(() => expect(screen.getByTestId("anchor-notice").textContent).toContain("Showing results for Person B, loading Person A"));
-    fireEvent.click(screen.getByRole("button", { name: "Merge 2 people" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Merge 2 people" }));
     await waitFor(() => expect(screen.getByTestId("merge-note").textContent).toContain("The selection is kept."));
     expect(screen.getByTestId("selected-count").textContent).toBe("0 selected");
   });
@@ -413,7 +413,7 @@ describe("AnchorView", () => {
     const later = deferred<CandidatesResponse>();
     await mismatch({ later: { "anchor-b": later.promise }, mergeAnswer: { code: 503, body: { detail: { state: "loading", error: null } } } });
     press("m");
-    fireEvent.click(screen.getByRole("button", { name: "Merge 1 person" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Merge 1 person" }));
     await waitFor(() => expect(screen.getByTestId("merge-note").textContent).toContain("nothing was merged"));
     expect(screen.getByTestId("merge-note").textContent).not.toContain("The selection is kept");
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
@@ -431,7 +431,7 @@ describe("AnchorView", () => {
     await act(async () => later.resolve(result("anchor-b", ["c0", "c1"])));
     await waitFor(() => expect(shownAnchor("anchor-b")).not.toBeNull());
     stores.push({ ...store, state: "loading" });
-    fireEvent.click(screen.getByRole("button", { name: "Merge 1 person" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Merge 1 person" }));
     await waitFor(() => expect(screen.queryByTestId("candidate-count")).toBeNull());
 
     // The reload mounts the view again, so a carry kept for the open anchor would select its candidate on the fresh result.
@@ -472,7 +472,7 @@ describe("AnchorView", () => {
     showAnchor("anchor-a");
     await waitFor(() => expect(screen.queryByTestId("anchor-notice")).toBeNull());
     expect(screen.getByTestId("selected-count").textContent).toBe("0 selected");
-    fireEvent.click(screen.getByRole("button", { name: "Merge 2 people" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Merge 2 people" }));
     const close = await screen.findByRole("button", { name: "Close" }, { timeout: 3000 });
     fireEvent.click(close);
     await waitFor(() => expect(screen.getByTestId("selected-count").textContent).toBe("1 selected"));
@@ -486,7 +486,7 @@ describe("AnchorView", () => {
     server.current = run("anchor-b", "running", ["p1"]);
     server.polled = run("anchor-b", "done", ["p1"]);
     press("m");
-    fireEvent.click(screen.getByRole("button", { name: "Merge 1 person" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Merge 1 person" }));
     fireEvent.click(await screen.findByRole("button", { name: "Show the running merge" }));
     const close = await screen.findByRole("button", { name: "Close" }, { timeout: 3000 });
     // The search the run starts again is the first to answer for the loading anchor.
@@ -530,6 +530,31 @@ describe("AnchorView", () => {
     expect((screen.getByTitle(ORIENTATION_NOTE) as HTMLButtonElement).disabled).toBe(true);
     await waitFor(() => expect(screen.queryByTestId("other-run-note")).toBeNull(), { timeout: 3000 });
     expect(screen.queryByTitle(ORIENTATION_NOTE)).toBeNull();
+    expect(screen.queryByTestId("merge-headline")).toBeNull();
+  });
+
+  it("holds off merging while a face detection request holds the slot, reading the slot again until it is free", async () => {
+    const held: ActiveRun = {
+      run_id: null,
+      journal_id: null,
+      kind: "detection",
+      state: "running",
+      mode: "live",
+      outcome: null,
+      work: "face detection request",
+      started_at: "2026-01-01T00:00:00+00:00",
+      finished_at: null,
+    };
+    const server: Server = { people: { "anchor-y": personOf("anchor-y", "Person Y") }, candidates: { "anchor-y": result("anchor-y", ["c0", "c1"]) }, current: held };
+    serve(server);
+    window.history.replaceState(null, "", workbenchHash("anchor-y", "unknown"));
+    render(<Workbench status={status} />);
+    const note = "A face detection request is active, so no merge can start until it ends.";
+    expect((await screen.findByTestId("other-run-note")).textContent).toBe(note);
+    expect((screen.getByTitle(note) as HTMLButtonElement).disabled).toBe(true);
+    server.current = undefined;
+    await waitFor(() => expect(screen.queryByTestId("other-run-note")).toBeNull(), { timeout: 3000 });
+    expect(screen.queryByTitle(note)).toBeNull();
     expect(screen.queryByTestId("merge-headline")).toBeNull();
   });
 

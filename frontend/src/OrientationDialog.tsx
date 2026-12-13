@@ -1,17 +1,17 @@
 // The Orientation tab's apply and undo confirmations, and the panel that follows their run (docs/DESIGN.md section 14, Apply).
 import { useCallback, useState, type ReactNode } from "react";
-import { ApiError, getJsonDetailed, immichLink, messageOf, postJson, suspectImageUrl } from "./api";
+import { ApiError, immichLink, messageOf, postJson, readCurrentRun, suspectImageUrl } from "./api";
 import { TILE, TileBadge, TileSheet } from "./ContactSheet";
-import { useMergePolling } from "./hooks";
+import { useCurrentRunPolling, useMergePolling } from "./hooks";
 import { CheckIcon, WarnIcon } from "./icons";
-import { formatCount, grants, keyUnknown, plural, reasonText, shortId, untestedReason } from "./merge";
+import { DRY_RUN_REASON, formatCount, grants, heldRunName, isHeldRun, keyUnknown, listedWarning, plural, reasonText, shortId, unknownKeyBlock, untestedReason, type ListedWarning } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import { describeEdits, photoLabel, rotation, type ReviewEntry } from "./SuspectCard";
 import { useFaceSettings } from "./useFaceSettings";
 import type { ActiveRun, OrientationRun, OrientationRunItem, Status, Suspect, Turn } from "./types";
+import { WarningList } from "./ui";
 
 export const EDIT_PERMISSIONS = ["asset.edit.get", "asset.edit.create", "asset.edit.delete"] as const;
-const SHOWN_ITEMS = 5;
 // Rows of a run's results drawn at once, the ones needing attention first.
 export const RESULTS_SHOWN = 500;
 
@@ -40,17 +40,14 @@ export function editMode(status: Status): EditModeInfo {
   const missing = unknown ? [] : EDIT_PERMISSIONS.filter((permission) => !grants(status.key.permissions, permission));
   const dryRun = settingsDryRun || missing.length > 0;
   let reason: string | null = null;
-  if (settingsDryRun) reason = "dry_run is true in config/settings.json.";
+  if (settingsDryRun) reason = DRY_RUN_REASON;
   else if (missing.length > 0) {
     reason = `The API key lacks ${listOf(missing)}.`;
     if (missing.includes("asset.edit.delete")) reason += " Without it a fix to a photo with no edits could never be undone, so no fix is made live.";
   }
   let blocked: string | null = null;
   if (unknown) {
-    const cause = status.key.present
-      ? `The API key's permissions could not be read, so whether it holds ${listOf(EDIT_PERMISSIONS)} is unknown`
-      : "No API key is set (set IMMICH_API_KEY or IMMICH_API_KEY_FILE)";
-    blocked = `${cause}, so turning photos is off until that is resolved. Set dry_run to true in config/settings.json to simulate meanwhile.`;
+    blocked = unknownKeyBlock(status, listOf(EDIT_PERMISSIONS), "turning photos is off");
   } else if (!dryRun && !status.version_check.merge_allowed) {
     const remedy = "Set dry_run to true in config/settings.json to simulate, or set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true to turn photos anyway.";
     blocked = untestedReason(status.immich.version, status.version_check, "turning photos is off", remedy);
@@ -67,16 +64,7 @@ export function editedSpaceStored(version: string | null): boolean {
 
 const holdsRotate = (suspect: Suspect): boolean => suspect.edits.some((edit) => edit.action === "rotate");
 
-export interface EditWarning {
-  key: "edits" | "pair" | "detection" | "edited-faces";
-  text: string;
-  items: string[];
-  more: number;
-}
-
-function warning(key: EditWarning["key"], text: string, labels: readonly string[]): EditWarning {
-  return { key, text, items: labels.slice(0, SHOWN_ITEMS), more: Math.max(0, labels.length - SHOWN_ITEMS) };
-}
+export type EditWarning = ListedWarning<"edits" | "pair" | "detection" | "edited-faces">;
 
 // `detection` is whether Immich's queue status shows face detection running, and null where it cannot be read.
 export function editWarnings(request: EditRequest, mode: EditModeInfo, detection: boolean | null, version: string | null): EditWarning[] {
@@ -86,7 +74,7 @@ export function editWarnings(request: EditRequest, mode: EditModeInfo, detection
     const edited = suspects.filter((suspect) => suspect.edits.length > 0);
     if (edited.length > 0) {
       found.push(
-        warning(
+        listedWarning(
           "edits",
           `${plural(edited.length, "photo has", "photos have")} other edits in Immich. The turn is added to them rather than replacing them.`,
           edited.map((suspect) => `${photoLabel(suspect)} (${describeEdits(suspect.edits)})`),
@@ -101,7 +89,7 @@ export function editWarnings(request: EditRequest, mode: EditModeInfo, detection
     });
     if (seconds.length > 0 && !mode.dryRun) {
       found.push(
-        warning(
+        listedWarning(
           "pair",
           `Both copies are accepted for ${plural(seconds.length, "duplicate pair", "duplicate pairs")}. The run turns the first copy and refuses the second as partner fixed. Where both copies are wrong, unpair the second once the first is fixed, then turn it.`,
           seconds.map(photoLabel),
@@ -111,7 +99,7 @@ export function editWarnings(request: EditRequest, mode: EditModeInfo, detection
   }
   if (detection === true) {
     found.push(
-      warning(
+      listedWarning(
         "detection",
         "Immich's queue status shows face detection running. A detection started from Immich's own menu is not tracked here, so the run cannot hold a photo back from it. Waiting until the queue is idle is safest.",
         [],
@@ -122,7 +110,7 @@ export function editWarnings(request: EditRequest, mode: EditModeInfo, detection
     const rotated = suspects.filter((suspect) => holdsRotate(suspect) && suspect.face_count > 0);
     if (rotated.length > 0) {
       found.push(
-        warning(
+        listedWarning(
           "edited-faces",
           `${plural(rotated.length, "photo holds", "photos hold")} a rotate edit and faces. Any face Immich detected after that edit was detected on the edited photo. On Immich 4.0 and later the change still goes ahead.`,
           rotated.map(photoLabel),
@@ -146,15 +134,25 @@ export function requestBody(request: EditRequest): unknown {
 
 export const isOrientationRun = (run: ActiveRun): run is OrientationRun => run.kind === "apply" || run.kind === "undo";
 
+export interface SlotRefusal {
+  text: string;
+  attach: (() => void) | null;
+  held: boolean;
+}
+
+export function slotRefusal(run: ActiveRun | null, onAttach: (run: OrientationRun) => void): SlotRefusal {
+  if (run === null) return { text: "The run that held the slot has ended, so confirming again may start this one.", attach: null, held: false };
+  if (isOrientationRun(run)) return { text: `An Orientation tab ${run.kind} run is active, so no other can start until it ends.`, attach: () => onAttach(run), held: false };
+  if (isHeldRun(run)) return { text: `${heldRunName(run)} is active, so no photo can be turned until it ends.`, attach: null, held: true };
+  return { text: "A workbench merge is running, so no photo can be turned until it ends.", attach: null, held: false };
+}
+
 // Names the run that holds the slot, from `GET /api/merge/current`, and hands an Orientation tab run to `onAttach`.
-async function activeRunText(onAttach: (run: OrientationRun) => void): Promise<{ text: string; attach: (() => void) | null }> {
+async function activeRunText(onAttach: (run: OrientationRun) => void): Promise<SlotRefusal> {
   try {
-    const run = await getJsonDetailed<ActiveRun>("/api/merge/current");
-    if (isOrientationRun(run)) return { text: `An Orientation tab ${run.kind} run is active, so no other can start until it ends.`, attach: () => onAttach(run) };
-    return { text: "A workbench merge is running, so no photo can be turned until it ends.", attach: null };
+    return slotRefusal(await readCurrentRun(), onAttach);
   } catch (error) {
-    if (error instanceof ApiError && error.status === 404) return { text: "The run that held the slot has ended, so confirming again may start this one.", attach: null };
-    return { text: `The active run could not be read: ${messageOf(error)}`, attach: null };
+    return { text: `The active run could not be read: ${messageOf(error)}`, attach: null, held: false };
   }
 }
 
@@ -190,7 +188,9 @@ interface ConfirmProps {
 
 export function EditConfirm({ request, status, onStarted, onCancel }: ConfirmProps) {
   const [sending, setSending] = useState(false);
-  const [refusal, setRefusal] = useState<{ text: string; attach: (() => void) | null } | null>(null);
+  const [refusal, setRefusal] = useState<SlotRefusal | null>(null);
+  const onCurrent = useCallback((run: ActiveRun | null) => setRefusal(slotRefusal(run, onStarted)), [onStarted]);
+  const slotError = useCurrentRunPolling(refusal?.held === true, onCurrent);
   const settings = useFaceSettings();
   const queues = settings.data?.queues ?? null;
   const detection = queues === null ? null : queues.some((queue) => queue.name === "faceDetection" && queue.running);
@@ -213,7 +213,7 @@ export function EditConfirm({ request, status, onStarted, onCancel }: ConfirmPro
         return;
       }
       setSending(false);
-      setRefusal({ text: messageOf(error), attach: null });
+      setRefusal({ text: messageOf(error), attach: null, held: false });
     });
   };
   const sheet: { suspect: Suspect; turn: 0 | Turn }[] = apply
@@ -274,28 +274,14 @@ export function EditConfirm({ request, status, onStarted, onCancel }: ConfirmPro
           {apply ? "Each turn is sent to Immich as a rotate edit. The original files are never changed." : "Each photo's edits are sent to Immich as they were before its fix."}
         </p>
       )}
-      {warnings.length > 0 && (
-        <ul className="space-y-2" aria-label="Warnings" data-testid="edit-warnings">
-          {warnings.map((item) => (
-            <li key={item.key} data-warning={item.key} className="rounded bg-warn-bg px-3 py-2 text-warn-fg">
-              <p className="flex items-start gap-2">
-                <WarnIcon className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{item.text}</span>
-              </p>
-              {item.items.length > 0 && (
-                <p className="mt-1 pl-6 text-xs">
-                  {item.items.join(", ")}
-                  {item.more > 0 && `, and ${formatCount(item.more)} more`}
-                </p>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
+      <WarningList warnings={warnings} testId="edit-warnings" />
       <TileSheet items={sheet} keyOf={sheetKey} tile={sheetTile} />
       {refusal !== null && (
         <div role="alert" data-testid="edit-refusal" className="space-y-2 rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
-          <p>{refusal.text}</p>
+          <p>
+            {refusal.text}
+            {refusal.held && slotError !== null && ` Whether it has ended could not be read: ${slotError}`}
+          </p>
           {refusal.attach !== null && (
             <button type="button" onClick={refusal.attach} className={buttonClass}>
               Show its progress

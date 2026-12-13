@@ -4,8 +4,11 @@ import {
   buildRequest,
   candidateLabel,
   confirmLabel,
+  detectionWarning,
   formatCount,
   headline,
+  heldRunName,
+  isHeldRun,
   mergeLabel,
   mergeMode,
   mergeWarnings,
@@ -22,7 +25,7 @@ import {
   runCounts,
   toneOf,
 } from "./merge";
-import type { Candidate, MergeRun, Status } from "./types";
+import type { Candidate, HeldRun, MergeRun, Status } from "./types";
 
 function candidate(id: string, extra: Partial<Candidate> = {}): Candidate {
   return {
@@ -366,5 +369,36 @@ describe("reportEntry", () => {
 
   it("shows a loose face by its own id", () => {
     expect(reportEntry("f", "face", new Map(), undefined)).toEqual({ label: "Loose face", face: "f" });
+  });
+});
+
+describe("the face detection warning and the held run slot", () => {
+  it("warns while the queue status shows detection, or within the hour after a request where queues cannot be read", () => {
+    expect(detectionWarning(null)).toBeNull();
+    expect(detectionWarning({ running: false, last_request_at: null, warn: false })).toBeNull();
+    expect(detectionWarning({ running: true, last_request_at: null, warn: true })?.text).toMatch(/^Immich's queue status shows face detection running\. /);
+    const at = "2026-01-01T10:00:00+00:00";
+    const fallback = detectionWarning({ running: null, last_request_at: at, warn: true });
+    expect(fallback?.key).toBe("detection");
+    expect(fallback?.text).toContain(`The admin key cannot read Immich's queues, and this tool last requested face detection at ${new Date(at).toLocaleString()}`);
+    expect(fallback?.items).toEqual([]);
+  });
+
+  it("tells the held document from a run, and names its work with the right article", () => {
+    const held: HeldRun = {
+      run_id: null,
+      journal_id: null,
+      kind: "detection",
+      state: "running",
+      mode: "dry_run",
+      outcome: null,
+      work: "face detection request",
+      started_at: "2026-01-01T00:00:00+00:00",
+      finished_at: null,
+    };
+    expect(isHeldRun(held)).toBe(true);
+    expect(isHeldRun(run())).toBe(false);
+    expect(heldRunName(held)).toBe("A face detection request");
+    expect(heldRunName({ ...held, work: "asset job request" })).toBe("An asset job request");
   });
 });
