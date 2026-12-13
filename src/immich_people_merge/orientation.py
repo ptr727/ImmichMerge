@@ -1022,7 +1022,7 @@ class Orientation:
         return found
 
     def refresh_faces(self, asset_ids: Sequence[str]) -> list[dict[str, Any]]:
-        """Send the face detection request for the assets, gated and journaled, and answer its journal rows.
+        """Send the face detection request, gated and journaled, and answer the rows of the chunks it reached.
 
         A live request is refused with 403 where the key's permissions are unread or lack `job.create`, or the version
         is untested. A dry run is allowed on any version, and journals each chunk as `simulated` with nothing sent.
