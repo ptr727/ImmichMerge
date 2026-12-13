@@ -26,7 +26,7 @@ from immich_people_merge.face_store import (
 from immich_people_merge.fingerprint import edits_fingerprint
 from immich_people_merge.media import Space
 from immich_people_merge.state import EditChange
-from immich_people_merge.tested_versions import PRE_EDIT_DETECTION_VERSION, parse_version
+from immich_people_merge.tested_versions import stores_pre_edit
 
 State = Literal["unconfigured", "loading", "ready", "error", "cancelled"]
 NamedFilter = Literal["named", "unnamed", "all"]
@@ -689,8 +689,7 @@ def journal_fingerprints(store: FaceStore) -> Mapping[str, str]:
     The journal decides only below 4.0.0, by the version the last assignments read recorded. Where that read
     recorded no version, no asset is decided, so each face keeps section 5's size test.
     """
-    version = parse_version(store.immich_version)
-    if version is None or version >= PRE_EDIT_DETECTION_VERSION:
+    if stores_pre_edit(store.immich_version) is not False:
         return {}
     return store.edit_fingerprints
 

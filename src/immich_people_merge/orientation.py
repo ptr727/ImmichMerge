@@ -44,7 +44,7 @@ from immich_people_merge.media import CLOCKWISE, plan_crop
 from immich_people_merge.merge import EARLIER_FAILURE, Mode, Run, RunKind, RunManager, RunRefused
 from immich_people_merge.postgres_source import OwnerLookupError, read_edit_lists
 from immich_people_merge.state import EditChange, NewChange, Proposal, Suspect
-from immich_people_merge.tested_versions import PRE_EDIT_DETECTION_VERSION, parse_version, write_refusal
+from immich_people_merge.tested_versions import stores_pre_edit, write_refusal
 from immich_people_merge.workbench import journal_space, matching_change
 
 Source = Literal["duplicates", "import", "search", "flag"]
@@ -326,8 +326,7 @@ def fix_of(changes: Sequence[EditChange], live: Edits) -> EditChange | None:
 
 def edited_space_version(version: str | None) -> bool:
     """Whether a version stores a box detected after a rotate edit in that edit's space: below 4.0.0, or unread."""
-    parsed = parse_version(version)
-    return parsed is None or parsed < PRE_EDIT_DETECTION_VERSION
+    return not stores_pre_edit(version)
 
 
 def edited_space_faces(
