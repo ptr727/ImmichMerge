@@ -8,7 +8,7 @@ The face set itself changes slowly: a new face is appended into spare matrix row
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 import numpy as np
 from numpy.typing import NDArray
@@ -122,6 +122,29 @@ class FaceSource(Protocol):
         ...
 
     def load_assignments(self) -> AssignmentSnapshot: ...
+
+
+@dataclass(frozen=True)
+class AssignmentPrefetch:
+    """What an assignments read needs from outside Postgres: the journaled assets, and the Immich version for them.
+
+    `immich_version` is None where no asset is journaled, and where the version could not be read.
+    """
+
+    journaled: Sequence[str]
+    immich_version: str | None
+
+
+@runtime_checkable
+class PrefetchingSource(FaceSource, Protocol):
+    """A source whose assignments read needs a lookup that must not run under the workbench lock.
+
+    The caller runs `prefetch_assignments` first, outside any lock, and hands its answer to `load_assignments`.
+    """
+
+    def prefetch_assignments(self) -> AssignmentPrefetch: ...
+
+    def load_assignments(self, prefetched: AssignmentPrefetch | None = None) -> AssignmentSnapshot: ...
 
 
 class FixtureSource:

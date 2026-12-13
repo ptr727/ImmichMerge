@@ -16,6 +16,7 @@ from synthetic import Corpus
 
 from immich_people_merge.face_store import (
     AssetEdit,
+    AssignmentPrefetch,
     AssignmentSnapshot,
     FaceSnapshot,
     FaceSource,
@@ -975,3 +976,59 @@ def test_a_face_set_that_never_settles_ends_in_the_error_state(corpus: Corpus) -
     assert status.error is not None
     assert "kept changing" in status.error
     assert source.face_loads == 3
+
+
+class SlowLookupSource:
+    """A prefetching source whose lookup blocks until released, as a slow or unreachable Immich does."""
+
+    def __init__(self, inner: FaceSource, entered: threading.Event, release: threading.Event) -> None:
+        self.inner = inner
+        self.entered = entered
+        self.release = release
+        self.reads: list[AssignmentPrefetch | None] = []
+
+    def load_faces(self, checkpoint: Callable[[], None], expect: Callable[[int], None] | None = None) -> FaceSnapshot:
+        return self.inner.load_faces(checkpoint, expect)
+
+    def load_faces_by_id(self, face_ids: Sequence[str]) -> FaceSnapshot:
+        return self.inner.load_faces_by_id(face_ids)
+
+    def load_person_faces(self, person_ids: Sequence[str]) -> Mapping[str, Sequence[str]]:
+        return self.inner.load_person_faces(person_ids)
+
+    def prefetch_assignments(self) -> AssignmentPrefetch:
+        self.entered.set()
+        assert self.release.wait(10)
+        return AssignmentPrefetch(["asset-1"], "3.4.2")
+
+    def load_assignments(self, prefetched: AssignmentPrefetch | None = None) -> AssignmentSnapshot:
+        self.reads.append(prefetched)
+        return self.inner.load_assignments()
+
+
+def test_a_slow_lookup_does_not_hold_the_lock_and_its_answer_reaches_the_read(corpus: Corpus) -> None:
+    entered, release = threading.Event(), threading.Event()
+    source = SlowLookupSource(FixtureSource(corpus.faces, corpus.assignments), entered, release)
+    bench = Workbench(source)
+    assert bench.load().state == "ready"
+    source.reads.clear()
+    anchor = corpus.largest_person[0]
+    searches = [threading.Thread(target=bench.search, args=(anchor, 0.6)) for _ in range(2)]
+    for thread in searches:
+        thread.start()
+    try:
+        assert entered.wait(10)
+        done = threading.Event()
+
+        def other_route() -> None:
+            bench.people()
+            done.set()
+
+        threading.Thread(target=other_route).start()
+        assert done.wait(5), "the lookup holds the workbench lock"
+        assert source.reads == []
+    finally:
+        release.set()
+        for thread in searches:
+            thread.join(10)
+    assert source.reads == [AssignmentPrefetch(["asset-1"], "3.4.2")] * 2

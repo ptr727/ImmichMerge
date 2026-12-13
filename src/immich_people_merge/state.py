@@ -1,7 +1,9 @@
 """SQLite state kept in the config directory."""
 
 import json
+import os
 import sqlite3
+import threading
 from collections.abc import Callable, Collection, Mapping
 from contextlib import closing
 from dataclasses import dataclass
@@ -708,6 +710,53 @@ def asset_changes(
     for row in rows:
         change = _change(row)
         found.setdefault(change.asset_id, []).append(change)
+    return found
+
+
+_CHANGE_COUNTER_OFFSET = 24
+_landed_lock = threading.Lock()
+_landed_cache: dict[Path, tuple[tuple[int, int], frozenset[str]]] = {}
+
+
+def _journal_version(config_dir: Path) -> tuple[int, int] | None:
+    """The change counter in state.db's header and the file size, or None where unreadable.
+
+    Every committed write increments the counter, in the default rollback-journal mode state.db runs in.
+    A reader that sees it unchanged knows no write has committed since.
+    """
+    try:
+        with (config_dir / "state.db").open("rb") as handle:
+            header = handle.read(_CHANGE_COUNTER_OFFSET + 4)
+            size = os.fstat(handle.fileno()).st_size
+    except OSError:
+        return None
+    if len(header) < _CHANGE_COUNTER_OFFSET + 4:
+        return None
+    return int.from_bytes(header[_CHANGE_COUNTER_OFFSET:], "big"), size
+
+
+def landed_asset_ids(config_dir: Path) -> frozenset[str]:
+    """The assets the journal holds a landed change for, without decoding any change.
+
+    The answer is kept until state.db commits a write, which `_journal_version` notices, so a burst of reads queries
+    the journal once. The version is read before the query, so a write racing the query only costs one more query.
+    """
+    version = _journal_version(config_dir)
+    key = config_dir.resolve()
+    if version is not None:
+        with _landed_lock:
+            cached = _landed_cache.get(key)
+        if cached is not None and cached[0] == version:
+            return cached[1]
+    marks = ", ".join("?" for _ in LANDED_OUTCOMES)
+    with closing(open_state(config_dir)) as conn:
+        rows = conn.execute(
+            f"SELECT DISTINCT asset_id FROM asset_edit_changes WHERE outcome IN ({marks})", LANDED_OUTCOMES
+        ).fetchall()
+    found = frozenset(str(row[0]) for row in rows)
+    if version is not None:
+        with _landed_lock:
+            _landed_cache[key] = (version, found)
     return found
 
 

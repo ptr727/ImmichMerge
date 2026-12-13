@@ -20,6 +20,7 @@ from immich_people_merge.face_store import (
     CHECKPOINT_ROWS,
     AssetEdit,
     AssetRecord,
+    AssignmentPrefetch,
     AssignmentSnapshot,
     FaceSnapshot,
     PersonRecord,
@@ -269,6 +270,8 @@ class PostgresSource:
 
     `journaled` names the assets the Orientation tab's journal holds a landed change for. Where it names any, an
     assignments read also fingerprints their edit lists and reads the Immich version through `server_version`.
+    Both hooks can be slow, so `prefetch_assignments` runs them ahead of the read.
+    A caller that holds a lock runs it before taking the lock, and passes its answer to `load_assignments`.
     """
 
     def __init__(
@@ -369,13 +372,21 @@ class PostgresSource:
                 faces[str(group)].append(str(face))
         return faces
 
-    def load_assignments(self) -> AssignmentSnapshot:
+    def prefetch_assignments(self) -> AssignmentPrefetch:
+        """The journaled assets, and the Immich version where any is journaled. It reads no Postgres."""
+        journaled = sorted(self._journaled())
+        return AssignmentPrefetch(journaled, self._server_version() if journaled else None)
+
+    def load_assignments(self, prefetched: AssignmentPrefetch | None = None) -> AssignmentSnapshot:
         """The owner's people, the person of every store face, None for a loose one, and the rotate-edited assets.
 
         It also holds the edit fingerprint of each journaled asset, and the Immich version where any is journaled.
+        Where `prefetched` is given it supplies both, and the read looks nothing up outside Postgres.
         """
         owner = self._owner_id(lambda: None)
-        journaled = sorted(self._journaled())
+        if prefetched is None:
+            prefetched = self.prefetch_assignments()
+        journaled = list(prefetched.journaled)
         with connect_read_only(self._url) as conn:
             people = [
                 PersonRecord(str(group), name or None, bool(hidden), None if feature is None else str(feature))
@@ -395,5 +406,5 @@ class PostgresSource:
             face_person=face_person,
             asset_edits=asset_edits,
             edit_fingerprints={asset: edits_fingerprint(edits.get(asset, [])) for asset in journaled},
-            immich_version=self._server_version() if journaled else None,
+            immich_version=prefetched.immich_version if journaled else None,
         )

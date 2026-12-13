@@ -18,10 +18,12 @@ from immich_people_merge.face_store import (
     LOOSE,
     AssetEdit,
     AssetRecord,
+    AssignmentPrefetch,
     AssignmentSnapshot,
     FaceSource,
     FaceStore,
     PersonRecord,
+    PrefetchingSource,
 )
 from immich_people_merge.fingerprint import edits_fingerprint
 from immich_people_merge.media import Space
@@ -410,15 +412,28 @@ class Workbench:
         self._is_named = np.empty(0, dtype=np.bool_)
         self._is_hidden = np.empty(0, dtype=np.bool_)
 
-    def _reread(self, store: FaceStore) -> bool:
+    def _prefetch(self) -> AssignmentPrefetch | None:
+        """The lookups an assignments read needs outside Postgres. The caller holds no lock while it runs.
+
+        They reach the journal and Immich, which can be slow, so a read takes them before it takes the lock.
+        """
+        return self._source.prefetch_assignments() if isinstance(self._source, PrefetchingSource) else None
+
+    def _reread(self, store: FaceStore, prefetched: AssignmentPrefetch | None) -> bool:
         """Re-read the assignments and bring the face set up to date. Caller holds the lock.
+
+        `prefetched` is what `_prefetch` answered before the lock was taken.
 
         New faces are fetched by id and appended, vanished faces are swap-removed, and then the assignments are
         applied. Where the new faces exceed the spare rows, the store is released and a background reload starts,
         so two full matrices never coexist. The result is then True, and the caller must not use the store.
         """
         assert self._source is not None
-        changed = self._reconcile(store, self._source.load_assignments())
+        source = self._source
+        assignments = (
+            source.load_assignments(prefetched) if isinstance(source, PrefetchingSource) else source.load_assignments()
+        )
+        changed = self._reconcile(store, assignments)
         if changed is None:
             self._release()
             with self._transition:
@@ -468,9 +483,10 @@ class Workbench:
         if self._state in ("error", "cancelled"):
             self.start()
             return self._status
+        prefetched = self._prefetch()
         with self._lock:
             store, _ = self._ready()
-            self._reread(store)
+            self._reread(store, prefetched)
             del store
             return self._status
 
@@ -482,9 +498,10 @@ class Workbench:
         The `face_ids` of each person named in `every_face_of` is read from the source and holds the faces the store
         leaves out. Every other person's `face_ids` is its store faces, which need no source read of their own.
         """
+        prefetched = self._prefetch()
         with self._lock:
             store, _ = self._ready()
-            if self._reread(store):
+            if self._reread(store, prefetched):
                 del store
                 raise NotReady(self._state, self._error)
             rows = {pid: store.person_index[pid] for pid in person_ids if pid in store.person_index}
@@ -514,9 +531,10 @@ class Workbench:
 
     def search(self, anchor_id: str, cap: float) -> Searched:
         """Re-read assignments and search, as one step, so the answer matches Immich as of this call."""
+        prefetched = self._prefetch()
         with self._lock:
             store, engine = self._ready()
-            if self._reread(store):
+            if self._reread(store, prefetched):
                 del store, engine
                 raise NotReady(self._state, self._error)
             try:
