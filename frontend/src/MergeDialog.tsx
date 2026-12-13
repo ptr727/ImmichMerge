@@ -77,6 +77,7 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
   const send = () => {
     setSending(true);
     setRefusal(null);
+    setHeld(false);
     postJson<MergeRun>("/api/merge", buildRequest(info.anchorId, chosen, mode)).then(onStarted, (error: unknown) => {
       setSending(false);
       setRefusal(error instanceof ApiError ? { status: error.status, detail: error.detail } : { status: null, detail: messageOf(error) });

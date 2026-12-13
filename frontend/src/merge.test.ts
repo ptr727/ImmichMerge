@@ -6,7 +6,6 @@ import {
   confirmLabel,
   detectionWarning,
   formatCount,
-  formatMoment,
   headline,
   heldRunName,
   isHeldRun,
@@ -381,7 +380,7 @@ describe("the face detection warning and the held run slot", () => {
     const at = "2026-01-01T10:00:00+00:00";
     const fallback = detectionWarning({ running: null, last_request_at: at, warn: true });
     expect(fallback?.key).toBe("detection");
-    expect(fallback?.text).toContain(`The admin key cannot read Immich's queues, and this tool last requested face detection at ${formatMoment(at)}`);
+    expect(fallback?.text).toContain(`The admin key cannot read Immich's queues, and this tool last requested face detection at ${new Date(at).toLocaleString()}`);
     expect(fallback?.items).toEqual([]);
   });
 
