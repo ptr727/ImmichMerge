@@ -1699,7 +1699,8 @@ Below 4.0.0 no change is made over a face the size test places in an edited spac
 Where the size test cannot tell, after a half-turn edit or on a square or unsized photo, that face can be in an edited space.
 So its crop is cut wrong with no warning, the gap section 5 already names, and the README states it.
 A face it did not journal was stored after it, detected or added by hand, in the space of the asset's live edits.
-The tool's request or Immich's own action may have run that detection.
+The tool's request or Immich's own action may have run that detection, or a person may have drawn the face by hand in Immich.
+A box drawn by hand is drawn on the edited image, so below 4.0.0 it is in that space as well.
 That fails after a round trip in Immich's own editor, where the rotate is removed, faces are detected, and the same rotate returns.
 The change is then current again, so those faces are taken as edited although they were detected unedited.
 Their crops are cut wrong with no warning, and they refuse an apply or undo as `edited-space faces`.
@@ -1713,7 +1714,10 @@ So the undo, and any apply to that asset, is refused as `edited-space faces` whi
 The refusal names the faces, and the asset's link to Immich, whose own editor still makes the change.
 A run whose version read fails takes the version as below 4.0.0, the side that refuses.
 That happens in a dry run, or where `PEOPLEMERGE_ALLOW_UNTESTED_VERSION` lifts the version gate.
-On 4.0.0 and later they go ahead, and the confirmation warns that those faces were detected on an edited photo.
+On 4.0.0 and later a detected face goes ahead, and the confirmation warns that it was detected on an edited photo.
+That warning says nothing of a face added by hand.
+On 4.0.0 and later the tool treats a face added by hand like a detected one and goes ahead.
+Where Immich stores such a face there is unverified, and issue 37 tracks it.
 A face detected before an Immich upgrade from below 4.0.0 is read at the newer version, since Immich stores no detection version.
 The tool's own detection requests journal the version in `immich_job_requests`, but no rule reads it, so it decides no face's space.
 The README names that case.

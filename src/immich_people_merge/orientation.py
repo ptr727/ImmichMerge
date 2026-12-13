@@ -694,8 +694,8 @@ class Orientation:
         url = None if self._environment is None else self._environment.immich_external_url
         where = f" at {url}/photos/{asset_id}" if url else ""
         return (
-            f"Immich detected face {', '.join(faces)} on the edited photo, in a space no edit describes once its "
-            f"edits change again. Change it in Immich's own editor{where}"
+            f"Faces stored on the edited photo: {', '.join(faces)}. They are in a space no "
+            f"edit describes once the photo's edits change again. Change the photo in Immich's own editor{where}"
         )
 
     def unpair(self, asset_ids: Sequence[str]) -> dict[str, Any]:
