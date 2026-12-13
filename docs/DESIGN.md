@@ -441,7 +441,7 @@ The schema check opens its session through the same read-only helper as the face
 
 Every table above except `smart_search` is identical in 3.4.2 and `v4.0.0-rc.0`, compared column by column.
 `smart_search` has the same columns in 3.4.2 and `v4.0.0-rc.1`, and only its `embedding` type differs, as listed.
-`asset_edit` was compared on 2026-12-10 and the others on 2026-12-06.
+`asset_edit` was compared on 2026-12-10, `smart_search` on 2026-12-13, and the others on 2026-12-06.
 The Orientation tab's added columns are identical in 3.4.2 and `v4.0.0-rc.1`, the 4.0 tag the tab was read at, compared column by column on 2026-12-11.
 The recognition distance shown as a marker on the slider comes from `GET /admin/config` through `/api/face-settings`, not from the database.
 
@@ -1597,7 +1597,7 @@ It finds mis-rotated photos that have no duplicate and match no search prompt, w
 It scores the CLIP embeddings Immich already stores for smart search, then confirms each candidate through Immich's own machine-learning service.
 No machine-learning runtime goes into the image: the tool runs a linear classifier in numpy, and Immich's service does every encoding.
 Using Immich's service avoids bundling an encoder, but it does not guarantee a match with every stored embedding.
-The model check below verifies that the current encoder matches the stored embeddings before any scan.
+The model check below verifies that the current encoder matches most stored embeddings before any scan.
 The design comes first and an accuracy spike comes second (The Spike, below), so the thresholds below marked "set by the spike" are measured before the full build.
 
 **Immich facts it rests on.**
@@ -1624,7 +1624,8 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   Its `entries` field is the JSON `{"clip": {"visual": {"modelName": "<model>"}}}`, and its `image` field is the image file's bytes.
   The answer is `{"clip": "<embedding>", "imageHeight", "imageWidth"}`, where the embedding is a string holding a JSON array literal, not a JSON array.
   The service applies no EXIF orientation, so the tool sends pixels already turned.
-  It resizes and crops each image by the model's own preprocessing settings, so a preview sent as is encodes the same as Immich's own job.
+  It resizes and crops each image by the model's own preprocessing settings.
+  So a preview sent as is encodes the same as Immich's own job did, where the service runs the same model files.
   It checks no credential and enforces no rate or size limit.
   It runs one worker and unloads an idle model after `MACHINE_LEARNING_MODEL_TTL` (300 seconds by default).
   So the first request after a pause loads the model, and on a first use downloads it.
@@ -1661,10 +1662,14 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   A class is the clockwise quarter turn, 0, 90, 180, or 270, that makes the encoded image upright.
 - There is one per CLIP model name and Immich server version, kept in `state.db`.
   A scan with no classifier for its key trains one first, so the user never starts a training run.
+  With it are kept the ids of five reference assets from its training sample, and the service's answers for their unturned PNGs.
+  Each scan re-encodes those five, and where their median cosine to the kept answers falls below the model check's floor, it trains a new classifier.
+  So a change of the service's model files retires a classifier trained on the old ones, even where the stored embeddings were renewed to match.
 - **Training.**
   It samples up to 2,000 of the owner's assets that the owner-scoped read admits, carry no edit, and are not in the queue.
   It fetches each one's preview, `GET /assets/{id}/thumbnail` with `size=preview` and `edited=true`.
-  It sends the fetched bytes unturned, and the image turned 90, 180, and 270 degrees clockwise as lossless PNG.
+  It decodes the preview and sends it unturned and turned 90, 180, and 270 degrees clockwise, all four as lossless PNG.
+  One format for every class keeps the image format from becoming a feature that predicts the label.
   Each answer is labeled with the turn that undoes the one applied.
   The labels assume the sampled photos are upright.
   The few that are not are label noise, which a linear classifier tolerates, and the spike measures how much.
@@ -1673,14 +1678,19 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   The held-out accuracy is stored with the classifier and shown on the tab.
   A classifier below a floor accuracy (set by the spike) is not stored, and the scan ends naming its accuracy.
   So the next scan trains again on a new sample.
+- **Nothing to score.**
+  The scan first counts the owner's admitted assets with a `smart_search` row and no edit.
+  Where there are none, it ends saying there is nothing to score, before the model check or any training.
 - **The model check.**
-  Before it trains or scans, the scan re-encodes the unturned previews of 20 sampled assets with no edit.
+  Before it trains or scans, the scan re-encodes the unturned previews of up to 20 sampled assets with no edit, sent as fetched.
   It compares each answer to that asset's stored embedding.
   A median cosine below a floor (set by the spike), or a dimension that differs, ends the scan as a model mismatch.
   That catches a model or model-file change the config read alone cannot.
   The median is used so that one asset with a stale embedding cannot fail the check.
-  A library whose rows mix two model-file revisions passes where most rows match, and its minority is scored with a small error.
-  An owner with no `smart_search` row ends the scan before training, saying there is nothing to score.
+  A library whose rows mix two model-file revisions passes where most rows match.
+  Its minority rows then do not match the encoder, and the scan cannot tell which rows they are.
+  So a mis-rotated photo among them can be missed.
+  The scan reports the share of sampled assets below the floor, and the tab names Immich's remedy: running smart search again on all assets.
 
 **The scan.**
 
@@ -1694,7 +1704,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   Stage 1 is cheap, so every scan scores every such asset again.
   A candidate stage 2 already checked with the current classifier is skipped (State, below), so a later scan confirms only new candidates.
 - **Stage 2, confirming.**
-  For each candidate it fetches the edited preview and encodes it turned 0, 90, 180, and 270 degrees clockwise.
+  For each candidate it fetches the edited preview and encodes it turned 0, 90, 180, and 270 degrees clockwise, as PNG like the training images.
   The classifier gives, for the image turned by `r`, the probability `P_r(c)` that turn `c` makes it upright.
   If the photo needs turn `k`, the image turned by `r` needs `(k - r) mod 360`.
   So each `k` scores the sum over `r` of `log P_r((k - r) mod 360)`, and a softmax over the four scores gives `p(k)`.
@@ -1707,6 +1717,8 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   A proposal joins the queue by the source rules above, with source `clip`, its turn, and its confidence.
   Each confirmed candidate's `clip_checks` row, and its proposal where it has one, are written in one `state.db` transaction.
   So a stop or a restart never leaves a candidate marked checked whose proposal did not land.
+  A candidate whose proposal the source rules keep out, such as one whose asset has a change journaled since the mark, gets no row.
+  So a later scan considers it again.
   Stage 1's negatives get no row.
   The source list, the grid's source filter, its sort, and the per-source counts gain `clip`, sorted after `duplicates` (State and Routes).
 - **The client.**
@@ -1731,7 +1743,8 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   It answers 503 naming what is missing: the admin key, the grant, CLIP turned off, or an unreachable service.
   The duplicate scan keeps `POST /api/orientation/scan` and its own lock, since each source writes in its own transaction under the source rules.
 - `GET /api/orientation/clip` answers `{state, phase, done, total, added, updated, kept, error, classifier}`.
-  `phase` is `training`, `scoring`, or `confirming`, and `classifier` carries the model, version, and held-out accuracy.
+  `phase` is `checking` (the model check), `training`, `scoring`, or `confirming`.
+  `classifier` carries the model, version, and held-out accuracy.
 - `POST /api/orientation/clip/stop` stops it after the current request.
 - The scan is a background thread with a stop flag and a state document of its own, not a `merge` `Run`.
   A `Run` is bound to a `merge_journal` row and runs in `RunManager`'s one slot.
