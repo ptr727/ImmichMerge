@@ -121,7 +121,7 @@ export default function DetectionConfirm({ assets, status, onDone, onCancel }: P
           </>
         ) : (
           <>
-            Face detection will be {mode.dryRun ? "simulated" : "requested"} again for <span className="font-semibold">{what}</span>, on the edited
+            Face detection will be {mode.dryRun ? "simulated" : "requested"} again for <span className="font-semibold">{what}</span>, on the
             preview each shows below.
           </>
         )}
