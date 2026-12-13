@@ -307,7 +307,7 @@ Without `job.create`, a live request is off, though a dry run still works.
 Each photo then links to Immich, whose own menu holds the same action.
 
 The confirmation shows each photo's upright preview, and you confirm they are upright before it sends.
-It warns that faces the new detection does not overlap are deleted, with their people.
+It warns that machine-learning faces the new detection does not overlap are deleted, with their person assignment.
 It gives an upper bound on the faces on named people at risk, since manual faces are counted too.
 Below Immich 4.0.0, or where the version cannot be read, it also warns that most or all existing machine-learning faces on these photos are deleted.
 That is because the new boxes are stored in the edited space and rarely overlap the old ones.
