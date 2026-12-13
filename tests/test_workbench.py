@@ -1098,3 +1098,84 @@ def test_a_load_records_its_lookups_so_a_later_read_with_older_ones_reuses_them(
     assert bench.load().state == "ready"
     bench.refresh()
     assert [read.journaled for read in source.reads if read is not None] == [["lookup-1"], ["lookup-1"]]
+
+
+class AscendingLookupSource(DescendingLookupSource):
+    """A source whose each lookup answers a newer journal read than the one before."""
+
+    def prefetch_assignments(self) -> AssignmentPrefetch:
+        self.lookups += 1
+        return AssignmentPrefetch([f"lookup-{self.lookups}"], None, self.lookups)
+
+
+def test_a_read_that_met_a_loading_store_takes_its_lookups_again_once_ready(
+    corpus: Corpus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = AscendingLookupSource(FixtureSource(corpus.faces, corpus.assignments))
+    bench = Workbench(source)
+    assert bench.load().state == "ready"
+    source.reads.clear()
+    real_prefetch = bench._prefetch
+    calls: list[int] = []
+
+    def raced_prefetch() -> AssignmentPrefetch | None:
+        calls.append(1)
+        if len(calls) == 1:
+            return None
+        assert not bench._lock.locked()
+        return real_prefetch()
+
+    monkeypatch.setattr(bench, "_prefetch", raced_prefetch)
+    bench.refresh()
+    assert len(calls) == 2
+    assert source.lookups == 2
+    assert [read.journaled for read in source.reads if read is not None] == [["lookup-2"]]
+
+
+def test_a_read_on_a_store_that_is_not_ready_is_refused_without_taking_lookups(corpus: Corpus) -> None:
+    source = AscendingLookupSource(FixtureSource(corpus.faces, corpus.assignments))
+    bench = Workbench(source)
+    refused: list[type[BaseException]] = []
+
+    def read() -> None:
+        for call in (lambda: bench.search(corpus.largest_person[0], 0.6), lambda: bench.merge_view([], [])):
+            try:
+                call()
+            except NotReady:
+                refused.append(NotReady)
+
+    thread = threading.Thread(target=read, daemon=True)
+    thread.start()
+    thread.join(10)
+    assert not thread.is_alive(), "a read on a store that is not ready did not return"
+    assert refused == [NotReady, NotReady]
+    assert source.lookups == 0
+
+
+def test_a_read_that_found_the_store_ready_takes_its_lookups_once(corpus: Corpus) -> None:
+    source = AscendingLookupSource(FixtureSource(corpus.faces, corpus.assignments))
+    bench = Workbench(source)
+    assert bench.load().state == "ready"
+    assert source.lookups == 1
+    bench.refresh()
+    assert source.lookups == 2
+
+
+def test_a_read_retakes_its_lookups_at_most_once(corpus: Corpus, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = AscendingLookupSource(FixtureSource(corpus.faces, corpus.assignments))
+    bench = Workbench(source)
+    assert bench.load().state == "ready"
+    source.reads.clear()
+    calls: list[int] = []
+
+    def empty_prefetch() -> AssignmentPrefetch | None:
+        calls.append(1)
+        return None
+
+    monkeypatch.setattr(bench, "_prefetch", empty_prefetch)
+    thread = threading.Thread(target=bench.refresh, daemon=True)
+    thread.start()
+    thread.join(10)
+    assert not thread.is_alive(), "the retake did not stop"
+    assert len(calls) == 2
+    assert [read.journaled for read in source.reads if read is not None] == [["lookup-1"]]

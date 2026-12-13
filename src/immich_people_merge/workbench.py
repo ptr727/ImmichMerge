@@ -5,7 +5,8 @@ FastAPI runs its sync endpoints on a thread pool, so every access to either goes
 """
 
 import threading
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Literal, Protocol, cast
@@ -431,6 +432,27 @@ class Workbench:
             return None
         return self._source.prefetch_assignments()
 
+    @contextmanager
+    def _locked_prefetch(self) -> Iterator[AssignmentPrefetch | None]:
+        """Take the lookups outside the lock, then hold the lock for the read they belong to.
+
+        A read that found the store loading took none. If the load published before this read got the lock,
+        the lookups the load recorded may be older than this read. They are then taken again once, outside the lock.
+        A read that finds the store not ready still takes none and is refused under the lock.
+        """
+        for attempt in range(2):
+            taken = self._prefetch()
+            with self._lock:
+                if (
+                    attempt == 0
+                    and taken is None
+                    and self._state == "ready"
+                    and isinstance(self._source, PrefetchingSource)
+                ):
+                    continue
+                yield taken
+                return
+
     def _current_prefetch(self, taken: AssignmentPrefetch | None) -> AssignmentPrefetch | None:
         """The lookups to read with: the given ones, unless a read already applied lookups of a newer journal read.
 
@@ -509,8 +531,7 @@ class Workbench:
         if self._state in ("error", "cancelled"):
             self.start()
             return self._status
-        taken = self._prefetch()
-        with self._lock:
+        with self._locked_prefetch() as taken:
             store, _ = self._ready()
             self._reread(store, taken)
             del store
@@ -524,8 +545,7 @@ class Workbench:
         The `face_ids` of each person named in `every_face_of` is read from the source and holds the faces the store
         leaves out. Every other person's `face_ids` is its store faces, which need no source read of their own.
         """
-        taken = self._prefetch()
-        with self._lock:
+        with self._locked_prefetch() as taken:
             store, _ = self._ready()
             if self._reread(store, taken):
                 del store
@@ -557,8 +577,7 @@ class Workbench:
 
     def search(self, anchor_id: str, cap: float) -> Searched:
         """Re-read assignments and search, as one step, so the answer matches Immich as of this call."""
-        taken = self._prefetch()
-        with self._lock:
+        with self._locked_prefetch() as taken:
             store, engine = self._ready()
             if self._reread(store, taken):
                 del store, engine
