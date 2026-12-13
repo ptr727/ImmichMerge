@@ -75,6 +75,7 @@ def test_the_fixed_list_shows_each_fix_with_its_faces_counts_and_readiness(tmp_p
         "current_change_id": fix.id,
     }
     assert entry["edits_fingerprint"] == edits_fingerprint(stub.assets[A].edits)
+    assert entry["edited"] is True
     assert entry["ready"] is True and entry["redraw_expired"] is False and entry["ready_at"] is not None
     assert entry["faces"] == [
         {"face_id": FACE_1, "named": False, "journaled": True},

@@ -25,6 +25,7 @@ function fixedAsset(n: number, patch: Partial<FixedAsset> = {}): FixedAsset {
     width: 300,
     height: 400,
     edits_fingerprint: `fp-${n}`,
+    edited: true,
     change_id: n,
     current_change_id: n,
     ready_at: "2026-01-01T00:00:00+00:00",
