@@ -279,3 +279,14 @@ def test_the_assignments_read_takes_the_owner_from_the_prefetch_and_never_resolv
     assert calls == ["resolve", OWNER, OWNER, OWNER]
     with pytest.raises(ValueError, match="names the owner"):
         source.load_assignments(AssignmentPrefetch([], None))
+
+
+def test_the_locked_face_and_person_reads_never_resolve_the_owner() -> None:
+    def resolver() -> str:
+        raise AssertionError("a locked read must not look the owner up")
+
+    source = PostgresSource(DATABASE, resolver)
+    with pytest.raises(RuntimeError, match="resolved by the faces read"):
+        source.load_faces_by_id(["face-1"])
+    with pytest.raises(RuntimeError, match="resolved by the faces read"):
+        source.load_person_faces(["person-1"])
