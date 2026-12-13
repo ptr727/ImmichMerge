@@ -40,13 +40,17 @@ export function detectionWarnings(assets: readonly FixedAsset[], version: string
     ),
   ];
   const rotated = assets.filter((asset) => asset.rotated).length;
-  if (!editedSpaceStored(version) && rotated > 0) {
+  if (!editedSpaceStored(version)) {
     const subject = version === null ? "The Immich version could not be read, so it is taken as below 4.0.0." : `Immich ${version} is below 4.0.0.`;
+    if (rotated > 0) {
+      found.push(
+        listedWarning(
+          "below-4",
+          `${subject} On such a version a new box is stored in the edited space, so it rarely overlaps a face from before the fix, and most or all existing machine-learning faces on these photos are deleted. Immich's own views also draw the new boxes off their faces.${rotated === assets.length ? "" : ` This holds for the ${rotated} of ${assets.length} photos that still have a rotate edit, and not for the others.`}`,
+        ),
+      );
+    }
     found.push(
-      listedWarning(
-        "below-4",
-        `${subject} On such a version a new box is stored in the edited space, so it rarely overlaps a face from before the fix, and most or all existing machine-learning faces on these photos are deleted. Immich's own views also draw the new boxes off their faces.${rotated === assets.length ? "" : ` This holds for the ${rotated} of ${assets.length} photos that still have a rotate edit, and not for the others.`}`,
-      ),
       listedWarning(
         "undo",
         "Afterwards, while Immich is below 4.0.0, a fix that leaves a rotate edit cannot be undone once Immich stores new faces on its photo, since they are in an edited space. A fix that removed the photo's rotate edit can still be undone.",

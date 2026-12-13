@@ -98,8 +98,9 @@ describe("detectionWarnings", () => {
   it("scopes the below 4.0.0 warning to the photos that still have a rotate edit", () => {
     const keys = (assets: FixedAsset[], version: string | null) => detectionWarnings(assets, version).map((item) => item.key);
     const none = [fixedAsset(1, { rotated: false }), fixedAsset(2, { rotated: false })];
-    expect(keys(none, "3.4.2")).toEqual(["deleted"]);
-    expect(keys(none, null)).toEqual(["deleted"]);
+    expect(keys(none, "3.4.2")).toEqual(["deleted", "undo"]);
+    expect(keys(none, null)).toEqual(["deleted", "undo"]);
+    expect(keys(none, "4.0.0")).toEqual(["deleted"]);
     const all = detectionWarnings([fixedAsset(1), fixedAsset(2)], "3.4.2");
     expect(all.map((item) => item.key)).toEqual(["deleted", "below-4", "undo"]);
     expect(all[1].text).not.toContain("that still have a rotate edit");

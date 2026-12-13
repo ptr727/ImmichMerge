@@ -1768,7 +1768,8 @@ The detection confirmation says that machine-learning faces the new detection do
 It counts the faces on named people that are at risk, manual faces included, so the count is an upper bound and reads "Up to".
 On a version below 4.0.0 it also warns, without refusing, that most or all existing machine-learning faces on these assets are deleted.
 That warning counts only the photos that still have a rotate edit, since a photo whose fix cancelled its only rotate edit is read unrotated.
-With no such photo it shows no below 4.0.0 warning, and with some it names the count.
+With no such photo it shows no warning that the faces are deleted by that cause, and with some it names the count.
+The undo note stays whenever the version is below 4.0.0.
 It says too that a fix leaving a rotate edit cannot be undone while Immich stays below 4.0.0 and stores new faces on that photo.
 Those faces are in an edited space.
 A fix that removed the rotate edit can still be undone.
