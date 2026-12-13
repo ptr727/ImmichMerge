@@ -1761,10 +1761,11 @@ So the merge confirmation warns while the queue status (section 6) shows face de
 Where the admin key cannot read queues, it warns for an hour after the tool's last detection request instead.
 That request is the newest live one that may have reached Immich, so a `simulated` or `refused` one does not count.
 `GET /api/orientation/detection` answers the warning, which the merge confirmation reads.
-The detection confirmation says that faces the new detection does not overlap are deleted with their people.
+The detection confirmation says that machine-learning faces the new detection does not overlap are deleted with their people.
 It counts the faces on named people that are at risk, manual faces included, so the count is an upper bound and reads "Up to".
 On a version below 4.0.0 it also warns, without refusing, that most or all existing machine-learning faces on these assets are deleted.
-It says too that a fix leaving a rotate edit can no longer be undone afterwards, since the new faces are in an edited space.
+It says too that a fix leaving a rotate edit cannot be undone while Immich stays below 4.0.0.
+The new faces are in an edited space.
 A fix that removed the rotate edit can still be undone.
 A request whose version read fails warns as below 4.0.0 and journals no version.
 On such a version it says that the new boxes are stored in the edited space and show off their faces in Immich's own views.
