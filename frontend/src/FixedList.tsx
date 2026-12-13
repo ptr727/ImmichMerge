@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { ApiError, FIXED_PAGE, faceUrl, fixedImageUrl, immichLink, isAbort, messageOf, readFixed } from "./api";
-import DetectionConfirm, { detectionMode, fixedLabel } from "./DetectionDialog";
+import { ApiError, FIXED_PAGE, faceUrl, fixedImageUrl, immichLink, isAbort, messageOf, postJson, readFixed } from "./api";
+import DetectionConfirm, { detectionMode } from "./DetectionDialog";
 import { STORE_POLL_MS } from "./hooks";
 import { WarnIcon } from "./icons";
 import { formatCount, plural } from "./merge";
 import { buttonClass, primaryClass } from "./Modal";
+import { photoLabel } from "./SuspectCard";
 import type { FixedAsset, FixedFace, FixedPage, JobRequest, Status } from "./types";
 
 const FACES_SHOWN = 12;
@@ -79,12 +80,13 @@ interface CardProps {
   asset: FixedAsset;
   selected: boolean;
   externalUrl: string | null;
+  generation: number;
   onToggle: (asset: FixedAsset) => void;
 }
 
-function FixedCard({ asset, selected, externalUrl, onToggle }: CardProps) {
+function FixedCard({ asset, selected, externalUrl, generation, onToggle }: CardProps) {
   const link = immichLink(externalUrl, `/photos/${asset.asset_id}`);
-  const label = fixedLabel(asset);
+  const label = photoLabel(asset);
   const shown = asset.faces.slice(0, FACES_SHOWN);
   return (
     <article
@@ -132,7 +134,7 @@ function FixedCard({ asset, selected, externalUrl, onToggle }: CardProps) {
       {shown.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5" aria-label={`Faces of ${label}`}>
           {shown.map((face) => (
-            <FaceCrop key={face.face_id} face={face} />
+            <FaceCrop key={`${face.face_id}:${generation}`} face={face} />
           ))}
           {asset.faces.length > shown.length && <span className="text-xs text-muted">and {formatCount(asset.faces.length - shown.length)} more</span>}
         </div>
@@ -152,6 +154,7 @@ function FixedCard({ asset, selected, externalUrl, onToggle }: CardProps) {
 }
 
 interface ReadState {
+  generation: number;
   page: FixedPage | null;
   error: { status: number | null; detail: string } | null;
 }
@@ -175,11 +178,14 @@ interface Props {
 export default function FixedList({ lead, panel, status, externalUrl, refreshKey, runActive }: Props) {
   const [offset, setOffset] = useState(0);
   const [version, setVersion] = useState(0);
-  const [read, setRead] = useState<ReadState>({ page: null, error: null });
+  const [read, setRead] = useState<ReadState>({ generation: 0, page: null, error: null });
   const [selected, setSelected] = useState<Selection>(new Map());
   const [confirming, setConfirming] = useState(false);
   const [note, setNote] = useState<{ text: string; failed: boolean } | null>(null);
-  const refresh = useCallback(() => setVersion((previous) => previous + 1), []);
+  const reread = useCallback(() => setVersion((previous) => previous + 1), []);
+  const refresh = useCallback(() => {
+    void postJson("/api/refresh", {}).then(reread, reread);
+  }, [reread]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -191,13 +197,13 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
             setOffset(Math.max(0, Math.floor((page.total - 1) / FIXED_PAGE) * FIXED_PAGE));
             return;
           }
-          setRead({ page, error: null });
+          setRead((previous) => ({ generation: previous.generation + 1, page, error: null }));
           setSelected((previous) => reconcileSelection(previous, page.assets));
         },
         (error: unknown) => {
           if (isAbort(error)) return;
           const status = error instanceof ApiError ? error.status : null;
-          setRead((previous) => ({ page: previous.page, error: { status, detail: messageOf(error) } }));
+          setRead((previous) => ({ ...previous, error: { status, detail: messageOf(error) } }));
           if (status === 503) timer = setTimeout(load, STORE_POLL_MS);
         },
       );
@@ -218,7 +224,7 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
     });
   }, []);
 
-  const { page, error } = read;
+  const { generation, page, error } = read;
   const assets = useMemo(() => page?.assets ?? [], [page]);
   const readyHere = assets.filter((asset) => asset.ready);
   const chosen = [...selected.values()];
@@ -236,7 +242,7 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
     setConfirming(false);
     setSelected(new Map());
     setNote(detectionNote(rows, assetIds));
-    refresh();
+    reread();
   };
 
   return (
@@ -332,7 +338,7 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
         {assets.length > 0 && (
           <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(18rem, 1fr))" }} data-testid="fixed-grid">
             {assets.map((asset) => (
-              <FixedCard key={asset.asset_id} asset={asset} selected={selected.has(asset.asset_id)} externalUrl={externalUrl} onToggle={toggle} />
+              <FixedCard key={asset.asset_id} asset={asset} selected={selected.has(asset.asset_id)} externalUrl={externalUrl} generation={generation} onToggle={toggle} />
             ))}
           </div>
         )}

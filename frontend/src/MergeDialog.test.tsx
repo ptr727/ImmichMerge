@@ -64,12 +64,12 @@ const running: MergeRun = {
 const postsOf = (mock: ReturnType<typeof vi.fn>) => mock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "POST");
 
 describe("MergeDialog", () => {
-  it("closes on Cancel and on Esc without sending a request", () => {
+  it("closes on Cancel and on Esc without sending a request", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
     const onClose = vi.fn();
     render(<MergeDialog confirm={info} initialRun={null} lookup={new Map()} onClose={onClose} />);
-    expect(screen.getByRole("button", { name: "Merge 1 person" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Merge 1 person" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -99,7 +99,8 @@ describe("MergeDialog", () => {
       vi.fn(() => Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve(JSON.stringify({ detail: "A merge is already running" })) })),
     );
     render(<MergeDialog confirm={info} initialRun={null} lookup={new Map()} onClose={vi.fn()} />);
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Merge 1 person" })));
+    const mergeButton = await screen.findByRole("button", { name: "Merge 1 person" });
+    await act(async () => fireEvent.click(mergeButton));
     await waitFor(() => expect(screen.getByTestId("merge-refusal").textContent).toContain("A merge is already running"));
     expect(screen.getByRole("button", { name: "Show the running merge" })).toBeTruthy();
   });
@@ -116,7 +117,8 @@ describe("MergeDialog", () => {
     );
     const onClose = vi.fn();
     render(<MergeDialog confirm={info} initialRun={null} lookup={new Map()} onClose={onClose} />);
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Merge 1 person" })));
+    const mergeButton = await screen.findByRole("button", { name: "Merge 1 person" });
+    await act(async () => fireEvent.click(mergeButton));
     await act(async () => fireEvent.click(await screen.findByRole("button", { name: "Show the running merge" })));
     await waitFor(() =>
       expect(screen.getByTestId("merge-refusal").textContent).toBe("An Orientation tab apply run is active, so no merge can start until it ends."),
@@ -158,7 +160,8 @@ describe("MergeDialog", () => {
       ),
     );
     render(<MergeDialog confirm={info} initialRun={null} lookup={new Map()} onClose={vi.fn()} />);
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Merge 1 person" })));
+    const mergeButton = await screen.findByRole("button", { name: "Merge 1 person" });
+    await act(async () => fireEvent.click(mergeButton));
     await act(async () => fireEvent.click(await screen.findByRole("button", { name: "Show the running merge" })));
     await waitFor(() => expect(screen.getByTestId("merge-refusal").textContent).toBe("A face detection request is active, so no merge can start until it ends."));
     expect(screen.queryByTestId("merge-progress-text")).toBeNull();

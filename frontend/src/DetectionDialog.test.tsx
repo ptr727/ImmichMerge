@@ -76,19 +76,19 @@ describe("detectionWarnings", () => {
   it("counts the faces on named people at risk, and names the photos holding them", () => {
     const [deleted] = detectionWarnings([fixedAsset(1, { named_face_count: 2 }), fixedAsset(2), fixedAsset(3, { named_face_count: 1 })], "4.0.0");
     expect(deleted.key).toBe("deleted");
-    expect(deleted.text).toContain("Every other face on these photos is deleted with its person. 3 faces on named people are at risk.");
+    expect(deleted.text).toContain("Every other machine-learning face on these photos is deleted with its person assignment. Up to 3 faces on named people are at risk.");
     expect(deleted.items).toEqual(["Photo 000001 (2 named)", "Photo 000003 (1 named)"]);
-    expect(detectionWarnings([fixedAsset(1, { named_face_count: 1 })], "4.0.0")[0].text).toContain("1 face on named people is at risk.");
+    expect(detectionWarnings([fixedAsset(1, { named_face_count: 1 })], "4.0.0")[0].text).toContain("Up to 1 face on named people is at risk.");
     expect(detectionWarnings([fixedAsset(1)], "4.0.0")[0].text).toContain("No face on these photos sits on a named person.");
   });
 
-  it("warns below 4.0.0, or where the version is unread, that faces are lost and a fix leaving a rotate can no longer be undone", () => {
+  it("warns below 4.0.0, or where the version is unread, that faces are lost and a fix leaving a rotate cannot be undone while it stays there", () => {
     expect(detectionWarnings([fixedAsset(1)], "4.0.0").map((item) => item.key)).toEqual(["deleted"]);
     const below = detectionWarnings([fixedAsset(1)], "3.4.2");
     expect(below.map((item) => item.key)).toEqual(["deleted", "below-4", "undo"]);
     expect(below[1].text).toMatch(/^Immich 3\.4\.2 is below 4\.0\.0\. .*most or all existing machine-learning faces on these photos are deleted\. Immich's own views also draw the new boxes off their faces\.$/);
     expect(below[2].text).toBe(
-      "Afterwards a fix that leaves a rotate edit can no longer be undone once Immich stores new faces on its photo, since they are in an edited space. A fix that removed the photo's rotate edit can still be undone.",
+      "Afterwards, while Immich is below 4.0.0, a fix that leaves a rotate edit cannot be undone once Immich stores new faces on its photo, since they are in an edited space. A fix that removed the photo's rotate edit can still be undone.",
     );
     expect(detectionWarnings([fixedAsset(1)], null)[1].text).toMatch(/^The Immich version could not be read, so it is taken as below 4\.0\.0\. /);
   });

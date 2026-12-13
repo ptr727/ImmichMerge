@@ -388,22 +388,37 @@ export function usePeople(query: PeopleQuery, epoch = 0): PeopleListing {
 // Polls a run's state until the caller passes null, and stops with the component.
 // A failed poll is reported and retried.
 export function useMergePolling(runId: string | null, onState: (run: MergeRun) => void): string | null {
+  const onAnswer = useCallback(
+    (run: MergeRun) => {
+      onState(run);
+      return run.state === "running";
+    },
+    [onState],
+  );
+  return usePollLoop(runId === null ? null : `/api/merge/${encodeURIComponent(runId)}`, onAnswer, null);
+}
+
+function usePollLoop<T>(url: string | null, onAnswer: (value: T) => boolean, onMissing: (() => void) | null): string | null {
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    if (runId === null) return;
+    if (url === null) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const controller = new AbortController();
     const tick = () => {
-      getJson<MergeRun>(`/api/merge/${encodeURIComponent(runId)}`, controller.signal).then(
-        (run) => {
+      getJson<T>(url, controller.signal).then(
+        (value) => {
           if (!active) return;
           setError(null);
-          onState(run);
-          if (run.state === "running") timer = setTimeout(tick, MERGE_POLL_MS);
+          if (onAnswer(value)) timer = setTimeout(tick, MERGE_POLL_MS);
         },
         (failure: unknown) => {
           if (!active || isAbort(failure)) return;
+          if (onMissing !== null && failure instanceof HttpError && failure.status === 404) {
+            setError(null);
+            onMissing();
+            return;
+          }
           setError(messageOf(failure));
           timer = setTimeout(tick, MERGE_POLL_MS);
         },
@@ -415,45 +430,20 @@ export function useMergePolling(runId: string | null, onState: (run: MergeRun) =
       clearTimeout(timer);
       controller.abort();
     };
-  }, [runId, onState]);
+  }, [url, onAnswer, onMissing]);
   return error;
 }
 
 export function useCurrentRunPolling(active: boolean, onCurrent: (run: ActiveRun | null) => void): string | null {
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    if (!active) return;
-    let live = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const controller = new AbortController();
-    const tick = () => {
-      getJson<ActiveRun>("/api/merge/current", controller.signal).then(
-        (run) => {
-          if (!live) return;
-          setError(null);
-          onCurrent(run);
-          timer = setTimeout(tick, MERGE_POLL_MS);
-        },
-        (failure: unknown) => {
-          if (!live || isAbort(failure)) return;
-          if (failure instanceof HttpError && failure.status === 404) {
-            setError(null);
-            onCurrent(null);
-            return;
-          }
-          setError(messageOf(failure));
-          timer = setTimeout(tick, MERGE_POLL_MS);
-        },
-      );
-    };
-    timer = setTimeout(tick, MERGE_POLL_MS);
-    return () => {
-      live = false;
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [active, onCurrent]);
-  return error;
+  const onAnswer = useCallback(
+    (run: ActiveRun) => {
+      onCurrent(run);
+      return true;
+    },
+    [onCurrent],
+  );
+  const onMissing = useCallback(() => onCurrent(null), [onCurrent]);
+  return usePollLoop(active ? "/api/merge/current" : null, onAnswer, onMissing);
 }
 
 // Calls the handler on each hashchange or popstate.

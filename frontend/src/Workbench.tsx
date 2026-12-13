@@ -387,7 +387,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
     setOtherRun(null);
     setDialog((previous) => previous ?? { kind: "run", run, readOnly: false });
   }, []);
-  useCurrentRunPolling(otherRun !== null && isHeldRun(otherRun), onCurrent);
+  const slotError = useCurrentRunPolling(otherRun !== null && isHeldRun(otherRun), onCurrent);
   const mergeInfo = status ? mergeMode(status) : null;
   const canMerge = counts.visible.length > 0 && mergeInfo !== null && otherRun === null;
   // The merge target is the anchor of the result on screen, never the URL's, so no result means no merge.
@@ -403,15 +403,9 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
   useEffect(() => {
     const controller = new AbortController();
     // A 404 means no run is going, and any other failure leaves the workbench as it is.
-    getJson<ActiveRun>("/api/merge/current", controller.signal).then(
-      (run) => {
-        if (run.kind === "merge") setDialog((previous) => previous ?? { kind: "run", run, readOnly: false });
-        else setOtherRun(run);
-      },
-      () => undefined,
-    );
+    getJson<ActiveRun>("/api/merge/current", controller.signal).then(onCurrent, () => undefined);
     return () => controller.abort();
-  }, []);
+  }, [onCurrent]);
 
   const lookup = useMemo(() => (data ? new Map(data.candidates.map((candidate) => [candidate.id, candidate])) : NO_LOOKUP), [data]);
   // A run started from the confirmation reports on the candidates it held, which a result that arrived behind it may not list.
@@ -675,6 +669,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
       {otherRun !== null && (
         <p role="status" className="border-b border-line bg-warn-bg px-3 py-1.5 text-sm text-warn-fg" data-testid="other-run-note">
           {otherRunText(otherRun)}
+          {slotError !== null && ` Whether it has ended could not be read: ${slotError}`}
         </p>
       )}
       {banner !== null && (

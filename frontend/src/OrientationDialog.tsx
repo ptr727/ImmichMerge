@@ -4,7 +4,7 @@ import { ApiError, getJsonDetailed, immichLink, messageOf, postJson, suspectImag
 import { TILE, TileBadge, TileSheet } from "./ContactSheet";
 import { useCurrentRunPolling, useMergePolling } from "./hooks";
 import { CheckIcon, WarnIcon } from "./icons";
-import { formatCount, grants, heldRunName, isHeldRun, keyUnknown, plural, reasonText, shortId, untestedReason } from "./merge";
+import { DRY_RUN_REASON, formatCount, grants, heldRunName, isHeldRun, keyUnknown, plural, reasonText, shortId, unknownKeyBlock, untestedReason } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import { describeEdits, photoLabel, rotation, type ReviewEntry } from "./SuspectCard";
 import { useFaceSettings } from "./useFaceSettings";
@@ -40,17 +40,14 @@ export function editMode(status: Status): EditModeInfo {
   const missing = unknown ? [] : EDIT_PERMISSIONS.filter((permission) => !grants(status.key.permissions, permission));
   const dryRun = settingsDryRun || missing.length > 0;
   let reason: string | null = null;
-  if (settingsDryRun) reason = "dry_run is true in config/settings.json.";
+  if (settingsDryRun) reason = DRY_RUN_REASON;
   else if (missing.length > 0) {
     reason = `The API key lacks ${listOf(missing)}.`;
     if (missing.includes("asset.edit.delete")) reason += " Without it a fix to a photo with no edits could never be undone, so no fix is made live.";
   }
   let blocked: string | null = null;
   if (unknown) {
-    const cause = status.key.present
-      ? `The API key's permissions could not be read, so whether it holds ${listOf(EDIT_PERMISSIONS)} is unknown`
-      : "No API key is set (set IMMICH_API_KEY or IMMICH_API_KEY_FILE)";
-    blocked = `${cause}, so turning photos is off until that is resolved. Set dry_run to true in config/settings.json to simulate meanwhile.`;
+    blocked = unknownKeyBlock(status, listOf(EDIT_PERMISSIONS), "turning photos is off");
   } else if (!dryRun && !status.version_check.merge_allowed) {
     const remedy = "Set dry_run to true in config/settings.json to simulate, or set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true to turn photos anyway.";
     blocked = untestedReason(status.immich.version, status.version_check, "turning photos is off", remedy);
@@ -203,7 +200,7 @@ export function EditConfirm({ request, status, onStarted, onCancel }: ConfirmPro
   const [sending, setSending] = useState(false);
   const [refusal, setRefusal] = useState<SlotRefusal | null>(null);
   const onCurrent = useCallback((run: ActiveRun | null) => setRefusal(slotRefusal(run, onStarted)), [onStarted]);
-  useCurrentRunPolling(refusal?.held === true, onCurrent);
+  const slotError = useCurrentRunPolling(refusal?.held === true, onCurrent);
   const settings = useFaceSettings();
   const queues = settings.data?.queues ?? null;
   const detection = queues === null ? null : queues.some((queue) => queue.name === "faceDetection" && queue.running);
@@ -308,7 +305,10 @@ export function EditConfirm({ request, status, onStarted, onCancel }: ConfirmPro
       <TileSheet items={sheet} keyOf={sheetKey} tile={sheetTile} />
       {refusal !== null && (
         <div role="alert" data-testid="edit-refusal" className="space-y-2 rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
-          <p>{refusal.text}</p>
+          <p>
+            {refusal.text}
+            {refusal.held && slotError !== null && ` Whether it has ended could not be read: ${slotError}`}
+          </p>
           {refusal.attach !== null && (
             <button type="button" onClick={refusal.attach} className={buttonClass}>
               Show its progress

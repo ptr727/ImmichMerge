@@ -62,6 +62,15 @@ export function untestedReason(version: string | null, check: Status["version_ch
 
 export const keyUnknown = (status: Status): boolean => !status.key.present || status.key.permissions === null;
 
+export const DRY_RUN_REASON = "dry_run is true in config/settings.json.";
+
+export function unknownKeyBlock(status: Status, permissions: string, consequence: string): string {
+  const cause = status.key.present
+    ? `The API key's permissions could not be read, so whether it holds ${permissions} is unknown`
+    : "No API key is set (set IMMICH_API_KEY or IMMICH_API_KEY_FILE)";
+  return `${cause}, so ${consequence} until that is resolved. Set dry_run to true in config/settings.json to simulate meanwhile.`;
+}
+
 // The server decides the mode at the start of a run, so this only announces it in advance.
 // It blocks where the key is unknown with dry run off, since a re-read of the permissions at run start may then run live.
 export function mergeMode(status: Status): MergeModeInfo {
@@ -70,16 +79,13 @@ export function mergeMode(status: Status): MergeModeInfo {
   const unknown = !settingsDryRun && keyUnknown(status);
   const dryRun = settingsDryRun || (!unknown && !grants(permissions, "person.merge"));
   let reason: string | null = null;
-  if (settingsDryRun) reason = "dry_run is true in config/settings.json.";
+  if (settingsDryRun) reason = DRY_RUN_REASON;
   else if (dryRun) reason = "The API key lacks person.merge.";
   const check = status.version_check;
   const remedy = "Set dry_run to true in config/settings.json to simulate, or set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true to merge anyway.";
   let blocked: string | null = null;
   if (unknown) {
-    const cause = status.key.present
-      ? "The API key's permissions could not be read, so whether it holds person.merge is unknown"
-      : "No API key is set (set IMMICH_API_KEY or IMMICH_API_KEY_FILE)";
-    blocked = `${cause}, so merging is off until that is resolved. Set dry_run to true in config/settings.json to simulate meanwhile.`;
+    blocked = unknownKeyBlock(status, "person.merge", "merging is off");
   } else if (!dryRun && !check.merge_allowed) {
     blocked = untestedReason(status.immich.version, check, "merging is off", remedy);
   }

@@ -124,7 +124,7 @@ export function reconcile(review: Review, suspects: readonly Suspect[]): Review 
 export const acceptedEntries = (review: Review): ReviewEntry[] => [...review.values()].filter((entry) => entry.accepted);
 
 // How a photo is named in text, by the tail of its id as the run's rows show it.
-export const photoLabel = (suspect: Suspect): string => `Photo ${shortId(suspect.asset_id)}`;
+export const photoLabel = (suspect: Pick<Suspect, "asset_id">): string => `Photo ${shortId(suspect.asset_id)}`;
 
 export function describeSuspect(suspect: Suspect, entry: ReviewEntry | undefined): string {
   const parts = [photoLabel(suspect), `from ${sourceLabel(suspect.source).toLowerCase()}`];

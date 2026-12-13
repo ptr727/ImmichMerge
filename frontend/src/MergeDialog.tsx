@@ -58,15 +58,18 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
   const { chosen, mode } = info;
   const [sending, setSending] = useState(false);
   const [refusal, setRefusal] = useState<{ status: number | null; detail: string } | null>(null);
-  const [detection, setDetection] = useState<DetectionState | null>(null);
+  const [detection, setDetection] = useState<{ state: DetectionState | null; read: boolean }>({ state: null, read: false });
   useEffect(() => {
     const controller = new AbortController();
-    readDetection(controller.signal).then(setDetection, (error: unknown) => {
-      if (!isAbort(error)) setDetection(null);
-    });
+    readDetection(controller.signal).then(
+      (state) => setDetection({ state, read: true }),
+      (error: unknown) => {
+        if (!isAbort(error)) setDetection({ state: null, read: true });
+      },
+    );
     return () => controller.abort();
   }, []);
-  const detectionItem = detectionWarning(detection);
+  const detectionItem = detectionWarning(detection.state);
   const warnings = detectionItem === null ? mergeWarnings(chosen, info.hiddenSelected, mode) : [detectionItem, ...mergeWarnings(chosen, info.hiddenSelected, mode)];
 
   const send = () => {
@@ -98,8 +101,8 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
           <button type="button" onClick={onCancel} disabled={sending} className={buttonClass}>
             Cancel
           </button>
-          <button type="button" onClick={send} disabled={sending || mode.blocked !== null} className={primaryClass}>
-            {sending ? "Starting..." : confirmLabel(mode, chosen)}
+          <button type="button" onClick={send} disabled={sending || mode.blocked !== null || !detection.read} className={primaryClass}>
+            {sending ? "Starting..." : mode.blocked === null && !detection.read ? "Reading the queue..." : confirmLabel(mode, chosen)}
           </button>
         </>
       }

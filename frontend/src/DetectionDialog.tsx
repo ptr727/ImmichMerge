@@ -2,25 +2,21 @@ import { useState } from "react";
 import { ApiError, fixedImageUrl, messageOf, requestFaceDetection } from "./api";
 import { TILE, TileSheet } from "./ContactSheet";
 import { WarnIcon } from "./icons";
-import { formatCount, grants, keyUnknown, plural, shortId, untestedReason } from "./merge";
+import { DRY_RUN_REASON, formatCount, grants, keyUnknown, plural, unknownKeyBlock, untestedReason } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import { editedSpaceStored, type EditModeInfo } from "./OrientationDialog";
+import { photoLabel } from "./SuspectCard";
 import type { FixedAsset, JobRequest, Status } from "./types";
 
 export const DETECTION_PERMISSION = "job.create";
 const SHOWN_ITEMS = 5;
 
-export const fixedLabel = (asset: Pick<FixedAsset, "asset_id">): string => `Photo ${shortId(asset.asset_id)}`;
-
 export function detectionMode(status: Status): EditModeInfo {
   const dryRun = status.settings.dry_run;
-  if (dryRun) return { dryRun, reason: "dry_run is true in config/settings.json.", blocked: null };
+  if (dryRun) return { dryRun, reason: DRY_RUN_REASON, blocked: null };
   let blocked: string | null = null;
   if (keyUnknown(status)) {
-    const cause = status.key.present
-      ? `The API key's permissions could not be read, so whether it holds ${DETECTION_PERMISSION} is unknown`
-      : "No API key is set (set IMMICH_API_KEY or IMMICH_API_KEY_FILE)";
-    blocked = `${cause}, so face detection cannot be requested until that is resolved. Set dry_run to true in config/settings.json to simulate meanwhile.`;
+    blocked = unknownKeyBlock(status, DETECTION_PERMISSION, "face detection cannot be requested");
   } else if (!grants(status.key.permissions, DETECTION_PERMISSION)) {
     blocked = `The API key lacks ${DETECTION_PERMISSION}, which the face detection request needs. Each photo's menu in Immich holds the same action, and each photo here links to it.`;
   } else if (!status.version_check.merge_allowed) {
@@ -39,12 +35,12 @@ export interface DetectionWarning {
 
 export function detectionWarnings(assets: readonly FixedAsset[], version: string | null): DetectionWarning[] {
   const named = assets.reduce((sum, asset) => sum + asset.named_face_count, 0);
-  const atRisk = named === 0 ? "No face on these photos sits on a named person." : `${plural(named, "face", "faces")} on named people ${named === 1 ? "is" : "are"} at risk.`;
-  const labels = assets.filter((asset) => asset.named_face_count > 0).map((asset) => `${fixedLabel(asset)} (${formatCount(asset.named_face_count)} named)`);
+  const atRisk = named === 0 ? "No face on these photos sits on a named person." : `Up to ${plural(named, "face", "faces")} on named people ${named === 1 ? "is" : "are"} at risk.`;
+  const labels = assets.filter((asset) => asset.named_face_count > 0).map((asset) => `${photoLabel(asset)} (${formatCount(asset.named_face_count)} named)`);
   const found: DetectionWarning[] = [
     {
       key: "deleted",
-      text: `Immich keeps an existing face, and its person, only where a new box overlaps it. Every other face on these photos is deleted with its person. ${atRisk}`,
+      text: `Immich keeps an existing face, and its person, only where a new box overlaps it. Every other machine-learning face on these photos is deleted with its person assignment. ${atRisk}`,
       items: labels.slice(0, SHOWN_ITEMS),
       more: Math.max(0, labels.length - SHOWN_ITEMS),
     },
@@ -60,7 +56,7 @@ export function detectionWarnings(assets: readonly FixedAsset[], version: string
       },
       {
         key: "undo",
-        text: "Afterwards a fix that leaves a rotate edit can no longer be undone once Immich stores new faces on its photo, since they are in an edited space. A fix that removed the photo's rotate edit can still be undone.",
+        text: "Afterwards, while Immich is below 4.0.0, a fix that leaves a rotate edit cannot be undone once Immich stores new faces on its photo, since they are in an edited space. A fix that removed the photo's rotate edit can still be undone.",
         items: [],
         more: 0,
       },
@@ -76,7 +72,7 @@ const sheetKey = (asset: FixedAsset): string => asset.asset_id;
 const sheetTile = (asset: FixedAsset) => (
   <img
     src={fixedImageUrl(asset)}
-    alt={fixedLabel(asset)}
+    alt={photoLabel(asset)}
     width={TILE}
     height={TILE}
     decoding="async"
@@ -135,8 +131,8 @@ export default function DetectionConfirm({ assets, status, onDone, onCancel }: P
           </>
         ) : (
           <>
-            Face detection will be {mode.dryRun ? "simulated as requested" : "requested"} again for <span className="font-semibold">{what}</span>, on the
-            edited preview each shows below.
+            Face detection will be {mode.dryRun ? "simulated" : "requested"} again for <span className="font-semibold">{what}</span>, on the edited
+            preview each shows below.
           </>
         )}
       </p>

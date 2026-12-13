@@ -183,6 +183,21 @@ describe("FixedList", () => {
     expect(screen.queryByTestId("fixed-error")).toBeNull();
   });
 
+  it("reads the store's assignments on Refresh before it reads the list again, and retries a face crop that failed", async () => {
+    const { reads } = serve(() => answer(200, page));
+    const calls = vi.mocked(fetch).mock.calls;
+    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runActive={false} />);
+    await screen.findByRole("article", { name: "Photo 000001" });
+    const crop = () => screen.getByRole("article", { name: "Photo 000001" }).querySelector('[data-testid="fixed-face"] img[src*="face-a"]');
+    fireEvent.error(crop()!);
+    expect(crop()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(reads).toHaveLength(2));
+    const order = calls.map(([url]) => String(url)).filter((url) => url === "/api/refresh" || url.startsWith("/api/orientation/fixed"));
+    expect(order).toEqual([reads[0], "/api/refresh", reads[1]]);
+    await waitFor(() => expect(crop()).not.toBeNull());
+  });
+
   it("says when no photo is fixed", async () => {
     serve(() => answer(200, { total: 0, assets: [] }));
     render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runActive={false} />);
