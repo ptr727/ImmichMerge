@@ -195,7 +195,10 @@ def test_missing_configuration_is_still_unconfigured(
 
 
 class UnresolvedOwnerSource(FixtureBacked):
-    """A source whose faces were read without resolving the owner, so the first assignments read must."""
+    """A source whose faces were read without resolving the owner.
+
+    The first assignments read must then get the owner from the prefetch.
+    """
 
     def load_faces(self, checkpoint: Callable[[], None], expect: Callable[[int], None] | None = None) -> FaceSnapshot:
         return FixtureSource(self.corpus.faces, self.corpus.assignments).load_faces(checkpoint, expect)
