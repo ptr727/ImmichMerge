@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ApiError, FIXED_PAGE, faceUrl, fixedImageUrl, immichLink, isAbort, messageOf, readFixed } from "./api";
 import DetectionConfirm, { detectionMode } from "./DetectionDialog";
-import { useStore } from "./hooks";
+import { STORE_POLL_MS, useStore } from "./hooks";
 import { WarnIcon } from "./icons";
 import { formatCount, plural } from "./merge";
 import { buttonClass, primaryClass } from "./Modal";
 import { photoLabel } from "./SuspectCard";
-import type { FixedAsset, FixedFace, FixedPage, JobRequest, Status, StoreStatus } from "./types";
+import type { FixedAsset, FixedFace, FixedPage, JobRequest, Status, StoreState } from "./types";
 
 const FACES_SHOWN = 12;
 const PREVIEW = 112;
@@ -153,21 +153,29 @@ function FixedCard({ asset, selected, externalUrl, generation, onToggle }: CardP
   );
 }
 
+interface ReadError {
+  status: number | null;
+  detail: string;
+  storeState: StoreState | null;
+}
+
 interface ReadState {
   generation: number;
   page: FixedPage | null;
-  error: { status: number | null; detail: string } | null;
+  error: ReadError | null;
 }
 
-export function errorText(error: { status: number | null; detail: string }, store: StoreStatus | null): string {
+const RESTARTABLE: readonly (StoreState | undefined)[] = ["ready", "error", "cancelled"];
+
+export function errorText(error: ReadError): string {
   if (error.status !== 503) return `The fixed photos could not be read: ${error.detail}`;
-  switch (store?.state) {
-    case "ready":
-      return `The fixed photos cannot be listed yet: ${error.detail}. Refresh reads them again.`;
+  switch (error.storeState) {
+    case null:
+      return `The fixed photos cannot be listed: ${error.detail}`;
     case "cancelled":
       return "The fixed photos need the face store, whose load was cancelled. Refresh loads it again.";
     case "error":
-      return `The fixed photos need the face store, which failed to load: ${store.error ?? error.detail}. Refresh loads it again.`;
+      return `The fixed photos need the face store, which failed to load: ${error.detail}. Refresh loads it again.`;
     case "unconfigured":
       return "The fixed photos need the face store, which has no Immich database configured.";
     default:
@@ -192,12 +200,14 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
   const [confirming, setConfirming] = useState(false);
   const [note, setNote] = useState<{ text: string; failed: boolean } | null>(null);
   const store = useStore();
-  const { recheck } = store;
-  const listable = store.data?.state === "ready" || read.error?.status !== 503;
   const reread = useCallback(() => setVersion((previous) => previous + 1), []);
   const [refreshFailure, setRefreshFailure] = useState<string | null>(null);
   const refresh = () => {
     setRefreshFailure(null);
+    if (!RESTARTABLE.includes(store.data?.state)) {
+      reread();
+      return;
+    }
     void store.refresh().then((result) => {
       setRefreshFailure(result.error);
       reread();
@@ -208,24 +218,32 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
 
   useEffect(() => {
     const controller = new AbortController();
-    readFixed(offset, controller.signal).then(
-      (page) => {
-        if (page.assets.length === 0 && offset > 0) {
-          setOffset(Math.max(0, Math.floor((page.total - 1) / FIXED_PAGE) * FIXED_PAGE));
-          return;
-        }
-        setRead((previous) => ({ generation: previous.generation + 1, page, error: null }));
-        setSelected((previous) => reconcileSelection(previous, page.assets));
-      },
-      (error: unknown) => {
-        if (isAbort(error)) return;
-        const status = error instanceof ApiError ? error.status : null;
-        setRead((previous) => ({ ...previous, error: { status, detail: messageOf(error) } }));
-        if (status === 503) recheck();
-      },
-    );
-    return () => controller.abort();
-  }, [offset, version, refreshKey, recheck, listable]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = () => {
+      void readFixed(offset, controller.signal).then(
+        (page) => {
+          if (page.assets.length === 0 && offset > 0) {
+            setOffset(Math.max(0, Math.floor((page.total - 1) / FIXED_PAGE) * FIXED_PAGE));
+            return;
+          }
+          setRead((previous) => ({ generation: previous.generation + 1, page, error: null }));
+          setSelected((previous) => reconcileSelection(previous, page.assets));
+        },
+        (error: unknown) => {
+          if (isAbort(error)) return;
+          const status = error instanceof ApiError ? error.status : null;
+          const storeState = error instanceof ApiError ? error.storeState : null;
+          setRead((previous) => ({ ...previous, error: { status, detail: messageOf(error), storeState } }));
+          if (status === 503 && storeState === "loading") timer = setTimeout(load, STORE_POLL_MS);
+        },
+      );
+    };
+    load();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [offset, version, refreshKey]);
 
   const toggle = useCallback((asset: FixedAsset) => {
     setSelected((previous) => {
@@ -333,7 +351,7 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
         )}
         {error !== null && page !== null && (
           <p role="alert" data-testid="fixed-error" className="text-sm text-bad-fg">
-            {errorText(error, store.data)}
+            {errorText(error)}
           </p>
         )}
       </div>
@@ -341,7 +359,7 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         {error !== null && page === null && (
           <div role="alert" className="max-w-xl rounded-lg border border-bad-fg bg-bad-bg p-4 text-sm text-bad-fg" data-testid="fixed-error">
-            {errorText(error, store.data)}
+            {errorText(error)}
           </div>
         )}
         {total === 0 && (

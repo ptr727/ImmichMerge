@@ -222,12 +222,27 @@ describe("FixedList", () => {
   });
 
   it("says why the list cannot be read for each store state", () => {
-    const unavailable = { status: 503, detail: "Not ready" };
-    expect(errorText({ status: 500, detail: "Boom" }, null)).toBe("The fixed photos could not be read: Boom");
-    expect(errorText(unavailable, { ...storeStatus, state: "error", error: "Database unreachable" })).toBe(
+    expect(errorText({ status: 500, detail: "Boom", storeState: null })).toBe("The fixed photos could not be read: Boom");
+    expect(errorText({ status: 503, detail: "Database unreachable", storeState: "error" })).toBe(
       "The fixed photos need the face store, which failed to load: Database unreachable. Refresh loads it again.",
     );
-    expect(errorText(unavailable, { ...storeStatus, state: "ready" })).toBe("The fixed photos cannot be listed yet: Not ready. Refresh reads them again.");
+    expect(errorText({ status: 503, detail: "IMMICH_API_KEY is not set", storeState: null })).toBe("The fixed photos cannot be listed: IMMICH_API_KEY is not set");
+  });
+
+  it("reads the list again on Refresh while the store loads, without asking for a store refresh", async () => {
+    const { reads } = serve(
+      () => answer(503, { detail: { state: "loading", error: null } }),
+      undefined,
+      () => "loading",
+    );
+    const calls = vi.mocked(fetch).mock.calls;
+    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runActive={false} />);
+    await waitFor(() => expect(screen.getByTestId("fixed-error").textContent).toContain("still loading"));
+    const before = reads.length;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(reads.length).toBeGreaterThan(before));
+    expect(calls.some(([url]) => url === "/api/refresh")).toBe(false);
+    expect(screen.queryByTestId("store-error")).toBeNull();
   });
 
   it("shows a failed store refresh and holds the button while it runs", async () => {

@@ -1,4 +1,4 @@
-import type { AssetFaces, DetectionState, FixedAsset, FixedPage, JobRequest, Suspect, SuspectQuery } from "./types";
+import type { AssetFaces, DetectionState, FixedAsset, FixedPage, JobRequest, StoreState, Suspect, SuspectQuery } from "./types";
 
 // Gets past the face crops 0.1 served as immutable, and is never raised again.
 // A later crop-rule change raises the server's CROP_RULES_VERSION instead.
@@ -10,11 +10,14 @@ export const faceUrl = (faceId: string, size: 160 | 320): string =>
 export const assetUrl = (assetId: string, edit?: Pick<AssetFaces, "edited" | "edit_angle">): string =>
   `/img/asset/${encodeURIComponent(assetId)}?size=preview${edit?.edited ? `&edited=true&a=${edit.edit_angle}` : ""}`;
 
+const previewUrl = (assetId: string, edited: boolean, fingerprint: string): string =>
+  `/img/asset/${encodeURIComponent(assetId)}?size=preview${edited ? "&edited=true" : ""}&f=${encodeURIComponent(fingerprint)}`;
+
 // A suspect's edited preview, keyed by its edit fingerprint, so a change to the edits asks for a new URL.
 // Immich redraws the edited preview after an edit, so a URL read before that redraw can still hold the old picture.
 // An asset with no edits has no edited preview of its own, so it asks for the unedited one.
 export const suspectImageUrl = (suspect: Pick<Suspect, "asset_id" | "edits" | "edits_fingerprint">): string =>
-  `/img/asset/${encodeURIComponent(suspect.asset_id)}?size=preview${suspect.edits.length > 0 ? "&edited=true" : ""}&f=${encodeURIComponent(suspect.edits_fingerprint)}`;
+  previewUrl(suspect.asset_id, suspect.edits.length > 0, suspect.edits_fingerprint);
 
 export function suspectsUrl(query: SuspectQuery, offset: number, limit: number): string {
   const params = new URLSearchParams({ faces: query.faces, limit: String(limit), offset: String(offset) });
@@ -27,8 +30,7 @@ export const FIXED_PAGE = 100;
 
 export const fixedUrl = (offset: number, limit: number = FIXED_PAGE): string => `/api/orientation/fixed?limit=${limit}&offset=${offset}`;
 
-export const fixedImageUrl = (asset: Pick<FixedAsset, "asset_id" | "edits_fingerprint">): string =>
-  `/img/asset/${encodeURIComponent(asset.asset_id)}?size=preview&edited=true&f=${encodeURIComponent(asset.edits_fingerprint)}`;
+export const fixedImageUrl = (asset: Pick<FixedAsset, "asset_id" | "edits_fingerprint">): string => previewUrl(asset.asset_id, true, asset.edits_fingerprint);
 
 export class HttpError extends Error {
   readonly status: number;
@@ -42,12 +44,19 @@ export class HttpError extends Error {
 export class ApiError extends Error {
   readonly status: number;
   readonly detail: string;
-  constructor(status: number, detail: string) {
+  readonly storeState: StoreState | null;
+  constructor(status: number, detail: string, storeState: StoreState | null = null) {
     super(detail);
     this.status = status;
     this.detail = detail;
+    this.storeState = storeState;
   }
 }
+
+const storeStateOf = (body: unknown): StoreState | null => {
+  const detail = typeof body === "object" && body !== null && "detail" in body ? (body as { detail: unknown }).detail : null;
+  return typeof detail === "object" && detail !== null && "state" in detail && typeof (detail as { state: unknown }).state === "string" ? (detail as { state: StoreState }).state : null;
+};
 
 // FastAPI answers a string, a list of validation items, or the store's {state, error} object.
 export function detailText(body: unknown, status: number): string {
@@ -72,7 +81,7 @@ async function readAnswer<T>(response: Response): Promise<T> {
   } catch {
     parsed = null;
   }
-  if (!response.ok) throw new ApiError(response.status, detailText(parsed, response.status));
+  if (!response.ok) throw new ApiError(response.status, detailText(parsed, response.status), storeStateOf(parsed));
   return parsed as T;
 }
 

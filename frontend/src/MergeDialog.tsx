@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, faceUrl, getJson, isAbort, messageOf, postJson, readDetection } from "./api";
 import ContactSheet from "./ContactSheet";
 import { CheckIcon, WarnIcon } from "./icons";
-import { useMergePolling, usePersonName } from "./hooks";
+import { useCurrentRunPolling, useMergePolling, usePersonName } from "./hooks";
 import {
   buildRequest,
   confirmLabel,
@@ -83,14 +83,19 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
     });
   };
   // Only a merge run opens the merge progress view; a run of another kind is named instead, and offers no view.
+  const [held, setHeld] = useState(false);
+  const onCurrent = useCallback(
+    (run: ActiveRun | null) => {
+      setHeld(run !== null && isHeldRun(run));
+      if (run === null) setRefusal(null);
+      else if (run.kind === "merge") onStarted(run);
+      else setRefusal({ status: null, detail: otherRunText(run) });
+    },
+    [onStarted],
+  );
+  const slotError = useCurrentRunPolling(held, onCurrent);
   const showRunning = () => {
-    getJson<ActiveRun>("/api/merge/current").then(
-      (run) => {
-        if (run.kind === "merge") onStarted(run);
-        else setRefusal({ status: null, detail: otherRunText(run) });
-      },
-      (error: unknown) => setRefusal({ status: null, detail: messageOf(error) }),
-    );
+    getJson<ActiveRun>("/api/merge/current").then(onCurrent, (error: unknown) => setRefusal({ status: null, detail: messageOf(error) }));
   };
 
   return (
@@ -150,7 +155,10 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
       <ContactSheet candidates={chosen} />
       {refusal !== null && (
         <div role="alert" data-testid="merge-refusal" className="space-y-2 rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
-          <p>{refusal.detail}</p>
+          <p>
+            {refusal.detail}
+            {held && slotError !== null && ` Whether it has ended could not be read: ${slotError}`}
+          </p>
           {refusal.status === 409 && (
             <button type="button" onClick={showRunning} className={buttonClass}>
               Show the running merge
