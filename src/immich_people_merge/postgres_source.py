@@ -272,6 +272,7 @@ class PostgresSource:
     `journaled` names the assets the Orientation tab's journal holds a landed change for. Where it names any, an
     assignments read also fingerprints their edit lists and reads the Immich version through `server_version`.
     Both hooks can be slow, so `prefetch_assignments` runs them ahead of the read.
+    So does the owner lookup, which can retry for minutes before the first read has resolved it.
     A caller that holds a lock runs it before taking the lock, and passes its answer to `load_assignments`.
     """
 
@@ -329,6 +330,12 @@ class PostgresSource:
             self._owner = owner
             return owner
 
+    def _resolved_owner(self) -> str:
+        """The owner a read that may run under a lock uses. It never looks the owner up, so it cannot retry."""
+        if self._owner is None:
+            raise RuntimeError("The owner is resolved by the faces read or the prefetch, before a locked read")
+        return self._owner
+
     def _back_off(self, seconds: float, checkpoint: Callable[[], None]) -> None:
         checkpoint()
         end = self._clock() + seconds
@@ -354,7 +361,7 @@ class PostgresSource:
     def load_faces_by_id(self, face_ids: Sequence[str]) -> FaceSnapshot:
         """The named faces that are still store faces, with no spare rows."""
         ids = list(face_ids)
-        owner = self._owner_id(lambda: None)
+        owner = self._resolved_owner()
         with (
             connect_read_only(self._url) as conn,
             conn.cursor() as cur,
@@ -368,7 +375,7 @@ class PostgresSource:
         A hidden face, a face on an archived or trashed asset, and a face with no embedding are all included.
         """
         ids = list(person_ids)
-        owner = self._owner_id(lambda: None)
+        owner = self._resolved_owner()
         faces: dict[str, list[str]] = {person_id: [] for person_id in ids}
         with connect_read_only(self._url) as conn:
             for group, face in conn.execute(PERSON_FACES_SQL, (owner, ids)).fetchall():
@@ -376,22 +383,25 @@ class PostgresSource:
         return faces
 
     def prefetch_assignments(self) -> AssignmentPrefetch:
-        """The journaled assets, and the Immich version where any is journaled. It reads no Postgres."""
+        """The owner, the journaled assets, and the Immich version where any is journaled. It reads no Postgres."""
+        owner = self._owner_id(lambda: None)
         with self._sequence_lock:
             journaled = sorted(self._journaled())
             self._sequence += 1
             sequence = self._sequence
-        return AssignmentPrefetch(journaled, self._server_version() if journaled else None, sequence)
+        return AssignmentPrefetch(journaled, self._server_version() if journaled else None, sequence, owner)
 
     def load_assignments(self, prefetched: AssignmentPrefetch | None = None) -> AssignmentSnapshot:
         """The owner's people, the person of every store face, None for a loose one, and the rotate-edited assets.
 
         It also holds the edit fingerprint of each journaled asset, and the Immich version where any is journaled.
-        Where `prefetched` is given it supplies both, and the read looks nothing up outside Postgres.
+        Where `prefetched` is given it supplies the owner and both, and the read looks nothing up outside Postgres.
         """
-        owner = self._owner_id(lambda: None)
         if prefetched is None:
             prefetched = self.prefetch_assignments()
+        owner = prefetched.owner
+        if owner is None:
+            raise ValueError("The assignments read needs the prefetch of a Postgres source, which names the owner")
         journaled = list(prefetched.journaled)
         with connect_read_only(self._url) as conn:
             people = [

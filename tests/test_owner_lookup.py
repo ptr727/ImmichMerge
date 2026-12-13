@@ -1,5 +1,6 @@
 """The face owner is resolved inside the load, so an Immich that is down at startup only delays the load."""
 
+import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -191,3 +192,104 @@ def test_missing_configuration_is_still_unconfigured(
     assert no_key.status().state == "unconfigured"
     no_database, _ = wire(tmp_path, corpus, Immich("ok"), FakeClock(), monkeypatch, database_url=None)
     assert no_database.status().state == "unconfigured"
+
+
+class UnresolvedOwnerSource(FixtureBacked):
+    """A source whose faces were read without resolving the owner.
+
+    The first assignments read must then get the owner from the prefetch.
+    """
+
+    def load_faces(self, checkpoint: Callable[[], None], expect: Callable[[int], None] | None = None) -> FaceSnapshot:
+        return FixtureSource(self.corpus.faces, self.corpus.assignments).load_faces(checkpoint, expect)
+
+    def load_assignments(self, prefetched: AssignmentPrefetch | None = None) -> AssignmentSnapshot:
+        assert prefetched is not None
+        assert prefetched.owner == OWNER
+        self.owners_read.append(prefetched.owner)
+        return self.corpus.assignments
+
+
+def test_a_stalled_owner_lookup_does_not_hold_the_lock_and_its_answer_reaches_the_read(corpus: Corpus) -> None:
+    entered, release = threading.Event(), threading.Event()
+
+    armed = threading.Event()
+
+    def resolver() -> str:
+        if armed.is_set():
+            entered.set()
+            assert release.wait(10)
+        return OWNER
+
+    source = UnresolvedOwnerSource(DATABASE, resolver)
+    source.corpus, source.owners_read = corpus, []
+    bench = Workbench(source)
+    assert bench.load().state == "ready"
+    source._owner = None  # pyright: ignore[reportPrivateUsage]
+    source.owners_read.clear()
+    armed.set()
+    anchor = corpus.largest_person[0]
+    search = threading.Thread(target=bench.search, args=(anchor, 0.6))
+    search.start()
+    try:
+        assert entered.wait(10)
+        done = threading.Event()
+
+        def other_route() -> None:
+            bench.people()
+            done.set()
+
+        threading.Thread(target=other_route).start()
+        assert done.wait(5), "the owner lookup holds the workbench lock"
+        assert source.owners_read == []
+    finally:
+        release.set()
+        search.join(10)
+    assert not search.is_alive()
+    assert source.owners_read == [OWNER]
+
+
+def test_the_assignments_read_takes_the_owner_from_the_prefetch_and_never_resolves(
+    corpus: Corpus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+
+    def resolver() -> str:
+        calls.append("resolve")
+        return OWNER
+
+    class Conn:
+        def __enter__(self) -> Conn:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+        def execute(self, sql: str, params: tuple[Any, ...] = ()) -> Conn:
+            calls.append(params[0])
+            return self
+
+        def fetchall(self) -> list[Any]:
+            return []
+
+    monkeypatch.setattr("immich_people_merge.postgres_source.connect_read_only", lambda url: Conn())
+    source = PostgresSource(DATABASE, resolver)
+    prefetched = source.prefetch_assignments()
+    assert calls == ["resolve"]
+    source._owner = None  # pyright: ignore[reportPrivateUsage]
+    snapshot = source.load_assignments(prefetched)
+    assert snapshot.people == []
+    assert calls == ["resolve", OWNER, OWNER, OWNER]
+    with pytest.raises(ValueError, match="names the owner"):
+        source.load_assignments(AssignmentPrefetch([], None))
+
+
+def test_the_locked_face_and_person_reads_never_resolve_the_owner() -> None:
+    def resolver() -> str:
+        raise AssertionError("a locked read must not look the owner up")
+
+    source = PostgresSource(DATABASE, resolver)
+    with pytest.raises(RuntimeError, match="resolved by the faces read"):
+        source.load_faces_by_id(["face-1"])
+    with pytest.raises(RuntimeError, match="resolved by the faces read"):
+        source.load_person_faces(["person-1"])
