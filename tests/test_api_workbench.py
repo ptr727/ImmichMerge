@@ -18,7 +18,7 @@ from synthetic import Corpus
 from synthetic_images import identity_look
 
 from immich_people_merge import state
-from immich_people_merge.api import Dependencies
+from immich_people_merge.api import VERSION_FAILURE_TTL, VERSION_TTL, Dependencies, VersionCache
 from immich_people_merge.candidates import CandidateEngine
 from immich_people_merge.face_store import (
     AssetEdit,
@@ -1017,3 +1017,51 @@ def test_refresh_refuses_a_body_a_cross_site_form_could_send(
     assert client.post("/api/refresh", **kwargs).status_code == 422
     assert client.get("/api/store").json()["assignment_generation"] == 0
     assert client.post("/api/refresh", json={}).json()["assignment_generation"] == 1
+
+
+def test_the_version_cache_makes_one_call_per_burst_and_keeps_a_failure_briefly() -> None:
+    now = [0.0]
+    answers: list[str | None] = ["3.4.2", None, "3.5.0"]
+    calls: list[int] = []
+
+    def read() -> str | None:
+        calls.append(1)
+        return answers[len(calls) - 1]
+
+    cache = VersionCache(read, lambda: now[0])
+    assert [cache() for _ in range(5)] == ["3.4.2"] * 5
+    assert len(calls) == 1
+    now[0] = VERSION_TTL + 1
+    assert cache() is None
+    now[0] += VERSION_FAILURE_TTL - 1
+    assert cache() is None
+    assert len(calls) == 2
+    now[0] += 2
+    assert cache() == "3.5.0"
+    assert len(calls) == 3
+
+
+def test_landed_asset_ids_are_kept_until_the_journal_is_written(tmp_path: Path) -> None:
+    config_dir = tmp_path / "config"
+    queries: list[str] = []
+    real_open = state.open_state
+
+    def counting(path: Path) -> Any:
+        queries.append("open")
+        return real_open(path)
+
+    state.open_state = counting  # pyright: ignore[reportAttributeAccessIssue]
+    try:
+        assert state.landed_asset_ids(config_dir) == frozenset()
+        assert state.landed_asset_ids(config_dir) == frozenset()
+        assert len(queries) == 1
+        change = journal(config_dir, "asset-1", ROTATED, [], "verified")
+        journal(config_dir, "asset-2", ROTATED, [], "refused")
+        before = len(queries)
+        assert state.landed_asset_ids(config_dir) == {"asset-1"}
+        assert state.landed_asset_ids(config_dir) == {"asset-1"}
+        assert len(queries) == before + 1
+        state.set_change_outcome(config_dir, change, "failed", None)
+        assert state.landed_asset_ids(config_dir) == frozenset()
+    finally:
+        state.open_state = real_open  # pyright: ignore[reportAttributeAccessIssue]

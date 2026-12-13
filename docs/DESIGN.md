@@ -253,7 +253,10 @@ Ideas worth borrowing are the audit log and backup discipline of Face Workbench,
    It shows every ML face option, explains what each does to existing data, and says what to run after a change (section 6).
 8. **An Orientation tab.**
    It finds photos stored the wrong way up and fixes them with a gated rotate edit that can be undone exactly.
-   Below 4.0.0, or with the version unread, undo of a fix that left a rotate edit ends once Immich stores a face detected after it.
+   Below 4.0.0, or with the version unread, undo of a fix that left a rotate edit is refused.
+   That holds while Immich stores any face after the fix, detected or added by hand.
+   Deleting every such face allows the undo again.
+   A hand-drawn box is drawn on the rotated image, so undo would misplace it.
    A detection that finds no face leaves the undo allowed, and a fix that removed the rotate edit stays undoable.
    It then detects their faces again (section 14).
 
@@ -1386,7 +1389,13 @@ No `v4.0.0` tag existed yet.
   That covers the clockwise rotate angle and the edited-thumbnail job updating `asset.width` and `asset.height`.
   It also covers `refresh-faces` on a rotate-edited asset at 3.4.2 and 4.0.
   Also that `POST /assets/jobs` needs no admin key, which the controller states and no test has confirmed.
-  Also whether the readiness baseline's `GET /assets/{id}/thumbnail?size=preview&edited=true` answers an image for an asset with no edits, since a 404 skips every first apply as `read failed`.
+- **The readiness baseline's edited preview for an asset with no edits.**
+  Checked on Immich v3.4.2 and recorded on #6.
+  `GET /assets/{id}/thumbnail?size=preview&edited=true` for an asset with no edits answers the original preview, not a 404.
+  The answer is a 200 with identical bytes.
+  So a first apply is not skipped as `read failed` on 3.4.2.
+  The 4.0.0 half of the check is owned by #37.
+  #166 depended on it and was closed on 2026-12-13 as not needed.
 
 ## 13. README Requirements
 
@@ -1689,8 +1698,9 @@ A face the change journaled is taken as pre-edit.
 Below 4.0.0 no change is made over a face the size test places in an edited space.
 Where the size test cannot tell, after a half-turn edit or on a square or unsized photo, that face can be in an edited space.
 So its crop is cut wrong with no warning, the gap section 5 already names, and the README states it.
-A face it did not journal was detected after it, in the space of the asset's live edits.
-The tool's request or Immich's own action may have run that detection.
+A face it did not journal was stored after it, detected or added by hand, in the space of the asset's live edits.
+The tool's request or Immich's own action may have run that detection, or a person may have drawn the face by hand in Immich.
+A box drawn by hand is drawn on the edited image, so below 4.0.0 it is in that space as well.
 That fails after a round trip in Immich's own editor, where the rotate is removed, faces are detected, and the same rotate returns.
 The change is then current again, so those faces are taken as edited although they were detected unedited.
 Their crops are cut wrong with no warning, and they refuse an apply or undo as `edited-space faces`.
@@ -1698,13 +1708,16 @@ That gap is accepted over the size test's.
 The size test misjudges the journaled faces until Immich updates the asset's size.
 It also misjudges later faces for good, on a half turn or a square photo, which is the stronger reason to keep the journal.
 On an asset with no current change, the size test decides.
-A face it places in the edited space was detected after an edit made in Immich's own editor.
+A face it places in the edited space was stored after an edit made in Immich's own editor.
 Either kind, where the live edits hold a rotate, is in a space no edit describes once they change again.
 So the undo, and any apply to that asset, is refused as `edited-space faces` while the asset holds one.
 The refusal names the faces, and the asset's link to Immich, whose own editor still makes the change.
 A run whose version read fails takes the version as below 4.0.0, the side that refuses.
 That happens in a dry run, or where `PEOPLEMERGE_ALLOW_UNTESTED_VERSION` lifts the version gate.
-On 4.0.0 and later they go ahead, and the confirmation warns that those faces were detected on an edited photo.
+On 4.0.0 and later a detected face goes ahead, and the confirmation warns that it was detected on an edited photo.
+That warning says nothing of a face added by hand.
+On 4.0.0 and later the tool treats a face added by hand like a detected one and goes ahead.
+Where Immich stores such a face there is unverified, and issue 37 tracks it.
 A face detected before an Immich upgrade from below 4.0.0 is read at the newer version, since Immich stores no detection version.
 The tool's own detection requests journal the version in `immich_job_requests`, but no rule reads it, so it decides no face's space.
 The README names that case.
@@ -1749,8 +1762,8 @@ The reasons are `not a fix`, `pending redraw`, and `redraw expired`.
 A start meanwhile is refused with 409, as "A face detection request is active".
 Each request is journaled in `immich_job_requests` as `pending`, with the Immich version, before it is sent.
 Its outcome is then `sent`, `refused`, `unknown`, or `simulated` for a dry run.
-A chunk Immich answers with an error below 500 is `refused`.
-A chunk with no answer or a 5xx answer is `unknown`, since Immich may have queued it.
+A chunk Immich answers with an error from 400 to 499 is `refused`.
+A chunk with no answer, or an answer other than 204 and 400 to 499, is `unknown`, since Immich may have queued it.
 A refused chunk leaves the chunks after it to be sent with their own outcomes.
 An `unknown` chunk ends the request, so the chunks after it are neither journaled nor sent.
 So a slow Immich holds the slot for one timeout rather than one for each chunk.
@@ -1766,12 +1779,17 @@ That request is the newest live one that may have reached Immich, so a `simulate
 `GET /api/orientation/detection` answers the warning, which the merge confirmation reads.
 The detection confirmation says that machine-learning faces the new detection does not overlap are deleted with their person assignment.
 It counts the faces on named people that are at risk, manual faces included, so the count is an upper bound and reads "Up to".
-On a version below 4.0.0 it also warns, without refusing, that most or all existing machine-learning faces on these assets are deleted.
+On a version below 4.0.0 it also warns, without refusing, about the assets that still have an edit, crop and mirror included.
+Most or all existing machine-learning faces on those assets are deleted.
+A photo whose fix left no edit at all is read unedited, so it is not counted.
+With no such photo the confirmation shows no such warning, and with only some it says how many of the photos it holds for.
+Where that warning shows, it says that the new boxes are stored in the edited space and show off their faces in Immich's own views.
+Where it does not, the undo note opens with the sentence saying the version is below 4.0.0 or could not be read.
 It says too that a fix leaving a rotate edit cannot be undone while Immich stays below 4.0.0 and stores new faces on that photo.
+That note shows whenever the version is below 4.0.0.
 Those faces are in an edited space.
 A fix that removed the rotate edit can still be undone.
 A request whose version read fails warns as below 4.0.0 and journals no version.
-On such a version it says that the new boxes are stored in the edited space and show off their faces in Immich's own views.
 
 **The crop rules learn the space of these faces from the journal.**
 Below 4.0.0, on an asset with a current change, the rule under Apply decides each face's space rather than section 5's size test.
@@ -1824,7 +1842,7 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only.
 | `POST /api/orientation/undo` | `{asset_ids}` starts an undo run of each asset's fix, with the same answers as apply |
 | `GET /api/orientation/changes?asset_id=&limit=` | Journal rows newest first, with their ids, outcomes, and whether each is an asset's fix. Each also carries its before and after lists, its face ids, `undo_of`, `ready_at`, and whether its redraw expired. `limit` is 1 to 500 with a default of 50 |
 | `GET /api/orientation/fixed?limit=&offset=` | `{total, assets}`, the fixed assets newest fix first, each with its size, edit fingerprint, fix's `change_id`, and `current_change_id`. `edited` says whether any edit remains, which decides whether its preview is the edited one. Each also has its current change's `ready_at` and `redraw_expired`, and `ready`, which says whether the detection request would take it. `faces` lists each face with `named` and `journaled`, beside `face_count`, `named_face_count`, and `journaled_face_count`. `limit` is 1 to 500 with a default of 100. Only assets the owner-scoped read still admits are listed. 503 until the store is ready |
-| `POST /api/orientation/refresh-faces` | `{asset_ids}` sends the detection request, gated as above, and answers a journal row for each chunk it reached. An asset in no row was not sent, since an `unknown` chunk, one with no answer or a 5xx answer, ended the request. 403 for a live request on an untested version, or where the key's permissions are unread or lack `job.create`. 409 for an asset that is not a ready fix, or while any run is active. 422 for a repeated id or one that is not a UUID |
+| `POST /api/orientation/refresh-faces` | `{asset_ids}` sends the detection request, gated as above, and answers a journal row for each chunk it reached. An asset in no row was not sent, since an `unknown` chunk ended the request. That is a chunk with no answer or an answer other than 204 and 400 to 499. 403 for a live request on an untested version, or where the key's permissions are unread or lack `job.create`. 409 for an asset that is not a ready fix, or while any run is active. 422 for a repeated id or one that is not a UUID |
 | `GET /api/orientation/detection` | `{running, last_request_at, warn}`, the merge confirmation's warning. `running` is the queue status's face detection, `null` where the admin key cannot read queues. `last_request_at` is the newest live request that may have reached Immich |
 
 An apply or undo run is read through the merge run routes, `GET /api/merge/current`, `GET /api/merge/{run_id}`, its stop route, and `GET /api/merges`, which gains a `kind` filter.

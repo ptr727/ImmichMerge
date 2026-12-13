@@ -284,10 +284,12 @@ An edit you make later in Immich's own editor ends the fix, and the suspect show
 
 Below Immich 4.0.0, or where the version cannot be read, Immich stores a face detected on an edited photo in the edited space.
 So a fix that leaves a rotate edit cannot be undone once such a face exists, and the card says so.
-Undo then lasts only until Immich stores a face detected after the fix.
+Undo then lasts only while Immich stores no face after the fix, whether detected or added by hand in Immich.
+Deleting every such face in Immich allows the undo again.
+A box drawn by hand is drawn on the rotated image, so undo would misplace it.
 A detection that finds no face leaves the undo allowed.
 A fix that removed a rotate edit can still be undone.
-On 4.0.0 and later Immich stores those faces in the unedited space, and the undo goes ahead, with a warning on the confirmation.
+On 4.0.0 and later Immich stores a detected face in the unedited space, and the undo goes ahead, with a warning on the confirmation.
 
 ### Detecting Faces Again
 
@@ -296,7 +298,8 @@ A photo is ready once Immich has drawn its new preview, since detection on the o
 A preview not seen within 24 hours is recorded as expired, and detection then refuses the photo as `redraw expired`.
 "Detect faces again" asks Immich to run face detection on the photos you pick, and only photos this tool fixed are ever sent.
 It sends `POST /api/assets/jobs` with `refresh-faces`, one request for each chunk of 100 photos, and does not wait for the job.
-A chunk Immich does not answer, or answers with a 5xx error, ends the request, and the later chunks are not sent.
+A chunk is refused only where Immich answers 400 to 499. A chunk Immich does not answer, or answers with anything but 204 or 400 to 499, ends the request.
+The later chunks are not sent.
 It is refused while a merge or orientation run is active, and a dry run only simulates it.
 A live request is also refused on an untested Immich version, and where Immich does not report the key's permissions.
 Refresh then brings the newly detected faces into the tool.
@@ -309,10 +312,13 @@ Each photo then links to Immich, whose own menu holds the same action.
 The confirmation shows each photo's upright preview, and you confirm they are upright before it sends.
 It warns that machine-learning faces the new detection does not overlap are deleted, with their person assignment.
 It gives an upper bound on the faces on named people at risk, since manual faces are counted too.
-Below Immich 4.0.0, or where the version cannot be read, it also warns that most or all existing machine-learning faces on these photos are deleted.
+Below Immich 4.0.0, or where the version cannot be read, it also warns about the photos that still have an edit.
+Most or all existing machine-learning faces on them are deleted.
 That is because the new boxes are stored in the edited space and rarely overlap the old ones.
 Immich's own views draw those boxes off their faces.
+A photo whose fix left no edit is not counted, and a mixed selection says how many photos the warning holds for.
 It adds that the fix can then no longer be undone while a rotate edit remains.
+That note shows on such a version even where no photo has an edit, and then it opens with the version.
 The merge confirmation warns while Immich's queue status shows face detection running.
 Where the admin key cannot read queues, it warns for an hour after the tool's last request instead.
 
@@ -333,6 +339,10 @@ These cases still crop wrong, with no warning:
 Below 4.0.0, or where the version cannot be read, a photo with a rotate edit and such a face refuses.
 It refuses an undo, and any apply, as `edited-space faces`.
 The refusal names the faces and links the photo in Immich, whose own editor can still make the change.
+A face added by hand in Immich counts the same as a detected one.
+A box drawn by hand is drawn on the edited image.
+On 4.0.0 and later the tool treats a face added by hand like a detected one, and the undo goes ahead.
+Where Immich stores such a face there is not yet verified.
 
 ## How This Project Is Built
 

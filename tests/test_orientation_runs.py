@@ -521,6 +521,9 @@ def test_a_face_detected_after_a_fix_refuses_its_undo_below_4_0_and_the_card_say
     stub.assets[A].face_sizes = {FACE: (300, 400)}
     offer = harness.queue.page(None, "fixed", "any", 10, 0)["suspects"][0]["undo"]
     assert FACE in offer["refused"]
+    assert "stored on the edited photo" in offer["refused"]
+    assert "Immich detected" not in offer["refused"]
+    assert f"{EXTERNAL_URL}/photos/{A}" in offer["refused"]
     assert only(harness.undo(A))["outcome"] == "edited-space faces"
 
 

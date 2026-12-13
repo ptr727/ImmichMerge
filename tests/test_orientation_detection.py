@@ -97,6 +97,19 @@ def test_a_fix_that_cancels_the_only_rotate_edit_lists_the_asset_as_not_edited(t
     assert entry["edited"] is False
 
 
+def test_the_fixed_list_says_a_remaining_crop_edit_is_still_edited(tmp_path: Path) -> None:
+    stub = make_stub()
+    crop = {"action": "crop", "parameters": {"x": 0, "y": 0, "width": 100, "height": 100}, "id": "e0"}
+    stub.assets[A].edits = [crop, {"action": "rotate", "parameters": {"angle": 90}, "id": "e1"}]
+    harness = Harness(tmp_path, stub)
+    harness.suspect(A)
+    document = harness.finish(harness.queue.apply([(A, 270, edits_fingerprint(stub.assets[A].edits))]))
+    assert {item["outcome"] for item in document["items"]} == {"verified"}
+    assert [edit["action"] for edit in stub.assets[A].edits] == ["crop"]
+    (entry,) = harness.queue.fixed(10, 0)["assets"]
+    assert entry["edited"] is True
+
+
 def test_the_fixed_list_pages_newest_fix_first_and_drops_an_undone_or_trashed_asset(tmp_path: Path) -> None:
     harness = fixed(tmp_path, A, B, C)
     page = harness.queue.fixed(2, 0)
@@ -183,11 +196,20 @@ def test_a_chunk_immich_refuses_is_refused_and_one_with_no_answer_is_unknown(tmp
 
 
 @pytest.mark.parametrize(
-    ("status", "outcome"), [(400, "refused"), (403, "refused"), (500, "unknown"), (502, "unknown"), (504, "unknown")]
+    ("status", "outcome"),
+    [
+        (400, "refused"),
+        (403, "refused"),
+        (499, "refused"),
+        (399, "unknown"),
+        (200, "unknown"),
+        (202, "unknown"),
+        (500, "unknown"),
+        (502, "unknown"),
+        (504, "unknown"),
+    ],
 )
-def test_a_chunk_is_unknown_for_a_5xx_answer_and_refused_for_a_4xx_one(
-    tmp_path: Path, status: int, outcome: str
-) -> None:
+def test_a_chunk_is_refused_only_for_a_4xx_answer(tmp_path: Path, status: int, outcome: str) -> None:
     harness = fixed(tmp_path, A)
     harness.queue.fixed(10, 0)
     harness.stub.fail_routes.add(JOBS)

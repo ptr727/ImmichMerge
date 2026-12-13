@@ -83,7 +83,7 @@ DETECTION_PERMISSION = "job.create"
 DETECTION_KIND = "detection"
 DETECTION_WORK = "face detection request"
 DETECTION_CHUNK = 100
-SERVER_ERROR = 500
+CLIENT_ERRORS = range(400, 500)
 REFUSALS_NAMED = 20
 # Why step 1 refuses an asset, why steps 2 to 4 skip it, and why a stopped run never reached it.
 PENDING_REDRAW = "pending redraw"
@@ -694,8 +694,8 @@ class Orientation:
         url = None if self._environment is None else self._environment.immich_external_url
         where = f" at {url}/photos/{asset_id}" if url else ""
         return (
-            f"Immich detected face {', '.join(faces)} on the edited photo, in a space no edit describes once its "
-            f"edits change again. Change it in Immich's own editor{where}"
+            f"Faces stored on the edited photo: {', '.join(faces)}. They are in a space no "
+            f"edit describes once the photo's edits change again. Change the photo in Immich's own editor{where}"
         )
 
     def unpair(self, asset_ids: Sequence[str]) -> dict[str, Any]:
@@ -1091,8 +1091,9 @@ class Orientation:
         """Journal and send the request in chunks of `DETECTION_CHUNK`, and answer the journal rows' ids.
 
         Each live chunk is journaled `pending` before it is sent, and then has its outcome.
-        An error Immich answered below 500 is `refused`, and the chunks after it are still sent.
-        A chunk with no answer, or a 5xx answer, is `unknown`, since Immich may have queued it.
+        An error Immich answered from 400 to 499 is `refused`, and the chunks after it are still sent.
+        A chunk with no answer, or an answer other than 204 and 400 to 499, is `unknown`.
+        Immich may have queued it.
         It ends the request, so the chunks after it are neither journaled nor sent, and no slow Immich holds the slot
         for every chunk's timeout.
         """
@@ -1111,7 +1112,7 @@ class Orientation:
             try:
                 client.refresh_faces(chunk)
             except ImmichError as error:
-                answered_4xx = error.status is not None and error.status < SERVER_ERROR
+                answered_4xx = error.status in CLIENT_ERRORS
                 outcome = "refused" if answered_4xx else "unknown"
                 state.set_job_request_outcome(self._config_dir, request_id, outcome, str(error)[:500])
                 if outcome == "unknown":

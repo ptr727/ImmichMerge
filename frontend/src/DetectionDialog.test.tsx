@@ -94,6 +94,23 @@ describe("detectionWarnings", () => {
     expect(detectionWarnings([fixedAsset(1)], null)[1].text).toMatch(/^The Immich version could not be read, so it is taken as below 4\.0\.0\. /);
   });
 
+  it("scopes the below 4.0.0 warning to the photos that still have an edit", () => {
+    const keys = (assets: FixedAsset[], version: string | null) => detectionWarnings(assets, version).map((item) => item.key);
+    const none = [fixedAsset(1, { edited: false }), fixedAsset(2, { edited: false })];
+    expect(keys(none, "3.4.2")).toEqual(["deleted", "undo"]);
+    expect(keys(none, null)).toEqual(["deleted", "undo"]);
+    expect(keys(none, "4.0.0")).toEqual(["deleted"]);
+    expect(detectionWarnings(none, null)[1].text).toMatch(/^The Immich version could not be read, so it is taken as below 4\.0\.0\. Afterwards, /);
+    expect(detectionWarnings(none, "3.4.2")[1].text).toMatch(/^Immich 3\.4\.2 is below 4\.0\.0\. Afterwards, /);
+    expect(detectionWarnings([fixedAsset(1)], "3.4.2")[2].text).toMatch(/^Afterwards, /);
+    const all = detectionWarnings([fixedAsset(1), fixedAsset(2)], "3.4.2");
+    expect(all.map((item) => item.key)).toEqual(["deleted", "below-4", "undo"]);
+    expect(all[1].text).not.toContain("that still have an edit");
+    const mixed = detectionWarnings([fixedAsset(1), fixedAsset(2, { edited: false }), fixedAsset(3)], "3.4.2");
+    expect(mixed.map((item) => item.key)).toEqual(["deleted", "below-4", "undo"]);
+    expect(mixed[1].text).toContain("This holds for the 2 of 3 photos that still have an edit, and not for the others.");
+  });
+
   it("labels the confirmation by the mode", () => {
     expect(detectionLabel(1, detectionMode(status()))).toBe("Detect faces on 1 photo");
     expect(detectionLabel(2, detectionMode(status({ dryRun: true })))).toBe("Simulate detecting faces on 2 photos");

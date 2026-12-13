@@ -65,8 +65,14 @@ test.describe("Orientation tab", () => {
     // A smaller window than the default makes the pending queue taller than the grid.
     await page.setViewportSize({ width: 1280, height: 720 });
     const grid = page.getByTestId("suspect-grid");
-    await grid.evaluate((element) => element.scrollTo(0, element.scrollHeight));
-    await expect.poll(() => grid.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+    await expect
+      .poll(() =>
+        grid.evaluate((element) => {
+          element.scrollTo(0, element.scrollHeight);
+          return element.scrollTop;
+        }),
+      )
+      .toBeGreaterThan(0);
     await orientationFilter(page, "Source", /^Search/);
     await expect.poll(() => grid.evaluate((element) => element.scrollTop)).toBe(0);
     const search = await suspectsOf(SMALL, { source: "search", status: "pending" });
@@ -230,7 +236,7 @@ test.describe("Orientation tab", () => {
     await expect(refused.getByRole("button", { name: "Undo fix" })).toHaveCount(0);
     await refused.getByRole("button", { name: "Undo refused" }).click();
     const note = page.getByTestId("orientation-note");
-    await expect(note).toContainText("Undo is refused. Immich detected face");
+    await expect(note).toContainText("Undo is refused. Faces stored on the edited photo");
     await expect(note).toContainText(`/photos/${orientationAsset(16)}`);
     await expect(refused.getByRole("link", { name: "Open in Immich" })).toHaveAttribute("href", new RegExp(`/photos/${orientationAsset(16)}$`));
 

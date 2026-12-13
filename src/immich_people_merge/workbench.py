@@ -5,7 +5,8 @@ FastAPI runs its sync endpoints on a thread pool, so every access to either goes
 """
 
 import threading
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Literal, Protocol, cast
@@ -18,10 +19,12 @@ from immich_people_merge.face_store import (
     LOOSE,
     AssetEdit,
     AssetRecord,
+    AssignmentPrefetch,
     AssignmentSnapshot,
     FaceSource,
     FaceStore,
     PersonRecord,
+    PrefetchingSource,
 )
 from immich_people_merge.fingerprint import edits_fingerprint
 from immich_people_merge.media import Space
@@ -209,6 +212,7 @@ class Workbench:
     def __init__(self, source: FaceSource | None = None, unconfigured_reason: str | None = None) -> None:
         self._source = source
         self._lock = threading.Lock()
+        self._prefetch_applied: AssignmentPrefetch | None = None
         self._transition = threading.Lock()
         self._settled = threading.Event()
         self._thread: threading.Thread | None = None
@@ -307,12 +311,13 @@ class Workbench:
         with self._lock:
             pass
         try:
-            store = self._load_store(checkpoint, expect)
+            store, prefetched = self._load_store(checkpoint, expect)
             checkpoint()
             engine = CandidateEngine(store)
             with self._lock:
                 checkpoint()
                 self._store, self._engine = store, engine
+                self._current_prefetch(prefetched)
                 self._derived_generation = -1
                 self._index_faces(store)
                 with self._transition:
@@ -329,11 +334,14 @@ class Workbench:
             self._set_state(state, error)
             self._settled.set()
 
-    def _load_store(self, checkpoint: Callable[[], None], expect: Callable[[int], None]) -> FaceStore:
+    def _load_store(
+        self, checkpoint: Callable[[], None], expect: Callable[[int], None]
+    ) -> tuple[FaceStore, AssignmentPrefetch | None]:
         """Read the faces, then the assignments, and reconcile them: Immich keeps changing between the two reads.
 
         The store is built with every face loose and no people, then reconciled against the real assignments. Where
         the faces added since the faces read exceed the spare rows, the whole load runs again, a few times at most.
+        It answers the lookups the assignments were read with, for the caller to record when it publishes the store.
         """
         assert self._source is not None
         for _ in range(LOAD_ATTEMPTS):
@@ -341,12 +349,16 @@ class Workbench:
             checkpoint()
             store = FaceStore(faces, AssignmentSnapshot([], dict.fromkeys(faces.face_ids)))
             del faces
-            assignments = self._source.load_assignments()
+            if isinstance(self._source, PrefetchingSource):
+                prefetched = self._source.prefetch_assignments()
+                assignments = self._source.load_assignments(prefetched)
+            else:
+                prefetched, assignments = None, self._source.load_assignments()
             checkpoint()
             if self._reconcile(store, assignments) is not None:
                 # The provisional assignments are not a change a reader saw, so a fresh store starts at 0.
                 store.assignment_generation = 0
-                return store
+                return store, prefetched
             # The next read starts only after this matrix is freed, so two full matrices never coexist.
             del store
         raise RuntimeError(f"The face set kept changing during {LOAD_ATTEMPTS} loads")
@@ -410,15 +422,66 @@ class Workbench:
         self._is_named = np.empty(0, dtype=np.bool_)
         self._is_hidden = np.empty(0, dtype=np.bool_)
 
-    def _reread(self, store: FaceStore) -> bool:
+    def _prefetch(self) -> AssignmentPrefetch | None:
+        """The lookups an assignments read needs outside Postgres. The caller holds no lock while it runs.
+
+        They reach the journal and Immich, which can be slow, so a read takes them before it takes the lock.
+        A read that finds the store not ready takes none, since it is refused at once.
+        """
+        if self._state != "ready" or not isinstance(self._source, PrefetchingSource):
+            return None
+        return self._source.prefetch_assignments()
+
+    @contextmanager
+    def _locked_prefetch(self) -> Iterator[AssignmentPrefetch | None]:
+        """Take the lookups outside the lock, then hold the lock for the read they belong to.
+
+        A read that found the store loading took none. If the load published before this read got the lock,
+        the lookups the load recorded may be older than this read. They are then taken again once, outside the lock.
+        A read that finds the store not ready still takes none and is refused under the lock.
+        """
+        for attempt in range(2):
+            taken = self._prefetch()
+            with self._lock:
+                if (
+                    attempt == 0
+                    and taken is None
+                    and self._state == "ready"
+                    and isinstance(self._source, PrefetchingSource)
+                ):
+                    continue
+                yield taken
+                return
+
+    def _current_prefetch(self, taken: AssignmentPrefetch | None) -> AssignmentPrefetch | None:
+        """The lookups to read with: the given ones, unless a read already applied lookups of a newer journal read.
+
+        A read that waited for the lock may hold lookups the journal has since moved past. Caller holds the lock.
+        """
+        applied = self._prefetch_applied
+        if taken is None:
+            return applied
+        if applied is not None and taken.sequence < applied.sequence:
+            return applied
+        self._prefetch_applied = taken
+        return taken
+
+    def _reread(self, store: FaceStore, taken: AssignmentPrefetch | None) -> bool:
         """Re-read the assignments and bring the face set up to date. Caller holds the lock.
+
+        `taken` is what `_prefetch` answered before the lock was taken.
 
         New faces are fetched by id and appended, vanished faces are swap-removed, and then the assignments are
         applied. Where the new faces exceed the spare rows, the store is released and a background reload starts,
         so two full matrices never coexist. The result is then True, and the caller must not use the store.
         """
         assert self._source is not None
-        changed = self._reconcile(store, self._source.load_assignments())
+        source = self._source
+        prefetched = self._current_prefetch(taken)
+        assignments = (
+            source.load_assignments(prefetched) if isinstance(source, PrefetchingSource) else source.load_assignments()
+        )
+        changed = self._reconcile(store, assignments)
         if changed is None:
             self._release()
             with self._transition:
@@ -468,9 +531,9 @@ class Workbench:
         if self._state in ("error", "cancelled"):
             self.start()
             return self._status
-        with self._lock:
+        with self._locked_prefetch() as taken:
             store, _ = self._ready()
-            self._reread(store)
+            self._reread(store, taken)
             del store
             return self._status
 
@@ -482,9 +545,9 @@ class Workbench:
         The `face_ids` of each person named in `every_face_of` is read from the source and holds the faces the store
         leaves out. Every other person's `face_ids` is its store faces, which need no source read of their own.
         """
-        with self._lock:
+        with self._locked_prefetch() as taken:
             store, _ = self._ready()
-            if self._reread(store):
+            if self._reread(store, taken):
                 del store
                 raise NotReady(self._state, self._error)
             rows = {pid: store.person_index[pid] for pid in person_ids if pid in store.person_index}
@@ -514,9 +577,9 @@ class Workbench:
 
     def search(self, anchor_id: str, cap: float) -> Searched:
         """Re-read assignments and search, as one step, so the answer matches Immich as of this call."""
-        with self._lock:
+        with self._locked_prefetch() as taken:
             store, engine = self._ready()
-            if self._reread(store):
+            if self._reread(store, taken):
                 del store, engine
                 raise NotReady(self._state, self._error)
             try:
