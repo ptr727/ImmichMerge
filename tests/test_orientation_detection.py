@@ -97,6 +97,19 @@ def test_a_fix_that_cancels_the_only_rotate_edit_lists_the_asset_as_not_edited(t
     assert entry["edited"] is False
 
 
+def test_the_fixed_list_says_a_remaining_crop_edit_is_still_edited(tmp_path: Path) -> None:
+    stub = make_stub()
+    crop = {"action": "crop", "parameters": {"x": 0, "y": 0, "width": 100, "height": 100}, "id": "e0"}
+    stub.assets[A].edits = [crop, {"action": "rotate", "parameters": {"angle": 90}, "id": "e1"}]
+    harness = Harness(tmp_path, stub)
+    harness.suspect(A)
+    document = harness.finish(harness.queue.apply([(A, 270, edits_fingerprint(stub.assets[A].edits))]))
+    assert {item["outcome"] for item in document["items"]} == {"verified"}
+    assert [edit["action"] for edit in stub.assets[A].edits] == ["crop"]
+    (entry,) = harness.queue.fixed(10, 0)["assets"]
+    assert entry["edited"] is True
+
+
 def test_the_fixed_list_pages_newest_fix_first_and_drops_an_undone_or_trashed_asset(tmp_path: Path) -> None:
     harness = fixed(tmp_path, A, B, C)
     page = harness.queue.fixed(2, 0)

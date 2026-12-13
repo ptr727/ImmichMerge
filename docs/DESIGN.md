@@ -1775,12 +1775,17 @@ That request is the newest live one that may have reached Immich, so a `simulate
 `GET /api/orientation/detection` answers the warning, which the merge confirmation reads.
 The detection confirmation says that machine-learning faces the new detection does not overlap are deleted with their person assignment.
 It counts the faces on named people that are at risk, manual faces included, so the count is an upper bound and reads "Up to".
-On a version below 4.0.0 it also warns, without refusing, that most or all existing machine-learning faces on these assets are deleted.
+On a version below 4.0.0 it also warns, without refusing, about the assets that still have an edit, crop and mirror included.
+Most or all existing machine-learning faces on those assets are deleted.
+A photo whose fix left no edit at all is read unedited, so it is not counted.
+With no such photo the confirmation shows no such warning, and with only some it says how many of the photos it holds for.
+Where that warning shows, it says that the new boxes are stored in the edited space and show off their faces in Immich's own views.
+Where it does not, the undo note opens with the sentence saying the version is below 4.0.0 or could not be read.
 It says too that a fix leaving a rotate edit cannot be undone while Immich stays below 4.0.0 and stores new faces on that photo.
+That note shows whenever the version is below 4.0.0.
 Those faces are in an edited space.
 A fix that removed the rotate edit can still be undone.
 A request whose version read fails warns as below 4.0.0 and journals no version.
-On such a version it says that the new boxes are stored in the edited space and show off their faces in Immich's own views.
 
 **The crop rules learn the space of these faces from the journal.**
 Below 4.0.0, on an asset with a current change, the rule under Apply decides each face's space rather than section 5's size test.
