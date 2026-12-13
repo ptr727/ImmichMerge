@@ -253,7 +253,8 @@ Ideas worth borrowing are the audit log and backup discipline of Face Workbench,
    It shows every ML face option, explains what each does to existing data, and says what to run after a change (section 6).
 8. **An Orientation tab.**
    It finds photos stored the wrong way up and fixes them with a gated rotate edit that can be undone exactly.
-   Below Immich 4.0.0 that undo lasts until the photo's faces are detected again.
+   Below 4.0.0, or with the version unread, undo of a fix that left a rotate edit ends once Immich stores a face detected after it.
+   A detection that finds no face leaves the undo allowed, and a fix that removed the rotate edit stays undoable.
    It then detects their faces again (section 14).
 
 ### Non-Goals
