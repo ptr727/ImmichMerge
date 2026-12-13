@@ -18,7 +18,7 @@ export function detectionMode(status: Status): EditModeInfo {
   if (keyUnknown(status)) {
     blocked = unknownKeyBlock(status, DETECTION_PERMISSION, "face detection cannot be requested");
   } else if (!grants(status.key.permissions, DETECTION_PERMISSION)) {
-    blocked = `The API key lacks ${DETECTION_PERMISSION}, which the face detection request needs. Each photo's menu in Immich holds the same action, and each photo here links to it.`;
+    blocked = `The API key lacks ${DETECTION_PERMISSION}, which the face detection request needs. Each photo's menu in Immich holds the same action.`;
   } else if (!status.version_check.merge_allowed) {
     const remedy = "Set dry_run to true in config/settings.json to simulate, or set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true to request it anyway.";
     blocked = untestedReason(status.immich.version, status.version_check, "face detection cannot be requested", remedy);

@@ -162,6 +162,7 @@ interface ReadError {
 interface ReadState {
   generation: number;
   page: FixedPage | null;
+  offset: number;
   error: ReadError | null;
 }
 
@@ -195,7 +196,7 @@ interface Props {
 export default function FixedList({ lead, panel, status, externalUrl, refreshKey, runActive }: Props) {
   const [offset, setOffset] = useState(0);
   const [version, setVersion] = useState(0);
-  const [read, setRead] = useState<ReadState>({ generation: 0, page: null, error: null });
+  const [read, setRead] = useState<ReadState>({ generation: 0, page: null, offset: 0, error: null });
   const [selected, setSelected] = useState<Selection>(new Map());
   const [confirming, setConfirming] = useState(false);
   const [note, setNote] = useState<{ text: string; failed: boolean } | null>(null);
@@ -209,7 +210,7 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
       return;
     }
     void store.refresh().then((result) => {
-      setRefreshFailure(result.error);
+      setRefreshFailure(result.status?.state === "loading" ? null : result.error);
       reread();
     });
   };
@@ -226,7 +227,7 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
             setOffset(Math.max(0, Math.floor((page.total - 1) / FIXED_PAGE) * FIXED_PAGE));
             return;
           }
-          setRead((previous) => ({ generation: previous.generation + 1, page, error: null }));
+          setRead((previous) => ({ generation: previous.generation + 1, page, offset, error: null }));
           setSelected((previous) => reconcileSelection(previous, page.assets));
         },
         (error: unknown) => {
@@ -255,7 +256,8 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
   }, []);
 
   const { generation, page, error } = read;
-  const assets = useMemo(() => page?.assets ?? [], [page]);
+  const current = page !== null && read.offset === offset;
+  const assets = useMemo(() => (current ? page.assets : []), [current, page]);
   const readyHere = assets.filter((asset) => asset.ready);
   const chosen = [...selected.values()];
   const mode = status === null ? null : detectionMode(status);
@@ -349,7 +351,7 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
             {storeProblem}
           </p>
         )}
-        {error !== null && page !== null && (
+        {error !== null && current && (
           <p role="alert" data-testid="fixed-error" className="text-sm text-bad-fg">
             {errorText(error)}
           </p>
@@ -357,7 +359,7 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
       </div>
       {panel}
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
-        {error !== null && page === null && (
+        {error !== null && !current && (
           <div role="alert" className="max-w-xl rounded-lg border border-bad-fg bg-bad-bg p-4 text-sm text-bad-fg" data-testid="fixed-error">
             {errorText(error)}
           </div>

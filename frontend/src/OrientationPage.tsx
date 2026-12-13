@@ -692,14 +692,14 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       const target = event.target instanceof HTMLElement ? event.target : document.body;
       if (target.closest("input, textarea, select, [contenteditable=true]")) return;
       if (document.querySelector('[aria-modal="true"]')) return;
-      if (event.key === "?") {
+      if (event.key === "?" && view === "suspects") {
         event.preventDefault();
         setHelp(true);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [help]);
+  }, [help, view]);
 
   // A card whose dismiss, restore, or unpair is still settling takes no turn, accept, or dismiss key, and the note says why.
   const refusedWhileBusy = useCallback((suspect: Suspect) => {
@@ -872,7 +872,6 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     return (
       <div className="flex h-full min-h-0 flex-col" data-testid="orientation-page">
         <FixedList lead={viewSwitch} panel={runPanel} status={status} externalUrl={externalUrl} refreshKey={version} runActive={runActive} />
-        {help && <ShortcutHelp orientation onClose={() => setHelp(false)} />}
       </div>
     );
   }

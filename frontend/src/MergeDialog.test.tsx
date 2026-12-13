@@ -169,7 +169,9 @@ describe("MergeDialog", () => {
     await waitFor(() => expect(screen.getByTestId("merge-refusal").textContent).toBe("A face detection request is active, so no merge can start until it ends."));
     expect(screen.queryByTestId("merge-progress-text")).toBeNull();
     freed = true;
-    await waitFor(() => expect(screen.queryByTestId("merge-refusal")).toBeNull(), { timeout: 4000 });
+    await waitFor(() => expect(screen.getByTestId("merge-refusal").textContent).toBe("The run that held the slot has ended, so confirming again may start this merge."), {
+      timeout: 4000,
+    });
   });
 
   it("explains an untested Immich version and disables the live merge button", () => {

@@ -87,7 +87,7 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
   const onCurrent = useCallback(
     (run: ActiveRun | null) => {
       setHeld(run !== null && isHeldRun(run));
-      if (run === null) setRefusal(null);
+      if (run === null) setRefusal({ status: null, detail: "The run that held the slot has ended, so confirming again may start this merge." });
       else if (run.kind === "merge") onStarted(run);
       else setRefusal({ status: null, detail: otherRunText(run) });
     },
@@ -95,7 +95,9 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
   );
   const slotError = useCurrentRunPolling(held, onCurrent);
   const showRunning = () => {
-    getJson<ActiveRun>("/api/merge/current").then(onCurrent, (error: unknown) => setRefusal({ status: null, detail: messageOf(error) }));
+    getJson<ActiveRun>("/api/merge/current").then(onCurrent, (error: unknown) =>
+      error instanceof ApiError && error.status === 404 ? onCurrent(null) : setRefusal({ status: null, detail: messageOf(error) }),
+    );
   };
 
   return (

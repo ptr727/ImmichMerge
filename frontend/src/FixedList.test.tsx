@@ -105,7 +105,7 @@ describe("the fixed list's words", () => {
 });
 
 describe("FixedList", () => {
-  function serve(pages: () => Promise<unknown>, detection: () => Promise<unknown> = () => answer(200, []), store: () => StoreState = () => "ready") {
+  function serve(pages: (url: string) => Promise<unknown>, detection: () => Promise<unknown> = () => answer(200, []), store: () => StoreState = () => "ready") {
     const posts: unknown[] = [];
     const reads: string[] = [];
     vi.stubGlobal(
@@ -116,7 +116,7 @@ describe("FixedList", () => {
         }
         if (url.startsWith("/api/orientation/fixed")) {
           reads.push(url);
-          return pages();
+          return pages(url);
         }
         if (url === "/api/orientation/refresh-faces" && init?.method === "POST") {
           posts.push(JSON.parse(String(init.body)));
@@ -274,6 +274,41 @@ describe("FixedList", () => {
     const order = calls.map(([url]) => String(url)).filter((url) => url === "/api/refresh" || url.startsWith("/api/orientation/fixed"));
     expect(order).toEqual([reads[0], "/api/refresh", reads[1]]);
     await waitFor(() => expect(crop()).not.toBeNull());
+  });
+
+  it("takes a refused refresh during a load that began elsewhere as no failure", async () => {
+    let state: StoreState = "ready";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url === "/api/refresh" && init?.method === "POST") {
+          state = "loading";
+          return answer(503, { detail: { state, error: null } });
+        }
+        if (url === "/api/store") return answer(200, { ...storeStatus, state });
+        if (url.startsWith("/api/orientation/fixed")) return state === "ready" ? answer(200, page) : answer(503, { detail: { state, error: null } });
+        return answer(404, { detail: "not here" });
+      }),
+    );
+    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runActive={false} />);
+    await screen.findByRole("article", { name: "Photo 000001" });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(screen.getByTestId("fixed-error").textContent).toContain("still loading"));
+    expect(screen.queryByTestId("store-error")).toBeNull();
+  });
+
+  it("shows no card of the last page while the next one is read", async () => {
+    let release: (value: unknown) => void = () => undefined;
+    const second: FixedPage = { total: 150, assets: [fixedAsset(101)] };
+    serve((url) =>
+      url.endsWith("offset=0") ? answer(200, { ...page, total: 150 }) : new Promise((resolve) => (release = resolve)).then(() => answer(200, second)),
+    );
+    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runActive={false} />);
+    await screen.findByRole("article", { name: "Photo 000001" });
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.queryByRole("article", { name: "Photo 000001" })).toBeNull();
+    await act(async () => release(null));
+    await screen.findByRole("article", { name: "Photo 000101" });
   });
 
   it("says when no photo is fixed", async () => {

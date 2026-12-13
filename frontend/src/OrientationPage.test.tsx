@@ -683,6 +683,8 @@ describe("OrientationPage", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Fixed photos" }));
     expect(await screen.findByTestId("fixed-empty")).toBeTruthy();
     expect(screen.queryByTestId("suspect-grid")).toBeNull();
+    fireEvent.keyDown(window, { key: "?" });
+    expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "toggle" }));
     fireEvent.click(screen.getByRole("button", { name: "toggle" }));
     expect(await screen.findByTestId("fixed-list")).toBeTruthy();
