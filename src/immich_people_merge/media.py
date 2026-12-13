@@ -6,6 +6,7 @@ import tempfile
 import threading
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from PIL import Image
 
@@ -28,6 +29,8 @@ CLOCKWISE = {
     180: Image.Transpose.ROTATE_180,
     270: Image.Transpose.ROTATE_90,
 }
+
+Space = Literal["unedited", "edited"]
 
 
 @dataclass(frozen=True)
@@ -56,7 +59,7 @@ def edit_angle(edit: AssetEdit | None) -> int:
     return edit.angle if edit is not None and edit.angle in CLOCKWISE else 0
 
 
-def plan_crop(image_size: tuple[int, int], edit: AssetEdit | None) -> CropPlan:
+def plan_crop(image_size: tuple[int, int], edit: AssetEdit | None, space: Space | None = None) -> CropPlan:
     """Decide which space a stored box is in from its stored image size and the asset's rotate edit.
 
     On Immich 3.4.2 a face detected before a rotate edit keeps a box in the unedited preview. One detected after the
@@ -64,10 +67,14 @@ def plan_crop(image_size: tuple[int, int], edit: AssetEdit | None) -> CropPlan:
     photo that is not square, an edited-space box has the orientation of the asset's size after the edit. No
     stored field tells the two spaces apart for a 180 degree edit, so such a box is taken as unedited, as Immich
     itself assumes.
+
+    A `space` the Orientation tab's journal decided wins over that size test for any angle and any size.
     """
     angle = edit_angle(edit)
     if edit is None or angle == 0:
         return CropPlan(edited=False, angle=0)
+    if space is not None:
+        return CropPlan(edited=space == "edited", angle=angle)
     width, height = image_size
     if (
         angle in (90, 270)

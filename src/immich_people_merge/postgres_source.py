@@ -7,7 +7,7 @@ with numpy, never one Python float per value.
 
 import struct
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -22,8 +22,10 @@ from immich_people_merge.face_store import (
     FaceSnapshot,
     PersonRecord,
 )
+from immich_people_merge.fingerprint import edits_fingerprint
 from immich_people_merge.immich_client import check_uuid
 from immich_people_merge.immich_schema import (
+    ASSET_EDITS_SQL,
     ASSIGNMENTS_SQL,
     FACES_BY_ID_COPY_SQL,
     FACES_COPY_SQL,
@@ -251,6 +253,9 @@ class PostgresSource:
 
     The owner is a UUID, or a resolver that returns it. A resolver runs at the start of the first read, retrying a
     retryable `OwnerLookupError` with backoff, and its answer is kept for every later read.
+
+    `journaled` names the assets the Orientation tab's journal holds a landed change for. Where it names any, an
+    assignments read also fingerprints their edit lists and reads the Immich version through `server_version`.
     """
 
     def __init__(
@@ -260,8 +265,12 @@ class PostgresSource:
         *,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
+        journaled: Callable[[], Collection[str]] = frozenset,
+        server_version: Callable[[], str | None] = lambda: None,
     ) -> None:
         self._url = url
+        self._journaled = journaled
+        self._server_version = server_version
         self._owner: str | None = None
         self._resolver: Callable[[], str] | None = None
         if callable(owner):
@@ -348,8 +357,12 @@ class PostgresSource:
         return faces
 
     def load_assignments(self) -> AssignmentSnapshot:
-        """The owner's people, the person of every store face, None for a loose one, and the rotate-edited assets."""
+        """The owner's people, the person of every store face, None for a loose one, and the rotate-edited assets.
+
+        It also holds the edit fingerprint of each journaled asset, and the Immich version where any is journaled.
+        """
         owner = self._owner_id(lambda: None)
+        journaled = sorted(self._journaled())
         with connect_read_only(self._url) as conn:
             people = [
                 PersonRecord(str(group), name or None, bool(hidden), None if feature is None else str(feature))
@@ -363,4 +376,14 @@ class PostgresSource:
                 str(asset): AssetEdit(int(angle), int(width), int(height))
                 for asset, angle, width, height in conn.execute(ROTATE_EDITS_SQL, (owner,)).fetchall()
             }
-        return AssignmentSnapshot(people=people, face_person=face_person, asset_edits=asset_edits)
+            edits: dict[str, list[dict[str, object]]] = {asset: [] for asset in journaled}
+            if journaled:
+                for asset, action, parameters in conn.execute(ASSET_EDITS_SQL, (owner, journaled)).fetchall():
+                    edits.setdefault(str(asset), []).append({"action": str(action), "parameters": parameters})
+        return AssignmentSnapshot(
+            people=people,
+            face_person=face_person,
+            asset_edits=asset_edits,
+            edit_fingerprints={asset: edits_fingerprint(listed) for asset, listed in edits.items()},
+            immich_version=self._server_version() if journaled else None,
+        )

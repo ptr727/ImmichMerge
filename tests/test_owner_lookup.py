@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -90,8 +91,8 @@ def wire(
 ) -> tuple[Workbench, list[FixtureBacked]]:
     built: list[FixtureBacked] = []
 
-    def build(url: str, owner: Callable[[], str]) -> FixtureBacked:
-        source = FixtureBacked(url, owner, sleep=fake.sleep, clock=fake.clock)
+    def build(url: str, owner: Callable[[], str], **hooks: Any) -> FixtureBacked:
+        source = FixtureBacked(url, owner, sleep=fake.sleep, clock=fake.clock, **hooks)
         source.corpus, source.owners_read = corpus, []
         built.append(source)
         return source

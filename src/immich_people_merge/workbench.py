@@ -23,6 +23,10 @@ from immich_people_merge.face_store import (
     FaceStore,
     PersonRecord,
 )
+from immich_people_merge.fingerprint import edits_fingerprint
+from immich_people_merge.media import Space
+from immich_people_merge.state import EditChange
+from immich_people_merge.tested_versions import parse_version
 
 State = Literal["unconfigured", "loading", "ready", "error", "cancelled"]
 NamedFilter = Literal["named", "unnamed", "all"]
@@ -30,6 +34,7 @@ PeopleSort = Literal["name", "faces"]
 MICROSECOND = np.timedelta64(1, "us")
 # Full loads one load may run when faces keep appearing between its two reads.
 LOAD_ATTEMPTS = 3
+PRE_EDIT_DETECTION_VERSION = (4, 0, 0)
 
 
 class NotReady(Exception):  # noqa: N818 - the name is the API's vocabulary for a store that is not ready
@@ -93,6 +98,7 @@ class FaceRow:
     image_height: int
     photo_date: datetime
     edit: AssetEdit | None
+    journal_fingerprint: str | None = None
 
 
 @dataclass(frozen=True)
@@ -112,6 +118,7 @@ class AssetFaces:
     photo_date: datetime
     faces: tuple[AssetFace, ...]
     edit: AssetEdit | None
+    journal_fingerprint: str | None = None
 
 
 @dataclass(frozen=True)
@@ -157,7 +164,7 @@ class MergeView:
 
 @dataclass(frozen=True)
 class _Lookup:
-    """Face and asset ids with their boxes, sizes, dates, and rotate edits, read without the lock.
+    """Face and asset ids with their boxes, sizes, dates, rotate edits, and journal fingerprints, read without the lock.
 
     A refresh publishes a new one whole, so a reader never pairs one read's faces with another read's edits.
     """
@@ -170,12 +177,14 @@ class _Lookup:
     assets: list[AssetRecord]
     asset_index: dict[str, int]
     asset_edits: Mapping[str, AssetEdit]
+    journal_fingerprints: Mapping[str, str]
 
     def face(self, face_id: str) -> FaceRow:
         row = self.face_index.get(face_id)
         if row is None:
             raise UnknownIdError(face_id)
-        return _face_row(self, face_id, row)
+        found = _face_row(self, face_id, row)
+        return replace(found, journal_fingerprint=self.journal_fingerprints.get(found.asset_id))
 
 
 @dataclass(frozen=True)
@@ -387,6 +396,7 @@ class Workbench:
             store.assets,
             self._asset_index,
             store.asset_edits,
+            journal_fingerprints(store),
         )
 
     def _release(self) -> None:
@@ -419,7 +429,9 @@ class Workbench:
         if changed:
             self._index_faces(store)
         elif self._lookup is not None and self._lookup.asset_edits is not store.asset_edits:
-            self._lookup = replace(self._lookup, asset_edits=store.asset_edits)
+            self._lookup = replace(
+                self._lookup, asset_edits=store.asset_edits, journal_fingerprints=journal_fingerprints(store)
+            )
         if store.assignment_generation != self._status.assignment_generation:
             with self._transition:
                 self._publish(store)
@@ -619,7 +631,10 @@ class Workbench:
             )
 
     def asset_faces(self, asset_id: str) -> AssetFaces:
-        """Every face on an asset with its person, including loose faces, and the asset's rotate edit."""
+        """Every face on an asset with its person, including loose faces, the asset's rotate edit, and its fingerprint.
+
+        The fingerprint is the asset's journal fingerprint, as `FaceRow` carries it.
+        """
         with self._lock:
             store, _ = self._ready()
             asset_row = self._asset_index.get(asset_id)
@@ -642,7 +657,11 @@ class Workbench:
                     )
                 )
             return AssetFaces(
-                asset_id, store.assets[asset_row].local_datetime, tuple(faces), store.asset_edits.get(asset_id)
+                asset_id,
+                store.assets[asset_row].local_datetime,
+                tuple(faces),
+                store.asset_edits.get(asset_id),
+                journal_fingerprints(store).get(asset_id),
             )
 
     def _lookup_or_raise(self) -> _Lookup:
@@ -652,15 +671,50 @@ class Workbench:
         return lookup
 
     def face(self, face_id: str) -> FaceRow:
-        """One face's asset, box, image size, and its asset's rotate edit.
+        """One face's asset, box, image size, its asset's rotate edit, and its asset's journal fingerprint.
 
-        It reads an immutable snapshot, so it never waits for a search. The edit is as of the last assignments read.
+        It reads an immutable snapshot, so it never waits for a search. Both are as of the last assignments read.
         """
         return self._lookup_or_raise().face(face_id)
 
     def has_asset(self, asset_id: str) -> bool:
         """Whether the store holds the asset. Like `face`, it never takes the lock."""
         return asset_id in self._lookup_or_raise().asset_index
+
+
+def journal_fingerprints(store: FaceStore) -> Mapping[str, str]:
+    """The edit fingerprints of the journaled assets whose crops the journal decides (docs/DESIGN.md section 14).
+
+    The journal decides only below 4.0.0, by the version the last assignments read recorded. Where that read
+    recorded no version, no asset is decided, so each face keeps section 5's size test.
+    """
+    version = parse_version(store.immich_version)
+    if version is None or version >= PRE_EDIT_DETECTION_VERSION:
+        return {}
+    return store.edit_fingerprints
+
+
+def journaled_faces(changes: Sequence[EditChange], fingerprint: str) -> frozenset[str] | None:
+    """The faces the asset's current change journaled, or None where the asset has no current change.
+
+    `changes` is the asset's landed changes newest first. The current change is the newest whose after list has
+    the fingerprint of the asset's edits. This matches `orientation.current_change`, which this module cannot
+    import, since `orientation` imports `merge` and `merge` imports this module.
+    """
+    current = next(
+        (change for change in changes if change.landed and edits_fingerprint(change.after) == fingerprint), None
+    )
+    return None if current is None else frozenset(current.face_ids)
+
+
+def journal_space(face_id: str, journaled: Collection[str] | None) -> Space | None:
+    """The space the journal puts a face in: unedited where the current change journaled it, else edited.
+
+    None where the journal does not decide, so the face keeps section 5's size test.
+    """
+    if journaled is None:
+        return None
+    return "unedited" if face_id in journaled else "edited"
 
 
 def _name_key(person: PersonRecord, row: int) -> tuple[str, str, int]:

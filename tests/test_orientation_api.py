@@ -196,7 +196,7 @@ def test_the_store_and_the_tab_share_one_owner_lookup(tmp_path: Path, monkeypatc
     transport = stub.transport()
     sources: list[Callable[[], str]] = []
 
-    def source(_url: str, owner: Callable[[], str]) -> object:
+    def source(_url: str, owner: Callable[[], str], **_hooks: object) -> object:
         sources.append(owner)
         return object()
 
