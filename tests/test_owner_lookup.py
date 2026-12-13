@@ -10,7 +10,7 @@ from support import make_env
 from synthetic import Corpus
 
 from immich_people_merge.api import ImmichApi, default_app_dependencies
-from immich_people_merge.face_store import AssignmentSnapshot, FaceSnapshot, FixtureSource
+from immich_people_merge.face_store import AssignmentPrefetch, AssignmentSnapshot, FaceSnapshot, FixtureSource
 from immich_people_merge.immich_client import ImmichClient
 from immich_people_merge.postgres_source import PostgresSource
 from immich_people_merge.workbench import Workbench
@@ -52,7 +52,7 @@ class FixtureBacked(PostgresSource):
     def load_faces_by_id(self, face_ids: Sequence[str]) -> FaceSnapshot:
         raise AssertionError("not reached")
 
-    def load_assignments(self) -> AssignmentSnapshot:
+    def load_assignments(self, prefetched: AssignmentPrefetch | None = None) -> AssignmentSnapshot:
         return self.corpus.assignments
 
 

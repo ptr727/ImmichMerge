@@ -310,12 +310,13 @@ class Workbench:
         with self._lock:
             pass
         try:
-            store = self._load_store(checkpoint, expect)
+            store, prefetched = self._load_store(checkpoint, expect)
             checkpoint()
             engine = CandidateEngine(store)
             with self._lock:
                 checkpoint()
                 self._store, self._engine = store, engine
+                self._current_prefetch(prefetched)
                 self._derived_generation = -1
                 self._index_faces(store)
                 with self._transition:
@@ -332,11 +333,14 @@ class Workbench:
             self._set_state(state, error)
             self._settled.set()
 
-    def _load_store(self, checkpoint: Callable[[], None], expect: Callable[[int], None]) -> FaceStore:
+    def _load_store(
+        self, checkpoint: Callable[[], None], expect: Callable[[int], None]
+    ) -> tuple[FaceStore, AssignmentPrefetch | None]:
         """Read the faces, then the assignments, and reconcile them: Immich keeps changing between the two reads.
 
         The store is built with every face loose and no people, then reconciled against the real assignments. Where
         the faces added since the faces read exceed the spare rows, the whole load runs again, a few times at most.
+        It answers the lookups the assignments were read with, for the caller to record when it publishes the store.
         """
         assert self._source is not None
         for _ in range(LOAD_ATTEMPTS):
@@ -344,12 +348,17 @@ class Workbench:
             checkpoint()
             store = FaceStore(faces, AssignmentSnapshot([], dict.fromkeys(faces.face_ids)))
             del faces
-            assignments = self._source.load_assignments()
+            prefetched = self._prefetch()
+            assignments = (
+                self._source.load_assignments(prefetched)
+                if isinstance(self._source, PrefetchingSource)
+                else self._source.load_assignments()
+            )
             checkpoint()
             if self._reconcile(store, assignments) is not None:
                 # The provisional assignments are not a change a reader saw, so a fresh store starts at 0.
                 store.assignment_generation = 0
-                return store
+                return store, prefetched
             # The next read starts only after this matrix is freed, so two full matrices never coexist.
             del store
         raise RuntimeError(f"The face set kept changing during {LOAD_ATTEMPTS} loads")

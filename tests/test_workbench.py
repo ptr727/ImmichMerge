@@ -986,6 +986,7 @@ class SlowLookupSource:
         self.entered = entered
         self.release = release
         self.reads: list[AssignmentPrefetch | None] = []
+        self.armed = False
 
     def load_faces(self, checkpoint: Callable[[], None], expect: Callable[[int], None] | None = None) -> FaceSnapshot:
         return self.inner.load_faces(checkpoint, expect)
@@ -997,8 +998,9 @@ class SlowLookupSource:
         return self.inner.load_person_faces(person_ids)
 
     def prefetch_assignments(self) -> AssignmentPrefetch:
-        self.entered.set()
-        assert self.release.wait(10)
+        if self.armed:
+            self.entered.set()
+            assert self.release.wait(10)
         return AssignmentPrefetch(["asset-1"], "3.4.2")
 
     def load_assignments(self, prefetched: AssignmentPrefetch | None = None) -> AssignmentSnapshot:
@@ -1012,6 +1014,7 @@ def test_a_slow_lookup_does_not_hold_the_lock_and_its_answer_reaches_the_read(co
     bench = Workbench(source)
     assert bench.load().state == "ready"
     source.reads.clear()
+    source.armed = True
     anchor = corpus.largest_person[0]
     searches = [threading.Thread(target=bench.search, args=(anchor, 0.6)) for _ in range(2)]
     for thread in searches:
@@ -1043,6 +1046,8 @@ class OrderedLookupSource(SlowLookupSource):
         self.second_applied = threading.Event()
 
     def prefetch_assignments(self) -> AssignmentPrefetch:
+        if not self.armed:
+            return AssignmentPrefetch([], None)
         self.lookups += 1
         if self.lookups == 1:
             self.entered.set()
@@ -1062,6 +1067,7 @@ def test_a_read_that_waited_does_not_apply_lookups_older_than_the_last_read(corp
     bench = Workbench(source)
     assert bench.load().state == "ready"
     source.reads.clear()
+    source.armed = True
     first = threading.Thread(target=bench.refresh)
     first.start()
     try:
@@ -1072,3 +1078,23 @@ def test_a_read_that_waited_does_not_apply_lookups_older_than_the_last_read(corp
         release.set()
         first.join(10)
     assert source.reads == [AssignmentPrefetch(["new"], None, 2)] * 2
+
+
+class DescendingLookupSource(SlowLookupSource):
+    """A source whose each lookup answers an older journal read than the one before."""
+
+    def __init__(self, inner: FaceSource) -> None:
+        super().__init__(inner, threading.Event(), threading.Event())
+        self.lookups = 0
+
+    def prefetch_assignments(self) -> AssignmentPrefetch:
+        self.lookups += 1
+        return AssignmentPrefetch([f"lookup-{self.lookups}"], None, 10 - self.lookups)
+
+
+def test_a_load_records_its_lookups_so_a_later_read_with_older_ones_reuses_them(corpus: Corpus) -> None:
+    source = DescendingLookupSource(FixtureSource(corpus.faces, corpus.assignments))
+    bench = Workbench(source)
+    assert bench.load().state == "ready"
+    bench.refresh()
+    assert [read.journaled for read in source.reads if read is not None] == [["lookup-1"], ["lookup-1"]]
