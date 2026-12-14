@@ -223,9 +223,18 @@ class BrokenBody(httpx.SyncByteStream):
 
 
 def test_a_body_that_breaks_while_reading_is_unreachable() -> None:
-    client = answer(httpx.Response(200, stream=BrokenBody(), headers={"content-type": "image/jpeg"}))
+    calls: list[int] = []
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(200, stream=BrokenBody(), headers={"content-type": "image/jpeg"})
+
+    client = ImmichClient(
+        "http://immich-server.example.invalid:2283", "key-value", transport=httpx.MockTransport(handler)
+    )
     with pytest.raises(ImmichError, match="unreachable"):
         client.asset_image(A, "preview")
+    assert len(calls) == 2
 
 
 def test_leaving_the_stream_unread_still_closes_it() -> None:

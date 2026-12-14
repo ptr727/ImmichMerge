@@ -109,6 +109,26 @@ def test_an_image_whose_connection_dropped_is_retried_once() -> None:
     assert calls == ["GET", "GET"]
 
 
+class DroppingBody(httpx.SyncByteStream):
+    def __iter__(self) -> Any:
+        yield b"pn"
+        raise httpx.ReadError("Connection reset")
+
+
+def test_an_image_whose_body_read_dropped_is_fetched_again_once() -> None:
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.method)
+        if len(calls) == 1:
+            return httpx.Response(200, stream=DroppingBody(), headers={"content-type": "image/png"})
+        return httpx.Response(200, content=b"png", headers={"content-type": "image/png"})
+
+    fetched = client_for(httpx.MockTransport(handler)).asset_image(str(uuid.uuid4()), "preview")
+    assert fetched.content == b"png"
+    assert calls == ["GET", "GET"]
+
+
 def test_forbidden_names_immichs_reason() -> None:
     body = {"message": "Missing required permission: queue.read"}
     client = client_for(httpx.MockTransport(lambda _r: httpx.Response(403, json=body)))

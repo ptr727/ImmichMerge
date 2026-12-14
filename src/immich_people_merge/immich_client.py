@@ -171,12 +171,19 @@ class ImmichClient:
 
     def asset_image(self, asset_id: str, size: str, edited: bool = False) -> ImageBytes:
         """Fetch an asset image at one size, the edited one when `edited`; only HTTP 200 counts as an image."""
-        with self._open_image(asset_id, size, edited) as response:
-            try:
+
+        def fetch() -> ImageBytes:
+            with self._open_image(asset_id, size, edited) as response:
                 content = response.read()
-            except httpx.HTTPError as error:
-                raise ImmichError(f"Immich is unreachable: {type(error).__name__}") from error
-            return ImageBytes(content, response.headers.get("content-type", "application/octet-stream"))
+                return ImageBytes(content, response.headers.get("content-type", "application/octet-stream"))
+
+        try:
+            try:
+                return fetch()
+            except DROPPED_CONNECTION:
+                return fetch()
+        except httpx.HTTPError as error:
+            raise ImmichError(f"Immich is unreachable: {type(error).__name__}") from error
 
     @contextmanager
     def stream_asset_image(
