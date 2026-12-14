@@ -512,8 +512,8 @@ class _ScheduledScans:
         self._schedule.start()
 
     async def __aexit__(self, *_exc: object) -> None:
-        await asyncio.to_thread(self._clip.shutdown)
         await asyncio.to_thread(self._schedule.stop)
+        await asyncio.to_thread(self._clip.shutdown)
 
 
 def create_app(deps: Dependencies) -> FastAPI:
@@ -652,6 +652,14 @@ def create_app(deps: Dependencies) -> FastAPI:
         finally:
             client.close()
 
+    def clip_version() -> str:
+        """The Immich version read now with the main key, which raises `ImmichError` where it cannot be read."""
+        client = immich_client()
+        try:
+            return client.server_version()
+        finally:
+            client.close()
+
     clip = ClipScan(
         deps.env.config_dir,
         queue,
@@ -662,7 +670,7 @@ def create_app(deps: Dependencies) -> FastAPI:
             admin_config,
             deps.machine_learning or connect_machine_learning(deps.env.ml_url),
             immich_client,
-            lambda: _server_version_or_none(deps.env, deps.client_factory),
+            clip_version,
         ),
         _unconfigured_reason(deps.env),
     )

@@ -74,7 +74,7 @@ def build_router(orientation: Callable[[], Orientation], schedule: ScanSchedule,
     """The suspect routes over the queue `orientation` returns, which raises an HTTP error while unconfigured.
 
     The schedule routes answer while unconfigured, where a tick records itself as skipped.
-    The CLIP routes answer 503 while unconfigured, except the state document, which reads memory and `state.db`.
+    The CLIP routes answer 503 while unconfigured, as every route but the schedule's does.
     """
     router = APIRouter(prefix="/api/orientation")
 
@@ -111,7 +111,7 @@ def build_router(orientation: Callable[[], Orientation], schedule: ScanSchedule,
 
     @router.get("/clip")
     def get_clip() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
-        return clip.document()
+        return run(lambda _queue: clip.document())
 
     @router.post("/clip/stop")
     def stop_clip(_body: _Body) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]

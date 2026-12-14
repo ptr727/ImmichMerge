@@ -170,9 +170,10 @@ def test_a_clip_setting_that_is_off_answers_503_naming_it(tmp_path: Path) -> Non
     assert "machineLearning.clip.enabled" in response.json()["detail"]
 
 
-def test_an_unconfigured_tab_answers_503_but_still_reads_the_document(tmp_path: Path) -> None:
+def test_an_unconfigured_tab_answers_503_on_every_clip_route(tmp_path: Path) -> None:
     client = make_client(tmp_path, make_stub(), None, configured=False)
-    assert client.get("/api/orientation/clip").json()["state"] == "idle"
+    read = client.get("/api/orientation/clip")
+    assert (read.status_code, read.json()["detail"]) == (503, NO_DATABASE_URL)
     response = client.post("/api/orientation/clip", json={})
     assert response.status_code == 503
     assert response.json()["detail"] == NO_DATABASE_URL

@@ -71,7 +71,6 @@ RUNNING = "running"
 FINISHED = "finished"
 STOPPED = "stopped"
 FAILED = "failed"
-UNKNOWN_VERSION = "unknown"
 SETTINGS = ("machineLearning.enabled", "machineLearning.clip.enabled")
 
 
@@ -133,14 +132,14 @@ class ClipEnvironment:
 
     `admin_config` is None where there is no admin key.
     `connect` returns a client bound to the first service that answers.
-    `version` is the Immich server version, None where it cannot be read.
+    `version` reads the Immich server version and raises `ImmichError` where it cannot.
     """
 
     reads: ClipReads
     admin_config: AdminConfig
     connect: MachineLearningConnect
     client: Callable[[], ImageClient]
-    version: Callable[[], str | None]
+    version: Callable[[], str]
 
 
 class PostgresClipReads:
@@ -230,12 +229,13 @@ def encode_asset(
 ) -> AssetEncodes:
     """Fetch an asset's preview and encode it as fetched and turned, for the first `turns` of 0, 90, 180, and 270.
 
+    The preview is always decoded first, so a corrupt one never reaches the service.
     A 4xx or 5xx from Immich, an undecodable preview, and a 4xx from the service skip the asset.
     A failure of Immich with no status raises `ScanEndedError`, and so does a failure of the service.
     """
     try:
         preview = fetch(asset_id)
-        pngs = turned_pngs(preview) if turns else []
+        pngs = turned_pngs(preview)
         first = encode(preview) if as_fetched else None
         return AssetEncodes(first, [encode(png) for png in pngs[:turns]])
     except ImmichError as error:
@@ -270,6 +270,7 @@ class _Plan:
     model: str
     version: str
     machine_learning: MachineLearningApi
+    images: ImageClient
     seed: int = 0
     dimension: int = 0
 
@@ -339,6 +340,7 @@ class ClipScan:
         self._lock = threading.Lock()
         self._guard = threading.Lock()
         self._stop = threading.Event()
+        self._closed = False
         self._thread: threading.Thread | None = None
         self._progress = _Progress()
         self._streak = 0
@@ -380,14 +382,16 @@ class ClipScan:
         """
         if self._queue is None or self._environment is None:
             raise SuspectError(503, self._unconfigured)
+        if self._closed:
+            raise SuspectError(503, "The app is shutting down, so no CLIP scan starts")
         if not self._lock.acquire(blocking=False):
             raise SuspectError(409, "A CLIP scan is already running")
+        self._stop.clear()
         try:
             plan = self._prepare(self._environment)
         except BaseException:
             self._lock.release()
             raise
-        self._stop.clear()
         self._streak = 0
         with self._guard:
             self._progress = _Progress(state=RUNNING, phase="checking")
@@ -410,7 +414,11 @@ class ClipScan:
             thread.join(timeout)
 
     def shutdown(self) -> None:
-        """Stop a running scan and wait a few seconds for it, as the app's shutdown does."""
+        """Stop a running scan and wait a few seconds for it, as the app's shutdown does.
+
+        No scan starts after it.
+        """
+        self._closed = True
         self._stop.set()
         self.join(JOIN_SECONDS)
 
@@ -439,13 +447,22 @@ class ClipScan:
             raise SuspectError(503, "The smart_search table is missing from Immich's database")
         if table != SMART_SEARCH_GRANTED:
             raise SuspectError(503, "The database role has no SELECT on smart_search, which the CLIP scan reads")
+        try:
+            version = environment.version()
+        except ImmichError as error:
+            raise SuspectError(502, f"Reading Immich's version failed: {error}") from error
         urls = lookup(config, ("machineLearning", "urls"))
         listed = [str(url) for url in cast("list[object]", urls)] if isinstance(urls, list) else []
         try:
             service = environment.connect(listed)
         except MachineLearningError as error:
             raise SuspectError(503, str(error)) from error
-        return _Plan(model, environment.version() or UNKNOWN_VERSION, service, self._seed())
+        try:
+            images = environment.client()
+        except BaseException:
+            service.close()
+            raise
+        return _Plan(model, version, service, images, self._seed())
 
     def _run(self, plan: _Plan) -> None:
         outcome, message = FINISHED, None
@@ -463,6 +480,7 @@ class ClipScan:
             outcome, message = FAILED, f"The CLIP scan crashed: {type(error).__name__}"
         finally:
             plan.machine_learning.close()
+            plan.images.close()
         with self._guard:
             self._progress.state = outcome
             self._progress.error = message
@@ -484,6 +502,7 @@ class ClipScan:
 
     def _scan(self, plan: _Plan) -> None:
         assert self._environment is not None
+        self._checkpoint()
         reads = self._environment.reads
         count = reads.count()
         if count == 0:
@@ -501,11 +520,9 @@ class ClipScan:
     def _encode(self, plan: _Plan, asset_id: str, *, as_fetched: bool, turns: int) -> AssetEncodes | None:
         """Fetch and encode one asset, or None where it was skipped, which also counts it and watches the streak."""
         self._checkpoint()
-        assert self._environment is not None
-        client = self._environment.client()
         try:
             result = encode_asset(
-                lambda asset: client.asset_image(asset, "preview", edited=True).content,
+                lambda asset: plan.images.asset_image(asset, "preview", edited=True).content,
                 lambda image: plan.machine_learning.encode(image, plan.model),
                 asset_id,
                 as_fetched=as_fetched,
@@ -519,8 +536,6 @@ class ClipScan:
                     FAILED, f"{SKIP_RUN_LIMIT} assets in a row were skipped, so Immich looks to be failing"
                 ) from None
             return None
-        finally:
-            client.close()
         self._streak = 0
         return result
 
@@ -534,7 +549,11 @@ class ClipScan:
         self._set(total=len(ids))
         pairs: list[tuple[NDArray[np.float32], NDArray[np.float32]]] = []
         for asset_id in ids:
-            found = None if asset_id not in stored else self._encode(plan, asset_id, as_fetched=True, turns=0)
+            try:
+                found = None if asset_id not in stored else self._encode(plan, asset_id, as_fetched=True, turns=0)
+            except ScanEndedError:
+                self._set(model_check={"answers": len(pairs), "median_cosine": None, "below_floor_share": None})
+                raise
             if found is not None and found.as_fetched is not None:
                 if found.as_fetched.shape != stored[asset_id].shape:
                     self._set(model_check={"answers": len(pairs), "median_cosine": None, "below_floor_share": None})
@@ -576,8 +595,8 @@ class ClipScan:
             self._add(done=1)
             if found is None or not found.turns:
                 continue
-            if found.turns[0].shape != kept.shape:
-                return None
+            if found.turns[0].shape != (plan.dimension,):
+                raise _EndedError(FAILED, "The service answered a dimension that differs from the stored embeddings")
             cosines.append(float(cosine_rows(kept[None], found.turns[0][None])[0]))
         if len(cosines) < REFERENCE_MINIMUM or float(np.median(cosines)) < MODEL_CHECK_FLOOR:
             return None

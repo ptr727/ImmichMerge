@@ -27,6 +27,7 @@ from immich_people_merge.immich_client import (
 from immich_people_merge.immich_schema import SMART_SEARCH_GRANTED, SMART_SEARCH_MISSING, SMART_SEARCH_NOT_GRANTED
 from immich_people_merge.media import CLOCKWISE
 from immich_people_merge.orientation import Orientation, SuspectError
+from immich_people_merge.orientation_schedule import TickContext, clip_step
 from immich_people_merge.postgres_source import EmbeddingChunk
 from immich_people_merge.state import Proposal
 
@@ -73,6 +74,7 @@ class FakeImages:
         self.previews = previews
         self.failures: dict[str, Exception] = {}
         self.fetched: list[str] = []
+        self.closed = 0
 
     def asset_image(self, asset_id: str, size: str, edited: bool = False) -> ImageBytes:
         assert (size, edited) == ("preview", True)
@@ -82,7 +84,7 @@ class FakeImages:
         return ImageBytes(self.previews[asset_id], "image/png")
 
     def close(self) -> None:
-        return None
+        self.closed += 1
 
 
 class FakeMachineLearning:
@@ -154,6 +156,8 @@ class Library:
         self.stub = StubImmich(assets={identifier: StubAsset() for identifier in self.ids})
         self.config: dict[str, Any] | None = CONFIG
         self.config_error: ImmichError | None = None
+        self.version_error: ImmichError | None = None
+        self.opened = 0
         self.queue = Orientation(tmp_path, self.stub.suspect_reads(), self.stub_client)
         self.scan = ClipScan(tmp_path, self.queue, self.environment(), "not configured", lambda: SEED)
 
@@ -166,7 +170,16 @@ class Library:
                 raise self.config_error
             return self.config
 
-        return ClipEnvironment(self.reads, admin_config, lambda _urls: self.ml, lambda: self.images, lambda: "3.4.2")
+        def version() -> str:
+            if self.version_error is not None:
+                raise self.version_error
+            return "3.4.2"
+
+        def client() -> FakeImages:
+            self.opened += 1
+            return self.images
+
+        return ClipEnvironment(self.reads, admin_config, lambda _urls: self.ml, client, version)
 
     def run(self) -> dict[str, Any]:
         self.scan.start()
@@ -411,6 +424,7 @@ def test_an_answer_that_is_not_an_embedding_is_a_service_failure_not_a_mismatch(
     document = library.run()
     assert document["state"] == "failed"
     assert "Model mismatch" not in document["error"]
+    assert document["model_check"] == {"answers": 0, "median_cosine": None, "below_floor_share": None}
 
 
 def test_a_dimension_change_after_the_check_is_a_service_failure(library: Library) -> None:
@@ -572,3 +586,98 @@ def test_the_clip_source_sorts_after_duplicates_and_before_the_rest(library: Lib
     assert page["counts"]["source"]["clip"] == 2
     only = library.queue.page("clip", None, "any", 10, 0)
     assert only["total"] == 2
+
+
+def test_a_corrupt_preview_is_skipped_before_it_reaches_the_service() -> None:
+    def never(_image: bytes) -> NDArray[np.float32]:
+        raise AssertionError("the service was called")
+
+    with pytest.raises(clip_scan.AssetSkippedError, match="undecodable preview"):
+        clip_scan.encode_asset(lambda _asset: b"junk", never, "a", as_fetched=True, turns=0)
+
+
+def test_a_reference_answer_of_another_dimension_after_the_check_is_a_service_failure(library: Library) -> None:
+    library.run()
+    first = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2")
+    assert first is not None
+
+    def shrink(call: int) -> None:
+        if call > clip_scan.MODEL_CHECK_SAMPLE:
+            library.ml.embed = lambda image: embedding_of(image)[:32]
+
+    library.ml.calls = 0
+    library.ml.hook = shrink
+    document = library.run()
+    assert document["state"] == "failed"
+    assert "dimension" in document["error"]
+    assert state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2") == first
+
+
+def test_a_failed_version_read_ends_the_start_naming_the_error(library: Library) -> None:
+    library.version_error = ImmichError("version unreadable", 500)
+    refused(library, 502, "version unreadable")
+    assert state.latest_clip_classifier(library.config_dir) is None
+
+
+def test_a_stop_that_lands_during_the_preparation_is_honored(library: Library) -> None:
+    environment = library.environment()
+
+    def connect(urls: Sequence[str]) -> clip_scan.MachineLearningApi:
+        library.scan.stop()
+        return environment.connect(urls)
+
+    library.scan = ClipScan(
+        library.config_dir,
+        library.queue,
+        ClipEnvironment(environment.reads, environment.admin_config, connect, environment.client, environment.version),
+        "",
+        lambda: SEED,
+    )
+    document = library.run()
+    assert document["state"] == "stopped"
+    assert library.ml.calls == 0
+
+
+def test_no_scan_starts_after_shutdown(library: Library) -> None:
+    library.scan.shutdown()
+    refused(library, 503, "shutting down")
+    assert clip_step(TickContext(library.queue, None, None, library.scan)) == (
+        "clip",
+        {"skipped": "The app is shutting down, so no CLIP scan starts"},
+    )
+
+
+def test_a_scan_opens_one_immich_client_and_closes_it_at_its_end(library: Library) -> None:
+    library.run()
+    assert library.opened == 1
+    assert library.images.closed == 1
+    assert len(library.images.fetched) > clip_scan.MODEL_CHECK_SAMPLE
+
+
+def test_a_candidate_whose_asset_shows_fixed_is_not_confirmed(library: Library) -> None:
+    rotate = [{"action": "rotate", "parameters": {"angle": 90}}]
+    library.stub.assets[asset_id(5)].edits = rotate
+    state.journal_change(
+        library.config_dir,
+        state.NewChange(None, asset_id(5), "live", [], rotate, "baseline", [], "verified", None),
+        clear_proposal=False,
+    )
+    document = library.run()
+    assert document["state"] == "finished"
+    rows = library.rows()
+    assert asset_id(5) not in rows
+    assert asset_id(5) not in library.checks()
+    assert rows[asset_id(6)][1] == 180
+
+
+def test_training_leaves_out_the_assets_already_in_the_queue(tmp_path: Path) -> None:
+    library = Library(tmp_path, count=150)
+    queued = [Proposal(asset_id(n), "search") for n in range(1, 31)]
+    state.add_suspects(tmp_path, queued, set(), state.change_mark(tmp_path))
+    document = library.run()
+    assert document["state"] == "finished"
+    row = state.clip_classifier(tmp_path, "ViT-Test__synthetic", "3.4.2")
+    assert row is not None
+    assert row.sample_count == 120
+    trained = {reference["asset_id"] for reference in json.loads(row.reference_json)["assets"]}
+    assert trained.isdisjoint(asset_id(n) for n in range(1, 31))
