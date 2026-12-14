@@ -7,12 +7,14 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pytest
 from fastapi.testclient import TestClient
 from numpy.typing import NDArray
 from stub_immich import KeyRecord, StubAsset, StubImmich
 from support import KEY, make_env
 from test_clip_scan import FakeReads, asset_id, embedding_of, photo, png
 
+from immich_people_merge import clip_scan
 from immich_people_merge.api import NO_DATABASE_URL, Dependencies, create_app
 from immich_people_merge.clip_scan import MachineLearningApi
 from immich_people_merge.config import SettingsStore
@@ -56,6 +58,7 @@ def make_client(
     *,
     table: str | None = None,
     configured: bool = True,
+    connect: bool = True,
     **env: Any,
 ) -> TestClient:
     environment = make_env(tmp_path, **env)
@@ -63,7 +66,7 @@ def make_client(
     stored = {asset_id(n): embedding_of(png(photo(n))) for n in range(1, 11)}
     reads = FakeReads(stored) if table is None else FakeReads(stored, table)
 
-    def connect(_urls: Sequence[str]) -> MachineLearningApi:
+    def connector(_urls: Sequence[str]) -> MachineLearningApi:
         assert service is not None
         return service
 
@@ -75,7 +78,7 @@ def make_client(
         workbench=Workbench(None, unconfigured_reason=NO_DATABASE_URL),
         orientation_reads=stub.suspect_reads() if configured else None,
         clip_reads=reads if configured else None,
-        machine_learning=connect,
+        machine_learning=connector if connect else None,
     )
     return TestClient(create_app(deps))
 
@@ -174,6 +177,43 @@ def test_an_unconfigured_tab_answers_503_on_every_clip_route(tmp_path: Path) -> 
     client = make_client(tmp_path, make_stub(), None, configured=False)
     read = client.get("/api/orientation/clip")
     assert (read.status_code, read.json()["detail"]) == (503, NO_DATABASE_URL)
+    stop = client.post("/api/orientation/clip/stop", json={})
+    assert (stop.status_code, stop.json()["detail"]) == (503, NO_DATABASE_URL)
     response = client.post("/api/orientation/clip", json={})
     assert response.status_code == 503
     assert response.json()["detail"] == NO_DATABASE_URL
+
+
+def test_the_lifespan_exit_stops_a_running_scan_and_joins_its_thread(tmp_path: Path) -> None:
+    service = HeldMachineLearning()
+    client = make_client(tmp_path, make_stub(), service, admin_api_key=ADMIN)
+    with client:
+        assert client.post("/api/orientation/clip", json={}).status_code == 202
+        assert service.reached.wait(10)
+        threading.Timer(0.3, service.release.set).start()
+    assert not any(thread.name == "clip-scan" for thread in threading.enumerate())
+    assert client.get("/api/orientation/clip").json()["state"] == "stopped"
+
+
+def test_the_machine_learning_url_override_reaches_the_connector(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[tuple[list[str], str | None]] = []
+    service = HeldMachineLearning()
+    service.release.set()
+
+    def choose(urls: Sequence[str], override: str | None = None, transport: object = None) -> str:
+        del transport
+        seen.append((list(urls), override))
+        return "http://chosen.example.invalid:3003"
+
+    monkeypatch.setattr(clip_scan, "choose_ml_url", choose)
+    monkeypatch.setattr(clip_scan, "MachineLearningClient", lambda _url: service)
+    stub = make_stub()
+    stub.config["machineLearning"]["urls"] = ["http://configured.example.invalid:3003"]
+    client = make_client(
+        tmp_path, stub, None, connect=False, admin_api_key=ADMIN, ml_url="http://override.example.invalid:9"
+    )
+    assert client.post("/api/orientation/clip", json={}).status_code == 202
+    wait_for(lambda: client.get("/api/orientation/clip").json()["state"] != "running")
+    assert seen == [(["http://configured.example.invalid:3003"], "http://override.example.invalid:9")]

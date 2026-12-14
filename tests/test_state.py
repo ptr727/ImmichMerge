@@ -517,3 +517,12 @@ def test_a_check_and_its_proposal_land_together_and_a_kept_proposal_leaves_no_ch
     journal_change(tmp_path, other.asset_id, "verified")
     assert record_clip_check(tmp_path, classifier, other.asset_id, 270, 0.5, other, set(), mark) == "kept"
     assert other.asset_id not in clip_checked_ids(tmp_path, classifier)
+
+
+def test_an_asset_with_a_change_journaled_since_the_mark_gets_no_check_even_for_turn_zero(tmp_path: Path) -> None:
+    classifier = store(tmp_path)
+    mark = change_mark(tmp_path)
+    journal_change(tmp_path, ASSET_A, "verified")
+    assert record_clip_check(tmp_path, classifier, ASSET_A, 0, None, None, set(), mark) is None
+    assert record_clip_check(tmp_path, classifier, ASSET_B, 0, None, None, set(), mark) is None
+    assert clip_checked_ids(tmp_path, classifier) == {ASSET_B}

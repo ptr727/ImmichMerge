@@ -1051,15 +1051,17 @@ def record_clip_check(
 
     The answer is added, updated, or kept, or None where the candidate had no proposal.
     A proposal the queue's rules keep out gets no check row, so a later scan considers the asset again.
+    So does an asset with a change journaled since the mark, a candidate with no proposal included.
     """
     stamp = now()
     with closing(open_state(config_dir)) as conn:
         _begin(conn)
         try:
             outcome: str | None = None
+            changed = _changed_since(conn, mark)
             if proposal is not None:
-                outcome = _add_one(conn, proposal, fixed | _changed_since(conn, mark), stamp)
-            if proposal is None or outcome != "kept":
+                outcome = _add_one(conn, proposal, fixed | changed, stamp)
+            if (proposal is None and asset_id not in changed) or (proposal is not None and outcome != "kept"):
                 conn.execute(
                     "INSERT OR REPLACE INTO clip_checks (asset_id, classifier_id, best_turn, confidence, checked_at) "
                     "VALUES (?, ?, ?, ?, ?)",

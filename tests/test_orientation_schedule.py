@@ -18,7 +18,7 @@ from test_clip_scan import asset_id as asset_id_of
 from immich_people_merge import state
 from immich_people_merge.api import NO_DATABASE_URL, Dependencies, create_app
 from immich_people_merge.config import SettingsStore
-from immich_people_merge.immich_client import ImmichClient
+from immich_people_merge.immich_client import ImmichClient, ImmichError
 from immich_people_merge.immich_schema import DatabaseStatus
 from immich_people_merge.orientation import (
     BUSY_QUEUES,
@@ -537,3 +537,15 @@ def test_a_clip_scan_already_running_is_a_skipped_step(tmp_path: Path) -> None:
     finally:
         release.set()
         library.scan.join(60)
+
+
+def test_a_clip_scan_refused_for_a_failed_read_is_a_skipped_step_and_the_tick_keeps_its_watermark(
+    tmp_path: Path,
+) -> None:
+    library = Library(tmp_path)
+    library.config_error = ImmichError("Immich is down", 500)
+    schedule = ScanSchedule(tmp_path, 6, library.queue, "", lambda: None, steps=[clip_step], clip=library.scan)
+    last = tick(schedule)
+    assert last["outcome"] == "ran"
+    assert "Immich is down" in last["steps"]["clip"]["skipped"]
+    assert state.schedule_watermark(tmp_path) is not None

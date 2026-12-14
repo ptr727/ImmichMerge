@@ -88,7 +88,7 @@ def clip_step(context: TickContext) -> tuple[str, Any]:
     """One CLIP scan, run to its end, with the scan's state document as its answer.
 
     A scan that cannot start is recorded as skipped with its reason, so it never fails the tick.
-    That covers a missing key, grant, or setting, a service that does not answer, and a scan already running.
+    That covers a missing key, grant, or setting, a service that does not answer, a failed read, and a running scan.
     """
     scan = context.clip
     if scan is None:
@@ -96,8 +96,6 @@ def clip_step(context: TickContext) -> tuple[str, Any]:
     try:
         scan.start()
     except SuspectError as error:
-        if error.status not in (409, 503):
-            raise
         return "clip", {"skipped": error.detail}
     scan.join()
     return "clip", scan.document()

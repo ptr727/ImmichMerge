@@ -18,6 +18,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from immich_people_merge import face_settings, get_version
 from immich_people_merge.clip_scan import (
+    JOIN_SECONDS,
     ClipEnvironment,
     ClipReads,
     ClipScan,
@@ -512,8 +513,9 @@ class _ScheduledScans:
         self._schedule.start()
 
     async def __aexit__(self, *_exc: object) -> None:
+        self._clip.begin_shutdown()
         await asyncio.to_thread(self._schedule.stop)
-        await asyncio.to_thread(self._clip.shutdown)
+        await asyncio.to_thread(self._clip.join, JOIN_SECONDS)
 
 
 def create_app(deps: Dependencies) -> FastAPI:

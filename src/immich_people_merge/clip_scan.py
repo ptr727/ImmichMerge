@@ -226,18 +226,27 @@ def encode_asset(
     *,
     as_fetched: bool,
     turns: int,
+    before_request: Callable[[], None] = lambda: None,
 ) -> AssetEncodes:
     """Fetch an asset's preview and encode it as fetched and turned, for the first `turns` of 0, 90, 180, and 270.
+
+    `before_request` runs before the preview fetch and before each encode, so a caller can stop between requests.
 
     The preview is always decoded first, so a corrupt one never reaches the service.
     A 4xx or 5xx from Immich, an undecodable preview, and a 4xx from the service skip the asset.
     A failure of Immich with no status raises `ScanEndedError`, and so does a failure of the service.
     """
     try:
+        before_request()
         preview = fetch(asset_id)
         pngs = turned_pngs(preview)
+        before_request()
         first = encode(preview) if as_fetched else None
-        return AssetEncodes(first, [encode(png) for png in pngs[:turns]])
+        encoded: list[NDArray[np.float32]] = []
+        for png in pngs[:turns]:
+            before_request()
+            encoded.append(encode(png))
+        return AssetEncodes(first, encoded)
     except ImmichError as error:
         if error.status is None:
             raise ScanEndedError(f"Immich failed: {error}") from error
@@ -413,13 +422,14 @@ class ClipScan:
         if thread is not None:
             thread.join(timeout)
 
-    def shutdown(self) -> None:
-        """Stop a running scan and wait a few seconds for it, as the app's shutdown does.
-
-        No scan starts after it.
-        """
+    def begin_shutdown(self) -> None:
+        """Refuse every later start and ask a running scan to stop, which also frees a tick waiting on it."""
         self._closed = True
         self._stop.set()
+
+    def shutdown(self) -> None:
+        """Begin the shutdown and wait a few seconds for the scan's thread."""
+        self.begin_shutdown()
         self.join(JOIN_SECONDS)
 
     def _prepare(self, environment: ClipEnvironment) -> _Plan:
@@ -518,8 +528,10 @@ class ClipScan:
         self._confirm(plan, active, candidates)
 
     def _encode(self, plan: _Plan, asset_id: str, *, as_fetched: bool, turns: int) -> AssetEncodes | None:
-        """Fetch and encode one asset, or None where it was skipped, which also counts it and watches the streak."""
-        self._checkpoint()
+        """Fetch and encode one asset, or None where it was skipped, which also counts it and watches the streak.
+
+        The stop flag is read before every request, so a stop lands after the request in flight.
+        """
         try:
             result = encode_asset(
                 lambda asset: plan.images.asset_image(asset, "preview", edited=True).content,
@@ -527,6 +539,7 @@ class ClipScan:
                 asset_id,
                 as_fetched=as_fetched,
                 turns=turns,
+                before_request=self._checkpoint,
             )
         except AssetSkippedError:
             self._streak += 1
@@ -551,7 +564,7 @@ class ClipScan:
         for asset_id in ids:
             try:
                 found = None if asset_id not in stored else self._encode(plan, asset_id, as_fetched=True, turns=0)
-            except ScanEndedError:
+            except ScanEndedError, _EndedError:
                 self._set(model_check={"answers": len(pairs), "median_cosine": None, "below_floor_share": None})
                 raise
             if found is not None and found.as_fetched is not None:

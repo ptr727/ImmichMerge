@@ -115,10 +115,7 @@ def build_router(orientation: Callable[[], Orientation], schedule: ScanSchedule,
 
     @router.post("/clip/stop")
     def stop_clip(_body: _Body) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
-        try:
-            return clip.stop()
-        except SuspectError as error:
-            raise HTTPException(status_code=error.status, detail=error.detail) from error
+        return run(lambda _queue: clip.stop())
 
     @router.post("/search")
     def search(body: SearchBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]

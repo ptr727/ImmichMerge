@@ -158,6 +158,7 @@ class Library:
         self.config_error: ImmichError | None = None
         self.version_error: ImmichError | None = None
         self.opened = 0
+        self.connected: list[Sequence[str]] = []
         self.queue = Orientation(tmp_path, self.stub.suspect_reads(), self.stub_client)
         self.scan = ClipScan(tmp_path, self.queue, self.environment(), "not configured", lambda: SEED)
 
@@ -179,7 +180,11 @@ class Library:
             self.opened += 1
             return self.images
 
-        return ClipEnvironment(self.reads, admin_config, lambda _urls: self.ml, client, version)
+        def connect(urls: Sequence[str]) -> FakeMachineLearning:
+            self.connected.append(urls)
+            return self.ml
+
+        return ClipEnvironment(self.reads, admin_config, connect, client, version)
 
     def run(self) -> dict[str, Any]:
         self.scan.start()
@@ -403,6 +408,7 @@ def test_ten_skipped_assets_in_a_row_end_the_scan(library: Library) -> None:
     assert document["state"] == "failed"
     assert "10 assets in a row" in document["error"]
     assert document["unscored"] == clip_scan.SKIP_RUN_LIMIT
+    assert document["model_check"] == {"answers": 0, "median_cosine": None, "below_floor_share": None}
 
 
 @pytest.mark.parametrize(
@@ -681,3 +687,37 @@ def test_training_leaves_out_the_assets_already_in_the_queue(tmp_path: Path) -> 
     assert row.sample_count == 120
     trained = {reference["asset_id"] for reference in json.loads(row.reference_json)["assets"]}
     assert trained.isdisjoint(asset_id(n) for n in range(1, 31))
+
+
+def test_the_scan_connects_with_the_urls_of_immichs_config(library: Library) -> None:
+    library.run()
+    assert library.connected == [["http://ml.example.invalid:3003"]]
+
+
+def test_a_stop_during_training_lands_after_the_request_in_flight(library: Library) -> None:
+    stopping = clip_scan.MODEL_CHECK_SAMPLE + 2
+
+    def stop_in_training(call: int) -> None:
+        if call == stopping:
+            library.scan.stop()
+
+    library.ml.hook = stop_in_training
+    document = library.run()
+    assert document["state"] == "stopped"
+    assert document["phase"] == "training"
+    assert library.ml.calls == stopping
+
+
+def test_a_stop_during_confirming_lands_between_one_assets_four_encodes(library: Library) -> None:
+    stopping = clip_scan.MODEL_CHECK_SAMPLE + 4 * COUNT + 2
+
+    def stop_in_confirming(call: int) -> None:
+        if call == stopping:
+            library.scan.stop()
+
+    library.ml.hook = stop_in_confirming
+    document = library.run()
+    assert document["state"] == "stopped"
+    assert document["phase"] == "confirming"
+    assert library.ml.calls == stopping
+    assert library.checks() == {}
