@@ -242,7 +242,7 @@ def test_the_drain_passes_once_idle_queues_hold_complete_counts(monkeypatch: pyt
     tier2 = importlib.import_module("tier2")
     stack = FakeStack((3, 5, 3))
     drain = tier2.Drain(stack, stack.connect, 3)
-    assert [drain() for _ in range(tier2.IDLE_POLLS + 1)][-1]
+    assert [drain() for _ in range(tier2.IDLE_POLLS + 1)] == [False] * tier2.IDLE_POLLS + [True]
 
 
 def test_idle_queues_with_a_short_count_fail_the_drain_once_it_stalls(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -265,9 +265,9 @@ def test_a_busy_queue_never_counts_as_stalled(monkeypatch: pytest.MonkeyPatch) -
         assert not drain()
 
 
-@pytest.mark.parametrize(("status", "body", "ready"), [(200, '"pong"', True), (200, "pong", True), (503, "", False)])
-def test_the_machine_learning_wait_reads_the_services_ping(
-    monkeypatch: pytest.MonkeyPatch, status: int, body: str, ready: bool
+@pytest.mark.parametrize("body", ['"pong"', "pong"])
+def test_the_machine_learning_wait_holds_once_the_service_answers_pong(
+    monkeypatch: pytest.MonkeyPatch, body: str
 ) -> None:
     monkeypatch.syspath_prepend(str(SCRIPTS))
     tier2 = importlib.import_module("tier2")
@@ -275,21 +275,24 @@ def test_the_machine_learning_wait_reads_the_services_ping(
 
     def answer(request: httpx.Request) -> httpx.Response:
         seen.append(request.url.path)
-        return httpx.Response(status, text=body)
+        return httpx.Response(200, text=body)
 
-    real = tier2.MachineLearningClient
-    monkeypatch.setattr(tier2, "MachineLearningClient", lambda url: real(url, transport=httpx.MockTransport(answer)))
-    assert tier2.ml_ready("http://ml.example.invalid:3003") is ready
+    assert tier2.ml_ready("http://ml.example.invalid:3003", httpx.MockTransport(answer))
     assert seen == ["/ping"]
 
 
-def test_an_unreachable_machine_learning_service_is_not_ready(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_machine_learning_wait_that_times_out_names_the_services_reason(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.syspath_prepend(str(SCRIPTS))
     tier2 = importlib.import_module("tier2")
+    calls: list[str] = []
 
-    def refuse(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("refused", request=request)
+    def answer(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if len(calls) == 1:
+            raise httpx.ConnectError("refused", request=request)
+        return httpx.Response(503, text="")
 
-    real = tier2.MachineLearningClient
-    monkeypatch.setattr(tier2, "MachineLearningClient", lambda url: real(url, transport=httpx.MockTransport(refuse)))
-    assert tier2.ml_ready("http://ml.example.invalid:3003") is False
+    transport = httpx.MockTransport(answer)
+    with pytest.raises(tier2.HarnessError, match=r"timed out.*answered HTTP 503 to its ping"):
+        tier2.wait_until("the service", lambda: tier2.ml_ready("http://ml.example.invalid:3003", transport), 0.05, 0.01)
+    assert len(calls) >= 2

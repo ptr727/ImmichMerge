@@ -33,7 +33,7 @@ import httpx
 import psycopg
 
 from immich_people_merge import interrupt
-from immich_people_merge.immich_client import MachineLearningClient, MachineLearningServiceError
+from immich_people_merge.immich_client import MachineLearningServiceError, choose_ml_url
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tier2_corpus
@@ -99,7 +99,8 @@ def wait_until(what: str, check: Callable[[], bool], timeout: float, interval: f
     """Poll a check until it holds, the bound passes, or it raises CheckFailed; report which, and raise unless met.
 
     A connection that is not up yet counts as the condition not holding. A check returns False, or lets
-    httpx.TransportError and psycopg.OperationalError out, for that. Any other failure reaches the caller as it is.
+    httpx.TransportError, psycopg.OperationalError, or MachineLearningServiceError out, for that.
+    Any other failure reaches the caller as it is.
     """
     started = time.monotonic()
     deadline = started + timeout
@@ -115,6 +116,8 @@ def wait_until(what: str, check: Callable[[], bool], timeout: float, interval: f
             break
         except (httpx.TransportError, psycopg.OperationalError) as error:
             detail = type(error).__name__
+        except MachineLearningServiceError as error:
+            detail = str(error)
         if time.monotonic() + interval > deadline:
             break
         time.sleep(interval)
@@ -290,18 +293,12 @@ class Immich:
         return response.status_code == 200 and response.json().get("res") == "pong"
 
 
-def ml_ready(url: str) -> bool:
-    """Whether the machine-learning service answers its ping.
+def ml_ready(url: str, transport: httpx.BaseTransport | None = None) -> bool:
+    """Hold once the machine-learning service answers its ping, or raise MachineLearningServiceError naming why not.
 
     A face or smart search job that runs before it does ends at 3.x recorded as completed, with no row written.
     """
-    client = MachineLearningClient(url)
-    try:
-        client.ping()
-    except MachineLearningServiceError:
-        return False
-    finally:
-        client.close()
+    choose_ml_url([url], transport=transport)
     return True
 
 
@@ -653,7 +650,10 @@ def build_parser(versions: dict[str, VersionSpec]) -> argparse.ArgumentParser:
         help="minimum recognized faces; repeatable (default: 1 and 3)",
     )
     parser.add_argument(
-        "--start-timeout", type=float, default=600.0, help="bound on the server and database coming up, in seconds"
+        "--start-timeout",
+        type=float,
+        default=600.0,
+        help="bound on the server, database, and machine-learning service coming up, in seconds",
     )
     parser.add_argument(
         "--drain-timeout",

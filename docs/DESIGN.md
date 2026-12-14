@@ -1218,7 +1218,8 @@ It is torn down after the run.
   The driver then lists the project's containers, networks, and volumes to prove none remain.
 - `tests/tier2/compose.yml` holds the four services, and `tests/tier2/versions.json` copies the images and the machine learning model revision from each version's own `docker-compose.yml` at its tag.
   Adding a version means adding its entry and its matrix line in `.github/workflows/test-immich-tier2.yml`.
-- The driver waits for the server and the schema, and creates the admin.
+- The driver waits for the server, the schema, and the machine-learning service's ping, and creates the admin.
+  A face or smart search job that ran before the service answered would end at 3.x recorded as completed, with no row.
   It sets recognition to a maximum distance of 0.3 with the minimum faces under test.
   It also turns off OCR and duplicate detection, and leaves CLIP on so `smart_search` holds a row for every asset (section 14, CLIP Detector).
   It then uploads the corpus, and waits until every queue is idle and the face and embedding counts hold still.
