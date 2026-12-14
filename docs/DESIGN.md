@@ -1405,7 +1405,7 @@ No `v4.0.0` tag existed yet.
 - **The CLIP detector's machine-learning calls**, `/ping` and `/predict`, in Tier 2 at each tested version, and the `halfvec` to `real[]` cast on `smart_search` at 4.0.
   Also the detector's accuracy at the default models, since the spike measured one model on one library (section 14, CLIP Detector, Spike Results).
   Also whether a model or model-file change falls below the model check's 0.98 floor, since the spike compared no mismatched pair.
-  Also stage 1's recall on photos that really are mis-rotated, since the spike stood in for them with turned copies.
+  Also stage 1's recall and stage 2's angle choice on photos that really are mis-rotated, since the spike stood in for them with turned copies.
 - **Box scaling onto real images** in Tier 2, on `preview` and `fullsize`, including rotated and edited assets.
 - **`fullsize` availability** for formats a browser cannot display from `original`.
 - **Immich's known merge race reports** (issues #31871, #29587, #31507) before choosing the chunk size.
@@ -1901,8 +1901,9 @@ It sampled 2,000 assets, held out 400, and skipped none.
   The four-class classifier scored 70.3% on the 1,600 held-out images, the four turns of each held-out photo, where chance is 25%.
   The floor is 40%, well above chance and well below what was measured.
   It refuses a training run that failed.
-  The stage 1 and stage 2 figures below come from the one classifier measured, and a weaker one's are unmeasured.
-  It is a judgment, since the spike measured no failed training run.
+  The floor is a judgment, since the spike measured no failed training run.
+  The stage 1 and stage 2 figures below come from the one classifier measured.
+  A classifier between 40% and 70% can put far more upright photos below 0.25, so the load figures hold only for that one.
 - **Model check.**
   Each of the 2,000 sampled assets' stored embedding matched its re-encoded preview, with a minimum cosine of 1.0000.
   The floor is 0.98.
@@ -1946,7 +1947,7 @@ It sampled 2,000 assets, held out 400, and skipped none.
   So whether such a change falls below 0.98 is unverified.
   It did not measure how many sampled photos were not upright to begin with.
   It measured turned copies of upright photos, not real mis-rotated ones.
-  So stage 1's recall on the stored rows of photos that really are mis-rotated is unverified.
+  So stage 1's recall and stage 2's angle choice on photos that really are mis-rotated are unverified.
 
 ### Review
 
