@@ -299,7 +299,8 @@ One container, one process.
 | `orientation` | exists | The Orientation tab's suspect queue, its sources, its listing with the status reads, and its owner-scoped database reads. Also the apply and undo runs over asset edits, as run kinds of `merge`'s machinery and journal, and readiness (section 14) |
 | `orientation_runs` | planned | The face phase's detection request (section 14) |
 | `clip_detector` | planned | The CLIP detector (section 14): the classifier, its training and model check, the angle choice, and the scan's background thread and state document |
-| `orientation_api` | exists | The `/api/orientation` router, which `api` includes. It holds the suspect, unpair, apply, undo, and change routes (section 14) |
+| `orientation_schedule` | exists | The scheduled suspect scans: the background thread, the busy check, each tick's steps, and the search watermark (section 14) |
+| `orientation_api` | exists | The `/api/orientation` router, which `api` includes. It holds the suspect, unpair, apply, undo, change, and schedule routes (section 14) |
 
 The synthetic corpus generator and its photo renderer are test code, in `tests/synthetic.py` and `tests/synthetic_images.py`.
 They sit outside the package, so the image never holds them.
@@ -325,6 +326,7 @@ The container health check probes the port `load_environment` returns.
 | `PEOPLEMERGE_PORT` | Listen port | `8080` |
 | `PEOPLEMERGE_STATIC_DIR` | Built frontend files | `/app/static` |
 | `PEOPLEMERGE_ALLOW_UNTESTED_VERSION` | `true` lifts the untested-version gate on every write to Immich, merges and settings changes alike (section 5, Compatibility Rules item 6). Any other value leaves it on | unset |
+| `PEOPLEMERGE_SCAN_INTERVAL` | Hours between the Orientation tab's scheduled suspect scans, a whole number from 0 to 168, where 0 turns the schedule off (section 14, Suspects). Any other value stops startup with an error naming the variable | `6` |
 | `PEOPLEMERGE_ML_URL` | Immich machine-learning service URL for the CLIP detector, replacing the `machineLearning.urls` list it otherwise reads (section 14, CLIP Detector) | unset |
 
 A secret read from `NAME_FILE` wins over `NAME`.
