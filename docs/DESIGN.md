@@ -326,7 +326,7 @@ The container health check probes the port `load_environment` returns.
 | `PEOPLEMERGE_PORT` | Listen port | `8080` |
 | `PEOPLEMERGE_STATIC_DIR` | Built frontend files | `/app/static` |
 | `PEOPLEMERGE_ALLOW_UNTESTED_VERSION` | `true` lifts the untested-version gate on every write to Immich, merges and settings changes alike (section 5, Compatibility Rules item 6). Any other value leaves it on | unset |
-| `PEOPLEMERGE_SCAN_INTERVAL` | Hours between the Orientation tab's scheduled suspect scans, a whole number from 0 to 168, where 0 turns the schedule off (section 14, Suspects). Any other value stops startup with an error naming the variable | `6` |
+| `PEOPLEMERGE_SCAN_INTERVAL` | Hours between the Orientation tab's scheduled suspect scans, a whole number from 0 to 168, where 0 turns the schedule off (section 14, Suspects). An empty or unset value means 6. Any value that is not a whole number from 0 to 168 stops startup with an error naming the variable | `6` |
 | `PEOPLEMERGE_ML_URL` | Immich machine-learning service URL for the CLIP detector, replacing the `machineLearning.urls` list it otherwise reads (section 14, CLIP Detector) | unset |
 
 A secret read from `NAME_FILE` wins over `NAME`.
