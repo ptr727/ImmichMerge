@@ -80,6 +80,13 @@ MIGRATIONS: list[str] = [
         detail TEXT
     );
     """,
+    """
+    CREATE TABLE orientation_schedule (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        watermark TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    """,
 ]
 
 
@@ -377,6 +384,23 @@ def is_queued(config_dir: Path, asset_id: str) -> bool:
     with closing(open_state(config_dir)) as conn:
         row = conn.execute("SELECT 1 FROM orientation_suspects WHERE asset_id = ?", (asset_id,)).fetchone()
     return row is not None
+
+
+def schedule_watermark(config_dir: Path) -> str | None:
+    """The newest asset creation time the scheduled scans have covered, or None before the first finished tick."""
+    with closing(open_state(config_dir)) as conn:
+        row = conn.execute("SELECT watermark FROM orientation_schedule WHERE id = 1").fetchone()
+    return None if row is None else str(row[0])
+
+
+def set_schedule_watermark(config_dir: Path, watermark: str) -> None:
+    """Store the scheduled scans' watermark, replacing the one before it."""
+    with closing(open_state(config_dir)) as conn, conn:
+        conn.execute(
+            "INSERT INTO orientation_schedule (id, watermark, updated_at) VALUES (1, ?, ?) "
+            "ON CONFLICT (id) DO UPDATE SET watermark = excluded.watermark, updated_at = excluded.updated_at",
+            (watermark, now()),
+        )
 
 
 def change_mark(config_dir: Path) -> ChangeMark:

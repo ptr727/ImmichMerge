@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { OrientationSources, scanNote } from "./OrientationPage";
+import { scanNote } from "./merge";
+import { OrientationSources } from "./OrientationPage";
 
 function serve(answers: Record<string, { status: number; body: unknown }>): { url: string; body: unknown }[] {
   const posts: { url: string; body: unknown }[] = [];
@@ -68,18 +69,10 @@ describe("OrientationSources", () => {
     expect(search.disabled).toBe(false);
   });
 
-  it("imports a pasted CSV and lists each rejected row with its reason", async () => {
-    const posts = serve({
-      "/api/orientation/import": { status: 200, body: { added: 1, updated: 0, kept: 0, rejected: [{ line: 3, asset_id: "not-a-uuid", reason: "not a UUID" }] } },
-    });
+  it("offers no CSV import", () => {
+    serve({});
     render(<OrientationSources onChanged={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Import CSV" }));
-    const csv = "asset_id,turn,confidence\n00000000-0000-4000-8000-000000000001,90,0.5\nnot-a-uuid,90,\n";
-    fireEvent.change(screen.getByRole("textbox", { name: "CSV" }), { target: { value: csv } });
-    fireEvent.click(screen.getByRole("button", { name: "Import" }));
-    await waitFor(() => expect(screen.getByTestId("import-summary").textContent).toBe("Import: 1 added, 0 updated, 0 kept, 1 row rejected."));
-    expect(posts[0].body).toEqual({ csv });
-    expect(screen.getByRole("table", { name: "Rejected rows" }).textContent).toContain("not a UUID");
+    expect(screen.queryByRole("button", { name: "Import CSV" })).toBeNull();
   });
 
   it("leaves the unscored and failure parts out of a scan note that has none", () => {

@@ -39,7 +39,7 @@ It runs as a container beside Immich, and the [Setup][setup] section below gives
 - Lets you check the candidates visually and merge them into the person in bulk, with dry run on by default.
 - Keeps a journal of every merge run.
 - Explains Immich's face recognition settings, and changes them only once you allow it.
-- Adds an Orientation tab that finds sideways and upside-down photos from duplicates, smart search, imported proposals, and the workbench.
+- Adds an Orientation tab that finds sideways and upside-down photos from duplicates, smart search, and the workbench, and runs the first two on a schedule.
 - Turns them with a rotate edit through Immich's edit API, with dry run on by default, and can undo a fix.
 - Asks Immich to detect faces again on the photos it fixed, and only those.
 - Cuts face crops to follow the fix, with the known exceptions listed under The Orientation Tab.
@@ -192,6 +192,7 @@ The tool keeps a journal of every run, listed under Recent merges on the Status 
 | `PEOPLEMERGE_CONFIG_DIR` | Directory for `settings.json` and `state.db` | `/config` |
 | `PEOPLEMERGE_CACHE_DIR` | Face crop cache directory | `/cache` |
 | `PEOPLEMERGE_STATIC_DIR` | Directory the app serves the built frontend from | `/app/static` |
+| `PEOPLEMERGE_SCAN_INTERVAL` | Hours between the Orientation tab's automatic scans, a whole number from 0 to 168, where 0 turns them off | `6` |
 | `PEOPLEMERGE_ALLOW_UNTESTED_VERSION` | `true` allows live merges, orientation changes, face detection requests, and settings changes on an Immich version outside the tested range | unset |
 
 `/config` holds `settings.json` and the `state.db` journal, and `/cache` holds the face crop cache.
@@ -220,7 +221,27 @@ A turn that brings that angle back to 0 removes the rotate edit instead.
 Immich can undo it, and so can the tool, as described under Undo below.
 The tab only works on your own photos that are on the timeline, not trashed, and have recorded dimensions.
 A video, a live photo, a GIF, and an SVG are never queued.
-No source runs by itself, so nothing is queued until you start one.
+The duplicate scan and the two smart search presets also run on their own, as described under Automatic Scans below.
+The workbench flag runs only when you use it.
+
+### Automatic Scans
+
+`PEOPLEMERGE_SCAN_INTERVAL` sets how many hours pass between automatic scans, and 0 turns them off.
+The first one runs 5 minutes after the app starts.
+Each later one runs an interval after the previous one finished, whether scheduled or Scan now.
+Each scan runs the duplicate scan, then the two smart search presets with up to 200 results each.
+The searches only look at photos Immich added since the last scan that ran with no failed step.
+Each search keeps its 200 best matches among them.
+A lower-ranked new photo is not searched again by a later scan.
+A scan is skipped while Immich's thumbnail generation, metadata extraction, smart search, face detection, or duplicate detection queue has work.
+The next one tries again.
+That check needs the optional admin key.
+Without it, or where the queue status cannot be read, the scan runs anyway.
+A search can then miss a photo whose smart search data is not ready yet.
+It can also miss one whose smart search job failed, for example while Immich's machine learning service was down.
+The Smart search action on the tab searches the whole library, so use it to find such photos.
+The Orientation tab shows the interval, the next run, and what the last scan did.
+Scan now runs one at once, also while the schedule is off.
 
 ### What Each Source Finds
 
@@ -236,12 +257,10 @@ No source runs by itself, so nothing is queued until you start one.
   It proposes no turn, so you pick one on each card.
   It is weak and noisy, and it needs Immich's smart search and machine learning to be on.
 - **Imported proposals.**
-  Paste or upload a CSV with the header `asset_id,turn,confidence`, where the turn is 90, 180, or 270 and the confidence is optional.
-  A confidence must be a number from 0 to 1, or its row is rejected.
-  A file over 100,000 rows is refused whole.
-  The turn is the clockwise turn that makes the photo upright as Immich draws it without edits.
-  Use it to review the output of an external detector.
-  The answer lists each rejected row with its reason.
+  Proposals imported by an earlier version stay in the grid under the Imported filter.
+  Like the rows of every other source, they leave the default Pending view once you apply or dismiss them.
+  They then show under the Fixed, Dismissed, or All status filter.
+  Nothing adds new ones.
 - **Flagged from the workbench.**
   "Photo is sideways" in the inspector queues that photo with no proposed turn.
 

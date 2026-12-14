@@ -17,6 +17,7 @@ import uuid
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any, cast
 
 import httpx
@@ -108,6 +109,7 @@ class StubAsset:
     `face_sizes` maps each face that is not deleted to the image size its box was detected on.
     Where it holds any face, it also gives the face count in place of `faces`.
     `named_faces` holds those of its faces that sit on a person with a name.
+    `created_at` is when Immich recorded it, which the newest-asset read and a smart search's `createdAfter` use.
     An asset with a `picture` has its thumbnail route served from it, its edits applied where the request asks.
     """
 
@@ -127,6 +129,7 @@ class StubAsset:
     named_faces: set[str] = field(default_factory=set[str])
     picture: Image.Image | None = None
     drawn: list[dict[str, Any]] | None = None
+    created_at: datetime = datetime(2024, 1, 1, tzinfo=UTC)
 
     @property
     def admitted(self) -> bool:
@@ -238,6 +241,11 @@ class _StubSuspectSession:
                 if asset is not None and asset.admitted and asset.size is not None:
                     found[asset_id] = asset.size
             return found
+
+    def newest_created_at(self) -> datetime | None:
+        self._stub.read_calls.append(("newest_created_at", []))
+        with self._stub.lock:
+            return max((asset.created_at for asset in self._stub.assets.values() if asset.admitted), default=None)
 
     def duplicate_images(self) -> list[DuplicateImage]:
         self._stub.read_calls.append(("duplicate_images", []))
@@ -612,7 +620,16 @@ class StubImmich:
             return _error(400, "Validation failed")
         if not self.smart_search_enabled:
             return _error(400, "Smart search is not enabled")
-        items = [{"id": asset_id, "type": "IMAGE"} for asset_id in self.smart_results[: cast("int", size)]]
+        created_after = cast("dict[str, Any]", search.get("filter") or {}).get("createdAfter")
+        ranked = self.smart_results
+        if isinstance(created_after, str):
+            since = datetime.fromisoformat(created_after)
+            ranked = [
+                asset_id
+                for asset_id in ranked
+                if (asset := self.assets.get(asset_id)) is not None and asset.created_at >= since
+            ]
+        items = [{"id": asset_id, "type": "IMAGE"} for asset_id in ranked[: cast("int", size)]]
         assets: dict[str, Any] = {
             "total": len(items),
             "count": len(items),

@@ -1,5 +1,6 @@
 """FastAPI application: health, status, the workbench, merge, and orientation routes, images, and the frontend."""
 
+import asyncio
 import threading
 import time
 from collections.abc import Callable, Collection, Iterator, MutableMapping
@@ -47,6 +48,7 @@ from immich_people_merge.orientation import (
     detection_running,
 )
 from immich_people_merge.orientation_api import build_router
+from immich_people_merge.orientation_schedule import ScanSchedule
 from immich_people_merge.postgres_source import OwnerLookupError, PostgresSource
 from immich_people_merge.state import asset_changes, config_changes, landed_asset_ids, record_settings_change
 from immich_people_merge.tested_versions import TESTED_HIGHEST, TESTED_LOWEST, format_version, judge, write_refusal
@@ -488,6 +490,19 @@ def _not_found(error: UnknownIdError) -> HTTPException:
     return HTTPException(status_code=404, detail=f"{error.args[0]} is not in the face store")
 
 
+class _ScheduledScans:
+    """The app's lifespan: the Orientation tab's scheduled scans run while the app serves."""
+
+    def __init__(self, schedule: ScanSchedule) -> None:
+        self._schedule = schedule
+
+    async def __aenter__(self) -> None:
+        self._schedule.start()
+
+    async def __aexit__(self, *_exc: object) -> None:
+        await asyncio.to_thread(self._schedule.stop)
+
+
 def create_app(deps: Dependencies) -> FastAPI:
     """Build the app around injected dependencies."""
     app = FastAPI(title="ImmichPeopleMerge", docs_url=None, redoc_url=None)
@@ -533,17 +548,22 @@ def create_app(deps: Dependencies) -> FastAPI:
         runs,
     )
 
-    def face_detection_running() -> bool | None:
-        """Whether the queue status shows face detection running, None where the admin key cannot read queues."""
+    def queue_status() -> list[dict[str, Any]] | None:
+        """Immich's queue status, None where the admin key is not set or cannot read queues."""
         if deps.env.immich_url is None or deps.env.admin_api_key is None:
             return None
         client = deps.client_factory(deps.env.immich_url, deps.env.admin_api_key)
         try:
-            return detection_running(client.queues())
+            return client.queues()
         except ImmichError:
             return None
         finally:
             client.close()
+
+    def face_detection_running() -> bool | None:
+        """Whether the queue status shows face detection running, None where the admin key cannot read queues."""
+        queues = queue_status()
+        return None if queues is None else detection_running(queues)
 
     def require_store() -> None:
         """Raise `NotReady` while the face store is not ready, as every workbench route answers 503 then."""
@@ -609,7 +629,12 @@ def create_app(deps: Dependencies) -> FastAPI:
             return ASSET_REVALIDATE
         return ASSET_CACHE_CONTROL
 
-    app.include_router(build_router(orientation))
+    schedule = ScanSchedule(
+        deps.env.config_dir, deps.env.scan_interval_hours, queue, _unconfigured_reason(deps.env), queue_status
+    )
+
+    app.router.lifespan_context = lambda _app: _ScheduledScans(schedule)
+    app.include_router(build_router(orientation, schedule))
 
     @app.exception_handler(NotReady)
     def not_ready(_request: Request, error: NotReady) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]

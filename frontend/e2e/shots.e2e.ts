@@ -385,13 +385,8 @@ for (const size of sizes) {
       await take("29-orientation-search");
       await page.keyboard.press("Escape");
 
-      await page.getByRole("button", { name: "Import CSV" }).click();
-      const importer = page.getByRole("dialog", { name: "Import proposals" });
-      await importer.getByRole("textbox", { name: "CSV" }).fill(["asset_id,turn,confidence", "not-an-id,90,", `${orientationAsset(15)},90,0.5`].join("\n"));
-      await importer.getByRole("button", { name: "Import" }).click();
-      await importer.getByTestId("import-summary").waitFor();
-      await take("30-orientation-import-result");
-      await importer.getByRole("button", { name: "Close" }).click();
+      await page.getByTestId("schedule-interval").waitFor();
+      await take("30-orientation-automatic-scans");
 
       await suspectCard(page, 1).focus();
       await page.keyboard.press("?");
