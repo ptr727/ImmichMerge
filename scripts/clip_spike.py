@@ -272,6 +272,7 @@ def collect(
     An asset is skipped on a 4xx or 5xx from Immich, an undecodable preview, or a 4xx from the service.
     These end the run with `RunEndedError`: ten skips in a row and a failure of the service.
     So does a failure of Immich with no HTTP status, such as a connection failure, a timeout, or a refused redirect.
+    An error answer whose body could not be read has no status either, so it ends the run rather than skipping.
     """
     stored_by_id: dict[str, NDArray[np.float32]] = {}
     for start in range(0, len(ids), READ_CHUNK):
