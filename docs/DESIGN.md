@@ -1405,6 +1405,7 @@ No `v4.0.0` tag existed yet.
 - **The CLIP detector's machine-learning calls**, `/ping` and `/predict`, in Tier 2 at each tested version, and the `halfvec` to `real[]` cast on `smart_search` at 4.0.
   Also the detector's accuracy at the default models, since the spike measured one model on one library (section 14, CLIP Detector, Spike Results).
   Also whether a model or model-file change falls below the model check's 0.98 floor, since the spike compared no mismatched pair.
+  Also stage 1's recall on photos that really are mis-rotated, since the spike stood in for them with turned copies.
 - **Box scaling onto real images** in Tier 2, on `preview` and `fullsize`, including rotated and edited assets.
 - **`fullsize` availability** for formats a browser cannot display from `original`.
 - **Immich's known merge race reports** (issues #31871, #29587, #31507) before choosing the chunk size.
@@ -1906,7 +1907,7 @@ It sampled 2,000 assets, held out 400, and skipped none.
   The floor is 0.98.
   The spike did not record whether its rows were `vector` or `halfvec`.
   `halfvec` keeps about three significant digits a value, which moves a cosine by far less than 0.02.
-  So the margin is a guess at where a model-file change lands.
+  The margin below 1.0 is a guess at where a model-file change lands, since the spike compared no mismatched pair.
 - **Stage 1.**
   At a threshold of 0.25, 95.1% of the turned photos were candidates, along with 4.0% of the upright ones.
   Stored and re-encoded upright embeddings gave the same false-positive rates at every threshold.
@@ -1944,7 +1945,7 @@ It sampled 2,000 assets, held out 400, and skipped none.
   So whether such a change falls below 0.98 is unverified.
   It did not measure how many sampled photos were not upright to begin with.
   It measured turned copies of upright photos, not real mis-rotated ones.
-  A real one's stored embedding comes from a preview drawn in the wrong orientation, so stage 1's recall on it is unverified.
+  So stage 1's recall on the stored rows of photos that really are mis-rotated is unverified.
 
 ### Review
 
