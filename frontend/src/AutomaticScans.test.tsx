@@ -107,6 +107,7 @@ describe("AutomaticScans", () => {
     expect(screen.getByText(/^next /)).toBeTruthy();
     expect(screen.getByTestId("schedule-last").textContent).toContain("Last run");
     expect(screen.getByTestId("schedule-last").textContent).toContain("Duplicate scan: 2 pairs, 4 added, 0 updated, 0 kept.");
+    expect(screen.getByTestId("schedule-last").textContent).not.toContain("..");
   });
 
   it("shows off with no next run when the interval is 0", async () => {

@@ -119,7 +119,7 @@ export default function AutomaticScans({ onChanged }: Props) {
               {tickHeadline(schedule.last)}
               {tickLines(schedule.last).map((line) => (
                 <span key={line} className="ml-2">
-                  {line}.
+                  {line}
                 </span>
               ))}
             </span>

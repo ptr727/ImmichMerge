@@ -1590,7 +1590,7 @@ A schedule also runs the duplicate scan and the two smart search presets on its 
   The watermark is the newest `asset."createdAt"` among the key owner's admitted images.
   It is read from Immich's database at the start of the tick, after the busy check passed.
   So it is on Immich's clock rather than this tool's.
-  It is stored in `state.db` only when a tick ran and every step succeeded, so a skipped or failed tick covers its window again.
+  It is stored in `state.db` only when a tick ran and no step failed, so a skipped or failed tick covers its window again.
   With no watermark stored, the first run searches the whole library with no filter.
 - **Known limit.**
   A smart search ranks every new asset and returns only its 200 best matches, so a lower-ranked new asset is not searched again.
@@ -2134,7 +2134,7 @@ Migration 3 adds `kind` to `merge_journal` and three tables to `state.db`, and m
 | `orientation_suspects` | `asset_id` (primary key), `source`, `pair_asset_id`, `proposed_turn`, `confidence`, `status` (`pending` or `dismissed`, with `fixed` and `partner fixed` read rather than stored), `created_at`, `updated_at` |
 | `asset_edit_changes` | `id`, `run_id` (a `merge_journal` row), `created_at`, `asset_id`, `mode`, `before_json`, `after_json`, `baseline_sha256`, `ready_at`, `face_ids_json`, `outcome`, `detail`, `undo_of` |
 | `immich_job_requests` | `id`, `created_at`, `name`, `asset_ids_json`, `mode`, `immich_version`, `outcome`, `detail` |
-| `orientation_schedule` | `id` (always 1), `watermark` (the newest asset creation time covered, in UTC, stored only after a tick that ran with every step successful), `updated_at` |
+| `orientation_schedule` | `id` (always 1), `watermark` (the newest asset creation time covered, in UTC, stored only after a tick that ran with no step failed), `updated_at` |
 
 The routes follow the HTTP API rules in section 5, with JSON bodies only.
 

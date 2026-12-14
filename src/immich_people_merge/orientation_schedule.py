@@ -212,7 +212,7 @@ class ScanSchedule:
         """Run the busy check and then each step; the outcome, its reason, and the steps' answers.
 
         The busy check's result goes into `busy_check`, so it survives a later failure.
-        The watermark is read on Immich's clock after the busy check, and stored only once every step succeeded.
+        The watermark is read on Immich's clock after the busy check, and stored only once no step failed.
         """
         if self._queue is None:
             return "skipped", self._unconfigured, {}
