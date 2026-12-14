@@ -129,6 +129,22 @@ def test_an_image_whose_body_read_dropped_is_fetched_again_once() -> None:
     assert calls == ["GET", "GET"]
 
 
+def test_an_image_fetch_retries_its_send_and_its_body_read_once_each() -> None:
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.method)
+        if len(calls) == 1:
+            raise httpx.RemoteProtocolError("Server disconnected", request=request)
+        if len(calls) == 2:
+            return httpx.Response(200, stream=DroppingBody(), headers={"content-type": "image/png"})
+        return httpx.Response(200, content=b"png", headers={"content-type": "image/png"})
+
+    fetched = client_for(httpx.MockTransport(handler)).asset_image(str(uuid.uuid4()), "preview")
+    assert fetched.content == b"png"
+    assert calls == ["GET", "GET", "GET"]
+
+
 def test_forbidden_names_immichs_reason() -> None:
     body = {"message": "Missing required permission: queue.read"}
     client = client_for(httpx.MockTransport(lambda _r: httpx.Response(403, json=body)))
