@@ -144,3 +144,44 @@ def test_a_signal_already_recorded_is_not_raised_again(monkeypatch: pytest.Monke
     with tier2.signal_guard():
         os.kill(os.getpid(), signal.SIGTERM)
     assert interrupt.received == [signal.SIGINT]
+
+
+def queue(name: str, **counts: int) -> dict[str, object]:
+    return {"name": name, "statistics": {"active": 0, "waiting": 0, "delayed": 0, "failed": 0, **counts}}
+
+
+def test_prepare_config_leaves_clip_on_and_turns_the_slow_jobs_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    tier2 = importlib.import_module("tier2")
+    config = {
+        "machineLearning": {
+            "facialRecognition": {"maxDistance": 0.5, "minFaces": 3},
+            "clip": {"enabled": True},
+            "ocr": {"enabled": True},
+            "duplicateDetection": {"enabled": True},
+        }
+    }
+    updated = tier2.prepare_config(config, 1)["machineLearning"]
+    assert updated["clip"] == {"enabled": True}
+    assert updated["ocr"] == {"enabled": False}
+    assert updated["duplicateDetection"] == {"enabled": False}
+    assert updated["facialRecognition"] == {"maxDistance": tier2.MAX_DISTANCE, "minFaces": 1}
+    assert config["machineLearning"]["ocr"] == {"enabled": True}
+
+
+def test_a_waiting_or_delayed_smart_search_job_keeps_the_drain_busy(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    tier2 = importlib.import_module("tier2")
+    assert tier2.queue_load([queue("smartSearch"), queue("faceDetection")]) == 0
+    assert tier2.queue_load([queue("smartSearch", waiting=2), queue("faceDetection")]) == 2
+    assert tier2.queue_load([queue("smartSearch", delayed=1), queue("faceDetection", delayed=3)]) == 4
+    assert tier2.queue_load([queue("backgroundTask", delayed=5), queue("smartSearch", active=1)]) == 1
+
+
+def test_a_queue_answer_of_an_unknown_shape_fails_the_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    tier2 = importlib.import_module("tier2")
+    with pytest.raises(tier2.CheckFailed):
+        tier2.queue_load([{"name": "smartSearch"}])
+    with pytest.raises(tier2.CheckFailed):
+        tier2.queue_load([])

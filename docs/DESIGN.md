@@ -1196,7 +1196,7 @@ It is torn down after the run.
   Repeat with minimum recognized faces at 1 and at 3.
   The run then covers both single-face people and loose faces, including the real loose-face assignment call.
 - **Covers:** the schema check and SQL against a real Immich schema, and ranking quality against the labels.
-  It also covers the CLIP detector's `/ping` and `/predict` calls and its `smart_search` read, once its harness changes land (section 14, CLIP Detector).
+  It also covers the CLIP detector's `/ping` and `/predict` calls and its `smart_search` read (section 14, CLIP Detector).
   It also covers real merges through the real API, key-permission handling, the journal, and the settings write flow against a real config.
 - **Version matrix:** the same run against each supported Immich version, starting with 3.4.2 and `v4.0.0-rc.1` (then 4.0.0).
   Each run uses the database image that version's Compose file names.
@@ -1220,8 +1220,8 @@ It is torn down after the run.
   Adding a version means adding its entry and its matrix line in `.github/workflows/test-immich-tier2.yml`.
 - The driver waits for the server and the schema, and creates the admin.
   It sets recognition to a maximum distance of 0.3 with the minimum faces under test.
-  It also turns off smart search, OCR, and duplicate detection, until the CLIP detector's harness changes leave smart search on (section 14, CLIP Detector).
-  It then uploads the corpus, and waits until every queue is idle and the face counts hold still.
+  It also turns off OCR and duplicate detection, and leaves CLIP on so `smart_search` holds a row for every asset (section 14, CLIP Detector).
+  It then uploads the corpus, and waits until every queue is idle and the face and embedding counts hold still.
   It names one person per identity, the one holding most faces from that identity's single-person portraits.
   Every wait is bounded and ends as met, timed out, or the check failing, and the driver logs which.
 - The suite is `pytest -m tier2` over `tests/tier2`.

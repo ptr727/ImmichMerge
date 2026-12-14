@@ -64,10 +64,12 @@ TOOL_KEY_PERMISSIONS = [
 # The recognition distance the corpus is recognized at, strict enough that one identity splits into several people.
 MAX_DISTANCE = 0.3
 # Features the run does not need and would only slow down on a CPU.
-DISABLED_FEATURES = (("machineLearning", "clip"), ("machineLearning", "ocr"), ("machineLearning", "duplicateDetection"))
+DISABLED_FEATURES = (("machineLearning", "ocr"), ("machineLearning", "duplicateDetection"))
 IDLE_POLLS = 4
 DATABASE_TESTS = ("tests/test_postgres_source.py",)
 FACE_QUEUES = ("faceDetection", "facialRecognition")
+SMART_SEARCH_QUEUE = "smartSearch"
+DELAYED_COUNTS = (*FACE_QUEUES, SMART_SEARCH_QUEUE)
 UPLOAD_WORKERS = 4
 
 
@@ -249,6 +251,7 @@ class Library:
     min_faces: int
     url: str
     database_url: str
+    ml_url: str
     api_key: str
     assets: dict[str, str] = field(default_factory=lambda: {})
     identities: dict[str, dict[str, Any]] = field(default_factory=lambda: {})
@@ -348,34 +351,42 @@ def upload_corpus(immich: Immich, corpus: tier2_corpus.Corpus, paths: dict[str, 
         return {key: future.result() for key, future in futures.items()}
 
 
+def queue_load(queues: list[dict[str, Any]]) -> int:
+    """The jobs still to do: active and waiting in every queue, and delayed in the face and smart search queues.
+
+    A scheduled job of another queue may sit delayed for hours, but a delayed face or smart search job is work to do.
+    """
+    if not queues or not all("statistics" in queue for queue in queues):
+        raise CheckFailed("GET /api/queues answered a shape the harness does not know")
+    return sum(
+        int(q["statistics"]["active"])
+        + int(q["statistics"]["waiting"])
+        + (int(q["statistics"]["delayed"]) if q["name"] in DELAYED_COUNTS else 0)
+        for q in queues
+    )
+
+
 class Drain:
-    """The check that detection and recognition are done: every queue idle and the faces unchanged for several polls."""
+    """The check that the queues are done: every queue idle and the face and embedding counts holding still."""
 
     def __init__(self, immich: Immich, connection: Callable[[], psycopg.Connection[Any]], assets: int) -> None:
         self._immich = immich
         self._connection = connection
         self._assets = assets
         self._quiet = 0
-        self._last: tuple[int, int] | None = None
+        self._last: tuple[int, int, int] | None = None
 
     def __call__(self) -> bool:
-        queues = cast("list[dict[str, Any]]", self._immich.get("/api/queues"))
-        if not queues or not all("statistics" in queue for queue in queues):
-            raise CheckFailed("GET /api/queues answered a shape the harness does not know")
-        # A scheduled job of another queue may sit delayed for hours, but a delayed face job is recognition still to do.
-        busy = sum(
-            int(q["statistics"]["active"])
-            + int(q["statistics"]["waiting"])
-            + (int(q["statistics"]["delayed"]) if q["name"] in FACE_QUEUES else 0)
-            for q in queues
-        )
+        busy = queue_load(cast("list[dict[str, Any]]", self._immich.get("/api/queues")))
         with self._connection() as conn, conn.cursor() as cur:
             cur.execute('SELECT count(*) FROM asset_job_status WHERE "facesRecognizedAt" IS NOT NULL')
             detected = int(cast("tuple[int]", cur.fetchone())[0])
             cur.execute('SELECT count(*) FROM asset_face WHERE "deletedAt" IS NULL')
             faces = int(cast("tuple[int]", cur.fetchone())[0])
-        state = (detected, faces)
-        if busy == 0 and detected >= self._assets and state == self._last:
+            cur.execute("SELECT count(*) FROM smart_search")
+            embedded = int(cast("tuple[int]", cur.fetchone())[0])
+        state = (detected, faces, embedded)
+        if busy == 0 and detected >= self._assets and embedded >= self._assets and state == self._last:
             self._quiet += 1
         else:
             self._quiet = 0
@@ -450,6 +461,7 @@ def run_suite(library: Library, pytest_args: list[str], state_path: Path, timeou
         "PEOPLEMERGE_TEST_IMMICH_URL": library.url,
         "PEOPLEMERGE_TEST_API_KEY": library.api_key,
         "PEOPLEMERGE_TEST_DATABASE_URL": library.database_url,
+        "PEOPLEMERGE_TEST_ML_URL": library.ml_url,
         "PEOPLEMERGE_TEST_IMMICH_VERSION": library.version.reported,
         "PEOPLEMERGE_TEST_MIN_FACES": str(library.min_faces),
         "PEOPLEMERGE_TEST_CORPUS_STATE": str(state_path),
@@ -505,6 +517,7 @@ def one_run(
         stack.up()
         immich_url = f"http://127.0.0.1:{stack.host_port('immich-server', 2283)}"
         database_url = f"postgresql://postgres:{stack.password}@127.0.0.1:{stack.host_port('database', 5432)}/immich"
+        ml_url = f"http://127.0.0.1:{stack.host_port('immich-machine-learning', 3003)}"
         immich = Immich(immich_url)
         wait_until("the server to answer ping", immich.ping, args.start_timeout)
 
@@ -528,12 +541,12 @@ def one_run(
         reported = f"{version['major']}.{version['minor']}.{version['patch']}"
         if reported != spec.reported:
             raise HarnessError(f"the server reports {reported}, not {spec.reported}")
-        library = Library(spec, min_faces, immich_url, database_url, create_tool_key(immich))
+        library = Library(spec, min_faces, immich_url, database_url, ml_url, create_tool_key(immich))
         library.owner_id = str(immich.get("/api/users/me")["id"])
         library.assets = upload_corpus(immich, corpus, paths)
         log(f"uploaded {len(library.assets)} images")
         drain = Drain(immich, connect, len(library.assets))
-        wait_until("detection and recognition to drain", drain, args.drain_timeout, interval=5.0)
+        wait_until("detection, recognition, and smart search to drain", drain, args.drain_timeout, interval=5.0)
         failed = drain.failed_jobs()
         if failed:
             raise HarnessError(f"jobs failed in the queues: {failed}")
