@@ -20,7 +20,9 @@ from immich_people_merge.postgres_source import (
     CopyFormatError,
     FaceFields,
     PostgresSource,
+    embedding_chunks,
     float4_array_values,
+    parse_embedding_row,
     parse_face_row,
     read_faces,
     spare_capacity,
@@ -60,6 +62,10 @@ def tuple_bytes(fields: Sequence[bytes | None]) -> bytes:
 
 def stream(rows: Sequence[Sequence[bytes | None]], trailer: bool = True) -> bytes:
     return HEADER + b"".join(tuple_bytes(row) for row in rows) + (TRAILER if trailer else b"")
+
+
+def embedding_row(asset: str, values: Sequence[float]) -> list[bytes | None]:
+    return [asset.encode(), real_array(values)]
 
 
 def face_id(n: int) -> str:
@@ -453,3 +459,38 @@ def test_the_schema_the_queries_run_on_passes_the_schema_check(scratch: Scratch)
     assert status.error is None
     assert status.missing == []
     assert status.schema_ok
+
+
+def test_an_embedding_row_is_the_asset_id_and_a_real_array() -> None:
+    asset, vector = parse_embedding_row(embedding_row(ASSET_A, [0.5, -2.0, 3.0]))
+    assert asset == ASSET_A
+    assert vector.dtype == np.float32
+    assert vector.tolist() == [0.5, -2.0, 3.0]
+    for bad in ([ASSET_A.encode()], [ASSET_A.encode(), None], [None, real_array([1.0])]):
+        with pytest.raises(CopyFormatError, match="non-null"):
+            parse_embedding_row(bad)
+
+
+def test_embedding_chunks_group_rows_whatever_the_stream_chunking() -> None:
+    rows = [embedding_row(face_id(n), [float(n), float(n) + 0.5]) for n in range(5)]
+    data = stream(rows)
+    pieces = [data[i : i + 7] for i in range(0, len(data), 7)]
+    chunks = list(embedding_chunks(pieces, rows=2))
+    assert [len(chunk.ids) for chunk in chunks] == [2, 2, 1]
+    assert [chunk_id for chunk in chunks for chunk_id in chunk.ids] == [face_id(n) for n in range(5)]
+    assert chunks[2].matrix.tolist() == [[4.0, 4.5]]
+    assert chunks[0].matrix.shape == (2, 2)
+
+
+def test_embedding_chunks_take_the_dimension_from_the_data_and_refuse_a_mix() -> None:
+    wide = stream([embedding_row(ASSET_A, [1.0] * 768)])
+    assert next(iter(embedding_chunks([wide]))).matrix.shape == (1, 768)
+    mixed = stream([embedding_row(ASSET_A, [1.0, 2.0]), embedding_row(ASSET_B, [1.0])])
+    with pytest.raises(ValueError, match="one dimension"):
+        list(embedding_chunks([mixed]))
+
+
+def test_embedding_chunks_need_the_trailer_and_allow_no_rows() -> None:
+    assert list(embedding_chunks([stream([])])) == []
+    with pytest.raises(CopyFormatError, match="trailer"):
+        list(embedding_chunks([stream([embedding_row(ASSET_A, [1.0])], trailer=False)]))
