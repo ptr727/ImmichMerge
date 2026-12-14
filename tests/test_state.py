@@ -515,6 +515,15 @@ def test_a_check_and_its_proposal_land_together_and_a_kept_proposal_leaves_no_ch
     assert other.asset_id not in clip_checked_ids(tmp_path, classifier)
 
 
+def test_a_check_that_fails_to_write_rolls_its_proposal_back(tmp_path: Path) -> None:
+    classifier = store(tmp_path)
+    mark = change_mark(tmp_path)
+    with pytest.raises(sqlite3.IntegrityError):
+        record_clip_check(tmp_path, classifier, ASSET_A, 45, 0.9, Proposal(ASSET_A, "clip", None, 90, 0.9), set(), mark)
+    assert suspects(tmp_path) == []
+    assert clip_checked_ids(tmp_path, classifier) == set()
+
+
 def test_an_asset_with_a_change_journaled_since_the_mark_gets_no_check_even_for_turn_zero(tmp_path: Path) -> None:
     classifier = store(tmp_path)
     mark = change_mark(tmp_path)
