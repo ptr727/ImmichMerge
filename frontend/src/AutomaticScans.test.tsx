@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import AutomaticScans, { RUNNING_REFRESH_MS, SCHEDULE_IDLE_POLL_MS, SCHEDULE_POLL_MS, intervalText, tickHeadline, tickLines } from "./AutomaticScans";
-import type { Schedule, Tick } from "./types";
+import AutomaticScans, { intervalText, tickHeadline, tickLines } from "./AutomaticScans";
+import type { ClipScanState, Schedule, Tick } from "./types";
+import { SCAN_IDLE_POLL_MS as SCHEDULE_IDLE_POLL_MS, SCAN_POLL_MS as SCHEDULE_POLL_MS } from "./useScanPoll";
 
 const TICK: Tick = {
   started_at: "2026-01-01T12:00:00+00:00",
@@ -28,9 +29,11 @@ function serve(initial: Schedule): {
   set: (next: Schedule) => void;
   refuse: (detail: string) => void;
   failGets: (on: boolean) => void;
+  failPosts: (on: boolean) => void;
 } {
   let current = initial;
   let failing = false;
+  let postFailing = false;
   let refusal: string | null = null;
   let gets = 0;
   const posts: string[] = [];
@@ -39,6 +42,7 @@ function serve(initial: Schedule): {
     vi.fn((url: string, init?: RequestInit) => {
       if (init?.method === "POST") {
         posts.push(url);
+        if (postFailing) return Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve("Internal Server Error") });
         if (refusal !== null) {
           return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve(JSON.stringify({ detail: refusal })) });
         }
@@ -61,6 +65,9 @@ function serve(initial: Schedule): {
     },
     failGets: (on) => {
       failing = on;
+    },
+    failPosts: (on) => {
+      postFailing = on;
     },
   };
 }
@@ -94,10 +101,28 @@ describe("AutomaticScans", () => {
   });
 
   it("shows the CLIP step as skipped, finished, or failed with its error", () => {
-    const line = (clip: object) => tickLines({ ...TICK, steps: { clip } });
+    const line = (clip: NonNullable<Tick["steps"]["clip"]>) => tickLines({ ...TICK, steps: { clip } });
+    const document: ClipScanState = {
+      state: "idle",
+      phase: null,
+      done: 0,
+      total: 0,
+      added: 0,
+      updated: 0,
+      kept: 0,
+      unscored: 0,
+      error: null,
+      classifier: null,
+      model_check: null,
+    };
     expect(line({ skipped: "The CLIP scan is not configured" })).toEqual(["CLIP scan skipped: The CLIP scan is not configured"]);
-    expect(line({ state: "finished", added: 3, updated: 2, kept: 1, error: null })).toEqual(["CLIP scan finished, 3 added, 2 updated, 1 kept"]);
-    expect(line({ state: "failed", added: 0, updated: 0, kept: 0, error: "Model mismatch" })).toEqual(["CLIP scan failed, 0 added, 0 updated, 0 kept: Model mismatch"]);
+    const passed = { answers: 20, median_cosine: 0.995, below_floor_share: 0 };
+    expect(line({ ...document, state: "finished", phase: "confirming", done: 9, total: 9, added: 3, updated: 2, kept: 1, unscored: 4, model_check: passed })).toEqual([
+      "CLIP scan finished, 3 added, 2 updated, 1 kept, 4 unscored",
+    ]);
+    expect(line({ ...document, state: "failed", phase: "checking", done: 20, total: 20, error: "Model mismatch", model_check: { answers: 20, median_cosine: 0.5, below_floor_share: 0.6 } })).toEqual([
+      "CLIP scan failed, 0 added, 0 updated, 0 kept: Model mismatch",
+    ]);
   });
 
   it("words the pairs left unscored and the first failure of the duplicate step", () => {
@@ -140,8 +165,40 @@ describe("AutomaticScans", () => {
     });
     await waitFor(() => expect(screen.getByTestId("schedule-last")).toBeTruthy());
     expect(server.gets()).toBeGreaterThan(before);
-    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(onChanged.mock.calls.filter(([kind]) => kind === "ended")).toHaveLength(1);
     expect((screen.getByRole("button", { name: "Scan now" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("sends one POST for a double click on Scan now", async () => {
+    const server = serve(schedule());
+    render(<AutomaticScans onChanged={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Scan now" })).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Scan now" }));
+    fireEvent.click(screen.getByRole("button", { name: "Scan now" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("A scan is running"));
+    expect(server.posts).toEqual(["/api/orientation/schedule/run"]);
+  });
+
+  it("shows a Scan now failure and a later poll failure together, and clears the first once a scan runs", async () => {
+    const server = serve(schedule());
+    render(<AutomaticScans onChanged={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Scan now" })).toBeTruthy());
+    server.failPosts(true);
+    fireEvent.click(screen.getByRole("button", { name: "Scan now" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Scan now failed: The server answered HTTP 500"));
+    server.failGets(true);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SCHEDULE_IDLE_POLL_MS + 10);
+    });
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+    expect(screen.getAllByRole("alert")[0].textContent).toBe("Scan now failed: The server answered HTTP 500");
+    server.failGets(false);
+    server.set(schedule({ running: true }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SCHEDULE_IDLE_POLL_MS + 10);
+    });
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("A scan is running"));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("shows a scan already running as running and polls, not as an error", async () => {
@@ -158,23 +215,20 @@ describe("AutomaticScans", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(SCHEDULE_POLL_MS + 10);
     });
-    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(onChanged.mock.calls.filter(([kind]) => kind === "ended")).toHaveLength(1));
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("refreshes the grid every 30 seconds while a tick runs, and not before", async () => {
+  it("asks for a running refresh on every poll while a tick runs", async () => {
     serve(schedule({ running: true }));
     const onChanged = vi.fn();
     render(<AutomaticScans onChanged={onChanged} />);
     await waitFor(() => expect(screen.getByRole("status").textContent).toBe("A scan is running"));
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(RUNNING_REFRESH_MS - 3000);
+      await vi.advanceTimersByTimeAsync(SCHEDULE_POLL_MS * 3 + 10);
     });
-    expect(onChanged).not.toHaveBeenCalled();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5000);
-    });
-    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(onChanged.mock.calls.length).toBeGreaterThanOrEqual(4);
+    expect(onChanged.mock.calls.every(([kind]) => kind === "running")).toBe(true);
   });
 
   it("sees a tick that ran in the background by polling every minute, and refreshes the grid once", async () => {

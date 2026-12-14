@@ -279,6 +279,18 @@ Scan now runs one at once, also while the schedule is off.
   A photo with no clear up gets a low confidence or none.
   A mis-rotated photo whose stored embedding already looks upright is never checked further.
   It needs the admin key, the `smart_search` grant, and the tool's container on Immich's Docker network.
+  The Start CLIP scan and Stop CLIP scan buttons sit beside the duplicate scan and Smart search actions.
+  While a scan runs, the tab shows its phase, which is checking, training, scoring, or confirming, and how far it has got.
+  It also shows how many photos the scan added, updated, and kept, and how many it could not score.
+  The grid refreshes about every 30 seconds while a scan runs, and once more when it ends.
+  The tab shows the held-out accuracy of the classifier the scan used, and keeps showing the latest one after a restart.
+  A scan that cannot start says what is missing.
+  That can be the admin key, `adminConfig.read`, the `smart_search` grant, or a setting that is off in Immich.
+  A scan first compares a sample of Immich's stored embeddings with the machine-learning service's answers.
+  Where the latest model check found some of them differ, the tab shows that share.
+  It also shows Immich's remedy, which is running smart search again on all assets.
+  It keeps showing them until the app restarts or a new scan starts.
+  A scan that fails on a model mismatch shows that remedy in its error too.
 - **Imported proposals.**
   Proposals imported by an earlier version stay in the grid under the Imported filter.
   Like the rows of every other source, they leave the default Pending view once you apply or dismiss them.

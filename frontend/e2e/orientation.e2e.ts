@@ -458,6 +458,18 @@ test.describe("Orientation tab", () => {
     await expect(page.getByRole("button", { name: "Import CSV" })).toHaveCount(0);
   });
 
+  test("the CLIP scan control shows its idle state and the reason a start is refused", async ({ page }) => {
+    await openOrientation(page, SMALL);
+    const clip = page.getByTestId("clip-scan");
+    await expect(clip.getByTestId("clip-state")).toHaveText("Idle");
+    await expect(clip.getByRole("button", { name: "Start CLIP scan" })).toBeEnabled();
+    await expect(clip.getByRole("button", { name: "Stop CLIP scan" })).toBeDisabled();
+    await expect(clip.getByRole("alert")).toHaveCount(0);
+    await clip.getByRole("button", { name: "Start CLIP scan" }).click();
+    await expect(clip.getByTestId("clip-request-error")).toContainText("Starting the CLIP scan failed: No database URL is configured");
+    await expect(clip.getByRole("button", { name: "Start CLIP scan" })).toBeEnabled();
+  });
+
   test("the automatic scans area shows the schedule beside the manual actions", async ({ page }) => {
     await openOrientation(page, SMALL);
     const automatic = page.getByTestId("automatic-scans");

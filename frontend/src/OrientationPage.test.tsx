@@ -40,10 +40,15 @@ interface Server {
   refuse: boolean;
   // What `GET /api/merge/current` and the run's own read answer, and 404 while it is null.
   run: OrientationRun | null;
+  clip: Record<string, unknown>;
+  schedule: Record<string, unknown>;
 }
 
+const IDLE_CLIP = { state: "idle", phase: null, done: 0, total: 0, added: 0, updated: 0, kept: 0, unscored: 0, error: null, classifier: null, model_check: null };
+const IDLE_SCHEDULE = { interval_hours: 6, next_run_at: null, running: false, last: null };
+
 function serve(queue: Suspect[]): Server {
-  const server: Server = { queue, gets: [], posts: [], failReads: null, gate: null, postGate: null, refuse: false, run: null };
+  const server: Server = { queue, gets: [], posts: [], failReads: null, gate: null, postGate: null, refuse: false, run: null, clip: IDLE_CLIP, schedule: IDLE_SCHEDULE };
   const answer = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
   vi.stubGlobal(
     "fetch",
@@ -73,7 +78,10 @@ function serve(queue: Suspect[]): Server {
         return server.run === null ? Promise.resolve({ ok: false, status: 404, text: () => Promise.resolve('{"detail":"No run is active"}') }) : answer(server.run);
       }
       if (parsed.pathname === "/api/orientation/fixed") return answer({ total: 0, assets: [] });
-      if (parsed.pathname === "/api/orientation/schedule") return answer({ interval_hours: 6, next_run_at: null, running: false, last: null });
+      if (parsed.pathname === "/api/orientation/clip") {
+        return answer(server.clip);
+      }
+      if (parsed.pathname === "/api/orientation/schedule") return answer(server.schedule);
       server.gets.push(parsed);
       if (server.gate !== null) {
         const held = server.gate;
@@ -258,6 +266,31 @@ describe("OrientationPage", () => {
     expect(screen.getByRole("button", { name: "Scan now" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Scan duplicates" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Smart search" })).toBeTruthy();
+  });
+
+  it("skips a running scan refresh within 30 seconds of a refresh, and never skips an end refresh", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const server = serve([suspect(1)]);
+      server.clip = { ...IDLE_CLIP, state: "running", phase: "scoring", model_check: { answers: 20, median_cosine: 0.995, below_floor_share: 0 } };
+      render(<Harness />);
+      await waitFor(() => expect(screen.getByTestId("clip-state").textContent).toBe("running, scoring"));
+      const reads = () => server.gets.filter((url) => url.searchParams.get("offset") === "0").length;
+      await waitFor(() => expect(reads()).toBe(1));
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(reads()).toBe(1);
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+      await waitFor(() => expect(reads()).toBe(2));
+      await act(() => vi.advanceTimersByTimeAsync(25_000));
+      expect(reads()).toBe(2);
+      await act(() => vi.advanceTimersByTimeAsync(6000));
+      await waitFor(() => expect(reads()).toBe(3));
+      server.clip = { ...server.clip, state: "finished", phase: "confirming" };
+      await act(() => vi.advanceTimersByTimeAsync(2100));
+      await waitFor(() => expect(reads()).toBe(4));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows the pending suspects with their counts and the proposed turn marked", async () => {

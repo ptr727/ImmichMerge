@@ -1,4 +1,4 @@
-import type { ActiveRun, AssetFaces, DetectionState, FixedAsset, FixedPage, JobRequest, StoreState, Suspect, SuspectQuery } from "./types";
+import type { ActiveRun, AssetFaces, ClipScanState, DetectionState, FixedAsset, FixedPage, JobRequest, StoreState, Suspect, SuspectQuery } from "./types";
 
 // Gets past the face crops 0.1 served as immutable, and is never raised again.
 // A later crop-rule change raises the server's CROP_RULES_VERSION instead.
@@ -139,3 +139,11 @@ export const requestFaceDetection = (assetIds: readonly string[], signal?: Abort
   postJson<JobRequest[]>("/api/orientation/refresh-faces", { asset_ids: assetIds }, signal);
 
 export const readDetection = (signal?: AbortSignal): Promise<DetectionState> => getJson<DetectionState>("/api/orientation/detection", signal);
+
+const CLIP_URL = "/api/orientation/clip";
+
+export const readClipScan = (signal?: AbortSignal): Promise<ClipScanState> => getJsonDetailed<ClipScanState>(CLIP_URL, signal);
+
+export const startClipScan = (signal?: AbortSignal): Promise<ClipScanState> => postJson<ClipScanState>(CLIP_URL, {}, signal);
+
+export const stopClipScan = (signal?: AbortSignal): Promise<ClipScanState> => postJson<ClipScanState>(`${CLIP_URL}/stop`, {}, signal);
