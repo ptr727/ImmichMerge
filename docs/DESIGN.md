@@ -1915,7 +1915,7 @@ It sampled 2,000 assets, held out 400, and skipped none.
   Stored and re-encoded upright embeddings gave the same false-positive rates at every threshold measured, 0.05 to 0.95 in steps of 0.05.
   At 0.20 recall was 92.8% for 3.2% false positives, and at 0.30 it was 96.4% for 5.5%.
   Recall is a share of 1,200 turned images and the false-positive rate a share of 400 upright photos.
-  So a point of recall and a point of false positives count different photos.
+  So a point of recall is 12 images, and a point of false positives is 4 photos.
   0.25 is a judgment between recall and load, not a measured optimum.
   A library holds far more upright photos than mis-rotated ones, so stage 2's work is mostly upright candidates.
   At 4.0%, a library of 100,000 photos gives about 4,000 candidates, eight scans at the cap of 500.
