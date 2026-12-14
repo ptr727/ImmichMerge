@@ -1332,7 +1332,7 @@ No other operating system is required.
 | P15 | The face phase: the detection request, its confirmation, the link fallback, and the crop rule the journal decides. It reads the readiness P12 records | The request is gated and journaled against the stub, refuses an asset that is not a ready fix, and the version warning shows below 4.0.0 |
 | P16 | README: the Orientation tab, its permissions, and the jobs rule | The README covers section 13's Orientation items |
 | P17 | CLIP spike: the classifier and the angle choice in `clip_detector`. The `smart_search` read and its optional schema entry in `immich_schema`, and the machine-learning client in `immich_client`. Also the read-only `scripts/clip_spike.py`, which uses them (section 14, CLIP Detector, The Spike) | The unit tests pass on synthetic embeddings, and the spike's report on a real library sets the floors and the threshold |
-| P18 | CLIP build: the scan and its routes. Also the migration, the Tier 2 harness changes, the tab's controls, and the README | A stub scan proposes the right turn on synthetic embeddings and writes each check with its proposal. Tier 2 calls `/ping` and `/predict` at each tested version |
+| P18 | CLIP build: the scan and its routes. Also the migration, the Tier 2 harness changes, the tab's controls, the Status page's `smart_search` line, and the README | A stub scan proposes the right turn on synthetic embeddings and writes each check with its proposal. Tier 2 calls `/ping` and `/predict` at each tested version |
 
 ## 12. Verify Before Relying On
 
@@ -1758,7 +1758,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   An answer whose `clip` string does not parse to an array of numbers ends the scan as a failure of the service.
   That holds during the check and after it.
   It is not a model mismatch, since running smart search again would not mend it.
-  After the check, an answer of another dimension ends the scan the same way.
+  After the check, an answer of another dimension also ends the scan as a failure of the service.
   The scan's error names what came back.
   That is the boundary check on the internal endpoint.
 - **One asset failing.**

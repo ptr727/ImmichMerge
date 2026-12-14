@@ -137,8 +137,10 @@ Check those in Immich before merging them again.
   It is a measurement, not a test, so pytest does not collect it.
   It imports the corpus generator from `tests/` itself, so it needs no `PYTHONPATH`.
 - **`scripts/clip_spike.py`** measures the CLIP orientation detector on a real library, run as `uv run python scripts/clip_spike.py`.
-  It only reads Immich, so run it against a non-production copy.
+  It writes nothing to Immich, but it sends about five `/predict` requests per sampled asset.
+  So run it against a non-production copy.
   It needs `IMMICH_URL`, an API key, `IMMICH_ADMIN_API_KEY`, and `DATABASE_URL`, and it reads `PEOPLEMERGE_ML_URL` where set.
+  The database role needs `SELECT` on `smart_search`.
 - **`tests/stub_server.py`** serves the stub Immich and the app, for the browser specs and manual review.
 
 Each script and `frontend/e2e/run.sh` lists its options with `--help`.

@@ -337,7 +337,10 @@ def collect(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--ml-url", help="the machine-learning service URL, else the admin config's URLs are tried")
+    parser.add_argument(
+        "--ml-url",
+        help="the machine-learning service URL, else PEOPLEMERGE_ML_URL, else the admin config's URLs are tried",
+    )
     parser.add_argument("--model", help="the CLIP model name, else machineLearning.clip.modelName of the admin config")
     parser.add_argument("--sample", type=int, default=DEFAULT_SAMPLE, help="assets to sample (default %(default)s)")
     parser.add_argument("--seed", type=int, default=0, help="seed of the sample and the held-out split")
