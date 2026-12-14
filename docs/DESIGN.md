@@ -1906,12 +1906,15 @@ It sampled 2,000 assets, held out 400, and skipped none.
   The floor is a judgment, since the spike measured no failed training run.
   The stage 1 and stage 2 figures below come from the one classifier measured.
   A classifier between 40% and 70% can put far more upright photos below 0.25, so the load figures hold only for that one.
+  That load is accepted, since the 500 cap bounds each scan and the tab shows the classifier's accuracy.
 - **Model check.**
   Each of the 2,000 sampled assets' stored embedding matched its re-encoded preview, with a minimum cosine of 1.0000.
   The floor is 0.98.
   The spike did not record whether its rows were `vector` or `halfvec`.
   `halfvec` keeps about three significant digits a value, which moves a cosine by far less than 0.02.
-  The margin below 1.0 is a guess at where a model-file change lands, since the spike compared no mismatched pair.
+  Immich also ships hardware-accelerated builds of the service, whose numerics can differ from the build that wrote the rows.
+  The margin leaves room for that drift, which the spike did not measure.
+  Where a model-file change lands against it is a guess, since the spike compared no mismatched pair.
 - **Stage 1.**
   At a threshold of 0.25, 95.1% of the turned images were candidates, along with 4.0% of the upright ones.
   Stored and re-encoded upright embeddings gave the same false-positive rates at every threshold measured, 0.05 to 0.95 in steps of 0.05.
@@ -1943,7 +1946,7 @@ It sampled 2,000 assets, held out 400, and skipped none.
   So confirming 500 candidates takes about 25 minutes.
 - **What it did not measure.**
   It ran one model on one library, so the floors and the threshold may need revisiting for the default models.
-  The 40% floor is untested on `ViT-B-32__openai`, the default on 3.4.2 and on a migrated 4.0 install.
+  The 40% floor is untested on `ViT-B-32__openai`, the default on 3.4.2 and on a migrated 4.0 install that never set a model.
   If that model scores below it, every scan trains and then fails, which takes over an hour on a large library.
   It compared no stored row against a different model or model-file revision.
   So whether such a change falls below 0.98 is unverified.
