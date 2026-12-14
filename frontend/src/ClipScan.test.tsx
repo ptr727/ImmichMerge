@@ -26,6 +26,8 @@ function serve(initial: ClipScanState) {
   let refusal: { status: number; detail: string } | null = null;
   const calls: string[] = [];
   const bodies: string[] = [];
+  let holding = false;
+  let release: ((late: ClipScanState) => void) | null = null;
   const answer = (status: number, body: unknown) => Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) });
   vi.stubGlobal(
     "fetch",
@@ -35,12 +37,22 @@ function serve(initial: ClipScanState) {
       if (method === "POST") bodies.push(String(init?.body));
       if (method === "POST" && refusal !== null) return answer(refusal.status, { detail: refusal.detail });
       if (method === "POST") current = url.endsWith("/stop") ? current : { ...current, state: "running", phase: current.phase ?? "checking" };
+      if (method === "GET" && holding) {
+        holding = false;
+        return new Promise((resolve) => {
+          release = (late) => resolve(answer(200, late));
+        });
+      }
       return answer(200, current);
     }),
   );
   return {
     calls,
     bodies,
+    hold: () => {
+      holding = true;
+    },
+    land: (late: ClipScanState) => release?.(late),
     set: (next: ClipScanState) => {
       current = next;
     },
@@ -94,6 +106,21 @@ describe("ClipScan", () => {
     expect(screen.queryByTestId("clip-stopping")).toBeNull();
     expect(screen.getByTestId("clip-progress").textContent).toContain("stopped");
     expect(button("Start CLIP scan").disabled).toBe(false);
+  });
+
+  it("ignores a poll answer that lands after a stop's answer", async () => {
+    const server = serve(document({ state: "running", phase: "training" }));
+    render(<ClipScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(button("Stop CLIP scan").disabled).toBe(false));
+    server.hold();
+    await act(() => vi.advanceTimersByTimeAsync(CLIP_POLL_MS));
+    fireEvent.click(button("Stop CLIP scan"));
+    await waitFor(() => expect(screen.getByTestId("clip-stopping")).toBeTruthy());
+    await act(async () => server.land(document({ state: "finished" })));
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(screen.getByTestId("clip-stopping")).toBeTruthy();
+    expect(button("Stop CLIP scan").disabled).toBe(true);
+    expect(screen.getByTestId("clip-progress").textContent).toContain("running");
   });
 
   it("polls while running, and refreshes the grid when the scan ends", async () => {
@@ -166,20 +193,20 @@ describe("ClipScan", () => {
     expect(screen.queryByTestId("clip-below-floor")).toBeNull();
   });
 
-  it("shows the remedy once on a failed mismatch, where the error names it", async () => {
+  it("shows the remedy twice on a failed mismatch, once in the error and once beside the share", async () => {
     const error = "Model mismatch: the median cosine is 0.500, below 0.98. Run smart search again on all assets in Immich to renew the stored embeddings.";
     serve(document({ state: "failed", phase: "checking", error, model_check: { answers: 20, median_cosine: 0.5, below_floor_share: 0.6 } }));
     render(<ClipScan onChanged={vi.fn()} />);
     await waitFor(() => expect(screen.getByTestId("clip-error").textContent).toBe(error));
     expect(screen.getByTestId("clip-below-floor").textContent).toContain("60.0%");
-    expect(screen.queryByTestId("clip-remedy")).toBeNull();
-    expect(screen.getByTestId("clip-scan").textContent?.split("smart search again").length).toBe(2);
+    expect(screen.getByTestId("clip-remedy").textContent).toBe(CLIP_REMEDY);
+    expect(screen.getByTestId("clip-scan").textContent?.split("smart search again").length).toBe(3);
   });
 
-  it("shows the remedy once on a scan that failed after the check, where its error does not name it", async () => {
-    serve(document({ state: "failed", phase: "scoring", error: "Immich answered HTTP 500", model_check: { answers: 20, median_cosine: 0.99, below_floor_share: 0.2 } }));
+  it("shows the remedy once on a scan that failed in the check, where its error does not name it", async () => {
+    serve(document({ state: "failed", phase: "checking", error: "The model could not be checked", model_check: { answers: 20, median_cosine: 0.99, below_floor_share: 0.2 } }));
     render(<ClipScan onChanged={vi.fn()} />);
-    await waitFor(() => expect(screen.getByTestId("clip-error").textContent).toBe("Immich answered HTTP 500"));
+    await waitFor(() => expect(screen.getByTestId("clip-error").textContent).toBe("The model could not be checked"));
     expect(screen.getByTestId("clip-remedy").textContent).toBe(CLIP_REMEDY);
     expect(screen.getByTestId("clip-scan").textContent?.split("smart search again").length).toBe(2);
   });

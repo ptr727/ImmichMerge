@@ -287,8 +287,8 @@ Scan now runs one at once, also while the schedule is off.
   A scan that cannot start says what is missing.
   That can be the admin key, `adminConfig.read`, the `smart_search` grant, or a setting that is off in Immich.
   A scan first compares a sample of Immich's stored embeddings with the machine-learning service's answers.
-  Where some of them differ, the tab shows that share and Immich's remedy, which is running smart search again on all assets.
-  A scan that fails on a model mismatch shows the same remedy.
+  Where some of them differ, the tab always shows that share and Immich's remedy, which is running smart search again on all assets.
+  A scan that fails on a model mismatch shows that remedy in its error too.
 - **Imported proposals.**
   Proposals imported by an earlier version stay in the grid under the Imported filter.
   Like the rows of every other source, they leave the default Pending view once you apply or dismiss them.

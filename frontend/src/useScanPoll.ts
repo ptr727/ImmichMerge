@@ -25,6 +25,7 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
   const previous = useRef<T | null>(null);
   const runningSeen = useRef(false);
   const refreshedAt = useRef(0);
+  const inFlight = useRef<AbortController | null>(null);
   const latest = useRef(options);
   useEffect(() => {
     latest.current = options;
@@ -50,16 +51,18 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
 
   useEffect(() => {
     const controller = new AbortController();
+    inFlight.current = controller;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const read = () => {
       latest.current.read(controller.signal).then(
         (next) => {
+          if (controller.signal.aborted) return;
           observe(next);
           setError(null);
           timer = setTimeout(read, runningSeen.current ? SCAN_POLL_MS : SCAN_IDLE_POLL_MS);
         },
         (failure: unknown) => {
-          if (isAbort(failure)) return;
+          if (isAbort(failure) || controller.signal.aborted) return;
           setError(messageOf(failure));
           timer = setTimeout(read, runningSeen.current ? SCAN_POLL_MS : SCAN_IDLE_POLL_MS);
         },
@@ -73,8 +76,9 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
   }, [poll, observe]);
 
   const act = useCallback(
-    (call: () => Promise<T>, conflict?: (known: T) => T): Promise<unknown> =>
-      call().then(
+    (call: () => Promise<T>, conflict?: (known: T) => T): Promise<unknown> => {
+      inFlight.current?.abort();
+      return call().then(
         (next) => {
           observe(next);
           setPoll((count) => count + 1);
@@ -89,9 +93,11 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
             setPoll((count) => count + 1);
             return null;
           }
+          setPoll((count) => count + 1);
           return failure;
         },
-      ),
+      );
+    },
     [observe],
   );
 

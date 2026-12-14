@@ -96,7 +96,7 @@ export default function ClipScan({ onChanged }: Props) {
           {(share * 100).toFixed(1)}% of the checked assets do not match their stored embeddings.
         </span>
       )}
-      {share > 0 && !(failed && doc?.phase === "checking") && (
+      {share > 0 && (
         <span className="text-sm text-muted" data-testid="clip-remedy">
           {CLIP_REMEDY}
         </span>
