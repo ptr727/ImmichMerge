@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, getJson, isAbort, messageOf, postJson } from "./api";
-import { plural, queueChange } from "./merge";
+import { plural, scanNote, searchNote } from "./merge";
 import { buttonClass } from "./Modal";
 import type { Schedule, Tick } from "./types";
 
@@ -16,17 +16,10 @@ export function tickLines(tick: Tick): string[] {
   const lines: string[] = [];
   const { duplicates, search } = tick.steps;
   if (duplicates !== undefined) {
-    if ("skipped" in duplicates) {
-      lines.push(`Duplicate scan skipped: ${duplicates.skipped}`);
-    } else {
-      lines.push(`Duplicate scan: ${plural(duplicates.pairs, "pair", "pairs")}, ${queueChange(duplicates)}`);
-      if (duplicates.unscored > 0) lines.push(`Not scored, so no proposed turn: ${plural(duplicates.unscored, "pair", "pairs")}`);
-      if (duplicates.error !== null) lines.push(`First failure: ${duplicates.error}`);
-    }
+    lines.push("skipped" in duplicates ? `Duplicate scan skipped: ${duplicates.skipped}` : scanNote(duplicates));
   }
   for (const step of search ?? []) {
-    const rejected = step.rejected > 0 ? `, ${step.rejected} ${step.rejected === 1 ? "is not an image" : "are not images"} the tab can turn` : "";
-    lines.push(`Smart search "${step.prompt}": ${plural(step.results, "result", "results")}, ${queueChange(step)}${rejected}`);
+    lines.push(searchNote(step, `Smart search "${step.prompt}"`));
   }
   return lines;
 }

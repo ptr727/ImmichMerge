@@ -1593,6 +1593,8 @@ A schedule also runs the duplicate scan and the two smart search presets on its 
   It is stored in `state.db` only when a tick ran and every step succeeded, so a skipped or failed tick covers its window again.
   With no watermark stored, the first run searches the whole library with no filter.
 - **Known limit.**
+  A smart search ranks every new asset and returns only its 200 best matches, so a lower-ranked new asset is not searched again.
+  The watermark still moves to the newest asset, since paging through the whole ranking would defeat the limit.
   A new asset has no stored embedding until smart search reaches it.
   A scheduled search can therefore miss an asset whose embedding was not ready yet, and the watermark then moves past it.
   That happens without a readable queue status.

@@ -53,6 +53,7 @@ class TickContext:
         self.queue = queue
         self.search_filter = search_filter
         self.newest = newest
+        self.partial: dict[str, Any] = {}
 
 
 def duplicates_step(context: TickContext) -> tuple[str, Any]:
@@ -67,10 +68,11 @@ def duplicates_step(context: TickContext) -> tuple[str, Any]:
 
 def search_step(context: TickContext) -> tuple[str, Any]:
     """Each smart search preset, limited to the assets newer than the watermark where there is one."""
-    return "search", [
-        {"prompt": prompt, **context.queue.search(prompt, SEARCH_PRESET_LIMIT, context.search_filter)}
-        for prompt in SEARCH_PRESETS
-    ]
+    results: list[dict[str, Any]] = []
+    context.partial["search"] = results
+    for prompt in SEARCH_PRESETS:
+        results.append({"prompt": prompt, **context.queue.search(prompt, SEARCH_PRESET_LIMIT, context.search_filter)})
+    return "search", results
 
 
 STEPS: list[TickStep] = [duplicates_step, search_step]
@@ -233,7 +235,7 @@ class ScanSchedule:
                 key, value = step(context)
                 steps[key] = value
         except (SuspectError, ReadFailedError, ImmichError) as error:
-            return "failed", _reason(error), steps
+            return "failed", _reason(error), {**steps, **context.partial}
         if context.newest is not None:
             state.set_schedule_watermark(self._config_dir, context.newest)
         return "ran", None, steps

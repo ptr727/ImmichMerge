@@ -84,9 +84,9 @@ describe("AutomaticScans", () => {
 
   it("words the last run with its outcome, its reason, and each step's counts", () => {
     expect(tickLines(TICK)).toEqual([
-      "Duplicate scan: 2 pairs, 4 added, 0 updated, 0 kept",
-      'Smart search "a photo rotated sideways": 10 results, 3 added, 1 updated, 5 kept, 1 is not an image the tab can turn',
-      'Smart search "an upside-down photo": 1 result, 0 added, 0 updated, 1 kept',
+      "Duplicate scan: 2 pairs, 4 added, 0 updated, 0 kept.",
+      'Smart search "a photo rotated sideways": 10 results, 3 added, 1 updated, 5 kept, 1 is not an image the tab can turn.',
+      'Smart search "an upside-down photo": 1 result, 0 added, 0 updated, 1 kept, 0 are not images the tab can turn.',
     ]);
     const skipped: Tick = { ...TICK, outcome: "skipped", reason: "Immich is busy: smartSearch", busy_check: true, steps: {} };
     expect(tickHeadline(skipped)).toContain(", skipped: Immich is busy: smartSearch");
@@ -96,9 +96,7 @@ describe("AutomaticScans", () => {
   it("words the pairs left unscored and the first failure of the duplicate step", () => {
     const failed: Tick = { ...TICK, steps: { duplicates: { pairs: 5, added: 1, updated: 0, kept: 0, unscored: 2, error: "Immich refused the read" } } };
     expect(tickLines(failed)).toEqual([
-      "Duplicate scan: 5 pairs, 1 added, 0 updated, 0 kept",
-      "Not scored, so no proposed turn: 2 pairs",
-      "First failure: Immich refused the read",
+      "Duplicate scan: 5 pairs, 1 added, 0 updated, 0 kept. Not scored, so no proposed turn: 2 pairs. First failure: Immich refused the read",
     ]);
   });
 

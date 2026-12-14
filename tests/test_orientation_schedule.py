@@ -23,6 +23,7 @@ from immich_people_merge.orientation import (
     SEARCH_PRESET_LIMIT,
     SEARCH_PRESETS,
     Orientation,
+    SuspectError,
     busy_queues,
 )
 from immich_people_merge.orientation_schedule import ScanSchedule, TickContext, watermark_text
@@ -160,8 +161,29 @@ def test_the_watermark_stays_where_it_was_when_a_preset_fails(tmp_path: Path) ->
     last = tick(harness.schedule)
     assert last["outcome"] == "failed"
     assert "Smart search is not enabled" in last["reason"]
-    assert list(last["steps"]) == ["duplicates"]
+    assert list(last["steps"]) == ["duplicates", "search"]
+    assert last["steps"]["search"] == []
     assert state.schedule_watermark(tmp_path) == "2024-06-01T00:00:00.000Z"
+
+
+def test_a_failed_tick_keeps_the_presets_that_finished_before_the_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = Harness(tmp_path, make_stub())
+    real = harness.queue.search
+    calls: list[str] = []
+
+    def second_fails(prompt: str, limit: int, search_filter: dict[str, Any] | None = None) -> dict[str, Any]:
+        calls.append(prompt)
+        if len(calls) == 2:
+            raise SuspectError(502, "Smart search failed: stopped")
+        return real(prompt, limit, search_filter)
+
+    monkeypatch.setattr(harness.queue, "search", second_fails)
+    last = tick(harness.schedule)
+    assert last["outcome"] == "failed"
+    assert [entry["prompt"] for entry in last["steps"]["search"]] == [SEARCH_PRESETS[0]]
+    assert state.schedule_watermark(tmp_path) is None
 
 
 def test_a_failed_first_tick_stores_no_watermark(tmp_path: Path) -> None:

@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { OrientationSources, scanNote } from "./OrientationPage";
+import { scanNote } from "./merge";
+import { OrientationSources } from "./OrientationPage";
 
 function serve(answers: Record<string, { status: number; body: unknown }>): { url: string; body: unknown }[] {
   const posts: { url: string; body: unknown }[] = [];

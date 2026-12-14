@@ -231,6 +231,8 @@ The first one runs 5 minutes after the app starts.
 Each later one runs an interval after the previous one finished, whether scheduled or Scan now.
 Each scan runs the duplicate scan, then the two smart search presets with up to 200 results each.
 The searches only look at photos Immich added since the last scan that ran and succeeded in every step.
+Each search keeps its 200 best matches among them.
+A lower-ranked new photo is not searched again by a later scan.
 A scan is skipped while Immich's thumbnail generation, metadata extraction, smart search, face detection, or duplicate detection queue has work.
 The next one tries again.
 That check needs the optional admin key.

@@ -6,7 +6,7 @@ import { GAP, PAD } from "./CandidateGrid";
 import { Segmented } from "./controls";
 import { useSize } from "./hooks";
 import { cardRows, columnsFor, moveFocus, rowIndexOf, stretchedSize, type MoveKey } from "./logic";
-import { plural, queueChange } from "./merge";
+import { plural, scanNote, searchNote } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import FixedList from "./FixedList";
 import AutomaticScans from "./AutomaticScans";
@@ -241,17 +241,6 @@ export function useSuspects(query: SuspectQuery, version: number): SuspectListin
     });
   }, []);
   return { total, counts: current.counts, pages, error: current.error, readVersion: current.version, ensure, patch };
-}
-
-export function scanNote(result: ScanResult): string {
-  const parts = [`Duplicate scan: ${plural(result.pairs, "pair", "pairs")}, ${queueChange(result)}.`];
-  if (result.unscored > 0) parts.push(`Not scored, so no proposed turn: ${plural(result.unscored, "pair", "pairs")}.`);
-  if (result.error !== null) parts.push(`First failure: ${result.error}`);
-  return parts.join(" ");
-}
-
-export function searchNote(result: SearchResult): string {
-  return `Smart search: ${plural(result.results, "result", "results")}, ${queueChange(result)}, ${result.rejected} ${result.rejected === 1 ? "is not an image" : "are not images"} the tab can turn.`;
 }
 
 type Running = { label: string; controller: AbortController } | null;
