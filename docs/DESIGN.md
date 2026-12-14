@@ -431,7 +431,8 @@ The coupling to Immich is kept small and in two files, so a new Immich version i
 The required schema in `immich_schema` is verified against Immich 3.4.2.
 It lists exactly the columns the queries read, and a test derives that list from the queries.
 The list is split into required columns and optional ones, and the test compares the two together with what the queries read.
-Only a missing required column fails the check, and a missing optional one is reported on its own.
+Only a missing required column fails the check.
+The optional table is reported on its own, as granted, missing, or not granted, and its columns are not checked.
 `smart_search` is the one optional table.
 The schema check opens its session through the same read-only helper as the face source.
 

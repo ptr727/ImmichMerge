@@ -49,7 +49,7 @@ def make_client(
     def factory(url: str, key: str | None) -> ImmichClient:
         return ImmichClient(url, key, transport=transport)
 
-    ok = DatabaseStatus(reachable=True, schema_ok=True, counts={"faces": 1200}, smart_search="not granted")
+    ok = DatabaseStatus(reachable=True, schema_ok=True, counts={"faces": 1200}, smart_search="not_granted")
     deps = Dependencies(env=environment, settings=store, client_factory=factory, database_check=lambda _url: ok)
     return TestClient(create_app(deps))
 
@@ -67,7 +67,7 @@ def test_status_shape(tmp_path: Path) -> None:
     assert body["immich"]["version"] == "3.4.2"
     assert body["key"] == {"present": True, "permissions": ["person.merge"], "error": None}
     assert body["database"]["counts"] == {"faces": 1200}
-    assert body["database"]["smart_search"] == "not granted"
+    assert body["database"]["smart_search"] == "not_granted"
     assert "user-key" not in str(body)
 
 
