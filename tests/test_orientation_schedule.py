@@ -335,11 +335,15 @@ def test_the_thread_runs_its_first_tick_after_the_delay_and_stops_cleanly(tmp_pa
     harness = Harness(tmp_path, make_stub())
     delay = timedelta(milliseconds=300)
     schedule = ScanSchedule(tmp_path, 1, harness.queue, "", harness.read_status, first_delay=delay)
+    begun = time.monotonic()
     schedule.start()
     assert schedule.document()["last"] is None
     wait_for(lambda: schedule.document()["last"] is not None)
+    elapsed = time.monotonic() - begun
     schedule.stop()
-    assert schedule.document()["last"]["outcome"] == "ran"
+    last = schedule.document()["last"]
+    assert elapsed >= delay.total_seconds()
+    assert last["outcome"] == "ran"
     assert not any(thread.name == "orientation-schedule" for thread in threading.enumerate())
 
 

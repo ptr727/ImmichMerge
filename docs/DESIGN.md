@@ -1552,7 +1552,7 @@ Every source only adds suspects that an owner-scoped database read confirms.
 That means the key owner's image, visible on the timeline, not trashed, and with recorded dimensions.
 It is not a live photo, and its file name is not a GIF or an SVG.
 A panorama passes that read, and its apply ends `refused` with Immich's reason.
-Every source except the import has its own action on the tab.
+Every source except the import and the workbench flag has its own action on the tab.
 A schedule also runs the duplicate scan and the two smart search presets on its own, by these rules.
 
 - **Interval.**
@@ -1623,7 +1623,8 @@ A schedule also runs the duplicate scan and the two smart search presets on its 
   This source is weak and noisy, but it needs nothing beyond the API.
 - **Imported proposals.**
   Rows with the source `import` stay reviewable, and nothing adds new ones.
-  Like the rows of every other source, they stay listed after the user applies or dismisses them, as fixed or dismissed.
+  Like the rows of every other source, they stay in the store after the user applies or dismisses them.
+  They then show under the Fixed, Dismissed, or All status filter.
   The suspects route still accepts `source=import`, and counts and sorts those rows as before.
   The tab shows its Imported filter only while their count is above 0 or the import is the selected source.
   No migration deletes them.

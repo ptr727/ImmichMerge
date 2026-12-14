@@ -1,14 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, getJson, isAbort, messageOf, postJson } from "./api";
-import { plural } from "./merge";
+import { plural, queueChange } from "./merge";
 import { buttonClass } from "./Modal";
 import type { Schedule, Tick } from "./types";
 
 const SCHEDULE_URL = "/api/orientation/schedule";
 export const SCHEDULE_POLL_MS = 2000;
 export const SCHEDULE_IDLE_POLL_MS = 60_000;
-
-const counts = (step: { added: number; updated: number; kept: number }): string => `${step.added} added, ${step.updated} updated, ${step.kept} kept`;
 
 export function intervalText(hours: number): string {
   return hours === 0 ? "off" : `every ${plural(hours, "hour", "hours")}`;
@@ -21,13 +19,14 @@ export function tickLines(tick: Tick): string[] {
     if ("skipped" in duplicates) {
       lines.push(`Duplicate scan skipped: ${duplicates.skipped}`);
     } else {
-      lines.push(`Duplicate scan: ${plural(duplicates.pairs, "pair", "pairs")}, ${counts(duplicates)}`);
+      lines.push(`Duplicate scan: ${plural(duplicates.pairs, "pair", "pairs")}, ${queueChange(duplicates)}`);
       if (duplicates.unscored > 0) lines.push(`Not scored, so no proposed turn: ${plural(duplicates.unscored, "pair", "pairs")}`);
       if (duplicates.error !== null) lines.push(`First failure: ${duplicates.error}`);
     }
   }
   for (const step of search ?? []) {
-    lines.push(`Smart search "${step.prompt}": ${plural(step.results, "result", "results")}, ${counts(step)}`);
+    const rejected = step.rejected > 0 ? `, ${step.rejected} ${step.rejected === 1 ? "is not an image" : "are not images"} the tab can turn` : "";
+    lines.push(`Smart search "${step.prompt}": ${plural(step.results, "result", "results")}, ${queueChange(step)}${rejected}`);
   }
   return lines;
 }

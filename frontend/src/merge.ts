@@ -12,6 +12,10 @@ export function plural(count: number, one: string, many: string): string {
   return `${formatCount(count)} ${count === 1 ? one : many}`;
 }
 
+export function queueChange(result: { added: number; updated: number; kept: number }): string {
+  return `${result.added} added, ${result.updated} updated, ${result.kept} kept`;
+}
+
 export function peopleAndFaces(people: number, faces: number): string {
   return [people > 0 ? plural(people, "person", "people") : null, faces > 0 ? plural(faces, "face", "faces") : null].filter((part) => part !== null).join(" and ");
 }

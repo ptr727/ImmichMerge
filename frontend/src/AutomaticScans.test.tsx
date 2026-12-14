@@ -85,7 +85,7 @@ describe("AutomaticScans", () => {
   it("words the last run with its outcome, its reason, and each step's counts", () => {
     expect(tickLines(TICK)).toEqual([
       "Duplicate scan: 2 pairs, 4 added, 0 updated, 0 kept",
-      'Smart search "a photo rotated sideways": 10 results, 3 added, 1 updated, 5 kept',
+      'Smart search "a photo rotated sideways": 10 results, 3 added, 1 updated, 5 kept, 1 is not an image the tab can turn',
       'Smart search "an upside-down photo": 1 result, 0 added, 0 updated, 1 kept',
     ]);
     const skipped: Tick = { ...TICK, outcome: "skipped", reason: "Immich is busy: smartSearch", busy_check: true, steps: {} };

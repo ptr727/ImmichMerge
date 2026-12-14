@@ -6,7 +6,7 @@ import { GAP, PAD } from "./CandidateGrid";
 import { Segmented } from "./controls";
 import { useSize } from "./hooks";
 import { cardRows, columnsFor, moveFocus, rowIndexOf, stretchedSize, type MoveKey } from "./logic";
-import { plural } from "./merge";
+import { plural, queueChange } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import FixedList from "./FixedList";
 import AutomaticScans from "./AutomaticScans";
@@ -241,11 +241,6 @@ export function useSuspects(query: SuspectQuery, version: number): SuspectListin
     });
   }, []);
   return { total, counts: current.counts, pages, error: current.error, readVersion: current.version, ensure, patch };
-}
-
-// What a source did to the queue, in the words of its answer.
-export function queueChange(result: { added: number; updated: number; kept: number }): string {
-  return `${result.added} added, ${result.updated} updated, ${result.kept} kept`;
 }
 
 export function scanNote(result: ScanResult): string {
