@@ -173,7 +173,11 @@ class ImmichClient:
             response.close()
 
     def asset_image(self, asset_id: str, size: str, edited: bool = False) -> ImageBytes:
-        """Fetch an asset image at one size, the edited one when `edited`; only HTTP 200 counts as an image."""
+        """Fetch an asset image at one size, the edited one when `edited`; only HTTP 200 counts as an image.
+
+        The first fetch retries each send once. A body read that drops starts a second fetch, which retries no send.
+        Without a redirect the two fetches send at most three requests.
+        """
 
         def fetch(retry_send: bool) -> ImageBytes:
             with self._open_image(asset_id, size, edited, retry_send) as response:

@@ -145,7 +145,7 @@ def test_an_image_fetch_retries_its_send_and_its_body_read_once_each() -> None:
     assert calls == ["GET", "GET", "GET"]
 
 
-def test_an_image_fetch_never_sends_more_than_three_requests() -> None:
+def test_an_image_fetch_without_a_redirect_never_sends_more_than_three_requests() -> None:
     calls: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
