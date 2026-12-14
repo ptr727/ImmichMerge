@@ -131,6 +131,8 @@ The key belongs to your account, and the tool reads and merges that account's pe
 | `userPreference.read`, `userPreference.update` | Show and change your People preferences on the Settings page |
 
 An optional second key, from an admin account, lets the Settings page show Immich's face recognition settings and job queues.
+The CLIP detector also needs it, since `adminConfig.read` is how a scan reads Immich's CLIP model and service URLs.
+Without it every CLIP scan is refused.
 Give it `adminConfig.read` and `queue.read`.
 Add `adminConfig.update` only if you want the tool to change those settings.
 
