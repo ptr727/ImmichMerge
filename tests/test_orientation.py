@@ -365,7 +365,7 @@ def test_the_listing_sorts_by_confidence_within_a_source_and_counts_every_source
     assert [entry["asset_id"] for entry in page["suspects"]] == [E, C, B, D, A]
     assert page["total"] == 5
     assert page["counts"] == {
-        "source": {"duplicates": 1, "import": 3, "search": 1, "flag": 0},
+        "source": {"duplicates": 1, "clip": 0, "import": 3, "search": 1, "flag": 0},
         "status": {"pending": 5, "dismissed": 0, "fixed": 0, "partner fixed": 0},
     }
     entry = page["suspects"][2]
