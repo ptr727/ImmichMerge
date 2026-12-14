@@ -181,6 +181,22 @@ def pings(answering: set[str]) -> tuple[httpx.MockTransport, list[str]]:
     return httpx.MockTransport(handler), asked
 
 
+def test_each_url_that_fails_its_ping_is_named_with_the_pings_own_reason() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "down.invalid":
+            raise httpx.ConnectError("refused", request=request)
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    with pytest.raises(MachineLearningServiceError) as error:
+        choose_ml_url(["http://down.invalid:3003", "http://server.invalid:2283"], None, transport)
+    assert str(error.value) == (
+        "No machine-learning service answered at: "
+        "http://down.invalid:3003 (The service is unreachable: ConnectError), "
+        "http://server.invalid:2283 (The service answered HTTP 404 to its ping)"
+    )
+
+
 def test_the_first_configured_url_that_answers_wins() -> None:
     transport, asked = pings({"http://b.invalid:3003"})
     urls = ["http://a.invalid:3003/", "http://b.invalid:3003", "http://c.invalid:3003"]
@@ -229,7 +245,8 @@ def test_a_malformed_url_is_skipped_and_the_next_one_is_tried() -> None:
     with pytest.raises(MachineLearningServiceError, match=r"http://ml:30o3 \(not a valid URL\)"):
         choose_ml_url(["http://ml:30o3"], None, transport)
     with pytest.raises(
-        MachineLearningServiceError, match=r"ml:30o3 \(not a valid URL\), http://c\.invalid:3003 \(no answer\)"
+        MachineLearningServiceError,
+        match=r"ml:30o3 \(not a valid URL\), http://c\.invalid:3003 \(The service answered HTTP 503 to its ping\)",
     ):
         choose_ml_url(["http://ml:30o3", "http://c.invalid:3003"], None, transport)
     with pytest.raises(MachineLearningServiceError, match="not a valid URL"):

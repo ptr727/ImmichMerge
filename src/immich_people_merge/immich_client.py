@@ -453,8 +453,8 @@ def choose_ml_url(
             continue
         try:
             client.ping()
-        except MachineLearningError:
-            failures.append(f"{url} (no answer)")
+        except MachineLearningError as error:
+            failures.append(f"{url} ({error})")
             continue
         finally:
             client.close()

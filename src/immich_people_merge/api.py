@@ -180,10 +180,10 @@ class Dependencies:
     machine_learning: MachineLearningConnect | None = None
 
 
-def _read_key_info(client: ImmichApi) -> KeyInfo:
-    """Read the key's permissions with a client, closing it; an `ImmichError` is the caller's to map."""
+def _closing[T](client: ImmichApi, read: Callable[[ImmichApi], T]) -> T:
+    """One read with `client`, closing it after; an `ImmichError` is the caller's to map."""
     try:
-        return client.api_key_info()
+        return read(client)
     finally:
         client.close()
 
@@ -193,7 +193,7 @@ def _key_status(deps: Dependencies, key: str | None) -> dict[str, Any]:
     if key is None or deps.env.immich_url is None:
         return result
     try:
-        info = _read_key_info(deps.client_factory(deps.env.immich_url, key))
+        info = _with_client(deps.env, deps.client_factory, key, _key_info)
         result["permissions"] = info.permissions
         if info.permissions is None:
             result["error"] = "Immich did not report permissions for this key"
@@ -279,7 +279,7 @@ def _permissions(deps: Dependencies, key: str | None, name: str) -> tuple[list[s
     if key is None or deps.env.immich_url is None:
         return None, None
     try:
-        return _read_key_info(deps.client_factory(deps.env.immich_url, key)).permissions, None
+        return _with_client(deps.env, deps.client_factory, key, _key_info).permissions, None
     except ImmichError as error:
         return None, f"Reading the {name}'s permissions: {error}"
 
@@ -290,11 +290,12 @@ def _with_client[T](
     """One read with a client for `key` that is closed after it, raising `ImmichError` where `IMMICH_URL` is unset."""
     if env.immich_url is None:
         raise ImmichError("IMMICH_URL is not set")
-    client = client_factory(env.immich_url, key)
-    try:
-        return read(client)
-    finally:
-        client.close()
+    return _closing(client_factory(env.immich_url, key), read)
+
+
+def _key_info(client: ImmichApi) -> KeyInfo:
+    """The key's own info, read with `client`."""
+    return client.api_key_info()
 
 
 def _server_version(env: Environment, client_factory: ClientFactory) -> str:
@@ -553,7 +554,7 @@ def create_app(deps: Dependencies) -> FastAPI:
     def key_permissions() -> list[str] | None:
         """The main key's permissions as Immich reports them now."""
         try:
-            return _read_key_info(immich_client()).permissions
+            return _closing(immich_client(), _key_info).permissions
         except ImmichError as error:
             raise RunRefused(502, f"Reading the API key's permissions: {error}") from error
 

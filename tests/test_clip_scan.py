@@ -560,7 +560,7 @@ def test_a_thread_that_will_not_start_releases_the_lock_and_closes_the_clients(
     assert library.run()["state"] == "finished"
 
 
-def test_join_waits_for_a_scan_that_began_while_an_earlier_start_was_returning(
+def test_join_waits_for_a_second_scan_begun_as_soon_as_the_first_ended(
     library: Library, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     original = threading.Thread.start
@@ -606,16 +606,21 @@ def test_join_during_a_start_waits_for_the_thread_rather_than_failing(
 ) -> None:
     original = threading.Thread.start
     failures: list[BaseException] = []
+    after_join: list[tuple[bool, bool]] = []
+    joiners: list[threading.Thread] = []
 
-    def join() -> None:
+    def join(scan: threading.Thread) -> None:
         try:
             library.scan.join(10)
         except BaseException as error:
             failures.append(error)
+        else:
+            after_join.append((scan.ident is not None, scan.is_alive()))
 
     def join_while_starting(self: threading.Thread) -> None:
         if self.name == "clip-scan":
-            joiner = threading.Thread(target=join)
+            joiner = threading.Thread(target=join, args=(self,))
+            joiners.append(joiner)
             original(joiner)
             joiner.join(0.2)
         original(self)
@@ -624,7 +629,9 @@ def test_join_during_a_start_waits_for_the_thread_rather_than_failing(
     library.scan.begin()
     monkeypatch.undo()
     library.scan.join(60)
+    joiners[0].join(10)
     assert failures == []
+    assert after_join == [(True, False)]
     assert library.scan.document()["state"] == "finished"
 
 
