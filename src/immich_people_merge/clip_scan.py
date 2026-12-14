@@ -479,11 +479,6 @@ class ClipScan:
             if handle is not None and not handle.ended:
                 handle.stop.set()
 
-    def shutdown(self) -> None:
-        """Begin the shutdown and wait a few seconds for the scan's thread."""
-        self.begin_shutdown()
-        self.join(STOP_JOIN_SECONDS)
-
     def _prepare(self, environment: ClipEnvironment) -> _Plan:
         try:
             config = environment.admin_config()

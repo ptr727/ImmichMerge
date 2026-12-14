@@ -87,11 +87,10 @@ def search_step(context: TickContext) -> tuple[str, Any]:
 def clip_step(context: TickContext) -> tuple[str, Any]:
     """One CLIP scan, run to its end, with the scan's state document as its answer.
 
-    A scan that cannot start for a 409 or a 503 is recorded as skipped with its reason.
-    That covers a missing key, grant, or setting, a service that does not answer, a shutdown, and a running scan.
-    A 502 from the start fails the tick, as a failed read does in the duplicate step.
-    A scan that ends failed fails the tick too, and the tick keeps the scan's document as this step's answer.
-    A scan that finished, with or without an error such as nothing to score, or that was stopped, does not.
+    The step never fails the tick, since the watermark covers only the search step's window before it.
+    A refused start is recorded as skipped with its reason, whether a 409, a 503, or a 502.
+    A scan that ends, finished, stopped, or failed, is recorded as its state document.
+    A persistent failure such as a model mismatch therefore never stalls the watermark.
     """
     scan = context.clip
     if scan is None:
@@ -99,15 +98,9 @@ def clip_step(context: TickContext) -> tuple[str, Any]:
     try:
         handle = scan.begin()
     except SuspectError as error:
-        if error.status not in (409, 503):
-            raise
         return "clip", {"skipped": error.detail}
     handle.join()
-    answer = handle.final or scan.document()
-    if answer["state"] == "failed":
-        context.partial["clip"] = answer
-        raise SuspectError(502, f"The CLIP scan failed: {answer['error']}")
-    return "clip", answer
+    return "clip", handle.final or scan.document()
 
 
 STEPS: list[TickStep] = [duplicates_step, search_step, clip_step]

@@ -501,16 +501,19 @@ def test_a_clip_scan_that_cannot_start_is_a_skipped_step_not_a_failed_tick(tmp_p
     assert list(last["steps"]) == ["clip"]
 
 
-def test_a_clip_scan_that_ends_failed_fails_the_tick_and_keeps_its_document(tmp_path: Path) -> None:
+def test_a_clip_scan_that_ends_failed_is_recorded_and_does_not_stall_the_watermark(tmp_path: Path) -> None:
     library = Library(tmp_path)
     library.ml.embed = lambda image: -embedding_of(image)
     schedule = ScanSchedule(tmp_path, 6, library.queue, "", lambda: None, steps=[clip_step], clip=library.scan)
     last = tick(schedule)
-    assert last["outcome"] == "failed"
-    assert "Model mismatch" in last["reason"]
+    assert last["outcome"] == "ran"
     assert last["steps"]["clip"]["state"] == "failed"
     assert "Model mismatch" in last["steps"]["clip"]["error"]
-    assert state.schedule_watermark(tmp_path) is None
+    first = state.schedule_watermark(tmp_path)
+    assert first is not None
+    state.set_schedule_watermark(tmp_path, "2020-01-01T00:00:00.000Z")
+    assert tick(schedule)["steps"]["clip"]["state"] == "failed"
+    assert state.schedule_watermark(tmp_path) == first
 
 
 def test_a_clip_scan_that_finishes_with_nothing_to_do_does_not_fail_the_tick(tmp_path: Path) -> None:
@@ -543,12 +546,11 @@ def test_a_clip_scan_already_running_is_a_skipped_step(tmp_path: Path) -> None:
         library.scan.join(60)
 
 
-def test_a_clip_scan_refused_for_a_failed_read_fails_the_tick_and_keeps_its_watermark(tmp_path: Path) -> None:
+def test_a_clip_scan_refused_for_a_failed_read_is_a_skipped_step_and_the_watermark_advances(tmp_path: Path) -> None:
     library = Library(tmp_path)
     library.config_error = ImmichError("Immich is down", 500)
     schedule = ScanSchedule(tmp_path, 6, library.queue, "", lambda: None, steps=[clip_step], clip=library.scan)
     last = tick(schedule)
-    assert last["outcome"] == "failed"
-    assert "Immich is down" in last["reason"]
-    assert last["steps"] == {}
-    assert state.schedule_watermark(tmp_path) is None
+    assert last["outcome"] == "ran"
+    assert "Immich is down" in last["steps"]["clip"]["skipped"]
+    assert state.schedule_watermark(tmp_path) is not None

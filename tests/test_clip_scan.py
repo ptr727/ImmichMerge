@@ -660,7 +660,7 @@ def test_a_stop_that_lands_during_the_preparation_is_honored(library: Library) -
 
 
 def test_no_scan_starts_after_shutdown(library: Library) -> None:
-    library.scan.shutdown()
+    library.scan.begin_shutdown()
     refused(library, 503, "shutting down")
     assert clip_step(TickContext(library.queue, None, None, library.scan)) == (
         "clip",
@@ -939,3 +939,26 @@ def test_a_skipped_asset_in_training_is_replaced_from_the_sample(
     row = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2")
     assert row is not None
     assert row.sample_count == 110
+
+
+@pytest.mark.parametrize(
+    "failure", [ImmichError("Immich is unreachable: ConnectError"), MachineLearningServiceError("down")]
+)
+def test_a_connection_failure_in_the_reference_check_ends_the_scan_and_retires_nothing(
+    library: Library, failure: Exception
+) -> None:
+    library.run()
+    first = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2")
+    assert first is not None
+    if isinstance(failure, ImmichError):
+        for reference in json.loads(first.reference_json)["assets"]:
+            library.images.failures[reference["asset_id"]] = failure
+    else:
+        library.ml.hook = lambda call: (_ for _ in ()).throw(failure) if call > clip_scan.MODEL_CHECK_SAMPLE else None
+    library.ml.calls = 0
+    document = library.run()
+    assert document["state"] == "failed"
+    assert state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2") == first
+    latest = state.latest_clip_classifier(library.config_dir)
+    assert latest is not None
+    assert latest.id == first.id
