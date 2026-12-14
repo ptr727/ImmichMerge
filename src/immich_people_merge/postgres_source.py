@@ -452,7 +452,7 @@ def embedding_chunks(
 ) -> Generator[EmbeddingChunk]:
     """Group the rows of a smart search COPY into chunks of at most `rows`, never holding the whole stream.
 
-    Every embedding must share the first one's dimension, which the data supplies.
+    The column's type fixes one dimension for every row, which the data supplies.
     """
     reader = BinaryCopyReader()
     ids: list[str] = []
@@ -460,10 +460,6 @@ def embedding_chunks(
     for chunk in chunks:
         for fields in reader.feed(chunk):
             asset_id, vector = parse_embedding_row(fields)
-            if vectors and vector.shape != vectors[0].shape:
-                raise ValueError(
-                    f"Embeddings do not share one dimension: found {vectors[0].shape[0]} and {vector.shape[0]}"
-                )
             ids.append(asset_id)
             vectors.append(vector)
             if len(ids) >= rows:

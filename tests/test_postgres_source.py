@@ -482,12 +482,9 @@ def test_embedding_chunks_group_rows_whatever_the_stream_chunking() -> None:
     assert chunks[0].matrix.shape == (2, 2)
 
 
-def test_embedding_chunks_take_the_dimension_from_the_data_and_refuse_a_mix() -> None:
+def test_embedding_chunks_take_the_dimension_from_the_data() -> None:
     wide = stream([embedding_row(ASSET_A, [1.0] * 768)])
     assert next(iter(embedding_chunks([wide]))).matrix.shape == (1, 768)
-    mixed = stream([embedding_row(ASSET_A, [1.0, 2.0]), embedding_row(ASSET_B, [1.0])])
-    with pytest.raises(ValueError, match="one dimension"):
-        list(embedding_chunks([mixed]))
 
 
 def test_embedding_chunks_need_the_trailer_and_allow_no_rows() -> None:

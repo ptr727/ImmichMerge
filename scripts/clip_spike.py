@@ -12,15 +12,13 @@ The Markdown report holds aggregates only, so it can be pasted into docs. Errors
 """
 
 import argparse
-import contextlib
 import os
 import sys
-import tempfile
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 import numpy as np
 from numpy.typing import NDArray
@@ -36,6 +34,7 @@ from immich_people_merge.clip_detector import (
     turned_pngs,
 )
 from immich_people_merge.config import load_environment
+from immich_people_merge.face_settings import lookup
 from immich_people_merge.immich_client import (
     ImmichClient,
     ImmichError,
@@ -349,27 +348,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def write_report(path: Path, text: str) -> None:
-    """Write the report beside its target, then rename it over, so an interrupt leaves no half file."""
+    """Write the report to its path, creating the folder it names."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=".clip-spike-", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
-        Path(temp).replace(path)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            Path(temp).unlink()
-        raise
-
-
-def setting(config: dict[str, Any], *path: str) -> Any:
-    """A nested value of the admin config, None where any step is absent."""
-    value: Any = config
-    for key in path:
-        if not isinstance(value, dict):
-            return None
-        value = cast("dict[str, Any]", value).get(key)
-    return value
+    path.write_text(text, encoding="utf-8")
 
 
 def run(args: argparse.Namespace) -> int:
@@ -400,14 +381,14 @@ def run(args: argparse.Namespace) -> int:
             print(f"Immich refused a read: {error}", file=sys.stderr)
             return 1
         for name in ("machineLearning.enabled", "machineLearning.clip.enabled"):
-            if setting(config, *name.split(".")) is not True:
+            if lookup(config, tuple(name.split("."))) is not True:
                 print(f"The setting {name} is off, so there is nothing to encode with", file=sys.stderr)
                 return 1
-        model = args.model or setting(config, "machineLearning", "clip", "modelName")
+        model = args.model or lookup(config, ("machineLearning", "clip", "modelName"))
         if not isinstance(model, str) or not model:
             print("No CLIP model name: pass --model", file=sys.stderr)
             return 1
-        urls = setting(config, "machineLearning", "urls")
+        urls = lookup(config, ("machineLearning", "urls"))
         override = args.ml_url or os.environ.get("PEOPLEMERGE_ML_URL")
         try:
             url = choose_ml_url(

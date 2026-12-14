@@ -12,6 +12,8 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 
+from immich_people_merge.media import CLOCKWISE
+
 QUARTER_TURNS = 4
 LOG_FLOOR = 1e-12
 HOLDOUT_FRACTION = 0.2
@@ -37,7 +39,10 @@ def turn_label(degrees_clockwise: int) -> int:
 
 
 def normalize_rows(embeddings: NDArray[np.floating]) -> Matrix:
-    """Each row scaled to unit length, a zero row staying zero."""
+    """Each row scaled to unit length, a zero row staying zero.
+
+    It is apart from the face store's in-place normalizer because it returns a copy and must keep a zero row finite.
+    """
     matrix = np.asarray(embeddings, dtype=np.float32)
     norms = np.linalg.norm(matrix, axis=1, keepdims=True)
     return (matrix / np.where(norms > 0, norms, 1.0)).astype(np.float32)
@@ -195,14 +200,13 @@ def turned_pngs(image_bytes: bytes) -> list[bytes]:
 
     The EXIF orientation is deliberately not applied, since the machine-learning service ignores it.
     The unturned image is re-encoded too, so no class is told apart by its file format.
-    Pillow's ROTATE_90 is counter-clockwise, so a clockwise quarter turn is ROTATE_270.
     """
     try:
         with Image.open(io.BytesIO(image_bytes)) as opened:
             image = opened.convert("RGB")
-    except (OSError, ValueError, Image.DecompressionBombError) as error:
+    except (OSError, ValueError) as error:
         raise ImageDecodeError("the image could not be decoded") from error
-    methods = (None, Image.Transpose.ROTATE_270, Image.Transpose.ROTATE_180, Image.Transpose.ROTATE_90)
+    methods = (None, CLOCKWISE[90], CLOCKWISE[180], CLOCKWISE[270])
     encoded: list[bytes] = []
     for method in methods:
         buffer = io.BytesIO()
