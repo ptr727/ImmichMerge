@@ -372,8 +372,13 @@ def detection_running(queues: list[dict[str, Any]]) -> bool:
 
 
 def busy_queues(queues: list[dict[str, Any]]) -> list[str]:
-    """The names of the queues whose work a scheduled scan waits for that the queue status shows running."""
-    return [row["name"] for row in queue_rows(queues, BUSY_QUEUES) if row["running"]]
+    """The names of the queues whose work a scheduled scan waits for, active, waiting, or held by a pause."""
+    held: set[object] = set()
+    for queue in queues:
+        stats = cast("dict[str, Any]", queue.get("statistics") or {})
+        if stats.get("paused"):
+            held.add(queue.get("name"))
+    return [row["name"] for row in queue_rows(queues, BUSY_QUEUES) if row["running"] or row["name"] in held]
 
 
 def _gray_square(image: Image.Image) -> NDArray[np.float32]:

@@ -97,6 +97,10 @@ def test_the_busy_check_names_each_running_queue_by_active_or_waiting_work() -> 
         assert busy_queues(rows) == [name]
     assert busy_queues(queue_status()) == []
     assert busy_queues(queue_status(smartSearch=1, thumbnailGeneration=2)) == ["thumbnailGeneration", "smartSearch"]
+    paused = queue_status()
+    paused[2]["isPaused"] = True
+    paused[2]["statistics"]["paused"] = 4
+    assert busy_queues(paused) == [BUSY_QUEUES[2]]
     other = [{"name": "backgroundTask", "statistics": {"active": 5, "waiting": 0}}]
     assert busy_queues(other) == []
 
