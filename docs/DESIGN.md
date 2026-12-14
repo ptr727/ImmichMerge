@@ -1237,8 +1237,8 @@ It is torn down after the run.
   At minimum faces 3 on `v4.0.0-rc.1` the measurement covers one identity, with recall 1.0 and precision 1.0.
   At minimum faces 3 few identities keep a second person holding only their own portraits, so the measurement covers one identity.
   The test asserts that no inversion occurs and that recall and precision exceed 0.5.
-- Before CLIP was on, a full run of both versions at both settings took about five minutes on a warm cache, server start included.
-  Each project now also downloads the CLIP model and encodes every asset, so that figure is a lower bound until it is measured again.
+- With CLIP on, each version's job runs both settings in under five minutes on a hosted runner, image pulls and server start included.
+  The drain, which now waits for smart search too, took about 65 seconds per project.
   `v4.0.0-rc.1` took 268 seconds at minimum faces 1, with its images pulled, and 71 seconds at minimum faces 3.
 - `.github/workflows/test-immich-tier2.yml` runs one job per version on `workflow_dispatch` and weekly.
 
