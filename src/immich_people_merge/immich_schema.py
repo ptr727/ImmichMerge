@@ -42,7 +42,10 @@ REQUIRED: dict[str, list[str]] = {
 }
 
 OPTIONAL: dict[str, list[str]] = {"smart_search": ["assetId", "embedding"]}
-"""Tables the CLIP detector reads, reported apart from REQUIRED so an older role still passes the check."""
+"""Columns the CLIP detector's reads name, kept out of REQUIRED so an older role still passes the check.
+
+The schema tests hold the queries to this list. At runtime only the table's presence and grant are checked.
+"""
 
 SMART_SEARCH_GRANTED = "granted"
 SMART_SEARCH_MISSING = "missing"

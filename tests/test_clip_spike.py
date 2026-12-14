@@ -214,8 +214,13 @@ def test_an_unknown_argument_is_refused_before_any_work() -> None:
     assert "unrecognized arguments" in done.stderr
 
 
-def test_missing_settings_are_named_and_the_run_stops(monkeypatch: pytest.MonkeyPatch, spike: ModuleType) -> None:
+def test_missing_settings_are_named_and_the_run_stops(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], spike: ModuleType
+) -> None:
     for name in ("IMMICH_URL", "IMMICH_API_KEY", "IMMICH_ADMIN_API_KEY", "DATABASE_URL"):
         monkeypatch.delenv(name, raising=False)
         monkeypatch.delenv(f"{name}_FILE", raising=False)
     assert spike.run(spike.build_parser().parse_args([])) == 2
+    named = capsys.readouterr().err
+    for name in ("IMMICH_URL", "IMMICH_API_KEY", "IMMICH_ADMIN_API_KEY", "DATABASE_URL"):
+        assert name in named

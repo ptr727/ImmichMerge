@@ -10,9 +10,8 @@ from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import NDArray
-from PIL import Image
 
-from immich_people_merge.media import CLOCKWISE
+from immich_people_merge.media import CLOCKWISE, decode_rgb
 
 QUARTER_TURNS = 4
 LOG_FLOOR = 1e-12
@@ -202,8 +201,7 @@ def turned_pngs(image_bytes: bytes) -> list[bytes]:
     The unturned image is re-encoded too, so no class is told apart by its file format.
     """
     try:
-        with Image.open(io.BytesIO(image_bytes)) as opened:
-            image = opened.convert("RGB")
+        image = decode_rgb(image_bytes)
     except (OSError, ValueError) as error:
         raise ImageDecodeError("the image could not be decoded") from error
     methods = (None, CLOCKWISE[90], CLOCKWISE[180], CLOCKWISE[270])

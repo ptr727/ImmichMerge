@@ -124,7 +124,7 @@ def measure(encodes: Encodes, seed: int) -> Measurements:
     model = train(encodes.turns[train_rows].reshape(-1, dimension), np.tile(labels, len(train_rows)))
     held = encodes.turns[held_rows]
     proba = model.predict_proba(held.reshape(-1, dimension)).reshape(len(held_rows), 4, 4)
-    accuracy = float((proba.argmax(axis=2) == labels[None, :]).mean())
+    accuracy = model.accuracy(held.reshape(-1, dimension), np.tile(labels, len(held_rows)))
 
     stored_dimension = int(encodes.stored.shape[1])
     dims_match = stored_dimension == dimension
@@ -331,9 +331,6 @@ def collect(
             seconds,
             skipped,
         )
-    dimensions = {vector.shape[0] for vector in as_fetched}
-    if len(dimensions) != 1:
-        raise RunEndedError("the service answered with more than one dimension")
     return Encodes(kept, np.stack(stored), np.stack(as_fetched), np.stack(turns), seconds, skipped)
 
 
