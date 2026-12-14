@@ -1558,7 +1558,7 @@ That means the key owner's image, visible on the timeline, not trashed, and with
 It is not a live photo, and its file name is not a GIF or an SVG.
 A panorama passes that read, and its apply ends `refused` with Immich's reason.
 Every source except the import and the workbench flag has its own action on the tab.
-A schedule also runs the duplicate scan and the two smart search presets on its own, by these rules.
+A schedule also runs the duplicate scan, the two smart search presets, and the CLIP scan on its own, by these rules.
 
 - **Interval.**
   `PEOPLEMERGE_SCAN_INTERVAL` is a whole number of hours from 0 to 168, with a default of 6.
@@ -1591,6 +1591,11 @@ A schedule also runs the duplicate scan and the two smart search presets on its 
   Where a manual duplicate scan holds the scan's lock, that step is recorded as skipped and the tick goes on.
   The next step is the two smart search presets, "a photo rotated sideways" and "an upside-down photo", each with a limit of 200.
   They apply the same admission and add rules as a manual search.
+  The last step is one CLIP scan, run to its end.
+  A refused start is recorded as skipped with its reason, and so is a scan already running.
+  A scan that ends, whether finished, stopped, or failed, is recorded as its state document.
+  Neither fails the tick, since the watermark covers only the search step's window.
+  So a persistent failure such as a model mismatch never stalls the watermark.
 - **Watermark.**
   A search step limits itself to assets newer than a watermark, by passing Immich's smart search `createdAfter` filter.
   The watermark is the newest `asset."createdAt"` among the key owner's admitted images.
@@ -1869,7 +1874,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   The scan writes nothing to Immich, so it has nothing to journal, and its progress lives in memory.
   A restart loses a running scan, and the next one starts again.
   It skips every candidate `clip_checks` holds for the current classifier.
-- The schedule (above) takes it as a step once it is built.
+- The schedule (above) runs it as its last step.
 
 **Known limits.**
 
@@ -2218,7 +2223,7 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only.
 | `GET /api/orientation/suspects?source=&status=&faces=&limit=&offset=` | `{total, counts, suspects}`, each suspect with its asset's size, edits in order, edit fingerprint, face count from `asset_face`, source, pair, proposed turn, confidence, and status. The status includes `fixed` and `partner fixed`. A suspect showing `fixed` also has `undo`: its fix's change id, and the reason its undo would be refused as `edited-space faces`, or `null`. Any other suspect has `undo` `null`. `source` is `duplicates`, `clip`, `import`, `search`, or `flag`, `status` is one of the four statuses, and `faces` is `any` (the default), `at-most-one`, or `none`. `limit` is 1 to 500 with a default of 100. Suspects sort by source in that order, then by confidence descending with none last. `counts` holds each source's and each status's count over the whole queue. Only rows whose asset the owner-scoped read still admits are listed or counted, so a trashed photo leaves the grid until it is restored |
 | `POST /api/orientation/scan` | `{source: "duplicates"}` runs the duplicate scan and answers `{pairs, added, updated, kept, unscored, error}`. 409 while a scan runs |
 | `POST /api/orientation/search` | `{prompt, limit}` runs a smart search and answers `{results, rejected, added, updated, kept}`. A 400 from Immich answers 502 with its reason |
-| `GET /api/orientation/schedule` | `{interval_hours, next_run_at, running, last}`. `next_run_at` is `null` when the interval is 0, and `last` is `null` before any tick. Otherwise `last` is `{started_at, finished_at, outcome, reason, busy_check, steps}`, with `outcome` one of `ran`, `skipped`, or `failed`. `steps` is `{duplicates, search, clip}` for a tick that ran. It is `{}` for a skipped tick. A tick failed by a scan, database read, or Immich error holds each step and search preset that finished. Any other failure holds `{}`. `duplicates` is the scan's answer or `{skipped: reason}`. `search` lists `{prompt, results, rejected, added, updated, kept}` for each preset. `clip` is the CLIP scan's state document or `{skipped: reason}`. Times are ISO 8601 in UTC. It answers while the tab is unconfigured |
+| `GET /api/orientation/schedule` | `{interval_hours, next_run_at, running, last}`. `next_run_at` is `null` when the interval is 0, and `last` is `null` before any tick. Otherwise `last` is `{started_at, finished_at, outcome, reason, busy_check, steps}`, with `outcome` one of `ran`, `skipped`, or `failed`. `steps` is `{duplicates, search, clip}` for a tick that ran. It is `{}` for a skipped tick. A tick failed by a duplicate scan, search, database read, or Immich error holds each step and search preset that finished. The `clip` step never fails a tick. Any other failure holds `{}`. `duplicates` is the scan's answer or `{skipped: reason}`. `search` lists `{prompt, results, rejected, added, updated, kept}` for each preset. `clip` is the CLIP scan's state document or `{skipped: reason}`. Times are ISO 8601 in UTC. It answers while the tab is unconfigured |
 | `POST /api/orientation/schedule/run` | `{}` starts one tick in the background, with the same busy check, and answers the schedule document. It works while the interval is 0, and answers 409 while a tick runs |
 | `POST /api/orientation/flags` | `{asset_id}` adds a workbench flag and answers `{asset_id, added}`. 422 for an id that is not a UUID or an asset the owner-scoped read rejects |
 | `POST /api/orientation/dismiss` | `{asset_ids}` dismisses suspects and answers `{changed, skipped}`, each skipped id with the status it shows, `null` where it is not queued |

@@ -104,10 +104,12 @@ Choose your own password.
 CREATE ROLE peoplemerge_ro LOGIN PASSWORD '<password>';
 GRANT CONNECT ON DATABASE immich TO peoplemerge_ro;
 GRANT USAGE ON SCHEMA public TO peoplemerge_ro;
-GRANT SELECT ON face_search, asset_face, person, asset, asset_edit TO peoplemerge_ro;
+GRANT SELECT ON face_search, asset_face, person, asset, asset_edit, smart_search TO peoplemerge_ro;
 ```
 
 A role created for an earlier version of the tool also needs `GRANT SELECT ON asset_edit TO peoplemerge_ro;`, since the tool reads rotate edits to show faces upright.
+It also needs `GRANT SELECT ON smart_search TO peoplemerge_ro;`, since the CLIP detector reads the stored search embeddings.
+A role without that grant still passes the Status page's check, and only the CLIP scan is refused, naming the missing grant.
 The Status page names any table the role cannot read.
 
 ### 2. Create the API Key
@@ -193,9 +195,12 @@ The tool keeps a journal of every run, listed under Recent merges on the Status 
 | `PEOPLEMERGE_CACHE_DIR` | Face crop cache directory | `/cache` |
 | `PEOPLEMERGE_STATIC_DIR` | Directory the app serves the built frontend from | `/app/static` |
 | `PEOPLEMERGE_SCAN_INTERVAL` | Hours between the Orientation tab's automatic scans, a whole number from 0 to 168, where 0 turns them off | `6` |
+| `PEOPLEMERGE_ML_URL` | URL of Immich's machine-learning service, which replaces the URLs in Immich's config for the CLIP detector, such as `http://immich-machine-learning:3003` | unset |
 | `PEOPLEMERGE_ALLOW_UNTESTED_VERSION` | `true` allows live merges, orientation changes, face detection requests, and settings changes on an Immich version outside the tested range | unset |
 
 `/config` holds `settings.json` and the `state.db` journal, and `/cache` holds the face crop cache.
+The CLIP detector needs the tool's container on Immich's Docker network, since Immich publishes no port for its machine-learning service.
+It also needs the admin API key, and machine learning and CLIP turned on in Immich.
 Stop the tool while you upgrade Immich across a major version, and check the Status page once it is back.
 
 `settings.json` holds the tool's own settings.
