@@ -220,3 +220,13 @@ def test_a_lone_slash_is_dropped_rather_than_tried() -> None:
     transport, asked = pings({"http://a.invalid:3003"})
     assert choose_ml_url(["/", "http://a.invalid:3003/"], "/", transport) == "http://a.invalid:3003"
     assert len(asked) == 1
+
+
+def test_a_malformed_url_is_skipped_and_the_next_one_is_tried() -> None:
+    transport, asked = pings({"http://b.invalid:3003"})
+    assert choose_ml_url(["http://ml:30o3", "http://b.invalid:3003"], None, transport) == "http://b.invalid:3003"
+    assert asked == ["http://b.invalid:3003"]
+    with pytest.raises(MachineLearningServiceError, match="http://ml:30o3"):
+        choose_ml_url(["http://ml:30o3"], None, transport)
+    with pytest.raises(MachineLearningServiceError, match="not a valid URL"):
+        MachineLearningClient("http://ml:30o3")

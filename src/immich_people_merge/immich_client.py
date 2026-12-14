@@ -370,7 +370,10 @@ class MachineLearningClient:
     """The machine-learning service's two routes, bound to its URL, sending no credential since it checks none."""
 
     def __init__(self, base_url: str, transport: httpx.BaseTransport | None = None) -> None:
-        self._http = httpx.Client(base_url=base_url, timeout=READ_TIMEOUT, limits=ML_LIMITS, transport=transport)
+        try:
+            self._http = httpx.Client(base_url=base_url, timeout=READ_TIMEOUT, limits=ML_LIMITS, transport=transport)
+        except httpx.InvalidURL as error:
+            raise MachineLearningServiceError(f"The service URL {base_url!r} is not a valid URL") from error
 
     def close(self) -> None:
         """Release the connection pool."""
@@ -442,7 +445,10 @@ def choose_ml_url(
     if not candidates:
         raise MachineLearningServiceError("No machine-learning service URL is configured")
     for url in candidates:
-        client = MachineLearningClient(url, transport)
+        try:
+            client = MachineLearningClient(url, transport)
+        except MachineLearningError:
+            continue
         try:
             client.ping()
         except MachineLearningError:

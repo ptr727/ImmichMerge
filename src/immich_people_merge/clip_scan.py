@@ -50,6 +50,7 @@ from immich_people_merge.immich_schema import (
 )
 from immich_people_merge.orientation import (
     Orientation,
+    PostgresSuspectReads,
     ReadFailedError,
     SuspectError,
     database_failure,
@@ -185,7 +186,8 @@ class PostgresClipReads:
 
     def edited(self, asset_ids: Sequence[str]) -> set[str]:
         """Find the named assets that carry an edit."""
-        return self._guarded(lambda reads: reads.edited(asset_ids))
+        with PostgresSuspectReads(self._url, self._resolve).open() as session:
+            return set(session.edits(list(asset_ids)))
 
     def sample(self, size: int, seed: int | str = 0) -> list[str]:
         """Sample their ids."""
@@ -435,6 +437,9 @@ class ClipScan:
         if not self._lock.acquire(blocking=False):
             raise SuspectError(409, "A CLIP scan is already running")
         handle = ScanHandle()
+        with self._guard:
+            previous = self._progress
+            self._progress = _Progress(state=RUNNING, phase="checking")
         try:
             with self._guard:
                 if self._closed:
@@ -445,11 +450,10 @@ class ClipScan:
         except BaseException:
             with self._guard:
                 handle.ended = True
+                self._progress = previous
             self._lock.release()
             raise
         self._streak = 0
-        with self._guard:
-            self._progress = _Progress(state=RUNNING, phase="checking")
         thread = threading.Thread(target=self._run, args=(plan, handle), name="clip-scan", daemon=True)
         handle.thread = thread
         self._thread = thread

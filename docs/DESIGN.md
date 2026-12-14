@@ -298,9 +298,10 @@ One container, one process.
 | `media` | exists | Face crops cut from Immich previews and the disk cache that holds them |
 | `orientation` | exists | The Orientation tab's suspect queue, its sources, its listing with the status reads, and its owner-scoped database reads. Also the apply and undo runs over asset edits, as run kinds of `merge`'s machinery and journal, and readiness (section 14) |
 | `orientation_runs` | planned | The face phase's detection request (section 14) |
-| `clip_detector` | planned | The CLIP detector (section 14): the classifier, its training and model check, the angle choice, and the scan's background thread and state document |
+| `clip_detector` | exists | The CLIP detector's numpy core (section 14): the classifier and its training, the angle choice, and the image turning |
+| `clip_scan` | exists | The CLIP scan (section 14): the model and reference checks, training, the two stages, and its background thread, stop flag, and state document |
 | `orientation_schedule` | exists | The scheduled suspect scans: the background thread, the busy check, each tick's steps, and the search watermark (section 14) |
-| `orientation_api` | exists | The `/api/orientation` router, which `api` includes. It holds the suspect, unpair, apply, undo, change, and schedule routes (section 14) |
+| `orientation_api` | exists | The `/api/orientation` router, which `api` includes. It holds the suspect, unpair, apply, undo, change, schedule, and CLIP routes (section 14) |
 
 The synthetic corpus generator and its photo renderer are test code, in `tests/synthetic.py` and `tests/synthetic_images.py`.
 They sit outside the package, so the image never holds them.
@@ -2207,6 +2208,7 @@ So the browser revalidates the preview under the new angle until Immich has draw
 ### State and Routes
 
 Migration 3 adds `kind` to `merge_journal` and three tables to `state.db`, and migration 4 adds a fourth.
+Migration 5 adds the CLIP detector's two tables.
 
 | Table | Columns |
 | --- | --- |
@@ -2214,6 +2216,8 @@ Migration 3 adds `kind` to `merge_journal` and three tables to `state.db`, and m
 | `asset_edit_changes` | `id`, `run_id` (a `merge_journal` row), `created_at`, `asset_id`, `mode`, `before_json`, `after_json`, `baseline_sha256`, `ready_at`, `face_ids_json`, `outcome`, `detail`, `undo_of` |
 | `immich_job_requests` | `id`, `created_at`, `name`, `asset_ids_json`, `mode`, `immich_version`, `outcome`, `detail` |
 | `orientation_schedule` | `id` (always 1), `watermark` (the newest asset creation time covered, in UTC, stored only after a tick that ran with no step failed), `updated_at` |
+| `clip_classifiers` | `id`, `model_name`, `immich_version`, `dimension`, `weights`, `reference_json`, `sample_count`, `holdout_accuracy`, `trained_at` |
+| `clip_checks` | `asset_id`, `classifier_id`, `best_turn`, `confidence`, `checked_at`, one row per asset and classifier |
 
 The routes follow the HTTP API rules in section 5, with JSON bodies only.
 

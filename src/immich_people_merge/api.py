@@ -300,13 +300,10 @@ def _server_version(env: Environment, client_factory: ClientFactory) -> str:
 
 def _server_version_or_none(env: Environment, client_factory: ClientFactory) -> str | None:
     """The Immich version read now with the main key, or None when it cannot be read."""
-    if env.immich_url is None:
-        return None
-    client = client_factory(env.immich_url, env.api_key)
     try:
-        return client.server_version_or_none()
-    finally:
-        client.close()
+        return _server_version(env, client_factory)
+    except ImmichError:
+        return None
 
 
 VERSION_TTL = 30.0

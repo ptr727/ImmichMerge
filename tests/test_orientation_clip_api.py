@@ -228,3 +228,12 @@ def test_the_shutdown_waits_one_shared_deadline_for_the_tick_and_the_scan(
     finally:
         service.release.set()
     assert elapsed < 1.7
+
+
+def test_a_malformed_service_url_in_immichs_config_answers_503_not_500(tmp_path: Path) -> None:
+    stub = make_stub()
+    stub.config["machineLearning"]["urls"] = ["http://ml:30o3"]
+    client = make_client(tmp_path, stub, None, connect=False, admin_api_key=ADMIN)
+    response = client.post("/api/orientation/clip", json={})
+    assert response.status_code == 503
+    assert "http://ml:30o3" in response.json()["detail"]

@@ -16,7 +16,7 @@ from numpy.typing import NDArray
 from PIL import Image
 from stub_immich import StubAsset, StubImmich
 
-from immich_people_merge import clip_scan, postgres_source, state
+from immich_people_merge import clip_scan, orientation, postgres_source, state
 from immich_people_merge.clip_scan import ClipEnvironment, ClipScan
 from immich_people_merge.immich_client import (
     ImageBytes,
@@ -885,6 +885,7 @@ def test_the_postgres_reads_map_each_failure_to_a_read_failure(monkeypatch: pyte
             with pytest.raises(clip_scan.ReadFailedError):
                 call()
     monkeypatch.setattr(postgres_source, "connect_read_only", failing_connect)
+    monkeypatch.setattr(orientation, "connect_read_only", failing_connect)
     monkeypatch.setattr(clip_scan, "connect_read_only", failing_connect)
     reads = clip_scan.PostgresClipReads(URL, lambda: asset_id(9))
     for call in (
@@ -962,3 +963,54 @@ def test_a_connection_failure_in_the_reference_check_ends_the_scan_and_retires_n
     latest = state.latest_clip_classifier(library.config_dir)
     assert latest is not None
     assert latest.id == first.id
+
+
+def test_a_start_shows_a_running_document_while_it_checks_and_a_refusal_restores_the_old_one(library: Library) -> None:
+    library.run()
+    assert library.scan.document()["state"] == "finished"
+    seen: list[dict[str, Any]] = []
+    environment = library.environment()
+
+    def connect(urls: Sequence[str]) -> clip_scan.MachineLearningApi:
+        seen.append(library.scan.document())
+        seen.append(library.scan.stop())
+        return environment.connect(urls)
+
+    library.scan = ClipScan(
+        library.config_dir,
+        library.queue,
+        ClipEnvironment(environment.reads, environment.admin_config, connect, environment.client, environment.version),
+        "",
+        lambda: SEED,
+    )
+    library.run()
+    assert [(item["state"], item["phase"]) for item in seen] == [("running", "checking")] * 2
+
+    library.rebuild()
+    library.run()
+    done = library.scan.document()
+    library.config = None
+    refused(library, 503, "admin API key is not set")
+    assert library.scan.document() == done
+
+
+def test_a_malformed_service_url_is_an_ordinary_503(library: Library) -> None:
+    def real_connect(urls: Sequence[str]) -> clip_scan.MachineLearningApi:
+        return clip_scan.connect_machine_learning(None)(urls)
+
+    environment = library.environment()
+    library.config = {
+        "machineLearning": {"enabled": True, "urls": ["http://ml:30o3"], "clip": {"enabled": True, "modelName": "m"}}
+    }
+    library.scan = ClipScan(
+        library.config_dir,
+        library.queue,
+        ClipEnvironment(
+            environment.reads, environment.admin_config, real_connect, environment.client, environment.version
+        ),
+        "",
+    )
+    refused(library, 503, "No machine-learning service answered its ping at: http://ml:30o3")
+    step = clip_step(TickContext(library.queue, None, None, library.scan))
+    assert step[0] == "clip"
+    assert "http://ml:30o3" in step[1]["skipped"]
