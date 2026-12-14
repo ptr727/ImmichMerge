@@ -1894,7 +1894,7 @@ That corpus has 50 photos, too few to train and measure on.
 
 **Spike results.**
 
-The spike ran on a real library with `ViT-SO400M-16-SigLIP2-384__webli`, 1,152 dimensions.
+The spike ran on a real library with `immich-app/ViT-SO400M-16-SigLIP2-384__webli`, 1,152 dimensions.
 It sampled 2,000 assets, held out 400, and skipped none.
 
 - **Classifier accuracy.**
@@ -1910,7 +1910,7 @@ It sampled 2,000 assets, held out 400, and skipped none.
   The margin below 1.0 is a guess at where a model-file change lands, since the spike compared no mismatched pair.
 - **Stage 1.**
   At a threshold of 0.25, 95.1% of the turned photos were candidates, along with 4.0% of the upright ones.
-  Stored and re-encoded upright embeddings gave the same false-positive rates at every threshold.
+  Stored and re-encoded upright embeddings gave the same false-positive rates at every threshold measured, 0.05 to 0.95 in steps of 0.05.
   At 0.20 recall was 92.8% for 3.2% false positives, and at 0.30 it was 96.4% for 5.5%.
   Recall is a share of 1,200 turned images and the false-positive rate a share of 400 upright photos.
   So a point of recall and a point of false positives count different photos.
