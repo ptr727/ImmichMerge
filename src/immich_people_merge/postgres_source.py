@@ -489,8 +489,6 @@ class SmartSearchReads:
 
     def sample(self, size: int, seed: int | str = 0) -> list[str]:
         """Up to `size` of those assets' ids, chosen by a hash of each id and the seed, so one seed repeats."""
-        if size < 0:
-            raise ValueError("the sample size cannot be negative")
         with connect_read_only(self._url) as conn:
             rows = conn.execute(SMART_SEARCH_SAMPLE_SQL, (self._owner, str(seed), size)).fetchall()
         return [str(row[0]) for row in rows]

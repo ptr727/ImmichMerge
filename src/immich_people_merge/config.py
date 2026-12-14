@@ -55,7 +55,7 @@ class Environment:
         )
 
 
-def _clean_url(value: str | None) -> str | None:
+def clean_url(value: str | None) -> str | None:
     if value is None:
         return None
     cleaned = value.strip().rstrip("/")
@@ -76,8 +76,8 @@ def load_environment(env: Mapping[str, str] | None = None) -> Environment:
     if not 1 <= port <= 65535:
         raise ValueError(f"PEOPLEMERGE_PORT must be a port number from 1 to 65535, got {raw_port!r}")
     return Environment(
-        immich_url=_clean_url(source.get("IMMICH_URL")),
-        immich_external_url=_clean_url(source.get("IMMICH_EXTERNAL_URL")),
+        immich_url=clean_url(source.get("IMMICH_URL")),
+        immich_external_url=clean_url(source.get("IMMICH_EXTERNAL_URL")),
         api_key=read_secret(source, "IMMICH_API_KEY"),
         admin_api_key=read_secret(source, "IMMICH_ADMIN_API_KEY"),
         database_url=read_secret(source, "DATABASE_URL"),

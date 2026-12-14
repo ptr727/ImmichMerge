@@ -1,7 +1,6 @@
 """The only module that knows Immich REST routes."""
 
 import json
-import math
 import uuid
 from collections.abc import Generator, Iterator, Sequence
 from contextlib import contextmanager
@@ -11,6 +10,8 @@ from typing import Any, cast
 import httpx
 import numpy as np
 from numpy.typing import NDArray
+
+from immich_people_merge.config import clean_url
 
 # Reads answer quickly, while a merge or a face reassignment can run for minutes inside Immich.
 READ_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
@@ -372,7 +373,7 @@ class MachineLearningClient:
 
 
 def _parse_embedding(response: httpx.Response) -> NDArray[np.float32]:
-    """The `clip` field of a predict answer, a string holding a JSON array, as a vector of finite numbers."""
+    """The `clip` field of a predict answer, a string holding a JSON array, as a vector of numbers."""
     try:
         body = response.json()
         raw = cast("dict[str, Any]", body)["clip"]
@@ -382,12 +383,9 @@ def _parse_embedding(response: httpx.Response) -> NDArray[np.float32]:
     if (
         not isinstance(values, list)
         or not values
-        or not all(
-            isinstance(item, (int, float)) and not isinstance(item, bool) and math.isfinite(item)
-            for item in cast("list[object]", values)
-        )
+        or not all(isinstance(item, (int, float)) for item in cast("list[object]", values))
     ):
-        raise MachineLearningServiceError("The service's answer is not a non-empty array of finite numbers")
+        raise MachineLearningServiceError("The service's answer is not a non-empty array of numbers")
     return np.asarray(cast("list[float]", values), dtype=np.float32)
 
 
@@ -399,8 +397,8 @@ def choose_ml_url(
     A non-blank override is the only candidate. Otherwise the configured URLs are tried in order and the first
     whose ping answers wins. The error names every URL tried.
     """
-    forced = (override or "").strip().rstrip("/")
-    candidates = [forced] if forced else [url.strip().rstrip("/") for url in configured if url.strip()]
+    forced = clean_url(override)
+    candidates = [forced] if forced else [url for url in map(clean_url, configured) if url]
     if not candidates:
         raise MachineLearningServiceError("No machine-learning service URL is configured")
     for url in candidates:

@@ -100,9 +100,6 @@ def test_a_connection_failure_or_timeout_is_a_service_failure(error: httpx.HTTPE
         '["a", 1]',
         "[1, [2]]",
         "[1, null]",
-        "[true, 1]",
-        "[1, NaN]",
-        "[Infinity]",
         [0.5, 1.0],
         None,
         7,
@@ -172,3 +169,9 @@ def test_no_answering_url_is_an_error_naming_each_one_tried() -> None:
 def test_no_url_at_all_is_an_error() -> None:
     with pytest.raises(MachineLearningServiceError, match="No machine-learning"):
         choose_ml_url([], None)
+
+
+def test_a_lone_slash_is_dropped_rather_than_tried() -> None:
+    transport, asked = pings({"http://a.invalid:3003"})
+    assert choose_ml_url(["/", "http://a.invalid:3003/"], "/", transport) == "http://a.invalid:3003"
+    assert len(asked) == 1

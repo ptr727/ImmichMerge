@@ -6,7 +6,8 @@ It never opens `state.db`, so the "not in the queue" training condition of the d
 
 Environment, read as the tool itself reads it:
   IMMICH_URL, IMMICH_API_KEY (or IMMICH_API_KEY_FILE), IMMICH_ADMIN_API_KEY (or its _FILE), DATABASE_URL (or _FILE).
-  PEOPLEMERGE_ML_URL replaces the machine-learning URLs of the admin config, as it does in the tool.
+  PEOPLEMERGE_ML_URL replaces the machine-learning URLs of the admin config.
+  Only this script reads it, until P18 adds it to the tool.
 
 The Markdown report holds aggregates only, so it can be pasted into docs. Errors on stderr may name a URL.
 """
