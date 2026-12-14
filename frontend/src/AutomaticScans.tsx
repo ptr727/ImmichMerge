@@ -18,7 +18,13 @@ export function tickLines(tick: Tick): string[] {
   const lines: string[] = [];
   const { duplicates, search } = tick.steps;
   if (duplicates !== undefined) {
-    lines.push("skipped" in duplicates ? `Duplicate scan skipped: ${duplicates.skipped}` : `Duplicate scan: ${plural(duplicates.pairs, "pair", "pairs")}, ${counts(duplicates)}`);
+    if ("skipped" in duplicates) {
+      lines.push(`Duplicate scan skipped: ${duplicates.skipped}`);
+    } else {
+      lines.push(`Duplicate scan: ${plural(duplicates.pairs, "pair", "pairs")}, ${counts(duplicates)}`);
+      if (duplicates.unscored > 0) lines.push(`Not scored, so no proposed turn: ${plural(duplicates.unscored, "pair", "pairs")}`);
+      if (duplicates.error !== null) lines.push(`First failure: ${duplicates.error}`);
+    }
   }
   for (const step of search ?? []) {
     lines.push(`Smart search "${step.prompt}": ${plural(step.results, "result", "results")}, ${counts(step)}`);

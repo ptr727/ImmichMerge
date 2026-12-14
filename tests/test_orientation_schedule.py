@@ -333,8 +333,10 @@ def test_a_scheduled_tick_sets_the_next_run_before_it_releases_the_lock(tmp_path
 
 def test_the_thread_runs_its_first_tick_after_the_delay_and_stops_cleanly(tmp_path: Path) -> None:
     harness = Harness(tmp_path, make_stub())
-    schedule = ScanSchedule(tmp_path, 1, harness.queue, "", harness.read_status, first_delay=timedelta(milliseconds=20))
+    delay = timedelta(milliseconds=300)
+    schedule = ScanSchedule(tmp_path, 1, harness.queue, "", harness.read_status, first_delay=delay)
     schedule.start()
+    assert schedule.document()["last"] is None
     wait_for(lambda: schedule.document()["last"] is not None)
     schedule.stop()
     assert schedule.document()["last"]["outcome"] == "ran"

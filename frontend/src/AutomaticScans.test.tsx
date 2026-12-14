@@ -93,6 +93,15 @@ describe("AutomaticScans", () => {
     expect(tickLines({ ...TICK, steps: { duplicates: { skipped: "A duplicate scan is already running" } } })).toEqual(["Duplicate scan skipped: A duplicate scan is already running"]);
   });
 
+  it("words the pairs left unscored and the first failure of the duplicate step", () => {
+    const failed: Tick = { ...TICK, steps: { duplicates: { pairs: 5, added: 1, updated: 0, kept: 0, unscored: 2, error: "Immich refused the read" } } };
+    expect(tickLines(failed)).toEqual([
+      "Duplicate scan: 5 pairs, 1 added, 0 updated, 0 kept",
+      "Not scored, so no proposed turn: 2 pairs",
+      "First failure: Immich refused the read",
+    ]);
+  });
+
   it("shows the interval, the next run, and the last run", async () => {
     serve(schedule({ last: TICK }));
     render(<AutomaticScans onChanged={vi.fn()} />);

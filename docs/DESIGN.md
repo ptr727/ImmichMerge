@@ -1622,7 +1622,8 @@ A schedule also runs the duplicate scan and the two smart search presets on its 
   A result proposes no turn, since nothing says which image Immich's search embedding was computed from.
   This source is weak and noisy, but it needs nothing beyond the API.
 - **Imported proposals.**
-  Rows with the source `import` stay reviewable until the user applies or dismisses them, and nothing adds new ones.
+  Rows with the source `import` stay reviewable, and nothing adds new ones.
+  Like the rows of every other source, they stay listed after the user applies or dismisses them, as fixed or dismissed.
   The suspects route still accepts `source=import`, and counts and sorts those rows as before.
   The tab shows its Imported filter only while their count is above 0 or the import is the selected source.
   No migration deletes them.

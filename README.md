@@ -255,7 +255,8 @@ Scan now runs one at once, also while the schedule is off.
   It proposes no turn, so you pick one on each card.
   It is weak and noisy, and it needs Immich's smart search and machine learning to be on.
 - **Imported proposals.**
-  Proposals imported by an earlier version stay in the grid under the Imported filter until you apply or dismiss them.
+  Proposals imported by an earlier version stay in the grid under the Imported filter.
+  Like the rows of every other source, they stay listed after you apply or dismiss them, marked as fixed or dismissed.
   Nothing adds new ones.
 - **Flagged from the workbench.**
   "Photo is sideways" in the inspector queues that photo with no proposed turn.
