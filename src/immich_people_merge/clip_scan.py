@@ -437,6 +437,7 @@ class ClipScan:
         if not self._lock.acquire(blocking=False):
             raise SuspectError(409, "A CLIP scan is already running")
         handle = ScanHandle()
+        plan: _Plan | None = None
         with self._guard:
             previous = self._progress
             self._progress = _Progress(state=RUNNING, phase="checking")
@@ -447,17 +448,21 @@ class ClipScan:
                 self._current = handle
             plan = self._prepare(self._environment)
             plan.stop = handle.stop
+            self._streak = 0
+            thread = threading.Thread(target=self._run, args=(plan, handle), name="clip-scan", daemon=True)
+            handle.thread = thread
+            self._thread = thread
+            thread.start()
         except BaseException:
+            if plan is not None:
+                for close in (plan.machine_learning.close, plan.images.close):
+                    with contextlib.suppress(Exception):
+                        close()
             with self._guard:
                 handle.ended = True
                 self._progress = previous
             self._lock.release()
             raise
-        self._streak = 0
-        thread = threading.Thread(target=self._run, args=(plan, handle), name="clip-scan", daemon=True)
-        handle.thread = thread
-        self._thread = thread
-        thread.start()
         return handle
 
     def stop(self) -> dict[str, Any]:
@@ -633,7 +638,7 @@ class ClipScan:
         for asset_id in ids:
             try:
                 found = None if asset_id not in stored else self._encode(plan, asset_id, as_fetched=True, turns=0)
-            except ScanEndedError, _EndedError:
+            except ScanEndedError, _EndedError, _StoppedError:
                 self._set(model_check={"answers": len(pairs), "median_cosine": None, "below_floor_share": None})
                 raise
             if found is not None and found.as_fetched is not None:

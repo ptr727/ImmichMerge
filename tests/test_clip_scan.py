@@ -507,9 +507,27 @@ def test_the_user_can_stop_a_scan_after_its_current_request(library: Library) ->
     assert document["state"] == "stopped"
     assert document["error"] is None
     assert library.ml.calls == 3
+    assert document["model_check"] == {"answers": 3, "median_cosine": None, "below_floor_share": None}
     with pytest.raises(SuspectError) as error:
         library.scan.stop()
     assert error.value.status == 409
+
+
+def test_a_thread_that_will_not_start_releases_the_lock_and_closes_the_clients(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(_self: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    before = library.scan.document()
+    monkeypatch.setattr(threading.Thread, "start", refuse)
+    with pytest.raises(RuntimeError):
+        library.scan.begin()
+    monkeypatch.undo()
+    assert library.images.closed == 1
+    assert library.scan.document() == before
+    assert not library.scan.running
+    assert library.run()["state"] == "finished"
 
 
 def test_a_second_start_is_refused_while_a_scan_runs(library: Library) -> None:
