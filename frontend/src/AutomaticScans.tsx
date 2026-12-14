@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { getJson, isAbort, messageOf, postJson } from "./api";
+import { ApiError, getJson, isAbort, messageOf, postJson } from "./api";
 import { plural } from "./merge";
 import { buttonClass } from "./Modal";
 import type { Schedule, Tick } from "./types";
 
 const SCHEDULE_URL = "/api/orientation/schedule";
 export const SCHEDULE_POLL_MS = 2000;
+export const SCHEDULE_IDLE_POLL_MS = 60_000;
 
 const counts = (step: { added: number; updated: number; kept: number }): string => `${step.added} added, ${step.updated} updated, ${step.kept} kept`;
 
@@ -39,7 +40,7 @@ export default function AutomaticScans({ onChanged }: Props) {
   const [schedule, setSchedule] = useState<Schedule | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [poll, setPoll] = useState(0);
-  const wasRunning = useRef(false);
+  const finishedSeen = useRef<string | null | undefined>(undefined);
   const changed = useRef(onChanged);
   useEffect(() => {
     changed.current = onChanged;
@@ -53,9 +54,10 @@ export default function AutomaticScans({ onChanged }: Props) {
         (next) => {
           setSchedule(next);
           setError(null);
-          if (wasRunning.current && !next.running) changed.current();
-          wasRunning.current = next.running;
-          if (next.running) timer = setTimeout(read, SCHEDULE_POLL_MS);
+          const finished = next.last?.finished_at ?? null;
+          if (finishedSeen.current !== undefined && finishedSeen.current !== finished) changed.current();
+          finishedSeen.current = finished;
+          timer = setTimeout(read, next.running ? SCHEDULE_POLL_MS : SCHEDULE_IDLE_POLL_MS);
         },
         (failure: unknown) => {
           if (!isAbort(failure)) setError(messageOf(failure));
@@ -74,10 +76,17 @@ export default function AutomaticScans({ onChanged }: Props) {
       (next) => {
         setSchedule(next);
         setError(null);
-        wasRunning.current = next.running;
         setPoll((previous) => previous + 1);
       },
-      (failure: unknown) => setError(`Scan now failed: ${messageOf(failure)}`),
+      (failure: unknown) => {
+        if (failure instanceof ApiError && failure.status === 409) {
+          setSchedule((previous) => (previous === null ? previous : { ...previous, running: true }));
+          setError(null);
+          setPoll((previous) => previous + 1);
+        } else {
+          setError(`Scan now failed: ${messageOf(failure)}`);
+        }
+      },
     );
   };
 

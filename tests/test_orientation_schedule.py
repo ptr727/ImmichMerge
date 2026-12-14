@@ -103,7 +103,7 @@ def test_the_busy_check_names_each_running_queue_by_active_or_waiting_work() -> 
 def test_a_busy_immich_skips_the_tick_and_runs_nothing(tmp_path: Path) -> None:
     harness = Harness(tmp_path, make_stub())
     harness.status = queue_status(metadataExtraction=1, duplicateDetection=2)
-    last = harness.schedule.run_tick()
+    last = tick(harness.schedule)
     assert last["outcome"] == "skipped"
     assert last["reason"] == "Immich is busy: metadataExtraction, duplicateDetection"
     assert last["busy_check"] is True
@@ -116,13 +116,13 @@ def test_a_busy_immich_skips_the_tick_and_runs_nothing(tmp_path: Path) -> None:
 def test_an_unreadable_queue_status_still_runs_the_tick_and_records_no_check(tmp_path: Path) -> None:
     harness = Harness(tmp_path, make_stub())
     harness.status = None
-    last = harness.schedule.run_tick()
+    last = tick(harness.schedule)
     assert (last["outcome"], last["busy_check"]) == ("ran", None)
 
 
 def test_an_idle_immich_runs_the_duplicate_scan_then_each_preset_in_order(tmp_path: Path) -> None:
     harness = Harness(tmp_path, make_stub())
-    last = harness.schedule.run_tick()
+    last = tick(harness.schedule)
     assert (last["outcome"], last["reason"], last["busy_check"]) == ("ran", None, False)
     assert list(last["steps"]) == ["duplicates", "search"]
     assert last["steps"]["duplicates"]["pairs"] == 0
@@ -142,12 +142,12 @@ def test_an_idle_immich_runs_the_duplicate_scan_then_each_preset_in_order(tmp_pa
 
 def test_the_first_run_searches_the_whole_library_then_only_what_is_newer_than_the_watermark(tmp_path: Path) -> None:
     harness = Harness(tmp_path, make_stub())
-    harness.schedule.run_tick()
+    tick(harness.schedule)
     assert [body["filter"] for body in harness.searches()] == [{}, {}]
     assert state.schedule_watermark(tmp_path) == NEW_TEXT
     harness.stub.assets[C] = StubAsset(created_at=NEW + timedelta(hours=1))
     harness.stub.smart_results = [A, B, C]
-    last = harness.schedule.run_tick()
+    last = tick(harness.schedule)
     assert [body["filter"] for body in harness.searches()[2:]] == [{"createdAfter": NEW_TEXT}] * 2
     assert [entry["results"] for entry in last["steps"]["search"]] == [2, 2]
     assert state.schedule_watermark(tmp_path) == watermark_text(NEW + timedelta(hours=1))
@@ -157,7 +157,7 @@ def test_the_watermark_stays_where_it_was_when_a_preset_fails(tmp_path: Path) ->
     harness = Harness(tmp_path, make_stub())
     state.set_schedule_watermark(tmp_path, "2024-06-01T00:00:00.000Z")
     harness.stub.smart_search_enabled = False
-    last = harness.schedule.run_tick()
+    last = tick(harness.schedule)
     assert last["outcome"] == "failed"
     assert "Smart search is not enabled" in last["reason"]
     assert list(last["steps"]) == ["duplicates"]
@@ -167,7 +167,7 @@ def test_the_watermark_stays_where_it_was_when_a_preset_fails(tmp_path: Path) ->
 def test_a_failed_first_tick_stores_no_watermark(tmp_path: Path) -> None:
     harness = Harness(tmp_path, make_stub())
     harness.stub.smart_search_enabled = False
-    assert harness.schedule.run_tick()["outcome"] == "failed"
+    assert tick(harness.schedule)["outcome"] == "failed"
     assert state.schedule_watermark(tmp_path) is None
 
 
@@ -175,7 +175,7 @@ def test_a_held_duplicate_scan_lock_records_that_step_as_skipped_and_the_tick_go
     harness = Harness(tmp_path, make_stub())
     assert harness.queue._scan_lock.acquire(blocking=False)  # pyright: ignore[reportPrivateUsage]
     try:
-        last = harness.schedule.run_tick()
+        last = tick(harness.schedule)
     finally:
         harness.queue._scan_lock.release()  # pyright: ignore[reportPrivateUsage]
     assert last["outcome"] == "ran"
@@ -197,13 +197,13 @@ def test_the_steps_are_a_list_a_later_scan_joins(tmp_path: Path) -> None:
         return "second", 2
 
     schedule = ScanSchedule(tmp_path, 6, harness.queue, "", harness.read_status, steps=[first, second])
-    assert schedule.run_tick()["steps"] == {"first": 1, "second": 2}
+    assert tick(schedule)["steps"] == {"first": 1, "second": 2}
     assert order == ["first", "second"]
 
 
 def test_an_unconfigured_tab_records_the_skip_with_its_reason(tmp_path: Path) -> None:
     schedule = ScanSchedule(tmp_path, 6, None, NO_DATABASE_URL, lambda: queue_status())
-    last = schedule.run_tick()
+    last = tick(schedule)
     assert (last["outcome"], last["reason"], last["busy_check"], last["steps"]) == (
         "skipped",
         NO_DATABASE_URL,
@@ -215,8 +215,12 @@ def test_an_unconfigured_tab_records_the_skip_with_its_reason(tmp_path: Path) ->
 def test_a_failed_database_read_is_recorded_as_a_failed_tick(tmp_path: Path) -> None:
     harness = Harness(tmp_path, make_stub())
     harness.stub.reads_fail = "Reading Immich's database failed: OperationalError"
-    last = harness.schedule.run_tick()
-    assert (last["outcome"], last["reason"]) == ("failed", "Reading Immich's database failed: OperationalError")
+    last = tick(harness.schedule)
+    assert (last["outcome"], last["reason"], last["busy_check"]) == (
+        "failed",
+        "Reading Immich's database failed: OperationalError",
+        False,
+    )
 
 
 def test_the_document_shows_the_interval_the_next_tick_and_the_last_one(tmp_path: Path) -> None:
@@ -242,6 +246,48 @@ def wait_for(condition: Callable[[], bool], seconds: float = 5.0) -> None:
     while not condition():
         assert time.monotonic() < deadline, "the condition did not come true"
         time.sleep(0.01)
+
+
+def tick(schedule: ScanSchedule) -> dict[str, Any]:
+    """Run one tick through the real Scan now path and return its document once it ended."""
+    schedule.run_now()
+    wait_for(lambda: not schedule.document()["running"])
+    last = schedule.document()["last"]
+    assert last is not None
+    return last
+
+
+def test_a_scheduled_tick_sets_the_next_run_before_it_releases_the_lock(tmp_path: Path) -> None:
+    harness = Harness(tmp_path, make_stub())
+    moments = iter(datetime(2026, 1, 1, tzinfo=UTC) + timedelta(minutes=n) for n in range(1000))
+    schedule = ScanSchedule(
+        tmp_path, 1, harness.queue, "", harness.read_status, clock=lambda: next(moments), first_delay=timedelta(0)
+    )
+    seen: list[str | None] = []
+
+    class Spy:
+        def __init__(self, inner: Any) -> None:
+            self.inner = inner
+
+        def acquire(self, *, blocking: bool) -> bool:
+            return self.inner.acquire(blocking=blocking)
+
+        def locked(self) -> bool:
+            return self.inner.locked()
+
+        def release(self) -> None:
+            seen.append(schedule.document()["next_run_at"])
+            self.inner.release()
+
+    schedule._tick_lock = Spy(schedule._tick_lock)  # type: ignore[assignment]  # pyright: ignore[reportPrivateUsage]
+    schedule.start()
+    try:
+        wait_for(lambda: bool(seen))
+    finally:
+        schedule.stop()
+    initial = "2026-01-01T00:00:00+00:00"
+    assert seen[0] is not None
+    assert seen[0] > initial
 
 
 def test_the_thread_runs_its_first_tick_after_the_delay_and_stops_cleanly(tmp_path: Path) -> None:

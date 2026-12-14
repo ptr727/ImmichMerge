@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import AutomaticScans, { SCHEDULE_POLL_MS, intervalText, tickHeadline, tickLines } from "./AutomaticScans";
+import AutomaticScans, { SCHEDULE_IDLE_POLL_MS, SCHEDULE_POLL_MS, intervalText, tickHeadline, tickLines } from "./AutomaticScans";
 import type { Schedule, Tick } from "./types";
 
 const TICK: Tick = {
@@ -118,12 +118,39 @@ describe("AutomaticScans", () => {
     expect((screen.getByRole("button", { name: "Scan now" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("says why a scan could not start", async () => {
+  it("shows a scan already running as running and polls, not as an error", async () => {
     const server = serve(schedule());
     server.refuse("A scheduled scan is already running");
-    render(<AutomaticScans onChanged={vi.fn()} />);
+    const onChanged = vi.fn();
+    render(<AutomaticScans onChanged={onChanged} />);
     await waitFor(() => expect(screen.getByRole("button", { name: "Scan now" })).toBeTruthy());
+    server.set(schedule({ running: true }));
     fireEvent.click(screen.getByRole("button", { name: "Scan now" }));
-    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Scan now failed: A scheduled scan is already running"));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("A scan is running"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    server.set(schedule({ running: false, last: TICK }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SCHEDULE_POLL_MS + 10);
+    });
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("sees a tick that ran in the background by polling every minute, and refreshes the grid once", async () => {
+    const server = serve(schedule());
+    const onChanged = vi.fn();
+    render(<AutomaticScans onChanged={onChanged} />);
+    await waitFor(() => expect(screen.getByTestId("schedule-interval")).toBeTruthy());
+    expect(onChanged).not.toHaveBeenCalled();
+    server.set(schedule({ last: TICK }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SCHEDULE_IDLE_POLL_MS + 10);
+    });
+    await waitFor(() => expect(screen.getByTestId("schedule-last")).toBeTruthy());
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SCHEDULE_IDLE_POLL_MS + 10);
+    });
+    expect(onChanged).toHaveBeenCalledTimes(1);
   });
 });

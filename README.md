@@ -229,12 +229,14 @@ The workbench flag runs only when you use it.
 `PEOPLEMERGE_SCAN_INTERVAL` sets how many hours pass between automatic scans, and 0 turns them off.
 The first one runs 5 minutes after the app starts, and each later one an interval after the previous one finished.
 Each scan runs the duplicate scan, then the two smart search presets with up to 200 results each.
-The searches only look at photos Immich added since the last scan that finished.
+The searches only look at photos Immich added since the last scan that ran and succeeded in every step.
 A scan is skipped while Immich's thumbnail generation, metadata extraction, smart search, face detection, or duplicate detection queue has work.
 The next one tries again.
 That check needs the optional admin key.
 Without it, or where the queue status cannot be read, the scan runs anyway.
 A search can then miss a photo whose smart search data is not ready yet.
+It can also miss one whose smart search job failed, for example while Immich's machine learning service was down.
+The Smart search action on the tab searches the whole library, so use it to find such photos.
 The Orientation tab shows the interval, the next run, and what the last scan did.
 Scan now runs one at once, also while the schedule is off.
 

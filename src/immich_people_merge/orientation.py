@@ -451,7 +451,7 @@ def _check_ids(asset_ids: Sequence[str]) -> list[str]:
         raise SuspectError(422, str(error)) from error
 
 
-def _utc_now() -> datetime:
+def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
@@ -518,7 +518,7 @@ class Orientation:
         reads: SuspectReads,
         client: Callable[[], OrientationClient],
         environment: RunEnvironment | None = None,
-        clock: Callable[[], datetime] = _utc_now,
+        clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self._config_dir = config_dir
         self._reads = reads

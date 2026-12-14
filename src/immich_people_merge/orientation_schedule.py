@@ -22,15 +22,12 @@ from immich_people_merge.orientation import (
     ReadFailedError,
     SuspectError,
     busy_queues,
+    utc_now,
 )
 
 FIRST_TICK_DELAY = timedelta(minutes=5)
 STOP_JOIN_SECONDS = 5.0
 TickStep = Callable[["TickContext"], tuple[str, Any]]
-
-
-def _utc_now() -> datetime:
-    return datetime.now(UTC)
 
 
 def _iso(moment: datetime) -> str:
@@ -94,7 +91,7 @@ class ScanSchedule:
         unconfigured: str,
         queues: Callable[[], list[dict[str, Any]] | None],
         steps: list[TickStep] | None = None,
-        clock: Callable[[], datetime] = _utc_now,
+        clock: Callable[[], datetime] = utc_now,
         first_delay: timedelta = FIRST_TICK_DELAY,
     ) -> None:
         self._config_dir = config_dir
@@ -107,6 +104,7 @@ class ScanSchedule:
         self._first_delay = first_delay
         self._stopped = threading.Event()
         self._thread: threading.Thread | None = None
+        self._manual: threading.Thread | None = None
         self._tick_lock = threading.Lock()
         self._guard = threading.Lock()
         self._next_run_at: datetime | None = None
@@ -128,20 +126,24 @@ class ScanSchedule:
         self._thread.start()
 
     def stop(self) -> None:
-        """Stop waiting and let a tick in progress end, for a bounded time."""
+        """Wake the waiting thread at once, and wait up to `STOP_JOIN_SECONDS` for each tick in progress.
+
+        That covers the loop's own tick and a Scan now tick alike.
+        """
         self._stopped.set()
-        thread, self._thread = self._thread, None
-        if thread is not None:
-            thread.join(STOP_JOIN_SECONDS)
+        with self._guard:
+            threads = [self._thread, self._manual]
+            self._thread = self._manual = None
+        for thread in threads:
+            if thread is not None:
+                thread.join(STOP_JOIN_SECONDS)
 
     def _loop(self) -> None:
         delay = self._first_delay
         while not self._stopped.wait(delay.total_seconds()):
             if self._tick_lock.acquire(blocking=False):
-                self._tick_held()
+                self._tick_held(reschedule=True)
             delay = self._interval
-            with self._guard:
-                self._next_run_at = self._clock() + delay
 
     def document(self) -> dict[str, Any]:
         """The schedule's interval, its next scheduled tick, whether a tick runs, and the last tick."""
@@ -158,49 +160,53 @@ class ScanSchedule:
         """Start one tick in the background, which is refused with 409 while another runs."""
         if not self._tick_lock.acquire(blocking=False):
             raise SuspectError(409, "A scheduled scan is already running")
-        threading.Thread(target=self._tick_held, name="orientation-scan-now", daemon=True).start()
+        thread = threading.Thread(target=self._tick_held, name="orientation-scan-now", daemon=True)
+        with self._guard:
+            self._manual = thread
+        thread.start()
         return self.document()
 
-    def run_tick(self) -> dict[str, Any]:
-        """Run one tick in this thread and return its document, which is refused with 409 while another runs."""
-        if not self._tick_lock.acquire(blocking=False):
-            raise SuspectError(409, "A scheduled scan is already running")
-        return self._tick_held()
+    def _tick_held(self, reschedule: bool = False) -> dict[str, Any]:
+        """Run one tick while holding the tick lock, which this releases, and record its document.
 
-    def _tick_held(self) -> dict[str, Any]:
-        """Run one tick while holding the tick lock, which this releases, and record its document."""
+        A scheduled tick sets the next run time before it releases the lock.
+        So a read never sees no tick running beside a stale time.
+        """
         started = self._clock()
+        busy_check: list[bool | None] = [None]
         try:
-            outcome, reason, busy_check, steps = self._tick()
+            outcome, reason, steps = self._tick(busy_check)
         except Exception as error:
-            outcome, reason, busy_check, steps = "failed", _reason(error), None, {}
+            outcome, reason, steps = "failed", _reason(error), {}
         last = {
             "started_at": _iso(started),
             "finished_at": _iso(self._clock()),
             "outcome": outcome,
             "reason": reason,
-            "busy_check": busy_check,
+            "busy_check": busy_check[0],
             "steps": steps,
         }
         with self._guard:
             self._last = last
+            if reschedule:
+                self._next_run_at = self._clock() + self._interval
         self._tick_lock.release()
         return last
 
-    def _tick(self) -> tuple[str, str | None, bool | None, dict[str, Any]]:
-        """Run the busy check and then each step; the outcome, its reason, the check, and the steps' answers.
+    def _tick(self, busy_check: list[bool | None]) -> tuple[str, str | None, dict[str, Any]]:
+        """Run the busy check and then each step; the outcome, its reason, and the steps' answers.
 
+        The busy check's result goes into `busy_check`, so it survives a later failure.
         The watermark is read on Immich's clock after the busy check, and stored only once every step succeeded.
         """
         if self._queue is None:
-            return "skipped", self._unconfigured, None, {}
+            return "skipped", self._unconfigured, {}
         queues = self._queues()
-        busy_check: bool | None = None
         if queues is not None:
             busy = busy_queues(queues)
-            busy_check = bool(busy)
+            busy_check[0] = bool(busy)
             if busy:
-                return "skipped", f"Immich is busy: {', '.join(busy)}", busy_check, {}
+                return "skipped", f"Immich is busy: {', '.join(busy)}", {}
         newest = self._queue.newest_created_at()
         stored = state.schedule_watermark(self._config_dir)
         context = TickContext(
@@ -214,7 +220,7 @@ class ScanSchedule:
                 key, value = step(context)
                 steps[key] = value
         except (SuspectError, ReadFailedError, ImmichError) as error:
-            return "failed", _reason(error), busy_check, steps
+            return "failed", _reason(error), steps
         if context.newest is not None:
             state.set_schedule_watermark(self._config_dir, context.newest)
-        return "ran", None, busy_check, steps
+        return "ran", None, steps

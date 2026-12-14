@@ -1325,7 +1325,7 @@ No other operating system is required.
 | P8 | Trial on a real library in dry-run, using a disposable copy | The maintainer accepts the workflow on the real library |
 | P9 | Enable merges, first release, README with synthetic screenshots | First real merges verified in Immich |
 | P10 | Orientation foundations: migration 3, the schema columns, and the `immich_client` edit, asset job, and smart search calls with their stub routes | The client calls pass against the stub, and the schema check names the new columns, compared column by column at 3.4.2 and `v4.0.0-rc.1` |
-| P11 | Orientation suspects: the `orientation` module and its four sources, the router's suspect routes, and the asset proxy's queue rule | Each source adds only owner-scoped image suspects, the duplicate turn is right on a synthetic rotated pair, and a rejected import row names its reason |
+| P11 | Orientation suspects: the `orientation` module and its four sources, the router's suspect routes, and the asset proxy's queue rule | Each source adds only owner-scoped image suspects, and the duplicate turn is right on a synthetic rotated pair. The CSV import it once covered was removed under #182 |
 | P12 | Orientation apply and undo: `merge`'s run machinery and journal generalized to run kinds, and the apply and undo runs in `orientation`. The router gains its apply, undo, change, and unpair routes. Also readiness with its baseline and its expiry, the `pending redraw` refusal, and the asset proxy's `no-cache`. The workbench's run views attach only to merge runs | A stub apply journals before it sends, verifies by re-reading, skips a changed asset, and undoes exactly. A dry run sends nothing, and a merge run and an apply run exclude each other. `GET /api/merges` lists merges only unless asked for another kind. An asset whose current change is not ready is refused as `pending redraw`, and the proxy serves it with `no-cache`. `ready_at` is set once and never moves back |
 | P13 | Orientation tab frontend: the page, the review grid, and the apply and undo dialogs | The browser specs pass against the stub, and the screenshots are reviewed in both themes |
 | P14 | The workbench flag: "Photo is sideways" in the inspector and the lightbox | A flag adds the suspect and the tab shows it |
@@ -1560,7 +1560,9 @@ A schedule also runs the duplicate scan and the two smart search presets on its 
   0 turns the schedule off.
   A value outside the range, or not a whole number, stops the app at startup with an error naming the setting.
 - **Timing.**
-  One daemon thread waits on a stop event, so shutdown ends it at once.
+  One daemon thread waits on a stop event, so shutdown wakes it at once.
+  Shutdown then waits up to 5 seconds for a tick in progress, whether the loop or a Scan now request started it.
+  It abandons the tick after that.
   The first tick comes 5 minutes after startup, and each later tick comes one interval after the previous tick finished.
   A tick never takes the run slot, so a merge or an apply run goes on beside it.
   Its run state is held in memory only, so a restart forgets the last tick and starts the wait again.
@@ -1586,13 +1588,14 @@ A schedule also runs the duplicate scan and the two smart search presets on its 
   The watermark is the newest `asset."createdAt"` among the key owner's admitted images.
   It is read from Immich's database at the start of the tick, after the busy check passed.
   So it is on Immich's clock rather than this tool's.
-  It is stored in `state.db` only after every step succeeded, so a failed tick covers its window again.
+  It is stored in `state.db` only when a tick ran and every step succeeded, so a skipped or failed tick covers its window again.
   With no watermark stored, the first run searches the whole library with no filter.
 - **Known limit.**
   A new asset has no stored embedding until smart search reaches it.
-  Without a readable queue status, a scheduled search can therefore miss an asset whose embedding was not ready yet.
-  The watermark then moves past it.
-  A manual smart search finds such an asset once its embedding exists.
+  A scheduled search can therefore miss an asset whose embedding was not ready yet, and the watermark then moves past it.
+  That happens without a readable queue status.
+  It also happens where smart search jobs failed, for example while Immich's machine learning service was down, since they leave the queues idle.
+  The tab's manual smart search action searches the whole library, so it finds such an asset once its embedding exists.
 
 - **Duplicates with swapped dimensions.**
   A database read finds duplicate groups of exactly two images whose recorded sizes are swapped, neither square.
@@ -2125,7 +2128,7 @@ Migration 3 adds `kind` to `merge_journal` and three tables to `state.db`, and m
 | `orientation_suspects` | `asset_id` (primary key), `source`, `pair_asset_id`, `proposed_turn`, `confidence`, `status` (`pending` or `dismissed`, with `fixed` and `partner fixed` read rather than stored), `created_at`, `updated_at` |
 | `asset_edit_changes` | `id`, `run_id` (a `merge_journal` row), `created_at`, `asset_id`, `mode`, `before_json`, `after_json`, `baseline_sha256`, `ready_at`, `face_ids_json`, `outcome`, `detail`, `undo_of` |
 | `immich_job_requests` | `id`, `created_at`, `name`, `asset_ids_json`, `mode`, `immich_version`, `outcome`, `detail` |
-| `orientation_schedule` | `id` (always 1), `watermark` (the newest asset creation time a finished tick covered, in UTC to the millisecond), `updated_at` |
+| `orientation_schedule` | `id` (always 1), `watermark` (the newest asset creation time covered, in UTC, stored only after a tick that ran with every step successful), `updated_at` |
 
 The routes follow the HTTP API rules in section 5, with JSON bodies only.
 
