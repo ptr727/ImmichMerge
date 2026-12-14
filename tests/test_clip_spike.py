@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
+from immich_people_merge import clip_scan
 from immich_people_merge.clip_detector import ImageDecodeError
 from immich_people_merge.immich_client import (
     ImmichError,
@@ -108,7 +109,7 @@ def fakes(
 
 
 def png_stub(monkeypatch: pytest.MonkeyPatch, spike: ModuleType) -> None:
-    monkeypatch.setattr(spike, "turned_pngs", lambda _image: [b"0", b"1", b"2", b"3"])
+    monkeypatch.setattr(clip_scan, "turned_pngs", lambda _image: [b"0", b"1", b"2", b"3"])
 
 
 def encode_of(image: bytes) -> NDArray[np.float32]:
@@ -143,7 +144,7 @@ def test_collect_skips_an_undecodable_preview_and_a_service_refusal(
             raise MachineLearningAssetError("refused")
         return encode_of(image)
 
-    monkeypatch.setattr(spike, "turned_pngs", turned)
+    monkeypatch.setattr(clip_scan, "turned_pngs", turned)
     result = spike.collect(ids, stored_of, fetch, encode)  # pyright: ignore[reportArgumentType]
     assert result.asset_ids == ["a0"]
     assert result.skipped == {
