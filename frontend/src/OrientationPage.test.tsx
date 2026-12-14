@@ -73,6 +73,9 @@ function serve(queue: Suspect[]): Server {
         return server.run === null ? Promise.resolve({ ok: false, status: 404, text: () => Promise.resolve('{"detail":"No run is active"}') }) : answer(server.run);
       }
       if (parsed.pathname === "/api/orientation/fixed") return answer({ total: 0, assets: [] });
+      if (parsed.pathname === "/api/orientation/clip") {
+        return answer({ state: "idle", phase: null, done: 0, total: 0, added: 0, updated: 0, kept: 0, unscored: 0, error: null, classifier: null, model_check: null });
+      }
       if (parsed.pathname === "/api/orientation/schedule") return answer({ interval_hours: 6, next_run_at: null, running: false, last: null });
       server.gets.push(parsed);
       if (server.gate !== null) {

@@ -1,0 +1,162 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { RUNNING_REFRESH_MS } from "./AutomaticScans";
+import ClipScan, { CLIP_IDLE_POLL_MS, CLIP_POLL_MS, CLIP_REMEDY } from "./ClipScan";
+import type { ClipScanState } from "./types";
+
+function document(patch: Partial<ClipScanState> = {}): ClipScanState {
+  return {
+    state: "idle",
+    phase: null,
+    done: 0,
+    total: 0,
+    added: 0,
+    updated: 0,
+    kept: 0,
+    unscored: 0,
+    error: null,
+    classifier: null,
+    model_check: null,
+    ...patch,
+  };
+}
+
+function serve(initial: ClipScanState) {
+  let current = initial;
+  let refusal: { status: number; detail: string } | null = null;
+  const calls: string[] = [];
+  const answer = (status: number, body: unknown) => Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      calls.push(`${method} ${url}`);
+      if (method === "POST" && refusal !== null) return answer(refusal.status, { detail: refusal.detail });
+      if (method === "POST") current = url.endsWith("/stop") ? { ...current, state: "stopped" } : { ...current, state: "running", phase: current.phase ?? "checking" };
+      return answer(200, current);
+    }),
+  );
+  return {
+    calls,
+    set: (next: ClipScanState) => {
+      current = next;
+    },
+    refuse: (status: number, detail: string) => {
+      refusal = { status, detail };
+    },
+  };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+
+describe("ClipScan", () => {
+  it("starts a scan with an empty body and shows its state, phase, progress, and counts", async () => {
+    const server = serve(document());
+    render(<ClipScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(server.calls).toEqual(["GET /api/orientation/clip"]));
+    expect(button("Stop CLIP scan").disabled).toBe(true);
+    server.set(document({ state: "running", phase: "scoring", done: 40, total: 100, added: 3, updated: 1, kept: 2, unscored: 4 }));
+    fireEvent.click(button("Start CLIP scan"));
+    await waitFor(() => expect(screen.getByTestId("clip-progress").textContent).toContain("running, scoring 40 of 100"));
+    expect(screen.getByTestId("clip-counts").textContent).toBe("3 added, 1 updated, 2 kept, 4 unscored");
+    expect(server.calls).toContain("POST /api/orientation/clip");
+    expect(button("Start CLIP scan").disabled).toBe(true);
+    expect(button("Stop CLIP scan").disabled).toBe(false);
+  });
+
+  it("stops a running scan", async () => {
+    const server = serve(document({ state: "running", phase: "training" }));
+    render(<ClipScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(button("Stop CLIP scan").disabled).toBe(false));
+    fireEvent.click(button("Stop CLIP scan"));
+    await waitFor(() => expect(screen.getByTestId("clip-progress").textContent).toContain("stopped"));
+    expect(server.calls).toContain("POST /api/orientation/clip/stop");
+  });
+
+  it("polls while running, and refreshes the grid when the scan ends", async () => {
+    const server = serve(document({ state: "running", phase: "scoring", done: 1, total: 10 }));
+    const onChanged = vi.fn();
+    render(<ClipScan onChanged={onChanged} />);
+    await waitFor(() => expect(screen.getByTestId("clip-progress")).toBeTruthy());
+    server.set(document({ state: "running", phase: "scoring", done: 5, total: 10 }));
+    await act(() => vi.advanceTimersByTimeAsync(CLIP_POLL_MS));
+    expect(screen.getByTestId("clip-progress").textContent).toContain("5 of 10");
+    expect(onChanged).not.toHaveBeenCalled();
+    server.set(document({ state: "finished", added: 2 }));
+    await act(() => vi.advanceTimersByTimeAsync(CLIP_POLL_MS));
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    const reads = server.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(CLIP_POLL_MS * 5));
+    expect(server.calls.length).toBe(reads);
+    await act(() => vi.advanceTimersByTimeAsync(CLIP_IDLE_POLL_MS));
+    expect(server.calls.length).toBe(reads + 1);
+  });
+
+  it("refreshes the grid at most every 30 seconds while a scan runs", async () => {
+    serve(document({ state: "running", phase: "scoring", done: 1, total: 10 }));
+    const onChanged = vi.fn();
+    render(<ClipScan onChanged={onChanged} />);
+    await waitFor(() => expect(screen.getByTestId("clip-progress")).toBeTruthy());
+    await act(() => vi.advanceTimersByTimeAsync(RUNNING_REFRESH_MS - 3000));
+    expect(onChanged).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(4000));
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the stored classifier accuracy on an idle document", async () => {
+    serve(document({ classifier: { model: "ViT-B-32__openai", version: "v2.1.0", holdout_accuracy: 0.9876 } }));
+    render(<ClipScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("clip-classifier").textContent).toBe("Classifier ViT-B-32__openai v2.1.0, held-out accuracy 98.8%"));
+    expect(screen.queryByTestId("clip-progress")).toBeNull();
+  });
+
+  it("shows the reason of a refused start, which names what is missing", async () => {
+    const server = serve(document());
+    render(<ClipScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(server.calls.length).toBe(1));
+    server.refuse(503, "The CLIP scan needs the admin API key with adminConfig.read");
+    fireEvent.click(button("Start CLIP scan"));
+    await waitFor(() => expect(screen.getByTestId("clip-request-error").textContent).toBe("The CLIP scan failed: The CLIP scan needs the admin API key with adminConfig.read"));
+    expect(button("Start CLIP scan").disabled).toBe(false);
+  });
+
+  it("shows the remedy where some checked assets fall below the floor, even on a scan that passed", async () => {
+    serve(document({ state: "finished", model_check: { answers: 20, median_cosine: 0.995, below_floor_share: 0.15 } }));
+    render(<ClipScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("clip-below-floor").textContent).toContain("15.0%"));
+    expect(screen.getByTestId("clip-remedy").textContent).toBe(CLIP_REMEDY);
+    expect(CLIP_REMEDY).toContain("running smart search again on all assets");
+  });
+
+  it("shows no remedy where no checked asset falls below the floor", async () => {
+    serve(document({ state: "finished", model_check: { answers: 20, median_cosine: 1, below_floor_share: 0 } }));
+    render(<ClipScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("clip-progress")).toBeTruthy());
+    expect(screen.queryByTestId("clip-remedy")).toBeNull();
+    expect(screen.queryByTestId("clip-below-floor")).toBeNull();
+  });
+
+  it("shows the error and the remedy of a failed scan whose error is a model mismatch", async () => {
+    serve(document({ state: "failed", error: "Model mismatch: the median cosine is 0.500, below 0.98.", model_check: { answers: 20, median_cosine: 0.5, below_floor_share: null } }));
+    render(<ClipScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("clip-error").textContent).toContain("Model mismatch"));
+    expect(screen.getByTestId("clip-remedy").textContent).toBe(CLIP_REMEDY);
+  });
+
+  it("shows no remedy for a failure that is not a mismatch", async () => {
+    serve(document({ state: "failed", error: "Immich answered HTTP 500" }));
+    render(<ClipScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("clip-error").textContent).toBe("Immich answered HTTP 500"));
+    expect(screen.queryByTestId("clip-remedy")).toBeNull();
+  });
+});

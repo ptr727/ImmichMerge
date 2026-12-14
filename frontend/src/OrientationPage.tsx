@@ -10,6 +10,7 @@ import { plural, scanNote, searchNote } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import FixedList from "./FixedList";
 import AutomaticScans from "./AutomaticScans";
+import ClipScan from "./ClipScan";
 import { RunPanel, isOrientationRun, runningRun, spentTurns } from "./OrientationDialog";
 import ShortcutHelp from "./ShortcutHelp";
 import SuspectCard, {
@@ -795,6 +796,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <OrientationSources onChanged={refresh} />
+          <ClipScan onChanged={refresh} />
           <AutomaticScans onChanged={refresh} />
           <div className="ml-auto flex items-center gap-2 text-sm" data-testid="accepted-bar">
             <span data-testid="accepted-count" className="font-semibold tabular-nums">

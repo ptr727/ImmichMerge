@@ -393,6 +393,36 @@ export interface ClipStep {
   skipped?: string;
 }
 
+export type ClipState = "idle" | "running" | "finished" | "stopped" | "failed";
+
+export type ClipPhase = "checking" | "training" | "scoring" | "confirming";
+
+export interface ClipClassifier {
+  model: string;
+  version: string;
+  holdout_accuracy: number;
+}
+
+export interface ClipModelCheck {
+  answers: number;
+  median_cosine: number | null;
+  below_floor_share: number | null;
+}
+
+export interface ClipScanState {
+  state: ClipState;
+  phase: ClipPhase | null;
+  done: number;
+  total: number;
+  added: number;
+  updated: number;
+  kept: number;
+  unscored: number;
+  error: string | null;
+  classifier: ClipClassifier | null;
+  model_check: ClipModelCheck | null;
+}
+
 export interface Tick {
   started_at: string;
   finished_at: string;
