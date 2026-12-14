@@ -456,9 +456,10 @@ class ClipScan:
             plan.stop = handle.stop
             self._streak = 0
             thread = threading.Thread(target=self._run, args=(plan, handle), name="clip-scan", daemon=True)
-            handle.thread = thread
-            self._thread = thread
-            thread.start()
+            with self._guard:
+                handle.thread = thread
+                self._thread = thread
+                thread.start()
         except BaseException:
             if plan is not None:
                 for close in (plan.machine_learning.close, plan.images.close):
@@ -484,7 +485,8 @@ class ClipScan:
 
     def join(self, timeout: float | None = None) -> None:
         """Wait for the latest scan's thread, which the app's shutdown does within its deadline."""
-        thread = self._thread
+        with self._guard:
+            thread = self._thread
         if thread is not None:
             thread.join(timeout)
 

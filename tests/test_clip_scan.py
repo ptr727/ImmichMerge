@@ -565,24 +565,30 @@ def test_join_waits_for_a_scan_that_began_while_an_earlier_start_was_returning(
 ) -> None:
     original = threading.Thread.start
     release = threading.Event()
-    overlapped = threading.Event()
     second: list[ScanHandle] = []
+    overlapping = threading.Event()
+    began = threading.Event()
 
     def hold(_call: int) -> None:
         release.wait(10)
 
+    def overlap(first: threading.Thread) -> None:
+        first.join(60)
+        library.ml.hook = hold
+        second.append(library.scan.begin())
+        began.set()
+
     def start_then_overlap(self: threading.Thread) -> None:
         original(self)
-        if self.name == "clip-scan" and not overlapped.is_set():
-            overlapped.set()
-            self.join(60)
-            library.ml.hook = hold
-            second.append(library.scan.begin())
+        if self.name == "clip-scan" and not overlapping.is_set():
+            overlapping.set()
+            original(threading.Thread(target=overlap, args=(self,)))
+            began.wait(2)
 
     monkeypatch.setattr(threading.Thread, "start", start_then_overlap)
     library.scan.begin()
+    assert began.wait(60)
     monkeypatch.undo()
-    assert second
     joined = threading.Event()
     waiter = threading.Thread(target=lambda: (library.scan.join(10), joined.set()))
     waiter.start()
@@ -593,6 +599,33 @@ def test_join_waits_for_a_scan_that_began_while_an_earlier_start_was_returning(
     assert joined.wait(10)
     waiter.join(10)
     second[0].join(10)
+
+
+def test_join_during_a_start_waits_for_the_thread_rather_than_failing(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = threading.Thread.start
+    failures: list[BaseException] = []
+
+    def join() -> None:
+        try:
+            library.scan.join(10)
+        except BaseException as error:
+            failures.append(error)
+
+    def join_while_starting(self: threading.Thread) -> None:
+        if self.name == "clip-scan":
+            joiner = threading.Thread(target=join)
+            original(joiner)
+            joiner.join(0.2)
+        original(self)
+
+    monkeypatch.setattr(threading.Thread, "start", join_while_starting)
+    library.scan.begin()
+    monkeypatch.undo()
+    library.scan.join(60)
+    assert failures == []
+    assert library.scan.document()["state"] == "finished"
 
 
 def test_a_second_start_is_refused_while_a_scan_runs(library: Library) -> None:

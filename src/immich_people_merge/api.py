@@ -216,14 +216,11 @@ def build_status(deps: Dependencies) -> dict[str, Any]:
     if env.immich_url is None:
         immich["error"] = "IMMICH_URL is not set"
     else:
-        client = deps.client_factory(env.immich_url, env.api_key)
         try:
-            immich["version"] = client.server_version()
+            immich["version"] = _server_version(env, deps.client_factory)
             immich["reachable"] = True
         except ImmichError as error:
             immich["error"] = str(error)
-        finally:
-            client.close()
     key = _key_status(deps, env.api_key)
     admin = _key_status(deps, env.admin_api_key)
     key_perms: list[str] = key["permissions"] or []
@@ -287,11 +284,13 @@ def _permissions(deps: Dependencies, key: str | None, name: str) -> tuple[list[s
         return None, f"Reading the {name}'s permissions: {error}"
 
 
-def _with_main_client[T](env: Environment, client_factory: ClientFactory, read: Callable[[ImmichApi], T]) -> T:
-    """One read with a main-key client that is closed after it, raising `ImmichError` where `IMMICH_URL` is unset."""
+def _with_client[T](
+    env: Environment, client_factory: ClientFactory, key: str | None, read: Callable[[ImmichApi], T]
+) -> T:
+    """One read with a client for `key` that is closed after it, raising `ImmichError` where `IMMICH_URL` is unset."""
     if env.immich_url is None:
         raise ImmichError("IMMICH_URL is not set")
-    client = client_factory(env.immich_url, env.api_key)
+    client = client_factory(env.immich_url, key)
     try:
         return read(client)
     finally:
@@ -300,14 +299,14 @@ def _with_main_client[T](env: Environment, client_factory: ClientFactory, read: 
 
 def _server_version(env: Environment, client_factory: ClientFactory) -> str:
     """The Immich version read now with the main key, raising `ImmichError` where it cannot be read."""
-    return _with_main_client(env, client_factory, lambda client: client.server_version())
+    return _with_client(env, client_factory, env.api_key, lambda client: client.server_version())
 
 
 def _server_version_or_none(env: Environment, client_factory: ClientFactory) -> str | None:
     """The Immich version read now with the main key, or None when it cannot be read."""
     if env.immich_url is None:
         return None
-    return _with_main_client(env, client_factory, lambda client: client.server_version_or_none())
+    return _with_client(env, client_factory, env.api_key, lambda client: client.server_version_or_none())
 
 
 VERSION_TTL = 30.0
@@ -580,13 +579,10 @@ def create_app(deps: Dependencies) -> FastAPI:
         """Immich's queue status, None where the admin key is not set or cannot read queues."""
         if deps.env.immich_url is None or deps.env.admin_api_key is None:
             return None
-        client = deps.client_factory(deps.env.immich_url, deps.env.admin_api_key)
         try:
-            return client.queues()
+            return _with_client(deps.env, deps.client_factory, deps.env.admin_api_key, lambda client: client.queues())
         except ImmichError:
             return None
-        finally:
-            client.close()
 
     def face_detection_running() -> bool | None:
         """Whether the queue status shows face detection running, None where the admin key cannot read queues."""
@@ -661,11 +657,7 @@ def create_app(deps: Dependencies) -> FastAPI:
         """Immich's config with the admin key, None where the key is not set."""
         if deps.env.immich_url is None or deps.env.admin_api_key is None:
             return None
-        client = deps.client_factory(deps.env.immich_url, deps.env.admin_api_key)
-        try:
-            return client.admin_config()
-        finally:
-            client.close()
+        return _with_client(deps.env, deps.client_factory, deps.env.admin_api_key, lambda client: client.admin_config())
 
     clip = ClipScan(
         deps.env.config_dir,
