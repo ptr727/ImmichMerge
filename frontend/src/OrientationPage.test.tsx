@@ -73,6 +73,7 @@ function serve(queue: Suspect[]): Server {
         return server.run === null ? Promise.resolve({ ok: false, status: 404, text: () => Promise.resolve('{"detail":"No run is active"}') }) : answer(server.run);
       }
       if (parsed.pathname === "/api/orientation/fixed") return answer({ total: 0, assets: [] });
+      if (parsed.pathname === "/api/orientation/schedule") return answer({ interval_hours: 6, next_run_at: null, running: false, last: null });
       server.gets.push(parsed);
       if (server.gate !== null) {
         const held = server.gate;
@@ -235,6 +236,30 @@ describe("useOrientationSession", () => {
 });
 
 describe("OrientationPage", () => {
+  it("shows the import source filter while imported proposals remain", async () => {
+    serve([suspect(1), suspect(2, { source: "search", proposed_turn: null, confidence: null })]);
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("2 suspects"));
+    expect(screen.getByRole("radio", { name: "Imported 1" })).toBeTruthy();
+  });
+
+  it("hides the import source filter once no imported proposals remain", async () => {
+    serve([suspect(1, { source: "search", proposed_turn: null, confidence: null })]);
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("1 suspect"));
+    expect(screen.getByRole("radio", { name: "Search 1" })).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: /^Imported/ })).toBeNull();
+  });
+
+  it("shows the automatic scans area beside the manual source actions", async () => {
+    serve([suspect(1)]);
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByTestId("schedule-interval").textContent).toBe("every 6 hours"));
+    expect(screen.getByRole("button", { name: "Scan now" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Scan duplicates" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Smart search" })).toBeTruthy();
+  });
+
   it("shows the pending suspects with their counts and the proposed turn marked", async () => {
     const server = serve([suspect(1), suspect(2, { source: "search", proposed_turn: null, confidence: null }), suspect(3, { status: "dismissed" })]);
     render(<Harness />);

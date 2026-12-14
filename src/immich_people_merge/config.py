@@ -14,6 +14,8 @@ from pydantic import BaseModel, Field
 
 # The largest distance cap a search accepts, for the setting and for the API query alike.
 MAX_DISTANCE_CAP = 1.0
+DEFAULT_SCAN_INTERVAL_HOURS = 6
+MAX_SCAN_INTERVAL_HOURS = 168
 
 
 def read_secret(env: Mapping[str, str], name: str) -> str | None:
@@ -44,6 +46,7 @@ class Environment:
     port: int
     static_dir: Path
     allow_untested_version: bool = False
+    scan_interval_hours: int = DEFAULT_SCAN_INTERVAL_HOURS
 
     def __repr__(self) -> str:
         """Hide secret values from any log line or traceback."""
@@ -65,9 +68,19 @@ def clean_url(value: str | None) -> str | None:
 def load_environment(env: Mapping[str, str] | None = None) -> Environment:
     """Read the environment.
 
-    A missing value never raises. An invalid PEOPLEMERGE_PORT raises ValueError.
+    A missing value never raises. An invalid PEOPLEMERGE_PORT or PEOPLEMERGE_SCAN_INTERVAL raises ValueError.
     """
     source = os.environ if env is None else env
+    raw_interval = source.get("PEOPLEMERGE_SCAN_INTERVAL", "").strip() or str(DEFAULT_SCAN_INTERVAL_HOURS)
+    try:
+        scan_interval_hours = int(raw_interval)
+    except ValueError:
+        scan_interval_hours = -1
+    if not 0 <= scan_interval_hours <= MAX_SCAN_INTERVAL_HOURS:
+        raise ValueError(
+            f"PEOPLEMERGE_SCAN_INTERVAL must be a whole number of hours from 0 to {MAX_SCAN_INTERVAL_HOURS}, "
+            f"got {raw_interval!r}"
+        )
     raw_port = source.get("PEOPLEMERGE_PORT", "").strip() or "8080"
     try:
         port = int(raw_port)
@@ -86,6 +99,7 @@ def load_environment(env: Mapping[str, str] | None = None) -> Environment:
         port=port,
         static_dir=Path(source.get("PEOPLEMERGE_STATIC_DIR", "/app/static")),
         allow_untested_version=source.get("PEOPLEMERGE_ALLOW_UNTESTED_VERSION", "").strip().lower() == "true",
+        scan_interval_hours=scan_interval_hours,
     )
 
 

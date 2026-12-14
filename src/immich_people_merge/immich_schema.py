@@ -37,6 +37,7 @@ REQUIRED: dict[str, list[str]] = {
         "livePhotoVideoId",
         "originalFileName",
         "duplicateId",
+        "createdAt",
     ],
     "asset_edit": ["assetId", "action", "parameters", "sequence"],
 }
@@ -136,6 +137,8 @@ _ORIENTATION_COLUMNS: LiteralString = "asset.id::text, asset.width::integer, ass
 ORIENTATION_ASSETS_SQL: LiteralString = (
     "SELECT " + _ORIENTATION_COLUMNS + " " + _ORIENTATION_IMAGES + " AND asset.id = ANY(%s::uuid[])"
 )
+
+ORIENTATION_NEWEST_SQL: LiteralString = 'SELECT max(asset."createdAt") ' + _ORIENTATION_IMAGES
 
 # Every image the Orientation tab may queue that sits in an Immich duplicate group, with its group, by group.
 # The owner is the only parameter.

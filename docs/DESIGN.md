@@ -299,7 +299,8 @@ One container, one process.
 | `orientation` | exists | The Orientation tab's suspect queue, its sources, its listing with the status reads, and its owner-scoped database reads. Also the apply and undo runs over asset edits, as run kinds of `merge`'s machinery and journal, and readiness (section 14) |
 | `orientation_runs` | planned | The face phase's detection request (section 14) |
 | `clip_detector` | planned | The CLIP detector (section 14): the classifier, its training and model check, the angle choice, and the scan's background thread and state document |
-| `orientation_api` | exists | The `/api/orientation` router, which `api` includes. It holds the suspect, unpair, apply, undo, and change routes (section 14) |
+| `orientation_schedule` | exists | The scheduled suspect scans: the background thread, the busy check, each tick's steps, and the search watermark (section 14) |
+| `orientation_api` | exists | The `/api/orientation` router, which `api` includes. It holds the suspect, unpair, apply, undo, change, and schedule routes (section 14) |
 
 The synthetic corpus generator and its photo renderer are test code, in `tests/synthetic.py` and `tests/synthetic_images.py`.
 They sit outside the package, so the image never holds them.
@@ -325,6 +326,7 @@ The container health check probes the port `load_environment` returns.
 | `PEOPLEMERGE_PORT` | Listen port | `8080` |
 | `PEOPLEMERGE_STATIC_DIR` | Built frontend files | `/app/static` |
 | `PEOPLEMERGE_ALLOW_UNTESTED_VERSION` | `true` lifts the untested-version gate on every write to Immich, merges and settings changes alike (section 5, Compatibility Rules item 6). Any other value leaves it on | unset |
+| `PEOPLEMERGE_SCAN_INTERVAL` | Hours between the Orientation tab's scheduled suspect scans, a whole number from 0 to 168, where 0 turns the schedule off (section 14, Suspects). An empty or unset value means 6. Any value that is not a whole number from 0 to 168 stops startup with an error naming the variable | `6` |
 | `PEOPLEMERGE_ML_URL` | Immich machine-learning service URL for the CLIP detector, replacing the `machineLearning.urls` list it otherwise reads (section 14, CLIP Detector) | unset |
 
 A secret read from `NAME_FILE` wins over `NAME`.
@@ -1325,7 +1327,7 @@ No other operating system is required.
 | P8 | Trial on a real library in dry-run, using a disposable copy | The maintainer accepts the workflow on the real library |
 | P9 | Enable merges, first release, README with synthetic screenshots | First real merges verified in Immich |
 | P10 | Orientation foundations: migration 3, the schema columns, and the `immich_client` edit, asset job, and smart search calls with their stub routes | The client calls pass against the stub, and the schema check names the new columns, compared column by column at 3.4.2 and `v4.0.0-rc.1` |
-| P11 | Orientation suspects: the `orientation` module and its four sources, the router's suspect routes, and the asset proxy's queue rule | Each source adds only owner-scoped image suspects, the duplicate turn is right on a synthetic rotated pair, and a rejected import row names its reason |
+| P11 | Orientation suspects: the `orientation` module and its four sources, the router's suspect routes, and the asset proxy's queue rule | Each source adds only owner-scoped image suspects, and the duplicate turn is right on a synthetic rotated pair. The CSV import it once covered was removed under #182 |
 | P12 | Orientation apply and undo: `merge`'s run machinery and journal generalized to run kinds, and the apply and undo runs in `orientation`. The router gains its apply, undo, change, and unpair routes. Also readiness with its baseline and its expiry, the `pending redraw` refusal, and the asset proxy's `no-cache`. The workbench's run views attach only to merge runs | A stub apply journals before it sends, verifies by re-reading, skips a changed asset, and undoes exactly. A dry run sends nothing, and a merge run and an apply run exclude each other. `GET /api/merges` lists merges only unless asked for another kind. An asset whose current change is not ready is refused as `pending redraw`, and the proxy serves it with `no-cache`. `ready_at` is set once and never moves back |
 | P13 | Orientation tab frontend: the page, the review grid, and the apply and undo dialogs | The browser specs pass against the stub, and the screenshots are reviewed in both themes |
 | P14 | The workbench flag: "Photo is sideways" in the inspector and the lightbox | A flag adds the suspect and the tab shows it |
@@ -1552,7 +1554,55 @@ Every source only adds suspects that an owner-scoped database read confirms.
 That means the key owner's image, visible on the timeline, not trashed, and with recorded dimensions.
 It is not a live photo, and its file name is not a GIF or an SVG.
 A panorama passes that read, and its apply ends `refused` with Immich's reason.
-Each source has its own action on the tab, and none runs at startup.
+Every source except the import and the workbench flag has its own action on the tab.
+A schedule also runs the duplicate scan and the two smart search presets on its own, by these rules.
+
+- **Interval.**
+  `PEOPLEMERGE_SCAN_INTERVAL` is a whole number of hours from 0 to 168, with a default of 6.
+  0 turns the schedule off.
+  A value outside the range, or not a whole number, stops the app at startup with an error naming the setting.
+- **Timing.**
+  One daemon thread waits on a stop event, so shutdown wakes it at once.
+  Shutdown then waits up to 5 seconds for a tick in progress, whether the loop or a Scan now request started it.
+  It abandons the tick after that.
+  The first tick comes 5 minutes after startup, and each later tick comes one interval after the previous tick finished, whether scheduled or Scan now.
+  A Scan now tick therefore moves the next scheduled tick, and the loop wakes to read the new time.
+  With the interval at 0 there is no next tick, and a Scan now tick leaves it unset.
+  A tick never takes the run slot, so a merge or an apply run goes on beside it.
+  Its run state is held in memory only, so a restart forgets the last tick and starts the wait again.
+- **Skipped ticks.**
+  A tick is recorded as skipped where the database URL, the Immich URL, or the API key is missing.
+  Its reason is the one the tab's routes give.
+- **Busy check.**
+  Before it runs anything, a tick reads Immich's queue status with the admin key.
+  It is skipped, with the reason "Immich is busy" and the queue names, while any of `thumbnailGeneration`, `metadataExtraction`, `smartSearch`, `faceDetection`, or `duplicateDetection` has active or waiting work.
+  Jobs held by a paused queue count as work, so a scan waits until the queue is resumed and drained.
+  A skipped tick runs nothing and stores no watermark, and the next tick tries again.
+  Its `busy_check` is `true` when the check found Immich busy and `false` when it found it idle.
+  It is `null` when the queue status could not be read.
+  Without the admin key, or after a failed read, the tick still runs.
+- **Steps.**
+  A tick runs a list of steps in order, so a later source joins by appending its own.
+  The first step is the duplicate scan.
+  It fetches thumbnails only for rows that can take a turn, so a rerun is cheap and needs no watermark.
+  Where a manual duplicate scan holds the scan's lock, that step is recorded as skipped and the tick goes on.
+  The next step is the two smart search presets, "a photo rotated sideways" and "an upside-down photo", each with a limit of 200.
+  They apply the same admission and add rules as a manual search.
+- **Watermark.**
+  A search step limits itself to assets newer than a watermark, by passing Immich's smart search `createdAfter` filter.
+  The watermark is the newest `asset."createdAt"` among the key owner's admitted images.
+  It is read from Immich's database at the start of the tick, after the busy check passed.
+  So it is on Immich's clock rather than this tool's.
+  It is stored in `state.db` only when a tick ran and no step failed, so a skipped or failed tick covers its window again.
+  With no watermark stored, the first run searches the whole library with no filter.
+- **Known limit.**
+  A smart search ranks every new asset and returns only its 200 best matches, so a lower-ranked new asset is not searched again.
+  The watermark still moves to the newest asset, since paging through the whole ranking would defeat the limit.
+  A new asset has no stored embedding until smart search reaches it.
+  A scheduled search can therefore miss an asset whose embedding was not ready yet, and the watermark then moves past it.
+  That happens without a readable queue status.
+  It also happens where smart search jobs failed, for example while Immich's machine learning service was down, since they leave the queues idle.
+  The tab's manual smart search action searches the whole library, so it finds such an asset once its embedding exists.
 
 - **Duplicates with swapped dimensions.**
   A database read finds duplicate groups of exactly two images whose recorded sizes are swapped, neither square.
@@ -1577,18 +1627,12 @@ Each source has its own action on the tab, and none runs at startup.
   A result proposes no turn, since nothing says which image Immich's search embedding was computed from.
   This source is weak and noisy, but it needs nothing beyond the API.
 - **Imported proposals.**
-  The user pastes or uploads a CSV with the header `asset_id,turn,confidence`, the confidence optional and from 0 to 1.
-  A turn is the integer 90, 180, or 270, and any other value rejects its row.
-  An `asset_id` that is not a UUID rejects its row too, before any read, and the other rows still import.
-  So does an asset on an earlier row, and an asset the owner-scoped read rejects.
-  An imported turn makes the unedited preview upright, EXIF orientation applied, as Immich draws it.
-  That is the image an external detector reads, rather than the edited preview.
-  The import converts it to a turn relative to the edited preview by subtracting the asset's current rotate angle.
-  A row whose turn comes out at 0 is rejected as already upright.
-  An asset carrying a mirror edit takes no proposed turn, and the user picks one on the tab.
-  The CSV is sent as a JSON body, like every other request, and holds at most 100,000 rows.
-  The answer counts the rows added and lists each rejected row with its reason.
-  The tab is then the review and apply step for any external detector.
+  Rows with the source `import` stay reviewable, and nothing adds new ones.
+  Like the rows of every other source, they stay in the store after the user applies or dismisses them.
+  They then show under the Fixed, Dismissed, or All status filter.
+  The suspects route still accepts `source=import`, and counts and sorts those rows as before.
+  The tab shows its Imported filter only while their count is above 0 or the import is the selected source.
+  No migration deletes them.
   The CLIP detector (below) is built in rather than imported.
 - **Flagged from the workbench.**
   The inspector and the lightbox offer "Photo is sideways" on the source photo.
@@ -1817,7 +1861,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   The scan writes nothing to Immich, so it has nothing to journal, and its progress lives in memory.
   A restart loses a running scan, and the next one starts again.
   It skips every candidate `clip_checks` holds for the current classifier.
-- Running it on a schedule is #182.
+- The schedule (above) takes it as a step once it is built.
 
 **Known limits.**
 
@@ -2086,13 +2130,14 @@ So the browser revalidates the preview under the new angle until Immich has draw
 
 ### State and Routes
 
-Migration 3 adds `kind` to `merge_journal` and three tables to `state.db`.
+Migration 3 adds `kind` to `merge_journal` and three tables to `state.db`, and migration 4 adds a fourth.
 
 | Table | Columns |
 | --- | --- |
 | `orientation_suspects` | `asset_id` (primary key), `source`, `pair_asset_id`, `proposed_turn`, `confidence`, `status` (`pending` or `dismissed`, with `fixed` and `partner fixed` read rather than stored), `created_at`, `updated_at` |
 | `asset_edit_changes` | `id`, `run_id` (a `merge_journal` row), `created_at`, `asset_id`, `mode`, `before_json`, `after_json`, `baseline_sha256`, `ready_at`, `face_ids_json`, `outcome`, `detail`, `undo_of` |
 | `immich_job_requests` | `id`, `created_at`, `name`, `asset_ids_json`, `mode`, `immich_version`, `outcome`, `detail` |
+| `orientation_schedule` | `id` (always 1), `watermark` (the newest asset creation time covered, in UTC, stored only after a tick that ran with no step failed), `updated_at` |
 
 The routes follow the HTTP API rules in section 5, with JSON bodies only.
 
@@ -2102,7 +2147,8 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only.
 | `GET /api/orientation/suspects?source=&status=&faces=&limit=&offset=` | `{total, counts, suspects}`, each suspect with its asset's size, edits in order, edit fingerprint, face count from `asset_face`, source, pair, proposed turn, confidence, and status. The status includes `fixed` and `partner fixed`. A suspect showing `fixed` also has `undo`: its fix's change id, and the reason its undo would be refused as `edited-space faces`, or `null`. Any other suspect has `undo` `null`. `source` is `duplicates`, `clip`, `import`, `search`, or `flag`, `status` is one of the four statuses, and `faces` is `any` (the default), `at-most-one`, or `none`. `limit` is 1 to 500 with a default of 100. Suspects sort by source in that order, then by confidence descending with none last. `counts` holds each source's and each status's count over the whole queue. Only rows whose asset the owner-scoped read still admits are listed or counted, so a trashed photo leaves the grid until it is restored |
 | `POST /api/orientation/scan` | `{source: "duplicates"}` runs the duplicate scan and answers `{pairs, added, updated, kept, unscored, error}`. 409 while a scan runs |
 | `POST /api/orientation/search` | `{prompt, limit}` runs a smart search and answers `{results, rejected, added, updated, kept}`. A 400 from Immich answers 502 with its reason |
-| `POST /api/orientation/import` | `{csv}` answers `{added, updated, kept, rejected}`, each rejected row with its line, `asset_id`, and reason. A CSV without its header, past 100,000 rows, or unreadable as CSV answers 422 and imports nothing |
+| `GET /api/orientation/schedule` | `{interval_hours, next_run_at, running, last}`. `next_run_at` is `null` when the interval is 0, and `last` is `null` before any tick. Otherwise `last` is `{started_at, finished_at, outcome, reason, busy_check, steps}`, with `outcome` one of `ran`, `skipped`, or `failed`. `steps` is `{duplicates, search}` for a tick that ran. It is `{}` for a skipped tick. A tick failed by a scan, database read, or Immich error holds each step and search preset that finished. Any other failure holds `{}`. `duplicates` is the scan's answer or `{skipped: reason}` and `search` lists `{prompt, results, rejected, added, updated, kept}` for each preset. Times are ISO 8601 in UTC. It answers while the tab is unconfigured |
+| `POST /api/orientation/schedule/run` | `{}` starts one tick in the background, with the same busy check, and answers the schedule document. It works while the interval is 0, and answers 409 while a tick runs |
 | `POST /api/orientation/flags` | `{asset_id}` adds a workbench flag and answers `{asset_id, added}`. 422 for an id that is not a UUID or an asset the owner-scoped read rejects |
 | `POST /api/orientation/dismiss` | `{asset_ids}` dismisses suspects and answers `{changed, skipped}`, each skipped id with the status it shows, `null` where it is not queued |
 | `POST /api/orientation/restore` | `{asset_ids}` returns dismissed suspects to pending, with the same answer as dismiss |

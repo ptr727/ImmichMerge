@@ -373,11 +373,29 @@ export interface SearchResult {
   kept: number;
 }
 
-export interface ImportResult {
-  added: number;
-  updated: number;
-  kept: number;
-  rejected: { line: number; asset_id: string; reason: string }[];
+export interface SearchStep extends SearchResult {
+  prompt: string;
+}
+
+export interface TickSteps {
+  duplicates?: ScanResult | { skipped: string };
+  search?: SearchStep[];
+}
+
+export interface Tick {
+  started_at: string;
+  finished_at: string;
+  outcome: "ran" | "skipped" | "failed";
+  reason: string | null;
+  busy_check: boolean | null;
+  steps: TickSteps;
+}
+
+export interface Schedule {
+  interval_hours: number;
+  next_run_at: string | null;
+  running: boolean;
+  last: Tick | null;
 }
 
 export interface StatusChange {

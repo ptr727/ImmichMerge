@@ -5,6 +5,7 @@ import json
 import sqlite3
 import threading
 from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +17,6 @@ from synthetic_images import render_scene
 from immich_people_merge import orientation, state
 from immich_people_merge.immich_client import ImmichClient
 from immich_people_merge.orientation import (
-    IMPORT_MAX_ROWS,
     DuplicateImage,
     Orientation,
     ReadFailedError,
@@ -24,7 +24,6 @@ from immich_people_merge.orientation import (
     duplicate_turn,
     fixed_assets,
     pair_partners,
-    parse_import,
     rotate_angle,
     shown_status,
     swapped_pairs,
@@ -276,84 +275,13 @@ def test_a_search_immich_refuses_answers_502_with_its_reason(tmp_path: Path) -> 
     assert "Smart search is not enabled" in refused.value.detail
 
 
-def test_parse_import_rejects_each_bad_row_with_its_reason() -> None:
-    text = "\ufeffasset_id,turn,confidence\n" + "\n".join(
-        [
-            f"{A},90,0.5",
-            "not-a-uuid,90,",
-            f"{B},45,",
-            f"{C},90.0,",
-            f"{D},90,1.5",
-            f"{E},180,nan",
-            f"{asset_id(9)},180,high",
-            f"{A},270,",
-            f"{asset_id(6)},270",
-            f"{asset_id(7)},90,0.1,extra",
-            "",
-            f"{asset_id(8).upper()},180, ",
-        ]
-    )
-    valid, rejected = parse_import(text)
-    assert [(row.line, row.asset_id, row.turn, row.confidence) for row in valid] == [
-        (2, A, 90, 0.5),
-        (10, asset_id(6), 270, None),
-        (13, asset_id(8), 180, None),
-    ]
-    assert [(entry["line"], entry["reason"]) for entry in rejected] == [
-        (3, "asset_id is not a UUID"),
-        (4, "turn must be the integer 90, 180, or 270"),
-        (5, "turn must be the integer 90, 180, or 270"),
-        (6, "confidence must be a number from 0 to 1"),
-        (7, "confidence must be a number from 0 to 1"),
-        (8, "confidence must be a number from 0 to 1"),
-        (9, "the asset is on an earlier row"),
-        (11, "the row must hold asset_id, turn, and an optional confidence"),
-    ]
-
-
-@pytest.mark.parametrize("text", ["", "\n\n", "id,turn\n", f"{A},90,0.5\n", 'asset_id,turn,confidence\n"abc'])
-def test_an_import_without_its_header_is_refused_whole(text: str) -> None:
-    with pytest.raises(SuspectError) as refused:
-        parse_import(text)
-    assert refused.value.status == 422
-
-
-def test_an_import_of_more_than_its_row_bound_is_refused_whole(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(orientation, "IMPORT_MAX_ROWS", 2)
-    parse_import(f"asset_id,turn,confidence\n{A},90,\n{B},90,\n")
-    with pytest.raises(SuspectError, match="more than 2 rows"):
-        parse_import(f"asset_id,turn,confidence\n{A},90,\n{B},90,\n{C},90,\n")
-    assert IMPORT_MAX_ROWS == 100_000
-
-
-def test_an_import_makes_each_turn_relative_to_the_edited_preview(tmp_path: Path) -> None:
-    stub = make_stub(
-        {
-            A: StubAsset(),
-            B: StubAsset(edits=[{"id": "e", "action": "rotate", "parameters": {"angle": 90}}]),
-            C: StubAsset(edits=[{"id": "e", "action": "rotate", "parameters": {"angle": 180}}]),
-            D: StubAsset(edits=[{"id": "e", "action": "mirror", "parameters": {"axis": "horizontal"}}]),
-            E: StubAsset(kind="VIDEO"),
-        }
-    )
-    text = f"asset_id,turn,confidence\n{A},90,0.9\n{B},270,0.8\n{C},180,\n{D},90,0.7\n{E},90,\n"
-    answer = make_queue(tmp_path, stub).import_csv(text)
-    assert (answer["added"], answer["updated"], answer["kept"]) == (3, 0, 0)
-    assert [(entry["line"], entry["asset_id"], entry["reason"]) for entry in answer["rejected"]] == [
-        (4, C, "already upright in its edited preview"),
-        (6, E, orientation.NOT_ADMITTED),
-    ]
-    queued = rows(tmp_path)
-    assert (queued[A].proposed_turn, queued[A].confidence) == (90, 0.9)
-    assert (queued[B].proposed_turn, queued[B].confidence) == (180, 0.8)
-    assert (queued[D].proposed_turn, queued[D].confidence, queued[D].source) == (None, None, "import")
-
-
-def test_an_import_with_no_valid_row_reads_nothing(tmp_path: Path) -> None:
-    stub = make_stub()
-    answer = make_queue(tmp_path, stub).import_csv("asset_id,turn,confidence\nx,90,\n")
-    assert answer["rejected"] == [{"line": 2, "asset_id": "x", "reason": "asset_id is not a UUID"}]
-    assert stub.read_calls == []
+def test_a_search_passes_its_filter_to_immich(tmp_path: Path) -> None:
+    stub = make_stub({A: StubAsset(), B: StubAsset(created_at=datetime(2025, 1, 1, tzinfo=UTC))})
+    stub.smart_results = [A, B]
+    queue = make_queue(tmp_path, stub)
+    answer = queue.search("x", 10, {"createdAfter": "2024-06-01T00:00:00.000Z"})
+    assert answer["results"] == 1
+    assert list(rows(tmp_path)) == [B]
 
 
 def test_a_flag_queues_an_admitted_image_and_refuses_any_other_asset(tmp_path: Path) -> None:
@@ -545,6 +473,9 @@ class FakeConnection:
     def fetchall(self) -> list[tuple[Any, ...]]:
         return self.last
 
+    def fetchone(self) -> tuple[Any, ...] | None:
+        return self.last[0] if self.last else None
+
 
 OWNER = "0c0c0c0c-0c0c-4c0c-8c0c-0c0c0c0c0c0c"
 
@@ -556,6 +487,7 @@ def test_the_postgres_reads_scope_each_query_to_the_resolved_owner(monkeypatch: 
         {
             immich_schema.ORIENTATION_ASSETS_SQL: [(A, 400, 300)],
             immich_schema.DUPLICATE_IMAGES_SQL: [(A, 400, 300, "g1")],
+            immich_schema.ORIENTATION_NEWEST_SQL: [(datetime(2025, 1, 2, tzinfo=UTC),)],
             immich_schema.ASSET_EDITS_SQL: [(A, "crop", {"x": 0}), (A, "rotate", {"angle": 90})],
             immich_schema.ASSET_FACE_COUNTS_SQL: [(A, 2)],
             immich_schema.ASSET_FACES_SQL: [(A, B, 400, 300, True), (A, C, None, None, None)],
@@ -571,6 +503,7 @@ def test_the_postgres_reads_scope_each_query_to_the_resolved_owner(monkeypatch: 
     reads = orientation.PostgresSuspectReads("postgresql://example.invalid/db", resolve)
     with reads.open() as session:
         assert session.admitted([A]) == {A: (400, 300)}
+        assert session.newest_created_at() == datetime(2025, 1, 2, tzinfo=UTC)
         assert session.duplicate_images() == [DuplicateImage(A, 400, 300, "g1")]
         assert session.edits([A]) == {
             A: [{"action": "crop", "parameters": {"x": 0}}, {"action": "rotate", "parameters": {"angle": 90}}]

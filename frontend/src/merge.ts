@@ -1,5 +1,5 @@
 import { isNamed } from "./logic";
-import type { ActiveRun, Candidate, DetectionState, HeldRun, MergeRequest, MergeRun, RunPerson, Status } from "./types";
+import type { ActiveRun, Candidate, DetectionState, HeldRun, MergeRequest, MergeRun, RunPerson, ScanResult, SearchResult, Status } from "./types";
 
 const number = new Intl.NumberFormat("en-US");
 const SHOWN_ITEMS = 5;
@@ -10,6 +10,21 @@ export function formatCount(count: number): string {
 
 export function plural(count: number, one: string, many: string): string {
   return `${formatCount(count)} ${count === 1 ? one : many}`;
+}
+
+export function queueChange(result: { added: number; updated: number; kept: number }): string {
+  return `${result.added} added, ${result.updated} updated, ${result.kept} kept`;
+}
+
+export function scanNote(result: ScanResult): string {
+  const parts = [`Duplicate scan: ${plural(result.pairs, "pair", "pairs")}, ${queueChange(result)}.`];
+  if (result.unscored > 0) parts.push(`Not scored, so no proposed turn: ${plural(result.unscored, "pair", "pairs")}.`);
+  if (result.error !== null) parts.push(`First failure: ${result.error}`);
+  return parts.join(" ");
+}
+
+export function searchNote(result: SearchResult, label = "Smart search"): string {
+  return `${label}: ${plural(result.results, "result", "results")}, ${queueChange(result)}, ${result.rejected} ${result.rejected === 1 ? "is not an image" : "are not images"} the tab can turn.`;
 }
 
 export function peopleAndFaces(people: number, faces: number): string {

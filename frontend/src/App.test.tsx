@@ -229,6 +229,7 @@ describe("Routing", () => {
           return reply(202, started);
         }
         if (url.startsWith("/api/orientation/suspects")) return reply(200, { total: 1, counts, suspects: [pending] });
+        if (url === "/api/orientation/schedule") return reply(200, { interval_hours: 6, next_run_at: null, running: false, last: null });
         if (url.startsWith("/api/merge/")) return reply(404, { detail: "No run is active" });
         if (url === "/api/face-settings") return reply(200, { queues: null });
         return reply(200, status);

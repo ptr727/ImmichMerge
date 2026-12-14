@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from immich_people_merge.immich_client import SMART_SEARCH_MAX
 from immich_people_merge.merge import RunRefused
 from immich_people_merge.orientation import (
-    IMPORT_MAX_ROWS,
+    ASSET_IDS_MAX,
     FaceFilter,
     Orientation,
     ReadFailedError,
@@ -23,6 +23,7 @@ from immich_people_merge.orientation import (
     Status,
     SuspectError,
 )
+from immich_people_merge.orientation_schedule import ScanSchedule
 
 
 class _Body(BaseModel):
@@ -42,12 +43,6 @@ class SearchBody(_Body):
     limit: Annotated[int, Field(ge=1, le=SMART_SEARCH_MAX)]
 
 
-class ImportBody(_Body):
-    """An external detector's CSV, sent as text in a JSON body."""
-
-    csv: str
-
-
 class FlagBody(_Body):
     """The asset the user flagged from the workbench."""
 
@@ -57,7 +52,7 @@ class FlagBody(_Body):
 class AssetIdsBody(_Body):
     """The assets a dismiss, a restore, an unpair, an undo, or a face detection request acts on."""
 
-    asset_ids: Annotated[list[str], Field(min_length=1, max_length=IMPORT_MAX_ROWS)]
+    asset_ids: Annotated[list[str], Field(min_length=1, max_length=ASSET_IDS_MAX)]
 
 
 class ApplyItem(_Body):
@@ -71,11 +66,14 @@ class ApplyItem(_Body):
 class ApplyBody(_Body):
     """The accepted turns an apply run sends, in the order they were accepted."""
 
-    items: Annotated[list[ApplyItem], Field(min_length=1, max_length=IMPORT_MAX_ROWS)]
+    items: Annotated[list[ApplyItem], Field(min_length=1, max_length=ASSET_IDS_MAX)]
 
 
-def build_router(orientation: Callable[[], Orientation]) -> APIRouter:
-    """The suspect routes over the queue `orientation` returns, which raises an HTTP error while unconfigured."""
+def build_router(orientation: Callable[[], Orientation], schedule: ScanSchedule) -> APIRouter:
+    """The suspect routes over the queue `orientation` returns, which raises an HTTP error while unconfigured.
+
+    The schedule routes answer while unconfigured, where a tick records itself as skipped.
+    """
     router = APIRouter(prefix="/api/orientation")
 
     def run[T](work: Callable[[Orientation], T]) -> T:
@@ -105,10 +103,6 @@ def build_router(orientation: Callable[[], Orientation]) -> APIRouter:
     @router.post("/search")
     def search(body: SearchBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         return run(lambda queue: queue.search(body.prompt.strip(), body.limit))
-
-    @router.post("/import")
-    def import_csv(body: ImportBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
-        return run(lambda queue: queue.import_csv(body.csv))
 
     @router.post("/flags")
     def flag(body: FlagBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
@@ -144,6 +138,17 @@ def build_router(orientation: Callable[[], Orientation]) -> APIRouter:
     @router.post("/refresh-faces")
     def refresh_faces(body: AssetIdsBody) -> list[dict[str, Any]]:  # pyright: ignore[reportUnusedFunction]
         return run(lambda queue: queue.refresh_faces(body.asset_ids))
+
+    @router.get("/schedule")
+    def get_schedule() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        return schedule.document()
+
+    @router.post("/schedule/run")
+    def run_schedule(_body: _Body) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        try:
+            return schedule.run_now()
+        except SuspectError as error:
+            raise HTTPException(status_code=error.status, detail=error.detail) from error
 
     @router.get("/detection")
     def detection() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]

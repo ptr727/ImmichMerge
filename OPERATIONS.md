@@ -168,8 +168,6 @@ Each untrusted input below names the check it gets where it enters, or says it g
   The queue admits only the key owner's images on the timeline with recorded dimensions, and no live photo, GIF, or SVG.
   An owner-scoped database read confirms each one.
   The ids a smart search returns pass the same two checks before they are queued.
-  An imported CSV is parsed in strict mode and holds at most 100,000 rows.
-  Each of its rows has its id, turn, and confidence checked before any read.
   A merge run id is read only as a decimal number.
   `/img/asset` proxies only assets the face store holds, or images in the orientation queue that the owner-scoped database read still admits.
   The frontend route serves only files inside the static directory.
