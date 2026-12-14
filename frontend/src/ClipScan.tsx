@@ -48,7 +48,7 @@ export default function ClipScan({ onChanged }: Props) {
   const send = (call: () => Promise<ClipScanState>, label: string, stop: boolean) => {
     setStopRequested(stop);
     setStarting(!stop);
-    void act(call, label, stop ? undefined : (known) => ({ ...known, state: "running", phase: known.phase ?? "checking" })).then((failure) => {
+    void act(call, label).then((failure) => {
       setStarting(false);
       if (failure !== null) setStopRequested(false);
     });
