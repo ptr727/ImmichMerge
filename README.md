@@ -270,7 +270,9 @@ Scan now runs one at once, also while the schedule is off.
 - **CLIP detector.**
   It finds mis-rotated photos that have no duplicate and match no search prompt.
   It scores the CLIP embeddings Immich stored for smart search, then confirms each candidate through Immich's machine-learning service.
-  Each gets a proposed turn and a confidence, and a scan confirms up to 500 candidates.
+  A scan confirms up to 500 candidates.
+  A confirmed candidate that needs a turn joins the queue with its proposed turn and a confidence.
+  One that is already upright is left out.
   An asset with no stored embedding, or with an edit, is not scored.
   A photo with no clear up gets a low confidence or none.
   A mis-rotated photo whose stored embedding already looks upright is never checked further.

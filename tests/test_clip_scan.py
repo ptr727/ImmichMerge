@@ -116,6 +116,7 @@ class FakeReads:
         self.stored = stored
         self.table = table
         self.edited_ids: set[str] = set()
+        self.on_stream: Callable[[], None] = lambda: None
 
     def smart_search_state(self) -> str:
         return self.table
@@ -135,6 +136,7 @@ class FakeReads:
         return EmbeddingChunk(ids, np.stack([self.stored[asset] for asset in ids]))
 
     def stream(self, rows: int) -> Generator[EmbeddingChunk]:
+        self.on_stream()
         ids = sorted(self.stored)
         for start in range(0, len(ids), rows):
             chunk = ids[start : start + rows]
@@ -158,6 +160,8 @@ class Library:
         self.images = FakeImages(previews)
         self.ml = FakeMachineLearning()
         self.reads = FakeReads({identifier: embedding_of(previews[identifier]) for identifier in self.ids})
+        self.scoring_began_at: list[int] = []
+        self.reads.on_stream = lambda: self.scoring_began_at.append(len(self.images.fetched))
         self.stub = StubImmich(assets={identifier: StubAsset() for identifier in self.ids})
         self.config: dict[str, Any] | None = CONFIG
         self.config_error: ImmichError | None = None
@@ -199,6 +203,14 @@ class Library:
         self.scan.join(60)
         assert not self.scan.running
         return self.scan.document()
+
+    def trained_on(self) -> list[str]:
+        """The assets fetched after the model check and before scoring began, which are training's."""
+        return self.images.fetched[clip_scan.MODEL_CHECK_SAMPLE : self.scoring_began_at[0]]
+
+    def confirmed(self) -> list[str]:
+        """The assets fetched once scoring had begun, which are stage 2's."""
+        return self.images.fetched[self.scoring_began_at[0] :]
 
     def rows(self) -> dict[str, tuple[str, int | None, float | None]]:
         return {
@@ -288,6 +300,8 @@ def test_a_candidate_the_queue_would_not_take_is_not_confirmed(library: Library,
     assert rows[asset_id(6)][1] is None
     assert rows[asset_id(7)][:2] == ("import", 90)
     assert {asset_id(6), asset_id(7)}.isdisjoint(library.checks())
+    assert library.confirmed() == [asset_id(5)]
+    assert document["kept"] == 0
 
 
 def test_a_scan_confirms_at_most_the_cap_and_the_next_scan_takes_the_rest(
@@ -527,6 +541,7 @@ def test_a_thread_that_will_not_start_releases_the_lock_and_closes_the_clients(
     assert library.images.closed == 1
     assert library.scan.document() == before
     assert not library.scan.running
+    library.scan.join(1)
     assert library.run()["state"] == "finished"
 
 
@@ -718,6 +733,8 @@ def test_a_candidate_whose_asset_shows_fixed_is_not_confirmed(library: Library) 
     assert asset_id(5) not in rows
     assert asset_id(5) not in library.checks()
     assert rows[asset_id(6)][1] == 180
+    assert asset_id(5) not in library.confirmed()
+    assert document["kept"] == 0
 
 
 def test_training_leaves_out_the_assets_already_in_the_queue(tmp_path: Path) -> None:
@@ -731,6 +748,9 @@ def test_training_leaves_out_the_assets_already_in_the_queue(tmp_path: Path) -> 
     assert row.sample_count == 120
     trained = {reference["asset_id"] for reference in json.loads(row.reference_json)["assets"]}
     assert trained.isdisjoint(asset_id(n) for n in range(1, 31))
+    queued_ids = {proposal.asset_id for proposal in queued}
+    assert library.trained_on()
+    assert queued_ids.isdisjoint(library.trained_on())
 
 
 def test_the_scan_connects_with_the_urls_of_immichs_config(library: Library) -> None:

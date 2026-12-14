@@ -450,9 +450,9 @@ class ClipScan:
             plan.stop = handle.stop
             self._streak = 0
             thread = threading.Thread(target=self._run, args=(plan, handle), name="clip-scan", daemon=True)
+            thread.start()
             handle.thread = thread
             self._thread = thread
-            thread.start()
         except BaseException:
             if plan is not None:
                 for close in (plan.machine_learning.close, plan.images.close):
