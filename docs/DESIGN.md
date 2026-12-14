@@ -1900,7 +1900,8 @@ It sampled 2,000 assets, held out 400, and skipped none.
 - **Classifier accuracy.**
   The four-class classifier scored 70.3% on the 1,600 held-out images, the four turns of each held-out photo, where chance is 25%.
   The floor is 40%, well above chance and well below what was measured.
-  It refuses a training run that failed, and lets a weaker but working classifier through.
+  It refuses a training run that failed.
+  The stage 1 and stage 2 figures below come from the one classifier measured, and a weaker one's are unmeasured.
   It is a judgment, since the spike measured no failed training run.
 - **Model check.**
   Each of the 2,000 sampled assets' stored embedding matched its re-encoded preview, with a minimum cosine of 1.0000.
@@ -1909,7 +1910,7 @@ It sampled 2,000 assets, held out 400, and skipped none.
   `halfvec` keeps about three significant digits a value, which moves a cosine by far less than 0.02.
   The margin below 1.0 is a guess at where a model-file change lands, since the spike compared no mismatched pair.
 - **Stage 1.**
-  At a threshold of 0.25, 95.1% of the turned photos were candidates, along with 4.0% of the upright ones.
+  At a threshold of 0.25, 95.1% of the turned images were candidates, along with 4.0% of the upright ones.
   Stored and re-encoded upright embeddings gave the same false-positive rates at every threshold measured, 0.05 to 0.95 in steps of 0.05.
   At 0.20 recall was 92.8% for 3.2% false positives, and at 0.30 it was 96.4% for 5.5%.
   Recall is a share of 1,200 turned images and the false-positive rate a share of 400 upright photos.
@@ -1932,7 +1933,7 @@ It sampled 2,000 assets, held out 400, and skipped none.
   No confidence floor is set, since every proposal is reviewed before it is applied.
 - **Timing.**
   An encode took 0.161 seconds at the median and 0.192 seconds at the 95th percentile.
-  The first, which loaded the model, took 3.10 seconds.
+  The first took 3.10 seconds, which includes loading the model where it was not already loaded.
   The run took 6,371 seconds, about 3.2 seconds an asset, of which five encodes took about 0.8.
   So a scan that trains on 2,000 assets can take over an hour.
   Stage 2 fetches a preview and makes four encodes, about 3.0 seconds a candidate at the same pace.
