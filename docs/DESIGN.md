@@ -1404,6 +1404,7 @@ No `v4.0.0` tag existed yet.
 - **The `vector` to `real[]` cast on the 4.0 database image.** It is confirmed on the test database image, with the load time in section 5.
 - **The CLIP detector's machine-learning calls**, `/ping` and `/predict`, in Tier 2 at each tested version, and the `halfvec` to `real[]` cast on `smart_search` at 4.0.
   Also the detector's accuracy at the default models, since the spike measured one model on one library (section 14, CLIP Detector, Spike Results).
+  Also whether a model or model-file change falls below the model check's 0.98 floor, since the spike compared no mismatched pair.
 - **Box scaling onto real images** in Tier 2, on `preview` and `fullsize`, including rotated and edited assets.
 - **`fullsize` availability** for formats a browser cannot display from `original`.
 - **Immich's known merge race reports** (issues #31871, #29587, #31507) before choosing the chunk size.
@@ -1896,22 +1897,25 @@ The spike ran on a real library with `ViT-SO400M-16-SigLIP2-384__webli`, 1,152 d
 It sampled 2,000 assets, held out 400, and skipped none.
 
 - **Classifier accuracy.**
-  The four-class classifier scored 70.3% on the held-out photos, where chance is 25%.
+  The four-class classifier scored 70.3% on the 1,600 held-out images, the four turns of each held-out photo, where chance is 25%.
   The floor is 50%, well below that, to refuse a training run that failed rather than to rank models.
-  It is a judgment, not a measurement, since a smaller model such as `ViT-B-32__openai` may score lower.
+  It is a judgment, since the spike measured no failed training run.
 - **Model check.**
   Each of the 2,000 sampled assets' stored embedding matched its re-encoded preview, with a minimum cosine of 1.0000.
   The floor is 0.98.
-  Rounding moves a cosine by far less than that, so the margin is a guess at where a model-file change lands.
+  Storing a row as `vector` or `halfvec` moves a cosine by far less than that.
+  So the margin is a guess at where a model-file change lands.
 - **Stage 1.**
   At a threshold of 0.25, 95.1% of the turned photos were candidates, along with 4.0% of the upright ones.
   Stored and re-encoded upright embeddings gave the same false-positive rates at every threshold.
   At 0.20 recall was 92.8% for 3.2% false positives, and at 0.30 it was 96.4% for 5.5%.
   Recall is a share of 1,200 turned images and the false-positive rate a share of 400 upright photos.
-  So a step of a point or two is within sampling noise, and 0.25 is a judgment between recall and load.
+  So a point of recall and a point of false positives count different photos.
+  0.25 is a judgment between recall and load, not a measured optimum.
   A library holds far more upright photos than mis-rotated ones, so stage 2's work is mostly upright candidates.
   At 4.0%, a library of 100,000 photos gives about 4,000 candidates, eight scans at the cap of 500.
-  Each candidate is confirmed once per classifier, so that is a first backlog rather than a cost every scan repeats.
+  Each candidate is confirmed once per classifier.
+  A new classifier, such as one trained after an Immich upgrade, trains for over an hour and confirms that backlog again.
 - **Stage 2.**
   It was measured over all 400 held-out photos, not only stage 1's candidates, which may be harder.
   It chose the turn that undoes the applied one for 98.5% of them.
