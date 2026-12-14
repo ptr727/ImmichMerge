@@ -438,25 +438,28 @@ def choose_ml_url(
     """The service URL a scan uses, trailing slashes removed.
 
     A non-blank override is the only candidate. Otherwise the configured URLs are tried in order and the first
-    whose ping answers wins. The error names every URL tried.
+    whose ping answers wins. The error names every URL tried with its own reason.
     """
     forced = clean_url(override)
     candidates = [forced] if forced else [url for url in map(clean_url, configured) if url]
     if not candidates:
         raise MachineLearningServiceError("No machine-learning service URL is configured")
+    failures: list[str] = []
     for url in candidates:
         try:
             client = MachineLearningClient(url, transport)
         except MachineLearningError:
+            failures.append(f"{url} (not a valid URL)")
             continue
         try:
             client.ping()
         except MachineLearningError:
+            failures.append(f"{url} (no answer)")
             continue
         finally:
             client.close()
         return url
-    raise MachineLearningServiceError(f"No machine-learning service answered its ping at: {', '.join(candidates)}")
+    raise MachineLearningServiceError(f"No machine-learning service answered at: {', '.join(failures)}")
 
 
 def _edit_list(body: dict[str, Any], path: str) -> list[dict[str, Any]]:

@@ -1021,7 +1021,7 @@ def test_a_malformed_service_url_is_an_ordinary_503(library: Library) -> None:
         ),
         "",
     )
-    refused(library, 503, "No machine-learning service answered its ping at: http://ml:30o3")
+    refused(library, 503, "No machine-learning service answered at: http://ml:30o3 (not a valid URL)")
     step = clip_step(TickContext(library.queue, None, None, library.scan))
     assert step[0] == "clip"
     assert "http://ml:30o3" in step[1]["skipped"]

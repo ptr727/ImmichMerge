@@ -226,7 +226,11 @@ def test_a_malformed_url_is_skipped_and_the_next_one_is_tried() -> None:
     transport, asked = pings({"http://b.invalid:3003"})
     assert choose_ml_url(["http://ml:30o3", "http://b.invalid:3003"], None, transport) == "http://b.invalid:3003"
     assert asked == ["http://b.invalid:3003"]
-    with pytest.raises(MachineLearningServiceError, match="http://ml:30o3"):
+    with pytest.raises(MachineLearningServiceError, match=r"http://ml:30o3 \(not a valid URL\)"):
         choose_ml_url(["http://ml:30o3"], None, transport)
+    with pytest.raises(
+        MachineLearningServiceError, match=r"ml:30o3 \(not a valid URL\), http://c\.invalid:3003 \(no answer\)"
+    ):
+        choose_ml_url(["http://ml:30o3", "http://c.invalid:3003"], None, transport)
     with pytest.raises(MachineLearningServiceError, match="not a valid URL"):
         MachineLearningClient("http://ml:30o3")
