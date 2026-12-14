@@ -187,6 +187,14 @@ def test_a_queue_answer_of_an_unknown_shape_fails_the_check(monkeypatch: pytest.
         tier2.queue_load([{"name": "smartSearch"}])
     with pytest.raises(tier2.CheckFailed):
         tier2.queue_load([])
+    with pytest.raises(tier2.CheckFailed):
+        tier2.queue_load([{"name": "smartSearch", "statistics": {"active": 0, "waiting": 0, "delayed": 0}}])
+    with pytest.raises(tier2.CheckFailed):
+        tier2.queue_load(
+            [{"name": "smartSearch", "statistics": {"active": 0, "waiting": 0, "delayed": 0, "failed": None}}]
+        )
+    with pytest.raises(tier2.CheckFailed):
+        tier2.queue_load([{"statistics": queue("smartSearch")["statistics"]}])
 
 
 @pytest.mark.parametrize("name", ["smartSearch", "faceDetection", "facialRecognition", "metadataExtraction"])

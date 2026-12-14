@@ -358,16 +358,20 @@ def queue_load(queues: list[dict[str, Any]]) -> int:
     A scheduled job of another queue may sit delayed for hours, but a delayed face or smart search job is work to do.
     A failed job in any queue can hold back a count for good, so it raises CheckFailed naming each such queue.
     """
-    if not queues or not all("statistics" in queue for queue in queues):
-        raise CheckFailed("GET /api/queues answered a shape the harness does not know")
-    failed = {str(q["name"]): int(q["statistics"]["failed"]) for q in queues if int(q["statistics"]["failed"])}
+    try:
+        counts = {
+            str(q["name"]): {key: int(q["statistics"][key]) for key in ("active", "waiting", "delayed", "failed")}
+            for q in queues
+        }
+    except (KeyError, TypeError, ValueError) as error:
+        raise CheckFailed(f"GET /api/queues answered a shape the harness does not know: {error!r}") from error
+    if not counts:
+        raise CheckFailed("GET /api/queues answered no queues")
+    failed = {name: c["failed"] for name, c in counts.items() if c["failed"]}
     if failed:
         raise CheckFailed(f"jobs failed in the queues: {failed}")
     return sum(
-        int(q["statistics"]["active"])
-        + int(q["statistics"]["waiting"])
-        + (int(q["statistics"]["delayed"]) if q["name"] in DELAYED_COUNTS else 0)
-        for q in queues
+        c["active"] + c["waiting"] + (c["delayed"] if name in DELAYED_COUNTS else 0) for name, c in counts.items()
     )
 
 

@@ -1239,7 +1239,6 @@ It is torn down after the run.
   The test asserts that no inversion occurs and that recall and precision exceed 0.5.
 - With CLIP on, each version's job runs both settings in under five minutes on a hosted runner, image pulls and server start included.
   The drain, which now waits for smart search too, took about 65 seconds per project.
-  `v4.0.0-rc.1` took 268 seconds at minimum faces 1, with its images pulled, and 71 seconds at minimum faces 3.
 - `.github/workflows/test-immich-tier2.yml` runs one job per version on `workflow_dispatch` and weekly.
 
 ### Tier 3: A Disposable Copy of a Real Library, Dry-Run
@@ -1404,8 +1403,7 @@ No `v4.0.0` tag existed yet.
   The person and API-key controllers swap which verb is the documented update route (`PATCH` becomes the default and `PUT` is excluded from the schema).
   The tool calls neither route.
 - **The `vector` to `real[]` cast on the 4.0 database image.** It is confirmed on the test database image, with the load time in section 5.
-- **The CLIP detector's machine-learning calls**, `/ping` and `/predict`, in Tier 2 at each tested version, and the `halfvec` to `real[]` cast on `smart_search` at 4.0.
-  Also the detector's accuracy at the default models, since the spike measured one model on one library (section 14, CLIP Detector, Spike Results).
+- **The CLIP detector's accuracy** at the default models, since the spike measured one model on one library (section 14, CLIP Detector, Spike Results).
   Also whether a model or model-file change falls below the model check's 0.98 floor, since the spike compared no mismatched pair.
   Also whether a hardware-accelerated build of the service stays above that floor against rows another build wrote.
   Also stage 1's recall and stage 2's angle choice on photos that really are mis-rotated, since the spike stood in for them with turned copies.
