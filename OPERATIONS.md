@@ -140,7 +140,7 @@ Check those in Immich before merging them again.
   It writes nothing to Immich, but it sends about five `/predict` requests per sampled asset.
   So run it against a non-production copy.
   It needs `IMMICH_URL`, an API key, `IMMICH_ADMIN_API_KEY`, and `DATABASE_URL`, and it reads `PEOPLEMERGE_ML_URL` where set.
-  The database role needs `SELECT` on `smart_search` and `asset_edit`, beside the grants the README lists.
+  The database role needs `SELECT` on `smart_search`, beside the grants the README lists, `asset_edit` among them.
 - **`tests/stub_server.py`** serves the stub Immich and the app, for the browser specs and manual review.
 
 Each script and `frontend/e2e/run.sh` lists its options with `--help`.

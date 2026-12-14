@@ -17,8 +17,9 @@ from immich_people_merge.config import clean_url
 READ_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 WRITE_TIMEOUT = httpx.Timeout(10.0, connect=5.0, read=300.0)
 ML_ENCODE_TIMEOUT = httpx.Timeout(10.0, connect=5.0, read=120.0)
-DROPPED_CONNECTION = (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError)
 """A first encode can load or download the model, which takes far longer than a read."""
+DROPPED_CONNECTION = (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError)
+"""A connection dropped under a request, unlike a refused connection or a timeout."""
 IMAGE_SIZES = ("thumbnail", "preview", "fullsize")
 # Immich takes a smart search size of 1 to 1000.
 SMART_SEARCH_MAX = 1000
