@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from immich_people_merge import state
+from immich_people_merge.clip_scan import ClipScan
 from immich_people_merge.immich_client import ImmichError
 from immich_people_merge.orientation import (
     SEARCH_PRESET_LIMIT,
@@ -27,6 +28,7 @@ from immich_people_merge.orientation import (
 
 FIRST_TICK_DELAY = timedelta(minutes=5)
 STOP_JOIN_SECONDS = 5.0
+CLIP_NOT_CONFIGURED = "The CLIP scan is not configured"
 TickStep = Callable[["TickContext"], tuple[str, Any]]
 
 
@@ -49,8 +51,15 @@ def watermark_text(moment: datetime) -> str:
 class TickContext:
     """What the steps of one tick share: its queue, the filter for its searches, and the watermark it may store."""
 
-    def __init__(self, queue: Orientation, search_filter: dict[str, Any] | None, newest: str | None) -> None:
+    def __init__(
+        self,
+        queue: Orientation,
+        search_filter: dict[str, Any] | None,
+        newest: str | None,
+        clip: ClipScan | None = None,
+    ) -> None:
         self.queue = queue
+        self.clip = clip
         self.search_filter = search_filter
         self.newest = newest
         self.partial: dict[str, Any] = {}
@@ -75,7 +84,26 @@ def search_step(context: TickContext) -> tuple[str, Any]:
     return "search", results
 
 
-STEPS: list[TickStep] = [duplicates_step, search_step]
+def clip_step(context: TickContext) -> tuple[str, Any]:
+    """One CLIP scan, run to its end, with the scan's state document as its answer.
+
+    A scan that cannot start is recorded as skipped with its reason, so it never fails the tick.
+    That covers a missing key, grant, or setting, a service that does not answer, and a scan already running.
+    """
+    scan = context.clip
+    if scan is None:
+        return "clip", {"skipped": CLIP_NOT_CONFIGURED}
+    try:
+        scan.start()
+    except SuspectError as error:
+        if error.status not in (409, 503):
+            raise
+        return "clip", {"skipped": error.detail}
+    scan.join()
+    return "clip", scan.document()
+
+
+STEPS: list[TickStep] = [duplicates_step, search_step, clip_step]
 
 
 class ScanSchedule:
@@ -95,6 +123,7 @@ class ScanSchedule:
         steps: list[TickStep] | None = None,
         clock: Callable[[], datetime] = utc_now,
         first_delay: timedelta = FIRST_TICK_DELAY,
+        clip: ClipScan | None = None,
     ) -> None:
         self._config_dir = config_dir
         self._interval = timedelta(hours=interval_hours)
@@ -104,6 +133,7 @@ class ScanSchedule:
         self._steps = STEPS if steps is None else steps
         self._clock = clock
         self._first_delay = first_delay
+        self._clip = clip
         self._stopped = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
@@ -228,6 +258,7 @@ class ScanSchedule:
             self._queue,
             None if stored is None else {"createdAfter": stored},
             None if newest is None else watermark_text(newest),
+            self._clip,
         )
         steps: dict[str, Any] = {}
         try:

@@ -129,7 +129,7 @@ def test_an_idle_immich_runs_the_duplicate_scan_then_each_preset_in_order(tmp_pa
     harness = Harness(tmp_path, make_stub())
     last = tick(harness.schedule)
     assert (last["outcome"], last["reason"], last["busy_check"]) == ("ran", None, False)
-    assert list(last["steps"]) == ["duplicates", "search"]
+    assert list(last["steps"]) == ["duplicates", "search", "clip"]
     assert last["steps"]["duplicates"]["pairs"] == 0
     assert [entry["prompt"] for entry in last["steps"]["search"]] == list(SEARCH_PRESETS)
     assert last["steps"]["search"][0] == {
@@ -267,7 +267,7 @@ def test_the_document_shows_the_interval_the_next_tick_and_the_last_one(tmp_path
     assert last["outcome"] == "ran"
     assert (last["started_at"], last["finished_at"]) == ("2026-01-01T12:00:00+00:00",) * 2
     assert last["busy_check"] is False
-    assert list(last["steps"]) == ["duplicates", "search"]
+    assert list(last["steps"]) == ["duplicates", "search", "clip"]
     assert document["next_run_at"] == "2026-01-01T18:00:00+00:00"
     off = ScanSchedule(tmp_path, 0, harness.queue, "", harness.read_status)
     off.start()
