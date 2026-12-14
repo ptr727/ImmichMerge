@@ -17,6 +17,7 @@ from immich_people_merge.config import clean_url
 READ_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 WRITE_TIMEOUT = httpx.Timeout(10.0, connect=5.0, read=300.0)
 ML_ENCODE_TIMEOUT = httpx.Timeout(10.0, connect=5.0, read=120.0)
+DROPPED_CONNECTION = (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError)
 """A first encode can load or download the model, which takes far longer than a read."""
 IMAGE_SIZES = ("thumbnail", "preview", "fullsize")
 # Immich takes a smart search size of 1 to 1000.
@@ -353,16 +354,15 @@ class MachineLearningClient:
         """Encode one image with the CLIP visual model and return its embedding as a float32 vector.
 
         A 4xx answer raises `MachineLearningAssetError`. Any other failure raises `MachineLearningServiceError`.
+        A dropped connection is retried once, since the service may close a pooled connection as it is reused.
         The embedding's dimension is the caller's to check.
         """
         entries = json.dumps({"clip": {"visual": {"modelName": model_name}}})
         try:
-            response = self._http.post(
-                "/predict",
-                data={"entries": entries},
-                files={"image": ("image", image_bytes, "application/octet-stream")},
-                timeout=ML_ENCODE_TIMEOUT,
-            )
+            try:
+                response = self._predict(entries, image_bytes)
+            except DROPPED_CONNECTION:
+                response = self._predict(entries, image_bytes)
         except httpx.HTTPError as error:
             raise MachineLearningServiceError(f"The service is unreachable: {type(error).__name__}") from error
         if 400 <= response.status_code < 500:
@@ -370,6 +370,14 @@ class MachineLearningClient:
         if response.status_code != 200:
             raise MachineLearningServiceError(f"The service answered HTTP {response.status_code}")
         return _parse_embedding(response)
+
+    def _predict(self, entries: str, image_bytes: bytes) -> httpx.Response:
+        return self._http.post(
+            "/predict",
+            data={"entries": entries},
+            files={"image": ("image", image_bytes, "application/octet-stream")},
+            timeout=ML_ENCODE_TIMEOUT,
+        )
 
 
 def _parse_embedding(response: httpx.Response) -> NDArray[np.float32]:
