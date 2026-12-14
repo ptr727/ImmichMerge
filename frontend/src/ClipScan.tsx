@@ -30,8 +30,7 @@ interface Props {
 
 export default function ClipScan({ onChanged }: Props) {
   const [stopRequested, setStopRequested] = useState(false);
-  const [starting, setStarting] = useState(false);
-  const { data: doc, error: pollError, actionError, act } = useScanPoll<ClipScanState>({
+  const { data: doc, error: pollError, actionError, acting, act } = useScanPoll<ClipScanState>({
     read: readClipScan,
     isRunning: (next) => next.state === "running",
     ended: (before, next) => before.state === "running" && next.state !== "running",
@@ -47,14 +46,13 @@ export default function ClipScan({ onChanged }: Props) {
 
   const send = (call: () => Promise<ClipScanState>, label: string, stop: boolean) => {
     setStopRequested(stop);
-    setStarting(!stop);
-    void act(call, label).then((failure) => {
-      setStarting(false);
+    void act(call, label, !stop).then((failure) => {
       if (failure !== null) setStopRequested(false);
     });
   };
 
   const stopping = running && stopRequested;
+  const starting = acting && !stopRequested;
   const share = doc === null ? 0 : belowFloorShare(doc);
   const error = doc?.error ?? "";
   const failed = doc?.state === "failed";
@@ -78,12 +76,12 @@ export default function ClipScan({ onChanged }: Props) {
           Stopping
         </span>
       )}
-      {doc?.state === "idle" && (
+      {!starting && doc?.state === "idle" && (
         <span className="text-sm text-muted" data-testid="clip-idle">
           Idle
         </span>
       )}
-      {doc !== null && doc.state !== "idle" && (
+      {!starting && doc !== null && doc.state !== "idle" && (
         <span className="text-sm text-muted" data-testid="clip-progress">
           <span role="status" data-testid="clip-state">
             {clipPhase(doc)}

@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { getJson, postJson } from "./api";
 import { clipCounts } from "./ClipScan";
 import { plural, scanNote, searchNote } from "./merge";
@@ -42,17 +41,15 @@ interface Props {
 }
 
 export default function AutomaticScans({ onChanged }: Props) {
-  const { data: schedule, error: pollError, actionError, act } = useScanPoll<Schedule>({
+  const { data: schedule, error: pollError, actionError, acting, act } = useScanPoll<Schedule>({
     read: (signal) => getJson<Schedule>(SCHEDULE_URL, signal),
     isRunning: (next) => next.running,
     ended: (before, next) => (before.last?.finished_at ?? null) !== (next.last?.finished_at ?? null),
     onChanged,
   });
 
-  const [posting, setPosting] = useState(false);
   const scanNow = () => {
-    setPosting(true);
-    void act(() => postJson<Schedule>(`${SCHEDULE_URL}/run`, {}), "Scan now", (known) => ({ ...known, running: true })).then(() => setPosting(false));
+    void act(() => postJson<Schedule>(`${SCHEDULE_URL}/run`, {}), "Scan now", true, (known) => ({ ...known, running: true }));
   };
 
   return (
@@ -66,7 +63,7 @@ export default function AutomaticScans({ onChanged }: Props) {
           {schedule.next_run_at !== null && !schedule.running && <span className="text-sm text-muted">next {new Date(schedule.next_run_at).toLocaleString()}</span>}
         </>
       )}
-      <button type="button" className={buttonClass} disabled={schedule?.running === true || posting} onClick={scanNow}>
+      <button type="button" className={buttonClass} disabled={schedule?.running === true || acting} onClick={scanNow}>
         Scan now
       </button>
       {schedule !== null && (

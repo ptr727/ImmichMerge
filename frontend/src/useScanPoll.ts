@@ -19,7 +19,8 @@ export interface ScanPoll<T> {
   data: T | null;
   error: string | null;
   actionError: string | null;
-  act: (call: () => Promise<T>, label: string, conflict?: (known: T) => T) => Promise<unknown>;
+  acting: boolean;
+  act: (call: () => Promise<T>, label: string, starts: boolean, conflict?: (known: T) => T) => Promise<unknown>;
 }
 
 export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
@@ -28,6 +29,7 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
   const [pending, setPending] = useState(0);
   const previous = useRef<T | null>(null);
   const runningSeen = useRef(false);
+  const errorStarts = useRef(false);
   const latest = useRef(options);
   useEffect(() => {
     latest.current = options;
@@ -38,7 +40,7 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
     const running = isRunning(next);
     if (previous.current !== null && ended(previous.current, next)) onChanged("ended");
     else if (running) onChanged("running");
-    if (running) setActionError(null);
+    if (running === errorStarts.current) setActionError(null);
     previous.current = next;
     runningSeen.current = running;
     setData(next);
@@ -59,7 +61,7 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
   const error = usePollLoop(pending > 0 ? null : "scan", { read, onAnswer, onMissing: null, firstMs: 0, retryMs: delay });
 
   const act = useCallback(
-    (call: () => Promise<T>, label: string, conflict?: (known: T) => T): Promise<unknown> => {
+    (call: () => Promise<T>, label: string, starts: boolean, conflict?: (known: T) => T): Promise<unknown> => {
       setActionError(null);
       setPending((count) => count + 1);
       return call().then(
@@ -71,12 +73,14 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
         (failure: unknown) => {
           setPending((count) => count - 1);
           if (failure instanceof ApiError && failure.status === 409) {
+            if (!starts) return failure;
             runningSeen.current = true;
             if (conflict !== undefined) {
               setData((known) => (known === null ? known : conflict(known)));
             }
             return null;
           }
+          errorStarts.current = starts;
           setActionError(`${label} failed: ${messageOf(failure)}`);
           return failure;
         },
@@ -85,5 +89,5 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
     [observe],
   );
 
-  return { data, error, actionError, act };
+  return { data, error, actionError, acting: pending > 0, act };
 }

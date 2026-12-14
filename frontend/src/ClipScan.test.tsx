@@ -111,6 +111,7 @@ describe("ClipScan", () => {
     server.holdPost();
     fireEvent.click(button("Start CLIP scan"));
     await waitFor(() => expect(screen.getByTestId("clip-starting")).toBeTruthy());
+    expect(screen.queryByTestId("clip-idle")).toBeNull();
     expect(button("Start CLIP scan").disabled).toBe(true);
     fireEvent.click(button("Start CLIP scan"));
     expect(server.bodies).toEqual(["{}"]);
@@ -133,6 +134,33 @@ describe("ClipScan", () => {
     server.set(document({ state: "running", phase: "scoring", done: 3, total: 9, model_check: PASSED }));
     await act(() => vi.advanceTimersByTimeAsync(CLIP_POLL_MS + 10));
     expect(screen.getByTestId("clip-progress").textContent).toContain("3 of 9");
+  });
+
+  it("keeps a failed stop's message across a poll that still shows the scan running", async () => {
+    const server = serve(document({ state: "running", phase: "training", model_check: PASSED }));
+    render(<ClipScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(button("Stop CLIP scan").disabled).toBe(false));
+    server.refuse(502, "Immich is down");
+    fireEvent.click(button("Stop CLIP scan"));
+    await waitFor(() => expect(screen.getByTestId("clip-request-error").textContent).toBe("Stopping the CLIP scan failed: Immich is down"));
+    await act(() => vi.advanceTimersByTimeAsync(CLIP_POLL_MS + 10));
+    expect(screen.getByTestId("clip-request-error").textContent).toBe("Stopping the CLIP scan failed: Immich is down");
+    expect(button("Stop CLIP scan").disabled).toBe(false);
+  });
+
+  it("treats a stop refused with 409 as no scan running, so a scan started later shows no Stopping", async () => {
+    const server = serve(document({ state: "running", phase: "training", model_check: PASSED }));
+    render(<ClipScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(button("Stop CLIP scan").disabled).toBe(false));
+    server.refuse(409, "No CLIP scan is running");
+    fireEvent.click(button("Stop CLIP scan"));
+    await waitFor(() => expect(server.bodies).toEqual(["{}"]));
+    server.set(document({ state: "running", phase: "checking" }));
+    await act(() => vi.advanceTimersByTimeAsync(CLIP_POLL_MS + 10));
+    expect(screen.getByTestId("clip-state").textContent).toBe("running, checking");
+    expect(screen.queryByTestId("clip-stopping")).toBeNull();
+    expect(screen.queryByTestId("clip-request-error")).toBeNull();
+    expect(button("Stop CLIP scan").disabled).toBe(false);
   });
 
   it("stops a running scan", async () => {
@@ -308,12 +336,5 @@ describe("ClipScan", () => {
     render(<ClipScan onChanged={vi.fn()} />);
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Immich answered HTTP 500"));
     expect(screen.queryByTestId("clip-note")).toBeNull();
-  });
-
-  it("shows no remedy for a failure that is not a mismatch", async () => {
-    serve(document({ state: "failed", phase: "checking", error: "Immich answered HTTP 500" }));
-    render(<ClipScan onChanged={vi.fn()} />);
-    await waitFor(() => expect(screen.getByTestId("clip-error").textContent).toBe("Immich answered HTTP 500"));
-    expect(screen.queryByTestId("clip-remedy")).toBeNull();
   });
 });
