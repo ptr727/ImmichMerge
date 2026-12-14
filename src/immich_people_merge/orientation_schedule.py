@@ -4,7 +4,7 @@ One daemon thread runs a tick after startup and then one interval after each tic
 A tick skips itself while Immich's queue status shows it busy, and otherwise runs each step of `ScanSchedule` in order.
 It never uses the run slot, so a merge or an apply run goes on beside it.
 The schedule's run state is held in memory, and only the watermark is stored, in `state.db`.
-`STEPS` lists the tick's steps in order, and a later source, the CLIP scan, joins by appending its own.
+`STEPS` lists the tick's steps in order: duplicates, search, and the CLIP scan last.
 """
 
 import threading
