@@ -7,6 +7,7 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
+import httpx
 import pytest
 from support import default_signals
 
@@ -262,3 +263,33 @@ def test_a_busy_queue_never_counts_as_stalled(monkeypatch: pytest.MonkeyPatch) -
     drain = tier2.Drain(stack, stack.connect, 3)
     for _ in range(tier2.STALLED_POLLS * 2):
         assert not drain()
+
+
+@pytest.mark.parametrize(("status", "body", "ready"), [(200, '"pong"', True), (200, "pong", True), (503, "", False)])
+def test_the_machine_learning_wait_reads_the_services_ping(
+    monkeypatch: pytest.MonkeyPatch, status: int, body: str, ready: bool
+) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    tier2 = importlib.import_module("tier2")
+    seen: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        return httpx.Response(status, text=body)
+
+    real = tier2.MachineLearningClient
+    monkeypatch.setattr(tier2, "MachineLearningClient", lambda url: real(url, transport=httpx.MockTransport(answer)))
+    assert tier2.ml_ready("http://ml.example.invalid:3003") is ready
+    assert seen == ["/ping"]
+
+
+def test_an_unreachable_machine_learning_service_is_not_ready(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    tier2 = importlib.import_module("tier2")
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    real = tier2.MachineLearningClient
+    monkeypatch.setattr(tier2, "MachineLearningClient", lambda url: real(url, transport=httpx.MockTransport(refuse)))
+    assert tier2.ml_ready("http://ml.example.invalid:3003") is False

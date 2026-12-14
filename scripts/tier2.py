@@ -33,6 +33,7 @@ import httpx
 import psycopg
 
 from immich_people_merge import interrupt
+from immich_people_merge.immich_client import MachineLearningClient, MachineLearningServiceError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tier2_corpus
@@ -287,6 +288,21 @@ class Immich:
     def ping(self) -> bool:
         response = self.http.get("/api/server/ping")
         return response.status_code == 200 and response.json().get("res") == "pong"
+
+
+def ml_ready(url: str) -> bool:
+    """Whether the machine-learning service answers its ping.
+
+    A face or smart search job that runs before it does ends at 3.x recorded as completed, with no row written.
+    """
+    client = MachineLearningClient(url)
+    try:
+        client.ping()
+    except MachineLearningServiceError:
+        return False
+    finally:
+        client.close()
+    return True
 
 
 def prepare_config(config: dict[str, Any], min_faces: int) -> dict[str, Any]:
@@ -549,6 +565,7 @@ def one_run(
             return True
 
         wait_until("the database schema", database_ready, args.start_timeout)
+        wait_until("the machine-learning service to answer ping", lambda: ml_ready(ml_url), args.start_timeout)
         create_admin(immich)
         config = prepare_config(cast("dict[str, Any]", immich.get("/api/admin/config")), min_faces)
         immich.put("/api/admin/config", config)
