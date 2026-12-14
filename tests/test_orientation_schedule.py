@@ -554,3 +554,19 @@ def test_a_clip_scan_refused_for_a_failed_read_is_a_skipped_step_and_the_waterma
     assert last["outcome"] == "ran"
     assert "Immich is down" in last["steps"]["clip"]["skipped"]
     assert state.schedule_watermark(tmp_path) is not None
+
+
+def test_a_clip_scan_whose_start_raises_any_error_is_a_skipped_step_and_the_watermark_advances(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = Library(tmp_path)
+
+    def refuse() -> None:
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(library.scan, "begin", refuse)
+    schedule = ScanSchedule(tmp_path, 6, library.queue, "", lambda: None, steps=[clip_step], clip=library.scan)
+    last = tick(schedule)
+    assert last["outcome"] == "ran"
+    assert last["steps"]["clip"] == {"skipped": "can't start new thread"}
+    assert state.schedule_watermark(tmp_path) is not None

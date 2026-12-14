@@ -88,7 +88,7 @@ def clip_step(context: TickContext) -> tuple[str, Any]:
     """One CLIP scan, run to its end, with the scan's state document as its answer.
 
     The step never fails the tick, since the watermark covers only the search step's window before it.
-    A refused start is recorded as skipped with its reason, whether a 409, a 503, or a 502.
+    A start that is refused or fails is recorded as skipped with its reason, a 409, a 503, a 502, or any other error.
     A scan that ends, finished, stopped, or failed, is recorded as its state document.
     A persistent failure such as a model mismatch therefore never stalls the watermark.
     """
@@ -97,8 +97,8 @@ def clip_step(context: TickContext) -> tuple[str, Any]:
         return "clip", {"skipped": CLIP_NOT_CONFIGURED}
     try:
         handle = scan.begin()
-    except SuspectError as error:
-        return "clip", {"skipped": error.detail}
+    except Exception as error:
+        return "clip", {"skipped": _reason(error)}
     handle.join()
     return "clip", handle.final or scan.document()
 
