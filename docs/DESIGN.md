@@ -1743,7 +1743,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   A fifth of the sample is held out by asset, before the four turns are generated.
   All four turns of an asset therefore stay in one split.
   The held-out accuracy is stored with the classifier and shown on the tab.
-  A classifier below 50% held-out accuracy is not stored, and the scan ends naming its accuracy.
+  A classifier below 40% held-out accuracy is not stored, and the scan ends naming its accuracy.
   So the next scan trains again on a new sample.
 - **Nothing to score.**
   The scan first counts the owner's admitted assets with a `smart_search` row and no edit.
@@ -1898,12 +1898,14 @@ It sampled 2,000 assets, held out 400, and skipped none.
 
 - **Classifier accuracy.**
   The four-class classifier scored 70.3% on the 1,600 held-out images, the four turns of each held-out photo, where chance is 25%.
-  The floor is 50%, well below that, to refuse a training run that failed rather than to rank models.
+  The floor is 40%, well above chance and well below what was measured.
+  It refuses a training run that failed, and lets a weaker but working classifier through.
   It is a judgment, since the spike measured no failed training run.
 - **Model check.**
   Each of the 2,000 sampled assets' stored embedding matched its re-encoded preview, with a minimum cosine of 1.0000.
   The floor is 0.98.
-  Storing a row as `vector` or `halfvec` moves a cosine by far less than that.
+  The spike did not record whether its rows were `vector` or `halfvec`.
+  `halfvec` keeps about three significant digits a value, which moves a cosine by far less than 0.02.
   So the margin is a guess at where a model-file change lands.
 - **Stage 1.**
   At a threshold of 0.25, 95.1% of the turned photos were candidates, along with 4.0% of the upright ones.
@@ -1932,14 +1934,17 @@ It sampled 2,000 assets, held out 400, and skipped none.
   The first, which loaded the model, took 3.10 seconds.
   The run took 6,371 seconds, about 3.2 seconds an asset, of which five encodes took about 0.8.
   So a scan that trains on 2,000 assets can take over an hour.
-  At the same pace, confirming 500 candidates takes about 25 minutes.
+  Stage 2 fetches a preview and makes four encodes, about 3.0 seconds a candidate at the same pace.
+  So confirming 500 candidates takes about 25 minutes.
 - **What it did not measure.**
   It ran one model on one library, so the floors and the threshold may need revisiting for the default models.
-  The 50% floor is untested on `ViT-B-32__openai`, the default on 3.4.2 and on a migrated 4.0 install.
-  If that model scores below it, every scan trains for over an hour and then fails.
+  The 40% floor is untested on `ViT-B-32__openai`, the default on 3.4.2 and on a migrated 4.0 install.
+  If that model scores below it, every scan trains and then fails, which takes over an hour on a large library.
   It compared no stored row against a different model or model-file revision.
   So whether such a change falls below 0.98 is unverified.
   It did not measure how many sampled photos were not upright to begin with.
+  It measured turned copies of upright photos, not real mis-rotated ones.
+  A real one's stored embedding comes from a preview drawn in the wrong orientation, so stage 1's recall on it is unverified.
 
 ### Review
 
