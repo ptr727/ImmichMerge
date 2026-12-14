@@ -1333,7 +1333,7 @@ No other operating system is required.
 | P14 | The workbench flag: "Photo is sideways" in the inspector and the lightbox | A flag adds the suspect and the tab shows it |
 | P15 | The face phase: the detection request, its confirmation, the link fallback, and the crop rule the journal decides. It reads the readiness P12 records | The request is gated and journaled against the stub, refuses an asset that is not a ready fix, and the version warning shows below 4.0.0 |
 | P16 | README: the Orientation tab, its permissions, and the jobs rule | The README covers section 13's Orientation items |
-| P17 | CLIP spike: the classifier and the angle choice in `clip_detector`. The `smart_search` read and its optional schema entry in `immich_schema`, and the machine-learning client in `immich_client`. Also the read-only `scripts/clip_spike.py`, which uses them (section 14, CLIP Detector, The Spike) | The unit tests pass on synthetic embeddings, and the spike's report on a real library sets the floors and the threshold |
+| P17 | CLIP spike: the classifier and the angle choice in `clip_detector`. The `smart_search` read and its optional schema entry in `immich_schema`, and the machine-learning client in `immich_client`. Also the read-only `scripts/clip_spike.py`, which uses them (section 14, CLIP Detector, The Spike) | The unit tests pass on synthetic embeddings, and the spike's report on a real library informs the floors and the threshold |
 | P18 | CLIP build: the scan and its routes. Also the migration, the Tier 2 harness changes, the tab's controls, the Status page's `smart_search` line, and the README | A stub scan proposes the right turn on synthetic embeddings and writes each check with its proposal. Tier 2 calls `/ping` and `/predict` at each tested version |
 
 ## 12. Verify Before Relying On
@@ -1652,7 +1652,8 @@ No machine-learning runtime goes into the image: the tool runs a linear classifi
 Using Immich's service avoids bundling an encoder, but it does not guarantee a match with every stored embedding.
 The model check below verifies that the current encoder matches most stored embeddings before any scan.
 The design comes first and an accuracy spike comes second (The Spike, below).
-The floors and the threshold below were chosen from the spike's measurements, and Spike Results says why and what is still unmeasured.
+The spike's measurements inform the floors and the threshold below.
+Spike Results says which part of each choice is measured and which is judgment.
 
 **Immich facts it rests on.**
 These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-rc.1`, and are the same at both unless stated.
@@ -1885,7 +1886,7 @@ It reports:
 - stage 2's angle accuracy on the same photos,
 - and the time per encode.
 
-Those results set the floors and the threshold above.
+Those results inform the floors and the threshold above.
 The spike needs a library with machine learning and smart search on, larger than the Tier 2 corpus.
 That corpus has 50 photos, too few to train and measure on.
 
@@ -1899,14 +1900,18 @@ It sampled 2,000 assets, held out 400, and skipped none.
   The floor is 50%, well below that, to refuse a training run that failed rather than to rank models.
   It is a judgment, not a measurement, since a smaller model such as `ViT-B-32__openai` may score lower.
 - **Model check.**
-  Every stored embedding matched its re-encoded preview, with a minimum cosine of 1.0000.
-  The floor is 0.98, below what was measured, to leave room for rounding.
+  Each of the 2,000 sampled assets' stored embedding matched its re-encoded preview, with a minimum cosine of 1.0000.
+  The floor is 0.98.
+  Rounding moves a cosine by far less than that, so the margin is a guess at where a model-file change lands.
 - **Stage 1.**
   At a threshold of 0.25, 95.1% of the turned photos were candidates, along with 4.0% of the upright ones.
   Stored and re-encoded upright embeddings gave the same false-positive rates at every threshold.
-  From 0.20 to 0.25, recall rose 2.3 points for 0.8 points more false positives.
-  From 0.25 to 0.30, it rose 1.3 points for 1.5 points more.
-  Each upright candidate costs stage 2 a preview fetch and four encodes, so the extra recall past 0.25 stops paying for itself.
+  At 0.20 recall was 92.8% for 3.2% false positives, and at 0.30 it was 96.4% for 5.5%.
+  Recall is a share of 1,200 turned images and the false-positive rate a share of 400 upright photos.
+  So a step of a point or two is within sampling noise, and 0.25 is a judgment between recall and load.
+  A library holds far more upright photos than mis-rotated ones, so stage 2's work is mostly upright candidates.
+  At 4.0%, a library of 100,000 photos gives about 4,000 candidates, eight scans at the cap of 500.
+  Each candidate is confirmed once per classifier, so that is a first backlog rather than a cost every scan repeats.
 - **Stage 2.**
   It was measured over all 400 held-out photos, not only stage 1's candidates, which may be harder.
   It chose the turn that undoes the applied one for 98.5% of them.
