@@ -1333,7 +1333,7 @@ No other operating system is required.
 | P14 | The workbench flag: "Photo is sideways" in the inspector and the lightbox | A flag adds the suspect and the tab shows it |
 | P15 | The face phase: the detection request, its confirmation, the link fallback, and the crop rule the journal decides. It reads the readiness P12 records | The request is gated and journaled against the stub, refuses an asset that is not a ready fix, and the version warning shows below 4.0.0 |
 | P16 | README: the Orientation tab, its permissions, and the jobs rule | The README covers section 13's Orientation items |
-| P17 | CLIP spike: the classifier and the angle choice in `clip_detector`. The `smart_search` read and its optional schema entry in `immich_schema`, and the machine-learning client in `immich_client`. Also the read-only `scripts/clip_spike.py`, which uses them (section 14, CLIP Detector, The Spike) | The unit tests pass on synthetic embeddings, and the spike's report on a real library sets the floors and the threshold |
+| P17 | CLIP spike: the classifier and the angle choice in `clip_detector`. The `smart_search` read and its optional schema entry in `immich_schema`, and the machine-learning client in `immich_client`. Also the read-only `scripts/clip_spike.py`, which uses them (section 14, CLIP Detector, The Spike) | The unit tests pass on synthetic embeddings, and the spike's report on a real library informs the floors and the threshold |
 | P18 | CLIP build: the scan and its routes. Also the migration, the Tier 2 harness changes, the tab's controls, the Status page's `smart_search` line, and the README | A stub scan proposes the right turn on synthetic embeddings and writes each check with its proposal. Tier 2 calls `/ping` and `/predict` at each tested version |
 
 ## 12. Verify Before Relying On
@@ -1403,7 +1403,10 @@ No `v4.0.0` tag existed yet.
   The tool calls neither route.
 - **The `vector` to `real[]` cast on the 4.0 database image.** It is confirmed on the test database image, with the load time in section 5.
 - **The CLIP detector's machine-learning calls**, `/ping` and `/predict`, in Tier 2 at each tested version, and the `halfvec` to `real[]` cast on `smart_search` at 4.0.
-  Also the detector's accuracy, which the spike measures (section 14, CLIP Detector).
+  Also the detector's accuracy at the default models, since the spike measured one model on one library (section 14, CLIP Detector, Spike Results).
+  Also whether a model or model-file change falls below the model check's 0.98 floor, since the spike compared no mismatched pair.
+  Also whether a hardware-accelerated build of the service stays above that floor against rows another build wrote.
+  Also stage 1's recall and stage 2's angle choice on photos that really are mis-rotated, since the spike stood in for them with turned copies.
 - **Box scaling onto real images** in Tier 2, on `preview` and `fullsize`, including rotated and edited assets.
 - **`fullsize` availability** for formats a browser cannot display from `original`.
 - **Immich's known merge race reports** (issues #31871, #29587, #31507) before choosing the chunk size.
@@ -1652,7 +1655,8 @@ No machine-learning runtime goes into the image: the tool runs a linear classifi
 Using Immich's service avoids bundling an encoder, but it does not guarantee a match with every stored embedding.
 The model check below verifies that the current encoder matches most stored embeddings before any scan.
 The design comes first and an accuracy spike comes second (The Spike, below).
-So the thresholds below marked "set by the spike" are measured before the full build.
+The spike's measurements inform the floors and the threshold below.
+Spike Results says which part of each choice is measured and which is judgment.
 
 **Immich facts it rests on.**
 These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-rc.1`, and are the same at both unless stated.
@@ -1719,7 +1723,9 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   A scan with no classifier for its key trains one first, so the user never starts a training run.
   With it are kept the ids of five reference assets from its training sample, and the service's answers for their unturned PNGs.
   Each scan re-encodes those five, and where their median cosine to the kept answers falls below the model check's floor, it trains a new classifier.
-  So a change of the service's model files retires a classifier trained on the old ones, even where the stored embeddings were renewed to match.
+  So a change of the service's model files that falls below the floor retires a classifier trained on the old ones.
+  That holds even where the stored embeddings were renewed to match.
+  Whether a real change falls below 0.98 is unverified (section 12).
   A reference follows the one-asset rule below: one that fails on its own is left out of the median.
   Fewer than three answers retire the classifier, so deleted or broken references retire it too.
   A connection failure or a timeout ends the scan, as anywhere else, and retires nothing.
@@ -1733,14 +1739,15 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   One format for every class keeps the image format from becoming a feature that predicts the label.
   Each answer is labeled with the turn that undoes the one applied.
   The labels assume the sampled photos are upright.
-  The few that are not are label noise, which a linear classifier tolerates, and the spike measures how much.
+  The few that are not are label noise, which a linear classifier tolerates.
+  The spike did not measure how much (Spike Results).
   Training runs after the model check, and only where no classifier is stored for the key or the reference check retired it.
   It needs at least 100 assets it can sample, and fewer ends the scan saying there are too few to train on.
   So the held-out fifth and the five references always exist.
   A fifth of the sample is held out by asset, before the four turns are generated.
   All four turns of an asset therefore stay in one split.
   The held-out accuracy is stored with the classifier and shown on the tab.
-  A classifier below a floor accuracy (set by the spike) is not stored, and the scan ends naming its accuracy.
+  A classifier below 40% held-out accuracy is not stored, and the scan ends naming its accuracy.
   So the next scan trains again on a new sample.
 - **Nothing to score.**
   The scan first counts the owner's admitted assets with a `smart_search` row and no edit.
@@ -1750,8 +1757,8 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   Before it trains or scans, the scan re-encodes unturned previews, sent as fetched.
   It samples up to 20 admitted assets that have a `smart_search` row and no edit.
   It compares each answer to that asset's stored embedding.
-  A median cosine below a floor (set by the spike), or a dimension that differs, ends the scan as a model mismatch.
-  That catches a model or model-file change the config read alone cannot.
+  A median cosine below 0.98, the model check's floor, or a dimension that differs, ends the scan as a model mismatch.
+  That catches a model or model-file change the config read alone cannot, where the change falls below the floor (section 12).
   The median is used so that one asset with a stale embedding cannot fail the check.
   A library whose rows mix two model-file revisions passes where most rows match.
   Its minority rows then do not match the encoder, and the scan cannot tell which rows they are.
@@ -1766,7 +1773,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   The read reuses the face load's binary reader, `postgres_source.BinaryCopyReader` and `float4_array_values`.
   It scores each chunk with the classifier.
   It never holds the whole table.
-  An asset whose classifier output gives "upright" a probability below a threshold (set by the spike) is a candidate.
+  An asset whose classifier output gives "upright" a probability below 0.25 is a candidate.
   An asset carrying any edit is skipped, since its stored embedding may predate the edit.
   Stage 1 is cheap, so every scan scores every such asset again.
   A candidate stage 2 already checked with the current classifier is skipped (State and routes, below), so a later scan confirms only new candidates.
@@ -1884,9 +1891,72 @@ It reports:
 - stage 2's angle accuracy on the same photos,
 - and the time per encode.
 
-Those results set the floors and the threshold above.
+Those results inform the floors and the threshold above.
 The spike needs a library with machine learning and smart search on, larger than the Tier 2 corpus.
 That corpus has 50 photos, too few to train and measure on.
+
+**Spike results.**
+
+The spike ran on a real library with `immich-app/ViT-SO400M-16-SigLIP2-384__webli`, 1,152 dimensions.
+It sampled 2,000 assets, held out 400, and skipped none.
+
+- **Classifier accuracy.**
+  The four-class classifier scored 70.3% on the 1,600 held-out images, the four turns of each held-out photo, where chance is 25%.
+  The floor is 40%, well above chance and well below what was measured.
+  It refuses a training run that failed.
+  The floor is a judgment, since the spike measured no failed training run.
+  The stage 1 and stage 2 figures below come from the one classifier measured.
+  A classifier between 40% and 70% can put far more upright photos below 0.25, so the load figures hold only for that one.
+  That load is accepted, since the 500 cap bounds each scan and the tab shows the classifier's accuracy.
+- **Model check.**
+  Each of the 2,000 sampled assets' stored embedding matched its re-encoded preview, with a minimum cosine of 1.0000.
+  The floor is 0.98.
+  The spike did not record whether its rows were `vector` or `halfvec`.
+  `halfvec` keeps about three significant digits a value, which moves a cosine by far less than 0.02.
+  Immich also ships hardware-accelerated builds of the service, whose numerics can differ from the build that wrote the rows.
+  The margin is a judgment about that drift, which the spike did not measure.
+  A build change that drifts past it ends every scan as a model mismatch until smart search runs again.
+  Where a model-file change lands against it is a guess, since the spike compared no mismatched pair.
+- **Stage 1.**
+  At a threshold of 0.25, 95.1% of the turned images were candidates, along with 4.0% of the upright ones.
+  Stored and re-encoded upright embeddings gave the same false-positive rates at every threshold measured, 0.05 to 0.95 in steps of 0.05.
+  At 0.20 recall was 92.8% for 3.2% false positives, and at 0.30 it was 96.4% for 5.5%.
+  Recall is a share of 1,200 turned images and the false-positive rate a share of 400 upright photos.
+  So a point of recall is 12 images, and a point of false positives is 4 photos.
+  0.25 is a judgment between recall and load, not a measured optimum.
+  A library holds far more upright photos than mis-rotated ones, so stage 2's work is mostly upright candidates.
+  At 4.0%, a library of 100,000 photos gives about 4,000 candidates, eight scans at the cap of 500.
+  Each candidate is confirmed once per classifier.
+  A new classifier, such as one trained after an Immich upgrade, trains for over an hour and confirms that backlog again.
+- **Stage 2.**
+  It was measured over all 400 held-out photos, not only stage 1's candidates, which may be harder.
+  It chose the turn that undoes the applied one for 98.5% of them.
+  The share is the same at each of the four turns, since the four turns of one photo give stage 2 the same four images.
+  So the misses are the same six photos at every turn.
+  Some may not have been upright to begin with, so the share mixes classifier error with label noise.
+  It left 98.5% of the upright photos out of the queue.
+  Correct proposals had a median confidence of 0.999 and a 10th percentile of 0.939.
+  Wrong proposals had a median of 0.457 and a maximum of 0.850.
+  So every wrong proposal scored below nine in ten of the correct ones.
+  No confidence floor is set, since every proposal is reviewed before it is applied.
+- **Timing.**
+  An encode took 0.161 seconds at the median and 0.192 seconds at the 95th percentile.
+  The first took 3.10 seconds, which includes loading the model where it was not already loaded.
+  The run took 6,371 seconds, about 3.2 seconds an asset, of which five encodes took about 0.8.
+  So a scan that trains on 2,000 assets can take over an hour.
+  Stage 2 fetches a preview and makes four encodes, about 3.0 seconds a candidate at the same pace.
+  So confirming 500 candidates takes about 25 minutes.
+- **What it did not measure.**
+  It ran one model on one library, so the floors and the threshold may need revisiting for the default models.
+  The 40% floor is untested on both defaults.
+  `ViT-B-32__openai` is the default on 3.4.2 and on a migrated 4.0 install that never set a model.
+  `ViT-B-16-SigLIP2__webli` is the default on a new 4.0 install.
+  If either scores below the floor, every scan trains and then fails, which takes over an hour on a large library.
+  It compared no stored row against a different model or model-file revision.
+  So whether such a change falls below 0.98 is unverified.
+  It did not measure how many sampled photos were not upright to begin with.
+  It measured turned copies of upright photos, not real mis-rotated ones.
+  So stage 1's recall and stage 2's angle choice on photos that really are mis-rotated are unverified.
 
 ### Review
 
