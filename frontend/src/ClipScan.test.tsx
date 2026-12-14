@@ -1,8 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RUNNING_REFRESH_MS } from "./AutomaticScans";
-import ClipScan, { CLIP_IDLE_POLL_MS, CLIP_POLL_MS, CLIP_REMEDY } from "./ClipScan";
+import ClipScan, { CLIP_REMEDY } from "./ClipScan";
 import type { ClipScanState } from "./types";
+import { RUNNING_REFRESH_MS, SCAN_IDLE_POLL_MS as CLIP_IDLE_POLL_MS, SCAN_POLL_MS as CLIP_POLL_MS } from "./useScanPoll";
 
 function document(patch: Partial<ClipScanState> = {}): ClipScanState {
   return {
@@ -32,7 +32,7 @@ function serve(initial: ClipScanState) {
       const method = init?.method ?? "GET";
       calls.push(`${method} ${url}`);
       if (method === "POST" && refusal !== null) return answer(refusal.status, { detail: refusal.detail });
-      if (method === "POST") current = url.endsWith("/stop") ? { ...current, state: "stopped" } : { ...current, state: "running", phase: current.phase ?? "checking" };
+      if (method === "POST") current = url.endsWith("/stop") ? current : { ...current, state: "running", phase: current.phase ?? "checking" };
       return answer(200, current);
     }),
   );
@@ -79,8 +79,16 @@ describe("ClipScan", () => {
     render(<ClipScan onChanged={vi.fn()} />);
     await waitFor(() => expect(button("Stop CLIP scan").disabled).toBe(false));
     fireEvent.click(button("Stop CLIP scan"));
-    await waitFor(() => expect(screen.getByTestId("clip-progress").textContent).toContain("stopped"));
+    await waitFor(() => expect(screen.getByTestId("clip-stopping")).toBeTruthy());
     expect(server.calls).toContain("POST /api/orientation/clip/stop");
+    expect(button("Stop CLIP scan").disabled).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(CLIP_POLL_MS));
+    expect(screen.getByTestId("clip-stopping")).toBeTruthy();
+    server.set(document({ state: "stopped", phase: "training" }));
+    await act(() => vi.advanceTimersByTimeAsync(CLIP_POLL_MS));
+    expect(screen.queryByTestId("clip-stopping")).toBeNull();
+    expect(screen.getByTestId("clip-progress").textContent).toContain("stopped");
+    expect(button("Start CLIP scan").disabled).toBe(false);
   });
 
   it("polls while running, and refreshes the grid when the scan ends", async () => {
@@ -128,6 +136,11 @@ describe("ClipScan", () => {
     fireEvent.click(button("Start CLIP scan"));
     await waitFor(() => expect(screen.getByTestId("clip-request-error").textContent).toBe("The CLIP scan failed: The CLIP scan needs the admin API key with adminConfig.read"));
     expect(button("Start CLIP scan").disabled).toBe(false);
+    await act(() => vi.advanceTimersByTimeAsync(CLIP_IDLE_POLL_MS));
+    expect(screen.getByTestId("clip-request-error").textContent).toContain("adminConfig.read");
+    server.set(document({ state: "running", phase: "checking" }));
+    await act(() => vi.advanceTimersByTimeAsync(CLIP_IDLE_POLL_MS));
+    expect(screen.queryByTestId("clip-request-error")).toBeNull();
   });
 
   it("shows the remedy where some checked assets fall below the floor, even on a scan that passed", async () => {
@@ -136,6 +149,7 @@ describe("ClipScan", () => {
     await waitFor(() => expect(screen.getByTestId("clip-below-floor").textContent).toContain("15.0%"));
     expect(screen.getByTestId("clip-remedy").textContent).toBe(CLIP_REMEDY);
     expect(CLIP_REMEDY).toContain("running smart search again on all assets");
+    expect(screen.getByTestId("clip-scan").textContent?.split("smart search again").length).toBe(2);
   });
 
   it("shows no remedy where no checked asset falls below the floor", async () => {
@@ -146,11 +160,27 @@ describe("ClipScan", () => {
     expect(screen.queryByTestId("clip-below-floor")).toBeNull();
   });
 
-  it("shows the error and the remedy of a failed scan whose error is a model mismatch", async () => {
-    serve(document({ state: "failed", error: "Model mismatch: the median cosine is 0.500, below 0.98.", model_check: { answers: 20, median_cosine: 0.5, below_floor_share: null } }));
+  it("shows the remedy once on a failed mismatch, where the error names it", async () => {
+    const error = "Model mismatch: the median cosine is 0.500, below 0.98. Run smart search again on all assets in Immich to renew the stored embeddings.";
+    serve(document({ state: "failed", error, model_check: { answers: 20, median_cosine: 0.5, below_floor_share: 0.6 } }));
     render(<ClipScan onChanged={vi.fn()} />);
-    await waitFor(() => expect(screen.getByTestId("clip-error").textContent).toContain("Model mismatch"));
-    expect(screen.getByTestId("clip-remedy").textContent).toBe(CLIP_REMEDY);
+    await waitFor(() => expect(screen.getByTestId("clip-error").textContent).toBe(error));
+    expect(screen.getByTestId("clip-below-floor").textContent).toContain("60.0%");
+    expect(screen.queryByTestId("clip-remedy")).toBeNull();
+    expect(screen.getByTestId("clip-scan").textContent?.split("smart search again").length).toBe(2);
+  });
+
+  it("shows a finished scan's error as a plain note, and a failed scan's as an alert", async () => {
+    serve(document({ state: "finished", error: "Nothing to score" }));
+    render(<ClipScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("clip-note").textContent).toBe("Nothing to score"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByTestId("clip-error")).toBeNull();
+    cleanup();
+    serve(document({ state: "failed", error: "Immich answered HTTP 500" }));
+    render(<ClipScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Immich answered HTTP 500"));
+    expect(screen.queryByTestId("clip-note")).toBeNull();
   });
 
   it("shows no remedy for a failure that is not a mismatch", async () => {

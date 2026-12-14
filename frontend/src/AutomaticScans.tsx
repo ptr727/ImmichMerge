@@ -1,13 +1,11 @@
-import { useEffect, useRef, useState } from "react";
-import { ApiError, getJson, isAbort, messageOf, postJson } from "./api";
+import { useState } from "react";
+import { getJson, messageOf, postJson } from "./api";
 import { plural, queueChange, scanNote, searchNote } from "./merge";
 import { buttonClass } from "./Modal";
 import type { ClipStep, Schedule, Tick } from "./types";
+import { useScanPoll } from "./useScanPoll";
 
 const SCHEDULE_URL = "/api/orientation/schedule";
-export const SCHEDULE_POLL_MS = 2000;
-export const SCHEDULE_IDLE_POLL_MS = 60_000;
-export const RUNNING_REFRESH_MS = 30_000;
 
 export function intervalText(hours: number): string {
   return hours === 0 ? "off" : `every ${plural(hours, "hour", "hours")}`;
@@ -44,72 +42,19 @@ interface Props {
 }
 
 export default function AutomaticScans({ onChanged }: Props) {
-  const [schedule, setSchedule] = useState<Schedule | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [poll, setPoll] = useState(0);
-  const finishedSeen = useRef<string | null | undefined>(undefined);
-  const runningSeen = useRef(false);
-  const refreshedAt = useRef(0);
-  const changed = useRef(onChanged);
-  useEffect(() => {
-    changed.current = onChanged;
-  }, [onChanged]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const read = () => {
-      getJson<Schedule>(SCHEDULE_URL, controller.signal).then(
-        (next) => {
-          setSchedule(next);
-          setError(null);
-          const finished = next.last?.finished_at ?? null;
-          const now = Date.now();
-          if (finishedSeen.current !== undefined && finishedSeen.current !== finished) {
-            changed.current();
-            refreshedAt.current = now;
-          } else if (next.running && now - refreshedAt.current >= RUNNING_REFRESH_MS) {
-            if (refreshedAt.current !== 0) changed.current();
-            refreshedAt.current = now;
-          } else if (!next.running) {
-            refreshedAt.current = 0;
-          }
-          finishedSeen.current = finished;
-          runningSeen.current = next.running;
-          timer = setTimeout(read, next.running ? SCHEDULE_POLL_MS : SCHEDULE_IDLE_POLL_MS);
-        },
-        (failure: unknown) => {
-          if (isAbort(failure)) return;
-          setError(messageOf(failure));
-          timer = setTimeout(read, runningSeen.current ? SCHEDULE_POLL_MS : SCHEDULE_IDLE_POLL_MS);
-        },
-      );
-    };
-    read();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [poll]);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const { data: schedule, error: pollError, act } = useScanPoll<Schedule>({
+    read: (signal) => getJson<Schedule>(SCHEDULE_URL, signal),
+    isRunning: (next) => next.running,
+    ended: (before, next) => (before.last?.finished_at ?? null) !== (next.last?.finished_at ?? null),
+    onChanged,
+  });
+  const error = actionError ?? pollError;
 
   const scanNow = () => {
-    postJson<Schedule>(`${SCHEDULE_URL}/run`, {}).then(
-      (next) => {
-        setSchedule(next);
-        setError(null);
-        setPoll((previous) => previous + 1);
-      },
-      (failure: unknown) => {
-        if (failure instanceof ApiError && failure.status === 409) {
-          runningSeen.current = true;
-          setSchedule((previous) => (previous === null ? previous : { ...previous, running: true }));
-          setError(null);
-          setPoll((previous) => previous + 1);
-        } else {
-          setError(`Scan now failed: ${messageOf(failure)}`);
-        }
-      },
-    );
+    void act(() => postJson<Schedule>(`${SCHEDULE_URL}/run`, {}), (known) => ({ ...known, running: true })).then((failure) => {
+      setActionError(failure === null ? null : `Scan now failed: ${messageOf(failure)}`);
+    });
   };
 
   return (

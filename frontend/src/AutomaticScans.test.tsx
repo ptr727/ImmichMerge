@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import AutomaticScans, { RUNNING_REFRESH_MS, SCHEDULE_IDLE_POLL_MS, SCHEDULE_POLL_MS, intervalText, tickHeadline, tickLines } from "./AutomaticScans";
+import AutomaticScans, { intervalText, tickHeadline, tickLines } from "./AutomaticScans";
 import type { Schedule, Tick } from "./types";
+import { RUNNING_REFRESH_MS, SCAN_IDLE_POLL_MS as SCHEDULE_IDLE_POLL_MS, SCAN_POLL_MS as SCHEDULE_POLL_MS } from "./useScanPoll";
 
 const TICK: Tick = {
   started_at: "2026-01-01T12:00:00+00:00",
