@@ -1403,7 +1403,7 @@ No `v4.0.0` tag existed yet.
   The tool calls neither route.
 - **The `vector` to `real[]` cast on the 4.0 database image.** It is confirmed on the test database image, with the load time in section 5.
 - **The CLIP detector's machine-learning calls**, `/ping` and `/predict`, in Tier 2 at each tested version, and the `halfvec` to `real[]` cast on `smart_search` at 4.0.
-  Also the detector's accuracy, which the spike measures (section 14, CLIP Detector).
+  Also the detector's accuracy at the default models, since the spike measured one model on one library (section 14, CLIP Detector, Spike Results).
 - **Box scaling onto real images** in Tier 2, on `preview` and `fullsize`, including rotated and edited assets.
 - **`fullsize` availability** for formats a browser cannot display from `original`.
 - **Immich's known merge race reports** (issues #31871, #29587, #31507) before choosing the chunk size.
@@ -1652,7 +1652,7 @@ No machine-learning runtime goes into the image: the tool runs a linear classifi
 Using Immich's service avoids bundling an encoder, but it does not guarantee a match with every stored embedding.
 The model check below verifies that the current encoder matches most stored embeddings before any scan.
 The design comes first and an accuracy spike comes second (The Spike, below).
-So the thresholds below marked "set by the spike" are measured before the full build.
+The spike's measurements set the floors and the threshold below, and Spike Results says why each was chosen.
 
 **Immich facts it rests on.**
 These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-rc.1`, and are the same at both unless stated.
@@ -1740,7 +1740,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   A fifth of the sample is held out by asset, before the four turns are generated.
   All four turns of an asset therefore stay in one split.
   The held-out accuracy is stored with the classifier and shown on the tab.
-  A classifier below a floor accuracy (set by the spike) is not stored, and the scan ends naming its accuracy.
+  A classifier below 50% held-out accuracy is not stored, and the scan ends naming its accuracy.
   So the next scan trains again on a new sample.
 - **Nothing to score.**
   The scan first counts the owner's admitted assets with a `smart_search` row and no edit.
@@ -1750,7 +1750,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   Before it trains or scans, the scan re-encodes unturned previews, sent as fetched.
   It samples up to 20 admitted assets that have a `smart_search` row and no edit.
   It compares each answer to that asset's stored embedding.
-  A median cosine below a floor (set by the spike), or a dimension that differs, ends the scan as a model mismatch.
+  A median cosine below 0.98, the model check's floor, or a dimension that differs, ends the scan as a model mismatch.
   That catches a model or model-file change the config read alone cannot.
   The median is used so that one asset with a stale embedding cannot fail the check.
   A library whose rows mix two model-file revisions passes where most rows match.
@@ -1766,7 +1766,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   The read reuses the face load's binary reader, `postgres_source.BinaryCopyReader` and `float4_array_values`.
   It scores each chunk with the classifier.
   It never holds the whole table.
-  An asset whose classifier output gives "upright" a probability below a threshold (set by the spike) is a candidate.
+  An asset whose classifier output gives "upright" a probability below 0.25 is a candidate.
   An asset carrying any edit is skipped, since its stored embedding may predate the edit.
   Stage 1 is cheap, so every scan scores every such asset again.
   A candidate stage 2 already checked with the current classifier is skipped (State and routes, below), so a later scan confirms only new candidates.
@@ -1887,6 +1887,40 @@ It reports:
 Those results set the floors and the threshold above.
 The spike needs a library with machine learning and smart search on, larger than the Tier 2 corpus.
 That corpus has 50 photos, too few to train and measure on.
+
+**Spike results.**
+
+The spike ran on a real library with `ViT-SO400M-16-SigLIP2-384__webli`, 1,152 dimensions.
+It sampled 2,000 assets, held out 400, and skipped none.
+
+- **Classifier accuracy.**
+  The four-class classifier scored 70.3% on the held-out photos, where chance is 25%.
+  The floor is 50%, well below that, since a smaller model such as `ViT-B-32__openai` may score lower.
+  The floor refuses a training run that failed, rather than ranking models.
+- **Model check.**
+  Every stored embedding matched its re-encoded preview, with a minimum cosine of 1.0000.
+  The floor is 0.98, below what was measured, so rounding or a service on other hardware does not fail the check.
+- **Stage 1.**
+  At a threshold of 0.25, 95.1% of the turned photos were candidates, along with 4.0% of the upright ones.
+  Stored and re-encoded upright embeddings gave the same false-positive rates at every threshold.
+  At 0.20 recall fell to 92.8% for 3.2% false positives, and at 0.30 it rose to 96.4% for 5.5%.
+  Each upright candidate costs stage 2 four encodes, so the threshold sits at that knee.
+- **Stage 2.**
+  It chose the turn that undoes the applied one for 98.5% of the held-out photos.
+  The share is the same at each of the four turns, since the four turns of one photo give stage 2 the same four images.
+  It left 98.5% of the upright photos out of the queue.
+  Correct proposals had a median confidence of 0.999 and a 10th percentile of 0.939.
+  Wrong proposals had a median of 0.457 and a maximum of 0.850.
+  So sorting by confidence puts most wrong proposals after the correct ones.
+  No confidence floor is set, since every proposal is reviewed before it is applied.
+- **Timing.**
+  An encode took 0.161 seconds at the median and 0.192 seconds at the 95th percentile.
+  The first, which loaded the model, took 3.10 seconds.
+  The run took 6,371 seconds, about 3.2 seconds an asset, most of it fetching, decoding, and turning previews.
+  So a scan that trains on 2,000 assets can take over an hour.
+  Confirming 500 candidates takes about five minutes of encoding.
+- **What it did not measure.**
+  It ran one model on one library, so the floors and the threshold may need revisiting for the default models.
 
 ### Review
 
