@@ -361,8 +361,13 @@ def unpack_weights(data: bytes, dimension: int) -> TurnClassifier:
     return TurnClassifier(values[: dimension * 4].reshape(dimension, 4).copy(), values[dimension * 4 :].copy())
 
 
+def _classifier_info(model: str, version: str, holdout_accuracy: float) -> dict[str, Any]:
+    """The classifier shape of the running and the idle document, so the two cannot drift apart."""
+    return {"model": model, "version": version, "holdout_accuracy": holdout_accuracy}
+
+
 def _classifier_json(row: state.ClipClassifier) -> dict[str, Any]:
-    return {"model": row.model_name, "version": row.immich_version, "holdout_accuracy": row.holdout_accuracy}
+    return _classifier_info(row.model_name, row.immich_version, row.holdout_accuracy)
 
 
 class ClipScan:
@@ -747,8 +752,7 @@ class ClipScan:
             len(ids),
             accuracy,
         )
-        info = {"model": plan.model, "version": plan.version, "holdout_accuracy": accuracy}
-        return _Active(classifier, row_id, info)
+        return _Active(classifier, row_id, _classifier_info(plan.model, plan.version, accuracy))
 
     def _score(self, plan: _Plan, active: _Active, count: int) -> list[str]:
         """Stage 1: score each stored embedding in chunks, and return the candidates still worth confirming."""

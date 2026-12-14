@@ -7,6 +7,7 @@ import type { ClipStep, Schedule, Tick } from "./types";
 const SCHEDULE_URL = "/api/orientation/schedule";
 export const SCHEDULE_POLL_MS = 2000;
 export const SCHEDULE_IDLE_POLL_MS = 60_000;
+export const RUNNING_REFRESH_MS = 30_000;
 
 export function intervalText(hours: number): string {
   return hours === 0 ? "off" : `every ${plural(hours, "hour", "hours")}`;
@@ -48,6 +49,7 @@ export default function AutomaticScans({ onChanged }: Props) {
   const [poll, setPoll] = useState(0);
   const finishedSeen = useRef<string | null | undefined>(undefined);
   const runningSeen = useRef(false);
+  const refreshedAt = useRef(0);
   const changed = useRef(onChanged);
   useEffect(() => {
     changed.current = onChanged;
@@ -62,7 +64,16 @@ export default function AutomaticScans({ onChanged }: Props) {
           setSchedule(next);
           setError(null);
           const finished = next.last?.finished_at ?? null;
-          if (finishedSeen.current !== undefined && finishedSeen.current !== finished) changed.current();
+          const now = Date.now();
+          if (finishedSeen.current !== undefined && finishedSeen.current !== finished) {
+            changed.current();
+            refreshedAt.current = now;
+          } else if (next.running && now - refreshedAt.current >= RUNNING_REFRESH_MS) {
+            if (refreshedAt.current !== 0) changed.current();
+            refreshedAt.current = now;
+          } else if (!next.running) {
+            refreshedAt.current = 0;
+          }
           finishedSeen.current = finished;
           runningSeen.current = next.running;
           timer = setTimeout(read, next.running ? SCHEDULE_POLL_MS : SCHEDULE_IDLE_POLL_MS);

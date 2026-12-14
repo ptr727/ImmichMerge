@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import AutomaticScans, { SCHEDULE_IDLE_POLL_MS, SCHEDULE_POLL_MS, intervalText, tickHeadline, tickLines } from "./AutomaticScans";
+import AutomaticScans, { RUNNING_REFRESH_MS, SCHEDULE_IDLE_POLL_MS, SCHEDULE_POLL_MS, intervalText, tickHeadline, tickLines } from "./AutomaticScans";
 import type { Schedule, Tick } from "./types";
 
 const TICK: Tick = {
@@ -160,6 +160,21 @@ describe("AutomaticScans", () => {
     });
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("refreshes the grid every 30 seconds while a tick runs, and not before", async () => {
+    serve(schedule({ running: true }));
+    const onChanged = vi.fn();
+    render(<AutomaticScans onChanged={onChanged} />);
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("A scan is running"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RUNNING_REFRESH_MS - 3000);
+    });
+    expect(onChanged).not.toHaveBeenCalled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(onChanged).toHaveBeenCalledTimes(1);
   });
 
   it("sees a tick that ran in the background by polling every minute, and refreshes the grid once", async () => {
