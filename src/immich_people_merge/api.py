@@ -243,6 +243,7 @@ def build_status(deps: Dependencies) -> dict[str, Any]:
             "schema_ok": database.schema_ok,
             "missing": database.missing,
             "counts": database.counts,
+            "smart_search": database.smart_search,
             "error": database.error,
         },
     }

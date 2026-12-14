@@ -62,7 +62,8 @@ class Encodes:
 
     `stored` is each asset's embedding from the database. `as_fetched` is the encode of its preview as fetched.
     `turns[i, r]` is the encode of the preview turned clockwise by `r` quarter turns.
-    `seconds` is the time of every `/predict` call in the order made, the first call being the model load.
+    `seconds` is the time of every `/predict` call in the order made.
+    The first call may load the model, unless the service already holds it.
     """
 
     asset_ids: list[str]
@@ -249,7 +250,7 @@ def render(m: Measurements, model: str, sampled: int, skipped: dict[str, int], t
             )
     out += ["", "## Timing", ""]
     first = "n/a" if m.encode_first is None else f"{m.encode_first:.2f} s"
-    out.append(f"- first encode (model load): {first}")
+    out.append(f"- first encode (includes the model load unless it was already loaded): {first}")
     if m.encode_rest is not None:
         r = m.encode_rest
         out.append(f"- later encodes: median {r['median']:.3f} s, p95 {r['p95']:.3f} s, max {r['max']:.3f} s")
