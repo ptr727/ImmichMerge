@@ -185,3 +185,14 @@ def test_a_queue_answer_of_an_unknown_shape_fails_the_check(monkeypatch: pytest.
         tier2.queue_load([{"name": "smartSearch"}])
     with pytest.raises(tier2.CheckFailed):
         tier2.queue_load([])
+
+
+@pytest.mark.parametrize("name", ["smartSearch", "faceDetection", "facialRecognition"])
+def test_a_failed_face_or_smart_search_job_fails_the_drain_check_at_once(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    tier2 = importlib.import_module("tier2")
+    with pytest.raises(tier2.CheckFailed, match=f"{name} reports 2 failed"):
+        tier2.queue_load([queue("backgroundTask"), queue(name, failed=2)])
+    assert tier2.queue_load([queue("backgroundTask", failed=4)]) == 0

@@ -355,9 +355,14 @@ def queue_load(queues: list[dict[str, Any]]) -> int:
     """The jobs still to do: active and waiting in every queue, and delayed in the face and smart search queues.
 
     A scheduled job of another queue may sit delayed for hours, but a delayed face or smart search job is work to do.
+    A failed face or smart search job never finishes, so it raises CheckFailed naming the queue and the count.
     """
     if not queues or not all("statistics" in queue for queue in queues):
         raise CheckFailed("GET /api/queues answered a shape the harness does not know")
+    for q in queues:
+        failed = int(q["statistics"]["failed"])
+        if q["name"] in DELAYED_COUNTS and failed > 0:
+            raise CheckFailed(f"queue {q['name']} reports {failed} failed jobs")
     return sum(
         int(q["statistics"]["active"])
         + int(q["statistics"]["waiting"])
@@ -627,7 +632,10 @@ def build_parser(versions: dict[str, VersionSpec]) -> argparse.ArgumentParser:
         "--start-timeout", type=float, default=600.0, help="bound on the server and database coming up, in seconds"
     )
     parser.add_argument(
-        "--drain-timeout", type=float, default=1800.0, help="bound on detection and recognition finishing, in seconds"
+        "--drain-timeout",
+        type=float,
+        default=1800.0,
+        help="bound on detection, recognition, and smart search finishing, in seconds",
     )
     parser.add_argument("--suite-timeout", type=float, default=900.0, help="bound on one pytest run, in seconds")
     parser.add_argument(

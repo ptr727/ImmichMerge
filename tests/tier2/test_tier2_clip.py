@@ -8,12 +8,16 @@ import psycopg
 import pytest
 from conftest import Tier2
 
-from immich_people_merge.clip_detector import cosine_rows
-from immich_people_merge.clip_scan import MODEL_CHECK_FLOOR, PostgresClipReads, encode_asset
+from immich_people_merge.clip_detector import median_cosine
+from immich_people_merge.clip_scan import (
+    MODEL_CHECK_FLOOR,
+    MODEL_CHECK_MINIMUM,
+    MODEL_CHECK_SAMPLE,
+    PostgresClipReads,
+    encode_asset,
+)
 from immich_people_merge.face_settings import lookup
 from immich_people_merge.immich_client import ImmichClient, MachineLearningClient
-
-CHECKED_ASSETS = 5
 
 
 @pytest.fixture
@@ -76,21 +80,24 @@ def test_the_real_array_read_streams_a_row_for_each_corpus_asset(
 
 
 def test_the_models_stored_and_fresh_embeddings_agree_above_the_model_check_floor(
-    service: MachineLearningClient, client: ImmichClient, reads: PostgresClipReads, model: str, tier2: Tier2
+    service: MachineLearningClient, client: ImmichClient, reads: PostgresClipReads, model: str
 ) -> None:
-    ids = list(tier2.assets.values())[:CHECKED_ASSETS]
+    ids = reads.sample(MODEL_CHECK_SAMPLE)
+    assert len(ids) >= MODEL_CHECK_MINIMUM
     chunk = reads.read(ids)
-    assert sorted(chunk.ids) == sorted(ids)
-    fresh: list[Any] = []
-    for asset_id in chunk.ids:
+    stored = dict(zip(chunk.ids, chunk.matrix, strict=True))
+    assert len(stored) >= MODEL_CHECK_MINIMUM
+    fresh: dict[str, Any] = {}
+    for asset_id in stored:
         found = encode_asset(
-            lambda asset: client.asset_image(asset, "preview").content,
+            lambda asset: client.asset_image(asset, "preview", edited=True).content,
             lambda image: service.encode(image, model),
             asset_id,
             as_fetched=True,
             turns=0,
         )
         assert found.as_fetched is not None
-        fresh.append(found.as_fetched)
-    cosines = cosine_rows(chunk.matrix, np.stack(fresh))
-    assert float(np.median(cosines)) >= MODEL_CHECK_FLOOR
+        fresh[asset_id] = found.as_fetched
+    assert len(fresh) >= MODEL_CHECK_MINIMUM
+    median = median_cosine(np.stack([stored[i] for i in fresh]), np.stack(list(fresh.values())))
+    assert median >= MODEL_CHECK_FLOOR
