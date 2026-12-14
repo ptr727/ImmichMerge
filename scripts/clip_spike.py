@@ -26,31 +26,35 @@ from numpy.typing import NDArray
 
 from immich_people_merge import interrupt
 from immich_people_merge.clip_detector import (
-    ImageDecodeError,
     choose_turn,
     cosine_rows,
     median_cosine,
     split_assets,
     train,
     turn_label,
-    turned_pngs,
+)
+from immich_people_merge.clip_scan import (
+    SKIP_RUN_LIMIT,
+    TRAINING_MINIMUM,
+    TRAINING_SAMPLE,
+    AssetSkippedError,
+    ScanEndedError,
+    disabled_setting,
+    encode_asset,
 )
 from immich_people_merge.config import load_environment
 from immich_people_merge.face_settings import lookup
 from immich_people_merge.immich_client import (
     ImmichClient,
     ImmichError,
-    MachineLearningAssetError,
     MachineLearningClient,
     MachineLearningError,
-    MachineLearningServiceError,
     choose_ml_url,
 )
 from immich_people_merge.postgres_source import SmartSearchReads
 
-MIN_ASSETS = 100
-SKIP_RUN_LIMIT = 10
-DEFAULT_SAMPLE = 2000
+MIN_ASSETS = TRAINING_MINIMUM
+DEFAULT_SAMPLE = TRAINING_SAMPLE
 THRESHOLDS = [round(0.05 * step, 2) for step in range(1, 20)]
 COSINE_FLOORS = (0.90, 0.95, 0.98, 0.99)
 READ_CHUNK = 500
@@ -299,19 +303,12 @@ def collect(
             reason = "no stored row"
         else:
             try:
-                preview = fetch(asset_id)
-                pngs = turned_pngs(preview)
-                vectors = [timed(preview), *(timed(png) for png in pngs)]
-            except ImmichError as error:
-                if error.status is None:
-                    raise RunEndedError(f"Immich failed: {error}") from error
-                reason = "immich refused the preview"
-            except ImageDecodeError:
-                reason = "undecodable preview"
-            except MachineLearningAssetError:
-                reason = "service refused the image"
-            except MachineLearningServiceError as error:
-                raise RunEndedError(f"The machine-learning service failed: {error}") from error
+                got = encode_asset(fetch, timed, asset_id, as_fetched=True, turns=4)
+                vectors = [cast("NDArray[np.float32]", got.as_fetched), *got.turns]
+            except AssetSkippedError as skip:
+                reason = skip.reason
+            except ScanEndedError as error:
+                raise RunEndedError(str(error)) from error
         if reason is not None:
             skipped[reason] = skipped.get(reason, 0) + 1
             in_a_row += 1
@@ -383,10 +380,10 @@ def run(args: argparse.Namespace) -> int:
         except ImmichError as error:
             print(f"Immich refused a read: {error}", file=sys.stderr)
             return 1
-        for name in ("machineLearning.enabled", "machineLearning.clip.enabled"):
-            if lookup(config, tuple(name.split("."))) is not True:
-                print(f"The setting {name} is off, so there is nothing to encode with", file=sys.stderr)
-                return 1
+        off = disabled_setting(config)
+        if off is not None:
+            print(f"The setting {off} is off, so there is nothing to encode with", file=sys.stderr)
+            return 1
         model = args.model or lookup(config, ("machineLearning", "clip", "modelName"))
         if not isinstance(model, str) or not model:
             print("No CLIP model name: pass --model", file=sys.stderr)

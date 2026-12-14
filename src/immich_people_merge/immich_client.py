@@ -370,7 +370,10 @@ class MachineLearningClient:
     """The machine-learning service's two routes, bound to its URL, sending no credential since it checks none."""
 
     def __init__(self, base_url: str, transport: httpx.BaseTransport | None = None) -> None:
-        self._http = httpx.Client(base_url=base_url, timeout=READ_TIMEOUT, limits=ML_LIMITS, transport=transport)
+        try:
+            self._http = httpx.Client(base_url=base_url, timeout=READ_TIMEOUT, limits=ML_LIMITS, transport=transport)
+        except httpx.InvalidURL as error:
+            raise MachineLearningServiceError(f"The service URL {base_url!r} is not a valid URL") from error
 
     def close(self) -> None:
         """Release the connection pool."""
@@ -435,22 +438,28 @@ def choose_ml_url(
     """The service URL a scan uses, trailing slashes removed.
 
     A non-blank override is the only candidate. Otherwise the configured URLs are tried in order and the first
-    whose ping answers wins. The error names every URL tried.
+    whose ping answers wins. The error names every URL tried with its own reason.
     """
     forced = clean_url(override)
     candidates = [forced] if forced else [url for url in map(clean_url, configured) if url]
     if not candidates:
         raise MachineLearningServiceError("No machine-learning service URL is configured")
+    failures: list[str] = []
     for url in candidates:
-        client = MachineLearningClient(url, transport)
+        try:
+            client = MachineLearningClient(url, transport)
+        except MachineLearningError:
+            failures.append(f"{url} (not a valid URL)")
+            continue
         try:
             client.ping()
-        except MachineLearningError:
+        except MachineLearningError as error:
+            failures.append(f"{url} ({error})")
             continue
         finally:
             client.close()
         return url
-    raise MachineLearningServiceError(f"No machine-learning service answered its ping at: {', '.join(candidates)}")
+    raise MachineLearningServiceError(f"No machine-learning service answered at: {', '.join(failures)}")
 
 
 def _edit_list(body: dict[str, Any], path: str) -> list[dict[str, Any]]:

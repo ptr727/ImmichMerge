@@ -90,6 +90,10 @@ function DatabaseCard({ status }: { status: Status }) {
         <Badge ok={database.schema_ok}>{database.schema_ok ? "pass" : "fail"}</Badge>
       </Row>
       {database.missing.length > 0 && <Chips items={database.missing} />}
+      {database.smart_search === "missing" && <Note>The smart_search table is missing from Immich's database, so the CLIP scan is unavailable.</Note>}
+      {database.smart_search === "not_granted" && (
+        <Note>The role cannot read smart_search, so the CLIP scan is refused. Run GRANT SELECT ON smart_search TO peoplemerge_ro;.</Note>
+      )}
       {Object.entries(database.counts).map(([name, count]) => (
         <Row key={name} label={name.replaceAll("_", " ")}>
           {formatCount(count)}

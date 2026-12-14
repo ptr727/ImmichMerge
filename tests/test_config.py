@@ -127,3 +127,11 @@ def test_a_hand_edit_past_the_cap_keeps_the_last_good_settings(tmp_path: Path) -
     assert store.get().default_distance_cap == 0.4
     assert store.error is not None
     assert "default_distance_cap" in store.error
+
+
+def test_the_machine_learning_url_is_cleaned_and_empty_means_unset() -> None:
+    assert load_environment({"PEOPLEMERGE_ML_URL": " http://ml.example.invalid:3003/ "}).ml_url == (
+        "http://ml.example.invalid:3003"
+    )
+    assert load_environment({"PEOPLEMERGE_ML_URL": "  "}).ml_url is None
+    assert load_environment({}).ml_url is None

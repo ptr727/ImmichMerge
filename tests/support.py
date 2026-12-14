@@ -2,7 +2,8 @@
 
 import signal
 import socket
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -18,6 +19,14 @@ from immich_people_merge.workbench import Workbench
 URL = "http://immich-server.example.invalid:2283"
 KEY = "user-key"
 ALL_PERMISSIONS = ["person.read", "person.merge", "face.read", "face.update", "asset.view", "asset.download"]
+
+
+def wait_for(condition: Callable[[], bool], seconds: float = 10.0) -> None:
+    """Poll until the condition holds, failing the test where it does not within `seconds`."""
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline, "the condition did not come true"
+        time.sleep(0.01)
 
 
 def free_port() -> int:

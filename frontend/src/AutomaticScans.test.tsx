@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import AutomaticScans, { SCHEDULE_IDLE_POLL_MS, SCHEDULE_POLL_MS, intervalText, tickHeadline, tickLines } from "./AutomaticScans";
+import AutomaticScans, { RUNNING_REFRESH_MS, SCHEDULE_IDLE_POLL_MS, SCHEDULE_POLL_MS, intervalText, tickHeadline, tickLines } from "./AutomaticScans";
 import type { Schedule, Tick } from "./types";
 
 const TICK: Tick = {
@@ -93,6 +93,13 @@ describe("AutomaticScans", () => {
     expect(tickLines({ ...TICK, steps: { duplicates: { skipped: "A duplicate scan is already running" } } })).toEqual(["Duplicate scan skipped: A duplicate scan is already running"]);
   });
 
+  it("shows the CLIP step as skipped, finished, or failed with its error", () => {
+    const line = (clip: object) => tickLines({ ...TICK, steps: { clip } });
+    expect(line({ skipped: "The CLIP scan is not configured" })).toEqual(["CLIP scan skipped: The CLIP scan is not configured"]);
+    expect(line({ state: "finished", added: 3, updated: 2, kept: 1, error: null })).toEqual(["CLIP scan finished, 3 added, 2 updated, 1 kept"]);
+    expect(line({ state: "failed", added: 0, updated: 0, kept: 0, error: "Model mismatch" })).toEqual(["CLIP scan failed, 0 added, 0 updated, 0 kept: Model mismatch"]);
+  });
+
   it("words the pairs left unscored and the first failure of the duplicate step", () => {
     const failed: Tick = { ...TICK, steps: { duplicates: { pairs: 5, added: 1, updated: 0, kept: 0, unscored: 2, error: "Immich refused the read" } } };
     expect(tickLines(failed)).toEqual([
@@ -153,6 +160,21 @@ describe("AutomaticScans", () => {
     });
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("refreshes the grid every 30 seconds while a tick runs, and not before", async () => {
+    serve(schedule({ running: true }));
+    const onChanged = vi.fn();
+    render(<AutomaticScans onChanged={onChanged} />);
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("A scan is running"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RUNNING_REFRESH_MS - 3000);
+    });
+    expect(onChanged).not.toHaveBeenCalled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(onChanged).toHaveBeenCalledTimes(1);
   });
 
   it("sees a tick that ran in the background by polling every minute, and refreshes the grid once", async () => {

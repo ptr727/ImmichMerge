@@ -4,16 +4,18 @@ One daemon thread runs a tick after startup and then one interval after each tic
 A tick skips itself while Immich's queue status shows it busy, and otherwise runs each step of `ScanSchedule` in order.
 It never uses the run slot, so a merge or an apply run goes on beside it.
 The schedule's run state is held in memory, and only the watermark is stored, in `state.db`.
-`STEPS` lists the tick's steps in order, and a later source, the CLIP scan, joins by appending its own.
+`STEPS` lists the tick's steps in order: duplicates, search, and the CLIP scan last.
 """
 
 import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from immich_people_merge import state
+from immich_people_merge.clip_scan import STOP_JOIN_SECONDS, ClipScan
 from immich_people_merge.immich_client import ImmichError
 from immich_people_merge.orientation import (
     SEARCH_PRESET_LIMIT,
@@ -26,7 +28,7 @@ from immich_people_merge.orientation import (
 )
 
 FIRST_TICK_DELAY = timedelta(minutes=5)
-STOP_JOIN_SECONDS = 5.0
+CLIP_NOT_CONFIGURED = "The CLIP scan is not configured"
 TickStep = Callable[["TickContext"], tuple[str, Any]]
 
 
@@ -49,8 +51,15 @@ def watermark_text(moment: datetime) -> str:
 class TickContext:
     """What the steps of one tick share: its queue, the filter for its searches, and the watermark it may store."""
 
-    def __init__(self, queue: Orientation, search_filter: dict[str, Any] | None, newest: str | None) -> None:
+    def __init__(
+        self,
+        queue: Orientation,
+        search_filter: dict[str, Any] | None,
+        newest: str | None,
+        clip: ClipScan | None = None,
+    ) -> None:
         self.queue = queue
+        self.clip = clip
         self.search_filter = search_filter
         self.newest = newest
         self.partial: dict[str, Any] = {}
@@ -75,7 +84,26 @@ def search_step(context: TickContext) -> tuple[str, Any]:
     return "search", results
 
 
-STEPS: list[TickStep] = [duplicates_step, search_step]
+def clip_step(context: TickContext) -> tuple[str, Any]:
+    """One CLIP scan, run to its end, with the scan's state document as its answer.
+
+    The step never fails the tick, since the watermark covers only the search step's window before it.
+    A start that is refused or fails is recorded as skipped with its reason, a 409, a 503, a 502, or any other error.
+    A scan that ends, finished, stopped, or failed, is recorded as its state document.
+    A persistent failure such as a model mismatch therefore never stalls the watermark.
+    """
+    scan = context.clip
+    if scan is None:
+        return "clip", {"skipped": CLIP_NOT_CONFIGURED}
+    try:
+        handle = scan.begin()
+    except Exception as error:
+        return "clip", {"skipped": _reason(error)}
+    handle.join()
+    return "clip", handle.final or scan.document()
+
+
+STEPS: list[TickStep] = [duplicates_step, search_step, clip_step]
 
 
 class ScanSchedule:
@@ -95,6 +123,7 @@ class ScanSchedule:
         steps: list[TickStep] | None = None,
         clock: Callable[[], datetime] = utc_now,
         first_delay: timedelta = FIRST_TICK_DELAY,
+        clip: ClipScan | None = None,
     ) -> None:
         self._config_dir = config_dir
         self._interval = timedelta(hours=interval_hours)
@@ -104,6 +133,7 @@ class ScanSchedule:
         self._steps = STEPS if steps is None else steps
         self._clock = clock
         self._first_delay = first_delay
+        self._clip = clip
         self._stopped = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
@@ -129,8 +159,8 @@ class ScanSchedule:
         self._thread = threading.Thread(target=self._loop, name="orientation-schedule", daemon=True)
         self._thread.start()
 
-    def stop(self) -> None:
-        """Wake the waiting thread at once, and wait up to `STOP_JOIN_SECONDS` for each tick in progress.
+    def stop(self, timeout: float = STOP_JOIN_SECONDS) -> None:
+        """Wake the waiting thread at once, and wait up to `timeout` seconds in all for each tick in progress.
 
         That covers the loop's own tick and a Scan now tick alike.
         """
@@ -139,9 +169,10 @@ class ScanSchedule:
         with self._guard:
             threads = [self._thread, self._manual]
             self._thread = self._manual = None
+        deadline = time.monotonic() + timeout
         for thread in threads:
             if thread is not None:
-                thread.join(STOP_JOIN_SECONDS)
+                thread.join(max(0.0, deadline - time.monotonic()))
 
     def _loop(self) -> None:
         """Wait until the current next run time, re-reading it whenever a tick or shutdown wakes this thread."""
@@ -228,6 +259,7 @@ class ScanSchedule:
             self._queue,
             None if stored is None else {"createdAfter": stored},
             None if newest is None else watermark_text(newest),
+            self._clip,
         )
         steps: dict[str, Any] = {}
         try:

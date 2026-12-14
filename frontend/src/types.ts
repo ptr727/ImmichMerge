@@ -41,6 +41,7 @@ export interface Status {
     reachable: boolean;
     schema_ok: boolean;
     missing: string[];
+    smart_search?: "granted" | "missing" | "not_granted";
     counts: Record<string, number>;
     error: string | null;
   };
@@ -308,7 +309,7 @@ export type ActiveRun = MergeRun | OrientationRun | HeldRun;
 export type OtherRun = Exclude<ActiveRun, MergeRun>;
 
 // The Orientation tab (docs/DESIGN.md section 14).
-export type SuspectSource = "duplicates" | "import" | "search" | "flag";
+export type SuspectSource = "duplicates" | "clip" | "import" | "search" | "flag";
 export type SuspectStatus = "pending" | "dismissed" | "fixed" | "partner fixed";
 export type FaceFilter = "any" | "at-most-one" | "none";
 // A clockwise quarter turn that makes the photo upright as its edited preview shows it.
@@ -380,6 +381,16 @@ export interface SearchStep extends SearchResult {
 export interface TickSteps {
   duplicates?: ScanResult | { skipped: string };
   search?: SearchStep[];
+  clip?: ClipStep;
+}
+
+export interface ClipStep {
+  state?: string;
+  added?: number;
+  updated?: number;
+  kept?: number;
+  error?: string | null;
+  skipped?: string;
 }
 
 export interface Tick {

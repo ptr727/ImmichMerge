@@ -499,7 +499,7 @@ for (const size of sizes) {
       await page.unroute("**/api/orientation/fixed?**");
 
       await page.route("**/api/orientation/suspects?**", (route) =>
-        route.fulfill({ json: { total: 0, counts: { source: { duplicates: 0, import: 0, search: 0, flag: 0 }, status: { pending: 0, dismissed: 0, fixed: 0, "partner fixed": 0 } }, suspects: [] } }),
+        route.fulfill({ json: { total: 0, counts: { source: { duplicates: 0, clip: 0, import: 0, search: 0, flag: 0 }, status: { pending: 0, dismissed: 0, fixed: 0, "partner fixed": 0 } }, suspects: [] } }),
       );
       await page.reload();
       await page.getByTestId("suspects-empty").waitFor();

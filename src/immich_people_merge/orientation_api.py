@@ -12,6 +12,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
+from immich_people_merge.clip_scan import ClipScan
 from immich_people_merge.immich_client import SMART_SEARCH_MAX
 from immich_people_merge.merge import RunRefused
 from immich_people_merge.orientation import (
@@ -69,10 +70,11 @@ class ApplyBody(_Body):
     items: Annotated[list[ApplyItem], Field(min_length=1, max_length=ASSET_IDS_MAX)]
 
 
-def build_router(orientation: Callable[[], Orientation], schedule: ScanSchedule) -> APIRouter:
+def build_router(orientation: Callable[[], Orientation], schedule: ScanSchedule, clip: ClipScan) -> APIRouter:
     """The suspect routes over the queue `orientation` returns, which raises an HTTP error while unconfigured.
 
     The schedule routes answer while unconfigured, where a tick records itself as skipped.
+    The CLIP routes answer 503 while unconfigured, as every route but the schedule's does.
     """
     router = APIRouter(prefix="/api/orientation")
 
@@ -99,6 +101,21 @@ def build_router(orientation: Callable[[], Orientation], schedule: ScanSchedule)
     @router.post("/scan")
     def scan(_body: ScanBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         return run(lambda queue: queue.scan_duplicates())
+
+    @router.post("/clip", status_code=202)
+    def start_clip(_body: _Body) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        try:
+            return clip.start()
+        except SuspectError as error:
+            raise HTTPException(status_code=error.status, detail=error.detail) from error
+
+    @router.get("/clip")
+    def get_clip() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        return run(lambda _queue: clip.document())
+
+    @router.post("/clip/stop")
+    def stop_clip(_body: _Body) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        return run(lambda _queue: clip.stop())
 
     @router.post("/search")
     def search(body: SearchBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]

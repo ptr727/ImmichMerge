@@ -46,11 +46,11 @@ from immich_people_merge.state import EditChange, NewChange, Proposal, Suspect
 from immich_people_merge.tested_versions import stores_pre_edit, write_refusal
 from immich_people_merge.workbench import journal_space, journaled_by, matching_change
 
-Source = Literal["duplicates", "import", "search", "flag"]
+Source = Literal["duplicates", "clip", "import", "search", "flag"]
 Status = Literal["pending", "dismissed", "fixed", "partner fixed"]
 FaceFilter = Literal["any", "at-most-one", "none"]
 
-SOURCES: tuple[Source, ...] = ("duplicates", "import", "search", "flag")
+SOURCES: tuple[Source, ...] = ("duplicates", "clip", "import", "search", "flag")
 STATUSES: tuple[Status, ...] = ("pending", "dismissed", "fixed", "partner fixed")
 TURNS = (90, 180, 270)
 ASSET_IDS_MAX = 100_000
@@ -239,6 +239,19 @@ class _PostgresSession:
         return found
 
 
+def resolve_owner_id(resolve: Callable[[], str]) -> str:
+    """The key's owner id, or a `ReadFailedError` saying why it could not be looked up."""
+    try:
+        return check_uuid(resolve(), "the owner id")
+    except (OwnerLookupError, ValueError) as error:
+        raise ReadFailedError(str(error)) from error
+
+
+def database_failure(error: psycopg.Error) -> ReadFailedError:
+    """The one read failure a database outage becomes, so every read of Immich's database words it alike."""
+    return ReadFailedError(f"Reading Immich's database failed: {type(error).__name__}")
+
+
 class PostgresSuspectReads:
     """The production reads, over a read-only session for the key's owner.
 
@@ -252,15 +265,12 @@ class PostgresSuspectReads:
 
     @contextmanager
     def open(self) -> Generator[SuspectSession]:
-        try:
-            owner = check_uuid(self._resolve(), "the owner id")
-        except (OwnerLookupError, ValueError) as error:
-            raise ReadFailedError(str(error)) from error
+        owner = resolve_owner_id(self._resolve)
         try:
             with connect_read_only(self._url) as conn:
                 yield _PostgresSession(conn, owner)
         except psycopg.Error as error:
-            raise ReadFailedError(f"Reading Immich's database failed: {type(error).__name__}") from error
+            raise database_failure(error) from error
 
 
 def fixed_assets(changes: Mapping[str, Sequence[EditChange]], edits: Mapping[str, Edits]) -> set[str]:
@@ -1123,6 +1133,16 @@ class Orientation:
             "unscored": unscored,
             "error": error,
         }
+
+    def turn_takers(self, asset_ids: Sequence[str]) -> tuple[list[str], set[str]]:
+        """The ids whose queue row could take a proposed turn, in order, and the live set of fixed assets among them.
+
+        A candidate with no row, or a pending row with no turn, takes one. The CLIP scan confirms only those.
+        """
+        rows = {row.asset_id: row for row in state.suspects(self._config_dir)}
+        with self._reads.open() as session:
+            fixed = self._fixed(session, set(asset_ids))
+        return [asset_id for asset_id in asset_ids if _takes_turn(rows.get(asset_id), asset_id, fixed)], fixed
 
     def search(self, prompt: str, limit: int, search_filter: dict[str, Any] | None = None) -> dict[str, Any]:
         """Queue the images a smart search ranks first, with no proposed turn.

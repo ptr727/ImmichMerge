@@ -14,18 +14,23 @@ from immich_people_merge.state import (
     add_suspects,
     asset_changes,
     change_mark,
+    clip_checked_ids,
+    clip_classifier,
     finish_merge,
     flag_suspect,
     get_merge,
     interrupt_open_merges,
     is_queued,
+    latest_clip_classifier,
     list_merges,
     open_state,
+    record_clip_check,
     save_merge_results,
     schedule_watermark,
     set_schedule_watermark,
     set_suspect_status,
     start_merge,
+    store_clip_classifier,
     suspects,
 )
 
@@ -49,6 +54,8 @@ def test_migration_is_idempotent(tmp_path: Path) -> None:
         "asset_edit_changes",
         "immich_job_requests",
         "orientation_schedule",
+        "clip_classifiers",
+        "clip_checks",
     } <= tables
 
 
@@ -444,3 +451,83 @@ def test_landed_changes_are_those_that_may_have_reached_immich_newest_first(tmp_
     }
     assert summary(asset_changes(tmp_path, [ASSET_B])) == {ASSET_B: [(third, None)]}
     assert asset_changes(tmp_path, []) == {}
+
+
+def test_migration_five_adds_the_clip_tables(tmp_path: Path) -> None:
+    with closing(open_state(tmp_path)) as conn:
+        classifiers = columns_of(conn, "clip_classifiers")
+        checks = columns_of(conn, "clip_checks")
+    assert classifiers == [
+        "id",
+        "model_name",
+        "immich_version",
+        "dimension",
+        "weights",
+        "reference_json",
+        "sample_count",
+        "holdout_accuracy",
+        "trained_at",
+    ]
+    assert checks == ["asset_id", "classifier_id", "best_turn", "confidence", "checked_at"]
+
+
+def store(config_dir: Path, version: str = "3.4.2", accuracy: float = 0.7) -> int:
+    return store_clip_classifier(config_dir, "model-a", version, 4, b"w", "{}", 100, accuracy)
+
+
+def test_a_new_classifier_replaces_the_old_one_of_its_key_with_its_checks(tmp_path: Path) -> None:
+    assert clip_classifier(tmp_path, "model-a", "3.4.2") is None
+    first = store(tmp_path)
+    other = store(tmp_path, "4.0.0")
+    mark = change_mark(tmp_path)
+    record_clip_check(tmp_path, first, ASSET_A, 0, None, None, set(), mark)
+    record_clip_check(tmp_path, other, ASSET_A, 0, None, None, set(), mark)
+    second = store(tmp_path, accuracy=0.8)
+    found = clip_classifier(tmp_path, "model-a", "3.4.2")
+    assert found is not None
+    assert (found.id, found.holdout_accuracy, found.weights) == (second, 0.8, b"w")
+    assert clip_checked_ids(tmp_path, first) == set()
+    assert clip_checked_ids(tmp_path, other) == {ASSET_A}
+    latest = latest_clip_classifier(tmp_path)
+    assert latest is not None
+    assert latest.id == second
+
+
+def test_a_check_and_its_proposal_land_together_and_a_kept_proposal_leaves_no_check(tmp_path: Path) -> None:
+    classifier = store(tmp_path)
+    mark = change_mark(tmp_path)
+    proposal = Proposal(ASSET_A, "clip", None, 90, 0.9)
+    assert record_clip_check(tmp_path, classifier, ASSET_A, 90, 0.9, proposal, set(), mark) == "added"
+    assert [(row.asset_id, row.source, row.proposed_turn) for row in suspects(tmp_path)] == [(ASSET_A, "clip", 90)]
+    assert clip_checked_ids(tmp_path, classifier) == {ASSET_A}
+    assert (
+        record_clip_check(
+            tmp_path, classifier, ASSET_B, 180, 0.9, Proposal(ASSET_B, "clip", None, 180, 0.9), {ASSET_B}, mark
+        )
+        == "kept"
+    )
+    assert clip_checked_ids(tmp_path, classifier) == {ASSET_A}
+    assert record_clip_check(tmp_path, classifier, ASSET_B, 0, None, None, set(), mark) is None
+    assert clip_checked_ids(tmp_path, classifier) == {ASSET_A, ASSET_B}
+    other = Proposal("00000000-0000-4000-8000-0000000000c4", "clip", None, 270, 0.5)
+    journal_change(tmp_path, other.asset_id, "verified")
+    assert record_clip_check(tmp_path, classifier, other.asset_id, 270, 0.5, other, set(), mark) == "kept"
+    assert other.asset_id not in clip_checked_ids(tmp_path, classifier)
+
+
+def test_a_check_that_fails_to_write_rolls_its_proposal_back(tmp_path: Path) -> None:
+    classifier = store(tmp_path)
+    mark = change_mark(tmp_path)
+    with pytest.raises(sqlite3.IntegrityError):
+        record_clip_check(tmp_path, classifier, ASSET_A, 45, 0.9, Proposal(ASSET_A, "clip", None, 90, 0.9), set(), mark)
+    assert suspects(tmp_path) == []
+    assert clip_checked_ids(tmp_path, classifier) == set()
+
+
+def test_an_asset_with_a_change_journaled_since_the_mark_gets_no_check_even_for_turn_zero(tmp_path: Path) -> None:
+    classifier = store(tmp_path)
+    mark = change_mark(tmp_path)
+    journal_change(tmp_path, ASSET_A, "verified")
+    assert record_clip_check(tmp_path, classifier, ASSET_A, 0, None, None, set(), mark) is None
+    assert record_clip_check(tmp_path, classifier, ASSET_B, 0, None, None, set(), mark) is None
+    assert clip_checked_ids(tmp_path, classifier) == {ASSET_B}

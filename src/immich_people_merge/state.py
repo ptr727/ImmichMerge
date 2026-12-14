@@ -87,6 +87,28 @@ MIGRATIONS: list[str] = [
         updated_at TEXT NOT NULL
     );
     """,
+    """
+    CREATE TABLE clip_classifiers (
+        id INTEGER PRIMARY KEY,
+        model_name TEXT NOT NULL,
+        immich_version TEXT NOT NULL,
+        dimension INTEGER NOT NULL,
+        weights BLOB NOT NULL,
+        reference_json TEXT NOT NULL,
+        sample_count INTEGER NOT NULL,
+        holdout_accuracy REAL NOT NULL,
+        trained_at TEXT NOT NULL
+    );
+    CREATE INDEX clip_classifiers_key ON clip_classifiers (model_name, immich_version, id);
+    CREATE TABLE clip_checks (
+        asset_id TEXT NOT NULL,
+        classifier_id INTEGER NOT NULL REFERENCES clip_classifiers (id),
+        best_turn INTEGER NOT NULL CHECK (best_turn IN (0, 90, 180, 270)),
+        confidence REAL,
+        checked_at TEXT NOT NULL,
+        PRIMARY KEY (asset_id, classifier_id)
+    );
+    """,
 ]
 
 
@@ -940,3 +962,113 @@ def unpair(config_dir: Path, asset_ids: list[str]) -> list[str]:
                 (stamp, asset_id, asset_id),
             )
     return changed
+
+
+@dataclass(frozen=True)
+class ClipClassifier:
+    """One stored CLIP turn classifier, with its weights as the little-endian float64 bytes the scan packs."""
+
+    id: int
+    model_name: str
+    immich_version: str
+    dimension: int
+    weights: bytes
+    reference_json: str
+    sample_count: int
+    holdout_accuracy: float
+    trained_at: str
+
+
+_CLASSIFIER_COLUMNS = (
+    "id, model_name, immich_version, dimension, weights, reference_json, sample_count, holdout_accuracy, trained_at"
+)
+
+
+def clip_classifier(config_dir: Path, model_name: str, immich_version: str) -> ClipClassifier | None:
+    """The newest classifier stored for the model and server version, or None where there is none."""
+    with closing(open_state(config_dir)) as conn:
+        row = conn.execute(
+            f"SELECT {_CLASSIFIER_COLUMNS} FROM clip_classifiers WHERE model_name = ? AND immich_version = ? "
+            "ORDER BY id DESC LIMIT 1",
+            (model_name, immich_version),
+        ).fetchone()
+    return None if row is None else ClipClassifier(*row)
+
+
+def latest_clip_classifier(config_dir: Path) -> ClipClassifier | None:
+    """The most recently trained classifier of any key, which the idle document shows."""
+    with closing(open_state(config_dir)) as conn:
+        row = conn.execute(f"SELECT {_CLASSIFIER_COLUMNS} FROM clip_classifiers ORDER BY id DESC LIMIT 1").fetchone()
+    return None if row is None else ClipClassifier(*row)
+
+
+def store_clip_classifier(
+    config_dir: Path,
+    model_name: str,
+    immich_version: str,
+    dimension: int,
+    weights: bytes,
+    reference_json: str,
+    sample_count: int,
+    holdout_accuracy: float,
+) -> int:
+    """Store a classifier and drop the ones it replaces for the same key, with their checks, in one transaction.
+
+    The old one stays until this commits, so a failed retrain leaves it in place.
+    """
+    with closing(open_state(config_dir)) as conn, conn:
+        columns = _CLASSIFIER_COLUMNS.removeprefix("id, ")
+        cursor = conn.execute(
+            f"INSERT INTO clip_classifiers ({columns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (model_name, immich_version, dimension, weights, reference_json, sample_count, holdout_accuracy, now()),
+        )
+        stored = int(cursor.lastrowid or 0)
+        replaced = "SELECT id FROM clip_classifiers WHERE model_name = ? AND immich_version = ? AND id <> ?"
+        arguments = (model_name, immich_version, stored)
+        conn.execute(f"DELETE FROM clip_checks WHERE classifier_id IN ({replaced})", arguments)
+        conn.execute(f"DELETE FROM clip_classifiers WHERE id IN ({replaced})", arguments)
+    return stored
+
+
+def clip_checked_ids(config_dir: Path, classifier_id: int) -> set[str]:
+    """The assets stage 2 already checked with the classifier."""
+    with closing(open_state(config_dir)) as conn:
+        rows = conn.execute("SELECT asset_id FROM clip_checks WHERE classifier_id = ?", (classifier_id,)).fetchall()
+    return {str(row[0]) for row in rows}
+
+
+def record_clip_check(
+    config_dir: Path,
+    classifier_id: int,
+    asset_id: str,
+    best_turn: int,
+    confidence: float | None,
+    proposal: Proposal | None,
+    fixed: set[str],
+    mark: ChangeMark,
+) -> str | None:
+    """Write a candidate's check and its proposal in one transaction, and say what the proposal did.
+
+    The answer is added, updated, or kept, or None where the candidate had no proposal.
+    A proposal the queue's rules keep out gets no check row, so a later scan considers the asset again.
+    So does an asset with a change journaled since the mark, a candidate with no proposal included.
+    """
+    stamp = now()
+    with closing(open_state(config_dir)) as conn:
+        _begin(conn)
+        try:
+            outcome: str | None = None
+            changed = _changed_since(conn, mark)
+            if proposal is not None:
+                outcome = _add_one(conn, proposal, fixed | changed, stamp)
+            if (proposal is None and asset_id not in changed) or (proposal is not None and outcome != "kept"):
+                conn.execute(
+                    "INSERT OR REPLACE INTO clip_checks (asset_id, classifier_id, best_turn, confidence, checked_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (asset_id, classifier_id, best_turn, confidence, stamp),
+                )
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+    return outcome

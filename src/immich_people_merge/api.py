@@ -17,6 +17,15 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from immich_people_merge import face_settings, get_version
+from immich_people_merge.clip_scan import (
+    STOP_JOIN_SECONDS,
+    ClipEnvironment,
+    ClipReads,
+    ClipScan,
+    MachineLearningConnect,
+    PostgresClipReads,
+    connect_machine_learning,
+)
 from immich_people_merge.config import MAX_DISTANCE_CAP, Environment, SettingsFileError, SettingsStore
 from immich_people_merge.face_settings import Gates, SettingsClient, WriteRefused
 from immich_people_merge.immich_client import (
@@ -156,7 +165,8 @@ class Dependencies:
     """Everything the app needs from outside, replaceable in tests.
 
     `orientation_reads` is the Orientation tab's owner-scoped database reads, None where the database, Immich, or
-    the key is not set.
+    the key is not set. `clip_reads` is the CLIP scan's, under the same rule.
+    `machine_learning` finds and binds the machine-learning service, which production reads from the admin config.
     """
 
     env: Environment
@@ -166,12 +176,14 @@ class Dependencies:
     workbench: Workbench = field(default_factory=Workbench)
     cache_max_bytes: int = CACHE_MAX_BYTES
     orientation_reads: SuspectReads | None = None
+    clip_reads: ClipReads | None = None
+    machine_learning: MachineLearningConnect | None = None
 
 
-def _read_key_info(client: ImmichApi) -> KeyInfo:
-    """Read the key's permissions with a client, closing it; an `ImmichError` is the caller's to map."""
+def _closing[T](client: ImmichApi, read: Callable[[ImmichApi], T]) -> T:
+    """One read with `client`, closing it after. An `ImmichError` is the caller's to map."""
     try:
-        return client.api_key_info()
+        return read(client)
     finally:
         client.close()
 
@@ -181,7 +193,7 @@ def _key_status(deps: Dependencies, key: str | None) -> dict[str, Any]:
     if key is None or deps.env.immich_url is None:
         return result
     try:
-        info = _read_key_info(deps.client_factory(deps.env.immich_url, key))
+        info = _with_client(deps.env, deps.client_factory, key, _key_info)
         result["permissions"] = info.permissions
         if info.permissions is None:
             result["error"] = "Immich did not report permissions for this key"
@@ -204,14 +216,11 @@ def build_status(deps: Dependencies) -> dict[str, Any]:
     if env.immich_url is None:
         immich["error"] = "IMMICH_URL is not set"
     else:
-        client = deps.client_factory(env.immich_url, env.api_key)
         try:
-            immich["version"] = client.server_version()
+            immich["version"] = _server_version(env, deps.client_factory)
             immich["reachable"] = True
         except ImmichError as error:
             immich["error"] = str(error)
-        finally:
-            client.close()
     key = _key_status(deps, env.api_key)
     admin = _key_status(deps, env.admin_api_key)
     key_perms: list[str] = key["permissions"] or []
@@ -270,20 +279,35 @@ def _permissions(deps: Dependencies, key: str | None, name: str) -> tuple[list[s
     if key is None or deps.env.immich_url is None:
         return None, None
     try:
-        return _read_key_info(deps.client_factory(deps.env.immich_url, key)).permissions, None
+        return _with_client(deps.env, deps.client_factory, key, _key_info).permissions, None
     except ImmichError as error:
         return None, f"Reading the {name}'s permissions: {error}"
+
+
+def _with_client[T](
+    env: Environment, client_factory: ClientFactory, key: str | None, read: Callable[[ImmichApi], T]
+) -> T:
+    """One read with a client for `key` that is closed after it, raising `ImmichError` where `IMMICH_URL` is unset."""
+    if env.immich_url is None:
+        raise ImmichError("IMMICH_URL is not set")
+    return _closing(client_factory(env.immich_url, key), read)
+
+
+def _key_info(client: ImmichApi) -> KeyInfo:
+    """The key's own info, read with `client`."""
+    return client.api_key_info()
+
+
+def _server_version(env: Environment, client_factory: ClientFactory) -> str:
+    """The Immich version read now with the main key, raising `ImmichError` where it cannot be read."""
+    return _with_client(env, client_factory, env.api_key, lambda client: client.server_version())
 
 
 def _server_version_or_none(env: Environment, client_factory: ClientFactory) -> str | None:
     """The Immich version read now with the main key, or None when it cannot be read."""
     if env.immich_url is None:
         return None
-    client = client_factory(env.immich_url, env.api_key)
-    try:
-        return client.server_version_or_none()
-    finally:
-        client.close()
+    return _with_client(env, client_factory, env.api_key, lambda client: client.server_version_or_none())
 
 
 VERSION_TTL = 30.0
@@ -493,14 +517,18 @@ def _not_found(error: UnknownIdError) -> HTTPException:
 class _ScheduledScans:
     """The app's lifespan: the Orientation tab's scheduled scans run while the app serves."""
 
-    def __init__(self, schedule: ScanSchedule) -> None:
+    def __init__(self, schedule: ScanSchedule, clip: ClipScan) -> None:
         self._schedule = schedule
+        self._clip = clip
 
     async def __aenter__(self) -> None:
         self._schedule.start()
 
     async def __aexit__(self, *_exc: object) -> None:
-        await asyncio.to_thread(self._schedule.stop)
+        deadline = time.monotonic() + STOP_JOIN_SECONDS
+        self._clip.begin_shutdown()
+        await asyncio.to_thread(self._schedule.stop, STOP_JOIN_SECONDS)
+        await asyncio.to_thread(self._clip.join, max(0.0, deadline - time.monotonic()))
 
 
 def create_app(deps: Dependencies) -> FastAPI:
@@ -526,7 +554,7 @@ def create_app(deps: Dependencies) -> FastAPI:
     def key_permissions() -> list[str] | None:
         """The main key's permissions as Immich reports them now."""
         try:
-            return _read_key_info(immich_client()).permissions
+            return _closing(immich_client(), _key_info).permissions
         except ImmichError as error:
             raise RunRefused(502, f"Reading the API key's permissions: {error}") from error
 
@@ -552,13 +580,10 @@ def create_app(deps: Dependencies) -> FastAPI:
         """Immich's queue status, None where the admin key is not set or cannot read queues."""
         if deps.env.immich_url is None or deps.env.admin_api_key is None:
             return None
-        client = deps.client_factory(deps.env.immich_url, deps.env.admin_api_key)
         try:
-            return client.queues()
+            return _with_client(deps.env, deps.client_factory, deps.env.admin_api_key, lambda client: client.queues())
         except ImmichError:
             return None
-        finally:
-            client.close()
 
     def face_detection_running() -> bool | None:
         """Whether the queue status shows face detection running, None where the admin key cannot read queues."""
@@ -629,12 +654,37 @@ def create_app(deps: Dependencies) -> FastAPI:
             return ASSET_REVALIDATE
         return ASSET_CACHE_CONTROL
 
+    def admin_config() -> dict[str, Any] | None:
+        """Immich's config with the admin key, None where the key is not set."""
+        if deps.env.immich_url is None or deps.env.admin_api_key is None:
+            return None
+        return _with_client(deps.env, deps.client_factory, deps.env.admin_api_key, lambda client: client.admin_config())
+
+    clip = ClipScan(
+        deps.env.config_dir,
+        queue,
+        None
+        if queue is None or deps.clip_reads is None
+        else ClipEnvironment(
+            deps.clip_reads,
+            admin_config,
+            deps.machine_learning or connect_machine_learning(deps.env.ml_url),
+            immich_client,
+            lambda: _server_version(deps.env, deps.client_factory),
+        ),
+        _unconfigured_reason(deps.env),
+    )
     schedule = ScanSchedule(
-        deps.env.config_dir, deps.env.scan_interval_hours, queue, _unconfigured_reason(deps.env), queue_status
+        deps.env.config_dir,
+        deps.env.scan_interval_hours,
+        queue,
+        _unconfigured_reason(deps.env),
+        queue_status,
+        clip=clip,
     )
 
-    app.router.lifespan_context = lambda _app: _ScheduledScans(schedule)
-    app.include_router(build_router(orientation, schedule))
+    app.router.lifespan_context = lambda _app: _ScheduledScans(schedule, clip)
+    app.include_router(build_router(orientation, schedule, clip))
 
     @app.exception_handler(NotReady)
     def not_ready(_request: Request, error: NotReady) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
@@ -958,6 +1008,7 @@ def default_app_dependencies(env: Environment, client_factory: ClientFactory = _
         if reads is None
         else Workbench(reads[0]),
         orientation_reads=None if reads is None else reads[1],
+        clip_reads=None if reads is None else reads[2],
     )
 
 
@@ -972,8 +1023,13 @@ def _unconfigured_reason(env: Environment) -> str:
     return "The Orientation tab's database reads are not configured"
 
 
-def _database_reads(env: Environment, client_factory: ClientFactory) -> tuple[PostgresSource, SuspectReads] | None:
-    """The face store's source and the Orientation tab's reads, sharing one owner lookup, or None while unconfigured."""
+def _database_reads(
+    env: Environment, client_factory: ClientFactory
+) -> tuple[PostgresSource, SuspectReads, ClipReads] | None:
+    """The face store's source, the Orientation tab's reads, and the CLIP scan's, sharing one owner lookup.
+
+    It answers None while unconfigured.
+    """
     if env.database_url is None or env.immich_url is None or env.api_key is None:
         return None
     owner = _remembered(_owner_resolver(env.immich_url, env.api_key, client_factory))
@@ -983,7 +1039,7 @@ def _database_reads(env: Environment, client_factory: ClientFactory) -> tuple[Po
         journaled=lambda: _journaled_assets(env.config_dir),
         server_version=VersionCache(lambda: _server_version_or_none(env, client_factory)),
     )
-    return source, PostgresSuspectReads(env.database_url, owner)
+    return source, PostgresSuspectReads(env.database_url, owner), PostgresClipReads(env.database_url, owner)
 
 
 def _journaled_assets(config_dir: Path) -> Collection[str]:

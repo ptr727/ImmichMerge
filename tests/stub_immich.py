@@ -62,7 +62,7 @@ ASSET_JOB_NAMES = ("refresh-faces", "refresh-metadata", "regenerate-thumbnail", 
 DEFAULT_CONFIG: dict[str, Any] = {
     "machineLearning": {
         "enabled": True,
-        "url": ["http://immich-machine-learning:3003"],
+        "urls": ["http://immich-machine-learning:3003"],
         "clip": {"enabled": True, "modelName": "ViT-B-32__openai"},
         "facialRecognition": {
             "enabled": True,

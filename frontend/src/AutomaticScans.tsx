@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, getJson, isAbort, messageOf, postJson } from "./api";
-import { plural, scanNote, searchNote } from "./merge";
+import { plural, queueChange, scanNote, searchNote } from "./merge";
 import { buttonClass } from "./Modal";
-import type { Schedule, Tick } from "./types";
+import type { ClipStep, Schedule, Tick } from "./types";
 
 const SCHEDULE_URL = "/api/orientation/schedule";
 export const SCHEDULE_POLL_MS = 2000;
 export const SCHEDULE_IDLE_POLL_MS = 60_000;
+export const RUNNING_REFRESH_MS = 30_000;
 
 export function intervalText(hours: number): string {
   return hours === 0 ? "off" : `every ${plural(hours, "hour", "hours")}`;
@@ -14,14 +15,22 @@ export function intervalText(hours: number): string {
 
 export function tickLines(tick: Tick): string[] {
   const lines: string[] = [];
-  const { duplicates, search } = tick.steps;
+  const { duplicates, search, clip } = tick.steps;
   if (duplicates !== undefined) {
     lines.push("skipped" in duplicates ? `Duplicate scan skipped: ${duplicates.skipped}` : scanNote(duplicates));
   }
   for (const step of search ?? []) {
     lines.push(searchNote(step, `Smart search "${step.prompt}"`));
   }
+  if (clip !== undefined) lines.push(clipNote(clip));
   return lines;
+}
+
+function clipNote(clip: ClipStep): string {
+  if (clip.skipped !== undefined) return `CLIP scan skipped: ${clip.skipped}`;
+  const error = clip.error ? `: ${clip.error}` : "";
+  const counts = queueChange({ added: clip.added ?? 0, updated: clip.updated ?? 0, kept: clip.kept ?? 0 });
+  return `CLIP scan ${clip.state ?? "ended"}, ${counts}${error}`;
 }
 
 export function tickHeadline(tick: Tick): string {
@@ -40,6 +49,7 @@ export default function AutomaticScans({ onChanged }: Props) {
   const [poll, setPoll] = useState(0);
   const finishedSeen = useRef<string | null | undefined>(undefined);
   const runningSeen = useRef(false);
+  const refreshedAt = useRef(0);
   const changed = useRef(onChanged);
   useEffect(() => {
     changed.current = onChanged;
@@ -54,7 +64,16 @@ export default function AutomaticScans({ onChanged }: Props) {
           setSchedule(next);
           setError(null);
           const finished = next.last?.finished_at ?? null;
-          if (finishedSeen.current !== undefined && finishedSeen.current !== finished) changed.current();
+          const now = Date.now();
+          if (finishedSeen.current !== undefined && finishedSeen.current !== finished) {
+            changed.current();
+            refreshedAt.current = now;
+          } else if (next.running && now - refreshedAt.current >= RUNNING_REFRESH_MS) {
+            if (refreshedAt.current !== 0) changed.current();
+            refreshedAt.current = now;
+          } else if (!next.running) {
+            refreshedAt.current = 0;
+          }
           finishedSeen.current = finished;
           runningSeen.current = next.running;
           timer = setTimeout(read, next.running ? SCHEDULE_POLL_MS : SCHEDULE_IDLE_POLL_MS);
