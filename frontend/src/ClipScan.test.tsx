@@ -49,7 +49,10 @@ function serve(initial: ClipScanState) {
         if (refusal.detail !== null) return answer(refusal.status, { detail: refusal.detail });
         return Promise.resolve({ ok: false, status: refusal.status, text: () => Promise.resolve("Internal Server Error") });
       }
-      if (method === "POST") current = url.endsWith("/stop") ? current : { ...current, state: "running", phase: current.phase ?? "checking" };
+      if (method === "POST" && !url.endsWith("/stop")) {
+        current = { ...current, state: "running", phase: current.phase ?? "checking" };
+        return answer(200, document({ state: "running", phase: "checking" }));
+      }
       if (method === "GET" && holding) {
         holding = false;
         return new Promise((resolve) => {
