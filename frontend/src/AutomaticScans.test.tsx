@@ -42,7 +42,7 @@ function serve(initial: Schedule): {
     vi.fn((url: string, init?: RequestInit) => {
       if (init?.method === "POST") {
         posts.push(url);
-        if (postFailing) return Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve(JSON.stringify({ detail: "Immich is down" })) });
+        if (postFailing) return Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve("Internal Server Error") });
         if (refusal !== null) {
           return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve(JSON.stringify({ detail: refusal })) });
         }
@@ -185,13 +185,13 @@ describe("AutomaticScans", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Scan now" })).toBeTruthy());
     server.failPosts(true);
     fireEvent.click(screen.getByRole("button", { name: "Scan now" }));
-    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Scan now failed: Immich is down"));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Scan now failed: The server answered HTTP 500"));
     server.failGets(true);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(SCHEDULE_IDLE_POLL_MS + 10);
     });
     await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
-    expect(screen.getAllByRole("alert")[0].textContent).toBe("Scan now failed: Immich is down");
+    expect(screen.getAllByRole("alert")[0].textContent).toBe("Scan now failed: The server answered HTTP 500");
     server.failGets(false);
     server.set(schedule({ running: true }));
     await act(async () => {

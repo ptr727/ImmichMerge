@@ -25,7 +25,7 @@ const PASSED = { answers: 20, median_cosine: 0.995, below_floor_share: 0 };
 
 function serve(initial: ClipScanState) {
   let current = initial;
-  let refusal: { status: number; detail: string } | null = null;
+  let refusal: { status: number; detail: string | null } | null = null;
   const calls: string[] = [];
   const bodies: string[] = [];
   let holding = false;
@@ -45,7 +45,10 @@ function serve(initial: ClipScanState) {
           releasePost = (refused) => resolve(refused === undefined ? answer(200, document({ state: "running", phase: "checking" })) : answer(refused.status, { detail: refused.detail }));
         });
       }
-      if (method === "POST" && refusal !== null) return answer(refusal.status, { detail: refusal.detail });
+      if (method === "POST" && refusal !== null) {
+        if (refusal.detail !== null) return answer(refusal.status, { detail: refusal.detail });
+        return Promise.resolve({ ok: false, status: refusal.status, text: () => Promise.resolve("Internal Server Error") });
+      }
       if (method === "POST") current = url.endsWith("/stop") ? current : { ...current, state: "running", phase: current.phase ?? "checking" };
       if (method === "GET" && holding) {
         holding = false;
@@ -70,7 +73,7 @@ function serve(initial: ClipScanState) {
     set: (next: ClipScanState) => {
       current = next;
     },
-    refuse: (status: number, detail: string) => {
+    refuse: (status: number, detail: string | null) => {
       refusal = { status, detail };
     },
   };
@@ -142,11 +145,11 @@ describe("ClipScan", () => {
     const server = serve(document({ state: "running", phase: "training", model_check: PASSED }));
     render(<ClipScan onChanged={vi.fn()} />);
     await waitFor(() => expect(button("Stop CLIP scan").disabled).toBe(false));
-    server.refuse(502, "Immich is down");
+    server.refuse(500, null);
     fireEvent.click(button("Stop CLIP scan"));
-    await waitFor(() => expect(screen.getByTestId("clip-request-error").textContent).toBe("Stopping the CLIP scan failed: Immich is down"));
+    await waitFor(() => expect(screen.getByTestId("clip-request-error").textContent).toBe("Stopping the CLIP scan failed: The server answered HTTP 500"));
     await act(() => vi.advanceTimersByTimeAsync(CLIP_POLL_MS + 10));
-    expect(screen.getByTestId("clip-request-error").textContent).toBe("Stopping the CLIP scan failed: Immich is down");
+    expect(screen.getByTestId("clip-request-error").textContent).toBe("Stopping the CLIP scan failed: The server answered HTTP 500");
     expect(button("Stop CLIP scan").disabled).toBe(false);
   });
 
