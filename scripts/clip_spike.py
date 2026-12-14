@@ -27,11 +27,11 @@ from numpy.typing import NDArray
 from immich_people_merge import interrupt
 from immich_people_merge.clip_detector import (
     ImageDecodeError,
+    choose_turn,
     cosine_rows,
     split_assets,
     train,
     turn_label,
-    turn_probabilities,
     turned_pngs,
 )
 from immich_people_merge.config import load_environment
@@ -163,17 +163,14 @@ def measure(encodes: Encodes, seed: int) -> Measurements:
     not_queued = 0.0
     for t in range(4):
         views = proba[:, [(t + r) % 4 for r in range(4)], :]
-        p = turn_probabilities(views)
-        best = p.argmax(axis=1)
+        choices = [choose_turn(view) for view in views]
         needed = (4 - t) % 4
-        angle_share[t] = float((best == needed).mean())
+        angle_share[t] = float(np.mean([choice.turn == needed for choice in choices]))
         if t == 0:
-            not_queued = float((best == 0).mean())
-        for index in range(len(best)):
-            if best[index] == 0:
-                continue
-            confidence = float(p[index, best[index]] - p[index, 0])
-            (correct_confidence if best[index] == needed else wrong_confidence).append(confidence)
+            not_queued = float(np.mean([choice.turn == 0 for choice in choices]))
+        for choice in choices:
+            if choice.confidence is not None:
+                (correct_confidence if choice.turn == needed else wrong_confidence).append(choice.confidence)
 
     seconds = encodes.seconds
     rest = np.asarray(seconds[1:], dtype=np.float64)
@@ -317,6 +314,7 @@ def collect(
             in_a_row += 1
             if in_a_row >= SKIP_RUN_LIMIT:
                 raise RunEndedError(f"{SKIP_RUN_LIMIT} assets in a row were skipped, so the run ends")
+            progress(done, len(ids))
             continue
         in_a_row = 0
         kept.append(asset_id)

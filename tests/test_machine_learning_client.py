@@ -105,7 +105,7 @@ def test_a_connection_failure_or_timeout_is_a_service_failure(error: httpx.HTTPE
         7,
     ],
 )
-def test_an_answer_that_is_no_array_of_finite_numbers_is_a_service_failure(embedding: object) -> None:
+def test_an_answer_that_is_no_array_of_numbers_is_a_service_failure(embedding: object) -> None:
     with pytest.raises(MachineLearningServiceError, match=r"array|parseable"):
         client_for(httpx.MockTransport(lambda _request: answer(embedding))).encode(b"x", MODEL)
 

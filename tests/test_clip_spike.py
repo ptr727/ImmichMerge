@@ -119,7 +119,9 @@ def test_collect_skips_an_asset_that_fails_on_its_own(spike: ModuleType, monkeyp
     png_stub(monkeypatch, spike)
     failures: dict[str, Exception] = {"a1": ImmichError("gone", 404), "a2": ImmichError("broken", 500)}
     ids, stored_of, fetch, _ = fakes(spike, failures, count=5)
-    result = spike.collect(ids, stored_of, fetch, encode_of)  # pyright: ignore[reportArgumentType]
+    reported: list[int] = []
+    result = spike.collect(ids, stored_of, fetch, encode_of, lambda done, _total: reported.append(done))  # pyright: ignore[reportArgumentType]
+    assert reported == [1, 2, 3, 4, 5]
     assert result.asset_ids == ["a0", "a3", "a4"]
     assert result.skipped == {"immich refused the preview": 2}
     assert result.turns.shape == (3, 4, 3)
