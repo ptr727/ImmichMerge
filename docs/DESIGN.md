@@ -1948,8 +1948,10 @@ It sampled 2,000 assets, held out 400, and skipped none.
   So confirming 500 candidates takes about 25 minutes.
 - **What it did not measure.**
   It ran one model on one library, so the floors and the threshold may need revisiting for the default models.
-  The 40% floor is untested on `ViT-B-32__openai`, the default on 3.4.2 and on a migrated 4.0 install that never set a model.
-  If that model scores below it, every scan trains and then fails, which takes over an hour on a large library.
+  The 40% floor is untested on both defaults.
+  `ViT-B-32__openai` is the default on 3.4.2 and on a migrated 4.0 install that never set a model.
+  `ViT-B-16-SigLIP2__webli` is the default on a new 4.0 install.
+  If either scores below the floor, every scan trains and then fails, which takes over an hour on a large library.
   It compared no stored row against a different model or model-file revision.
   So whether such a change falls below 0.98 is unverified.
   It did not measure how many sampled photos were not upright to begin with.
