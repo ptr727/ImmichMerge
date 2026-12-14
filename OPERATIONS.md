@@ -136,6 +136,9 @@ Check those in Immich before merging them again.
 - **`scripts/bench_candidates.py`** times the candidate engine on the large synthetic corpus, run as `uv run python scripts/bench_candidates.py`.
   It is a measurement, not a test, so pytest does not collect it.
   It imports the corpus generator from `tests/` itself, so it needs no `PYTHONPATH`.
+- **`scripts/clip_spike.py`** measures the CLIP orientation detector on a real library, run as `uv run python scripts/clip_spike.py`.
+  It only reads Immich, so run it against a non-production copy.
+  It needs `IMMICH_URL`, an API key, `IMMICH_ADMIN_API_KEY`, and `DATABASE_URL`, and it reads `PEOPLEMERGE_ML_URL` where set.
 - **`tests/stub_server.py`** serves the stub Immich and the app, for the browser specs and manual review.
 
 Each script and `frontend/e2e/run.sh` lists its options with `--help`.
@@ -146,7 +149,7 @@ Each script and `frontend/e2e/run.sh` lists its options with `--help`.
 - `tests/` holds the pytest suite, the stub Immich, and the synthetic corpus generator, none of which the image holds.
 - `tests/tier2/` holds the Tier 2 suite, its Compose files, its version list, and its corpus manifest.
 - `frontend/e2e/` holds the Playwright specs and `run.sh`.
-- `scripts/` holds the Tier 2 driver, the corpus fetch, and the candidate benchmark.
+- `scripts/` holds the Tier 2 driver, the corpus fetch, the candidate benchmark, and the CLIP spike.
 - `Docker/` holds the Dockerfile, the example `compose.yml`, and the Docker Hub README.
 - `docs/DESIGN.md` is the design, and the README's Configuration section documents the tool's configuration.
 

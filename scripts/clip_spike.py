@@ -29,6 +29,7 @@ from immich_people_merge.clip_detector import (
     ImageDecodeError,
     choose_turn,
     cosine_rows,
+    median_cosine,
     split_assets,
     train,
     turn_label,
@@ -136,7 +137,7 @@ def measure(encodes: Encodes, seed: int) -> Measurements:
         cosines = cosine_rows(encodes.stored, encodes.as_fetched)
         p5, p25, p75 = np.percentile(cosines, [5, 25, 75])
         cosine = {
-            "median": float(np.median(cosines)),
+            "median": median_cosine(encodes.stored, encodes.as_fetched),
             "min": float(cosines.min()),
             "p5": float(p5),
             "p25": float(p25),
