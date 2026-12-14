@@ -1854,6 +1854,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   Skipped assets count in neither.
   `median_cosine` and `below_floor_share` are set only where the check reached a verdict on five answers or more.
   Otherwise both are `null`, and `error` names why.
+  A scan stopped during the check also leaves both `null`, with `error` null, since a stop is not a failure.
   An answer of another dimension ends the check with `answers` holding the answers counted before it, 0 where it was the first.
   An answer that does not parse ends it the same way.
   One to four answers end it with `answers` holding that count.

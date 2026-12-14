@@ -41,6 +41,7 @@ export interface Status {
     reachable: boolean;
     schema_ok: boolean;
     missing: string[];
+    smart_search?: "granted" | "missing" | "not_granted";
     counts: Record<string, number>;
     error: string | null;
   };

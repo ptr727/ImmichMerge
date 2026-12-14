@@ -27,6 +27,19 @@ async function showStatus(value: Status) {
   await waitFor(() => expect(screen.getByText("Merge refused")).toBeTruthy());
 }
 
+describe("Status page smart_search", () => {
+  it("names a missing or ungranted smart_search table, and says nothing where it is granted", async () => {
+    await showStatus({ ...status, database: { ...status.database, smart_search: "granted" } } as Status);
+    expect(screen.queryByText(/smart_search/)).toBeNull();
+    cleanup();
+    await showStatus({ ...status, database: { ...status.database, smart_search: "missing" } } as Status);
+    expect(screen.getByText(/The smart_search table is missing from Immich's database/)).toBeTruthy();
+    cleanup();
+    await showStatus({ ...status, database: { ...status.database, smart_search: "not_granted" } } as Status);
+    expect(screen.getByText(/GRANT SELECT ON smart_search TO peoplemerge_ro;/)).toBeTruthy();
+  });
+});
+
 describe("Status page merge mode", () => {
   it("gives the permissions reason, not the version message, when the permissions cannot be read", async () => {
     await showStatus(status);

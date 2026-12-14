@@ -249,6 +249,21 @@ def test_a_scan_proposes_the_turn_and_writes_each_check_with_its_proposal(librar
     assert document["unscored"] == 0
 
 
+def test_a_confirmed_candidate_that_is_upright_gets_a_check_and_no_proposal(library: Library) -> None:
+    turned = png(photo(8).transpose(CLOCKWISE[90]))
+    library.reads.stored[asset_id(8)] = embedding_of(turned)
+    document = library.run()
+    assert document["state"] == "finished"
+    stored = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2")
+    assert stored is not None
+    scorer = clip_scan.unpack_weights(stored.weights, stored.dimension)
+    assert scorer.upright_probability(library.reads.stored[asset_id(8)][None])[0] < clip_scan.STAGE1_THRESHOLD
+    assert asset_id(8) in library.confirmed()
+    assert library.checks()[asset_id(8)][0] == 0
+    assert asset_id(8) not in library.rows()
+    assert document["added"] == 3
+
+
 def test_a_later_scan_reuses_the_classifier_and_confirms_only_new_candidates(library: Library) -> None:
     library.run()
     first = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2")

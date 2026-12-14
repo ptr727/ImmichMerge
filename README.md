@@ -111,7 +111,7 @@ GRANT SELECT ON face_search, asset_face, person, asset, asset_edit, smart_search
 A role created for an earlier version of the tool also needs `GRANT SELECT ON asset_edit TO peoplemerge_ro;`, since the tool reads rotate edits to show faces upright.
 It also needs `GRANT SELECT ON smart_search TO peoplemerge_ro;`, since the CLIP detector reads the stored search embeddings.
 A role without that grant still passes the Status page's check, and only the CLIP scan is refused, naming the missing grant.
-The Status page names any table the role cannot read.
+The Status page names any table the role cannot read, and says where `smart_search` is missing or not granted.
 
 ### 2. Create the API Key
 
