@@ -239,6 +239,19 @@ class _PostgresSession:
         return found
 
 
+def resolve_owner_id(resolve: Callable[[], str]) -> str:
+    """The key's owner id, or a `ReadFailedError` saying why it could not be looked up."""
+    try:
+        return check_uuid(resolve(), "the owner id")
+    except (OwnerLookupError, ValueError) as error:
+        raise ReadFailedError(str(error)) from error
+
+
+def database_failure(error: psycopg.Error) -> ReadFailedError:
+    """The one read failure a database outage becomes, so every read of Immich's database words it alike."""
+    return ReadFailedError(f"Reading Immich's database failed: {type(error).__name__}")
+
+
 class PostgresSuspectReads:
     """The production reads, over a read-only session for the key's owner.
 
@@ -252,15 +265,12 @@ class PostgresSuspectReads:
 
     @contextmanager
     def open(self) -> Generator[SuspectSession]:
-        try:
-            owner = check_uuid(self._resolve(), "the owner id")
-        except (OwnerLookupError, ValueError) as error:
-            raise ReadFailedError(str(error)) from error
+        owner = resolve_owner_id(self._resolve)
         try:
             with connect_read_only(self._url) as conn:
                 yield _PostgresSession(conn, owner)
         except psycopg.Error as error:
-            raise ReadFailedError(f"Reading Immich's database failed: {type(error).__name__}") from error
+            raise database_failure(error) from error
 
 
 def fixed_assets(changes: Mapping[str, Sequence[EditChange]], edits: Mapping[str, Edits]) -> set[str]:

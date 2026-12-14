@@ -2,7 +2,7 @@
 
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -11,10 +11,10 @@ import pytest
 from fastapi.testclient import TestClient
 from numpy.typing import NDArray
 from stub_immich import KeyRecord, StubAsset, StubImmich
-from support import KEY, make_env
+from support import KEY, make_env, wait_for
 from test_clip_scan import FakeReads, asset_id, embedding_of, photo, png
 
-from immich_people_merge import clip_scan
+from immich_people_merge import api, clip_scan
 from immich_people_merge.api import NO_DATABASE_URL, Dependencies, create_app
 from immich_people_merge.clip_scan import MachineLearningApi
 from immich_people_merge.config import SettingsStore
@@ -81,13 +81,6 @@ def make_client(
         machine_learning=connector if connect else None,
     )
     return TestClient(create_app(deps))
-
-
-def wait_for(condition: Callable[[], bool], seconds: float = 10.0) -> None:
-    deadline = time.monotonic() + seconds
-    while not condition():
-        assert time.monotonic() < deadline, "the condition did not come true"
-        time.sleep(0.01)
 
 
 def test_the_routes_start_read_and_stop_a_scan(tmp_path: Path) -> None:
@@ -217,3 +210,21 @@ def test_the_machine_learning_url_override_reaches_the_connector(
     assert client.post("/api/orientation/clip", json={}).status_code == 202
     wait_for(lambda: client.get("/api/orientation/clip").json()["state"] != "running")
     assert seen == [(["http://configured.example.invalid:3003"], "http://override.example.invalid:9")]
+
+
+def test_the_shutdown_waits_one_shared_deadline_for_the_tick_and_the_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(api, "STOP_JOIN_SECONDS", 1.0)
+    service = HeldMachineLearning()
+    client = make_client(tmp_path, make_stub(), service, admin_api_key=ADMIN)
+    started = 0.0
+    try:
+        with client:
+            assert client.post("/api/orientation/schedule/run", json={}).status_code == 200
+            assert service.reached.wait(10)
+            started = time.monotonic()
+        elapsed = time.monotonic() - started
+    finally:
+        service.release.set()
+    assert elapsed < 1.7

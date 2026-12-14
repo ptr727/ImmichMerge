@@ -12,7 +12,7 @@ import threading
 import time
 from collections.abc import Callable, Generator, Sequence
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, cast
 
@@ -48,8 +48,14 @@ from immich_people_merge.immich_schema import (
     check_smart_search,
     connect_read_only,
 )
-from immich_people_merge.orientation import Orientation, ReadFailedError, SuspectError
-from immich_people_merge.postgres_source import EmbeddingChunk, OwnerLookupError, SmartSearchReads
+from immich_people_merge.orientation import (
+    Orientation,
+    ReadFailedError,
+    SuspectError,
+    database_failure,
+    resolve_owner_id,
+)
+from immich_people_merge.postgres_source import EmbeddingChunk, SmartSearchReads
 from immich_people_merge.state import Proposal
 
 CLASSIFIER_FLOOR = 0.40
@@ -163,10 +169,7 @@ class PostgresClipReads:
         self._resolve = resolve_owner
 
     def _reads(self) -> SmartSearchReads:
-        try:
-            return SmartSearchReads(self._url, self._resolve())
-        except (OwnerLookupError, ValueError) as error:
-            raise ReadFailedError(str(error)) from error
+        return SmartSearchReads(self._url, resolve_owner_id(self._resolve))
 
     def smart_search_state(self) -> str:
         """Read the table's presence and grant."""
@@ -174,7 +177,7 @@ class PostgresClipReads:
             with connect_read_only(self._url) as conn, conn.cursor() as cur:
                 return check_smart_search(cur)
         except psycopg.Error as error:
-            raise ReadFailedError(f"The database could not be read: {type(error).__name__}") from error
+            raise database_failure(error) from error
 
     def count(self) -> int:
         """Count the assets a scan can score."""
@@ -197,14 +200,14 @@ class PostgresClipReads:
         try:
             yield from self._reads().stream(rows)
         except psycopg.Error as error:
-            raise ReadFailedError(f"The database could not be read: {type(error).__name__}") from error
+            raise database_failure(error) from error
 
     def _guarded[T](self, work: Callable[[SmartSearchReads], T]) -> T:
         reads = self._reads()
         try:
             return work(reads)
         except psycopg.Error as error:
-            raise ReadFailedError(f"The database could not be read: {type(error).__name__}") from error
+            raise database_failure(error) from error
 
 
 def connect_machine_learning(override: str | None) -> MachineLearningConnect:
@@ -277,11 +280,13 @@ def encode_asset(
 
 
 class ScanHandle:
-    """The scan one `begin` started: its thread, and its final state document once it ended."""
+    """The scan one `begin` started: its thread, its own stop event, and its final state document once it ended."""
 
     def __init__(self) -> None:
         self.thread: threading.Thread | None = None
         self.final: dict[str, Any] | None = None
+        self.stop = threading.Event()
+        self.ended = False
 
     def join(self, timeout: float | None = None) -> None:
         """Wait for this scan's thread, never another scan's."""
@@ -312,6 +317,7 @@ class _Plan:
     images: ImageClient
     seed: int = 0
     dimension: int = 0
+    stop: threading.Event = field(default_factory=threading.Event)
 
 
 @dataclass
@@ -378,7 +384,7 @@ class ClipScan:
         self._unconfigured = unconfigured
         self._lock = threading.Lock()
         self._guard = threading.Lock()
-        self._stop = threading.Event()
+        self._current: ScanHandle | None = None
         self._closed = False
         self._thread: threading.Thread | None = None
         self._progress = _Progress()
@@ -428,18 +434,22 @@ class ClipScan:
             raise SuspectError(503, self._unconfigured)
         if not self._lock.acquire(blocking=False):
             raise SuspectError(409, "A CLIP scan is already running")
-        self._stop.clear()
+        handle = ScanHandle()
         try:
-            if self._closed:
-                raise SuspectError(503, "The app is shutting down, so no CLIP scan starts")
+            with self._guard:
+                if self._closed:
+                    raise SuspectError(503, "The app is shutting down, so no CLIP scan starts")
+                self._current = handle
             plan = self._prepare(self._environment)
+            plan.stop = handle.stop
         except BaseException:
+            with self._guard:
+                handle.ended = True
             self._lock.release()
             raise
         self._streak = 0
         with self._guard:
             self._progress = _Progress(state=RUNNING, phase="checking")
-        handle = ScanHandle()
         thread = threading.Thread(target=self._run, args=(plan, handle), name="clip-scan", daemon=True)
         handle.thread = thread
         self._thread = thread
@@ -448,21 +458,26 @@ class ClipScan:
 
     def stop(self) -> dict[str, Any]:
         """Ask the scan to stop after its current request. It raises `SuspectError` with 409 where none runs."""
-        if not self.running:
-            raise SuspectError(409, "No CLIP scan is running")
-        self._stop.set()
+        with self._guard:
+            handle = self._current
+            if handle is None or handle.ended:
+                raise SuspectError(409, "No CLIP scan is running")
+            handle.stop.set()
         return self.document()
 
     def join(self, timeout: float | None = None) -> None:
-        """Wait for the scan's thread, which the schedule's step does to report the scan's answer."""
+        """Wait for the latest scan's thread, which the app's shutdown does within its deadline."""
         thread = self._thread
         if thread is not None:
             thread.join(timeout)
 
     def begin_shutdown(self) -> None:
         """Refuse every later start and ask a running scan to stop, which also frees a tick waiting on it."""
-        self._closed = True
-        self._stop.set()
+        with self._guard:
+            self._closed = True
+            handle = self._current
+            if handle is not None and not handle.ended:
+                handle.stop.set()
 
     def shutdown(self) -> None:
         """Begin the shutdown and wait a few seconds for the scan's thread."""
@@ -535,6 +550,7 @@ class ClipScan:
             with self._guard:
                 self._progress.state = outcome or FAILED
                 self._progress.error = message
+                handle.ended = True
             handle.final = self.document()
             self._lock.release()
 
@@ -548,13 +564,14 @@ class ClipScan:
             for name, amount in amounts.items():
                 setattr(self._progress, name, getattr(self._progress, name) + amount)
 
-    def _checkpoint(self) -> None:
-        if self._stop.is_set():
+    @staticmethod
+    def _checkpoint(plan: _Plan) -> None:
+        if plan.stop.is_set():
             raise _StoppedError
 
     def _scan(self, plan: _Plan) -> None:
         assert self._environment is not None
-        self._checkpoint()
+        self._checkpoint(plan)
         reads = self._environment.reads
         count = reads.count()
         if count == 0:
@@ -581,7 +598,7 @@ class ClipScan:
                 asset_id,
                 as_fetched=as_fetched,
                 turns=turns,
-                before_request=self._checkpoint,
+                before_request=lambda: self._checkpoint(plan),
             )
         except AssetSkippedError:
             self._streak += 1
@@ -727,7 +744,7 @@ class ClipScan:
         scored: list[tuple[float, str]] = []
         with closing(self._environment.reads.stream(READ_CHUNK)) as chunks:
             for chunk in chunks:
-                self._checkpoint()
+                self._checkpoint(plan)
                 if chunk.matrix.shape[1] != plan.dimension:
                     raise _EndedError(FAILED, "The stored embeddings changed dimension during the scan")
                 upright = active.classifier.upright_probability(chunk.matrix)

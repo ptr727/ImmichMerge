@@ -3,7 +3,6 @@
 import json
 import threading
 import time
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -11,7 +10,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from stub_immich import KeyRecord, StubAsset, StubImmich
-from support import KEY, make_env
+from support import KEY, make_env, wait_for
 from test_clip_scan import Library, embedding_of
 from test_clip_scan import asset_id as asset_id_of
 
@@ -316,13 +315,6 @@ def test_a_loop_that_wakes_during_a_scan_now_tick_waits_for_it_and_then_for_a_fu
         schedule.stop()
 
 
-def wait_for(condition: Callable[[], bool], seconds: float = 5.0) -> None:
-    deadline = time.monotonic() + seconds
-    while not condition():
-        assert time.monotonic() < deadline, "the condition did not come true"
-        time.sleep(0.01)
-
-
 def tick(schedule: ScanSchedule) -> dict[str, Any]:
     """Run one tick through the real Scan now path and return its document once it ended."""
     schedule.run_now()
@@ -509,14 +501,26 @@ def test_a_clip_scan_that_cannot_start_is_a_skipped_step_not_a_failed_tick(tmp_p
     assert list(last["steps"]) == ["clip"]
 
 
-def test_a_clip_scan_that_fails_is_reported_without_failing_the_tick(tmp_path: Path) -> None:
+def test_a_clip_scan_that_ends_failed_fails_the_tick_and_keeps_its_document(tmp_path: Path) -> None:
     library = Library(tmp_path)
     library.ml.embed = lambda image: -embedding_of(image)
     schedule = ScanSchedule(tmp_path, 6, library.queue, "", lambda: None, steps=[clip_step], clip=library.scan)
     last = tick(schedule)
-    assert last["outcome"] == "ran"
+    assert last["outcome"] == "failed"
+    assert "Model mismatch" in last["reason"]
     assert last["steps"]["clip"]["state"] == "failed"
     assert "Model mismatch" in last["steps"]["clip"]["error"]
+    assert state.schedule_watermark(tmp_path) is None
+
+
+def test_a_clip_scan_that_finishes_with_nothing_to_do_does_not_fail_the_tick(tmp_path: Path) -> None:
+    library = Library(tmp_path)
+    library.reads.stored = {}
+    schedule = ScanSchedule(tmp_path, 6, library.queue, "", lambda: None, steps=[clip_step], clip=library.scan)
+    last = tick(schedule)
+    assert last["outcome"] == "ran"
+    assert last["steps"]["clip"]["state"] == "finished"
+    assert "nothing to score" in last["steps"]["clip"]["error"]
 
 
 def test_a_clip_scan_already_running_is_a_skipped_step(tmp_path: Path) -> None:
@@ -539,13 +543,12 @@ def test_a_clip_scan_already_running_is_a_skipped_step(tmp_path: Path) -> None:
         library.scan.join(60)
 
 
-def test_a_clip_scan_refused_for_a_failed_read_is_a_skipped_step_and_the_tick_keeps_its_watermark(
-    tmp_path: Path,
-) -> None:
+def test_a_clip_scan_refused_for_a_failed_read_fails_the_tick_and_keeps_its_watermark(tmp_path: Path) -> None:
     library = Library(tmp_path)
     library.config_error = ImmichError("Immich is down", 500)
     schedule = ScanSchedule(tmp_path, 6, library.queue, "", lambda: None, steps=[clip_step], clip=library.scan)
     last = tick(schedule)
-    assert last["outcome"] == "ran"
-    assert "Immich is down" in last["steps"]["clip"]["skipped"]
-    assert state.schedule_watermark(tmp_path) is not None
+    assert last["outcome"] == "failed"
+    assert "Immich is down" in last["reason"]
+    assert last["steps"] == {}
+    assert state.schedule_watermark(tmp_path) is None

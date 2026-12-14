@@ -521,9 +521,10 @@ class _ScheduledScans:
         self._schedule.start()
 
     async def __aexit__(self, *_exc: object) -> None:
+        deadline = time.monotonic() + STOP_JOIN_SECONDS
         self._clip.begin_shutdown()
-        await asyncio.to_thread(self._schedule.stop)
-        await asyncio.to_thread(self._clip.join, STOP_JOIN_SECONDS)
+        await asyncio.to_thread(self._schedule.stop, STOP_JOIN_SECONDS)
+        await asyncio.to_thread(self._clip.join, max(0.0, deadline - time.monotonic()))
 
 
 def create_app(deps: Dependencies) -> FastAPI:

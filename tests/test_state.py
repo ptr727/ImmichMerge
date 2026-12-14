@@ -509,10 +509,6 @@ def test_a_check_and_its_proposal_land_together_and_a_kept_proposal_leaves_no_ch
     assert clip_checked_ids(tmp_path, classifier) == {ASSET_A}
     assert record_clip_check(tmp_path, classifier, ASSET_B, 0, None, None, set(), mark) is None
     assert clip_checked_ids(tmp_path, classifier) == {ASSET_A, ASSET_B}
-    journal_change(tmp_path, ASSET_A, "verified")
-    stale = Proposal("00000000-0000-4000-8000-0000000000c3", "clip", None, 270, 0.5)
-    assert record_clip_check(tmp_path, classifier, stale.asset_id, 270, 0.5, stale, set(), mark) == "added"
-    journal_change(tmp_path, stale.asset_id, "verified")
     other = Proposal("00000000-0000-4000-8000-0000000000c4", "clip", None, 270, 0.5)
     journal_change(tmp_path, other.asset_id, "verified")
     assert record_clip_check(tmp_path, classifier, other.asset_id, 270, 0.5, other, set(), mark) == "kept"

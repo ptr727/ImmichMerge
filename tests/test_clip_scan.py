@@ -897,3 +897,45 @@ def test_the_postgres_reads_map_each_failure_to_a_read_failure(monkeypatch: pyte
     ):
         with pytest.raises(clip_scan.ReadFailedError, match="OperationalError"):
             call()
+
+
+def test_a_stop_meant_for_a_finished_scan_never_reaches_the_next_one(library: Library) -> None:
+    library.run()
+    with pytest.raises(SuspectError) as error:
+        library.scan.stop()
+    assert error.value.status == 409
+    assert library.run()["state"] == "finished"
+
+
+def test_a_stop_reaches_only_the_scan_it_was_sent_to(library: Library) -> None:
+    first = library.scan.begin()
+    first.join(60)
+    stopping = threading.Event()
+
+    def stop_second(call: int) -> None:
+        if call == 2:
+            stopping.set()
+            library.scan.stop()
+
+    library.ml.calls = 0
+    library.ml.hook = stop_second
+    second = library.scan.begin()
+    second.join(60)
+    assert stopping.is_set()
+    assert first.stop.is_set() is False
+    assert second.final is not None
+    assert second.final["state"] == "stopped"
+
+
+def test_a_skipped_asset_in_training_is_replaced_from_the_sample(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(clip_scan, "TRAINING_SAMPLE", 110)
+    first = library.reads.sample(2 * 110, SEED)[0]
+    library.images.failures[first] = ImmichError("gone", 404)
+    document = library.run()
+    assert document["state"] == "finished"
+    assert document["unscored"] >= 1
+    row = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2")
+    assert row is not None
+    assert row.sample_count == 110

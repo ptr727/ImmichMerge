@@ -8,6 +8,7 @@ The schedule's run state is held in memory, and only the watermark is stored, in
 """
 
 import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -86,8 +87,11 @@ def search_step(context: TickContext) -> tuple[str, Any]:
 def clip_step(context: TickContext) -> tuple[str, Any]:
     """One CLIP scan, run to its end, with the scan's state document as its answer.
 
-    A scan that cannot start is recorded as skipped with its reason, so it never fails the tick.
-    That covers a missing key, grant, or setting, a service that does not answer, a failed read, and a running scan.
+    A scan that cannot start for a 409 or a 503 is recorded as skipped with its reason.
+    That covers a missing key, grant, or setting, a service that does not answer, a shutdown, and a running scan.
+    A 502 from the start fails the tick, as a failed read does in the duplicate step.
+    A scan that ends failed fails the tick too, and the tick keeps the scan's document as this step's answer.
+    A scan that finished, with or without an error such as nothing to score, or that was stopped, does not.
     """
     scan = context.clip
     if scan is None:
@@ -95,9 +99,15 @@ def clip_step(context: TickContext) -> tuple[str, Any]:
     try:
         handle = scan.begin()
     except SuspectError as error:
+        if error.status not in (409, 503):
+            raise
         return "clip", {"skipped": error.detail}
     handle.join()
-    return "clip", handle.final or scan.document()
+    answer = handle.final or scan.document()
+    if answer["state"] == "failed":
+        context.partial["clip"] = answer
+        raise SuspectError(502, f"The CLIP scan failed: {answer['error']}")
+    return "clip", answer
 
 
 STEPS: list[TickStep] = [duplicates_step, search_step, clip_step]
@@ -156,8 +166,8 @@ class ScanSchedule:
         self._thread = threading.Thread(target=self._loop, name="orientation-schedule", daemon=True)
         self._thread.start()
 
-    def stop(self) -> None:
-        """Wake the waiting thread at once, and wait up to `STOP_JOIN_SECONDS` for each tick in progress.
+    def stop(self, timeout: float = STOP_JOIN_SECONDS) -> None:
+        """Wake the waiting thread at once, and wait up to `timeout` seconds in all for each tick in progress.
 
         That covers the loop's own tick and a Scan now tick alike.
         """
@@ -166,9 +176,10 @@ class ScanSchedule:
         with self._guard:
             threads = [self._thread, self._manual]
             self._thread = self._manual = None
+        deadline = time.monotonic() + timeout
         for thread in threads:
             if thread is not None:
-                thread.join(STOP_JOIN_SECONDS)
+                thread.join(max(0.0, deadline - time.monotonic()))
 
     def _loop(self) -> None:
         """Wait until the current next run time, re-reading it whenever a tick or shutdown wakes this thread."""
