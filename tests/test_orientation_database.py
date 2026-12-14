@@ -3,6 +3,7 @@
 import os
 import uuid
 from collections.abc import Iterator, Sequence
+from datetime import UTC, datetime
 
 import psycopg
 import pytest
@@ -19,7 +20,7 @@ SCHEMA_SQL = sql.SQL(
 CREATE SCHEMA {schema};
 CREATE TABLE {schema}.asset (id uuid PRIMARY KEY, "ownerId" uuid, "localDateTime" timestamptz,
     "deletedAt" timestamptz, visibility text, width integer, height integer, type text, "livePhotoVideoId" uuid,
-    "originalFileName" text, "duplicateId" uuid);
+    "originalFileName" text, "duplicateId" uuid, "createdAt" timestamptz NOT NULL DEFAULT now());
 CREATE TABLE {schema}.asset_edit (id serial PRIMARY KEY, "assetId" uuid, action text, parameters jsonb,
     sequence integer);
 CREATE TABLE {schema}.asset_face (id uuid PRIMARY KEY, "assetId" uuid, "deletedAt" timestamptz,
@@ -149,6 +150,21 @@ def test_the_duplicate_images_edits_and_face_counts_are_the_owners_only(scratch:
             first: [AssetFace(asset_id(101), 400, 300), AssetFace(asset_id(102), 400, 300, named=True)],
             second: [AssetFace(asset_id(105), 400, 300)],
         }
+
+
+def test_the_newest_creation_time_is_the_owners_admitted_images_only(scratch: Scratch) -> None:
+    with scratch.reads().open() as session:
+        assert session.newest_created_at() is None
+    older = scratch.add(1)
+    newer = scratch.add(2)
+    theirs = scratch.add(3, owner=OTHER)
+    video = scratch.add(4, kind="VIDEO")
+    for asset, stamp in ((older, "2024-01-01T00:00:00Z"), (newer, "2024-02-01T00:00:00Z")):
+        scratch.run(UPDATE_ASSET, (stamp, asset), column="createdAt")
+    for asset in (theirs, video):
+        scratch.run(UPDATE_ASSET, ("2025-01-01T00:00:00Z", asset), column="createdAt")
+    with scratch.reads().open() as session:
+        assert session.newest_created_at() == datetime(2024, 2, 1, tzinfo=UTC)
 
 
 def test_smart_search_reads_admit_the_owners_editable_unedited_images_with_a_row(scratch: Scratch) -> None:

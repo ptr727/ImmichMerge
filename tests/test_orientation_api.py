@@ -14,7 +14,7 @@ from support import KEY, make_env
 from synthetic import Corpus
 from synthetic_images import render_scene
 
-from immich_people_merge import api, orientation
+from immich_people_merge import api, orientation, state
 from immich_people_merge.api import NO_DATABASE_URL, NO_IMMICH_URL, NO_OWNER_KEY, Dependencies, create_app
 from immich_people_merge.api import default_app_dependencies as production
 from immich_people_merge.config import SettingsStore
@@ -102,7 +102,7 @@ def test_the_listing_refuses_an_unknown_filter(tmp_path: Path, params: dict[str,
         ("/api/orientation/search", {"prompt": "   ", "limit": 10}),
         ("/api/orientation/search", {"prompt": "x", "limit": 1001}),
         ("/api/orientation/search", {"prompt": "x"}),
-        ("/api/orientation/import", {"csv": "x", "extra": 1}),
+        ("/api/orientation/schedule/run", {"extra": 1}),
         ("/api/orientation/flags", {}),
         ("/api/orientation/flags", {"asset_id": "not-a-uuid"}),
         ("/api/orientation/dismiss", {"asset_ids": []}),
@@ -131,21 +131,15 @@ def test_a_search_queues_its_results_and_a_refused_search_answers_502(tmp_path: 
     assert "Smart search is not enabled" in refused.json()["detail"]
 
 
-def test_an_import_names_each_rejected_row(tmp_path: Path) -> None:
+def test_the_import_route_is_gone_and_the_import_source_still_lists(tmp_path: Path) -> None:
     client = make_client(tmp_path, make_stub())
-    answer = client.post(
-        "/api/orientation/import", json={"csv": f"asset_id,turn,confidence\n{A},180,0.5\n{C},90,\nnope,90,\n"}
-    ).json()
-    assert answer == {
-        "added": 1,
-        "updated": 0,
-        "kept": 0,
-        "rejected": [
-            {"line": 3, "asset_id": C, "reason": NOT_ADMITTED},
-            {"line": 4, "asset_id": "nope", "reason": "asset_id is not a UUID"},
-        ],
-    }
-    assert client.post("/api/orientation/import", json={"csv": "a,b\n"}).status_code == 422
+    assert client.post("/api/orientation/import", json={"csv": "asset_id,turn,confidence\n"}).status_code in (404, 405)
+    state.add_suspects(
+        tmp_path / "cfg", [state.Proposal(A, "import", None, 90, 0.5)], set(), state.change_mark(tmp_path / "cfg")
+    )
+    listed = client.get("/api/orientation/suspects", params={"source": "import"}).json()
+    assert [row["asset_id"] for row in listed["suspects"]] == [A]
+    assert listed["counts"]["source"]["import"] == 1
 
 
 def test_a_flag_answers_422_with_the_reason_for_an_asset_the_read_rejects(tmp_path: Path) -> None:

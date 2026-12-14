@@ -4,7 +4,7 @@ import copy
 import json
 import math
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol, cast
@@ -390,10 +390,11 @@ def _source(state: LockState, spec: SettingSpec) -> str:
     return "unknown"
 
 
-def queue_rows(queues: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def queue_rows(queues: list[dict[str, Any]], names: Collection[str] = WATCHED_QUEUES) -> list[dict[str, Any]]:
+    """The named queues' rows, the face queues where no names are given, each with its counts and whether it runs."""
     rows: list[dict[str, Any]] = []
     for queue in queues:
-        if queue.get("name") not in WATCHED_QUEUES:
+        if queue.get("name") not in names:
             continue
         raw = queue.get("statistics")
         stats = cast("dict[str, object]", raw) if isinstance(raw, dict) else {}

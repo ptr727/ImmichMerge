@@ -127,6 +127,7 @@ SQL_WORDS = frozenset(
         "NOT",
         "LIKE",
         "lower",
+        "max",
         "count",
         "coalesce",
         "integer",
@@ -209,6 +210,7 @@ def test_the_orientation_tabs_columns_are_required_and_named_when_missing() -> N
     "name",
     [
         "ORIENTATION_ASSETS_SQL",
+        "ORIENTATION_NEWEST_SQL",
         "DUPLICATE_IMAGES_SQL",
         "ASSET_EDITS_SQL",
         "ASSET_FACE_COUNTS_SQL",
@@ -229,6 +231,7 @@ def test_each_orientation_query_is_scoped_to_one_owner(name: str) -> None:
     "name",
     [
         "ORIENTATION_ASSETS_SQL",
+        "ORIENTATION_NEWEST_SQL",
         "DUPLICATE_IMAGES_SQL",
         "SMART_SEARCH_COUNT_SQL",
         "SMART_SEARCH_SAMPLE_SQL",

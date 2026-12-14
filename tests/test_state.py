@@ -22,6 +22,8 @@ from immich_people_merge.state import (
     list_merges,
     open_state,
     save_merge_results,
+    schedule_watermark,
+    set_schedule_watermark,
     set_suspect_status,
     start_merge,
     suspects,
@@ -46,6 +48,7 @@ def test_migration_is_idempotent(tmp_path: Path) -> None:
         "orientation_suspects",
         "asset_edit_changes",
         "immich_job_requests",
+        "orientation_schedule",
     } <= tables
 
 
@@ -192,7 +195,17 @@ def test_migration_three_makes_every_existing_journal_row_a_merge(tmp_path: Path
         rows = upgraded.execute("SELECT anchor_person_id, outcome, kind FROM merge_journal ORDER BY id").fetchall()
         versions = [row[0] for row in upgraded.execute("SELECT version FROM schema_version")]
     assert rows == [("a", "completed", "merge"), ("b", None, "merge")]
-    assert versions == [1, 2, 3]
+    assert versions == list(range(1, len(MIGRATIONS) + 1))
+
+
+def test_the_schedule_watermark_is_none_until_stored_and_then_replaced(tmp_path: Path) -> None:
+    assert schedule_watermark(tmp_path) is None
+    set_schedule_watermark(tmp_path, "2025-01-01T00:00:00.000Z")
+    assert schedule_watermark(tmp_path) == "2025-01-01T00:00:00.000Z"
+    set_schedule_watermark(tmp_path, "2025-02-01T00:00:00.000Z")
+    assert schedule_watermark(tmp_path) == "2025-02-01T00:00:00.000Z"
+    with closing(open_state(tmp_path)) as conn:
+        assert conn.execute("SELECT count(*) FROM orientation_schedule").fetchone() == (1,)
 
 
 def test_a_merge_started_after_migration_three_is_a_merge(tmp_path: Path) -> None:
