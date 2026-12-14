@@ -1652,7 +1652,7 @@ No machine-learning runtime goes into the image: the tool runs a linear classifi
 Using Immich's service avoids bundling an encoder, but it does not guarantee a match with every stored embedding.
 The model check below verifies that the current encoder matches most stored embeddings before any scan.
 The design comes first and an accuracy spike comes second (The Spike, below).
-The spike's measurements set the floors and the threshold below, and Spike Results says why each was chosen.
+The floors and the threshold below were chosen from the spike's measurements, and Spike Results says why and what is still unmeasured.
 
 **Immich facts it rests on.**
 These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-rc.1`, and are the same at both unless stated.
@@ -1733,7 +1733,8 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   One format for every class keeps the image format from becoming a feature that predicts the label.
   Each answer is labeled with the turn that undoes the one applied.
   The labels assume the sampled photos are upright.
-  The few that are not are label noise, which a linear classifier tolerates, and the spike measures how much.
+  The few that are not are label noise, which a linear classifier tolerates.
+  The spike did not measure how much (Spike Results).
   Training runs after the model check, and only where no classifier is stored for the key or the reference check retired it.
   It needs at least 100 assets it can sample, and fewer ends the scan saying there are too few to train on.
   So the held-out fifth and the five references always exist.
@@ -1895,32 +1896,41 @@ It sampled 2,000 assets, held out 400, and skipped none.
 
 - **Classifier accuracy.**
   The four-class classifier scored 70.3% on the held-out photos, where chance is 25%.
-  The floor is 50%, well below that, since a smaller model such as `ViT-B-32__openai` may score lower.
-  The floor refuses a training run that failed, rather than ranking models.
+  The floor is 50%, well below that, to refuse a training run that failed rather than to rank models.
+  It is a judgment, not a measurement, since a smaller model such as `ViT-B-32__openai` may score lower.
 - **Model check.**
   Every stored embedding matched its re-encoded preview, with a minimum cosine of 1.0000.
-  The floor is 0.98, below what was measured, so rounding or a service on other hardware does not fail the check.
+  The floor is 0.98, below what was measured, to leave room for rounding.
 - **Stage 1.**
   At a threshold of 0.25, 95.1% of the turned photos were candidates, along with 4.0% of the upright ones.
   Stored and re-encoded upright embeddings gave the same false-positive rates at every threshold.
-  At 0.20 recall fell to 92.8% for 3.2% false positives, and at 0.30 it rose to 96.4% for 5.5%.
-  Each upright candidate costs stage 2 four encodes, so the threshold sits at that knee.
+  From 0.20 to 0.25, recall rose 2.3 points for 0.8 points more false positives.
+  From 0.25 to 0.30, it rose 1.3 points for 1.5 points more.
+  Each upright candidate costs stage 2 a preview fetch and four encodes, so the extra recall past 0.25 stops paying for itself.
 - **Stage 2.**
-  It chose the turn that undoes the applied one for 98.5% of the held-out photos.
+  It was measured over all 400 held-out photos, not only stage 1's candidates, which may be harder.
+  It chose the turn that undoes the applied one for 98.5% of them.
   The share is the same at each of the four turns, since the four turns of one photo give stage 2 the same four images.
+  So the misses are the same six photos at every turn.
+  Some may not have been upright to begin with, so the share mixes classifier error with label noise.
   It left 98.5% of the upright photos out of the queue.
   Correct proposals had a median confidence of 0.999 and a 10th percentile of 0.939.
   Wrong proposals had a median of 0.457 and a maximum of 0.850.
-  So sorting by confidence puts most wrong proposals after the correct ones.
+  So every wrong proposal scored below nine in ten of the correct ones.
   No confidence floor is set, since every proposal is reviewed before it is applied.
 - **Timing.**
   An encode took 0.161 seconds at the median and 0.192 seconds at the 95th percentile.
   The first, which loaded the model, took 3.10 seconds.
-  The run took 6,371 seconds, about 3.2 seconds an asset, most of it fetching, decoding, and turning previews.
+  The run took 6,371 seconds, about 3.2 seconds an asset, of which five encodes took about 0.8.
   So a scan that trains on 2,000 assets can take over an hour.
-  Confirming 500 candidates takes about five minutes of encoding.
+  At the same pace, confirming 500 candidates takes about 25 minutes.
 - **What it did not measure.**
   It ran one model on one library, so the floors and the threshold may need revisiting for the default models.
+  The 50% floor is untested on `ViT-B-32__openai`, the default on 3.4.2 and on a migrated 4.0 install.
+  If that model scores below it, every scan trains for over an hour and then fails.
+  It compared no stored row against a different model or model-file revision.
+  So whether such a change falls below 0.98 is unverified.
+  It did not measure how many sampled photos were not upright to begin with.
 
 ### Review
 
