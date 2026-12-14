@@ -93,7 +93,7 @@ def check_uuid(value: str, what: str) -> str:
 
 
 def retry_dropped(send: Callable[[], httpx.Response]) -> httpx.Response:
-    """Send an idempotent request, once more where the server dropped a pooled connection as it was reused."""
+    """Send an idempotent request, once more where its connection dropped, as a server closing a pooled one does."""
     try:
         return send()
     except DROPPED_CONNECTION:
