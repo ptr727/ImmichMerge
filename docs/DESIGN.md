@@ -1196,7 +1196,7 @@ It is torn down after the run.
   Repeat with minimum recognized faces at 1 and at 3.
   The run then covers both single-face people and loose faces, including the real loose-face assignment call.
 - **Covers:** the schema check and SQL against a real Immich schema, and ranking quality against the labels.
-  It also covers the CLIP detector's `/ping` and `/predict` calls and its `smart_search` read, once its harness changes land (section 14, CLIP Detector).
+  It also covers the CLIP detector's `/ping` and `/predict` calls and its `smart_search` read (section 14, CLIP Detector).
   It also covers real merges through the real API, key-permission handling, the journal, and the settings write flow against a real config.
 - **Version matrix:** the same run against each supported Immich version, starting with 3.4.2 and `v4.0.0-rc.1` (then 4.0.0).
   Each run uses the database image that version's Compose file names.
@@ -1218,10 +1218,11 @@ It is torn down after the run.
   The driver then lists the project's containers, networks, and volumes to prove none remain.
 - `tests/tier2/compose.yml` holds the four services, and `tests/tier2/versions.json` copies the images and the machine learning model revision from each version's own `docker-compose.yml` at its tag.
   Adding a version means adding its entry and its matrix line in `.github/workflows/test-immich-tier2.yml`.
-- The driver waits for the server and the schema, and creates the admin.
+- The driver waits for the server, the schema, and the machine-learning service's ping, and creates the admin.
+  A face or smart search job that ran before the service answered would end at 3.x recorded as completed, with no row.
   It sets recognition to a maximum distance of 0.3 with the minimum faces under test.
-  It also turns off smart search, OCR, and duplicate detection, until the CLIP detector's harness changes leave smart search on (section 14, CLIP Detector).
-  It then uploads the corpus, and waits until every queue is idle and the face counts hold still.
+  It also turns off OCR and duplicate detection, and leaves CLIP on so `smart_search` holds a row for every asset (section 14, CLIP Detector).
+  It then uploads the corpus, and waits until every queue is idle and the face and embedding counts hold still.
   It names one person per identity, the one holding most faces from that identity's single-person portraits.
   Every wait is bounded and ends as met, timed out, or the check failing, and the driver logs which.
 - The suite is `pytest -m tier2` over `tests/tier2`.
@@ -1237,8 +1238,8 @@ It is torn down after the run.
   At minimum faces 3 on `v4.0.0-rc.1` the measurement covers one identity, with recall 1.0 and precision 1.0.
   At minimum faces 3 few identities keep a second person holding only their own portraits, so the measurement covers one identity.
   The test asserts that no inversion occurs and that recall and precision exceed 0.5.
-- A full run of both versions at both settings takes about five minutes on a warm cache, including the server's own start.
-  `v4.0.0-rc.1` took 268 seconds at minimum faces 1, with its images pulled, and 71 seconds at minimum faces 3.
+- With CLIP on, each version's job runs both settings in under five minutes on a hosted runner, image pulls and server start included.
+  The drain, which now waits for smart search too, took about 65 seconds per project.
 - `.github/workflows/test-immich-tier2.yml` runs one job per version on `workflow_dispatch` and weekly.
 
 ### Tier 3: A Disposable Copy of a Real Library, Dry-Run
@@ -1403,8 +1404,7 @@ No `v4.0.0` tag existed yet.
   The person and API-key controllers swap which verb is the documented update route (`PATCH` becomes the default and `PUT` is excluded from the schema).
   The tool calls neither route.
 - **The `vector` to `real[]` cast on the 4.0 database image.** It is confirmed on the test database image, with the load time in section 5.
-- **The CLIP detector's machine-learning calls**, `/ping` and `/predict`, in Tier 2 at each tested version, and the `halfvec` to `real[]` cast on `smart_search` at 4.0.
-  Also the detector's accuracy at the default models, since the spike measured one model on one library (section 14, CLIP Detector, Spike Results).
+- **The CLIP detector's accuracy** at the default models, since the spike measured one model on one library (section 14, CLIP Detector, Spike Results).
   Also whether a model or model-file change falls below the model check's 0.98 floor, since the spike compared no mismatched pair.
   Also whether a hardware-accelerated build of the service stays above that floor against rows another build wrote.
   Also stage 1's recall and stage 2's angle choice on photos that really are mis-rotated, since the spike stood in for them with turned copies.

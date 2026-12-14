@@ -5,7 +5,7 @@
 # It always names the project with -p, so this file is never run bare and never touches another stack.
 # No container_name is set, so a project name makes every container and network name unique.
 # Volumes are named and belong to the project, so `down -v` removes every byte the run wrote.
-# The database and the server publish on 127.0.0.1 only, on ports Docker picks.
+# The database, the server, and the machine learning service publish on 127.0.0.1 only, on ports Docker picks.
 name: ${TIER2_PROJECT:?TIER2_PROJECT is required}
 
 services:
@@ -36,6 +36,8 @@ services:
     image: ghcr.io/immich-app/immich-machine-learning:${IMMICH_VERSION:?IMMICH_VERSION is required}
     volumes:
       - model-cache:/cache
+    ports:
+      - '127.0.0.1::3003'
     healthcheck:
       disable: false
 

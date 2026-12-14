@@ -6,6 +6,7 @@ Every test here is marked `tier2` and is skipped unless the driver's environment
 - PEOPLEMERGE_TEST_IMMICH_URL: the server's base URL
 - PEOPLEMERGE_TEST_API_KEY: the key holding the permissions the tool needs
 - PEOPLEMERGE_TEST_DATABASE_URL: the stack's Postgres, which the Postgres source reads
+- PEOPLEMERGE_TEST_ML_URL: the machine-learning service's base URL
 - PEOPLEMERGE_TEST_IMMICH_VERSION: the major.minor.patch the server must report
 - PEOPLEMERGE_TEST_MIN_FACES: the minimum recognized faces the library was recognized with
 - PEOPLEMERGE_TEST_CORPUS_STATE: a JSON file naming the assets and the person named for each identity
@@ -29,6 +30,7 @@ REQUIRED = (
     "PEOPLEMERGE_TEST_IMMICH_URL",
     "PEOPLEMERGE_TEST_API_KEY",
     "PEOPLEMERGE_TEST_DATABASE_URL",
+    "PEOPLEMERGE_TEST_ML_URL",
     "PEOPLEMERGE_TEST_IMMICH_VERSION",
     "PEOPLEMERGE_TEST_MIN_FACES",
     "PEOPLEMERGE_TEST_CORPUS_STATE",
@@ -56,6 +58,7 @@ class Tier2:
     url: str
     api_key: str
     database_url: str
+    ml_url: str
     version: str
     min_faces: int
     state: dict[str, Any]
@@ -90,6 +93,7 @@ def tier2() -> Tier2:
         url=os.environ["PEOPLEMERGE_TEST_IMMICH_URL"],
         api_key=os.environ["PEOPLEMERGE_TEST_API_KEY"],
         database_url=os.environ["PEOPLEMERGE_TEST_DATABASE_URL"],
+        ml_url=os.environ["PEOPLEMERGE_TEST_ML_URL"],
         version=os.environ["PEOPLEMERGE_TEST_IMMICH_VERSION"],
         min_faces=int(os.environ["PEOPLEMERGE_TEST_MIN_FACES"]),
         state=state,

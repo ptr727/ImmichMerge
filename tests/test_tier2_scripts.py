@@ -1,10 +1,13 @@
+import contextlib
 import importlib
 import os
 import signal
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
+import httpx
 import pytest
 from support import default_signals
 
@@ -144,3 +147,152 @@ def test_a_signal_already_recorded_is_not_raised_again(monkeypatch: pytest.Monke
     with tier2.signal_guard():
         os.kill(os.getpid(), signal.SIGTERM)
     assert interrupt.received == [signal.SIGINT]
+
+
+def queue(name: str, **counts: int) -> dict[str, object]:
+    return {"name": name, "statistics": {"active": 0, "waiting": 0, "delayed": 0, "failed": 0, **counts}}
+
+
+def test_prepare_config_leaves_clip_on_and_turns_the_slow_jobs_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    tier2 = importlib.import_module("tier2")
+    config = {
+        "machineLearning": {
+            "facialRecognition": {"maxDistance": 0.5, "minFaces": 3},
+            "clip": {"enabled": True},
+            "ocr": {"enabled": True},
+            "duplicateDetection": {"enabled": True},
+        }
+    }
+    updated = tier2.prepare_config(config, 1)["machineLearning"]
+    assert updated["clip"] == {"enabled": True}
+    assert updated["ocr"] == {"enabled": False}
+    assert updated["duplicateDetection"] == {"enabled": False}
+    assert updated["facialRecognition"] == {"maxDistance": tier2.MAX_DISTANCE, "minFaces": 1}
+    assert config["machineLearning"]["ocr"] == {"enabled": True}
+
+
+def test_a_waiting_or_delayed_smart_search_job_keeps_the_drain_busy(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    tier2 = importlib.import_module("tier2")
+    assert tier2.queue_load([queue("smartSearch"), queue("faceDetection")]) == 0
+    assert tier2.queue_load([queue("smartSearch", waiting=2), queue("faceDetection")]) == 2
+    assert tier2.queue_load([queue("smartSearch", delayed=1), queue("faceDetection", delayed=3)]) == 4
+    assert tier2.queue_load([queue("backgroundTask", delayed=5), queue("smartSearch", active=1)]) == 1
+
+
+def test_a_queue_answer_of_an_unknown_shape_fails_the_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    tier2 = importlib.import_module("tier2")
+    with pytest.raises(tier2.CheckFailed):
+        tier2.queue_load([{"name": "smartSearch"}])
+    with pytest.raises(tier2.CheckFailed):
+        tier2.queue_load([])
+    with pytest.raises(tier2.CheckFailed):
+        tier2.queue_load([{"name": "smartSearch", "statistics": {"active": 0, "waiting": 0, "delayed": 0}}])
+    with pytest.raises(tier2.CheckFailed):
+        tier2.queue_load(
+            [{"name": "smartSearch", "statistics": {"active": 0, "waiting": 0, "delayed": 0, "failed": None}}]
+        )
+    with pytest.raises(tier2.CheckFailed):
+        tier2.queue_load([{"statistics": queue("smartSearch")["statistics"]}])
+
+
+@pytest.mark.parametrize("name", ["smartSearch", "faceDetection", "facialRecognition", "metadataExtraction"])
+def test_a_failed_job_in_any_queue_fails_the_drain_check_at_once(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    tier2 = importlib.import_module("tier2")
+    with pytest.raises(tier2.CheckFailed, match=f"'{name}': 2"):
+        tier2.queue_load([queue("backgroundTask"), queue(name, failed=2)])
+
+
+class FakeStack:
+    def __init__(self, counts: tuple[int, int, int], busy: int = 0) -> None:
+        self.counts = counts
+        self.busy = busy
+
+    def get(self, _path: str) -> list[dict[str, object]]:
+        return [queue("smartSearch", active=self.busy)]
+
+    @contextlib.contextmanager
+    def connect(self) -> Iterator[FakeStack]:
+        yield self
+
+    def cursor(self) -> FakeStack:
+        return self
+
+    def __enter__(self) -> FakeStack:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        return None
+
+    def execute(self, sql: str) -> None:
+        self.last = sql
+
+    def fetchone(self) -> tuple[int]:
+        detected, faces, embedded = self.counts
+        if "asset_job_status" in self.last:
+            return (detected,)
+        return (faces,) if "asset_face" in self.last else (embedded,)
+
+
+def test_the_drain_passes_once_idle_queues_hold_complete_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    tier2 = importlib.import_module("tier2")
+    stack = FakeStack((3, 5, 3))
+    drain = tier2.Drain(stack, stack.connect, 3)
+    assert [drain() for _ in range(tier2.IDLE_POLLS + 1)] == [False] * tier2.IDLE_POLLS + [True]
+
+
+def test_idle_queues_with_a_short_count_fail_the_drain_once_it_stalls(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    tier2 = importlib.import_module("tier2")
+    stack = FakeStack((3, 5, 2))
+    drain = tier2.Drain(stack, stack.connect, 3)
+    for _ in range(tier2.STALLED_POLLS):
+        assert not drain()
+    with pytest.raises(tier2.CheckFailed, match="only 3 of 3 assets are recognized and 2 are embedded"):
+        drain()
+
+
+def test_a_busy_queue_never_counts_as_stalled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    tier2 = importlib.import_module("tier2")
+    stack = FakeStack((3, 5, 2), busy=1)
+    drain = tier2.Drain(stack, stack.connect, 3)
+    for _ in range(tier2.STALLED_POLLS * 2):
+        assert not drain()
+
+
+@pytest.mark.parametrize("body", ['"pong"', "pong"])
+def test_the_machine_learning_wait_holds_once_the_service_answers_pong(
+    monkeypatch: pytest.MonkeyPatch, body: str
+) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    tier2 = importlib.import_module("tier2")
+    seen: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        return httpx.Response(200, text=body)
+
+    assert tier2.ml_ready("http://ml.example.invalid:3003", httpx.MockTransport(answer))
+    assert seen == ["/ping"]
+
+
+def test_a_machine_learning_wait_that_times_out_names_the_services_reason(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    tier2 = importlib.import_module("tier2")
+    calls: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if len(calls) == 1:
+            raise httpx.ConnectError("refused", request=request)
+        return httpx.Response(503, text="")
+
+    transport = httpx.MockTransport(answer)
+    with pytest.raises(tier2.HarnessError, match=r"timed out.*answered HTTP 503 to its ping"):
+        tier2.wait_until("the service", lambda: tier2.ml_ready("http://ml.example.invalid:3003", transport), 0.05, 0.01)
+    assert len(calls) >= 2

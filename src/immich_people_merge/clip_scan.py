@@ -27,6 +27,7 @@ from immich_people_merge.clip_detector import (
     TurnClassifier,
     choose_turn,
     cosine_rows,
+    median_cosine,
     split_assets,
     train,
     turn_label,
@@ -668,9 +669,9 @@ class ClipScan:
             raise _EndedError(
                 FAILED, f"The model could not be checked, since {len(pairs)} of {len(ids)} sampled assets answered"
             )
-        cosines = cosine_rows(np.stack([left for left, _ in pairs]), np.stack([right for _, right in pairs]))
-        median = float(np.median(cosines))
-        share = float((cosines < MODEL_CHECK_FLOOR).mean())
+        left, right = np.stack([left for left, _ in pairs]), np.stack([right for _, right in pairs])
+        median = median_cosine(left, right)
+        share = float((cosine_rows(left, right) < MODEL_CHECK_FLOOR).mean())
         self._set(model_check={"answers": len(pairs), "median_cosine": median, "below_floor_share": share})
         if median < MODEL_CHECK_FLOOR:
             raise _EndedError(
