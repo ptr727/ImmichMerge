@@ -610,6 +610,17 @@ class ClipScan:
         self._streak = 0
         return result
 
+    @staticmethod
+    def _expect_dimension(plan: _Plan, views: Sequence[NDArray[np.float32]]) -> None:
+        """End the scan as a service failure where an answer after the model check has another dimension."""
+        for view in views:
+            if view.shape != (plan.dimension,):
+                raise _EndedError(
+                    FAILED,
+                    f"The service answered {view.shape[0]} dimensions, where the stored embeddings hold "
+                    f"{plan.dimension}",
+                )
+
     def _model_check(self, plan: _Plan) -> int:
         """Compare unturned previews with their stored embeddings, and return the stored dimension."""
         assert self._environment is not None
@@ -671,8 +682,7 @@ class ClipScan:
             self._add(done=1)
             if found is None or not found.turns:
                 continue
-            if found.turns[0].shape != (plan.dimension,):
-                raise _EndedError(FAILED, "The service answered a dimension that differs from the stored embeddings")
+            self._expect_dimension(plan, found.turns)
             cosines.append(float(cosine_rows(kept[None], found.turns[0][None])[0]))
         if len(cosines) < REFERENCE_MINIMUM or float(np.median(cosines)) < MODEL_CHECK_FLOOR:
             return None
@@ -696,8 +706,7 @@ class ClipScan:
             found = self._encode(plan, asset_id, as_fetched=False, turns=4)
             if found is None:
                 continue
-            if any(view.shape != (plan.dimension,) for view in found.turns):
-                raise _EndedError(FAILED, "The service answered a dimension that differs from the stored embeddings")
+            self._expect_dimension(plan, found.turns)
             ids.append(asset_id)
             views.append(found.turns)
             self._set(done=len(ids))
@@ -767,8 +776,7 @@ class ClipScan:
             self._add(done=1)
             if found is None:
                 continue
-            if any(view.shape != (plan.dimension,) for view in found.turns):
-                raise _EndedError(FAILED, "The service answered a dimension that differs from the stored embeddings")
+            self._expect_dimension(plan, found.turns)
             choice = choose_turn(active.classifier.predict_proba(np.stack(found.turns)))
             turn = 90 * choice.turn
             confidence = min(max(choice.confidence or 0.0, 0.0), 1.0)

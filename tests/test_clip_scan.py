@@ -298,6 +298,17 @@ def test_a_scan_confirms_at_most_the_cap_and_the_next_scan_takes_the_rest(
     assert document["state"] == "finished"
     assert document["total"] == 2
     assert len(library.checks()) == 2
+    stored = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2")
+    assert stored is not None
+    scorer = clip_scan.unpack_weights(stored.weights, stored.dimension)
+    ranked = sorted(
+        (float(scorer.upright_probability(library.reads.stored[asset][None])[0]), asset)
+        for asset in library.ids
+        if asset in library.checks() or asset in {asset_id(5), asset_id(6), asset_id(7)}
+    )
+    with closing(state.open_state(library.config_dir)) as conn:
+        order = [str(row[0]) for row in conn.execute("SELECT asset_id FROM clip_checks ORDER BY rowid")]
+    assert order == [asset for _, asset in ranked][:2]
     assert library.run()["total"] == 1
     assert len(library.checks()) == 3
 
@@ -454,7 +465,7 @@ def test_a_dimension_change_after_the_check_is_a_service_failure(library: Librar
     library.ml.hook = shrink
     document = library.run()
     assert document["state"] == "failed"
-    assert "dimension" in document["error"]
+    assert "dimensions, where the stored embeddings hold" in document["error"]
     assert "Model mismatch" not in document["error"]
 
 
@@ -630,7 +641,7 @@ def test_a_reference_answer_of_another_dimension_after_the_check_is_a_service_fa
     library.ml.hook = shrink
     document = library.run()
     assert document["state"] == "failed"
-    assert "dimension" in document["error"]
+    assert "dimensions, where the stored embeddings hold" in document["error"]
     assert state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2") == first
 
 
@@ -848,7 +859,7 @@ def test_an_answer_of_another_dimension_in_stage_two_is_a_service_failure(librar
     document = library.run()
     assert document["state"] == "failed"
     assert document["phase"] == "confirming"
-    assert "dimension" in document["error"]
+    assert "dimensions, where the stored embeddings hold" in document["error"]
     assert library.checks() == {}
 
 

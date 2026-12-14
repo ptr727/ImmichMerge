@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, getJson, isAbort, messageOf, postJson } from "./api";
 import { plural, scanNote, searchNote } from "./merge";
 import { buttonClass } from "./Modal";
-import type { Schedule, Tick } from "./types";
+import type { ClipStep, Schedule, Tick } from "./types";
 
 const SCHEDULE_URL = "/api/orientation/schedule";
 export const SCHEDULE_POLL_MS = 2000;
@@ -14,14 +14,21 @@ export function intervalText(hours: number): string {
 
 export function tickLines(tick: Tick): string[] {
   const lines: string[] = [];
-  const { duplicates, search } = tick.steps;
+  const { duplicates, search, clip } = tick.steps;
   if (duplicates !== undefined) {
     lines.push("skipped" in duplicates ? `Duplicate scan skipped: ${duplicates.skipped}` : scanNote(duplicates));
   }
   for (const step of search ?? []) {
     lines.push(searchNote(step, `Smart search "${step.prompt}"`));
   }
+  if (clip !== undefined) lines.push(clipNote(clip));
   return lines;
+}
+
+function clipNote(clip: ClipStep): string {
+  if (clip.skipped !== undefined) return `CLIP scan skipped: ${clip.skipped}`;
+  const error = clip.error ? `: ${clip.error}` : "";
+  return `CLIP scan ${clip.state ?? "ended"}, added ${clip.added ?? 0}${error}`;
 }
 
 export function tickHeadline(tick: Tick): string {

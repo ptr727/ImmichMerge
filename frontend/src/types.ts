@@ -380,6 +380,14 @@ export interface SearchStep extends SearchResult {
 export interface TickSteps {
   duplicates?: ScanResult | { skipped: string };
   search?: SearchStep[];
+  clip?: ClipStep;
+}
+
+export interface ClipStep {
+  state?: string;
+  added?: number;
+  error?: string | null;
+  skipped?: string;
 }
 
 export interface Tick {

@@ -39,7 +39,8 @@ It runs as a container beside Immich, and the [Setup][setup] section below gives
 - Lets you check the candidates visually and merge them into the person in bulk, with dry run on by default.
 - Keeps a journal of every merge run.
 - Explains Immich's face recognition settings, and changes them only once you allow it.
-- Adds an Orientation tab that finds sideways and upside-down photos from duplicates, smart search, and the workbench, and runs the first two on a schedule.
+- Adds an Orientation tab that finds sideways and upside-down photos from duplicates, smart search, the CLIP detector, and the workbench.
+  It runs the first three on a schedule.
 - Turns them with a rotate edit through Immich's edit API, with dry run on by default, and can undo a fix.
 - Asks Immich to detect faces again on the photos it fixed, and only those.
 - Cuts face crops to follow the fix, with the known exceptions listed under The Orientation Tab.
@@ -226,7 +227,7 @@ A turn that brings that angle back to 0 removes the rotate edit instead.
 Immich can undo it, and so can the tool, as described under Undo below.
 The tab only works on your own photos that are on the timeline, not trashed, and have recorded dimensions.
 A video, a live photo, a GIF, and an SVG are never queued.
-The duplicate scan and the two smart search presets also run on their own, as described under Automatic Scans below.
+The duplicate scan, the two smart search presets, and the CLIP scan also run on their own, as described under Automatic Scans below.
 The workbench flag runs only when you use it.
 
 ### Automatic Scans
@@ -234,7 +235,10 @@ The workbench flag runs only when you use it.
 `PEOPLEMERGE_SCAN_INTERVAL` sets how many hours pass between automatic scans, and 0 turns them off.
 The first one runs 5 minutes after the app starts.
 Each later one runs an interval after the previous one finished, whether scheduled or Scan now.
-Each scan runs the duplicate scan, then the two smart search presets with up to 200 results each.
+Each scan runs the duplicate scan, then the two smart search presets with up to 200 results each, then the CLIP scan.
+The CLIP scan is the last step, and it calls Immich's machine-learning service.
+Its first run trains a classifier, which can take over an hour on a large library.
+A CLIP scan that cannot start, or that fails, is shown in its own line and never fails the scan.
 The searches only look at photos Immich added since the last scan that ran with no failed step.
 Each search keeps its 200 best matches among them.
 A lower-ranked new photo is not searched again by a later scan.
@@ -261,6 +265,11 @@ Scan now runs one at once, also while the schedule is off.
   Type a prompt, or pick "a photo rotated sideways" or "an upside-down photo", with up to 1000 results.
   It proposes no turn, so you pick one on each card.
   It is weak and noisy, and it needs Immich's smart search and machine learning to be on.
+- **CLIP detector.**
+  It finds mis-rotated photos that have no duplicate and match no search prompt.
+  It scores the CLIP embeddings Immich stored for smart search, then confirms each candidate through Immich's machine-learning service.
+  Each gets a proposed turn and a confidence, and a scan confirms up to 500 candidates.
+  It needs the admin key, the `smart_search` grant, and the tool's container on Immich's Docker network.
 - **Imported proposals.**
   Proposals imported by an earlier version stay in the grid under the Imported filter.
   Like the rows of every other source, they leave the default Pending view once you apply or dismiss them.

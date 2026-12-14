@@ -93,6 +93,13 @@ describe("AutomaticScans", () => {
     expect(tickLines({ ...TICK, steps: { duplicates: { skipped: "A duplicate scan is already running" } } })).toEqual(["Duplicate scan skipped: A duplicate scan is already running"]);
   });
 
+  it("shows the CLIP step as skipped, finished, or failed with its error", () => {
+    const line = (clip: object) => tickLines({ ...TICK, steps: { clip } });
+    expect(line({ skipped: "The CLIP scan is not configured" })).toEqual(["CLIP scan skipped: The CLIP scan is not configured"]);
+    expect(line({ state: "finished", added: 3, error: null })).toEqual(["CLIP scan finished, added 3"]);
+    expect(line({ state: "failed", added: 0, error: "Model mismatch" })).toEqual(["CLIP scan failed, added 0: Model mismatch"]);
+  });
+
   it("words the pairs left unscored and the first failure of the duplicate step", () => {
     const failed: Tick = { ...TICK, steps: { duplicates: { pairs: 5, added: 1, updated: 0, kept: 0, unscored: 2, error: "Immich refused the read" } } };
     expect(tickLines(failed)).toEqual([
