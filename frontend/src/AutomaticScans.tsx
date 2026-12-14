@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, getJson, isAbort, messageOf, postJson } from "./api";
-import { plural, scanNote, searchNote } from "./merge";
+import { plural, queueChange, scanNote, searchNote } from "./merge";
 import { buttonClass } from "./Modal";
 import type { ClipStep, Schedule, Tick } from "./types";
 
@@ -28,7 +28,8 @@ export function tickLines(tick: Tick): string[] {
 function clipNote(clip: ClipStep): string {
   if (clip.skipped !== undefined) return `CLIP scan skipped: ${clip.skipped}`;
   const error = clip.error ? `: ${clip.error}` : "";
-  return `CLIP scan ${clip.state ?? "ended"}, added ${clip.added ?? 0}${error}`;
+  const counts = queueChange({ added: clip.added ?? 0, updated: clip.updated ?? 0, kept: clip.kept ?? 0 });
+  return `CLIP scan ${clip.state ?? "ended"}, ${counts}${error}`;
 }
 
 export function tickHeadline(tick: Tick): string {

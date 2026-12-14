@@ -386,6 +386,8 @@ export interface TickSteps {
 export interface ClipStep {
   state?: string;
   added?: number;
+  updated?: number;
+  kept?: number;
   error?: string | null;
   skipped?: string;
 }

@@ -237,7 +237,8 @@ The first one runs 5 minutes after the app starts.
 Each later one runs an interval after the previous one finished, whether scheduled or Scan now.
 Each scan runs the duplicate scan, then the two smart search presets with up to 200 results each, then the CLIP scan.
 The CLIP scan is the last step, and it calls Immich's machine-learning service.
-Its first run trains a classifier, which can take over an hour on a large library.
+Training a classifier can take over an hour on a large library.
+It repeats after each Immich upgrade or model change, and whenever the reference check retires the classifier.
 A CLIP scan that cannot start, or that fails, is shown in its own line and never fails the scan.
 The searches only look at photos Immich added since the last scan that ran with no failed step.
 Each search keeps its 200 best matches among them.
@@ -269,6 +270,9 @@ Scan now runs one at once, also while the schedule is off.
   It finds mis-rotated photos that have no duplicate and match no search prompt.
   It scores the CLIP embeddings Immich stored for smart search, then confirms each candidate through Immich's machine-learning service.
   Each gets a proposed turn and a confidence, and a scan confirms up to 500 candidates.
+  An asset with no stored embedding, or with an edit, is not scored.
+  A photo with no clear up gets a low confidence or none.
+  A mis-rotated photo that stage 1 scores as upright is never confirmed.
   It needs the admin key, the `smart_search` grant, and the tool's container on Immich's Docker network.
 - **Imported proposals.**
   Proposals imported by an earlier version stay in the grid under the Imported filter.
