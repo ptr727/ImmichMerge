@@ -66,6 +66,7 @@ MAX_DISTANCE = 0.3
 # Features the run does not need and would only slow down on a CPU.
 DISABLED_FEATURES = (("machineLearning", "ocr"), ("machineLearning", "duplicateDetection"))
 IDLE_POLLS = 4
+STALLED_POLLS = 24
 DATABASE_TESTS = ("tests/test_postgres_source.py",)
 FACE_QUEUES = ("faceDetection", "facialRecognition")
 SMART_SEARCH_QUEUE = "smartSearch"
@@ -355,14 +356,13 @@ def queue_load(queues: list[dict[str, Any]]) -> int:
     """The jobs still to do: active and waiting in every queue, and delayed in the face and smart search queues.
 
     A scheduled job of another queue may sit delayed for hours, but a delayed face or smart search job is work to do.
-    A failed job in any queue can hold back a count for good, so it raises CheckFailed naming the queue and the count.
+    A failed job in any queue can hold back a count for good, so it raises CheckFailed naming each such queue.
     """
     if not queues or not all("statistics" in queue for queue in queues):
         raise CheckFailed("GET /api/queues answered a shape the harness does not know")
-    for q in queues:
-        failed = int(q["statistics"]["failed"])
-        if failed > 0:
-            raise CheckFailed(f"queue {q['name']} reports {failed} failed jobs")
+    failed = {str(q["name"]): int(q["statistics"]["failed"]) for q in queues if int(q["statistics"]["failed"])}
+    if failed:
+        raise CheckFailed(f"jobs failed in the queues: {failed}")
     return sum(
         int(q["statistics"]["active"])
         + int(q["statistics"]["waiting"])
@@ -372,13 +372,18 @@ def queue_load(queues: list[dict[str, Any]]) -> int:
 
 
 class Drain:
-    """The check that the queues are done: every queue idle and the face and embedding counts holding still."""
+    """The check that the queues are done: every queue idle and the face and embedding counts holding still.
+
+    Immich 3.x records a job that throws as completed, so no failed count names it.
+    Idle queues whose counts stay short of the assets for STALLED_POLLS polls therefore raise CheckFailed.
+    """
 
     def __init__(self, immich: Immich, connection: Callable[[], psycopg.Connection[Any]], assets: int) -> None:
         self._immich = immich
         self._connection = connection
         self._assets = assets
         self._quiet = 0
+        self._stalled = 0
         self._last: tuple[int, int, int] | None = None
 
     def __call__(self) -> bool:
@@ -391,16 +396,17 @@ class Drain:
             cur.execute("SELECT count(*) FROM smart_search")
             embedded = int(cast("tuple[int]", cur.fetchone())[0])
         state = (detected, faces, embedded)
-        if busy == 0 and detected >= self._assets and embedded >= self._assets and state == self._last:
-            self._quiet += 1
-        else:
-            self._quiet = 0
+        steady = busy == 0 and state == self._last
+        complete = detected >= self._assets and embedded >= self._assets
+        self._quiet = self._quiet + 1 if steady and complete else 0
+        self._stalled = self._stalled + 1 if steady and not complete else 0
         self._last = state
+        if self._stalled >= STALLED_POLLS:
+            raise CheckFailed(
+                f"the queues are idle, but only {detected} of {self._assets} assets are recognized "
+                f"and {embedded} are embedded"
+            )
         return self._quiet >= IDLE_POLLS
-
-    def failed_jobs(self) -> dict[str, int]:
-        queues = cast("list[dict[str, Any]]", self._immich.get("/api/queues"))
-        return {str(q["name"]): int(q["statistics"]["failed"]) for q in queues if int(q["statistics"]["failed"])}
 
 
 def name_clusters(
@@ -552,9 +558,6 @@ def one_run(
         log(f"uploaded {len(library.assets)} images")
         drain = Drain(immich, connect, len(library.assets))
         wait_until("detection, recognition, and smart search to drain", drain, args.drain_timeout, interval=5.0)
-        failed = drain.failed_jobs()
-        if failed:
-            raise HarnessError(f"jobs failed in the queues: {failed}")
         library.portraits = {image.key: image.identities[0] for image in corpus.images if image.is_portrait}
         library.identities = name_clusters(connect, immich, corpus, library.assets)
         with tempfile.TemporaryDirectory(prefix="ipm-tier2-state-") as scratch:

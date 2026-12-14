@@ -1,8 +1,10 @@
+import contextlib
 import importlib
 import os
 import signal
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -191,5 +193,64 @@ def test_a_queue_answer_of_an_unknown_shape_fails_the_check(monkeypatch: pytest.
 def test_a_failed_job_in_any_queue_fails_the_drain_check_at_once(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.syspath_prepend(str(SCRIPTS))
     tier2 = importlib.import_module("tier2")
-    with pytest.raises(tier2.CheckFailed, match=f"{name} reports 2 failed"):
+    with pytest.raises(tier2.CheckFailed, match=f"'{name}': 2"):
         tier2.queue_load([queue("backgroundTask"), queue(name, failed=2)])
+
+
+class FakeStack:
+    def __init__(self, counts: tuple[int, int, int], busy: int = 0) -> None:
+        self.counts = counts
+        self.busy = busy
+
+    def get(self, _path: str) -> list[dict[str, object]]:
+        return [queue("smartSearch", active=self.busy)]
+
+    @contextlib.contextmanager
+    def connect(self) -> Iterator[FakeStack]:
+        yield self
+
+    def cursor(self) -> FakeStack:
+        return self
+
+    def __enter__(self) -> FakeStack:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        return None
+
+    def execute(self, sql: str) -> None:
+        self.last = sql
+
+    def fetchone(self) -> tuple[int]:
+        detected, faces, embedded = self.counts
+        if "asset_job_status" in self.last:
+            return (detected,)
+        return (faces,) if "asset_face" in self.last else (embedded,)
+
+
+def test_the_drain_passes_once_idle_queues_hold_complete_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    tier2 = importlib.import_module("tier2")
+    stack = FakeStack((3, 5, 3))
+    drain = tier2.Drain(stack, stack.connect, 3)
+    assert [drain() for _ in range(tier2.IDLE_POLLS + 1)][-1]
+
+
+def test_idle_queues_with_a_short_count_fail_the_drain_once_it_stalls(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    tier2 = importlib.import_module("tier2")
+    stack = FakeStack((3, 5, 2))
+    drain = tier2.Drain(stack, stack.connect, 3)
+    for _ in range(tier2.STALLED_POLLS):
+        assert not drain()
+    with pytest.raises(tier2.CheckFailed, match="only 3 of 3 assets are recognized and 2 are embedded"):
+        drain()
+
+
+def test_a_busy_queue_never_counts_as_stalled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    tier2 = importlib.import_module("tier2")
+    stack = FakeStack((3, 5, 2), busy=1)
+    drain = tier2.Drain(stack, stack.connect, 3)
+    for _ in range(tier2.STALLED_POLLS * 2):
+        assert not drain()
