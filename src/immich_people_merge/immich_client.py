@@ -21,9 +21,9 @@ ML_ENCODE_TIMEOUT = httpx.Timeout(10.0, connect=5.0, read=120.0)
 """A first encode can load or download the model, which takes far longer than a read."""
 DROPPED_CONNECTION = (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError)
 """A connection dropped under a request, unlike a refused connection or a timeout."""
-IMMICH_LIMITS = httpx.Limits(keepalive_expiry=2.0)
+IMMICH_LIMITS = httpx.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=2.0)
 """Immich's server closes a connection idle for 5 seconds by default, so the pool drops one well before."""
-ML_LIMITS = httpx.Limits(keepalive_expiry=1.0)
+ML_LIMITS = httpx.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=1.0)
 """The machine-learning service closes a connection idle for 2 seconds by default, so the pool drops one before."""
 IMAGE_SIZES = ("thumbnail", "preview", "fullsize")
 # Immich takes a smart search size of 1 to 1000.

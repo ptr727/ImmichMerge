@@ -79,6 +79,21 @@ def test_a_get_whose_connection_dropped_is_retried_once() -> None:
     assert calls == ["GET", "GET"]
 
 
+def test_a_get_or_an_image_whose_connection_drops_twice_is_unreachable() -> None:
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.method)
+        raise httpx.RemoteProtocolError("Server disconnected", request=request)
+
+    with pytest.raises(ImmichError, match="RemoteProtocolError"):
+        client_for(httpx.MockTransport(handler)).server_version()
+    assert len(calls) == 2
+    with pytest.raises(ImmichError, match="RemoteProtocolError"):
+        client_for(httpx.MockTransport(handler)).asset_image(str(uuid.uuid4()), "preview")
+    assert len(calls) == 4
+
+
 def test_a_write_whose_connection_dropped_is_not_retried() -> None:
     calls: list[str] = []
     with pytest.raises(ImmichError, match="RemoteProtocolError"):
