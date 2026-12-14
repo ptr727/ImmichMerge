@@ -1722,7 +1722,9 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   A scan with no classifier for its key trains one first, so the user never starts a training run.
   With it are kept the ids of five reference assets from its training sample, and the service's answers for their unturned PNGs.
   Each scan re-encodes those five, and where their median cosine to the kept answers falls below the model check's floor, it trains a new classifier.
-  So a change of the service's model files retires a classifier trained on the old ones, even where the stored embeddings were renewed to match.
+  So a change of the service's model files that falls below the floor retires a classifier trained on the old ones.
+  That holds even where the stored embeddings were renewed to match.
+  Whether a real change falls below 0.98 is unverified (section 12).
   A reference follows the one-asset rule below: one that fails on its own is left out of the median.
   Fewer than three answers retire the classifier, so deleted or broken references retire it too.
   A connection failure or a timeout ends the scan, as anywhere else, and retires nothing.
@@ -1755,7 +1757,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   It samples up to 20 admitted assets that have a `smart_search` row and no edit.
   It compares each answer to that asset's stored embedding.
   A median cosine below 0.98, the model check's floor, or a dimension that differs, ends the scan as a model mismatch.
-  That catches a model or model-file change the config read alone cannot.
+  That catches a model or model-file change the config read alone cannot, where the change falls below the floor (section 12).
   The median is used so that one asset with a stale embedding cannot fail the check.
   A library whose rows mix two model-file revisions passes where most rows match.
   Its minority rows then do not match the encoder, and the scan cannot tell which rows they are.
