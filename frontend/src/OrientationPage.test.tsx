@@ -236,7 +236,14 @@ describe("useOrientationSession", () => {
 });
 
 describe("OrientationPage", () => {
-  it("shows the import source filter only while imported proposals remain", async () => {
+  it("shows the import source filter while imported proposals remain", async () => {
+    serve([suspect(1), suspect(2, { source: "search", proposed_turn: null, confidence: null })]);
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("2 suspects"));
+    expect(screen.getByRole("radio", { name: "Imported 1" })).toBeTruthy();
+  });
+
+  it("hides the import source filter once no imported proposals remain", async () => {
     serve([suspect(1, { source: "search", proposed_turn: null, confidence: null })]);
     render(<Harness />);
     await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("1 suspect"));

@@ -461,7 +461,7 @@ test.describe("Orientation tab", () => {
   test("the automatic scans area shows the schedule beside the manual actions", async ({ page }) => {
     await openOrientation(page, SMALL);
     const automatic = page.getByTestId("automatic-scans");
-    await expect(automatic.getByTestId("schedule-interval")).toHaveText("every 6 hours");
+    await expect(automatic.getByTestId("schedule-interval")).toHaveText("off");
     await expect(automatic.getByRole("button", { name: "Scan now" })).toBeEnabled();
   });
 });

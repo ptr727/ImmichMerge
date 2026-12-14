@@ -103,6 +103,7 @@ class ScanSchedule:
         self._clock = clock
         self._first_delay = first_delay
         self._stopped = threading.Event()
+        self._wake = threading.Event()
         self._thread: threading.Thread | None = None
         self._manual: threading.Thread | None = None
         self._tick_lock = threading.Lock()
@@ -120,6 +121,7 @@ class ScanSchedule:
         if not self._interval or self._thread is not None:
             return
         self._stopped.clear()
+        self._wake.clear()
         with self._guard:
             self._next_run_at = self._clock() + self._first_delay
         self._thread = threading.Thread(target=self._loop, name="orientation-schedule", daemon=True)
@@ -131,6 +133,7 @@ class ScanSchedule:
         That covers the loop's own tick and a Scan now tick alike.
         """
         self._stopped.set()
+        self._wake.set()
         with self._guard:
             threads = [self._thread, self._manual]
             self._thread = self._manual = None
@@ -139,11 +142,18 @@ class ScanSchedule:
                 thread.join(STOP_JOIN_SECONDS)
 
     def _loop(self) -> None:
-        delay = self._first_delay
-        while not self._stopped.wait(delay.total_seconds()):
-            if self._tick_lock.acquire(blocking=False):
-                self._tick_held(reschedule=True)
-            delay = self._interval
+        """Wait until the current next run time, re-reading it whenever a tick or shutdown wakes this thread."""
+        while not self._stopped.is_set():
+            self._wake.clear()
+            with self._guard:
+                due = self._next_run_at
+            remaining = 0.0 if due is None else (due - self._clock()).total_seconds()
+            if remaining > 0:
+                self._wake.wait(remaining)
+            elif self._tick_lock.acquire(blocking=False):
+                self._tick_held()
+            else:
+                self._wake.wait()
 
     def document(self) -> dict[str, Any]:
         """The schedule's interval, its next scheduled tick, whether a tick runs, and the last tick."""
@@ -166,11 +176,12 @@ class ScanSchedule:
         thread.start()
         return self.document()
 
-    def _tick_held(self, reschedule: bool = False) -> dict[str, Any]:
+    def _tick_held(self) -> dict[str, Any]:
         """Run one tick while holding the tick lock, which this releases, and record its document.
 
-        A scheduled tick sets the next run time before it releases the lock.
-        So a read never sees no tick running beside a stale time.
+        Any tick, scheduled or Scan now, sets the next run to one interval after it finished and wakes the loop.
+        It does so before it releases the lock, so a read never sees no tick running beside a stale time.
+        With the schedule off, the next run stays unset.
         """
         started = self._clock()
         busy_check: list[bool | None] = [None]
@@ -178,9 +189,10 @@ class ScanSchedule:
             outcome, reason, steps = self._tick(busy_check)
         except Exception as error:
             outcome, reason, steps = "failed", _reason(error), {}
+        finished = self._clock()
         last = {
             "started_at": _iso(started),
-            "finished_at": _iso(self._clock()),
+            "finished_at": _iso(finished),
             "outcome": outcome,
             "reason": reason,
             "busy_check": busy_check[0],
@@ -188,8 +200,9 @@ class ScanSchedule:
         }
         with self._guard:
             self._last = last
-            if reschedule:
-                self._next_run_at = self._clock() + self._interval
+            if self._interval:
+                self._next_run_at = finished + self._interval
+        self._wake.set()
         self._tick_lock.release()
         return last
 

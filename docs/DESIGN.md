@@ -1552,7 +1552,7 @@ Every source only adds suspects that an owner-scoped database read confirms.
 That means the key owner's image, visible on the timeline, not trashed, and with recorded dimensions.
 It is not a live photo, and its file name is not a GIF or an SVG.
 A panorama passes that read, and its apply ends `refused` with Immich's reason.
-Each source has its own action on the tab.
+Every source except the import has its own action on the tab.
 A schedule also runs the duplicate scan and the two smart search presets on its own, by these rules.
 
 - **Interval.**
@@ -1563,7 +1563,9 @@ A schedule also runs the duplicate scan and the two smart search presets on its 
   One daemon thread waits on a stop event, so shutdown wakes it at once.
   Shutdown then waits up to 5 seconds for a tick in progress, whether the loop or a Scan now request started it.
   It abandons the tick after that.
-  The first tick comes 5 minutes after startup, and each later tick comes one interval after the previous tick finished.
+  The first tick comes 5 minutes after startup, and each later tick comes one interval after the previous tick finished, whether scheduled or Scan now.
+  A Scan now tick therefore moves the next scheduled tick, and the loop wakes to read the new time.
+  With the interval at 0 there is no next tick, and a Scan now tick leaves it unset.
   A tick never takes the run slot, so a merge or an apply run goes on beside it.
   Its run state is held in memory only, so a restart forgets the last tick and starts the wait again.
 - **Skipped ticks.**
@@ -1622,7 +1624,7 @@ A schedule also runs the duplicate scan and the two smart search presets on its 
 - **Imported proposals.**
   Rows with the source `import` stay reviewable until the user applies or dismisses them, and nothing adds new ones.
   The suspects route still accepts `source=import`, and counts and sorts those rows as before.
-  The tab shows its Imported filter only while their count is above 0.
+  The tab shows its Imported filter only while their count is above 0 or the import is the selected source.
   No migration deletes them.
   The CLIP detector (below) is built in rather than imported.
 - **Flagged from the workbench.**

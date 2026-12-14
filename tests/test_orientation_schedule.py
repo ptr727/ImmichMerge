@@ -233,12 +233,53 @@ def test_the_document_shows_the_interval_the_next_tick_and_the_last_one(tmp_path
     schedule.start()
     try:
         assert schedule.document()["next_run_at"] == "2026-01-01T12:05:00+00:00"
+        last = tick(schedule)
+        document = schedule.document()
     finally:
         schedule.stop()
+    assert document["last"] == last
+    assert last["outcome"] == "ran"
+    assert (last["started_at"], last["finished_at"]) == ("2026-01-01T12:00:00+00:00",) * 2
+    assert last["busy_check"] is False
+    assert list(last["steps"]) == ["duplicates", "search"]
+    assert document["next_run_at"] == "2026-01-01T18:00:00+00:00"
     off = ScanSchedule(tmp_path, 0, harness.queue, "", harness.read_status)
     off.start()
-    assert off.document()["next_run_at"] is None
     assert off.document()["interval_hours"] == 0
+    assert tick(off)["outcome"] == "ran"
+    assert off.document()["next_run_at"] is None
+
+
+def test_a_loop_that_wakes_during_a_scan_now_tick_waits_for_it_and_then_for_a_full_interval(tmp_path: Path) -> None:
+    harness = Harness(tmp_path, make_stub())
+    entered = threading.Event()
+    release = threading.Event()
+    calls: list[int] = []
+
+    def held(_context: TickContext) -> tuple[str, Any]:
+        calls.append(1)
+        entered.set()
+        release.wait(5)
+        return "held", 1
+
+    schedule = ScanSchedule(
+        tmp_path, 1, harness.queue, "", harness.read_status, steps=[held], first_delay=timedelta(milliseconds=20)
+    )
+    schedule.run_now()
+    assert entered.wait(5)
+    schedule.start()
+    try:
+        time.sleep(0.3)
+        assert calls == [1]
+        release.set()
+        wait_for(lambda: not schedule.document()["running"])
+        time.sleep(0.2)
+        next_run = datetime.fromisoformat(schedule.document()["next_run_at"])
+        assert next_run > datetime.now(UTC) + timedelta(minutes=59)
+        assert calls == [1]
+    finally:
+        release.set()
+        schedule.stop()
 
 
 def wait_for(condition: Callable[[], bool], seconds: float = 5.0) -> None:

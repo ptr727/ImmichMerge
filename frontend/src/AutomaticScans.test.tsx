@@ -22,8 +22,15 @@ function schedule(patch: Partial<Schedule> = {}): Schedule {
   return { interval_hours: 6, next_run_at: "2026-01-01T18:01:00+00:00", running: false, last: null, ...patch };
 }
 
-function serve(initial: Schedule): { gets: () => number; posts: string[]; set: (next: Schedule) => void; refuse: (detail: string) => void } {
+function serve(initial: Schedule): {
+  gets: () => number;
+  posts: string[];
+  set: (next: Schedule) => void;
+  refuse: (detail: string) => void;
+  failGets: (on: boolean) => void;
+} {
   let current = initial;
+  let failing = false;
   let refusal: string | null = null;
   let gets = 0;
   const posts: string[] = [];
@@ -39,6 +46,7 @@ function serve(initial: Schedule): { gets: () => number; posts: string[]; set: (
         return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(current)) });
       }
       gets += 1;
+      if (failing) return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) });
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(current) });
     }),
   );
@@ -50,6 +58,9 @@ function serve(initial: Schedule): { gets: () => number; posts: string[]; set: (
     },
     refuse: (detail) => {
       refusal = detail;
+    },
+    failGets: (on) => {
+      failing = on;
     },
   };
 }
@@ -152,5 +163,37 @@ describe("AutomaticScans", () => {
       await vi.advanceTimersByTimeAsync(SCHEDULE_IDLE_POLL_MS + 10);
     });
     expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a failed first read with the Scan now button and keeps retrying every minute", async () => {
+    const server = serve(schedule({ last: TICK }));
+    server.failGets(true);
+    render(<AutomaticScans onChanged={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    expect((screen.getByRole("button", { name: "Scan now" }) as HTMLButtonElement).disabled).toBe(false);
+    server.failGets(false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SCHEDULE_IDLE_POLL_MS + 10);
+    });
+    await waitFor(() => expect(screen.getByTestId("schedule-interval").textContent).toBe("every 6 hours"));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps polling at the running cadence after a failed read while a scan ran", async () => {
+    const server = serve(schedule({ running: true }));
+    render(<AutomaticScans onChanged={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole("status")).toBeTruthy());
+    server.failGets(true);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SCHEDULE_POLL_MS + 10);
+    });
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    server.failGets(false);
+    server.set(schedule({ last: TICK }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SCHEDULE_POLL_MS + 10);
+    });
+    await waitFor(() => expect(screen.getByTestId("schedule-last")).toBeTruthy());
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

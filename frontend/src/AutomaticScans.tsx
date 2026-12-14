@@ -41,6 +41,7 @@ export default function AutomaticScans({ onChanged }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [poll, setPoll] = useState(0);
   const finishedSeen = useRef<string | null | undefined>(undefined);
+  const runningSeen = useRef(false);
   const changed = useRef(onChanged);
   useEffect(() => {
     changed.current = onChanged;
@@ -57,10 +58,13 @@ export default function AutomaticScans({ onChanged }: Props) {
           const finished = next.last?.finished_at ?? null;
           if (finishedSeen.current !== undefined && finishedSeen.current !== finished) changed.current();
           finishedSeen.current = finished;
+          runningSeen.current = next.running;
           timer = setTimeout(read, next.running ? SCHEDULE_POLL_MS : SCHEDULE_IDLE_POLL_MS);
         },
         (failure: unknown) => {
-          if (!isAbort(failure)) setError(messageOf(failure));
+          if (isAbort(failure)) return;
+          setError(messageOf(failure));
+          timer = setTimeout(read, runningSeen.current ? SCHEDULE_POLL_MS : SCHEDULE_IDLE_POLL_MS);
         },
       );
     };
@@ -80,6 +84,7 @@ export default function AutomaticScans({ onChanged }: Props) {
       },
       (failure: unknown) => {
         if (failure instanceof ApiError && failure.status === 409) {
+          runningSeen.current = true;
           setSchedule((previous) => (previous === null ? previous : { ...previous, running: true }));
           setError(null);
           setPoll((previous) => previous + 1);
@@ -99,9 +104,13 @@ export default function AutomaticScans({ onChanged }: Props) {
             {intervalText(schedule.interval_hours)}
           </span>
           {schedule.next_run_at !== null && !schedule.running && <span className="text-sm text-muted">next {new Date(schedule.next_run_at).toLocaleString()}</span>}
-          <button type="button" className={buttonClass} disabled={schedule.running} onClick={scanNow}>
-            Scan now
-          </button>
+        </>
+      )}
+      <button type="button" className={buttonClass} disabled={schedule?.running === true} onClick={scanNow}>
+        Scan now
+      </button>
+      {schedule !== null && (
+        <>
           {schedule.running && (
             <span role="status" className="text-sm text-muted">
               A scan is running

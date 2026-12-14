@@ -227,7 +227,8 @@ The workbench flag runs only when you use it.
 ### Automatic Scans
 
 `PEOPLEMERGE_SCAN_INTERVAL` sets how many hours pass between automatic scans, and 0 turns them off.
-The first one runs 5 minutes after the app starts, and each later one an interval after the previous one finished.
+The first one runs 5 minutes after the app starts.
+Each later one runs an interval after the previous one finished, whether scheduled or Scan now.
 Each scan runs the duplicate scan, then the two smart search presets with up to 200 results each.
 The searches only look at photos Immich added since the last scan that ran and succeeded in every step.
 A scan is skipped while Immich's thumbnail generation, metadata extraction, smart search, face detection, or duplicate detection queue has work.
