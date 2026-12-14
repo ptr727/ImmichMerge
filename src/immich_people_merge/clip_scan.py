@@ -445,6 +445,7 @@ class ClipScan:
         plan: _Plan | None = None
         with self._guard:
             previous = self._progress
+            previous_thread = self._thread
             self._progress = _Progress(state=RUNNING, phase="checking")
         try:
             with self._guard:
@@ -455,9 +456,9 @@ class ClipScan:
             plan.stop = handle.stop
             self._streak = 0
             thread = threading.Thread(target=self._run, args=(plan, handle), name="clip-scan", daemon=True)
-            thread.start()
             handle.thread = thread
             self._thread = thread
+            thread.start()
         except BaseException:
             if plan is not None:
                 for close in (plan.machine_learning.close, plan.images.close):
@@ -465,6 +466,8 @@ class ClipScan:
                         close()
             with self._guard:
                 handle.ended = True
+                handle.thread = None
+                self._thread = previous_thread
                 self._progress = previous
             self._lock.release()
             raise

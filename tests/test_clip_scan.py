@@ -17,7 +17,7 @@ from PIL import Image
 from stub_immich import StubAsset, StubImmich
 
 from immich_people_merge import clip_scan, orientation, postgres_source, state
-from immich_people_merge.clip_scan import ClipEnvironment, ClipScan
+from immich_people_merge.clip_scan import ClipEnvironment, ClipScan, ScanHandle
 from immich_people_merge.immich_client import (
     ImageBytes,
     ImmichClient,
@@ -558,6 +558,41 @@ def test_a_thread_that_will_not_start_releases_the_lock_and_closes_the_clients(
     assert not library.scan.running
     library.scan.join(1)
     assert library.run()["state"] == "finished"
+
+
+def test_join_waits_for_a_scan_that_began_while_an_earlier_start_was_returning(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = threading.Thread.start
+    release = threading.Event()
+    overlapped = threading.Event()
+    second: list[ScanHandle] = []
+
+    def hold(_call: int) -> None:
+        release.wait(10)
+
+    def start_then_overlap(self: threading.Thread) -> None:
+        original(self)
+        if self.name == "clip-scan" and not overlapped.is_set():
+            overlapped.set()
+            self.join(60)
+            library.ml.hook = hold
+            second.append(library.scan.begin())
+
+    monkeypatch.setattr(threading.Thread, "start", start_then_overlap)
+    library.scan.begin()
+    monkeypatch.undo()
+    assert second
+    joined = threading.Event()
+    waiter = threading.Thread(target=lambda: (library.scan.join(10), joined.set()))
+    waiter.start()
+    try:
+        assert not joined.wait(0.5)
+    finally:
+        release.set()
+    assert joined.wait(10)
+    waiter.join(10)
+    second[0].join(10)
 
 
 def test_a_second_start_is_refused_while_a_scan_runs(library: Library) -> None:
