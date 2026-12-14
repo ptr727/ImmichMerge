@@ -270,7 +270,8 @@ def collect(
     """Fetch and encode each asset, skipping one that fails on its own and ending the run on a failure of a service.
 
     An asset is skipped on a 4xx or 5xx from Immich, an undecodable preview, or a 4xx from the service.
-    Ten skips in a row, a connection failure, or a timeout end the run with `RunEndedError`.
+    These end the run with `RunEndedError`: ten skips in a row and a failure of the service.
+    So does a failure of Immich with no HTTP status, such as a connection failure, a timeout, or a refused redirect.
     """
     stored_by_id: dict[str, NDArray[np.float32]] = {}
     for start in range(0, len(ids), READ_CHUNK):

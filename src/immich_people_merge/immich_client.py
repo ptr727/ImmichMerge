@@ -137,7 +137,9 @@ class ImmichClient:
             raise ImmichError(f"Immich returned invalid JSON for {path}") from error
 
     @contextmanager
-    def _open_image(self, asset_id: str, size: str, edited: bool = False) -> Generator[httpx.Response]:
+    def _open_image(
+        self, asset_id: str, size: str, edited: bool = False, retry_send: bool = True
+    ) -> Generator[httpx.Response]:
         """Stream an asset image, unedited unless `edited`, following redirects that stay on Immich's own origin."""
         if size not in IMAGE_SIZES:
             raise ValueError(f"size must be one of {', '.join(IMAGE_SIZES)}")
@@ -148,7 +150,8 @@ class ImmichClient:
         )
         for _ in range(MAX_REDIRECTS + 1):
             try:
-                response = retry_dropped(partial(self._http.send, request, stream=True))
+                send = partial(self._http.send, request, stream=True)
+                response = retry_dropped(send) if retry_send else send()
             except httpx.HTTPError as error:
                 raise ImmichError(f"Immich is unreachable: {type(error).__name__}") from error
             if response.status_code not in REDIRECT_STATUSES:
@@ -172,16 +175,16 @@ class ImmichClient:
     def asset_image(self, asset_id: str, size: str, edited: bool = False) -> ImageBytes:
         """Fetch an asset image at one size, the edited one when `edited`; only HTTP 200 counts as an image."""
 
-        def fetch() -> ImageBytes:
-            with self._open_image(asset_id, size, edited) as response:
+        def fetch(retry_send: bool) -> ImageBytes:
+            with self._open_image(asset_id, size, edited, retry_send) as response:
                 content = response.read()
                 return ImageBytes(content, response.headers.get("content-type", "application/octet-stream"))
 
         try:
             try:
-                return fetch()
+                return fetch(True)
             except DROPPED_CONNECTION:
-                return fetch()
+                return fetch(False)
         except httpx.HTTPError as error:
             raise ImmichError(f"Immich is unreachable: {type(error).__name__}") from error
 
