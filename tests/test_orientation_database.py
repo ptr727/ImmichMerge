@@ -9,6 +9,7 @@ import pytest
 from psycopg import conninfo, sql
 
 from immich_people_merge.orientation import AssetFace, DuplicateImage, PostgresSuspectReads
+from immich_people_merge.postgres_source import SmartSearchReads
 
 DATABASE_URL = os.environ.get("PEOPLEMERGE_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(DATABASE_URL is None, reason="PEOPLEMERGE_TEST_DATABASE_URL is not set")
@@ -24,6 +25,7 @@ CREATE TABLE {schema}.asset_edit (id serial PRIMARY KEY, "assetId" uuid, action 
 CREATE TABLE {schema}.asset_face (id uuid PRIMARY KEY, "assetId" uuid, "deletedAt" timestamptz,
     "imageWidth" integer, "imageHeight" integer, "personGroupId" uuid, "ownerId" uuid);
 CREATE TABLE {schema}.person ("personGroupId" uuid, "ownerId" uuid, name text);
+CREATE TABLE {schema}.smart_search ("assetId" uuid PRIMARY KEY, embedding real[]);
 """
 )
 DROP_SQL = sql.SQL("DROP SCHEMA {schema} CASCADE")
@@ -39,6 +41,7 @@ INSERT_FACE = sql.SQL(
     '"ownerId") VALUES (%s, %s, %s, 400, 300, %s, %s)'
 )
 INSERT_PERSON = sql.SQL('INSERT INTO {schema}.person ("personGroupId", "ownerId", name) VALUES (%s, %s, %s)')
+INSERT_EMBEDDING = sql.SQL('INSERT INTO {schema}.smart_search ("assetId", embedding) VALUES (%s, %s::real[])')
 UPDATE_ASSET = sql.SQL("UPDATE {schema}.asset SET {column} = %s WHERE id = %s")
 
 
@@ -146,3 +149,36 @@ def test_the_duplicate_images_edits_and_face_counts_are_the_owners_only(scratch:
             first: [AssetFace(asset_id(101), 400, 300), AssetFace(asset_id(102), 400, 300, named=True)],
             second: [AssetFace(asset_id(105), 400, 300)],
         }
+
+
+def test_smart_search_reads_admit_the_owners_editable_unedited_images_with_a_row(scratch: Scratch) -> None:
+    kept = [scratch.add(n) for n in (1, 2, 3)]
+    edited = scratch.add(4)
+    no_row = scratch.add(5)
+    theirs = scratch.add(6, owner=OTHER)
+    video = scratch.add(7, kind="VIDEO")
+    for n, asset in enumerate([*kept, edited, theirs, video]):
+        scratch.run(INSERT_EMBEDDING, (asset, [float(n), 1.0, 2.0]))
+    scratch.run(INSERT_EDIT, (edited, "rotate", '{"angle": 90}', 0))
+    reads = SmartSearchReads(scratch.options, MINE)
+    assert reads.count() == 3
+    assert sorted(reads.sample(10, seed=1)) == sorted(kept)
+    assert len(reads.sample(2, seed=1)) == 2
+    assert reads.sample(2, seed=1) == reads.sample(2, seed=1)
+    assert no_row not in reads.sample(10)
+
+
+def test_smart_search_embeddings_are_read_by_id_and_streamed_in_chunks(scratch: Scratch) -> None:
+    assets = [scratch.add(n) for n in (1, 2, 3)]
+    theirs = scratch.add(4, owner=OTHER)
+    for n, asset in enumerate([*assets, theirs]):
+        scratch.run(INSERT_EMBEDDING, (asset, [float(n), 0.5, 0.25, 1.0]))
+    reads = SmartSearchReads(scratch.options, MINE)
+    chunk = reads.read([assets[2], assets[0], theirs])
+    assert sorted(chunk.ids) == sorted([assets[0], assets[2]])
+    assert chunk.matrix.shape == (2, 4)
+    assert reads.read([theirs]).ids == []
+    streamed = list(reads.stream(rows=2))
+    assert [len(part.ids) for part in streamed] == [2, 1]
+    assert sorted(i for part in streamed for i in part.ids) == sorted(assets)
+    assert streamed[0].matrix.dtype == "float32"

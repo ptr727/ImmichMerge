@@ -8,7 +8,7 @@ with numpy, never one Python float per value.
 import struct
 import threading
 import time
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Generator, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -37,6 +37,10 @@ from immich_people_merge.immich_schema import (
     PEOPLE_SQL,
     PERSON_FACES_SQL,
     ROTATE_EDITS_SQL,
+    SMART_SEARCH_BY_ID_COPY_SQL,
+    SMART_SEARCH_COPY_SQL,
+    SMART_SEARCH_COUNT_SQL,
+    SMART_SEARCH_SAMPLE_SQL,
     connect_read_only,
 )
 
@@ -49,6 +53,8 @@ _ELEMENT = np.dtype([("length", ">i4"), ("value", ">f4")])
 _ARRAY_HEADER = struct.Struct(">iii")
 _DIMENSION = struct.Struct(">ii")
 FACE_FIELD_COUNT = 10
+EMBEDDING_FIELD_COUNT = 2
+EMBEDDING_CHUNK_ROWS = 2000
 
 
 def spare_capacity(count: int) -> int:
@@ -424,3 +430,87 @@ class PostgresSource:
             edit_fingerprints={asset: edits_fingerprint(edits.get(asset, [])) for asset in journaled},
             immich_version=prefetched.immich_version if journaled else None,
         )
+
+
+@dataclass(frozen=True)
+class EmbeddingChunk:
+    """Some assets' stored embeddings: `ids[i]` owns `matrix[i]`, a float32 row of the one dimension in the data."""
+
+    ids: list[str]
+    matrix: NDArray[np.float32]
+
+
+def parse_embedding_row(fields: Sequence[bytes | None]) -> tuple[str, NDArray[np.float32]]:
+    """Decode the two fields of the smart search COPY: the asset id and its embedding."""
+    if len(fields) != EMBEDDING_FIELD_COUNT or fields[0] is None or fields[1] is None:
+        raise CopyFormatError(f"an embedding row needs {EMBEDDING_FIELD_COUNT} non-null fields")
+    return fields[0].decode("ascii"), np.asarray(float4_array_values(fields[1])["value"], dtype=np.float32)
+
+
+def embedding_chunks(
+    chunks: Iterable[bytes | bytearray | memoryview], rows: int = EMBEDDING_CHUNK_ROWS
+) -> Generator[EmbeddingChunk]:
+    """Group the rows of a smart search COPY into chunks of at most `rows`, never holding the whole stream.
+
+    The column's type fixes one dimension for every row, which the data supplies.
+    """
+    reader = BinaryCopyReader()
+    ids: list[str] = []
+    vectors: list[NDArray[np.float32]] = []
+    for chunk in chunks:
+        for fields in reader.feed(chunk):
+            asset_id, vector = parse_embedding_row(fields)
+            ids.append(asset_id)
+            vectors.append(vector)
+            if len(ids) >= rows:
+                yield EmbeddingChunk(ids, np.stack(vectors))
+                ids, vectors = [], []
+    if not reader.finished:
+        raise CopyFormatError("the COPY stream ended before its trailer")
+    if ids:
+        yield EmbeddingChunk(ids, np.stack(vectors))
+
+
+class SmartSearchReads:
+    """The owner's CLIP embeddings from `smart_search`, over a read-only session for each call.
+
+    Every read admits the assets the Orientation queue admits that have a row and no edit.
+    """
+
+    def __init__(self, url: str, owner: str) -> None:
+        self._url = url
+        self._owner = check_uuid(owner, "the owner id")
+
+    def count(self) -> int:
+        """How many admitted assets with no edit have a `smart_search` row."""
+        with connect_read_only(self._url) as conn:
+            row = conn.execute(SMART_SEARCH_COUNT_SQL, (self._owner,)).fetchone()
+        return int(row[0]) if row else 0
+
+    def sample(self, size: int, seed: int | str = 0) -> list[str]:
+        """Up to `size` of those assets' ids, chosen by a hash of each id and the seed, so one seed repeats."""
+        with connect_read_only(self._url) as conn:
+            rows = conn.execute(SMART_SEARCH_SAMPLE_SQL, (self._owner, str(seed), size)).fetchall()
+        return [str(row[0]) for row in rows]
+
+    def read(self, asset_ids: Sequence[str]) -> EmbeddingChunk:
+        """The embeddings of the named assets that are still admitted. An asset that is not is left out."""
+        ids = [check_uuid(asset_id, "an asset id") for asset_id in asset_ids]
+        with (
+            connect_read_only(self._url) as conn,
+            conn.cursor() as cur,
+            cur.copy(SMART_SEARCH_BY_ID_COPY_SQL, (self._owner, ids)) as copy,
+        ):
+            chunks = list(embedding_chunks(copy, max(len(ids), 1)))
+        if not chunks:
+            return EmbeddingChunk([], np.zeros((0, 0), dtype=np.float32))
+        return chunks[0]
+
+    def stream(self, rows: int = EMBEDDING_CHUNK_ROWS) -> Generator[EmbeddingChunk]:
+        """Every such asset's embedding in chunks of at most `rows`, all from one snapshot."""
+        with (
+            connect_read_only(self._url) as conn,
+            conn.cursor() as cur,
+            cur.copy(SMART_SEARCH_COPY_SQL, (self._owner,)) as copy,
+        ):
+            yield from embedding_chunks(copy, rows)

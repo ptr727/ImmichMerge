@@ -86,6 +86,12 @@ def plan_crop(image_size: tuple[int, int], edit: AssetEdit | None, space: Space 
     return CropPlan(edited=False, angle=angle)
 
 
+def decode_rgb(image_bytes: bytes) -> Image.Image:
+    """Decode an image as RGB pixels, leaving its EXIF orientation unapplied."""
+    with Image.open(io.BytesIO(image_bytes)) as opened:
+        return opened.convert("RGB")
+
+
 def check_image_size(face_id: str, width: int, height: int) -> None:
     """Refuse a stored image size that cannot scale a box; a zero size would divide by zero."""
     if width <= 0 or height <= 0:
@@ -109,8 +115,7 @@ def crop_face(
     by `turn`, which is 0, 90, 180, or 270. That is how a box from before a rotate edit is shown as the edited photo.
     """
     check_image_size(face_id, image_size[0], image_size[1])
-    with Image.open(io.BytesIO(preview)) as opened:
-        image = opened.convert("RGB")
+    image = decode_rgb(preview)
     fetched_width, fetched_height = image.size
     scale_x, scale_y = fetched_width / image_size[0], fetched_height / image_size[1]
     box_width, box_height = (box[2] - box[0]) * scale_x, (box[3] - box[1]) * scale_y

@@ -4,7 +4,7 @@ import psycopg
 import pytest
 
 from immich_people_merge import immich_schema
-from immich_people_merge.immich_schema import REQUIRED, check_database, find_missing
+from immich_people_merge.immich_schema import OPTIONAL, REQUIRED, check_database, find_missing
 
 
 def full_listing() -> list[tuple[str, str]]:
@@ -90,6 +90,7 @@ def test_counts_from_a_complete_schema_over_a_read_only_session(monkeypatch: pyt
     assert status.reachable
     assert status.schema_ok
     assert status.counts == {"faces": 7, "people": 7, "named_people": 7, "loose_faces": 7}
+    assert status.smart_search == "granted"
 
 
 def queries() -> dict[str, str]:
@@ -133,6 +134,11 @@ SQL_WORDS = frozenset(
         "text",
         "timestamp",
         "uuid",
+        "EXISTS",
+        "LIMIT",
+        "md5",
+        "to_regclass",
+        "has_table_privilege",
     ]
 )
 
@@ -201,7 +207,17 @@ def test_the_orientation_tabs_columns_are_required_and_named_when_missing() -> N
 
 @pytest.mark.parametrize(
     "name",
-    ["ORIENTATION_ASSETS_SQL", "DUPLICATE_IMAGES_SQL", "ASSET_EDITS_SQL", "ASSET_FACE_COUNTS_SQL", "ASSET_FACES_SQL"],
+    [
+        "ORIENTATION_ASSETS_SQL",
+        "DUPLICATE_IMAGES_SQL",
+        "ASSET_EDITS_SQL",
+        "ASSET_FACE_COUNTS_SQL",
+        "ASSET_FACES_SQL",
+        "SMART_SEARCH_COUNT_SQL",
+        "SMART_SEARCH_SAMPLE_SQL",
+        "SMART_SEARCH_COPY_SQL",
+        "SMART_SEARCH_BY_ID_COPY_SQL",
+    ],
 )
 def test_each_orientation_query_is_scoped_to_one_owner(name: str) -> None:
     query: str = getattr(immich_schema, name)
@@ -209,7 +225,17 @@ def test_each_orientation_query_is_scoped_to_one_owner(name: str) -> None:
     assert query.index("%s") == query.index('asset."ownerId" = %s') + len('asset."ownerId" = ')
 
 
-@pytest.mark.parametrize("name", ["ORIENTATION_ASSETS_SQL", "DUPLICATE_IMAGES_SQL"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "ORIENTATION_ASSETS_SQL",
+        "DUPLICATE_IMAGES_SQL",
+        "SMART_SEARCH_COUNT_SQL",
+        "SMART_SEARCH_SAMPLE_SQL",
+        "SMART_SEARCH_COPY_SQL",
+        "SMART_SEARCH_BY_ID_COPY_SQL",
+    ],
+)
 def test_an_orientation_image_query_admits_only_an_editable_image_on_the_timeline(name: str) -> None:
     query: str = getattr(immich_schema, name)
     for condition in (
@@ -227,8 +253,10 @@ def test_an_orientation_image_query_admits_only_an_editable_image_on_the_timelin
 def test_required_is_exactly_what_the_queries_read() -> None:
     read = set().union(*(read_columns(query) for query in queries().values()))
     required = {(table, column) for table, columns in REQUIRED.items() for column in columns}
-    assert sorted(read - required) == []
+    optional = {(table, column) for table, columns in OPTIONAL.items() for column in columns}
+    assert sorted(read - required - optional) == []
     assert sorted(required - read) == []
+    assert sorted(optional - read) == []
 
 
 def test_the_asset_faces_query_names_a_face_by_its_owners_person_alone() -> None:
@@ -238,3 +266,55 @@ def test_the_asset_faces_query_names_a_face_by_its_owners_person_alone() -> None
         'LEFT JOIN person ON person."personGroupId" = asset_face."personGroupId" '
         'AND person."ownerId" = asset_face."ownerId"'
     ) in query
+
+
+class SmartSearchCursor:
+    """Answers the two smart_search reads from fixed values and records which ran."""
+
+    def __init__(self, present: bool, granted: bool) -> None:
+        self.present = present
+        self.granted = granted
+        self.ran: list[str] = []
+        self.last = ""
+
+    def execute(self, sql: str) -> None:
+        self.ran.append(sql)
+        self.last = sql
+
+    def fetchone(self) -> tuple[bool]:
+        return (self.present if self.last == immich_schema.SMART_SEARCH_PRESENT_SQL else self.granted,)
+
+
+@pytest.mark.parametrize(
+    ("present", "granted", "expected"),
+    [(True, True, "granted"), (False, False, "missing"), (True, False, "not_granted")],
+)
+def test_the_optional_smart_search_entry_has_three_states(present: bool, granted: bool, expected: str) -> None:
+    cursor = SmartSearchCursor(present, granted)
+    assert immich_schema.check_smart_search(cursor) == expected  # pyright: ignore[reportArgumentType]
+    assert immich_schema.smart_search_state(present, granted) == expected
+
+
+def test_the_grant_is_read_only_for_a_table_that_is_present() -> None:
+    absent = SmartSearchCursor(False, True)
+    immich_schema.check_smart_search(absent)  # pyright: ignore[reportArgumentType]
+    assert absent.ran == [immich_schema.SMART_SEARCH_PRESENT_SQL]
+    there = SmartSearchCursor(True, True)
+    immich_schema.check_smart_search(there)  # pyright: ignore[reportArgumentType]
+    assert there.ran == [immich_schema.SMART_SEARCH_PRESENT_SQL, immich_schema.SMART_SEARCH_GRANT_SQL]
+
+
+def test_a_missing_smart_search_does_not_fail_the_required_schema() -> None:
+    assert "smart_search" not in REQUIRED
+    assert find_missing(full_listing()) == []
+
+
+def test_the_smart_search_queries_admit_what_the_orientation_queue_admits_and_no_edited_asset() -> None:
+    for query in (
+        immich_schema.SMART_SEARCH_COUNT_SQL,
+        immich_schema.SMART_SEARCH_SAMPLE_SQL,
+        immich_schema.SMART_SEARCH_COPY_SQL,
+        immich_schema.SMART_SEARCH_BY_ID_COPY_SQL,
+    ):
+        assert immich_schema.ORIENTATION_CONDITIONS in query
+        assert 'NOT EXISTS (SELECT 1 FROM asset_edit WHERE asset_edit."assetId" = asset.id)' in query

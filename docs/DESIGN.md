@@ -431,7 +431,8 @@ The coupling to Immich is kept small and in two files, so a new Immich version i
 The required schema in `immich_schema` is verified against Immich 3.4.2.
 It lists exactly the columns the queries read, and a test derives that list from the queries.
 The list is split into required columns and optional ones, and the test compares the two together with what the queries read.
-Only a missing required column fails the check, and a missing optional one is reported on its own.
+Only a missing required column fails the check.
+The optional table is reported on its own, as granted, missing, or not granted, and its columns are not checked.
 `smart_search` is the one optional table.
 The schema check opens its session through the same read-only helper as the face source.
 
@@ -1331,7 +1332,7 @@ No other operating system is required.
 | P15 | The face phase: the detection request, its confirmation, the link fallback, and the crop rule the journal decides. It reads the readiness P12 records | The request is gated and journaled against the stub, refuses an asset that is not a ready fix, and the version warning shows below 4.0.0 |
 | P16 | README: the Orientation tab, its permissions, and the jobs rule | The README covers section 13's Orientation items |
 | P17 | CLIP spike: the classifier and the angle choice in `clip_detector`. The `smart_search` read and its optional schema entry in `immich_schema`, and the machine-learning client in `immich_client`. Also the read-only `scripts/clip_spike.py`, which uses them (section 14, CLIP Detector, The Spike) | The unit tests pass on synthetic embeddings, and the spike's report on a real library sets the floors and the threshold |
-| P18 | CLIP build: the scan and its routes. Also the migration, the Tier 2 harness changes, the tab's controls, and the README | A stub scan proposes the right turn on synthetic embeddings and writes each check with its proposal. Tier 2 calls `/ping` and `/predict` at each tested version |
+| P18 | CLIP build: the scan and its routes. Also the migration, the Tier 2 harness changes, the tab's controls, the Status page's `smart_search` line, and the README | A stub scan proposes the right turn on synthetic embeddings and writes each check with its proposal. Tier 2 calls `/ping` and `/predict` at each tested version |
 
 ## 12. Verify Before Relying On
 
@@ -1711,7 +1712,8 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   A library whose rows mix two model-file revisions passes where most rows match.
   Its minority rows then do not match the encoder, and the scan cannot tell which rows they are.
   So a mis-rotated photo among them can be missed.
-  The scan reports the share of sampled assets below the floor, and the tab names Immich's remedy: running smart search again on all assets.
+  The scan reports the share of the assets that answered whose cosine is below the floor.
+  The tab names Immich's remedy: running smart search again on all assets.
 
 **The scan.**
 
@@ -1752,8 +1754,11 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   Its timeout is 120 seconds, sized for a model load, and `/ping` keeps the 10 second read timeout.
 - **Validation.**
   The model check sends the scan's first `/predict` request.
-  An answer of the wrong dimension there ends the scan as a model mismatch, with the remedy above.
-  After the check, an answer whose `clip` string does not parse to an array of numbers of the stored dimension ends the scan.
+  An answer of another dimension during the check ends the scan as a model mismatch, with the remedy above.
+  An answer whose `clip` string does not parse to an array of numbers ends the scan as a failure of the service.
+  That holds during the check and after it.
+  It is not a model mismatch, since running smart search again would not mend it.
+  After the check, an answer of another dimension also ends the scan as a failure of the service.
   The scan's error names what came back.
   That is the boundary check on the internal endpoint.
 - **One asset failing.**
@@ -1787,8 +1792,13 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   The duplicate scan keeps `POST /api/orientation/scan` and its own lock, since each source writes in its own transaction under the source rules.
 - `GET /api/orientation/clip` answers `{state, phase, done, total, added, updated, kept, unscored, error, classifier, model_check}`.
   `model_check` is `null` before the check runs, and otherwise holds `answers`, `median_cosine`, and `below_floor_share`.
-  `answers` counts the assets that answered, the share is taken over them, and skipped assets count in neither.
-  `median_cosine` is `null` where no cosine could be computed, a wrong dimension or fewer than five answers, and `error` then names which.
+  `answers` counts the assets whose answer parsed to the stored dimension, and the share is taken over them.
+  Skipped assets count in neither.
+  `median_cosine` and `below_floor_share` are set only where the check reached a verdict on five answers or more.
+  Otherwise both are `null`, and `error` names why.
+  An answer of another dimension ends the check with `answers` holding the answers counted before it, 0 where it was the first.
+  An answer that does not parse ends it the same way.
+  One to four answers end it with `answers` holding that count.
   Where that share is above zero, the tab shows it with Immich's remedy, even on a scan that passed.
   `phase` is `checking` (the model check and the reference check), `training`, `scoring`, or `confirming`.
   `classifier` carries the model, version, and held-out accuracy of the classifier the scan used.
