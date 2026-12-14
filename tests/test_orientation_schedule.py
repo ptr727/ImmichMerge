@@ -12,6 +12,8 @@ import pytest
 from fastapi.testclient import TestClient
 from stub_immich import KeyRecord, StubAsset, StubImmich
 from support import KEY, make_env
+from test_clip_scan import Library, embedding_of
+from test_clip_scan import asset_id as asset_id_of
 
 from immich_people_merge import state
 from immich_people_merge.api import NO_DATABASE_URL, Dependencies, create_app
@@ -26,7 +28,13 @@ from immich_people_merge.orientation import (
     SuspectError,
     busy_queues,
 )
-from immich_people_merge.orientation_schedule import ScanSchedule, TickContext, watermark_text
+from immich_people_merge.orientation_schedule import (
+    CLIP_NOT_CONFIGURED,
+    ScanSchedule,
+    TickContext,
+    clip_step,
+    watermark_text,
+)
 from immich_people_merge.workbench import Workbench
 
 URL = "http://immich-server.example.invalid:2283"
@@ -469,3 +477,63 @@ def test_the_app_starts_and_stops_the_schedule_with_its_lifespan(tmp_path: Path)
     with client:
         assert any(thread.name == "orientation-schedule" for thread in threading.enumerate())
     assert not any(thread.name == "orientation-schedule" for thread in threading.enumerate())
+
+
+def test_a_tick_without_a_clip_scan_records_the_step_as_skipped(tmp_path: Path) -> None:
+    last = tick(Harness(tmp_path, make_stub()).schedule)
+    assert last["outcome"] == "ran"
+    assert last["steps"]["clip"] == {"skipped": CLIP_NOT_CONFIGURED}
+
+
+def test_a_tick_runs_one_clip_scan_and_reports_its_answer(tmp_path: Path) -> None:
+    library = Library(tmp_path, {5: 90, 6: 180, 7: 270})
+    schedule = ScanSchedule(tmp_path, 6, library.queue, "", lambda: None, steps=[clip_step], clip=library.scan)
+    last = tick(schedule)
+    assert last["outcome"] == "ran"
+    answer = last["steps"]["clip"]
+    assert (answer["state"], answer["error"], answer["added"]) == ("finished", None, 3)
+    assert {asset: row[1] for asset, row in library.rows().items()} == {
+        asset_id_of(5): 270,
+        asset_id_of(6): 180,
+        asset_id_of(7): 90,
+    }
+
+
+def test_a_clip_scan_that_cannot_start_is_a_skipped_step_not_a_failed_tick(tmp_path: Path) -> None:
+    library = Library(tmp_path, {5: 90})
+    library.config = None
+    schedule = ScanSchedule(tmp_path, 6, library.queue, "", lambda: None, steps=[clip_step], clip=library.scan)
+    last = tick(schedule)
+    assert last["outcome"] == "ran"
+    assert "admin API key is not set" in last["steps"]["clip"]["skipped"]
+    assert list(last["steps"]) == ["clip"]
+
+
+def test_a_clip_scan_that_fails_is_reported_without_failing_the_tick(tmp_path: Path) -> None:
+    library = Library(tmp_path)
+    library.ml.embed = lambda image: -embedding_of(image)
+    schedule = ScanSchedule(tmp_path, 6, library.queue, "", lambda: None, steps=[clip_step], clip=library.scan)
+    last = tick(schedule)
+    assert last["outcome"] == "ran"
+    assert last["steps"]["clip"]["state"] == "failed"
+    assert "Model mismatch" in last["steps"]["clip"]["error"]
+
+
+def test_a_clip_scan_already_running_is_a_skipped_step(tmp_path: Path) -> None:
+    library = Library(tmp_path)
+    release = threading.Event()
+    reached = threading.Event()
+
+    def hold(_call: int) -> None:
+        reached.set()
+        release.wait(10)
+
+    library.ml.hook = hold
+    library.scan.start()
+    assert reached.wait(10)
+    context = TickContext(library.queue, None, None, library.scan)
+    try:
+        assert clip_step(context) == ("clip", {"skipped": "A CLIP scan is already running"})
+    finally:
+        release.set()
+        library.scan.join(60)

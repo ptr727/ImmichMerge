@@ -33,6 +33,7 @@ from immich_people_merge.clip_detector import (
 )
 from immich_people_merge.face_settings import lookup
 from immich_people_merge.immich_client import (
+    ImageBytes,
     ImmichError,
     MachineLearningAssetError,
     MachineLearningClient,
@@ -46,7 +47,7 @@ from immich_people_merge.immich_schema import (
     check_smart_search,
     connect_read_only,
 )
-from immich_people_merge.orientation import Orientation, OrientationClient, ReadFailedError, SuspectError
+from immich_people_merge.orientation import Orientation, ReadFailedError, SuspectError
 from immich_people_merge.postgres_source import EmbeddingChunk, OwnerLookupError, SmartSearchReads
 from immich_people_merge.state import Proposal
 
@@ -83,6 +84,18 @@ class MachineLearningApi(Protocol):
 
     def close(self) -> None:
         """Release the connection pool."""
+        ...
+
+
+class ImageClient(Protocol):
+    """The one Immich call a scan makes."""
+
+    def asset_image(self, asset_id: str, size: str, edited: bool = False) -> ImageBytes:
+        """Fetch an asset image, the edited one when `edited`."""
+        ...
+
+    def close(self) -> None:
+        """Release resources."""
         ...
 
 
@@ -126,7 +139,7 @@ class ClipEnvironment:
     reads: ClipReads
     admin_config: AdminConfig
     connect: MachineLearningConnect
-    client: Callable[[], OrientationClient]
+    client: Callable[[], ImageClient]
     version: Callable[[], str | None]
 
 
@@ -316,7 +329,9 @@ class ClipScan:
         queue: Orientation | None,
         environment: ClipEnvironment | None,
         unconfigured: str,
+        seed: Callable[[], int] = lambda: time.time_ns() % SEED_RANGE,
     ) -> None:
+        self._seed = seed
         self._config_dir = config_dir
         self._queue = queue
         self._environment = environment
@@ -430,7 +445,7 @@ class ClipScan:
             service = environment.connect(listed)
         except MachineLearningError as error:
             raise SuspectError(503, str(error)) from error
-        return _Plan(model, environment.version() or UNKNOWN_VERSION, service, time.time_ns() % SEED_RANGE)
+        return _Plan(model, environment.version() or UNKNOWN_VERSION, service, self._seed())
 
     def _run(self, plan: _Plan) -> None:
         outcome, message = FINISHED, None
