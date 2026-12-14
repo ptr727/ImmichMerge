@@ -1727,6 +1727,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   That holds even where the stored embeddings were renewed to match.
   Whether a real change falls below 0.98 is unverified (section 12).
   A reference follows the one-asset rule below: one that fails on its own is left out of the median.
+  A reference that now carries an edit is left out too, since its preview no longer matches the kept answer.
   Fewer than three answers retire the classifier, so deleted or broken references retire it too.
   A connection failure or a timeout ends the scan, as anywhere else, and retires nothing.
   A classifier is replaced only when its successor is stored, so a failed retrain leaves the old one in place.

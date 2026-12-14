@@ -39,6 +39,7 @@ from immich_people_merge.clip_scan import (
     TRAINING_SAMPLE,
     AssetSkippedError,
     ScanEndedError,
+    disabled_setting,
     encode_asset,
 )
 from immich_people_merge.config import load_environment
@@ -379,10 +380,10 @@ def run(args: argparse.Namespace) -> int:
         except ImmichError as error:
             print(f"Immich refused a read: {error}", file=sys.stderr)
             return 1
-        for name in ("machineLearning.enabled", "machineLearning.clip.enabled"):
-            if lookup(config, tuple(name.split("."))) is not True:
-                print(f"The setting {name} is off, so there is nothing to encode with", file=sys.stderr)
-                return 1
+        off = disabled_setting(config)
+        if off is not None:
+            print(f"The setting {off} is off, so there is nothing to encode with", file=sys.stderr)
+            return 1
         model = args.model or lookup(config, ("machineLearning", "clip", "modelName"))
         if not isinstance(model, str) or not model:
             print("No CLIP model name: pass --model", file=sys.stderr)

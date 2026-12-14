@@ -10,12 +10,13 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import psycopg
 import pytest
 from numpy.typing import NDArray
 from PIL import Image
 from stub_immich import StubAsset, StubImmich
 
-from immich_people_merge import clip_scan, state
+from immich_people_merge import clip_scan, postgres_source, state
 from immich_people_merge.clip_scan import ClipEnvironment, ClipScan
 from immich_people_merge.immich_client import (
     ImageBytes,
@@ -28,7 +29,7 @@ from immich_people_merge.immich_schema import SMART_SEARCH_GRANTED, SMART_SEARCH
 from immich_people_merge.media import CLOCKWISE
 from immich_people_merge.orientation import Orientation, SuspectError
 from immich_people_merge.orientation_schedule import TickContext, clip_step
-from immich_people_merge.postgres_source import EmbeddingChunk
+from immich_people_merge.postgres_source import EmbeddingChunk, OwnerLookupError
 from immich_people_merge.state import Proposal
 
 DIMENSION = 64
@@ -114,12 +115,16 @@ class FakeReads:
     def __init__(self, stored: dict[str, NDArray[np.float32]], table: str = SMART_SEARCH_GRANTED) -> None:
         self.stored = stored
         self.table = table
+        self.edited_ids: set[str] = set()
 
     def smart_search_state(self) -> str:
         return self.table
 
     def count(self) -> int:
         return len(self.stored)
+
+    def edited(self, asset_ids: Sequence[str]) -> set[str]:
+        return self.edited_ids & set(asset_ids)
 
     def sample(self, size: int, seed: int | str = 0) -> list[str]:
         ordered = sorted(self.stored, key=lambda asset: hashlib.md5(f"{asset}{seed}".encode()).hexdigest())
@@ -186,6 +191,9 @@ class Library:
 
         return ClipEnvironment(self.reads, admin_config, connect, client, version)
 
+    def rebuild(self) -> None:
+        self.scan = ClipScan(self.config_dir, self.queue, self.environment(), "", lambda: SEED)
+
     def run(self) -> dict[str, Any]:
         self.scan.start()
         self.scan.join(60)
@@ -234,13 +242,18 @@ def test_a_later_scan_reuses_the_classifier_and_confirms_only_new_candidates(lib
     first = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2")
     assert first is not None
     checked = library.checks()
+    turned = png(photo(8).transpose(CLOCKWISE[90]))
+    library.images.previews[asset_id(8)] = turned
+    library.reads.stored[asset_id(8)] = embedding_of(turned)
     library.ml.calls = 0
     document = library.run()
     assert document["state"] == "finished"
-    assert library.ml.calls == clip_scan.MODEL_CHECK_SAMPLE + clip_scan.REFERENCE_COUNT
+    assert library.ml.calls == clip_scan.MODEL_CHECK_SAMPLE + clip_scan.REFERENCE_COUNT + 4
     assert state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2") == first
-    assert library.checks() == checked
-    assert document["added"] == 0
+    assert set(library.checks()) - set(checked) == {asset_id(8)}
+    assert {asset: value for asset, value in library.checks().items() if asset in checked} == checked
+    assert library.rows()[asset_id(8)][1] == 270
+    assert document["added"] == 1
 
 
 def test_the_idle_document_shows_the_stored_classifier(library: Library) -> None:
@@ -445,10 +458,12 @@ def test_a_dimension_change_after_the_check_is_a_service_failure(library: Librar
     assert "Model mismatch" not in document["error"]
 
 
-def test_the_model_check_needs_five_answers(library: Library) -> None:
+def test_too_few_or_no_stored_embeddings_end_the_scan_before_the_model_check(library: Library) -> None:
     library.reads.stored = dict(list(library.reads.stored.items())[:4])
     document = library.run()
     assert document["state"] == "finished"
+    assert document["model_check"] is None
+    assert library.ml.calls == 0
     assert "too few to check the model" in document["error"]
     library.reads.stored = dict(list(library.reads.stored.items())[:0])
     assert "nothing to score" in library.run()["error"]
@@ -721,3 +736,164 @@ def test_a_stop_during_confirming_lands_between_one_assets_four_encodes(library:
     assert document["phase"] == "confirming"
     assert library.ml.calls == stopping
     assert library.checks() == {}
+
+
+def test_a_second_start_cannot_be_joined_as_the_first_scans_answer(library: Library) -> None:
+    handle = library.scan.begin()
+    handle.join(60)
+    release = threading.Event()
+    reached = threading.Event()
+
+    def hold(_call: int) -> None:
+        reached.set()
+        release.wait(10)
+
+    library.ml.hook = hold
+    library.scan.start()
+    assert reached.wait(10)
+    try:
+        assert handle.final is not None
+        assert handle.final["state"] == "finished"
+        assert library.scan.document()["state"] == "running"
+    finally:
+        release.set()
+        library.scan.join(60)
+
+
+def test_a_shutdown_that_lands_during_the_start_is_honored_and_later_starts_are_refused(library: Library) -> None:
+    original = library.config
+
+    def config() -> dict[str, Any] | None:
+        library.scan.begin_shutdown()
+        return original
+
+    environment = library.environment()
+    library.scan = ClipScan(
+        library.config_dir,
+        library.queue,
+        ClipEnvironment(environment.reads, config, environment.connect, environment.client, environment.version),
+        "",
+        lambda: SEED,
+    )
+    assert library.run()["state"] == "stopped"
+    assert library.ml.calls == 0
+    refused(library, 503, "shutting down")
+
+
+def test_a_client_that_raises_on_close_does_not_leave_the_scan_running(library: Library) -> None:
+    def broken_close() -> None:
+        raise RuntimeError("close failed")
+
+    library.images.close = broken_close  # type: ignore[method-assign]
+    library.ml.close = broken_close  # type: ignore[method-assign]
+    document = library.run()
+    assert document["state"] == "finished"
+    assert not library.scan.running
+    assert library.run()["state"] == "finished"
+
+
+def test_a_reference_that_now_carries_an_edit_is_left_out_of_the_median(library: Library) -> None:
+    library.run()
+    first = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2")
+    assert first is not None
+    references = [reference["asset_id"] for reference in json.loads(first.reference_json)["assets"]]
+    library.reads.edited_ids = set(references[:2])
+    library.ml.calls = 0
+    document = library.run()
+    assert document["state"] == "finished"
+    assert library.ml.calls == clip_scan.MODEL_CHECK_SAMPLE + 3
+    assert state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2") == first
+    library.reads.edited_ids = set(references[:3])
+    library.run()
+    second = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2")
+    assert second is not None
+    assert second.id != first.id
+
+
+class BrokenStream(FakeReads):
+    def __init__(self, inner: FakeReads, shrink: bool = False) -> None:
+        super().__init__(inner.stored, inner.table)
+        self.shrink = shrink
+
+    def stream(self, rows: int) -> Generator[EmbeddingChunk]:
+        if not self.shrink:
+            raise clip_scan.ReadFailedError("The database could not be read: OperationalError")
+        for chunk in super().stream(rows):
+            yield EmbeddingChunk(chunk.ids, chunk.matrix[:, :32])
+
+
+def test_a_database_failure_during_stage_one_ends_the_scan_as_failed(library: Library) -> None:
+    library.reads = BrokenStream(library.reads)
+    library.rebuild()
+    document = library.run()
+    assert document["state"] == "failed"
+    assert "could not be read" in document["error"]
+    assert document["phase"] == "scoring"
+
+
+def test_stored_embeddings_that_change_dimension_during_stage_one_end_the_scan(library: Library) -> None:
+    library.reads = BrokenStream(library.reads, shrink=True)
+    library.rebuild()
+    document = library.run()
+    assert document["state"] == "failed"
+    assert "changed dimension" in document["error"]
+
+
+def test_an_answer_of_another_dimension_in_stage_two_is_a_service_failure(library: Library) -> None:
+    def shrink(call: int) -> None:
+        if call > clip_scan.MODEL_CHECK_SAMPLE + 4 * COUNT:
+            library.ml.embed = lambda image: embedding_of(image)[:32]
+
+    library.ml.hook = shrink
+    document = library.run()
+    assert document["state"] == "failed"
+    assert document["phase"] == "confirming"
+    assert "dimension" in document["error"]
+    assert library.checks() == {}
+
+
+def test_a_failed_smart_search_read_at_start_answers_502(library: Library) -> None:
+    class Failing(FakeReads):
+        def smart_search_state(self) -> str:
+            raise clip_scan.ReadFailedError("The database could not be read: OperationalError")
+
+    library.reads = Failing(library.reads.stored)
+    library.rebuild()
+    refused(library, 502, "could not be read")
+
+
+URL = "postgresql://role@db.example.invalid/immich"
+
+
+def failing_connect(_url: str) -> object:
+    raise psycopg.OperationalError("down")
+
+
+def test_the_postgres_reads_map_each_failure_to_a_read_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    def owner_lookup() -> str:
+        raise OwnerLookupError("the key cannot read its user", retryable=False)
+
+    for resolver in (owner_lookup, lambda: "not-a-uuid"):
+        reads = clip_scan.PostgresClipReads(URL, resolver)
+        for call in (
+            reads.count,
+            lambda reads=reads: reads.sample(1),
+            lambda reads=reads: reads.read([asset_id(1)]),
+            lambda reads=reads: reads.edited([asset_id(1)]),
+            lambda reads=reads: list(reads.stream(10)),
+        ):
+            with pytest.raises(clip_scan.ReadFailedError):
+                call()
+    monkeypatch.setattr(postgres_source, "connect_read_only", failing_connect)
+    monkeypatch.setattr(clip_scan, "connect_read_only", failing_connect)
+    reads = clip_scan.PostgresClipReads(URL, lambda: asset_id(9))
+    for call in (
+        reads.count,
+        lambda: reads.sample(1),
+        lambda: reads.read([asset_id(1)]),
+        lambda: reads.edited([asset_id(1)]),
+        lambda: list(reads.stream(10)),
+        reads.smart_search_state,
+    ):
+        with pytest.raises(clip_scan.ReadFailedError, match="OperationalError"):
+            call()

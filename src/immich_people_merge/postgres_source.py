@@ -487,6 +487,12 @@ class SmartSearchReads:
             row = conn.execute(SMART_SEARCH_COUNT_SQL, (self._owner,)).fetchone()
         return int(row[0]) if row else 0
 
+    def edited(self, asset_ids: Sequence[str]) -> set[str]:
+        """The named assets that carry an edit now, read the way the exclusion of edited assets reads them."""
+        ids = [check_uuid(asset_id, "an asset id") for asset_id in asset_ids]
+        with connect_read_only(self._url) as conn:
+            return set(read_edit_lists(conn, self._owner, ids))
+
     def sample(self, size: int, seed: int | str = 0) -> list[str]:
         """Up to `size` of those assets' ids, chosen by a hash of each id and the seed, so one seed repeats."""
         with connect_read_only(self._url) as conn:

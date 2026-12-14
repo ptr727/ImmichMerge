@@ -18,7 +18,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from immich_people_merge import face_settings, get_version
 from immich_people_merge.clip_scan import (
-    JOIN_SECONDS,
+    STOP_JOIN_SECONDS,
     ClipEnvironment,
     ClipReads,
     ClipScan,
@@ -287,15 +287,23 @@ def _permissions(deps: Dependencies, key: str | None, name: str) -> tuple[list[s
         return None, f"Reading the {name}'s permissions: {error}"
 
 
-def _server_version_or_none(env: Environment, client_factory: ClientFactory) -> str | None:
-    """The Immich version read now with the main key, or None when it cannot be read."""
+def _server_version(env: Environment, client_factory: ClientFactory) -> str:
+    """The Immich version read now with the main key, raising `ImmichError` where it cannot be read."""
     if env.immich_url is None:
-        return None
+        raise ImmichError("IMMICH_URL is not set")
     client = client_factory(env.immich_url, env.api_key)
     try:
-        return client.server_version_or_none()
+        return client.server_version()
     finally:
         client.close()
+
+
+def _server_version_or_none(env: Environment, client_factory: ClientFactory) -> str | None:
+    """The Immich version read now with the main key, or None when it cannot be read."""
+    try:
+        return _server_version(env, client_factory)
+    except ImmichError:
+        return None
 
 
 VERSION_TTL = 30.0
@@ -515,7 +523,7 @@ class _ScheduledScans:
     async def __aexit__(self, *_exc: object) -> None:
         self._clip.begin_shutdown()
         await asyncio.to_thread(self._schedule.stop)
-        await asyncio.to_thread(self._clip.join, JOIN_SECONDS)
+        await asyncio.to_thread(self._clip.join, STOP_JOIN_SECONDS)
 
 
 def create_app(deps: Dependencies) -> FastAPI:
@@ -654,14 +662,6 @@ def create_app(deps: Dependencies) -> FastAPI:
         finally:
             client.close()
 
-    def clip_version() -> str:
-        """The Immich version read now with the main key, which raises `ImmichError` where it cannot be read."""
-        client = immich_client()
-        try:
-            return client.server_version()
-        finally:
-            client.close()
-
     clip = ClipScan(
         deps.env.config_dir,
         queue,
@@ -672,7 +672,7 @@ def create_app(deps: Dependencies) -> FastAPI:
             admin_config,
             deps.machine_learning or connect_machine_learning(deps.env.ml_url),
             immich_client,
-            clip_version,
+            lambda: _server_version(deps.env, deps.client_factory),
         ),
         _unconfigured_reason(deps.env),
     )

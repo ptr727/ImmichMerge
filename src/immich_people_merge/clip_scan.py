@@ -6,6 +6,7 @@ A scan checks the model, finds or trains a classifier, scores every stored embed
 It writes nothing to Immich, and each confirmed candidate's check and proposal land in one `state.db` transaction.
 """
 
+import contextlib
 import json
 import threading
 import time
@@ -64,7 +65,7 @@ REFERENCE_MINIMUM = 3
 SKIP_RUN_LIMIT = 10
 READ_CHUNK = 500
 SEED_RANGE = 2**31
-JOIN_SECONDS = 5.0
+STOP_JOIN_SECONDS = 5.0
 REMEDY = "Run smart search again on all assets in Immich to renew the stored embeddings."
 IDLE = "idle"
 RUNNING = "running"
@@ -72,6 +73,14 @@ FINISHED = "finished"
 STOPPED = "stopped"
 FAILED = "failed"
 SETTINGS = ("machineLearning.enabled", "machineLearning.clip.enabled")
+
+
+def disabled_setting(config: dict[str, Any]) -> str | None:
+    """The first of the settings the scan needs that is not on in Immich's config, or None where all are."""
+    for name in SETTINGS:
+        if lookup(config, tuple(name.split("."))) is not True:
+            return name
+    return None
 
 
 class MachineLearningApi(Protocol):
@@ -107,6 +116,10 @@ class ClipReads(Protocol):
 
     def count(self) -> int:
         """How many assets a scan can score."""
+        ...
+
+    def edited(self, asset_ids: Sequence[str]) -> set[str]:
+        """The named assets that now carry an edit."""
         ...
 
     def sample(self, size: int, seed: int | str = 0) -> list[str]:
@@ -166,6 +179,10 @@ class PostgresClipReads:
     def count(self) -> int:
         """Count the assets a scan can score."""
         return self._guarded(lambda reads: reads.count())
+
+    def edited(self, asset_ids: Sequence[str]) -> set[str]:
+        """Find the named assets that carry an edit."""
+        return self._guarded(lambda reads: reads.edited(asset_ids))
 
     def sample(self, size: int, seed: int | str = 0) -> list[str]:
         """Sample their ids."""
@@ -257,6 +274,19 @@ def encode_asset(
         raise AssetSkippedError("service refused the image") from error
     except MachineLearningServiceError as error:
         raise ScanEndedError(f"The machine-learning service failed: {error}") from error
+
+
+class ScanHandle:
+    """The scan one `begin` started: its thread, and its final state document once it ended."""
+
+    def __init__(self) -> None:
+        self.thread: threading.Thread | None = None
+        self.final: dict[str, Any] | None = None
+
+    def join(self, timeout: float | None = None) -> None:
+        """Wait for this scan's thread, never another scan's."""
+        if self.thread is not None:
+            self.thread.join(timeout)
 
 
 class _EndedError(Exception):
@@ -385,18 +415,23 @@ class ClipScan:
         return document
 
     def start(self) -> dict[str, Any]:
-        """Check what the scan needs and start it in the background.
+        """Start a scan in the background and answer its state document, with the refusals of `begin`."""
+        self.begin()
+        return self.document()
+
+    def begin(self) -> ScanHandle:
+        """Check what the scan needs and start it in the background, handing back the scan it started.
 
         It raises `SuspectError` with 409 while a scan runs, 503 naming what is missing, and 502 for a failed read.
         """
         if self._queue is None or self._environment is None:
             raise SuspectError(503, self._unconfigured)
-        if self._closed:
-            raise SuspectError(503, "The app is shutting down, so no CLIP scan starts")
         if not self._lock.acquire(blocking=False):
             raise SuspectError(409, "A CLIP scan is already running")
         self._stop.clear()
         try:
+            if self._closed:
+                raise SuspectError(503, "The app is shutting down, so no CLIP scan starts")
             plan = self._prepare(self._environment)
         except BaseException:
             self._lock.release()
@@ -404,10 +439,12 @@ class ClipScan:
         self._streak = 0
         with self._guard:
             self._progress = _Progress(state=RUNNING, phase="checking")
-        thread = threading.Thread(target=self._run, args=(plan,), name="clip-scan", daemon=True)
+        handle = ScanHandle()
+        thread = threading.Thread(target=self._run, args=(plan, handle), name="clip-scan", daemon=True)
+        handle.thread = thread
         self._thread = thread
         thread.start()
-        return self.document()
+        return handle
 
     def stop(self) -> dict[str, Any]:
         """Ask the scan to stop after its current request. It raises `SuspectError` with 409 where none runs."""
@@ -430,7 +467,7 @@ class ClipScan:
     def shutdown(self) -> None:
         """Begin the shutdown and wait a few seconds for the scan's thread."""
         self.begin_shutdown()
-        self.join(JOIN_SECONDS)
+        self.join(STOP_JOIN_SECONDS)
 
     def _prepare(self, environment: ClipEnvironment) -> _Plan:
         try:
@@ -443,9 +480,9 @@ class ClipScan:
             raise SuspectError(502, f"Reading Immich's config failed: {error}") from error
         if config is None:
             raise SuspectError(503, "The admin API key is not set, so the CLIP scan is unavailable")
-        for name in SETTINGS:
-            if lookup(config, tuple(name.split("."))) is not True:
-                raise SuspectError(503, f"The setting {name} is off in Immich, so there is nothing to encode with")
+        off = disabled_setting(config)
+        if off is not None:
+            raise SuspectError(503, f"The setting {off} is off in Immich, so there is nothing to encode with")
         model = lookup(config, ("machineLearning", "clip", "modelName"))
         if not isinstance(model, str) or not model:
             raise SuspectError(503, "Immich's config names no CLIP model")
@@ -474,27 +511,32 @@ class ClipScan:
             raise
         return _Plan(model, version, service, images, self._seed())
 
-    def _run(self, plan: _Plan) -> None:
-        outcome, message = FINISHED, None
+    def _run(self, plan: _Plan, handle: ScanHandle) -> None:
+        outcome: str | None = FAILED
+        message: str | None = "The CLIP scan ended unexpectedly"
         try:
-            self._scan(plan)
-        except _EndedError as ended:
-            outcome, message = ended.outcome, ended.message
-        except _StoppedError:
-            outcome = STOPPED
-        except ScanEndedError as error:
-            outcome, message = FAILED, str(error)
-        except (ReadFailedError, psycopg.Error, OSError, ValueError) as error:
-            outcome, message = FAILED, str(error) or type(error).__name__
-        except Exception as error:
-            outcome, message = FAILED, f"The CLIP scan crashed: {type(error).__name__}"
+            try:
+                self._scan(plan)
+                outcome, message = FINISHED, None
+            except _EndedError as ended:
+                outcome, message = ended.outcome, ended.message
+            except _StoppedError:
+                outcome, message = STOPPED, None
+            except ScanEndedError as error:
+                outcome, message = FAILED, str(error)
+            except (ReadFailedError, psycopg.Error, OSError, ValueError) as error:
+                outcome, message = FAILED, str(error) or type(error).__name__
+            except Exception as error:
+                outcome, message = FAILED, f"The CLIP scan crashed: {type(error).__name__}"
         finally:
-            plan.machine_learning.close()
-            plan.images.close()
-        with self._guard:
-            self._progress.state = outcome
-            self._progress.error = message
-        self._lock.release()
+            for close in (plan.machine_learning.close, plan.images.close):
+                with contextlib.suppress(Exception):
+                    close()
+            with self._guard:
+                self._progress.state = outcome or FAILED
+                self._progress.error = message
+            handle.final = self.document()
+            self._lock.release()
 
     def _set(self, **changes: Any) -> None:
         with self._guard:
@@ -602,7 +644,12 @@ class ClipScan:
         references = cast("list[dict[str, Any]]", json.loads(row.reference_json)["assets"])
         self._set(done=0, total=len(references))
         cosines: list[float] = []
+        assert self._environment is not None
+        edited = self._environment.reads.edited([str(reference["asset_id"]) for reference in references])
         for reference in references:
+            if str(reference["asset_id"]) in edited:
+                self._add(done=1)
+                continue
             kept = np.asarray(reference["embedding"], dtype=np.float32)
             found = self._encode(plan, str(reference["asset_id"]), as_fetched=False, turns=1)
             self._add(done=1)

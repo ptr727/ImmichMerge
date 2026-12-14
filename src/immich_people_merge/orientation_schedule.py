@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from immich_people_merge import state
-from immich_people_merge.clip_scan import ClipScan
+from immich_people_merge.clip_scan import STOP_JOIN_SECONDS, ClipScan
 from immich_people_merge.immich_client import ImmichError
 from immich_people_merge.orientation import (
     SEARCH_PRESET_LIMIT,
@@ -27,7 +27,6 @@ from immich_people_merge.orientation import (
 )
 
 FIRST_TICK_DELAY = timedelta(minutes=5)
-STOP_JOIN_SECONDS = 5.0
 CLIP_NOT_CONFIGURED = "The CLIP scan is not configured"
 TickStep = Callable[["TickContext"], tuple[str, Any]]
 
@@ -94,11 +93,11 @@ def clip_step(context: TickContext) -> tuple[str, Any]:
     if scan is None:
         return "clip", {"skipped": CLIP_NOT_CONFIGURED}
     try:
-        scan.start()
+        handle = scan.begin()
     except SuspectError as error:
         return "clip", {"skipped": error.detail}
-    scan.join()
-    return "clip", scan.document()
+    handle.join()
+    return "clip", handle.final or scan.document()
 
 
 STEPS: list[TickStep] = [duplicates_step, search_step, clip_step]
