@@ -355,13 +355,13 @@ def queue_load(queues: list[dict[str, Any]]) -> int:
     """The jobs still to do: active and waiting in every queue, and delayed in the face and smart search queues.
 
     A scheduled job of another queue may sit delayed for hours, but a delayed face or smart search job is work to do.
-    A failed face or smart search job never finishes, so it raises CheckFailed naming the queue and the count.
+    A failed job in any queue can hold back a count for good, so it raises CheckFailed naming the queue and the count.
     """
     if not queues or not all("statistics" in queue for queue in queues):
         raise CheckFailed("GET /api/queues answered a shape the harness does not know")
     for q in queues:
         failed = int(q["statistics"]["failed"])
-        if q["name"] in DELAYED_COUNTS and failed > 0:
+        if failed > 0:
             raise CheckFailed(f"queue {q['name']} reports {failed} failed jobs")
     return sum(
         int(q["statistics"]["active"])
