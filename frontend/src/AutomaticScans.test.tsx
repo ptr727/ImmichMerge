@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AutomaticScans, { intervalText, tickHeadline, tickLines } from "./AutomaticScans";
 import type { ClipScanState, Schedule, Tick } from "./types";
-import { RUNNING_REFRESH_MS, SCAN_IDLE_POLL_MS as SCHEDULE_IDLE_POLL_MS, SCAN_POLL_MS as SCHEDULE_POLL_MS } from "./useScanPoll";
+import { SCAN_IDLE_POLL_MS as SCHEDULE_IDLE_POLL_MS, SCAN_POLL_MS as SCHEDULE_POLL_MS } from "./useScanPoll";
 
 const TICK: Tick = {
   started_at: "2026-01-01T12:00:00+00:00",
@@ -160,7 +160,7 @@ describe("AutomaticScans", () => {
     });
     await waitFor(() => expect(screen.getByTestId("schedule-last")).toBeTruthy());
     expect(server.gets()).toBeGreaterThan(before);
-    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(onChanged.mock.calls.filter(([kind]) => kind === "ended")).toHaveLength(1);
     expect((screen.getByRole("button", { name: "Scan now" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -200,23 +200,20 @@ describe("AutomaticScans", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(SCHEDULE_POLL_MS + 10);
     });
-    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(onChanged.mock.calls.filter(([kind]) => kind === "ended")).toHaveLength(1));
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("refreshes the grid every 30 seconds while a tick runs, and not before", async () => {
+  it("asks for a running refresh on every poll while a tick runs", async () => {
     serve(schedule({ running: true }));
     const onChanged = vi.fn();
     render(<AutomaticScans onChanged={onChanged} />);
     await waitFor(() => expect(screen.getByRole("status").textContent).toBe("A scan is running"));
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(RUNNING_REFRESH_MS - 3000);
+      await vi.advanceTimersByTimeAsync(SCHEDULE_POLL_MS * 3 + 10);
     });
-    expect(onChanged).not.toHaveBeenCalled();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5000);
-    });
-    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(onChanged.mock.calls.length).toBeGreaterThanOrEqual(4);
+    expect(onChanged.mock.calls.every(([kind]) => kind === "running")).toBe(true);
   });
 
   it("sees a tick that ran in the background by polling every minute, and refreshes the grid once", async () => {

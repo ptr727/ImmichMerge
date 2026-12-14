@@ -11,7 +11,7 @@ import Modal, { buttonClass, primaryClass } from "./Modal";
 import FixedList from "./FixedList";
 import AutomaticScans from "./AutomaticScans";
 import ClipScan from "./ClipScan";
-import { END_REFRESH_MS, RUNNING_REFRESH_MS, type ScanRefresh } from "./useScanPoll";
+import { RUNNING_REFRESH_MS, type ScanRefresh } from "./useScanPoll";
 import { RunPanel, isOrientationRun, runningRun, spentTurns } from "./OrientationDialog";
 import ShortcutHelp from "./ShortcutHelp";
 import SuspectCard, {
@@ -390,13 +390,16 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   const runActive = runningRun(run);
   const [version, setVersion] = useState(0);
   const refreshedAt = useRef(0);
+  useEffect(() => {
+    refreshedAt.current = Date.now();
+  }, []);
   const refresh = useCallback(() => {
     refreshedAt.current = Date.now();
     setVersion((previous) => previous + 1);
   }, []);
   const refreshForScan = useCallback(
     (kind: ScanRefresh) => {
-      if (Date.now() - refreshedAt.current < (kind === "running" ? RUNNING_REFRESH_MS : END_REFRESH_MS)) return;
+      if (kind === "running" && Date.now() - refreshedAt.current < RUNNING_REFRESH_MS) return;
       refresh();
     },
     [refresh],

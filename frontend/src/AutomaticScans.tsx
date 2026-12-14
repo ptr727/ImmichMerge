@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { getJson, messageOf, postJson } from "./api";
+import { getJson, postJson } from "./api";
 import { plural, queueChange, scanNote, searchNote } from "./merge";
 import { buttonClass } from "./Modal";
 import type { ClipScanState, Schedule, Tick } from "./types";
@@ -41,24 +40,15 @@ interface Props {
 }
 
 export default function AutomaticScans({ onChanged }: Props) {
-  const [actionError, setActionError] = useState<string | null>(null);
-  const { data: schedule, error: pollError, act } = useScanPoll<Schedule>({
+  const { data: schedule, error: pollError, actionError, act } = useScanPoll<Schedule>({
     read: (signal) => getJson<Schedule>(SCHEDULE_URL, signal),
     isRunning: (next) => next.running,
     ended: (before, next) => (before.last?.finished_at ?? null) !== (next.last?.finished_at ?? null),
     onChanged,
   });
-  const running = schedule?.running === true;
-  const [wasRunning, setWasRunning] = useState(false);
-  if (running !== wasRunning) {
-    setWasRunning(running);
-    if (running) setActionError(null);
-  }
 
   const scanNow = () => {
-    void act(() => postJson<Schedule>(`${SCHEDULE_URL}/run`, {}), (known) => ({ ...known, running: true })).then((failure) => {
-      setActionError(failure === null ? null : `Scan now failed: ${messageOf(failure)}`);
-    });
+    void act(() => postJson<Schedule>(`${SCHEDULE_URL}/run`, {}), "Scan now", (known) => ({ ...known, running: true }));
   };
 
   return (

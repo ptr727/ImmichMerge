@@ -404,11 +404,10 @@ export interface PollLoop<T> {
   onMissing: (() => void) | null;
   firstMs: number;
   retryMs: () => number;
-  restart?: number;
 }
 
 export function usePollLoop<T>(url: string | null, loop: PollLoop<T>): string | null {
-  const { read = getJson<T>, onAnswer, onMissing, firstMs, retryMs, restart } = loop;
+  const { read = getJson<T>, onAnswer, onMissing, firstMs, retryMs } = loop;
   const [error, setError] = useState<string | null>(null);
   const [polled, setPolled] = useState(url);
   if (polled !== url) {
@@ -446,7 +445,7 @@ export function usePollLoop<T>(url: string | null, loop: PollLoop<T>): string | 
       clearTimeout(timer);
       controller.abort();
     };
-  }, [url, read, onAnswer, onMissing, firstMs, retryMs, restart]);
+  }, [url, read, onAnswer, onMissing, firstMs, retryMs]);
   return error;
 }
 

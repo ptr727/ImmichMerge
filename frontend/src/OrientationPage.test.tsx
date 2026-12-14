@@ -40,7 +40,6 @@ interface Server {
   refuse: boolean;
   // What `GET /api/merge/current` and the run's own read answer, and 404 while it is null.
   run: OrientationRun | null;
-  // What the CLIP scan and the schedule routes answer.
   clip: Record<string, unknown>;
   schedule: Record<string, unknown>;
 }
@@ -269,25 +268,26 @@ describe("OrientationPage", () => {
     expect(screen.getByRole("button", { name: "Smart search" })).toBeTruthy();
   });
 
-  it("reads the suspects once where the two scan controls see a scan end a few seconds apart", async () => {
+  it("skips a running scan refresh within 30 seconds of a refresh, and never skips an end refresh", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       const server = serve([suspect(1)]);
-      server.clip = { ...IDLE_CLIP, state: "running", phase: "scoring" };
-      server.schedule = { ...IDLE_SCHEDULE, running: true };
+      server.clip = { ...IDLE_CLIP, state: "running", phase: "scoring", model_check: { answers: 20, median_cosine: 0.995, below_floor_share: 0 } };
       render(<Harness />);
       await waitFor(() => expect(screen.getByTestId("clip-state").textContent).toBe("running, scoring"));
+      const reads = () => server.gets.filter((url) => url.searchParams.get("offset") === "0").length;
+      await waitFor(() => expect(reads()).toBe(1));
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(reads()).toBe(1);
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+      await waitFor(() => expect(reads()).toBe(2));
+      await act(() => vi.advanceTimersByTimeAsync(25_000));
+      expect(reads()).toBe(2);
       await act(() => vi.advanceTimersByTimeAsync(6000));
-      const firstPage = () => server.gets.filter((url) => url.searchParams.get("offset") === "0").length;
-      const before = firstPage();
-      server.clip = { ...IDLE_CLIP, state: "finished", phase: "confirming" };
+      await waitFor(() => expect(reads()).toBe(3));
+      server.clip = { ...server.clip, state: "finished", phase: "confirming" };
       await act(() => vi.advanceTimersByTimeAsync(2100));
-      await waitFor(() => expect(screen.getByTestId("clip-state").textContent).toBe("finished, confirming"));
-      await waitFor(() => expect(firstPage()).toBe(before + 1));
-      server.schedule = { ...IDLE_SCHEDULE, running: false, last: { started_at: "2026-01-01T12:00:00+00:00", finished_at: "2026-01-01T12:01:00+00:00", outcome: "ran", reason: null, busy_check: false, steps: {} } };
-      await act(() => vi.advanceTimersByTimeAsync(2100));
-      await waitFor(() => expect(screen.getByTestId("schedule-last")).toBeTruthy());
-      expect(firstPage()).toBe(before + 1);
+      await waitFor(() => expect(reads()).toBe(4));
     } finally {
       vi.useRealTimers();
     }

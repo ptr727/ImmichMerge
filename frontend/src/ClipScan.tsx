@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { messageOf, readClipScan, startClipScan, stopClipScan } from "./api";
+import { readClipScan, startClipScan, stopClipScan } from "./api";
 import { queueChange } from "./merge";
 import { buttonClass } from "./Modal";
 import type { ClipScanState } from "./types";
@@ -29,10 +29,9 @@ interface Props {
 }
 
 export default function ClipScan({ onChanged }: Props) {
-  const [refusal, setRefusal] = useState<string | null>(null);
   const [stopRequested, setStopRequested] = useState(false);
   const [starting, setStarting] = useState(false);
-  const { data: doc, error: pollError, act } = useScanPoll<ClipScanState>({
+  const { data: doc, error: pollError, actionError, act } = useScanPoll<ClipScanState>({
     read: readClipScan,
     isRunning: (next) => next.state === "running",
     ended: (before, next) => before.state === "running" && next.state !== "running",
@@ -43,19 +42,15 @@ export default function ClipScan({ onChanged }: Props) {
   const [wasRunning, setWasRunning] = useState(false);
   if (running !== wasRunning) {
     setWasRunning(running);
-    if (running) setRefusal(null);
-    else setStopRequested(false);
+    if (!running) setStopRequested(false);
   }
 
   const send = (call: () => Promise<ClipScanState>, label: string, stop: boolean) => {
-    setRefusal(null);
     setStopRequested(stop);
     setStarting(!stop);
-    void act(call).then((failure) => {
+    void act(call, label).then((failure) => {
       setStarting(false);
-      if (failure === null) return;
-      setStopRequested(false);
-      setRefusal(`${label} failed: ${messageOf(failure)}`);
+      if (failure !== null) setStopRequested(false);
     });
   };
 
@@ -126,9 +121,9 @@ export default function ClipScan({ onChanged }: Props) {
             {error}
           </span>
         ))}
-      {refusal !== null && (
+      {actionError !== null && (
         <p role="alert" className="text-sm text-bad-fg" data-testid="clip-request-error">
-          {refusal}
+          {actionError}
         </p>
       )}
       {pollError !== null && (
