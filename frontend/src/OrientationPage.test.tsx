@@ -94,7 +94,7 @@ function serve(queue: Suspect[]): Server {
     return answer({
       total: chosen.length,
       counts: {
-        source: count<SuspectSource>(["duplicates", "import", "search", "flag"], (item) => item.source),
+        source: count<SuspectSource>(["duplicates", "clip", "import", "search", "flag"], (item) => item.source),
         status: count<SuspectStatus>(["pending", "dismissed", "fixed", "partner fixed"], (item) => item.status),
       },
       suspects: chosen.slice(offset, offset + limit),

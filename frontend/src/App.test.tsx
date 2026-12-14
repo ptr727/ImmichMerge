@@ -202,7 +202,7 @@ describe("Routing", () => {
       created_at: "2026-01-01T00:00:00+00:00",
       updated_at: "2026-01-01T00:00:00+00:00",
     };
-    const counts = { source: { duplicates: 0, import: 1, search: 0, flag: 0 }, status: { pending: 1, dismissed: 0, fixed: 0, "partner fixed": 0 } };
+    const counts = { source: { duplicates: 0, clip: 0, import: 1, search: 0, flag: 0 }, status: { pending: 1, dismissed: 0, fixed: 0, "partner fixed": 0 } };
     const started = {
       run_id: "5",
       journal_id: 5,

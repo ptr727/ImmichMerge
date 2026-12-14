@@ -308,7 +308,7 @@ export type ActiveRun = MergeRun | OrientationRun | HeldRun;
 export type OtherRun = Exclude<ActiveRun, MergeRun>;
 
 // The Orientation tab (docs/DESIGN.md section 14).
-export type SuspectSource = "duplicates" | "import" | "search" | "flag";
+export type SuspectSource = "duplicates" | "clip" | "import" | "search" | "flag";
 export type SuspectStatus = "pending" | "dismissed" | "fixed" | "partner fixed";
 export type FaceFilter = "any" | "at-most-one" | "none";
 // A clockwise quarter turn that makes the photo upright as its edited preview shows it.
