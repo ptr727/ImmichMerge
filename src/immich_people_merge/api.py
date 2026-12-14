@@ -181,7 +181,7 @@ class Dependencies:
 
 
 def _closing[T](client: ImmichApi, read: Callable[[ImmichApi], T]) -> T:
-    """One read with `client`, closing it after; an `ImmichError` is the caller's to map."""
+    """One read with `client`, closing it after. An `ImmichError` is the caller's to map."""
     try:
         return read(client)
     finally:

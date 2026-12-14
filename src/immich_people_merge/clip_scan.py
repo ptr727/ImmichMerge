@@ -150,7 +150,7 @@ MachineLearningConnect = Callable[[Sequence[str]], MachineLearningApi]
 class ClipEnvironment:
     """What a scan reads and calls, each replaceable in tests.
 
-    `admin_config` is None where there is no admin key.
+    `admin_config` returns None where there is no admin key.
     `connect` returns a client bound to the first service that answers.
     `version` reads the Immich server version and raises `ImmichError` where it cannot.
     """
@@ -446,12 +446,14 @@ class ClipScan:
         with self._guard:
             previous = self._progress
             previous_thread = self._thread
-            self._progress = _Progress(state=RUNNING, phase="checking")
-        try:
-            with self._guard:
-                if self._closed:
-                    raise SuspectError(503, "The app is shutting down, so no CLIP scan starts")
+            closed = self._closed
+            if not closed:
+                self._progress = _Progress(state=RUNNING, phase="checking")
                 self._current = handle
+        if closed:
+            self._lock.release()
+            raise SuspectError(503, "The app is shutting down, so no CLIP scan starts")
+        try:
             plan = self._prepare(self._environment)
             plan.stop = handle.stop
             self._streak = 0
