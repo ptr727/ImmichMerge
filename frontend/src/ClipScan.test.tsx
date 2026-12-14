@@ -25,12 +25,14 @@ function serve(initial: ClipScanState) {
   let current = initial;
   let refusal: { status: number; detail: string } | null = null;
   const calls: string[] = [];
+  const bodies: string[] = [];
   const answer = (status: number, body: unknown) => Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) });
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
       calls.push(`${method} ${url}`);
+      if (method === "POST") bodies.push(String(init?.body));
       if (method === "POST" && refusal !== null) return answer(refusal.status, { detail: refusal.detail });
       if (method === "POST") current = url.endsWith("/stop") ? current : { ...current, state: "running", phase: current.phase ?? "checking" };
       return answer(200, current);
@@ -38,6 +40,7 @@ function serve(initial: ClipScanState) {
   );
   return {
     calls,
+    bodies,
     set: (next: ClipScanState) => {
       current = next;
     },
@@ -70,6 +73,7 @@ describe("ClipScan", () => {
     await waitFor(() => expect(screen.getByTestId("clip-progress").textContent).toContain("running, scoring 40 of 100"));
     expect(screen.getByTestId("clip-counts").textContent).toBe("3 added, 1 updated, 2 kept, 4 unscored");
     expect(server.calls).toContain("POST /api/orientation/clip");
+    expect(server.bodies).toEqual(["{}"]);
     expect(button("Start CLIP scan").disabled).toBe(true);
     expect(button("Stop CLIP scan").disabled).toBe(false);
   });
@@ -81,6 +85,7 @@ describe("ClipScan", () => {
     fireEvent.click(button("Stop CLIP scan"));
     await waitFor(() => expect(screen.getByTestId("clip-stopping")).toBeTruthy());
     expect(server.calls).toContain("POST /api/orientation/clip/stop");
+    expect(server.bodies).toEqual(["{}"]);
     expect(button("Stop CLIP scan").disabled).toBe(true);
     await act(() => vi.advanceTimersByTimeAsync(CLIP_POLL_MS));
     expect(screen.getByTestId("clip-stopping")).toBeTruthy();
@@ -124,8 +129,9 @@ describe("ClipScan", () => {
   it("shows the stored classifier accuracy on an idle document", async () => {
     serve(document({ classifier: { model: "ViT-B-32__openai", version: "v2.1.0", holdout_accuracy: 0.9876 } }));
     render(<ClipScan onChanged={vi.fn()} />);
-    await waitFor(() => expect(screen.getByTestId("clip-classifier").textContent).toBe("Classifier ViT-B-32__openai v2.1.0, held-out accuracy 98.8%"));
+    await waitFor(() => expect(screen.getByTestId("clip-classifier").textContent).toBe("Classifier ViT-B-32__openai, trained under Immich v2.1.0, held-out accuracy 98.8%"));
     expect(screen.queryByTestId("clip-progress")).toBeNull();
+    expect(screen.getByTestId("clip-idle").textContent).toBe("Idle");
   });
 
   it("shows the reason of a refused start, which names what is missing", async () => {
@@ -162,11 +168,19 @@ describe("ClipScan", () => {
 
   it("shows the remedy once on a failed mismatch, where the error names it", async () => {
     const error = "Model mismatch: the median cosine is 0.500, below 0.98. Run smart search again on all assets in Immich to renew the stored embeddings.";
-    serve(document({ state: "failed", error, model_check: { answers: 20, median_cosine: 0.5, below_floor_share: 0.6 } }));
+    serve(document({ state: "failed", phase: "checking", error, model_check: { answers: 20, median_cosine: 0.5, below_floor_share: 0.6 } }));
     render(<ClipScan onChanged={vi.fn()} />);
     await waitFor(() => expect(screen.getByTestId("clip-error").textContent).toBe(error));
     expect(screen.getByTestId("clip-below-floor").textContent).toContain("60.0%");
     expect(screen.queryByTestId("clip-remedy")).toBeNull();
+    expect(screen.getByTestId("clip-scan").textContent?.split("smart search again").length).toBe(2);
+  });
+
+  it("shows the remedy once on a scan that failed after the check, where its error does not name it", async () => {
+    serve(document({ state: "failed", phase: "scoring", error: "Immich answered HTTP 500", model_check: { answers: 20, median_cosine: 0.99, below_floor_share: 0.2 } }));
+    render(<ClipScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("clip-error").textContent).toBe("Immich answered HTTP 500"));
+    expect(screen.getByTestId("clip-remedy").textContent).toBe(CLIP_REMEDY);
     expect(screen.getByTestId("clip-scan").textContent?.split("smart search again").length).toBe(2);
   });
 

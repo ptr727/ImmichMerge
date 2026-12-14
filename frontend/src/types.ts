@@ -381,16 +381,7 @@ export interface SearchStep extends SearchResult {
 export interface TickSteps {
   duplicates?: ScanResult | { skipped: string };
   search?: SearchStep[];
-  clip?: ClipStep;
-}
-
-export interface ClipStep {
-  state?: string;
-  added?: number;
-  updated?: number;
-  kept?: number;
-  error?: string | null;
-  skipped?: string;
+  clip?: ClipScanState | { skipped: string };
 }
 
 export type ClipState = "idle" | "running" | "finished" | "stopped" | "failed";

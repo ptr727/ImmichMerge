@@ -283,7 +283,7 @@ Scan now runs one at once, also while the schedule is off.
   While a scan runs, the tab shows its phase, which is checking, training, scoring, or confirming, and how far it has got.
   It also shows how many photos the scan added, updated, and kept, and how many it could not score.
   The grid refreshes every 30 seconds while the scan runs, and once more when it ends.
-  The tab shows the held-out accuracy of the classifier the scan trained, and keeps showing the latest one after a restart.
+  The tab shows the held-out accuracy of the classifier the scan used, and keeps showing the latest one after a restart.
   A scan that cannot start says what is missing.
   That can be the admin key, `adminConfig.read`, the `smart_search` grant, or a setting that is off in Immich.
   A scan first compares a sample of Immich's stored embeddings with the machine-learning service's answers.

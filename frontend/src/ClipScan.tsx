@@ -73,6 +73,11 @@ export default function ClipScan({ onChanged }: Props) {
           Stopping
         </span>
       )}
+      {doc?.state === "idle" && (
+        <span className="text-sm text-muted" data-testid="clip-idle">
+          Idle
+        </span>
+      )}
       {doc !== null && doc.state !== "idle" && (
         <span role="status" className="text-sm text-muted" data-testid="clip-progress">
           {clipProgress(doc)}
@@ -83,7 +88,7 @@ export default function ClipScan({ onChanged }: Props) {
       )}
       {doc?.classifier != null && (
         <span className="text-sm text-muted" data-testid="clip-classifier">
-          Classifier {doc.classifier.model} {doc.classifier.version}, held-out accuracy {(doc.classifier.holdout_accuracy * 100).toFixed(1)}%
+          Classifier {doc.classifier.model}, trained under Immich {doc.classifier.version}, held-out accuracy {(doc.classifier.holdout_accuracy * 100).toFixed(1)}%
         </span>
       )}
       {share > 0 && (
@@ -91,7 +96,7 @@ export default function ClipScan({ onChanged }: Props) {
           {(share * 100).toFixed(1)}% of the checked assets do not match their stored embeddings.
         </span>
       )}
-      {share > 0 && !failed && (
+      {share > 0 && !(failed && doc?.phase === "checking") && (
         <span className="text-sm text-muted" data-testid="clip-remedy">
           {CLIP_REMEDY}
         </span>

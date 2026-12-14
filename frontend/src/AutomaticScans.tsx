@@ -2,7 +2,7 @@ import { useState } from "react";
 import { getJson, messageOf, postJson } from "./api";
 import { plural, queueChange, scanNote, searchNote } from "./merge";
 import { buttonClass } from "./Modal";
-import type { ClipStep, Schedule, Tick } from "./types";
+import type { ClipScanState, Schedule, Tick } from "./types";
 import { useScanPoll } from "./useScanPoll";
 
 const SCHEDULE_URL = "/api/orientation/schedule";
@@ -24,11 +24,10 @@ export function tickLines(tick: Tick): string[] {
   return lines;
 }
 
-function clipNote(clip: ClipStep): string {
-  if (clip.skipped !== undefined) return `CLIP scan skipped: ${clip.skipped}`;
+function clipNote(clip: ClipScanState | { skipped: string }): string {
+  if ("skipped" in clip) return `CLIP scan skipped: ${clip.skipped}`;
   const error = clip.error ? `: ${clip.error}` : "";
-  const counts = queueChange({ added: clip.added ?? 0, updated: clip.updated ?? 0, kept: clip.kept ?? 0 });
-  return `CLIP scan ${clip.state ?? "ended"}, ${counts}${error}`;
+  return `CLIP scan ${clip.state}, ${queueChange(clip)}${error}`;
 }
 
 export function tickHeadline(tick: Tick): string {
@@ -49,7 +48,12 @@ export default function AutomaticScans({ onChanged }: Props) {
     ended: (before, next) => (before.last?.finished_at ?? null) !== (next.last?.finished_at ?? null),
     onChanged,
   });
-  const error = actionError ?? pollError;
+  const running = schedule?.running === true;
+  const [wasRunning, setWasRunning] = useState(false);
+  if (running !== wasRunning) {
+    setWasRunning(running);
+    if (running) setActionError(null);
+  }
 
   const scanNow = () => {
     void act(() => postJson<Schedule>(`${SCHEDULE_URL}/run`, {}), (known) => ({ ...known, running: true })).then((failure) => {
@@ -90,10 +94,13 @@ export default function AutomaticScans({ onChanged }: Props) {
           )}
         </>
       )}
-      {error !== null && (
-        <p role="alert" className="text-sm text-bad-fg">
-          {error}
-        </p>
+      {[actionError, pollError].map(
+        (error) =>
+          error !== null && (
+            <p key={error} role="alert" className="text-sm text-bad-fg">
+              {error}
+            </p>
+          ),
       )}
     </div>
   );
