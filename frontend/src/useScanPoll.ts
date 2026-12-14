@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, isAbort, messageOf } from "./api";
+import { ApiError } from "./api";
+import { usePollLoop } from "./hooks";
 
 export const SCAN_POLL_MS = 2000;
 export const SCAN_IDLE_POLL_MS = 60_000;
 export const RUNNING_REFRESH_MS = 30_000;
+export const END_REFRESH_MS = 5000;
+
+export type ScanRefresh = "running" | "ended";
 
 export interface ScanPollOptions<T> {
   read: (signal: AbortSignal) => Promise<T>;
   isRunning: (data: T) => boolean;
   ended: (previous: T, next: T) => boolean;
-  onChanged: () => void;
+  onChanged: (kind: ScanRefresh) => void;
 }
 
 export interface ScanPoll<T> {
@@ -20,7 +24,6 @@ export interface ScanPoll<T> {
 
 export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
   const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [poll, setPoll] = useState(0);
   const previous = useRef<T | null>(null);
   const runningSeen = useRef(false);
@@ -36,10 +39,10 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
     const running = isRunning(next);
     const now = Date.now();
     if (previous.current !== null && ended(previous.current, next)) {
-      onChanged();
+      onChanged("ended");
       refreshedAt.current = now;
     } else if (running && now - refreshedAt.current >= RUNNING_REFRESH_MS) {
-      if (refreshedAt.current !== 0) onChanged();
+      if (refreshedAt.current !== 0) onChanged("running");
       refreshedAt.current = now;
     } else if (!running) {
       refreshedAt.current = 0;
@@ -49,31 +52,27 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
     setData(next);
   }, []);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    inFlight.current = controller;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const read = () => {
-      latest.current.read(controller.signal).then(
-        (next) => {
-          if (controller.signal.aborted) return;
-          observe(next);
-          setError(null);
-          timer = setTimeout(read, runningSeen.current ? SCAN_POLL_MS : SCAN_IDLE_POLL_MS);
-        },
-        (failure: unknown) => {
-          if (isAbort(failure) || controller.signal.aborted) return;
-          setError(messageOf(failure));
-          timer = setTimeout(read, runningSeen.current ? SCAN_POLL_MS : SCAN_IDLE_POLL_MS);
-        },
-      );
-    };
-    read();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [poll, observe]);
+  const delay = useCallback(() => (runningSeen.current ? SCAN_POLL_MS : SCAN_IDLE_POLL_MS), []);
+
+  const read = useCallback((_key: string, signal: AbortSignal) => {
+    const own = new AbortController();
+    inFlight.current = own;
+    signal.addEventListener("abort", () => own.abort(), { once: true });
+    return latest.current.read(own.signal).then((next) => {
+      if (own.signal.aborted) throw new DOMException("The read was replaced", "AbortError");
+      return next;
+    });
+  }, []);
+
+  const onAnswer = useCallback(
+    (next: T) => {
+      observe(next);
+      return delay();
+    },
+    [observe, delay],
+  );
+
+  const error = usePollLoop("scan", { read, onAnswer, onMissing: null, firstMs: 0, retryMs: delay, restart: poll });
 
   const act = useCallback(
     (call: () => Promise<T>, conflict?: (known: T) => T): Promise<unknown> => {

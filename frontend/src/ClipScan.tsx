@@ -3,14 +3,16 @@ import { messageOf, readClipScan, startClipScan, stopClipScan } from "./api";
 import { queueChange } from "./merge";
 import { buttonClass } from "./Modal";
 import type { ClipScanState } from "./types";
-import { useScanPoll } from "./useScanPoll";
+import { useScanPoll, type ScanRefresh } from "./useScanPoll";
 
 export const CLIP_REMEDY = "Immich's remedy is running smart search again on all assets.";
 
-export function clipProgress(doc: ClipScanState): string {
-  const phase = doc.phase === null ? "" : `, ${doc.phase}`;
-  const done = doc.total > 0 ? ` ${doc.done} of ${doc.total}` : "";
-  return `${doc.state}${phase}${done}`;
+export function clipPhase(doc: ClipScanState): string {
+  return doc.phase === null ? doc.state : `${doc.state}, ${doc.phase}`;
+}
+
+export function clipDone(doc: ClipScanState): string {
+  return doc.total > 0 ? `${doc.done} of ${doc.total}` : "";
 }
 
 export function clipCounts(doc: ClipScanState): string {
@@ -23,7 +25,7 @@ export function belowFloorShare(doc: ClipScanState): number {
 }
 
 interface Props {
-  onChanged: () => void;
+  onChanged: (kind: ScanRefresh) => void;
 }
 
 export default function ClipScan({ onChanged }: Props) {
@@ -87,8 +89,13 @@ export default function ClipScan({ onChanged }: Props) {
         </span>
       )}
       {doc !== null && doc.state !== "idle" && (
-        <span role="status" className="text-sm text-muted" data-testid="clip-progress">
-          {clipProgress(doc)}
+        <span className="text-sm text-muted" data-testid="clip-progress">
+          <span role="status" data-testid="clip-state">
+            {clipPhase(doc)}
+          </span>
+          <span className="ml-2" data-testid="clip-done">
+            {clipDone(doc)}
+          </span>
           <span className="ml-2" data-testid="clip-counts">
             {clipCounts(doc)}
           </span>

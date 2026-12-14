@@ -21,6 +21,8 @@ function document(patch: Partial<ClipScanState> = {}): ClipScanState {
   };
 }
 
+const PASSED = { answers: 20, median_cosine: 0.995, below_floor_share: 0 };
+
 function serve(initial: ClipScanState) {
   let current = initial;
   let refusal: { status: number; detail: string } | null = null;
@@ -92,9 +94,9 @@ describe("ClipScan", () => {
     render(<ClipScan onChanged={vi.fn()} />);
     await waitFor(() => expect(server.calls).toEqual(["GET /api/orientation/clip"]));
     expect(button("Stop CLIP scan").disabled).toBe(true);
-    server.set(document({ state: "running", phase: "scoring", done: 40, total: 100, added: 3, updated: 1, kept: 2, unscored: 4 }));
+    server.set(document({ state: "running", phase: "confirming", done: 40, total: 100, added: 3, updated: 1, kept: 2, unscored: 4, model_check: PASSED }));
     fireEvent.click(button("Start CLIP scan"));
-    await waitFor(() => expect(screen.getByTestId("clip-progress").textContent).toContain("running, scoring 40 of 100"));
+    await waitFor(() => expect(screen.getByTestId("clip-progress").textContent).toContain("running, confirming"));
     expect(screen.getByTestId("clip-counts").textContent).toBe("3 added, 1 updated, 2 kept, 4 unscored");
     expect(server.calls).toContain("POST /api/orientation/clip");
     expect(server.bodies).toEqual(["{}"]);
@@ -119,7 +121,7 @@ describe("ClipScan", () => {
   });
 
   it("stops a running scan", async () => {
-    const server = serve(document({ state: "running", phase: "training" }));
+    const server = serve(document({ state: "running", phase: "training", model_check: PASSED }));
     render(<ClipScan onChanged={vi.fn()} />);
     await waitFor(() => expect(button("Stop CLIP scan").disabled).toBe(false));
     fireEvent.click(button("Stop CLIP scan"));
@@ -129,7 +131,7 @@ describe("ClipScan", () => {
     expect(button("Stop CLIP scan").disabled).toBe(true);
     await act(() => vi.advanceTimersByTimeAsync(CLIP_POLL_MS));
     expect(screen.getByTestId("clip-stopping")).toBeTruthy();
-    server.set(document({ state: "stopped", phase: "training" }));
+    server.set(document({ state: "stopped", phase: "training", model_check: PASSED }));
     await act(() => vi.advanceTimersByTimeAsync(CLIP_POLL_MS));
     expect(screen.queryByTestId("clip-stopping")).toBeNull();
     expect(screen.getByTestId("clip-progress").textContent).toContain("stopped");
@@ -137,14 +139,14 @@ describe("ClipScan", () => {
   });
 
   it("ignores a poll answer that lands after a stop's answer", async () => {
-    const server = serve(document({ state: "running", phase: "training" }));
+    const server = serve(document({ state: "running", phase: "training", model_check: PASSED }));
     render(<ClipScan onChanged={vi.fn()} />);
     await waitFor(() => expect(button("Stop CLIP scan").disabled).toBe(false));
     server.hold();
     await act(() => vi.advanceTimersByTimeAsync(CLIP_POLL_MS));
     fireEvent.click(button("Stop CLIP scan"));
     await waitFor(() => expect(screen.getByTestId("clip-stopping")).toBeTruthy());
-    await act(async () => server.land(document({ state: "finished" })));
+    await act(async () => server.land(document({ state: "finished", phase: "confirming", done: 5, total: 5, model_check: PASSED })));
     await act(() => vi.advanceTimersByTimeAsync(10));
     expect(screen.getByTestId("clip-stopping")).toBeTruthy();
     expect(button("Stop CLIP scan").disabled).toBe(true);
@@ -152,15 +154,15 @@ describe("ClipScan", () => {
   });
 
   it("polls while running, and refreshes the grid when the scan ends", async () => {
-    const server = serve(document({ state: "running", phase: "scoring", done: 1, total: 10 }));
+    const server = serve(document({ state: "running", phase: "scoring", done: 1, total: 10, model_check: PASSED }));
     const onChanged = vi.fn();
     render(<ClipScan onChanged={onChanged} />);
     await waitFor(() => expect(screen.getByTestId("clip-progress")).toBeTruthy());
-    server.set(document({ state: "running", phase: "scoring", done: 5, total: 10 }));
+    server.set(document({ state: "running", phase: "scoring", done: 5, total: 10, model_check: PASSED }));
     await act(() => vi.advanceTimersByTimeAsync(CLIP_POLL_MS));
     expect(screen.getByTestId("clip-progress").textContent).toContain("5 of 10");
     expect(onChanged).not.toHaveBeenCalled();
-    server.set(document({ state: "finished", added: 2 }));
+    server.set(document({ state: "finished", phase: "confirming", done: 10, total: 10, added: 2, model_check: PASSED }));
     await act(() => vi.advanceTimersByTimeAsync(CLIP_POLL_MS));
     expect(onChanged).toHaveBeenCalledTimes(1);
     const reads = server.calls.length;
@@ -171,7 +173,7 @@ describe("ClipScan", () => {
   });
 
   it("refreshes the grid at most every 30 seconds while a scan runs", async () => {
-    serve(document({ state: "running", phase: "scoring", done: 1, total: 10 }));
+    serve(document({ state: "running", phase: "scoring", done: 1, total: 10, model_check: PASSED }));
     const onChanged = vi.fn();
     render(<ClipScan onChanged={onChanged} />);
     await waitFor(() => expect(screen.getByTestId("clip-progress")).toBeTruthy());
@@ -205,7 +207,7 @@ describe("ClipScan", () => {
   });
 
   it("shows the remedy where some checked assets fall below the floor, even on a scan that passed", async () => {
-    serve(document({ state: "finished", model_check: { answers: 20, median_cosine: 0.995, below_floor_share: 0.15 } }));
+    serve(document({ state: "finished", phase: "confirming", done: 20, total: 20, model_check: { answers: 20, median_cosine: 0.995, below_floor_share: 0.15 } }));
     render(<ClipScan onChanged={vi.fn()} />);
     await waitFor(() => expect(screen.getByTestId("clip-below-floor").textContent).toContain("15.0%"));
     expect(screen.getByTestId("clip-remedy").textContent).toBe(CLIP_REMEDY);
@@ -214,7 +216,7 @@ describe("ClipScan", () => {
   });
 
   it("shows no remedy where no checked asset falls below the floor", async () => {
-    serve(document({ state: "finished", model_check: { answers: 20, median_cosine: 1, below_floor_share: 0 } }));
+    serve(document({ state: "finished", phase: "confirming", done: 20, total: 20, model_check: { answers: 20, median_cosine: 1, below_floor_share: 0 } }));
     render(<ClipScan onChanged={vi.fn()} />);
     await waitFor(() => expect(screen.getByTestId("clip-progress")).toBeTruthy());
     expect(screen.queryByTestId("clip-remedy")).toBeNull();
@@ -223,16 +225,19 @@ describe("ClipScan", () => {
 
   it("shows the remedy twice on a failed mismatch, once in the error and once beside the share", async () => {
     const error = "Model mismatch: the median cosine is 0.500, below 0.98. Run smart search again on all assets in Immich to renew the stored embeddings.";
-    serve(document({ state: "failed", phase: "checking", error, model_check: { answers: 20, median_cosine: 0.5, below_floor_share: 0.6 } }));
+    serve(document({ state: "failed", phase: "checking", done: 20, total: 20, error, model_check: { answers: 20, median_cosine: 0.5, below_floor_share: 0.6 } }));
     render(<ClipScan onChanged={vi.fn()} />);
     await waitFor(() => expect(screen.getByTestId("clip-error").textContent).toBe(error));
     expect(screen.getByTestId("clip-below-floor").textContent).toContain("60.0%");
+    expect(screen.getByTestId("clip-state").textContent).toBe("failed, checking");
+    expect(screen.getByTestId("clip-done").textContent).toBe("20 of 20");
+    expect(screen.getByRole("status").textContent).toBe("failed, checking");
     expect(screen.getByTestId("clip-remedy").textContent).toBe(CLIP_REMEDY);
     expect(screen.getByTestId("clip-scan").textContent?.split("smart search again").length).toBe(3);
   });
 
   it("shows the remedy once on a scan that failed in the check, where its error does not name it", async () => {
-    serve(document({ state: "failed", phase: "checking", error: "The machine-learning service failed: timed out", model_check: { answers: 20, median_cosine: 0.99, below_floor_share: 0.05 } }));
+    serve(document({ state: "failed", phase: "checking", done: 20, total: 20, error: "The machine-learning service failed: timed out", model_check: { answers: 20, median_cosine: 0.99, below_floor_share: 0.05 } }));
     render(<ClipScan onChanged={vi.fn()} />);
     await waitFor(() => expect(screen.getByTestId("clip-error").textContent).toBe("The machine-learning service failed: timed out"));
     expect(screen.getByTestId("clip-remedy").textContent).toBe(CLIP_REMEDY);
@@ -248,20 +253,20 @@ describe("ClipScan", () => {
   });
 
   it("shows a finished scan's error as a plain note, and a failed scan's as an alert", async () => {
-    serve(document({ state: "finished", error: "Nothing to score" }));
+    serve(document({ state: "finished", phase: "checking", error: "Nothing to score" }));
     render(<ClipScan onChanged={vi.fn()} />);
     await waitFor(() => expect(screen.getByTestId("clip-note").textContent).toBe("Nothing to score"));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByTestId("clip-error")).toBeNull();
     cleanup();
-    serve(document({ state: "failed", error: "Immich answered HTTP 500" }));
+    serve(document({ state: "failed", phase: "checking", error: "Immich answered HTTP 500" }));
     render(<ClipScan onChanged={vi.fn()} />);
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Immich answered HTTP 500"));
     expect(screen.queryByTestId("clip-note")).toBeNull();
   });
 
   it("shows no remedy for a failure that is not a mismatch", async () => {
-    serve(document({ state: "failed", error: "Immich answered HTTP 500" }));
+    serve(document({ state: "failed", phase: "checking", error: "Immich answered HTTP 500" }));
     render(<ClipScan onChanged={vi.fn()} />);
     await waitFor(() => expect(screen.getByTestId("clip-error").textContent).toBe("Immich answered HTTP 500"));
     expect(screen.queryByTestId("clip-remedy")).toBeNull();

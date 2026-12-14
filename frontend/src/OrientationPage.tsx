@@ -11,6 +11,7 @@ import Modal, { buttonClass, primaryClass } from "./Modal";
 import FixedList from "./FixedList";
 import AutomaticScans from "./AutomaticScans";
 import ClipScan from "./ClipScan";
+import { END_REFRESH_MS, RUNNING_REFRESH_MS, type ScanRefresh } from "./useScanPoll";
 import { RunPanel, isOrientationRun, runningRun, spentTurns } from "./OrientationDialog";
 import ShortcutHelp from "./ShortcutHelp";
 import SuspectCard, {
@@ -388,7 +389,18 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   const { query, setQuery, review, setReview, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, view, setView } = session;
   const runActive = runningRun(run);
   const [version, setVersion] = useState(0);
-  const refresh = useCallback(() => setVersion((previous) => previous + 1), []);
+  const refreshedAt = useRef(0);
+  const refresh = useCallback(() => {
+    refreshedAt.current = Date.now();
+    setVersion((previous) => previous + 1);
+  }, []);
+  const refreshForScan = useCallback(
+    (kind: ScanRefresh) => {
+      if (Date.now() - refreshedAt.current < (kind === "running" ? RUNNING_REFRESH_MS : END_REFRESH_MS)) return;
+      refresh();
+    },
+    [refresh],
+  );
   const listing = useSuspects(query, version);
   const { total, counts, pages, ensure, patch, readVersion } = listing;
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
@@ -796,8 +808,8 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <OrientationSources onChanged={refresh} />
-          <ClipScan onChanged={refresh} />
-          <AutomaticScans onChanged={refresh} />
+          <ClipScan onChanged={refreshForScan} />
+          <AutomaticScans onChanged={refreshForScan} />
           <div className="ml-auto flex items-center gap-2 text-sm" data-testid="accepted-bar">
             <span data-testid="accepted-count" className="font-semibold tabular-nums">
               {plural(accepted.length, "turn", "turns")} accepted

@@ -391,14 +391,24 @@ export function useMergePolling(runId: string | null, onState: (run: MergeRun) =
   const onAnswer = useCallback(
     (run: MergeRun) => {
       onState(run);
-      return run.state === "running";
+      return run.state === "running" ? MERGE_POLL_MS : null;
     },
     [onState],
   );
-  return usePollLoop(runId === null ? null : `/api/merge/${encodeURIComponent(runId)}`, onAnswer, null);
+  return usePollLoop(runId === null ? null : `/api/merge/${encodeURIComponent(runId)}`, { onAnswer, onMissing: null, firstMs: MERGE_POLL_MS, retryMs: mergeRetry });
 }
 
-function usePollLoop<T>(url: string | null, onAnswer: (value: T) => boolean, onMissing: (() => void) | null): string | null {
+export interface PollLoop<T> {
+  read?: (url: string, signal: AbortSignal) => Promise<T>;
+  onAnswer: (value: T) => number | null;
+  onMissing: (() => void) | null;
+  firstMs: number;
+  retryMs: () => number;
+  restart?: number;
+}
+
+export function usePollLoop<T>(url: string | null, loop: PollLoop<T>): string | null {
+  const { read = getJson<T>, onAnswer, onMissing, firstMs, retryMs, restart } = loop;
   const [error, setError] = useState<string | null>(null);
   const [polled, setPolled] = useState(url);
   if (polled !== url) {
@@ -411,11 +421,12 @@ function usePollLoop<T>(url: string | null, onAnswer: (value: T) => boolean, onM
     let timer: ReturnType<typeof setTimeout> | undefined;
     const controller = new AbortController();
     const tick = () => {
-      getJson<T>(url, controller.signal).then(
+      read(url, controller.signal).then(
         (value) => {
           if (!active) return;
           setError(null);
-          if (onAnswer(value)) timer = setTimeout(tick, MERGE_POLL_MS);
+          const delay = onAnswer(value);
+          if (delay !== null) timer = setTimeout(tick, delay);
         },
         (failure: unknown) => {
           if (!active || isAbort(failure)) return;
@@ -425,30 +436,32 @@ function usePollLoop<T>(url: string | null, onAnswer: (value: T) => boolean, onM
             return;
           }
           setError(messageOf(failure));
-          timer = setTimeout(tick, MERGE_POLL_MS);
+          timer = setTimeout(tick, retryMs());
         },
       );
     };
-    timer = setTimeout(tick, MERGE_POLL_MS);
+    timer = setTimeout(tick, firstMs);
     return () => {
       active = false;
       clearTimeout(timer);
       controller.abort();
     };
-  }, [url, onAnswer, onMissing]);
+  }, [url, read, onAnswer, onMissing, firstMs, retryMs, restart]);
   return error;
 }
+
+const mergeRetry = () => MERGE_POLL_MS;
 
 export function useCurrentRunPolling(active: boolean, onCurrent: (run: ActiveRun | null) => void): string | null {
   const onAnswer = useCallback(
     (run: ActiveRun) => {
       onCurrent(run);
-      return true;
+      return MERGE_POLL_MS;
     },
     [onCurrent],
   );
   const onMissing = useCallback(() => onCurrent(null), [onCurrent]);
-  return usePollLoop(active ? "/api/merge/current" : null, onAnswer, onMissing);
+  return usePollLoop(active ? "/api/merge/current" : null, { onAnswer, onMissing, firstMs: MERGE_POLL_MS, retryMs: mergeRetry });
 }
 
 // Calls the handler on each hashchange or popstate.

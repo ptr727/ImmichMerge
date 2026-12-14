@@ -3,7 +3,7 @@ import { getJson, messageOf, postJson } from "./api";
 import { plural, queueChange, scanNote, searchNote } from "./merge";
 import { buttonClass } from "./Modal";
 import type { ClipScanState, Schedule, Tick } from "./types";
-import { useScanPoll } from "./useScanPoll";
+import { useScanPoll, type ScanRefresh } from "./useScanPoll";
 
 const SCHEDULE_URL = "/api/orientation/schedule";
 
@@ -37,7 +37,7 @@ export function tickHeadline(tick: Tick): string {
 }
 
 interface Props {
-  onChanged: () => void;
+  onChanged: (kind: ScanRefresh) => void;
 }
 
 export default function AutomaticScans({ onChanged }: Props) {
