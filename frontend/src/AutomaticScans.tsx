@@ -1,0 +1,120 @@
+import { useEffect, useRef, useState } from "react";
+import { getJson, isAbort, messageOf, postJson } from "./api";
+import { plural } from "./merge";
+import { buttonClass } from "./Modal";
+import type { Schedule, Tick } from "./types";
+
+const SCHEDULE_URL = "/api/orientation/schedule";
+export const SCHEDULE_POLL_MS = 2000;
+
+const counts = (step: { added: number; updated: number; kept: number }): string => `${step.added} added, ${step.updated} updated, ${step.kept} kept`;
+
+export function intervalText(hours: number): string {
+  return hours === 0 ? "off" : `every ${plural(hours, "hour", "hours")}`;
+}
+
+export function tickLines(tick: Tick): string[] {
+  const lines: string[] = [];
+  const { duplicates, search } = tick.steps;
+  if (duplicates !== undefined) {
+    lines.push("skipped" in duplicates ? `Duplicate scan skipped: ${duplicates.skipped}` : `Duplicate scan: ${plural(duplicates.pairs, "pair", "pairs")}, ${counts(duplicates)}`);
+  }
+  for (const step of search ?? []) {
+    lines.push(`Smart search "${step.prompt}": ${plural(step.results, "result", "results")}, ${counts(step)}`);
+  }
+  return lines;
+}
+
+export function tickHeadline(tick: Tick): string {
+  const when = new Date(tick.finished_at).toLocaleString();
+  const reason = tick.reason === null ? "" : `: ${tick.reason}`;
+  return `Last run ${when}, ${tick.outcome}${reason}`;
+}
+
+interface Props {
+  onChanged: () => void;
+}
+
+export default function AutomaticScans({ onChanged }: Props) {
+  const [schedule, setSchedule] = useState<Schedule | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [poll, setPoll] = useState(0);
+  const wasRunning = useRef(false);
+  const changed = useRef(onChanged);
+  useEffect(() => {
+    changed.current = onChanged;
+  }, [onChanged]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = () => {
+      getJson<Schedule>(SCHEDULE_URL, controller.signal).then(
+        (next) => {
+          setSchedule(next);
+          setError(null);
+          if (wasRunning.current && !next.running) changed.current();
+          wasRunning.current = next.running;
+          if (next.running) timer = setTimeout(read, SCHEDULE_POLL_MS);
+        },
+        (failure: unknown) => {
+          if (!isAbort(failure)) setError(messageOf(failure));
+        },
+      );
+    };
+    read();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [poll]);
+
+  const scanNow = () => {
+    postJson<Schedule>(`${SCHEDULE_URL}/run`, {}).then(
+      (next) => {
+        setSchedule(next);
+        setError(null);
+        wasRunning.current = next.running;
+        setPoll((previous) => previous + 1);
+      },
+      (failure: unknown) => setError(`Scan now failed: ${messageOf(failure)}`),
+    );
+  };
+
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="automatic-scans">
+      <span className="text-sm text-muted">Automatic scans</span>
+      {schedule !== null && (
+        <>
+          <span className="text-sm" data-testid="schedule-interval">
+            {intervalText(schedule.interval_hours)}
+          </span>
+          {schedule.next_run_at !== null && !schedule.running && <span className="text-sm text-muted">next {new Date(schedule.next_run_at).toLocaleString()}</span>}
+          <button type="button" className={buttonClass} disabled={schedule.running} onClick={scanNow}>
+            Scan now
+          </button>
+          {schedule.running && (
+            <span role="status" className="text-sm text-muted">
+              A scan is running
+            </span>
+          )}
+          {schedule.last !== null && (
+            <span className="text-sm text-muted" data-testid="schedule-last">
+              {tickHeadline(schedule.last)}
+              {tickLines(schedule.last).map((line) => (
+                <span key={line} className="ml-2">
+                  {line}.
+                </span>
+              ))}
+            </span>
+          )}
+        </>
+      )}
+      {error !== null && (
+        <p role="alert" className="text-sm text-bad-fg">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}

@@ -9,6 +9,7 @@ import { cardRows, columnsFor, moveFocus, rowIndexOf, stretchedSize, type MoveKe
 import { plural } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import FixedList from "./FixedList";
+import AutomaticScans from "./AutomaticScans";
 import { RunPanel, isOrientationRun, runningRun, spentTurns } from "./OrientationDialog";
 import ShortcutHelp from "./ShortcutHelp";
 import SuspectCard, {
@@ -38,7 +39,6 @@ import { missingPages, pagesForRange } from "./people";
 import type {
   ActiveRun,
   FaceFilter,
-  ImportResult,
   OrientationRun,
   ScanResult,
   SearchResult,
@@ -259,14 +259,6 @@ export function searchNote(result: SearchResult): string {
   return `Smart search: ${plural(result.results, "result", "results")}, ${queueChange(result)}, ${result.rejected} ${result.rejected === 1 ? "is not an image" : "are not images"} the tab can turn.`;
 }
 
-export function importNote(result: ImportResult): string {
-  return `Import: ${queueChange(result)}, ${plural(result.rejected.length, "row", "rows")} rejected.`;
-}
-
-// Shown rows of an import's rejections.
-// The count above them says how many there are in all.
-const REJECTED_SHOWN = 200;
-
 type Running = { label: string; controller: AbortController } | null;
 
 const field = "h-8 rounded border border-line bg-surface px-2 text-sm focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none";
@@ -276,18 +268,14 @@ interface SourcesProps {
   onChanged: () => void;
 }
 
-// The tab's source actions: the duplicate scan, smart search, and an import of an external detector's proposals.
-// None runs at startup, so each is the user's to start.
 export function OrientationSources({ onChanged }: SourcesProps) {
   const [running, setRunning] = useState<Running>(null);
   const [note, setNote] = useState<{ text: string; failed: boolean } | null>(null);
-  const [dialog, setDialog] = useState<"search" | "import" | null>(null);
+  const [dialog, setDialog] = useState<"search" | null>(null);
   const [prompt, setPrompt] = useState<string>(SEARCH_PRESETS[0]);
   // The field's own text, so a cleared field stays empty and invalid rather than becoming 0.
   const [limitText, setLimitText] = useState(String(SEARCH_LIMIT_DEFAULT));
   const limit = Number(limitText);
-  const [csv, setCsv] = useState("");
-  const [imported, setImported] = useState<ImportResult | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
 
   async function run<T>(label: string, url: string, body: unknown, describe: (result: T) => string, inDialog: boolean): Promise<T | null> {
@@ -317,21 +305,14 @@ export function OrientationSources({ onChanged }: SourcesProps) {
     if (result !== null) setDialog(null);
   };
 
-  const importCsv = async () => {
-    const result = await run<ImportResult>("The import", "/api/orientation/import", { csv }, importNote, true);
-    if (result !== null) setImported(result);
-  };
-
   const closeDialog = () => {
     running?.controller.abort();
     setDialog(null);
-    setImported(null);
     setDialogError(null);
   };
 
-  const openDialog = (which: "search" | "import") => {
+  const openDialog = (which: "search") => {
     setDialog(which);
-    setImported(null);
     setDialogError(null);
   };
 
@@ -346,9 +327,6 @@ export function OrientationSources({ onChanged }: SourcesProps) {
       </button>
       <button type="button" className={buttonClass} disabled={busy} onClick={() => openDialog("search")}>
         Smart search
-      </button>
-      <button type="button" className={buttonClass} disabled={busy} onClick={() => openDialog("import")}>
-        Import CSV
       </button>
       {running !== null && dialog === null && <Busy label={`${running.label} is running`} onCancel={() => running.controller.abort()} />}
       {note !== null && running === null && (
@@ -407,90 +385,6 @@ export function OrientationSources({ onChanged }: SourcesProps) {
         </Modal>
       )}
 
-      {dialog === "import" && (
-        <Modal
-          title="Import proposals"
-          onEscape={closeDialog}
-          footer={
-            imported === null ? (
-              <>
-                <button type="button" className={buttonClass} onClick={closeDialog}>
-                  Cancel
-                </button>
-                <button type="button" className={primaryClass} disabled={busy || csv.trim() === ""} onClick={() => void importCsv()}>
-                  Import
-                </button>
-              </>
-            ) : (
-              <button type="button" className={primaryClass} onClick={closeDialog}>
-                Close
-              </button>
-            )
-          }
-        >
-          {imported === null ? (
-            <>
-              <p className="text-muted">
-                Paste or choose a CSV with the header <code className="font-mono">asset_id,turn,confidence</code>. A turn is 90, 180, or 270 clockwise, making the unedited photo
-                upright as Immich draws it. The confidence is optional, from 0 to 1.
-              </p>
-              <label className="flex flex-col gap-1">
-                <span className="text-muted">CSV</span>
-                <textarea
-                  value={csv}
-                  rows={8}
-                  spellCheck={false}
-                  onChange={(event) => setCsv(event.target.value)}
-                  className="w-full rounded border border-line bg-surface p-2 font-mono text-xs focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
-                />
-              </label>
-              <label className="flex items-center gap-2">
-                <span className="text-muted">Or choose a file</span>
-                <input
-                  type="file"
-                  accept=".csv,text/csv"
-                  onChange={(event) => {
-                    const chosen = event.target.files?.[0];
-                    if (chosen) void chosen.text().then(setCsv, (error: unknown) => setDialogError(`The file could not be read: ${messageOf(error)}`));
-                  }}
-                  className="text-sm"
-                />
-              </label>
-              {running !== null && <Busy label={`${running.label} is running`} onCancel={() => running.controller.abort()} />}
-              {dialogError !== null && (
-                <p role="alert" className="text-bad-fg">
-                  {dialogError}
-                </p>
-              )}
-            </>
-          ) : (
-            <>
-              <p data-testid="import-summary">{importNote(imported)}</p>
-              {imported.rejected.length > 0 && (
-                <table className="w-full text-xs" aria-label="Rejected rows">
-                  <thead>
-                    <tr className="text-left text-muted">
-                      <th className="py-1 pr-2 font-medium">Line</th>
-                      <th className="py-1 pr-2 font-medium">Asset</th>
-                      <th className="py-1 font-medium">Reason</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {imported.rejected.slice(0, REJECTED_SHOWN).map((row) => (
-                      <tr key={`${row.line}-${row.asset_id}`} className="border-t border-line align-top">
-                        <td className="py-1 pr-2 tabular-nums">{row.line}</td>
-                        <td className="py-1 pr-2 font-mono break-all">{row.asset_id}</td>
-                        <td className="py-1">{row.reason}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-              {imported.rejected.length > REJECTED_SHOWN && <p className="text-muted">The first {REJECTED_SHOWN} rejected rows are shown.</p>}
-            </>
-          )}
-        </Modal>
-      )}
     </div>
   );
 }
@@ -887,7 +781,10 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
             onChange={(value) => setQuery({ source: value === "all" ? null : value })}
             options={[
               { value: "all", label: withCount("All", sourceTotal ?? undefined) },
-              ...SOURCES.map((source) => ({ value: source, label: withCount(sourceLabel(source), counts?.source[source]) })),
+              ...SOURCES.filter((source) => source !== "import" || (counts?.source.import ?? 0) > 0 || query.source === "import").map((source) => ({
+                value: source,
+                label: withCount(sourceLabel(source), counts?.source[source]),
+              })),
             ]}
           />
           <Segmented<SuspectStatus | "all">
@@ -914,6 +811,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <OrientationSources onChanged={refresh} />
+          <AutomaticScans onChanged={refresh} />
           <div className="ml-auto flex items-center gap-2 text-sm" data-testid="accepted-bar">
             <span data-testid="accepted-count" className="font-semibold tabular-nums">
               {plural(accepted.length, "turn", "turns")} accepted
@@ -959,7 +857,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
           <div className="flex h-full items-center justify-center p-6 text-center" data-testid="suspects-empty">
             <div className="max-w-md space-y-1">
               <h2 className="text-lg font-semibold">No suspect matches</h2>
-              <p className="text-sm text-muted">Change the filters, or find suspects with a scan, a smart search, or an import.</p>
+              <p className="text-sm text-muted">Change the filters, or find suspects with a scan or a smart search.</p>
             </div>
           </div>
         )}
