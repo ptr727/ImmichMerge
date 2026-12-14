@@ -66,29 +66,12 @@ export default function ClipScan({ onChanged }: Props) {
       <button type="button" className={buttonClass} disabled={!running || stopping} onClick={() => send(stopClipScan, "Stopping the CLIP scan", true)}>
         Stop CLIP scan
       </button>
-      {starting && (
-        <span className="text-sm text-muted" data-testid="clip-starting">
-          Starting
-        </span>
-      )}
-      {stopping && (
-        <span className="text-sm text-muted" data-testid="clip-stopping">
-          Stopping
-        </span>
-      )}
-      {!starting && doc?.state === "idle" && (
-        <span className="text-sm text-muted" data-testid="clip-idle">
-          Idle
-        </span>
-      )}
+      <span role="status" className="text-sm text-muted" data-testid="clip-state">
+        {starting ? "Starting" : stopping ? "Stopping" : doc === null ? "" : doc.state === "idle" ? "Idle" : clipPhase(doc)}
+      </span>
       {!starting && doc !== null && doc.state !== "idle" && (
         <span className="text-sm text-muted" data-testid="clip-progress">
-          <span role="status" data-testid="clip-state">
-            {clipPhase(doc)}
-          </span>
-          <span className="ml-2" data-testid="clip-done">
-            {clipDone(doc)}
-          </span>
+          <span data-testid="clip-done">{clipDone(doc)}</span>
           <span className="ml-2" data-testid="clip-counts">
             {clipCounts(doc)}
           </span>

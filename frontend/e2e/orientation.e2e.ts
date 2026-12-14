@@ -461,7 +461,7 @@ test.describe("Orientation tab", () => {
   test("the CLIP scan control shows its idle state and the reason a start is refused", async ({ page }) => {
     await openOrientation(page, SMALL);
     const clip = page.getByTestId("clip-scan");
-    await expect(clip.getByTestId("clip-idle")).toHaveText("Idle");
+    await expect(clip.getByTestId("clip-state")).toHaveText("Idle");
     await expect(clip.getByRole("button", { name: "Start CLIP scan" })).toBeEnabled();
     await expect(clip.getByRole("button", { name: "Stop CLIP scan" })).toBeDisabled();
     await expect(clip.getByRole("alert")).toHaveCount(0);

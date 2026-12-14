@@ -96,7 +96,7 @@ describe("ClipScan", () => {
     expect(button("Stop CLIP scan").disabled).toBe(true);
     server.set(document({ state: "running", phase: "confirming", done: 40, total: 100, added: 3, updated: 1, kept: 2, unscored: 4, model_check: PASSED }));
     fireEvent.click(button("Start CLIP scan"));
-    await waitFor(() => expect(screen.getByTestId("clip-progress").textContent).toContain("running, confirming"));
+    await waitFor(() => expect(screen.getByTestId("clip-state").textContent).toContain("running, confirming"));
     expect(screen.getByTestId("clip-counts").textContent).toBe("3 added, 1 updated, 2 kept, 4 unscored");
     expect(server.calls).toContain("POST /api/orientation/clip");
     expect(server.bodies).toEqual(["{}"]);
@@ -109,16 +109,18 @@ describe("ClipScan", () => {
     render(<ClipScan onChanged={vi.fn()} />);
     await waitFor(() => expect(server.calls.length).toBe(1));
     server.holdPost();
+    const region = screen.getByRole("status");
     fireEvent.click(button("Start CLIP scan"));
-    await waitFor(() => expect(screen.getByTestId("clip-starting")).toBeTruthy());
-    expect(screen.queryByTestId("clip-idle")).toBeNull();
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Starting"));
+    expect(screen.getByRole("status")).toBe(region);
     expect(button("Start CLIP scan").disabled).toBe(true);
     fireEvent.click(button("Start CLIP scan"));
     expect(server.bodies).toEqual(["{}"]);
     server.set(document({ state: "running", phase: "checking" }));
     await act(async () => server.landPost());
-    await waitFor(() => expect(screen.queryByTestId("clip-starting")).toBeNull());
-    expect(screen.getByTestId("clip-progress").textContent).toContain("running");
+    await waitFor(() => expect(screen.getByTestId("clip-state").textContent).not.toBe("Starting"));
+    expect(screen.getByRole("status")).toBe(region);
+    expect(screen.getByTestId("clip-state").textContent).toContain("running");
   });
 
   it("shows a scan a tick started as running at once where a start is refused with 409, and polls at the running cadence", async () => {
@@ -128,7 +130,7 @@ describe("ClipScan", () => {
     server.set(document({ state: "running", phase: "training", model_check: PASSED }));
     server.refuse(409, "A CLIP scan is already running");
     fireEvent.click(button("Start CLIP scan"));
-    await waitFor(() => expect(screen.getByTestId("clip-progress").textContent).toContain("running"));
+    await waitFor(() => expect(screen.getByTestId("clip-state").textContent).toContain("running"));
     expect(button("Start CLIP scan").disabled).toBe(true);
     expect(screen.queryByTestId("clip-request-error")).toBeNull();
     server.set(document({ state: "running", phase: "scoring", done: 3, total: 9, model_check: PASSED }));
@@ -158,7 +160,7 @@ describe("ClipScan", () => {
     server.set(document({ state: "running", phase: "checking" }));
     await act(() => vi.advanceTimersByTimeAsync(CLIP_POLL_MS + 10));
     expect(screen.getByTestId("clip-state").textContent).toBe("running, checking");
-    expect(screen.queryByTestId("clip-stopping")).toBeNull();
+    expect(screen.getByTestId("clip-state").textContent).not.toBe("Stopping");
     expect(screen.queryByTestId("clip-request-error")).toBeNull();
     expect(button("Stop CLIP scan").disabled).toBe(false);
   });
@@ -168,16 +170,16 @@ describe("ClipScan", () => {
     render(<ClipScan onChanged={vi.fn()} />);
     await waitFor(() => expect(button("Stop CLIP scan").disabled).toBe(false));
     fireEvent.click(button("Stop CLIP scan"));
-    await waitFor(() => expect(screen.getByTestId("clip-stopping")).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId("clip-state").textContent).toBe("Stopping"));
     expect(server.calls).toContain("POST /api/orientation/clip/stop");
     expect(server.bodies).toEqual(["{}"]);
     expect(button("Stop CLIP scan").disabled).toBe(true);
     await act(() => vi.advanceTimersByTimeAsync(CLIP_POLL_MS));
-    expect(screen.getByTestId("clip-stopping")).toBeTruthy();
+    expect(screen.getByTestId("clip-state").textContent).toBe("Stopping");
     server.set(document({ state: "stopped", phase: "training", model_check: PASSED }));
     await act(() => vi.advanceTimersByTimeAsync(CLIP_POLL_MS));
-    expect(screen.queryByTestId("clip-stopping")).toBeNull();
-    expect(screen.getByTestId("clip-progress").textContent).toContain("stopped");
+    expect(screen.getByTestId("clip-state").textContent).not.toBe("Stopping");
+    expect(screen.getByTestId("clip-state").textContent).toContain("stopped");
     expect(button("Start CLIP scan").disabled).toBe(false);
   });
 
@@ -188,12 +190,12 @@ describe("ClipScan", () => {
     server.hold();
     await act(() => vi.advanceTimersByTimeAsync(CLIP_POLL_MS));
     fireEvent.click(button("Stop CLIP scan"));
-    await waitFor(() => expect(screen.getByTestId("clip-stopping")).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId("clip-state").textContent).toBe("Stopping"));
     await act(async () => server.land(document({ state: "finished", phase: "confirming", done: 5, total: 5, model_check: PASSED })));
     await act(() => vi.advanceTimersByTimeAsync(10));
-    expect(screen.getByTestId("clip-stopping")).toBeTruthy();
+    expect(screen.getByTestId("clip-state").textContent).toBe("Stopping");
     expect(button("Stop CLIP scan").disabled).toBe(true);
-    expect(screen.getByTestId("clip-progress").textContent).toContain("running");
+    expect(screen.getByTestId("clip-state").textContent).toBe("Stopping");
   });
 
   it("pauses polling while an action is pending, so a poll answer cannot land before the action's", async () => {
@@ -206,9 +208,9 @@ describe("ClipScan", () => {
     fireEvent.click(button("Stop CLIP scan"));
     await act(async () => server.land(document({ state: "finished", phase: "confirming", done: 5, total: 5, model_check: PASSED })));
     await act(() => vi.advanceTimersByTimeAsync(10));
-    expect(screen.getByTestId("clip-progress").textContent).toContain("running");
+    expect(screen.getByTestId("clip-state").textContent).toBe("Stopping");
     await act(async () => server.landPost());
-    expect(screen.getByTestId("clip-stopping")).toBeTruthy();
+    expect(screen.getByTestId("clip-state").textContent).toBe("Stopping");
   });
 
   it("sends no read while a start is pending, resumes after it, and fires no end after a refusal", async () => {
@@ -260,7 +262,7 @@ describe("ClipScan", () => {
     render(<ClipScan onChanged={vi.fn()} />);
     await waitFor(() => expect(screen.getByTestId("clip-classifier").textContent).toBe("Classifier ViT-B-32__openai, trained under Immich v2.1.0, held-out accuracy 98.8%"));
     expect(screen.queryByTestId("clip-progress")).toBeNull();
-    expect(screen.getByTestId("clip-idle").textContent).toBe("Idle");
+    expect(screen.getByTestId("clip-state").textContent).toBe("Idle");
   });
 
   it("shows the reason of a refused start, which names what is missing", async () => {
