@@ -2,9 +2,10 @@
 
 import json
 import uuid
-from collections.abc import Generator, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, cast
 
 import httpx
@@ -20,6 +21,10 @@ ML_ENCODE_TIMEOUT = httpx.Timeout(10.0, connect=5.0, read=120.0)
 """A first encode can load or download the model, which takes far longer than a read."""
 DROPPED_CONNECTION = (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError)
 """A connection dropped under a request, unlike a refused connection or a timeout."""
+IMMICH_LIMITS = httpx.Limits(keepalive_expiry=2.0)
+"""Immich's server closes a connection idle for 5 seconds by default, so the pool drops one well before."""
+ML_LIMITS = httpx.Limits(keepalive_expiry=1.0)
+"""The machine-learning service closes a connection idle for 2 seconds by default, so the pool drops one before."""
 IMAGE_SIZES = ("thumbnail", "preview", "fullsize")
 # Immich takes a smart search size of 1 to 1000.
 SMART_SEARCH_MAX = 1000
@@ -87,6 +92,14 @@ def check_uuid(value: str, what: str) -> str:
     return parsed
 
 
+def retry_dropped(send: Callable[[], httpx.Response]) -> httpx.Response:
+    """Send an idempotent request, once more where the server dropped a pooled connection as it was reused."""
+    try:
+        return send()
+    except DROPPED_CONNECTION:
+        return send()
+
+
 class ImmichClient:
     """Thin Immich client; every route the tool calls is named here and nowhere else."""
 
@@ -94,7 +107,9 @@ class ImmichClient:
         headers = {"Accept": "application/json"}
         if api_key:
             headers["x-api-key"] = api_key
-        self._http = httpx.Client(base_url=base_url, headers=headers, timeout=READ_TIMEOUT, transport=transport)
+        self._http = httpx.Client(
+            base_url=base_url, headers=headers, timeout=READ_TIMEOUT, limits=IMMICH_LIMITS, transport=transport
+        )
 
     def close(self) -> None:
         """Release the connection pool."""
@@ -103,9 +118,12 @@ class ImmichClient:
     def _send(
         self, method: str, path: str, body: object = None, timeout: httpx.Timeout = READ_TIMEOUT, expected: int = 200
     ) -> httpx.Response:
-        try:
+        def send() -> httpx.Response:
             # The httpx library sends no body for json=None.
-            response = self._http.request(method, path, json=body, timeout=timeout)
+            return self._http.request(method, path, json=body, timeout=timeout)
+
+        try:
+            response = retry_dropped(send) if method == "GET" else send()
         except httpx.HTTPError as error:
             raise ImmichError(f"Immich is unreachable: {type(error).__name__}") from error
         _raise_for_status(response, path, expected=expected)
@@ -130,7 +148,7 @@ class ImmichClient:
         )
         for _ in range(MAX_REDIRECTS + 1):
             try:
-                response = self._http.send(request, stream=True)
+                response = retry_dropped(partial(self._http.send, request, stream=True))
             except httpx.HTTPError as error:
                 raise ImmichError(f"Immich is unreachable: {type(error).__name__}") from error
             if response.status_code not in REDIRECT_STATUSES:
@@ -336,7 +354,7 @@ class MachineLearningClient:
     """The machine-learning service's two routes, bound to its URL, sending no credential since it checks none."""
 
     def __init__(self, base_url: str, transport: httpx.BaseTransport | None = None) -> None:
-        self._http = httpx.Client(base_url=base_url, timeout=READ_TIMEOUT, transport=transport)
+        self._http = httpx.Client(base_url=base_url, timeout=READ_TIMEOUT, limits=ML_LIMITS, transport=transport)
 
     def close(self) -> None:
         """Release the connection pool."""
@@ -360,10 +378,7 @@ class MachineLearningClient:
         """
         entries = json.dumps({"clip": {"visual": {"modelName": model_name}}})
         try:
-            try:
-                response = self._predict(entries, image_bytes)
-            except DROPPED_CONNECTION:
-                response = self._predict(entries, image_bytes)
+            response = retry_dropped(lambda: self._predict(entries, image_bytes))
         except httpx.HTTPError as error:
             raise MachineLearningServiceError(f"The service is unreachable: {type(error).__name__}") from error
         if 400 <= response.status_code < 500:

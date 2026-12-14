@@ -302,7 +302,7 @@ def collect(
                 vectors = [timed(preview), *(timed(png) for png in pngs)]
             except ImmichError as error:
                 if error.status is None:
-                    raise RunEndedError("Immich could not be reached") from error
+                    raise RunEndedError(f"Immich could not be reached: {error}") from error
                 reason = "immich refused the preview"
             except ImageDecodeError:
                 reason = "undecodable preview"
