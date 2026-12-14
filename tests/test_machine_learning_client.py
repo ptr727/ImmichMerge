@@ -92,6 +92,51 @@ def test_a_connection_failure_or_timeout_is_a_service_failure(error: httpx.HTTPE
 
 
 @pytest.mark.parametrize(
+    "error",
+    [httpx.RemoteProtocolError("Server disconnected"), httpx.ReadError("reset by peer"), httpx.WriteError("reset")],
+)
+def test_a_dropped_connection_is_retried_once(error: httpx.HTTPError) -> None:
+    calls: list[int] = []
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        if len(calls) == 1:
+            raise error
+        return answer("[0.5, 0.25]")
+
+    vector = client_for(httpx.MockTransport(handler)).encode(b"x", MODEL)
+    assert vector.tolist() == [0.5, 0.25]
+    assert len(calls) == 2
+
+
+def test_a_connection_dropped_twice_is_a_service_failure() -> None:
+    calls: list[int] = []
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        raise httpx.RemoteProtocolError("Server disconnected")
+
+    with pytest.raises(MachineLearningServiceError, match="RemoteProtocolError"):
+        client_for(httpx.MockTransport(handler)).encode(b"x", MODEL)
+    assert len(calls) == 2
+
+
+def test_a_refused_connection_or_timeout_is_not_retried() -> None:
+    for error in (httpx.ConnectError("down"), httpx.ReadTimeout("slow")):
+        calls: list[int] = []
+
+        def handler(
+            _request: httpx.Request, failure: httpx.HTTPError = error, seen: list[int] = calls
+        ) -> httpx.Response:
+            seen.append(1)
+            raise failure
+
+        with pytest.raises(MachineLearningServiceError):
+            client_for(httpx.MockTransport(handler)).encode(b"x", MODEL)
+        assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
     "embedding",
     [
         "not json",
