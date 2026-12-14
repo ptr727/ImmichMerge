@@ -27,6 +27,8 @@ function serve(initial: ClipScanState) {
   const calls: string[] = [];
   const bodies: string[] = [];
   let holding = false;
+  let holdingPost = false;
+  let releasePost: (() => void) | null = null;
   let release: ((late: ClipScanState) => void) | null = null;
   const answer = (status: number, body: unknown) => Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) });
   vi.stubGlobal(
@@ -35,6 +37,12 @@ function serve(initial: ClipScanState) {
       const method = init?.method ?? "GET";
       calls.push(`${method} ${url}`);
       if (method === "POST") bodies.push(String(init?.body));
+      if (method === "POST" && holdingPost) {
+        holdingPost = false;
+        return new Promise((resolve) => {
+          releasePost = () => resolve(answer(200, { ...current, state: "running", phase: "checking" }));
+        });
+      }
       if (method === "POST" && refusal !== null) return answer(refusal.status, { detail: refusal.detail });
       if (method === "POST") current = url.endsWith("/stop") ? current : { ...current, state: "running", phase: current.phase ?? "checking" };
       if (method === "GET" && holding) {
@@ -52,6 +60,10 @@ function serve(initial: ClipScanState) {
     hold: () => {
       holding = true;
     },
+    holdPost: () => {
+      holdingPost = true;
+    },
+    landPost: () => releasePost?.(),
     land: (late: ClipScanState) => release?.(late),
     set: (next: ClipScanState) => {
       current = next;
@@ -88,6 +100,22 @@ describe("ClipScan", () => {
     expect(server.bodies).toEqual(["{}"]);
     expect(button("Start CLIP scan").disabled).toBe(true);
     expect(button("Stop CLIP scan").disabled).toBe(false);
+  });
+
+  it("shows Starting and disables Start while a start is pending, so a second click sends nothing", async () => {
+    const server = serve(document());
+    render(<ClipScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(server.calls.length).toBe(1));
+    server.holdPost();
+    fireEvent.click(button("Start CLIP scan"));
+    await waitFor(() => expect(screen.getByTestId("clip-starting")).toBeTruthy());
+    expect(button("Start CLIP scan").disabled).toBe(true);
+    fireEvent.click(button("Start CLIP scan"));
+    expect(server.bodies).toEqual(["{}"]);
+    server.set(document({ state: "running", phase: "checking" }));
+    await act(async () => server.landPost());
+    await waitFor(() => expect(screen.queryByTestId("clip-starting")).toBeNull());
+    expect(screen.getByTestId("clip-progress").textContent).toContain("running");
   });
 
   it("stops a running scan", async () => {
@@ -167,7 +195,7 @@ describe("ClipScan", () => {
     await waitFor(() => expect(server.calls.length).toBe(1));
     server.refuse(503, "The CLIP scan needs the admin API key with adminConfig.read");
     fireEvent.click(button("Start CLIP scan"));
-    await waitFor(() => expect(screen.getByTestId("clip-request-error").textContent).toBe("The CLIP scan failed: The CLIP scan needs the admin API key with adminConfig.read"));
+    await waitFor(() => expect(screen.getByTestId("clip-request-error").textContent).toBe("Starting the CLIP scan failed: The CLIP scan needs the admin API key with adminConfig.read"));
     expect(button("Start CLIP scan").disabled).toBe(false);
     await act(() => vi.advanceTimersByTimeAsync(CLIP_IDLE_POLL_MS));
     expect(screen.getByTestId("clip-request-error").textContent).toContain("adminConfig.read");
@@ -204,9 +232,17 @@ describe("ClipScan", () => {
   });
 
   it("shows the remedy once on a scan that failed in the check, where its error does not name it", async () => {
-    serve(document({ state: "failed", phase: "checking", error: "The model could not be checked", model_check: { answers: 20, median_cosine: 0.99, below_floor_share: 0.2 } }));
+    serve(document({ state: "failed", phase: "checking", error: "The machine-learning service failed: timed out", model_check: { answers: 20, median_cosine: 0.99, below_floor_share: 0.05 } }));
     render(<ClipScan onChanged={vi.fn()} />);
-    await waitFor(() => expect(screen.getByTestId("clip-error").textContent).toBe("The model could not be checked"));
+    await waitFor(() => expect(screen.getByTestId("clip-error").textContent).toBe("The machine-learning service failed: timed out"));
+    expect(screen.getByTestId("clip-remedy").textContent).toBe(CLIP_REMEDY);
+    expect(screen.getByTestId("clip-scan").textContent?.split("smart search again").length).toBe(2);
+  });
+
+  it("shows the remedy once on a scan that failed in training, where its error does not name it", async () => {
+    serve(document({ state: "failed", phase: "training", error: "Immich failed: HTTP 500", model_check: { answers: 20, median_cosine: 0.99, below_floor_share: 0.05 } }));
+    render(<ClipScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("clip-error").textContent).toBe("Immich failed: HTTP 500"));
     expect(screen.getByTestId("clip-remedy").textContent).toBe(CLIP_REMEDY);
     expect(screen.getByTestId("clip-scan").textContent?.split("smart search again").length).toBe(2);
   });

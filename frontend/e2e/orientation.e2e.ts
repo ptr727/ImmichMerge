@@ -466,7 +466,7 @@ test.describe("Orientation tab", () => {
     await expect(clip.getByRole("button", { name: "Stop CLIP scan" })).toBeDisabled();
     await expect(clip.getByRole("alert")).toHaveCount(0);
     await clip.getByRole("button", { name: "Start CLIP scan" }).click();
-    await expect(clip.getByTestId("clip-request-error")).toContainText("The CLIP scan failed: No database URL is configured");
+    await expect(clip.getByTestId("clip-request-error")).toContainText("Starting the CLIP scan failed: No database URL is configured");
     await expect(clip.getByRole("button", { name: "Start CLIP scan" })).toBeEnabled();
   });
 

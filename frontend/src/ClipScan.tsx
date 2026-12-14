@@ -29,6 +29,7 @@ interface Props {
 export default function ClipScan({ onChanged }: Props) {
   const [refusal, setRefusal] = useState<string | null>(null);
   const [stopRequested, setStopRequested] = useState(false);
+  const [starting, setStarting] = useState(false);
   const { data: doc, error: pollError, act } = useScanPoll<ClipScanState>({
     read: readClipScan,
     isRunning: (next) => next.state === "running",
@@ -47,7 +48,9 @@ export default function ClipScan({ onChanged }: Props) {
   const send = (call: () => Promise<ClipScanState>, label: string, stop: boolean) => {
     setRefusal(null);
     setStopRequested(stop);
+    setStarting(!stop);
     void act(call).then((failure) => {
+      setStarting(false);
       if (failure === null) return;
       setStopRequested(false);
       setRefusal(`${label} failed: ${messageOf(failure)}`);
@@ -62,12 +65,17 @@ export default function ClipScan({ onChanged }: Props) {
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="clip-scan">
       <span className="text-sm text-muted">CLIP scan</span>
-      <button type="button" className={buttonClass} disabled={running} onClick={() => send(startClipScan, "The CLIP scan", false)}>
+      <button type="button" className={buttonClass} disabled={running || starting} onClick={() => send(startClipScan, "Starting the CLIP scan", false)}>
         Start CLIP scan
       </button>
       <button type="button" className={buttonClass} disabled={!running || stopping} onClick={() => send(stopClipScan, "Stopping the CLIP scan", true)}>
         Stop CLIP scan
       </button>
+      {starting && (
+        <span className="text-sm text-muted" data-testid="clip-starting">
+          Starting
+        </span>
+      )}
       {stopping && (
         <span className="text-sm text-muted" data-testid="clip-stopping">
           Stopping
