@@ -116,8 +116,13 @@ describe("AutomaticScans", () => {
       model_check: null,
     };
     expect(line({ skipped: "The CLIP scan is not configured" })).toEqual(["CLIP scan skipped: The CLIP scan is not configured"]);
-    expect(line({ ...document, state: "finished", added: 3, updated: 2, kept: 1 })).toEqual(["CLIP scan finished, 3 added, 2 updated, 1 kept"]);
-    expect(line({ ...document, state: "failed", error: "Model mismatch" })).toEqual(["CLIP scan failed, 0 added, 0 updated, 0 kept: Model mismatch"]);
+    const passed = { answers: 20, median_cosine: 0.995, below_floor_share: 0 };
+    expect(line({ ...document, state: "finished", phase: "confirming", done: 9, total: 9, added: 3, updated: 2, kept: 1, unscored: 4, model_check: passed })).toEqual([
+      "CLIP scan finished, 3 added, 2 updated, 1 kept, 4 unscored",
+    ]);
+    expect(line({ ...document, state: "failed", phase: "checking", done: 20, total: 20, error: "Model mismatch", model_check: { answers: 20, median_cosine: 0.5, below_floor_share: 0.6 } })).toEqual([
+      "CLIP scan failed, 0 added, 0 updated, 0 kept: Model mismatch",
+    ]);
   });
 
   it("words the pairs left unscored and the first failure of the duplicate step", () => {
@@ -162,6 +167,16 @@ describe("AutomaticScans", () => {
     expect(server.gets()).toBeGreaterThan(before);
     expect(onChanged.mock.calls.filter(([kind]) => kind === "ended")).toHaveLength(1);
     expect((screen.getByRole("button", { name: "Scan now" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("sends one POST for a double click on Scan now", async () => {
+    const server = serve(schedule());
+    render(<AutomaticScans onChanged={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Scan now" })).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Scan now" }));
+    fireEvent.click(screen.getByRole("button", { name: "Scan now" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("A scan is running"));
+    expect(server.posts).toEqual(["/api/orientation/schedule/run"]);
   });
 
   it("shows a Scan now failure and a later poll failure together, and clears the first once a scan runs", async () => {

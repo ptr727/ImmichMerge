@@ -1,5 +1,7 @@
+import { useState } from "react";
 import { getJson, postJson } from "./api";
-import { plural, queueChange, scanNote, searchNote } from "./merge";
+import { clipCounts } from "./ClipScan";
+import { plural, scanNote, searchNote } from "./merge";
 import { buttonClass } from "./Modal";
 import type { ClipScanState, Schedule, Tick } from "./types";
 import { useScanPoll, type ScanRefresh } from "./useScanPoll";
@@ -26,7 +28,7 @@ export function tickLines(tick: Tick): string[] {
 function clipNote(clip: ClipScanState | { skipped: string }): string {
   if ("skipped" in clip) return `CLIP scan skipped: ${clip.skipped}`;
   const error = clip.error ? `: ${clip.error}` : "";
-  return `CLIP scan ${clip.state}, ${queueChange(clip)}${error}`;
+  return `CLIP scan ${clip.state}, ${clipCounts(clip)}${error}`;
 }
 
 export function tickHeadline(tick: Tick): string {
@@ -47,8 +49,10 @@ export default function AutomaticScans({ onChanged }: Props) {
     onChanged,
   });
 
+  const [posting, setPosting] = useState(false);
   const scanNow = () => {
-    void act(() => postJson<Schedule>(`${SCHEDULE_URL}/run`, {}), "Scan now", (known) => ({ ...known, running: true }));
+    setPosting(true);
+    void act(() => postJson<Schedule>(`${SCHEDULE_URL}/run`, {}), "Scan now", (known) => ({ ...known, running: true })).then(() => setPosting(false));
   };
 
   return (
@@ -62,7 +66,7 @@ export default function AutomaticScans({ onChanged }: Props) {
           {schedule.next_run_at !== null && !schedule.running && <span className="text-sm text-muted">next {new Date(schedule.next_run_at).toLocaleString()}</span>}
         </>
       )}
-      <button type="button" className={buttonClass} disabled={schedule?.running === true} onClick={scanNow}>
+      <button type="button" className={buttonClass} disabled={schedule?.running === true || posting} onClick={scanNow}>
         Scan now
       </button>
       {schedule !== null && (

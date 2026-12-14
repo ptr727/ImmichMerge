@@ -42,7 +42,7 @@ function serve(initial: ClipScanState) {
       if (method === "POST" && holdingPost) {
         holdingPost = false;
         return new Promise((resolve) => {
-          releasePost = (refused) => resolve(refused === undefined ? answer(200, { ...current, state: "running", phase: "checking" }) : answer(refused.status, { detail: refused.detail }));
+          releasePost = (refused) => resolve(refused === undefined ? answer(200, document({ state: "running", phase: "checking" })) : answer(refused.status, { detail: refused.detail }));
         });
       }
       if (method === "POST" && refusal !== null) return answer(refusal.status, { detail: refusal.detail });
@@ -118,6 +118,21 @@ describe("ClipScan", () => {
     await act(async () => server.landPost());
     await waitFor(() => expect(screen.queryByTestId("clip-starting")).toBeNull());
     expect(screen.getByTestId("clip-progress").textContent).toContain("running");
+  });
+
+  it("shows a scan a tick started as running at once where a start is refused with 409, and polls at the running cadence", async () => {
+    const server = serve(document());
+    render(<ClipScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(server.calls.length).toBe(1));
+    server.set(document({ state: "running", phase: "training", model_check: PASSED }));
+    server.refuse(409, "A CLIP scan is already running");
+    fireEvent.click(button("Start CLIP scan"));
+    await waitFor(() => expect(screen.getByTestId("clip-progress").textContent).toContain("running"));
+    expect(button("Start CLIP scan").disabled).toBe(true);
+    expect(screen.queryByTestId("clip-request-error")).toBeNull();
+    server.set(document({ state: "running", phase: "scoring", done: 3, total: 9, model_check: PASSED }));
+    await act(() => vi.advanceTimersByTimeAsync(CLIP_POLL_MS + 10));
+    expect(screen.getByTestId("clip-progress").textContent).toContain("3 of 9");
   });
 
   it("stops a running scan", async () => {

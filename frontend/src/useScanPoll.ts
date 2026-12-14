@@ -25,7 +25,7 @@ export interface ScanPoll<T> {
 export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
   const [data, setData] = useState<T | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [paused, setPaused] = useState(false);
+  const [pending, setPending] = useState(0);
   const previous = useRef<T | null>(null);
   const runningSeen = useRef(false);
   const latest = useRef(options);
@@ -46,18 +46,7 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
 
   const delay = useCallback(() => (runningSeen.current ? SCAN_POLL_MS : SCAN_IDLE_POLL_MS), []);
 
-  const read = useCallback((_key: string, signal: AbortSignal) => {
-    const own = new AbortController();
-    const follow = () => own.abort();
-    signal.addEventListener("abort", follow, { once: true });
-    return latest.current
-      .read(own.signal)
-      .then((next) => {
-        if (own.signal.aborted) throw new DOMException("The read was replaced", "AbortError");
-        return next;
-      })
-      .finally(() => signal.removeEventListener("abort", follow));
-  }, []);
+  const read = useCallback((_key: string, signal: AbortSignal) => latest.current.read(signal), []);
 
   const onAnswer = useCallback(
     (next: T) => {
@@ -67,20 +56,20 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
     [observe, delay],
   );
 
-  const error = usePollLoop(paused ? null : "scan", { read, onAnswer, onMissing: null, firstMs: 0, retryMs: delay });
+  const error = usePollLoop(pending > 0 ? null : "scan", { read, onAnswer, onMissing: null, firstMs: 0, retryMs: delay });
 
   const act = useCallback(
     (call: () => Promise<T>, label: string, conflict?: (known: T) => T): Promise<unknown> => {
       setActionError(null);
-      setPaused(true);
+      setPending((count) => count + 1);
       return call().then(
         (next) => {
           observe(next);
-          setPaused(false);
+          setPending((count) => count - 1);
           return null;
         },
         (failure: unknown) => {
-          setPaused(false);
+          setPending((count) => count - 1);
           if (failure instanceof ApiError && failure.status === 409) {
             runningSeen.current = true;
             if (conflict !== undefined) {
