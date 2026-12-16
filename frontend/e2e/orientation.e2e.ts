@@ -227,6 +227,30 @@ test.describe("Orientation tab", () => {
     await expect(run).toHaveCount(0);
   });
 
+  test("accepts one source's proposals in bulk down to a threshold, and confirms over a contact sheet of them", async ({ page }) => {
+    await openOrientation(page, SMALL);
+    await orientationFilter(page, "Source", /^Imported/);
+    await page.getByRole("button", { name: "Accept in bulk" }).click();
+    const bulk = page.getByRole("dialog", { name: "Accept Imported proposals in bulk" });
+    const accept = bulk.getByRole("button", { name: "Accept and review" });
+    await expect(accept).toBeDisabled();
+    await bulk.getByRole("spinbutton", { name: /Lowest confidence/ }).fill("0.7");
+    await accept.click();
+
+    // Photos 1 and 2 clear the threshold, and photo 3's proposal has no confidence.
+    const confirm = page.getByRole("dialog", { name: "Confirm turns" });
+    await expect(bulk).toHaveCount(0);
+    await expect(confirm.getByTestId("edit-summary")).toHaveText("2 photos will be simulated as turned by the turn each card shows.");
+    await expect(confirm.getByTestId("contact-sheet")).toHaveAttribute("data-count", "2");
+    await expect(confirm.getByRole("img", { name: /turned 90° clockwise$/ })).toBeVisible();
+    await expect(confirm.getByRole("img", { name: /turned 180° clockwise$/ })).toBeVisible();
+
+    await page.keyboard.press("Escape");
+    await expect(confirm).toHaveCount(0);
+    await expect(page.getByTestId("accepted-count")).toHaveText("2 turns accepted");
+    await expect(page.getByTestId("orientation-note")).toHaveText("Accepted 2 turns in bulk.");
+  });
+
   test("says why a fix cannot be undone, and simulates the undo of one that can", async ({ page }) => {
     await openOrientation(page, SMALL);
     await orientationFilter(page, "Status", /^Fixed/);

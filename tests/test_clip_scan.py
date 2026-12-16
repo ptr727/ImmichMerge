@@ -241,6 +241,8 @@ def test_a_scan_proposes_the_turn_and_writes_each_check_with_its_proposal(librar
     expected = {asset_id(5): 270, asset_id(6): 180, asset_id(7): 90}
     assert {asset: row[1] for asset, row in rows.items() if row[1]} == expected
     assert all(row[0] == "clip" and row[2] is not None and 0 < row[2] <= 1 for row in rows.values())
+    listed = library.queue.page("clip", "pending", "any", 10, 0)["suspects"]
+    assert [entry["proposal_current"] for entry in listed] == [True, True, True]
     checks = library.checks()
     assert set(rows) <= set(checks)
     assert all(checks[asset] == (row[1], row[2]) for asset, row in rows.items())

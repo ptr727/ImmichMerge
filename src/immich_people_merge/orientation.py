@@ -602,6 +602,7 @@ class Orientation:
             "suspects": [
                 {
                     **_suspect_json(row, admitted[row.asset_id], edits.get(row.asset_id, []), face_counts, shown),
+                    "paired": row.asset_id in partners,
                     "undo": undo.get(row.asset_id),
                 }
                 for row in window
@@ -1101,7 +1102,9 @@ class Orientation:
         mark = state.change_mark(self._config_dir)
         with self._reads.open() as session:
             pairs = swapped_pairs(session.duplicate_images())
-            fixed = self._fixed(session, {image.asset_id for pair in pairs for image in pair})
+            paired = {image.asset_id for pair in pairs for image in pair}
+            fixed = self._fixed(session, paired)
+            edits = session.edits(sorted(paired)) if paired else {}
         rows = {row.asset_id: row for row in state.suspects(self._config_dir)}
         proposals: list[Proposal] = []
         unscored = 0
@@ -1121,7 +1124,7 @@ class Orientation:
                     except (ImmichError, OSError, ValueError, Image.DecompressionBombError) as failure:
                         unscored += 1
                         error = error or f"{first.asset_id} and {second.asset_id}: {failure}"
-                proposals.extend(_pair_proposals(first.asset_id, second.asset_id, scored))
+                proposals.extend(_pair_proposals(first.asset_id, second.asset_id, scored, edits))
         finally:
             client.close()
         counts = state.add_suspects(self._config_dir, proposals, fixed, mark)
@@ -1134,15 +1137,18 @@ class Orientation:
             "error": error,
         }
 
-    def turn_takers(self, asset_ids: Sequence[str]) -> tuple[list[str], set[str]]:
+    def turn_takers(self, asset_ids: Sequence[str]) -> tuple[dict[str, str], set[str]]:
         """The ids whose queue row could take a proposed turn, in order, and the live set of fixed assets among them.
 
+        Each id comes with the fingerprint of its edits now, which a proposal for it is stored with.
         A candidate with no row, or a pending row with no turn, takes one. The CLIP scan confirms only those.
         """
         rows = {row.asset_id: row for row in state.suspects(self._config_dir)}
         with self._reads.open() as session:
             fixed = self._fixed(session, set(asset_ids))
-        return [asset_id for asset_id in asset_ids if _takes_turn(rows.get(asset_id), asset_id, fixed)], fixed
+            takers = [asset_id for asset_id in asset_ids if _takes_turn(rows.get(asset_id), asset_id, fixed)]
+            edits = session.edits(takers) if takers else {}
+        return {asset_id: edits_fingerprint(edits.get(asset_id, [])) for asset_id in takers}, fixed
 
     def search(self, prompt: str, limit: int, search_filter: dict[str, Any] | None = None) -> dict[str, Any]:
         """Queue the images a smart search ranks first, with no proposed turn.
@@ -1228,8 +1234,10 @@ def _takes_turn(row: Suspect | None, asset_id: str, fixed: set[str]) -> bool:
     return row is None or (row.status == "pending" and row.proposed_turn is None)
 
 
-def _pair_proposals(first: str, second: str, scored: tuple[int, float] | None) -> list[Proposal]:
-    """Both copies, linked, each with its turn.
+def _pair_proposals(
+    first: str, second: str, scored: tuple[int, float] | None, edits: Mapping[str, Edits]
+) -> list[Proposal]:
+    """Both copies, linked, each with its turn and the fingerprint of the edits it was scored with.
 
     Turning both thumbnails together changes no difference, so the second copy's turn is the first's opposite with
     the same confidence.
@@ -1238,24 +1246,27 @@ def _pair_proposals(first: str, second: str, scored: tuple[int, float] | None) -
         return [Proposal(first, "duplicates", second), Proposal(second, "duplicates", first)]
     turn, confidence = scored
     return [
-        Proposal(first, "duplicates", second, turn, confidence),
-        Proposal(second, "duplicates", first, 360 - turn, confidence),
+        Proposal(first, "duplicates", second, turn, confidence, edits_fingerprint(edits.get(first, []))),
+        Proposal(second, "duplicates", first, 360 - turn, confidence, edits_fingerprint(edits.get(second, []))),
     ]
 
 
 def _suspect_json(
     row: Suspect, size: tuple[int, int], edits: Edits, face_counts: Mapping[str, int], shown: Mapping[str, Status]
 ) -> dict[str, Any]:
+    live = edits_fingerprint(edits)
     return {
         "asset_id": row.asset_id,
         "width": size[0],
         "height": size[1],
         "edits": edits,
-        "edits_fingerprint": edits_fingerprint(edits),
+        "edits_fingerprint": live,
         "face_count": face_counts.get(row.asset_id, 0),
         "source": row.source,
         "pair_asset_id": row.pair_asset_id,
         "proposed_turn": row.proposed_turn,
+        # False too for a proposal stored with no fingerprint, so bulk accept skips what it cannot check.
+        "proposal_current": row.proposed_turn is not None and row.proposal_fingerprint == live,
         "confidence": row.confidence,
         "status": shown[row.asset_id],
         "created_at": row.created_at,

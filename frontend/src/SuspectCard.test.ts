@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   EMPTY_REVIEW,
   SOURCES,
+  acceptProposals,
   acceptedEntries,
   angleForKey,
   clearAccepted,
@@ -27,7 +28,9 @@ function suspect(id: string, patch: Partial<Suspect> = {}): Suspect {
     face_count: 0,
     source: "import",
     pair_asset_id: null,
+    paired: false,
     proposed_turn: 90,
+    proposal_current: true,
     confidence: 0.8,
     status: "pending",
     undo: null,
@@ -108,6 +111,39 @@ describe("the review", () => {
     expect([...next.keys()]).toEqual(["c"]);
     expect(next.get("c")?.suspect.face_count).toBe(3);
     expect(reconcile(review, [suspect("z")])).toBe(review);
+  });
+});
+
+describe("a bulk accept", () => {
+  it("accepts each current proposal of an unpaired pending suspect and counts why it passed the rest over", () => {
+    const suspects = [
+      suspect("turned", { proposed_turn: 270 }),
+      suspect("paired", { paired: true }),
+      suspect("paired-and-changed", { paired: true, proposal_current: false }),
+      suspect("changed", { proposal_current: false }),
+      suspect("unscored", { confidence: null }),
+      suspect("unproposed", { proposed_turn: null }),
+      suspect("dismissed", { status: "dismissed" }),
+    ];
+    const result = acceptProposals(EMPTY_REVIEW, suspects);
+    expect(acceptedEntries(result.review).map((entry) => [entry.suspect.asset_id, entry.turn])).toEqual([["turned", 270]]);
+    expect(result.accepted).toBe(1);
+    expect(result.skipped).toEqual({ paired: 2, changed: 1, picked: 0 });
+  });
+
+  it("keeps the turn the user picked, accepted or not, over the proposed one", () => {
+    const review = toggleAccept(pick(pick(EMPTY_REVIEW, a, 180), b, 270), b);
+    const result = acceptProposals(review, [a, b]);
+    expect(result.accepted).toBe(0);
+    expect(result.skipped.picked).toBe(2);
+    expect(result.review.get("a")).toMatchObject({ turn: 180, accepted: false });
+    expect(result.review.get("b")).toMatchObject({ turn: 270, accepted: true });
+  });
+
+  it("drops a pick made against edits that changed, then takes the proposal", () => {
+    const review = pick(EMPTY_REVIEW, a, 180);
+    const result = acceptProposals(review, [suspect("a", { edits_fingerprint: "new" })]);
+    expect(result.review.get("a")).toMatchObject({ turn: 90, accepted: true });
   });
 });
 

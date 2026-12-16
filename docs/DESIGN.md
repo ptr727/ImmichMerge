@@ -1311,9 +1311,6 @@ No other operating system is required.
 - **"Also close to" warning.**
   Show when a candidate is nearly as close to another named person.
 - **Login through Immich** and multi-user support.
-- **Bulk accept on the Orientation tab** (#131).
-  Accept the proposed turns of many suspects in one action, for a detector proposing thousands of turns.
-  #131 lists what its design must settle, from the review of section 14.
 
 ## 11. Implementation Phases
 
@@ -1542,10 +1539,14 @@ Such a change may land after the source read the asset's edits, so a proposal ne
 A source adding an asset already `pending` fills in a proposed turn and its confidence only where the row has none.
 With them it sets its own source on the row, so a row's confidence always comes from the row's source.
 So the grid's sort within a source compares confidences of one scale.
+With the turn the row also stores the fingerprint of the edits it was computed against, which bulk accept checks (Review below).
+A source reads those edits before it fetches the picture it judges, so an edit made after that read leaves the fingerprint behind.
+Immich redraws an edited preview a moment after the edit, so a picture fetched in that moment can still be the older one.
+The fingerprint cannot show that, and the confirmation's contact sheet is what does.
 A row that takes no proposal keeps its source.
 The duplicate scan sets the pair link on each row it may change.
 An asset's pair partner is read from either row's link, so a link written on one side holds for both.
-A live apply clears its suspect's proposed turn and confidence when it journals the change at step 5, and a dry run clears nothing.
+A live apply clears its suspect's proposed turn, confidence, and fingerprint when it journals the change at step 5, and a dry run clears nothing.
 A turn is relative to the edits it was proposed against, which the apply changes.
 So neither an undo nor an outcome left `unknown` leaves a stale proposal marked on its card.
 A workbench flag is the one exception to the rules above, since the user asked for it.
@@ -1947,7 +1948,7 @@ It sampled 2,000 assets, held out 400, and skipped none.
   Correct proposals had a median confidence of 0.999 and a 10th percentile of 0.939.
   Wrong proposals had a median of 0.457 and a maximum of 0.850.
   So every wrong proposal scored below nine in ten of the correct ones.
-  No confidence floor is set, since every proposal is reviewed before it is applied.
+  No confidence floor is set, since every proposal is shown before it is applied.
 - **Timing.**
   An encode took 0.161 seconds at the median and 0.192 seconds at the 95th percentile.
   The first took 3.10 seconds, which includes loading the model where it was not already loaded.
@@ -1975,7 +1976,7 @@ Each card shows the asset's edited preview in the four quarter turns, drawn clie
 The keys 2 to 4 pick a turn (90, 180, 270), and 1 returns the card to its current picture.
 Enter accepts the picked turn, and D dismisses the suspect, or restores a dismissed one, as X does in the workbench.
 A card with no turn picked cannot be accepted, and the apply route takes only 90, 180, or 270.
-Turns are accepted one card at a time, so the user sees each preview before its turn is sent.
+Turns are accepted one card at a time, or in bulk as below, and the user sees each preview before its turn is sent.
 The picked and accepted turns are held in the browser, in the tab's state, which the app keeps while the user visits another tab.
 A reload of the page drops them, since nothing has been sent.
 Each holds the asset, the turn, and the suspect as its card showed it, edit fingerprint included.
@@ -1992,8 +1993,31 @@ Its apply action is the one action that starts an apply run.
 It opens the apply confirmation (Apply below) with the accepted turns as its items, in the order they were accepted, from every filter.
 An accepted turn the current filter hides is still among them.
 The grid sorts by confidence within a source, and a suspect with no confidence sorts last.
-No action accepts proposals in bulk in this version, since sources score confidence on different scales.
-Bulk accept is planned in #131 (section 10).
+
+**Bulk accept** accepts the proposed turns of one source at or above a confidence the user sets, since a detector can propose thousands.
+
+- **One source at a time.**
+  Sources score confidence on different scales, so one threshold never spans two.
+  The action shows while the source filter is `duplicates`, `clip`, or `import`, the sources that propose a turn.
+  It follows the face count filter too, and always takes `pending` suspects, whatever the status filter.
+- **No default threshold.**
+  The field starts empty, and the tab keeps what the user typed for each source until a reload.
+  For `clip` the dialog quotes the confidences stage 2 measured (CLIP Detector below).
+- **What it skips.**
+  It takes no copy in a duplicate pair, since the confidence there says which turn makes the copies match and not which copy is wrong.
+  Either row's link makes a pair, so the suspects route answers `paired` for both copies.
+  It takes no proposal with no confidence.
+  It takes no proposal whose stored edit fingerprint is missing or differs from the live edits, which the route answers as `proposal_current`.
+  It leaves a card whose turn the user already picked, accepted or not.
+  The tab names how many it skipped for a pair, for changed edits, and for a pick.
+- **Selection in the browser.**
+  It pages the suspects route, 500 at a time, until a suspect falls below the threshold, which the route's sort makes the last one needed.
+  It adds the turns to the accepted ones and opens the apply confirmation over all of them, so no route applies in bulk.
+  So the contact sheet shows every photo the run will turn, and the apply checks each fingerprint again at its step 2.
+  A cancel there sends nothing and keeps the turns accepted.
+- **Waiting.**
+  It is off while a run is active, and while a dismiss, restore, or unpair is still settling.
+
 A card names the asset's other edits, which the suspects route reads from `asset_edit` in `sequence` order.
 A turn is added to them rather than replacing them:
 
@@ -2211,10 +2235,13 @@ So the browser revalidates the preview under the new angle until Immich has draw
 
 Migration 3 adds `kind` to `merge_journal` and three tables to `state.db`, and migration 4 adds a fourth.
 Migration 5 adds the CLIP detector's two tables.
+Migration 6 adds `proposal_fingerprint` to `orientation_suspects`.
+It gives each `clip` row with a proposed turn the fingerprint of an empty edit list, since the scan scores only assets with no edits.
+Any other earlier proposal keeps none, so bulk accept skips it and the card still offers it.
 
 | Table | Columns |
 | --- | --- |
-| `orientation_suspects` | `asset_id` (primary key), `source`, `pair_asset_id`, `proposed_turn`, `confidence`, `status` (`pending` or `dismissed`, with `fixed` and `partner fixed` read rather than stored), `created_at`, `updated_at` |
+| `orientation_suspects` | `asset_id` (primary key), `source`, `pair_asset_id`, `proposed_turn`, `confidence`, `status` (`pending` or `dismissed`, with `fixed` and `partner fixed` read rather than stored), `created_at`, `updated_at`, `proposal_fingerprint` |
 | `asset_edit_changes` | `id`, `run_id` (a `merge_journal` row), `created_at`, `asset_id`, `mode`, `before_json`, `after_json`, `baseline_sha256`, `ready_at`, `face_ids_json`, `outcome`, `detail`, `undo_of` |
 | `immich_job_requests` | `id`, `created_at`, `name`, `asset_ids_json`, `mode`, `immich_version`, `outcome`, `detail` |
 | `orientation_schedule` | `id` (always 1), `watermark` (the newest asset creation time covered, in UTC, stored only after a tick that ran with no step failed), `updated_at` |
@@ -2226,7 +2253,7 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only.
 | Route | Answer |
 | --- | --- |
 | `POST /api/orientation/clip`, `GET /api/orientation/clip`, `POST /api/orientation/clip/stop` | Start, read, and stop the CLIP scan, as section 14, CLIP Detector, State and routes, states |
-| `GET /api/orientation/suspects?source=&status=&faces=&limit=&offset=` | `{total, counts, suspects}`, each suspect with its asset's size, edits in order, edit fingerprint, face count from `asset_face`, source, pair, proposed turn, confidence, and status. The status includes `fixed` and `partner fixed`. A suspect showing `fixed` also has `undo`: its fix's change id, and the reason its undo would be refused as `edited-space faces`, or `null`. Any other suspect has `undo` `null`. `source` is `duplicates`, `clip`, `import`, `search`, or `flag`, `status` is one of the four statuses, and `faces` is `any` (the default), `at-most-one`, or `none`. `limit` is 1 to 500 with a default of 100. Suspects sort by source in that order, then by confidence descending with none last. `counts` holds each source's and each status's count over the whole queue. Only rows whose asset the owner-scoped read still admits are listed or counted, so a trashed photo leaves the grid until it is restored |
+| `GET /api/orientation/suspects?source=&status=&faces=&limit=&offset=` | `{total, counts, suspects}`, each suspect with its asset's size, edits in order, edit fingerprint, face count from `asset_face`, source, pair, proposed turn, confidence, and status. `paired` says whether either copy's row links a pair, and `proposal_current` whether the live edits are those the proposed turn was computed against. The status includes `fixed` and `partner fixed`. A suspect showing `fixed` also has `undo`: its fix's change id, and the reason its undo would be refused as `edited-space faces`, or `null`. Any other suspect has `undo` `null`. `source` is `duplicates`, `clip`, `import`, `search`, or `flag`, `status` is one of the four statuses, and `faces` is `any` (the default), `at-most-one`, or `none`. `limit` is 1 to 500 with a default of 100. Suspects sort by source in that order, then by confidence descending with none last. `counts` holds each source's and each status's count over the whole queue. Only rows whose asset the owner-scoped read still admits are listed or counted, so a trashed photo leaves the grid until it is restored |
 | `POST /api/orientation/scan` | `{source: "duplicates"}` runs the duplicate scan and answers `{pairs, added, updated, kept, unscored, error}`. 409 while a scan runs |
 | `POST /api/orientation/search` | `{prompt, limit}` runs a smart search and answers `{results, rejected, added, updated, kept}`. A 400 from Immich answers 502 with its reason |
 | `GET /api/orientation/schedule` | `{interval_hours, next_run_at, running, last}`. `next_run_at` is `null` when the interval is 0, and `last` is `null` before any tick. Otherwise `last` is `{started_at, finished_at, outcome, reason, busy_check, steps}`, with `outcome` one of `ran`, `skipped`, or `failed`. `steps` is `{duplicates, search, clip}` for a tick that ran. It is `{}` for a skipped tick. A tick failed by a duplicate scan, search, database read, or Immich error holds each step and search preset that finished. The `clip` step never fails a tick. Any other failure holds `{}`. `duplicates` is the scan's answer or `{skipped: reason}`. `search` lists `{prompt, results, rejected, added, updated, kept}` for each preset. `clip` is the CLIP scan's state document or `{skipped: reason}`. Times are ISO 8601 in UTC. It answers while the tab is unconfigured |

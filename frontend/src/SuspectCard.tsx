@@ -121,6 +121,40 @@ export function reconcile(review: Review, suspects: readonly Suspect[]): Review 
   return next ?? review;
 }
 
+// How many proposals a bulk accept passed over, by the first reason that held.
+export interface BulkSkips {
+  paired: number;
+  changed: number;
+  picked: number;
+}
+
+export interface BulkResult {
+  review: Review;
+  accepted: number;
+  skipped: BulkSkips;
+}
+
+// Accepts the proposed turn of each suspect a bulk accept may take.
+// It never takes a copy in a duplicate pair, since nothing says which copy is wrong, nor a proposal whose edits are not
+// known to be the current ones, nor one with no confidence.
+// A card the user picked a turn on keeps that pick, accepted or not.
+export function acceptProposals(review: Review, suspects: readonly Suspect[]): BulkResult {
+  const next = new Map(reconcile(review, suspects));
+  const skipped: BulkSkips = { paired: 0, changed: 0, picked: 0 };
+  let accepted = 0;
+  for (const suspect of suspects) {
+    if (!canTurn(suspect) || suspect.proposed_turn === null || suspect.confidence === null) continue;
+    if (suspect.paired) skipped.paired += 1;
+    else if (!suspect.proposal_current) skipped.changed += 1;
+    else if (next.has(suspect.asset_id)) skipped.picked += 1;
+    else {
+      next.set(suspect.asset_id, { suspect, turn: suspect.proposed_turn, accepted: true });
+      accepted += 1;
+    }
+  }
+  return { review: next, accepted, skipped };
+}
+
 export const acceptedEntries = (review: Review): ReviewEntry[] => [...review.values()].filter((entry) => entry.accepted);
 
 // How a photo is named in text, by the tail of its id as the run's rows show it.
