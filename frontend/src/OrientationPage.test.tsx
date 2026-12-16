@@ -664,7 +664,7 @@ describe("OrientationPage", () => {
       const dialog = await openBulk("0.7");
       fireEvent.click(accept(dialog));
       await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
-      expect((onApply.mock.calls[0][0] as ReviewEntry[]).length).toBe(601);
+      expect((onApply.mock.calls[0][0] as ReviewEntry[]).length).toBe(611);
       expect(server.gets.filter((url) => url.searchParams.get("limit") === "500").map((url) => url.searchParams.get("offset"))).toEqual(["0", "500"]);
     });
 
@@ -681,6 +681,15 @@ describe("OrientationPage", () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
       fireEvent.click(screen.getByRole("button", { name: "Accept in bulk" }));
       expect(screen.getByRole<HTMLInputElement>("spinbutton").value).toBe("0.8");
+    });
+
+    it("holds the threshold against the confidence each card shows", async () => {
+      serve([suspect(1, { source: "clip", confidence: 0.936 }), suspect(2, { source: "clip", confidence: 0.934 })]);
+      const onApply = vi.fn();
+      render(<Harness onApply={onApply} />);
+      fireEvent.click(accept(await openBulk("0.94")));
+      await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
+      expect((onApply.mock.calls[0][0] as ReviewEntry[]).map((entry) => entry.suspect.asset_id)).toEqual([suspect(1).asset_id]);
     });
 
     it("counts a suspect once when a scan shifts it onto the next page between two reads", async () => {

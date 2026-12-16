@@ -2005,6 +2005,7 @@ The grid sorts by confidence within a source, and a suspect with no confidence s
   The action shows while the source filter is `clip`.
   It follows the face count filter too, and always takes `pending` suspects, whatever the status filter.
 - **No default threshold.**
+  The threshold is compared with the confidence as the card shows it, rounded to two decimals.
   The field starts empty, and the tab keeps what the user typed until a reload.
   The dialog quotes the confidences stage 2 measured (CLIP Detector above).
 - **What it skips.**

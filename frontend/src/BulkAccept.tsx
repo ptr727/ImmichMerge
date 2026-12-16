@@ -4,12 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import { getJsonDetailed, isAbort, messageOf, suspectsUrl } from "./api";
 import Busy from "./Busy";
 import Modal, { buttonClass, primaryClass } from "./Modal";
-import { FACE_FILTERS, acceptProposals, type BulkResult, type BulkSkips, type Review } from "./SuspectCard";
+import { FACE_FILTERS, acceptProposals, formatConfidence, type BulkResult, type BulkSkips, type Review } from "./SuspectCard";
 import type { FaceFilter, Suspect, SuspectSource, SuspectsPage } from "./types";
 
 // The most suspects one listing answer holds.
 export const BULK_PAGE = 500;
-// The one source whose turns can be taken in bulk. A duplicate's turn depends on its partner, and the rest propose none.
+// The one source whose turns can be taken in bulk. A duplicate's turn depends on its partner, an imported row has no
+// record of the edits it was proposed against, and the rest propose none.
 export const BULK_SOURCE: SuspectSource = "clip";
 
 // The confidence a threshold field holds, or null where it is not a number from 0 to 1.
@@ -20,12 +21,13 @@ export function parseThreshold(text: string): number | null {
 
 // Reads the pending CLIP suspects at or above the threshold, each once, though a scan may shift the pages meanwhile.
 // The route sorts a source by confidence, with none last, so the first suspect below the threshold ends the read.
+// The threshold is held against the rounded confidence each card shows.
 export async function readProposals(faces: FaceFilter, threshold: number, signal: AbortSignal): Promise<Suspect[]> {
   const found = new Map<string, Suspect>();
   for (let offset = 0; ; offset += BULK_PAGE) {
     const page = await getJsonDetailed<SuspectsPage>(suspectsUrl({ source: BULK_SOURCE, status: "pending", faces }, offset, BULK_PAGE), signal);
     for (const suspect of page.suspects) {
-      if (suspect.confidence === null || suspect.confidence < threshold) return [...found.values()];
+      if (suspect.confidence === null || Number(formatConfidence(suspect.confidence)) < threshold) return [...found.values()];
       found.set(suspect.asset_id, suspect);
     }
     if (page.suspects.length < BULK_PAGE) return [...found.values()];
