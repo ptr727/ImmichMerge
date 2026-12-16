@@ -85,7 +85,7 @@ export default function ShortcutHelp({ onClose, browser = false, orientation = f
           </button>
         </div>
         <KeyTable title={title} rows={rows} />
-        {orientation && <p className="mt-3 text-xs text-muted">Turns are accepted one card at a time, so each preview is seen before its turn is sent.</p>}
+        {orientation && <p className="mt-3 text-xs text-muted">Enter accepts one card, and Accept in bulk takes many CLIP turns. The confirmation shows each preview before its turn is sent.</p>}
         {browser && !orientation && <p className="mt-3 text-xs text-muted">Change person in the workbench header comes back here, to the same place.</p>}
       </div>
     </div>

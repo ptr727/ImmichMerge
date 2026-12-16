@@ -602,6 +602,7 @@ class Orientation:
             "suspects": [
                 {
                     **_suspect_json(row, admitted[row.asset_id], edits.get(row.asset_id, []), face_counts, shown),
+                    "paired": row.asset_id in partners,
                     "undo": undo.get(row.asset_id),
                 }
                 for row in window
@@ -1134,15 +1135,18 @@ class Orientation:
             "error": error,
         }
 
-    def turn_takers(self, asset_ids: Sequence[str]) -> tuple[list[str], set[str]]:
+    def turn_takers(self, asset_ids: Sequence[str]) -> tuple[dict[str, str], set[str]]:
         """The ids whose queue row could take a proposed turn, in order, and the live set of fixed assets among them.
 
+        Each id comes with the fingerprint of its edits now, which a proposal for it is stored with.
         A candidate with no row, or a pending row with no turn, takes one. The CLIP scan confirms only those.
         """
         rows = {row.asset_id: row for row in state.suspects(self._config_dir)}
         with self._reads.open() as session:
             fixed = self._fixed(session, set(asset_ids))
-        return [asset_id for asset_id in asset_ids if _takes_turn(rows.get(asset_id), asset_id, fixed)], fixed
+            takers = [asset_id for asset_id in asset_ids if _takes_turn(rows.get(asset_id), asset_id, fixed)]
+            edits = session.edits(takers) if takers else {}
+        return {asset_id: edits_fingerprint(edits.get(asset_id, [])) for asset_id in takers}, fixed
 
     def search(self, prompt: str, limit: int, search_filter: dict[str, Any] | None = None) -> dict[str, Any]:
         """Queue the images a smart search ranks first, with no proposed turn.
@@ -1246,16 +1250,19 @@ def _pair_proposals(first: str, second: str, scored: tuple[int, float] | None) -
 def _suspect_json(
     row: Suspect, size: tuple[int, int], edits: Edits, face_counts: Mapping[str, int], shown: Mapping[str, Status]
 ) -> dict[str, Any]:
+    live = edits_fingerprint(edits)
     return {
         "asset_id": row.asset_id,
         "width": size[0],
         "height": size[1],
         "edits": edits,
-        "edits_fingerprint": edits_fingerprint(edits),
+        "edits_fingerprint": live,
         "face_count": face_counts.get(row.asset_id, 0),
         "source": row.source,
         "pair_asset_id": row.pair_asset_id,
         "proposed_turn": row.proposed_turn,
+        # False too for a proposal stored with no fingerprint, so bulk accept skips what it cannot check.
+        "proposal_current": row.proposed_turn is not None and row.proposal_fingerprint == live,
         "confidence": row.confidence,
         "status": shown[row.asset_id],
         "created_at": row.created_at,

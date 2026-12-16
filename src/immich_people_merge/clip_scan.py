@@ -7,10 +7,11 @@ It writes nothing to Immich, and each confirmed candidate's check and proposal l
 """
 
 import contextlib
+import itertools
 import json
 import threading
 import time
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -762,8 +763,11 @@ class ClipScan:
         )
         return _Active(classifier, row_id, _classifier_info(plan.model, plan.version, accuracy))
 
-    def _score(self, plan: _Plan, active: _Active, count: int) -> list[str]:
-        """Stage 1: score each stored embedding in chunks, and return the candidates still worth confirming."""
+    def _score(self, plan: _Plan, active: _Active, count: int) -> dict[str, str]:
+        """Stage 1: score each stored embedding in chunks, and return the candidates still worth confirming.
+
+        Each candidate comes with the fingerprint of its edits, read before stage 2 fetches its preview.
+        """
         assert self._environment is not None and self._queue is not None
         self._set(phase="scoring", done=0, total=count)
         scored: list[tuple[float, str]] = []
@@ -783,12 +787,12 @@ class ClipScan:
         likeliest = [asset_id for _, asset_id in sorted(scored) if asset_id not in checked]
         self._mark = state.change_mark(self._config_dir)
         takers, self._fixed = self._queue.turn_takers(likeliest)
-        return takers[:CONFIRM_CAP]
+        return dict(itertools.islice(takers.items(), CONFIRM_CAP))
 
-    def _confirm(self, plan: _Plan, active: _Active, candidates: list[str]) -> None:
+    def _confirm(self, plan: _Plan, active: _Active, candidates: Mapping[str, str]) -> None:
         """Stage 2: encode each candidate turned four ways, and write its check with its proposal."""
         self._set(phase="confirming", done=0, total=len(candidates))
-        for asset_id in candidates:
+        for asset_id, fingerprint in candidates.items():
             found = self._encode(plan, asset_id, as_fetched=False, turns=4)
             self._add(done=1)
             if found is None:
@@ -797,7 +801,7 @@ class ClipScan:
             choice = choose_turn(active.classifier.predict_proba(np.stack(found.turns)))
             turn = 90 * choice.turn
             confidence = min(max(choice.confidence or 0.0, 0.0), 1.0)
-            proposal = None if turn == 0 else Proposal(asset_id, "clip", None, turn, confidence)
+            proposal = None if turn == 0 else Proposal(asset_id, "clip", None, turn, confidence, fingerprint)
             outcome = state.record_clip_check(
                 self._config_dir,
                 active.row_id,

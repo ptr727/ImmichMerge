@@ -307,10 +307,22 @@ Dismiss hides a suspect, and Restore brings it back.
 
 Pick a turn on a card with the keys 2, 3, and 4 for 90, 180, and 270 degrees, and 1 for the current picture.
 Enter accepts the picked turn, and D dismisses the photo.
-You see each preview before its turn is accepted, and nothing is sent until you apply.
+Nothing is sent until you apply.
 The apply action opens a confirmation with the number of photos, the mode, and a contact sheet.
 It warns about photos that have other edits and about face detection running in Immich.
 Accepted turns live in the browser, so a reload drops them.
+
+To accept many of the CLIP detector's turns at once, filter by the CLIP source and choose **Accept in bulk**.
+Set the lowest confidence to accept, and the confirmation then shows every photo before anything is sent.
+There is no default, so start high, and look over the contact sheet before you confirm.
+Running it again replaces the turns it accepted before, so a higher confidence narrows them.
+Dismiss a photo to keep it out of every later run.
+Bulk accept skips these, which stay on the grid for you to review one by one:
+
+- A photo in a duplicate pair.
+- A proposal with no confidence.
+- A proposal not known to match the photo's current edits.
+- A card whose turn you already picked.
 
 An apply or undo is a dry run, which sends nothing to Immich, in either of these cases:
 

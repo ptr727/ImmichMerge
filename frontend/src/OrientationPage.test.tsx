@@ -16,7 +16,9 @@ function suspect(n: number, patch: Partial<Suspect> = {}): Suspect {
     face_count: 1,
     source: "import",
     pair_asset_id: null,
+    paired: false,
     proposed_turn: 90,
+    proposal_current: true,
     confidence: 0.9 - n / 100,
     status: "pending",
     undo: null,
@@ -601,6 +603,170 @@ describe("OrientationPage", () => {
       [suspect(2).asset_id, 270],
       [suspect(1).asset_id, 90],
     ]);
+  });
+
+  describe("accepting in bulk", () => {
+    const openBulk = async (threshold: string) => {
+      fireEvent.click(await screen.findByRole("radio", { name: /^CLIP/ }));
+      fireEvent.click(await screen.findByRole("button", { name: "Accept in bulk" }));
+      const dialog = screen.getByRole("dialog", { name: "Accept CLIP proposals in bulk" });
+      fireEvent.change(within(dialog).getByRole("spinbutton", { name: /Lowest confidence/ }), { target: { value: threshold } });
+      return dialog;
+    };
+    const accept = (dialog: HTMLElement) => within(dialog).getByRole<HTMLButtonElement>("button", { name: "Accept and review" });
+
+    it("offers the action only while the CLIP source is chosen", async () => {
+      serve([suspect(1, { source: "clip" }), suspect(2, { source: "duplicates" })]);
+      render(<Harness />);
+      await waitFor(() => expect(card(1)).toBeTruthy());
+      expect(screen.queryByRole("button", { name: "Accept in bulk" })).toBeNull();
+      fireEvent.click(screen.getByRole("radio", { name: /^Duplicates/ }));
+      expect(screen.queryByRole("button", { name: "Accept in bulk" })).toBeNull();
+      fireEvent.click(screen.getByRole("radio", { name: /^CLIP/ }));
+      expect(screen.getByRole("button", { name: "Accept in bulk" })).toBeTruthy();
+    });
+
+    it("takes the source's proposals down to the threshold and opens the confirmation over every accepted turn", async () => {
+      const server = serve([
+        suspect(5, { source: "import", confidence: 0.99 }),
+        suspect(1, { source: "clip", confidence: 0.95, proposed_turn: 180 }),
+        suspect(2, { source: "clip", confidence: 0.9, paired: true }),
+        suspect(3, { source: "clip", confidence: 0.9 }),
+        suspect(4, { source: "clip", confidence: 0.89 }),
+      ]);
+      const onApply = vi.fn();
+      render(<Harness onApply={onApply} />);
+      await waitFor(() => expect(card(5)).toBeTruthy());
+      press(5, "4");
+      press(5, "Enter");
+      const dialog = await openBulk("0.9");
+      fireEvent.click(accept(dialog));
+      await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
+      const entries = onApply.mock.calls[0][0] as ReviewEntry[];
+      expect(entries.map((entry) => [entry.suspect.asset_id, entry.turn])).toEqual([
+        [suspect(5).asset_id, 270],
+        [suspect(1).asset_id, 180],
+        [suspect(3).asset_id, 90],
+      ]);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.getByTestId("accepted-count").textContent).toBe("3 turns accepted");
+      expect(screen.getByTestId("orientation-note").textContent).toBe("Accepted 2 turns in bulk. Skipped 1 in a duplicate pair.");
+      const read = server.gets.filter((url) => url.searchParams.get("limit") === "500");
+      expect(read.map((url) => [url.searchParams.get("source"), url.searchParams.get("status"), url.searchParams.get("offset")])).toEqual([["clip", "pending", "0"]]);
+      expect(server.posts).toEqual([]);
+    });
+
+    it("reads page after page until a suspect falls below the threshold", async () => {
+      const many = Array.from({ length: 1100 }, (_, index) => suspect(index + 1, { source: "clip", confidence: 1 - index / 2000 }));
+      const server = serve(many);
+      const onApply = vi.fn();
+      render(<Harness onApply={onApply} />);
+      const dialog = await openBulk("0.7");
+      fireEvent.click(accept(dialog));
+      await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
+      expect((onApply.mock.calls[0][0] as ReviewEntry[]).length).toBe(611);
+      expect(server.gets.filter((url) => url.searchParams.get("limit") === "500").map((url) => url.searchParams.get("offset"))).toEqual(["0", "500"]);
+    });
+
+    it("refuses a threshold that is empty or outside 0 to 1, and keeps the one typed", async () => {
+      serve([suspect(1, { source: "clip" })]);
+      render(<Harness />);
+      const dialog = await openBulk("");
+      expect(accept(dialog).disabled).toBe(true);
+      const field = within(dialog).getByRole<HTMLInputElement>("spinbutton");
+      fireEvent.change(field, { target: { value: "1.5" } });
+      expect(accept(dialog).disabled).toBe(true);
+      fireEvent.change(field, { target: { value: "0.8" } });
+      expect(accept(dialog).disabled).toBe(false);
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      fireEvent.click(screen.getByRole("button", { name: "Accept in bulk" }));
+      expect(screen.getByRole<HTMLInputElement>("spinbutton").value).toBe("0.8");
+    });
+
+    it("marks a card as a pair where only the partner's row links the two, which bulk accept skips", async () => {
+      serve([suspect(1, { source: "clip", confidence: 0.9, paired: true }), suspect(2, { source: "clip", confidence: 0.9 })]);
+      render(<Harness />);
+      await waitFor(() => expect(card(1).textContent).toContain("0.90 pair"));
+      expect(card(2).textContent).not.toContain("pair");
+    });
+
+    it("holds the threshold against the confidence each card shows", async () => {
+      serve([suspect(1, { source: "clip", confidence: 0.936 }), suspect(2, { source: "clip", confidence: 0.934 })]);
+      const onApply = vi.fn();
+      render(<Harness onApply={onApply} />);
+      fireEvent.click(accept(await openBulk("0.94")));
+      await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
+      expect((onApply.mock.calls[0][0] as ReviewEntry[]).map((entry) => entry.suspect.asset_id)).toEqual([suspect(1).asset_id]);
+    });
+
+    it("counts a suspect once when a scan shifts it onto the next page between two reads", async () => {
+      const many = Array.from({ length: 600 }, (_, index) => suspect(index + 1, { source: "clip", confidence: 0.9, paired: index === 499 }));
+      const server = serve(many);
+      const onApply = vi.fn();
+      render(<Harness onApply={onApply} />);
+      const dialog = await openBulk("0.5");
+      const real = globalThis.fetch;
+      vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+        if (url.includes("limit=500") && url.includes("offset=500")) server.queue = [suspect(9000, { source: "clip", confidence: 1 }), ...many];
+        return real(url, init);
+      });
+      fireEvent.click(accept(dialog));
+      await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
+      expect(screen.getByTestId("orientation-note").textContent).toBe("Accepted 599 turns in bulk. Skipped 1 in a duplicate pair.");
+    });
+
+    it("keeps what a refresh changed while the proposals were read", async () => {
+      const server = serve([suspect(1), suspect(2, { source: "clip" })]);
+      const onApply = vi.fn();
+      render(<Harness onApply={onApply} />);
+      await waitFor(() => expect(card(1)).toBeTruthy());
+      press(1, "2");
+      press(1, "Enter");
+      const dialog = await openBulk("0.5");
+      let open = () => {};
+      server.gate = new Promise((resolve) => (open = resolve));
+      fireEvent.click(accept(dialog));
+      fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+      await act(async () => {
+        open();
+        await server.gate;
+      });
+      await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
+      expect((onApply.mock.calls[0][0] as ReviewEntry[]).map((entry) => entry.suspect.asset_id)).toEqual([suspect(2).asset_id]);
+    });
+
+    it("stays open and says why when nothing was accepted or the read failed", async () => {
+      const server = serve([suspect(1, { source: "clip", proposal_current: false })]);
+      const onApply = vi.fn();
+      render(<Harness onApply={onApply} />);
+      const dialog = await openBulk("0.5");
+      fireEvent.click(accept(dialog));
+      await waitFor(() =>
+        expect(within(dialog).getByTestId("bulk-note").textContent).toBe("No turn was accepted at 0.5 or above. Skipped 1 not known to match the photo's current edits."),
+      );
+      server.failReads = "the database is away";
+      fireEvent.click(accept(dialog));
+      await waitFor(() => expect(within(dialog).getByRole("alert").textContent).toBe("The proposals could not be read: the database is away"));
+      expect(onApply).not.toHaveBeenCalled();
+    });
+
+    it("accepts nothing when it is closed while the proposals are read", async () => {
+      const server = serve([suspect(1, { source: "clip" })]);
+      const onApply = vi.fn();
+      render(<Harness onApply={onApply} />);
+      const dialog = await openBulk("0.5");
+      let open = () => {};
+      server.gate = new Promise((resolve) => (open = resolve));
+      fireEvent.click(accept(dialog));
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await act(async () => {
+        open();
+        await server.gate;
+      });
+      expect(onApply).not.toHaveBeenCalled();
+      expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted");
+    });
   });
 
   it("offers undo on a fixed card, says why a refused one has none, and unpairs a partner-fixed card", async () => {

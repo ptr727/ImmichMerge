@@ -15,6 +15,7 @@ from stub_immich import KeyRecord, StubAsset, StubImmich
 from synthetic_images import render_scene
 
 from immich_people_merge import orientation, state
+from immich_people_merge.fingerprint import edits_fingerprint
 from immich_people_merge.immich_client import ImmichClient
 from immich_people_merge.orientation import (
     DuplicateImage,
@@ -379,12 +380,59 @@ def test_the_listing_sorts_by_confidence_within_a_source_and_counts_every_source
         "source": "import",
         "pair_asset_id": None,
         "proposed_turn": 90,
+        "proposal_current": False,
         "confidence": 0.2,
         "status": "pending",
         "created_at": entry["created_at"],
         "updated_at": entry["updated_at"],
+        "paired": False,
         "undo": None,
     }
+
+
+def test_a_proposal_is_current_only_while_the_edits_are_those_it_was_made_against(tmp_path: Path) -> None:
+    stub = listing_stub()
+    queue = make_queue(tmp_path, stub)
+    proposals = [
+        Proposal(B, "clip", None, 90, 0.9, edits_fingerprint(ROTATE_90)),
+        Proposal(C, "clip", None, 90, 0.8, edits_fingerprint([])),
+        Proposal(D, "import", None, 90, 0.7),
+        Proposal(E, "search"),
+    ]
+    add_suspects(tmp_path, proposals, set(), change_mark(tmp_path))
+
+    def current() -> dict[str, bool]:
+        return {
+            entry["asset_id"]: entry["proposal_current"] for entry in queue.page(None, None, "any", 10, 0)["suspects"]
+        }
+
+    assert current() == {B: True, C: True, D: False, E: False}
+    stub.assets[B].edits = [{"id": "e9", "action": "rotate", "parameters": {"angle": 180}}]
+    stub.assets[C].edits = [{"id": "e8", "action": "mirror", "parameters": {"axis": "horizontal"}}]
+    assert current() == {B: False, C: False, D: False, E: False}
+
+
+def test_a_copy_counts_as_paired_where_only_the_other_rows_link_names_it(tmp_path: Path) -> None:
+    proposals = [Proposal(A, "duplicates", B, 90, 0.5), Proposal(B, "clip", None, 90, 0.9), Proposal(C, "search")]
+    add_suspects(tmp_path, proposals, set(), change_mark(tmp_path))
+    queue = make_queue(tmp_path, listing_stub())
+
+    def paired() -> dict[str, bool]:
+        return {entry["asset_id"]: entry["paired"] for entry in queue.page(None, None, "any", 10, 0)["suspects"]}
+
+    assert paired() == {A: True, B: True, C: False}
+    queue.unpair([B])
+    assert paired() == {A: False, B: False, C: False}
+
+
+def test_unpair_drops_the_turn_the_duplicate_scan_proposed_and_keeps_any_other(tmp_path: Path) -> None:
+    proposals = [Proposal(A, "duplicates", B, 90, 0.5), Proposal(B, "clip", A, 270, 0.9, edits_fingerprint([]))]
+    add_suspects(tmp_path, proposals, set(), change_mark(tmp_path))
+    make_queue(tmp_path, listing_stub()).unpair([A])
+    queued = rows(tmp_path)
+    assert (queued[A].proposed_turn, queued[A].confidence) == (None, None)
+    assert (queued[B].proposed_turn, queued[B].confidence) == (270, 0.9)
+    assert queued[B].proposal_fingerprint == edits_fingerprint([])
 
 
 def test_the_listing_filters_and_pages(tmp_path: Path) -> None:
