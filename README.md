@@ -316,6 +316,7 @@ To accept many of the CLIP detector's turns at once, filter by the CLIP source a
 Set the lowest confidence to accept, and the confirmation then shows every photo before anything is sent.
 There is no default, so start high, and look over the contact sheet before you confirm.
 Running it again replaces the turns it accepted before, so a higher confidence narrows them.
+Dismiss a photo to keep it out of every later run.
 Bulk accept skips these, which stay on the grid for you to review one by one:
 
 - A photo in a duplicate pair.

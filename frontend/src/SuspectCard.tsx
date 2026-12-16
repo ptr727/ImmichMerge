@@ -71,7 +71,7 @@ export const EMPTY_REVIEW: Review = new Map();
 export const shownAngle = (entry: ReviewEntry | undefined): 0 | Turn => entry?.turn ?? 0;
 
 // Picks a turn, or with 0 returns the card to its current picture, dropping any acceptance either way.
-// Picking the turn a card already shows changes nothing, so an accepted card stays accepted.
+// Picking the turn a card already shows keeps its acceptance, and makes a turn taken in bulk the user's own.
 export function pick(review: Review, suspect: Suspect, angle: 0 | Turn): Review {
   if (!canTurn(suspect)) return review;
   const entry = review.get(suspect.asset_id);
@@ -81,7 +81,7 @@ export function pick(review: Review, suspect: Suspect, angle: 0 | Turn): Review 
     next.delete(suspect.asset_id);
     return next;
   }
-  if (entry?.turn === angle) return review;
+  if (entry?.turn === angle) return entry.bulk === true ? new Map(review).set(suspect.asset_id, { ...entry, bulk: false }) : review;
   return new Map(review).set(suspect.asset_id, { suspect, turn: angle, accepted: false });
 }
 

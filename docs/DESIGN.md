@@ -2022,6 +2022,8 @@ The grid sorts by confidence within a source, and a suspect with no confidence s
 - **Running it again.**
   It first drops the turns an earlier bulk accept took, so a higher threshold narrows what is accepted.
   A card the user accepted, un-accepted, or picked again since counts as the user's own, and stays.
+  A card returned to its current picture with 1 holds no pick, so the next bulk accept may take it again.
+  Dismissing the suspect is what keeps it out.
 - **Waiting.**
   It is off while a run is active, and while a dismiss, restore, or unpair is still settling.
 

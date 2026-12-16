@@ -104,7 +104,7 @@ export default function BulkAccept({ faces, threshold, onThreshold, review, onRe
       )}
       <p className="text-muted">
         It skips a photo in a duplicate pair, a proposal with no confidence, a proposal not known to match the photo's current edits, and a card whose turn you already picked. Those stay
-        for you to review one by one. Running it again replaces the turns it accepted before.
+        for you to review one by one. Running it again replaces the turns it accepted before. To keep a photo out, dismiss it.
       </p>
       <label className="flex flex-wrap items-center gap-2">
         <span className="text-muted">Lowest confidence</span>

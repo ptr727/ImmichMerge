@@ -148,6 +148,14 @@ describe("a bulk accept", () => {
     expect(result).toMatchObject({ accepted: 1, skipped: { picked: 1 } });
   });
 
+  it("keeps a bulk turn the user picked again, and may take one the user reset", () => {
+    const low = acceptProposals(EMPTY_REVIEW, [a, b]).review;
+    const touched = pick(pick(low, a, 90), b, 0);
+    expect(touched.get("a")).toMatchObject({ turn: 90, accepted: true });
+    expect(acceptedEntries(acceptProposals(touched, []).review).map((entry) => entry.suspect.asset_id)).toEqual(["a"]);
+    expect(acceptedEntries(acceptProposals(touched, [a, b]).review).map((entry) => entry.suspect.asset_id)).toEqual(["a", "b"]);
+  });
+
   it("drops a pick made against edits that changed, then takes the proposal", () => {
     const review = pick(EMPTY_REVIEW, a, 180);
     const result = acceptProposals(review, [suspect("a", { edits_fingerprint: "new" })]);
