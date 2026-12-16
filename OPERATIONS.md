@@ -94,6 +94,21 @@ The version gate on writes reads them, and a test keeps them equal to the file.
 Then run the whole Local Verification set, since tests pin the tested range, and run `scripts/tier2.py` against the new version.
 Update the tested versions and the range the README's Requirements section states.
 
+### Change the Read-Only Role's Grants
+
+The role's `GRANT SELECT` line names every table the tool reads.
+README Setup step 1 and the Security part of `docs/DESIGN.md` section 5 each hold a copy.
+A long-lived test Immich creates its role from a copy of its own, maintained outside this repository, and nothing compares the lists.
+So a change that reads a new table takes these steps, in order:
+
+1. Add the table to the `GRANT SELECT` line in both files.
+2. Add to README Setup step 1 the grant a role created for an earlier version needs.
+3. File an issue in the repository that maintains the test instance's setup, naming the new table.
+4. Wait until that setup grants the table, then run the tool against the test instance.
+
+A grant made by hand on the test instance is lost when the instance is rebuilt, so it does not replace step 3.
+A missing grant can show up only as `permission denied for table`, followed by the table's name.
+
 ## Backup and Recovery
 
 The tool keeps its state in two directories, and never writes to Immich's database.
