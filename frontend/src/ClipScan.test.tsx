@@ -6,6 +6,7 @@ import { SCAN_IDLE_POLL_MS as CLIP_IDLE_POLL_MS, SCAN_POLL_MS as CLIP_POLL_MS } 
 
 function document(patch: Partial<ClipScanState> = {}): ClipScanState {
   return {
+    run: patch.state === undefined || patch.state === "idle" ? null : "run-1",
     state: "idle",
     phase: null,
     done: 0,
@@ -187,6 +188,18 @@ describe("ClipScan", () => {
     expect(screen.getByTestId("clip-state").textContent).not.toBe("Stopping");
     expect(screen.getByTestId("clip-state").textContent).toContain("stopped");
     expect(button("Start CLIP scan").disabled).toBe(false);
+  });
+
+  it("shows no Stopping for a scan that started before any poll saw the stopped one end", async () => {
+    const server = serve(document({ state: "running", phase: "training", model_check: PASSED }));
+    render(<ClipScan onChanged={vi.fn()} />);
+    await waitFor(() => expect(button("Stop CLIP scan").disabled).toBe(false));
+    fireEvent.click(button("Stop CLIP scan"));
+    await waitFor(() => expect(screen.getByTestId("clip-state").textContent).toBe("Stopping"));
+    server.set(document({ run: "run-2", state: "running", phase: "checking" }));
+    await act(() => vi.advanceTimersByTimeAsync(CLIP_POLL_MS + 10));
+    expect(screen.getByTestId("clip-state").textContent).toBe("running, checking");
+    expect(button("Stop CLIP scan").disabled).toBe(false);
   });
 
   it("ignores a poll answer that lands after a stop's answer", async () => {

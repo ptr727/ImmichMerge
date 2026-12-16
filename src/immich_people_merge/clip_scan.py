@@ -11,6 +11,7 @@ import itertools
 import json
 import threading
 import time
+import uuid
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -337,6 +338,7 @@ class _Active:
 class _Progress:
     """The state document's moving parts, guarded by the scan's guard."""
 
+    run: str | None = None
     state: str = IDLE
     phase: str | None = None
     done: int = 0
@@ -407,27 +409,34 @@ class ClipScan:
         return self._lock.locked()
 
     def document(self) -> dict[str, Any]:
-        """`{state, phase, done, total, added, updated, kept, unscored, error, classifier, model_check}`."""
+        """`{run, state, phase, done, total, added, updated, kept, unscored, error, classifier, model_check}`.
+
+        `run` is a random mark each scan gets as it starts, so a reader can tell one scan from the next.
+        """
         with self._guard:
-            progress = self._progress
-            classifier = progress.classifier
-            document = {
-                "state": progress.state,
-                "phase": progress.phase,
-                "done": progress.done,
-                "total": progress.total,
-                "added": progress.added,
-                "updated": progress.updated,
-                "kept": progress.kept,
-                "unscored": progress.unscored,
-                "error": progress.error,
-                "classifier": classifier,
-                "model_check": progress.model_check,
-            }
+            document = self._snapshot()
         if document["state"] == IDLE:
             latest = state.latest_clip_classifier(self._config_dir)
             document["classifier"] = None if latest is None else _classifier_json(latest)
         return document
+
+    def _snapshot(self) -> dict[str, Any]:
+        """The progress as the state document holds it, read under the guard the caller holds."""
+        progress = self._progress
+        return {
+            "run": progress.run,
+            "state": progress.state,
+            "phase": progress.phase,
+            "done": progress.done,
+            "total": progress.total,
+            "added": progress.added,
+            "updated": progress.updated,
+            "kept": progress.kept,
+            "unscored": progress.unscored,
+            "error": progress.error,
+            "classifier": progress.classifier,
+            "model_check": progress.model_check,
+        }
 
     def start(self) -> dict[str, Any]:
         """Start a scan in the background and answer its state document, with the refusals of `begin`."""
@@ -450,7 +459,7 @@ class ClipScan:
             previous_thread = self._thread
             closed = self._closed
             if not closed:
-                self._progress = _Progress(state=RUNNING, phase="checking")
+                self._progress = _Progress(run=uuid.uuid4().hex, state=RUNNING, phase="checking")
                 self._current = handle
         if closed:
             self._lock.release()
@@ -479,13 +488,16 @@ class ClipScan:
         return handle
 
     def stop(self) -> dict[str, Any]:
-        """Ask the scan to stop after its current request. It raises `SuspectError` with 409 where none runs."""
+        """Ask the scan to stop after its current request. It raises `SuspectError` with 409 where none runs.
+
+        The answer is read before the guard is released, so it is always of the scan asked to stop.
+        """
         with self._guard:
             handle = self._current
             if handle is None or handle.ended:
                 raise SuspectError(409, "No CLIP scan is running")
             handle.stop.set()
-        return self.document()
+            return self._snapshot()
 
     def join(self, timeout: float | None = None) -> None:
         """Wait for the latest scan's thread, which the app's shutdown does within its deadline."""

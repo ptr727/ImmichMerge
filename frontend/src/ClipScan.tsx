@@ -29,7 +29,8 @@ interface Props {
 }
 
 export default function ClipScan({ onChanged }: Props) {
-  const [stopRequested, setStopRequested] = useState(false);
+  const [stopSent, setStopSent] = useState(false);
+  const [stoppedRun, setStoppedRun] = useState<string | null>(null);
   const { data: doc, error: pollError, actionError, acting, act } = useScanPoll<ClipScanState>({
     read: readClipScan,
     isRunning: (next) => next.state === "running",
@@ -38,21 +39,24 @@ export default function ClipScan({ onChanged }: Props) {
   });
 
   const running = doc?.state === "running";
-  const [wasRunning, setWasRunning] = useState(false);
-  if (running !== wasRunning) {
-    setWasRunning(running);
-    if (!running) setStopRequested(false);
-  }
 
-  const send = (call: () => Promise<ClipScanState>, label: string, stop: boolean) => {
-    setStopRequested(stop);
-    void act(call, label, !stop).then((failure) => {
-      if (failure !== null) setStopRequested(false);
-    });
+  const start = () => {
+    setStopSent(false);
+    void act(startClipScan, "Starting the CLIP scan", true);
   };
 
-  const stopping = running && stopRequested;
-  const starting = acting && !stopRequested;
+  const stop = () => {
+    setStopSent(true);
+    const call = async () => {
+      const accepted = await stopClipScan();
+      setStoppedRun(accepted.run);
+      return accepted;
+    };
+    void act(call, "Stopping the CLIP scan", false);
+  };
+
+  const stopping = running && ((acting && stopSent) || doc.run === stoppedRun);
+  const starting = acting && !stopSent;
   const share = doc === null ? 0 : belowFloorShare(doc);
   const error = doc?.error ?? "";
   const failed = doc?.state === "failed";
@@ -60,10 +64,10 @@ export default function ClipScan({ onChanged }: Props) {
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="clip-scan">
       <span className="text-sm text-muted">CLIP scan</span>
-      <button type="button" className={buttonClass} disabled={running || starting} onClick={() => send(startClipScan, "Starting the CLIP scan", false)}>
+      <button type="button" className={buttonClass} disabled={running || starting} onClick={start}>
         Start CLIP scan
       </button>
-      <button type="button" className={buttonClass} disabled={!running || stopping} onClick={() => send(stopClipScan, "Stopping the CLIP scan", true)}>
+      <button type="button" className={buttonClass} disabled={!running || stopping} onClick={stop}>
         Stop CLIP scan
       </button>
       <span role="status" className="text-sm text-muted" data-testid="clip-state">
