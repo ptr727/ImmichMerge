@@ -109,7 +109,8 @@ So a change that reads a new table takes these steps, in order:
 A grant made by hand on the test instance is lost when the instance is rebuilt, so it does not replace step 3.
 The Status page names a table the role cannot read where `REQUIRED` in `src/immich_people_merge/immich_schema.py` lists it.
 It reports `smart_search` through a check of its own, and the CLIP scan is refused without that grant.
-A read of any other ungranted table fails with `permission denied for table`, followed by the table's name.
+Any other ungranted table shows up only when a read of it fails.
+The workbench then shows Postgres's `permission denied for table` message, and the Orientation tab shows only `InsufficientPrivilege`.
 
 ## Backup and Recovery
 
