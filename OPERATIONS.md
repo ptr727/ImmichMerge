@@ -101,13 +101,15 @@ README Setup step 1 and the Security part of `docs/DESIGN.md` section 5 each hol
 A long-lived test Immich creates its role from a copy of its own, maintained outside this repository, and nothing compares the lists.
 So a change that reads a new table takes these steps, in order:
 
-1. Add the table to the `GRANT SELECT` line in both files.
+1. Add the table to the `GRANT SELECT` line in each of those files.
 2. Add to README Setup step 1 the grant a role created for an earlier version needs.
 3. File an issue in the repository that maintains the test instance's setup, naming the new table.
 4. Wait until that setup grants the table, then run the tool against the test instance.
 
 A grant made by hand on the test instance is lost when the instance is rebuilt, so it does not replace step 3.
-A missing grant can show up only as `permission denied for table`, followed by the table's name.
+The Status page names a table the role cannot read where `REQUIRED` in `src/immich_people_merge/immich_schema.py` lists it.
+It reports `smart_search` through a check of its own, and the CLIP scan is refused without that grant.
+A read of any other ungranted table fails with `permission denied for table`, followed by the table's name.
 
 ## Backup and Recovery
 
