@@ -646,6 +646,7 @@ Every route uses the main key and never sends a key to the browser.
 Until the store is ready every workbench route answers 503 with `{"detail": {"state": ..., "error": ...}}`, and `/api/store` reports the state.
 An id that is not in the store answers 404.
 Immich failures on the `/img` routes answer 502 with the failure text.
+A read of Immich's database that fails during a request, on any route, answers 502 with its reason.
 
 | Route | Answer |
 | --- | --- |
