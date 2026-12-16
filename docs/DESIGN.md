@@ -588,7 +588,7 @@ The slider and Immich's "Maximum recognition distance" setting then mean the sam
   The box is in the preview's own pixels, which already carry the EXIF orientation, so no EXIF transpose is applied.
 - **The crop follows the asset's rotate edit on 3.4.2**, so a face shows upright as the edited photo does (section 2).
   A box with no edit, or one from before the edit, is cut from the unedited preview (`edited=false`) and turned clockwise by the edit's angle.
-  The clockwise direction is read from `server/src/utils/transform.ts` at tag v3.4.2, and the Tier 2 check in #6 confirms it on a real asset.
+  The clockwise direction is read from `server/src/utils/transform.ts` at tag v3.4.2, and Tier 2 confirms it on real photos at each tested version.
   A box detected after the edit is cut from the edited preview (`edited=true`) as it is.
   A 90 or 270 degree edit swaps the preview's width and height, which tells the two spaces apart on a photo that is not square.
   A box whose stored size has the orientation of the asset's size after the edit is in the edited space.
@@ -1198,7 +1198,9 @@ It is torn down after the run.
   The run then covers both single-face people and loose faces, including the real loose-face assignment call.
 - **Covers:** the schema check and SQL against a real Immich schema, and ranking quality against the labels.
   It also covers the CLIP detector's `/ping` and `/predict` calls and its `smart_search` read (section 14, CLIP Detector).
-  It also covers real merges through the real API, key-permission handling, the journal, and the settings write flow against a real config.
+  It also covers real merges through the real API, key-permission handling, the journal, and the settings write flow.
+  That flow writes a real config and real user preferences.
+  It also covers the Orientation tab's apply and undo, with the direction Immich draws each turn in and the stored size it leaves (section 14).
 - **Version matrix:** the same run against each supported Immich version, starting with 3.4.2 and `v4.0.0-rc.1` (then 4.0.0).
   Each run uses the database image that version's Compose file names.
   This catches schema drift and removed endpoints, and it sets the tested range the version gate on writes enforces.
@@ -1334,7 +1336,7 @@ No other operating system is required.
 | P15 | The face phase: the detection request, its confirmation, the link fallback, and the crop rule the journal decides. It reads the readiness P12 records | The request is gated and journaled against the stub, refuses an asset that is not a ready fix, and the version warning shows below 4.0.0 |
 | P16 | README: the Orientation tab, its permissions, and the jobs rule | The README covers section 13's Orientation items |
 | P17 | CLIP spike: the classifier and the angle choice in `clip_detector`. The `smart_search` read and its optional schema entry in `immich_schema`, and the machine-learning client in `immich_client`. Also the read-only `scripts/clip_spike.py`, which uses them (section 14, CLIP Detector, The Spike) | The unit tests pass on synthetic embeddings, and the spike's report on a real library informs the floors and the threshold |
-| P18 | CLIP build: the scan and its routes. Also the migration, the Tier 2 harness changes, the tab's controls, the Status page's `smart_search` line, and the README | A stub scan proposes the right turn on synthetic embeddings and writes each check with its proposal. Tier 2 calls `/ping` and `/predict` at each tested version |
+| P18 | CLIP build: the scan and its routes. Also the migration, the Tier 2 harness changes, the tab's controls, the Status page's `smart_search` line, and the README | A stub scan proposes the right turn on synthetic embeddings and writes each check with its proposal. Tier 2 calls `/ping` and `/predict` at each tested version, and the stub tests run training, both stages, and the writes (section 14, CLIP Detector) |
 
 ## 12. Verify Before Relying On
 
@@ -1410,14 +1412,14 @@ No `v4.0.0` tag existed yet.
 - **`fullsize` availability** for formats a browser cannot display from `original`.
 - **Immich's known merge race reports** (issues #31871, #29587, #31507) before choosing the chunk size.
 - **The Orientation tab's Immich behavior on a real asset**, in Tier 2.
-  That covers the clockwise rotate angle and the edited-thumbnail job updating `asset.width` and `asset.height`.
-  It also covers `refresh-faces` on a rotate-edited asset at 3.4.2 and 4.0.
+  That covers `refresh-faces` on a rotate-edited asset at 3.4.2 and 4.0.
   Also that `POST /assets/jobs` needs no admin key, which the controller states and no test has confirmed.
 - **The readiness baseline's edited preview for an asset with no edits.**
   Checked on Immich v3.4.2 and recorded on #6.
   `GET /assets/{id}/thumbnail?size=preview&edited=true` for an asset with no edits answers the original preview, not a 404.
   The answer is a 200 with identical bytes.
   So a first apply is not skipped as `read failed` on 3.4.2.
+  The Tier 2 apply makes the same fetch, and it passes on `v4.0.0-rc.1` too.
   The 4.0.0 half of the check is owned by #37.
   #166 depended on it and was closed on 2026-12-13 as not needed.
 
@@ -1493,7 +1495,8 @@ Read in the server source at v3.4.2 and `v4.0.0-rc.1`, the same at both unless s
   The GET checks read access, so it also answers for a partner's or an album-shared asset.
   A write is refused with 400 for a video, a live photo, a panorama, a GIF, an SVG, or an asset without recorded dimensions.
   A trashed asset is not refused, so the tool never offers one.
-  The rotate angle is applied clockwise by the image library Immich uses, which no Immich document states, so Tier 2 confirms it (#6).
+  The rotate angle is applied clockwise by the image library Immich uses, which no Immich document states.
+  Tier 2 confirms it on real photos at each tested version.
 - **What a write does.**
   The original file is never rewritten, and no API changes the EXIF orientation.
   A write queues only Immich's edited-thumbnail job.
@@ -1838,6 +1841,10 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
 - **Tier 2** calls `/ping` and `/predict` at each tested version, as it checks the Postgres schema (section 8).
   Its Compose file publishes the machine-learning port on 127.0.0.1, and its driver leaves CLIP on so `smart_search` holds rows.
   So the `real[]` read and the model check run against real embeddings.
+  No scan trains there, since the corpus has 50 photos and training needs 100.
+  Tier 2 instead makes the calls a scan makes of Immich and the service: the sample and stream reads, the preview fetch, and `/predict`.
+  Training, stage 1, stage 2, and the `clip_checks` and queue writes run in the stub tests.
+  Beyond those calls they compute locally and write only `state.db`.
 
 **State and routes.**
 
