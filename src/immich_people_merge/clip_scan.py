@@ -11,6 +11,7 @@ import itertools
 import json
 import threading
 import time
+import uuid
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -337,6 +338,7 @@ class _Active:
 class _Progress:
     """The state document's moving parts, guarded by the scan's guard."""
 
+    run: str | None = None
     state: str = IDLE
     phase: str | None = None
     done: int = 0
@@ -407,11 +409,15 @@ class ClipScan:
         return self._lock.locked()
 
     def document(self) -> dict[str, Any]:
-        """`{state, phase, done, total, added, updated, kept, unscored, error, classifier, model_check}`."""
+        """`{run, state, phase, done, total, added, updated, kept, unscored, error, classifier, model_check}`.
+
+        `run` is a random mark each scan gets as it starts, so a reader can tell one scan from the next.
+        """
         with self._guard:
             progress = self._progress
             classifier = progress.classifier
             document = {
+                "run": progress.run,
                 "state": progress.state,
                 "phase": progress.phase,
                 "done": progress.done,
@@ -450,7 +456,7 @@ class ClipScan:
             previous_thread = self._thread
             closed = self._closed
             if not closed:
-                self._progress = _Progress(state=RUNNING, phase="checking")
+                self._progress = _Progress(run=uuid.uuid4().hex, state=RUNNING, phase="checking")
                 self._current = handle
         if closed:
             self._lock.release()

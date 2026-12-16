@@ -406,6 +406,7 @@ export interface ClipModelCheck {
 }
 
 export interface ClipScanState {
+  run: string | null;
   state: ClipState;
   phase: ClipPhase | null;
   done: number;

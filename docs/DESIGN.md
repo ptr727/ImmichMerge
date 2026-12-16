@@ -1852,7 +1852,10 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   So it does for machine learning or CLIP turned off, and for an unreachable service.
   A config read refused with 401 or 403 answers 503 naming `adminConfig.read`, and any other failed config read answers 502.
   The duplicate scan keeps `POST /api/orientation/scan` and its own lock, since each source writes in its own transaction under the source rules.
-- `GET /api/orientation/clip` answers `{state, phase, done, total, added, updated, kept, unscored, error, classifier, model_check}`.
+- `GET /api/orientation/clip` answers `{run, state, phase, done, total, added, updated, kept, unscored, error, classifier, model_check}`.
+  `run` is a random mark each scan gets as it starts, and `null` before any scan since the process started.
+  Once a stop is accepted, the tab shows "Stopping" only while the running scan carries the mark the stop answered with.
+  So a stop never carries over to a scan that starts before the tab reads that the stopped one ended.
   `model_check` is `null` before the check runs, and otherwise holds `answers`, `median_cosine`, and `below_floor_share`.
   `answers` counts the assets whose answer parsed to the stored dimension, and the share is taken over them.
   Skipped assets count in neither.

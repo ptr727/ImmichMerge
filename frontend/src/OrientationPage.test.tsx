@@ -46,7 +46,7 @@ interface Server {
   schedule: Record<string, unknown>;
 }
 
-const IDLE_CLIP = { state: "idle", phase: null, done: 0, total: 0, added: 0, updated: 0, kept: 0, unscored: 0, error: null, classifier: null, model_check: null };
+const IDLE_CLIP = { run: null, state: "idle", phase: null, done: 0, total: 0, added: 0, updated: 0, kept: 0, unscored: 0, error: null, classifier: null, model_check: null };
 const IDLE_SCHEDULE = { interval_hours: 6, next_run_at: null, running: false, last: null };
 
 function serve(queue: Suspect[]): Server {
@@ -274,7 +274,7 @@ describe("OrientationPage", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       const server = serve([suspect(1)]);
-      server.clip = { ...IDLE_CLIP, state: "running", phase: "scoring", model_check: { answers: 20, median_cosine: 0.995, below_floor_share: 0 } };
+      server.clip = { ...IDLE_CLIP, run: "run-1", state: "running", phase: "scoring", model_check: { answers: 20, median_cosine: 0.995, below_floor_share: 0 } };
       render(<Harness />);
       await waitFor(() => expect(screen.getByTestId("clip-state").textContent).toBe("running, scoring"));
       const reads = () => server.gets.filter((url) => url.searchParams.get("offset") === "0").length;

@@ -103,6 +103,7 @@ describe("AutomaticScans", () => {
   it("shows the CLIP step as skipped, finished, or failed with its error", () => {
     const line = (clip: NonNullable<Tick["steps"]["clip"]>) => tickLines({ ...TICK, steps: { clip } });
     const document: ClipScanState = {
+      run: null,
       state: "idle",
       phase: null,
       done: 0,
