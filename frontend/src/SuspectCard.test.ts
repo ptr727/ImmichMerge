@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   EMPTY_REVIEW,
+  SOURCES,
   acceptedEntries,
   angleForKey,
   clearAccepted,
@@ -11,6 +12,7 @@ import {
   pick,
   reconcile,
   shownAngle,
+  sourceLabel,
   toggleAccept,
 } from "./SuspectCard";
 import type { Suspect } from "./types";
@@ -126,5 +128,13 @@ describe("descriptions", () => {
     expect(describeSuspect(suspect("b", { proposed_turn: null, confidence: null, status: "dismissed", face_count: 1 }), undefined)).toBe(
       "Photo b, from imported, no proposed turn, 1 face, dismissed",
     );
+  });
+
+  it("describes a CLIP suspect and lists the source right after duplicates", () => {
+    expect(describeSuspect(suspect("c", { source: "clip", proposed_turn: 270 }), undefined)).toBe(
+      "Photo c, from clip, confidence 0.80, proposed turn 270°, 0 faces",
+    );
+    expect(sourceLabel("clip")).toBe("CLIP");
+    expect(SOURCES.slice(0, 2)).toEqual(["duplicates", "clip"]);
   });
 });

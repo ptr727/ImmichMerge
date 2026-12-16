@@ -346,6 +346,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             cache_dir=Path(scratch) / "cache",
             port=args.app_port,
             static_dir=args.static_dir,
+            scan_interval_hours=0,
         )
         seed_orientation(stub, env.config_dir)
         counts = {"faces": len(faces.face_ids), "people": len(stub.library.people)}

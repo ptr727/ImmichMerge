@@ -39,7 +39,8 @@ It runs as a container beside Immich, and the [Setup][setup] section below gives
 - Lets you check the candidates visually and merge them into the person in bulk, with dry run on by default.
 - Keeps a journal of every merge run.
 - Explains Immich's face recognition settings, and changes them only once you allow it.
-- Adds an Orientation tab that finds sideways and upside-down photos from duplicates, smart search, imported proposals, and the workbench.
+- Adds an Orientation tab that finds sideways and upside-down photos from duplicates, smart search, the CLIP detector, and the workbench.
+  It runs the first three on a schedule.
 - Turns them with a rotate edit through Immich's edit API, with dry run on by default, and can undo a fix.
 - Asks Immich to detect faces again on the photos it fixed, and only those.
 - Cuts face crops to follow the fix, with the known exceptions listed under The Orientation Tab.
@@ -104,11 +105,13 @@ Choose your own password.
 CREATE ROLE peoplemerge_ro LOGIN PASSWORD '<password>';
 GRANT CONNECT ON DATABASE immich TO peoplemerge_ro;
 GRANT USAGE ON SCHEMA public TO peoplemerge_ro;
-GRANT SELECT ON face_search, asset_face, person, asset, asset_edit TO peoplemerge_ro;
+GRANT SELECT ON face_search, asset_face, person, asset, asset_edit, smart_search TO peoplemerge_ro;
 ```
 
 A role created for an earlier version of the tool also needs `GRANT SELECT ON asset_edit TO peoplemerge_ro;`, since the tool reads rotate edits to show faces upright.
-The Status page names any table the role cannot read.
+It also needs `GRANT SELECT ON smart_search TO peoplemerge_ro;`, since the CLIP detector reads the stored search embeddings.
+A role without that grant still passes the Status page's check, and only the CLIP scan is refused, naming the missing grant.
+The Status page names any table the role cannot read, and says where `smart_search` is missing or not granted.
 
 ### 2. Create the API Key
 
@@ -128,6 +131,8 @@ The key belongs to your account, and the tool reads and merges that account's pe
 | `userPreference.read`, `userPreference.update` | Show and change your People preferences on the Settings page |
 
 An optional second key, from an admin account, lets the Settings page show Immich's face recognition settings and job queues.
+The CLIP detector also needs it, since `adminConfig.read` is how a scan reads Immich's CLIP model and service URLs.
+Without it every CLIP scan is refused.
 Give it `adminConfig.read` and `queue.read`.
 Add `adminConfig.update` only if you want the tool to change those settings.
 
@@ -192,9 +197,13 @@ The tool keeps a journal of every run, listed under Recent merges on the Status 
 | `PEOPLEMERGE_CONFIG_DIR` | Directory for `settings.json` and `state.db` | `/config` |
 | `PEOPLEMERGE_CACHE_DIR` | Face crop cache directory | `/cache` |
 | `PEOPLEMERGE_STATIC_DIR` | Directory the app serves the built frontend from | `/app/static` |
+| `PEOPLEMERGE_SCAN_INTERVAL` | Hours between the Orientation tab's automatic scans, a whole number from 0 to 168, where 0 turns them off | `6` |
+| `PEOPLEMERGE_ML_URL` | URL of Immich's machine-learning service, which replaces the URLs in Immich's config for the CLIP detector, such as `http://immich-machine-learning:3003` | unset |
 | `PEOPLEMERGE_ALLOW_UNTESTED_VERSION` | `true` allows live merges, orientation changes, face detection requests, and settings changes on an Immich version outside the tested range | unset |
 
 `/config` holds `settings.json` and the `state.db` journal, and `/cache` holds the face crop cache.
+The CLIP detector needs the tool's container on Immich's Docker network, since Immich publishes no port for its machine-learning service.
+It also needs the admin API key, and machine learning and CLIP turned on in Immich.
 Stop the tool while you upgrade Immich across a major version, and check the Status page once it is back.
 
 `settings.json` holds the tool's own settings.
@@ -220,7 +229,32 @@ A turn that brings that angle back to 0 removes the rotate edit instead.
 Immich can undo it, and so can the tool, as described under Undo below.
 The tab only works on your own photos that are on the timeline, not trashed, and have recorded dimensions.
 A video, a live photo, a GIF, and an SVG are never queued.
-No source runs by itself, so nothing is queued until you start one.
+The duplicate scan, the two smart search presets, and the CLIP scan also run on their own, as described under Automatic Scans below.
+The workbench flag runs only when you use it.
+
+### Automatic Scans
+
+`PEOPLEMERGE_SCAN_INTERVAL` sets how many hours pass between automatic scans, and 0 turns them off.
+The first one runs 5 minutes after the app starts.
+Each later one runs an interval after the previous one finished, whether scheduled or Scan now.
+Each scan runs the duplicate scan, then the two smart search presets with up to 200 results each, then the CLIP scan.
+The CLIP scan is the last step, and it calls Immich's machine-learning service.
+Training a classifier can take over an hour on a large library.
+It repeats after each Immich upgrade or model change.
+It also repeats whenever a check at the start of a scan finds the machine-learning service's model files changed.
+A CLIP scan that cannot start, or that fails, is shown in its own line and never fails the scan.
+The searches only look at photos Immich added since the last scan that ran with no failed step.
+Each search keeps its 200 best matches among them.
+A lower-ranked new photo is not searched again by a later scan.
+A scan is skipped while Immich's thumbnail generation, metadata extraction, smart search, face detection, or duplicate detection queue has work.
+The next one tries again.
+That check needs the optional admin key.
+Without it, or where the queue status cannot be read, the scan runs anyway.
+A search can then miss a photo whose smart search data is not ready yet.
+It can also miss one whose smart search job failed, for example while Immich's machine learning service was down.
+The Smart search action on the tab searches the whole library, so use it to find such photos.
+The Orientation tab shows the interval, the next run, and what the last scan did.
+Scan now runs one at once, also while the schedule is off.
 
 ### What Each Source Finds
 
@@ -235,13 +269,33 @@ No source runs by itself, so nothing is queued until you start one.
   Type a prompt, or pick "a photo rotated sideways" or "an upside-down photo", with up to 1000 results.
   It proposes no turn, so you pick one on each card.
   It is weak and noisy, and it needs Immich's smart search and machine learning to be on.
+- **CLIP detector.**
+  It finds mis-rotated photos that have no duplicate and match no search prompt.
+  It scores the CLIP embeddings Immich stored for smart search, then confirms each candidate through Immich's machine-learning service.
+  A scan confirms up to 500 candidates.
+  A confirmed candidate that needs a turn joins the queue with its proposed turn and a confidence.
+  One that is already upright is left out.
+  An asset with no stored embedding, or with an edit, is not scored.
+  A photo with no clear up gets a low confidence or none.
+  A mis-rotated photo whose stored embedding already looks upright is never checked further.
+  It needs the admin key, the `smart_search` grant, and the tool's container on Immich's Docker network.
+  The Start CLIP scan and Stop CLIP scan buttons sit beside the duplicate scan and Smart search actions.
+  While a scan runs, the tab shows its phase, which is checking, training, scoring, or confirming, and how far it has got.
+  It also shows how many photos the scan added, updated, and kept, and how many it could not score.
+  The grid refreshes about every 30 seconds while a scan runs, and once more when it ends.
+  The tab shows the held-out accuracy of the classifier the scan used, and keeps showing the latest one after a restart.
+  A scan that cannot start says what is missing.
+  That can be the admin key, `adminConfig.read`, the `smart_search` grant, or a setting that is off in Immich.
+  A scan first compares a sample of Immich's stored embeddings with the machine-learning service's answers.
+  Where the latest model check found some of them differ, the tab shows that share.
+  It also shows Immich's remedy, which is running smart search again on all assets.
+  It keeps showing them until the app restarts or a new scan starts.
+  A scan that fails on a model mismatch shows that remedy in its error too.
 - **Imported proposals.**
-  Paste or upload a CSV with the header `asset_id,turn,confidence`, where the turn is 90, 180, or 270 and the confidence is optional.
-  A confidence must be a number from 0 to 1, or its row is rejected.
-  A file over 100,000 rows is refused whole.
-  The turn is the clockwise turn that makes the photo upright as Immich draws it without edits.
-  Use it to review the output of an external detector.
-  The answer lists each rejected row with its reason.
+  Proposals imported by an earlier version stay in the grid under the Imported filter.
+  Like the rows of every other source, they leave the default Pending view once you apply or dismiss them.
+  They then show under the Fixed, Dismissed, or All status filter.
+  Nothing adds new ones.
 - **Flagged from the workbench.**
   "Photo is sideways" in the inspector queues that photo with no proposed turn.
 

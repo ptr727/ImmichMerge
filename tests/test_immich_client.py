@@ -62,6 +62,105 @@ def test_unreachable() -> None:
         client_for(httpx.MockTransport(handler)).server_version()
 
 
+def dropping_once(calls: list[str], answer: httpx.Response) -> httpx.MockTransport:
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.method)
+        if len(calls) == 1:
+            raise httpx.RemoteProtocolError("Server disconnected", request=request)
+        return answer
+
+    return httpx.MockTransport(handler)
+
+
+def test_a_get_whose_connection_dropped_is_retried_once() -> None:
+    calls: list[str] = []
+    version = httpx.Response(200, json={"major": 2, "minor": 5, "patch": 0})
+    assert client_for(dropping_once(calls, version)).server_version() == "2.5.0"
+    assert calls == ["GET", "GET"]
+
+
+def test_a_get_or_an_image_whose_connection_drops_twice_is_unreachable() -> None:
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.method)
+        raise httpx.RemoteProtocolError("Server disconnected", request=request)
+
+    with pytest.raises(ImmichError, match="RemoteProtocolError"):
+        client_for(httpx.MockTransport(handler)).server_version()
+    assert len(calls) == 2
+    with pytest.raises(ImmichError, match="RemoteProtocolError"):
+        client_for(httpx.MockTransport(handler)).asset_image(str(uuid.uuid4()), "preview")
+    assert len(calls) == 4
+
+
+def test_a_write_whose_connection_dropped_is_not_retried() -> None:
+    calls: list[str] = []
+    with pytest.raises(ImmichError, match="RemoteProtocolError"):
+        client_for(dropping_once(calls, httpx.Response(200, json=[]))).merge_people([str(uuid.uuid4())])
+    assert calls == ["POST"]
+
+
+def test_an_image_whose_connection_dropped_is_retried_once() -> None:
+    calls: list[str] = []
+    image = httpx.Response(200, content=b"png", headers={"content-type": "image/png"})
+    fetched = client_for(dropping_once(calls, image)).asset_image(str(uuid.uuid4()), "preview")
+    assert fetched.content == b"png"
+    assert calls == ["GET", "GET"]
+
+
+class DroppingBody(httpx.SyncByteStream):
+    def __iter__(self) -> Any:
+        yield b"pn"
+        raise httpx.ReadError("Connection reset")
+
+
+def test_an_image_whose_body_read_dropped_is_fetched_again_once() -> None:
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.method)
+        if len(calls) == 1:
+            return httpx.Response(200, stream=DroppingBody(), headers={"content-type": "image/png"})
+        return httpx.Response(200, content=b"png", headers={"content-type": "image/png"})
+
+    fetched = client_for(httpx.MockTransport(handler)).asset_image(str(uuid.uuid4()), "preview")
+    assert fetched.content == b"png"
+    assert calls == ["GET", "GET"]
+
+
+def test_an_image_fetch_retries_its_send_and_its_body_read_once_each() -> None:
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.method)
+        if len(calls) == 1:
+            raise httpx.RemoteProtocolError("Server disconnected", request=request)
+        if len(calls) == 2:
+            return httpx.Response(200, stream=DroppingBody(), headers={"content-type": "image/png"})
+        return httpx.Response(200, content=b"png", headers={"content-type": "image/png"})
+
+    fetched = client_for(httpx.MockTransport(handler)).asset_image(str(uuid.uuid4()), "preview")
+    assert fetched.content == b"png"
+    assert calls == ["GET", "GET", "GET"]
+
+
+def test_an_image_fetch_without_a_redirect_never_sends_more_than_three_requests() -> None:
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.method)
+        if len(calls) == 1:
+            raise httpx.RemoteProtocolError("Server disconnected", request=request)
+        if len(calls) == 2:
+            return httpx.Response(200, stream=DroppingBody(), headers={"content-type": "image/png"})
+        raise httpx.RemoteProtocolError("Server disconnected", request=request)
+
+    with pytest.raises(ImmichError, match="RemoteProtocolError"):
+        client_for(httpx.MockTransport(handler)).asset_image(str(uuid.uuid4()), "preview")
+    assert calls == ["GET", "GET", "GET"]
+
+
 def test_forbidden_names_immichs_reason() -> None:
     body = {"message": "Missing required permission: queue.read"}
     client = client_for(httpx.MockTransport(lambda _r: httpx.Response(403, json=body)))

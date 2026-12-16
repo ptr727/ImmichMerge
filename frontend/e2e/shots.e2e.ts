@@ -385,13 +385,8 @@ for (const size of sizes) {
       await take("29-orientation-search");
       await page.keyboard.press("Escape");
 
-      await page.getByRole("button", { name: "Import CSV" }).click();
-      const importer = page.getByRole("dialog", { name: "Import proposals" });
-      await importer.getByRole("textbox", { name: "CSV" }).fill(["asset_id,turn,confidence", "not-an-id,90,", `${orientationAsset(15)},90,0.5`].join("\n"));
-      await importer.getByRole("button", { name: "Import" }).click();
-      await importer.getByTestId("import-summary").waitFor();
-      await take("30-orientation-import-result");
-      await importer.getByRole("button", { name: "Close" }).click();
+      await page.getByTestId("schedule-interval").waitFor();
+      await take("30-orientation-automatic-scans");
 
       await suspectCard(page, 1).focus();
       await page.keyboard.press("?");
@@ -504,7 +499,7 @@ for (const size of sizes) {
       await page.unroute("**/api/orientation/fixed?**");
 
       await page.route("**/api/orientation/suspects?**", (route) =>
-        route.fulfill({ json: { total: 0, counts: { source: { duplicates: 0, import: 0, search: 0, flag: 0 }, status: { pending: 0, dismissed: 0, fixed: 0, "partner fixed": 0 } }, suspects: [] } }),
+        route.fulfill({ json: { total: 0, counts: { source: { duplicates: 0, clip: 0, import: 0, search: 0, flag: 0 }, status: { pending: 0, dismissed: 0, fixed: 0, "partner fixed": 0 } }, suspects: [] } }),
       );
       await page.reload();
       await page.getByTestId("suspects-empty").waitFor();

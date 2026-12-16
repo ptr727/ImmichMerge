@@ -11,10 +11,10 @@ export const TURNS: readonly Turn[] = [90, 180, 270];
 export const ANGLES: readonly (0 | Turn)[] = [0, ...TURNS];
 export const DEFAULT_SUSPECT_QUERY: SuspectQuery = { source: null, status: "pending", faces: "any" };
 
-export const SOURCES: readonly SuspectSource[] = ["duplicates", "import", "search", "flag"];
+export const SOURCES: readonly SuspectSource[] = ["duplicates", "clip", "import", "search", "flag"];
 export const STATUSES: readonly SuspectStatus[] = ["pending", "dismissed", "fixed", "partner fixed"];
 
-const sourceLabels: Record<SuspectSource, string> = { duplicates: "Duplicates", import: "Imported", search: "Search", flag: "Flagged" };
+const sourceLabels: Record<SuspectSource, string> = { duplicates: "Duplicates", clip: "CLIP", import: "Imported", search: "Search", flag: "Flagged" };
 const statusLabels: Record<SuspectStatus, string> = { pending: "Pending", dismissed: "Dismissed", fixed: "Fixed", "partner fixed": "Partner fixed" };
 export const FACE_FILTERS: { value: FaceFilter; label: string }[] = [
   { value: "any", label: "Any" },

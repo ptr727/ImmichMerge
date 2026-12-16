@@ -90,6 +90,20 @@ def test_bad_port_rejected_by_name(value: str) -> None:
         load_environment({"PEOPLEMERGE_PORT": value})
 
 
+def test_scan_interval_defaults_and_parses() -> None:
+    assert load_environment({}).scan_interval_hours == 6
+    assert load_environment({"PEOPLEMERGE_SCAN_INTERVAL": "  "}).scan_interval_hours == 6
+    assert load_environment({"PEOPLEMERGE_SCAN_INTERVAL": " 12 "}).scan_interval_hours == 12
+    assert load_environment({"PEOPLEMERGE_SCAN_INTERVAL": "0"}).scan_interval_hours == 0
+    assert load_environment({"PEOPLEMERGE_SCAN_INTERVAL": "168"}).scan_interval_hours == 168
+
+
+@pytest.mark.parametrize("value", ["abc", "-1", "169", "1.5", "6h"])
+def test_bad_scan_interval_rejected_by_name(value: str) -> None:
+    with pytest.raises(ValueError, match="PEOPLEMERGE_SCAN_INTERVAL"):
+        load_environment({"PEOPLEMERGE_SCAN_INTERVAL": value})
+
+
 def test_version_override(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PEOPLEMERGE_VERSION", "9.9.9")
     assert get_version() == "9.9.9"
@@ -113,3 +127,11 @@ def test_a_hand_edit_past_the_cap_keeps_the_last_good_settings(tmp_path: Path) -
     assert store.get().default_distance_cap == 0.4
     assert store.error is not None
     assert "default_distance_cap" in store.error
+
+
+def test_the_machine_learning_url_is_cleaned_and_empty_means_unset() -> None:
+    assert load_environment({"PEOPLEMERGE_ML_URL": " http://ml.example.invalid:3003/ "}).ml_url == (
+        "http://ml.example.invalid:3003"
+    )
+    assert load_environment({"PEOPLEMERGE_ML_URL": "  "}).ml_url is None
+    assert load_environment({}).ml_url is None

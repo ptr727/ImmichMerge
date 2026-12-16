@@ -33,6 +33,7 @@ import httpx
 import psycopg
 
 from immich_people_merge import interrupt
+from immich_people_merge.immich_client import MachineLearningServiceError, choose_ml_url
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tier2_corpus
@@ -64,10 +65,13 @@ TOOL_KEY_PERMISSIONS = [
 # The recognition distance the corpus is recognized at, strict enough that one identity splits into several people.
 MAX_DISTANCE = 0.3
 # Features the run does not need and would only slow down on a CPU.
-DISABLED_FEATURES = (("machineLearning", "clip"), ("machineLearning", "ocr"), ("machineLearning", "duplicateDetection"))
+DISABLED_FEATURES = (("machineLearning", "ocr"), ("machineLearning", "duplicateDetection"))
 IDLE_POLLS = 4
-DATABASE_TESTS = ("tests/test_postgres_source.py",)
+STALLED_POLLS = 24
+DATABASE_TESTS = ("tests/test_postgres_source.py", "tests/test_orientation_database.py")
 FACE_QUEUES = ("faceDetection", "facialRecognition")
+SMART_SEARCH_QUEUE = "smartSearch"
+DELAYED_COUNTS = (*FACE_QUEUES, SMART_SEARCH_QUEUE)
 UPLOAD_WORKERS = 4
 
 
@@ -95,7 +99,8 @@ def wait_until(what: str, check: Callable[[], bool], timeout: float, interval: f
     """Poll a check until it holds, the bound passes, or it raises CheckFailed; report which, and raise unless met.
 
     A connection that is not up yet counts as the condition not holding. A check returns False, or lets
-    httpx.TransportError and psycopg.OperationalError out, for that. Any other failure reaches the caller as it is.
+    httpx.TransportError, psycopg.OperationalError, or MachineLearningServiceError out, for that.
+    Any other failure reaches the caller as it is.
     """
     started = time.monotonic()
     deadline = started + timeout
@@ -111,6 +116,8 @@ def wait_until(what: str, check: Callable[[], bool], timeout: float, interval: f
             break
         except (httpx.TransportError, psycopg.OperationalError) as error:
             detail = type(error).__name__
+        except MachineLearningServiceError as error:
+            detail = str(error)
         if time.monotonic() + interval > deadline:
             break
         time.sleep(interval)
@@ -249,6 +256,7 @@ class Library:
     min_faces: int
     url: str
     database_url: str
+    ml_url: str
     api_key: str
     assets: dict[str, str] = field(default_factory=lambda: {})
     identities: dict[str, dict[str, Any]] = field(default_factory=lambda: {})
@@ -283,6 +291,15 @@ class Immich:
     def ping(self) -> bool:
         response = self.http.get("/api/server/ping")
         return response.status_code == 200 and response.json().get("res") == "pong"
+
+
+def ml_ready(url: str, transport: httpx.BaseTransport | None = None) -> bool:
+    """Hold once the machine-learning service answers its ping, or raise MachineLearningServiceError naming why not.
+
+    A face or smart search job that runs before it does ends at 3.x recorded as completed, with no row written.
+    """
+    choose_ml_url([url], transport=transport)
+    return True
 
 
 def prepare_config(config: dict[str, Any], min_faces: int) -> dict[str, Any]:
@@ -348,43 +365,65 @@ def upload_corpus(immich: Immich, corpus: tier2_corpus.Corpus, paths: dict[str, 
         return {key: future.result() for key, future in futures.items()}
 
 
+def queue_load(queues: list[dict[str, Any]]) -> int:
+    """The jobs still to do: active and waiting in every queue, and delayed in the face and smart search queues.
+
+    A scheduled job of another queue may sit delayed for hours, but a delayed face or smart search job is work to do.
+    A failed job in any queue can hold back a count for good, so it raises CheckFailed naming each such queue.
+    """
+    try:
+        counts = {
+            str(q["name"]): {key: int(q["statistics"][key]) for key in ("active", "waiting", "delayed", "failed")}
+            for q in queues
+        }
+    except (KeyError, TypeError, ValueError) as error:
+        raise CheckFailed(f"GET /api/queues answered a shape the harness does not know: {error!r}") from error
+    if not counts:
+        raise CheckFailed("GET /api/queues answered no queues")
+    failed = {name: c["failed"] for name, c in counts.items() if c["failed"]}
+    if failed:
+        raise CheckFailed(f"jobs failed in the queues: {failed}")
+    return sum(
+        c["active"] + c["waiting"] + (c["delayed"] if name in DELAYED_COUNTS else 0) for name, c in counts.items()
+    )
+
+
 class Drain:
-    """The check that detection and recognition are done: every queue idle and the faces unchanged for several polls."""
+    """The check that the queues are done: every queue idle and the face and embedding counts holding still.
+
+    Immich 3.x records a job that throws as completed, so no failed count names it.
+    Idle queues whose counts stay short of the assets for STALLED_POLLS polls therefore raise CheckFailed.
+    """
 
     def __init__(self, immich: Immich, connection: Callable[[], psycopg.Connection[Any]], assets: int) -> None:
         self._immich = immich
         self._connection = connection
         self._assets = assets
         self._quiet = 0
-        self._last: tuple[int, int] | None = None
+        self._stalled = 0
+        self._last: tuple[int, int, int] | None = None
 
     def __call__(self) -> bool:
-        queues = cast("list[dict[str, Any]]", self._immich.get("/api/queues"))
-        if not queues or not all("statistics" in queue for queue in queues):
-            raise CheckFailed("GET /api/queues answered a shape the harness does not know")
-        # A scheduled job of another queue may sit delayed for hours, but a delayed face job is recognition still to do.
-        busy = sum(
-            int(q["statistics"]["active"])
-            + int(q["statistics"]["waiting"])
-            + (int(q["statistics"]["delayed"]) if q["name"] in FACE_QUEUES else 0)
-            for q in queues
-        )
+        busy = queue_load(cast("list[dict[str, Any]]", self._immich.get("/api/queues")))
         with self._connection() as conn, conn.cursor() as cur:
             cur.execute('SELECT count(*) FROM asset_job_status WHERE "facesRecognizedAt" IS NOT NULL')
             detected = int(cast("tuple[int]", cur.fetchone())[0])
             cur.execute('SELECT count(*) FROM asset_face WHERE "deletedAt" IS NULL')
             faces = int(cast("tuple[int]", cur.fetchone())[0])
-        state = (detected, faces)
-        if busy == 0 and detected >= self._assets and state == self._last:
-            self._quiet += 1
-        else:
-            self._quiet = 0
+            cur.execute("SELECT count(*) FROM smart_search")
+            embedded = int(cast("tuple[int]", cur.fetchone())[0])
+        state = (detected, faces, embedded)
+        steady = busy == 0 and state == self._last
+        complete = detected >= self._assets and embedded >= self._assets
+        self._quiet = self._quiet + 1 if steady and complete else 0
+        self._stalled = self._stalled + 1 if steady and not complete else 0
         self._last = state
+        if self._stalled >= STALLED_POLLS:
+            raise CheckFailed(
+                f"the queues are idle, but only {detected} of {self._assets} assets are recognized "
+                f"and {embedded} are embedded"
+            )
         return self._quiet >= IDLE_POLLS
-
-    def failed_jobs(self) -> dict[str, int]:
-        queues = cast("list[dict[str, Any]]", self._immich.get("/api/queues"))
-        return {str(q["name"]): int(q["statistics"]["failed"]) for q in queues if int(q["statistics"]["failed"])}
 
 
 def name_clusters(
@@ -450,6 +489,7 @@ def run_suite(library: Library, pytest_args: list[str], state_path: Path, timeou
         "PEOPLEMERGE_TEST_IMMICH_URL": library.url,
         "PEOPLEMERGE_TEST_API_KEY": library.api_key,
         "PEOPLEMERGE_TEST_DATABASE_URL": library.database_url,
+        "PEOPLEMERGE_TEST_ML_URL": library.ml_url,
         "PEOPLEMERGE_TEST_IMMICH_VERSION": library.version.reported,
         "PEOPLEMERGE_TEST_MIN_FACES": str(library.min_faces),
         "PEOPLEMERGE_TEST_CORPUS_STATE": str(state_path),
@@ -505,6 +545,7 @@ def one_run(
         stack.up()
         immich_url = f"http://127.0.0.1:{stack.host_port('immich-server', 2283)}"
         database_url = f"postgresql://postgres:{stack.password}@127.0.0.1:{stack.host_port('database', 5432)}/immich"
+        ml_url = f"http://127.0.0.1:{stack.host_port('immich-machine-learning', 3003)}"
         immich = Immich(immich_url)
         wait_until("the server to answer ping", immich.ping, args.start_timeout)
 
@@ -521,6 +562,7 @@ def one_run(
             return True
 
         wait_until("the database schema", database_ready, args.start_timeout)
+        wait_until("the machine-learning service to answer ping", lambda: ml_ready(ml_url), args.start_timeout)
         create_admin(immich)
         config = prepare_config(cast("dict[str, Any]", immich.get("/api/admin/config")), min_faces)
         immich.put("/api/admin/config", config)
@@ -528,15 +570,12 @@ def one_run(
         reported = f"{version['major']}.{version['minor']}.{version['patch']}"
         if reported != spec.reported:
             raise HarnessError(f"the server reports {reported}, not {spec.reported}")
-        library = Library(spec, min_faces, immich_url, database_url, create_tool_key(immich))
+        library = Library(spec, min_faces, immich_url, database_url, ml_url, create_tool_key(immich))
         library.owner_id = str(immich.get("/api/users/me")["id"])
         library.assets = upload_corpus(immich, corpus, paths)
         log(f"uploaded {len(library.assets)} images")
         drain = Drain(immich, connect, len(library.assets))
-        wait_until("detection and recognition to drain", drain, args.drain_timeout, interval=5.0)
-        failed = drain.failed_jobs()
-        if failed:
-            raise HarnessError(f"jobs failed in the queues: {failed}")
+        wait_until("detection, recognition, and smart search to drain", drain, args.drain_timeout, interval=5.0)
         library.portraits = {image.key: image.identities[0] for image in corpus.images if image.is_portrait}
         library.identities = name_clusters(connect, immich, corpus, library.assets)
         with tempfile.TemporaryDirectory(prefix="ipm-tier2-state-") as scratch:
@@ -611,10 +650,16 @@ def build_parser(versions: dict[str, VersionSpec]) -> argparse.ArgumentParser:
         help="minimum recognized faces; repeatable (default: 1 and 3)",
     )
     parser.add_argument(
-        "--start-timeout", type=float, default=600.0, help="bound on the server and database coming up, in seconds"
+        "--start-timeout",
+        type=float,
+        default=600.0,
+        help="bound on the server, database, and machine-learning service coming up, in seconds",
     )
     parser.add_argument(
-        "--drain-timeout", type=float, default=1800.0, help="bound on detection and recognition finishing, in seconds"
+        "--drain-timeout",
+        type=float,
+        default=1800.0,
+        help="bound on detection, recognition, and smart search finishing, in seconds",
     )
     parser.add_argument("--suite-timeout", type=float, default=900.0, help="bound on one pytest run, in seconds")
     parser.add_argument(

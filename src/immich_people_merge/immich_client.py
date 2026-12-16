@@ -1,16 +1,30 @@
 """The only module that knows Immich REST routes."""
 
+import json
 import uuid
-from collections.abc import Generator, Iterator
+from collections.abc import Callable, Generator, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, cast
 
 import httpx
+import numpy as np
+from numpy.typing import NDArray
+
+from immich_people_merge.config import clean_url
 
 # Reads answer quickly, while a merge or a face reassignment can run for minutes inside Immich.
 READ_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 WRITE_TIMEOUT = httpx.Timeout(10.0, connect=5.0, read=300.0)
+ML_ENCODE_TIMEOUT = httpx.Timeout(10.0, connect=5.0, read=120.0)
+"""A first encode can load or download the model, which takes far longer than a read."""
+DROPPED_CONNECTION = (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError)
+"""A connection dropped under a request, unlike a refused connection or a timeout."""
+IMMICH_LIMITS = httpx.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=2.0)
+"""Immich's server closes a connection idle for 5 seconds by default, so the pool drops one well before."""
+ML_LIMITS = httpx.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=1.0)
+"""The machine-learning service closes a connection idle for 2 seconds by default, so the pool drops one before."""
 IMAGE_SIZES = ("thumbnail", "preview", "fullsize")
 # Immich takes a smart search size of 1 to 1000.
 SMART_SEARCH_MAX = 1000
@@ -24,6 +38,18 @@ class ImmichError(Exception):
     def __init__(self, message: str, status: int | None = None) -> None:
         super().__init__(message)
         self.status = status
+
+
+class MachineLearningError(Exception):
+    """A failure talking to Immich's machine-learning service."""
+
+
+class MachineLearningAssetError(MachineLearningError):
+    """The service refused one image with a 4xx answer, so the caller skips that asset and goes on."""
+
+
+class MachineLearningServiceError(MachineLearningError):
+    """The service failed: a 5xx, no connection, a timeout, or an answer that is no embedding. A scan ends."""
 
 
 def has_permission(permissions: list[str] | None, permission: str) -> bool:
@@ -66,6 +92,14 @@ def check_uuid(value: str, what: str) -> str:
     return parsed
 
 
+def retry_dropped(send: Callable[[], httpx.Response]) -> httpx.Response:
+    """Send an idempotent request, once more where its connection dropped, as a server closing a pooled one does."""
+    try:
+        return send()
+    except DROPPED_CONNECTION:
+        return send()
+
+
 class ImmichClient:
     """Thin Immich client; every route the tool calls is named here and nowhere else."""
 
@@ -73,7 +107,9 @@ class ImmichClient:
         headers = {"Accept": "application/json"}
         if api_key:
             headers["x-api-key"] = api_key
-        self._http = httpx.Client(base_url=base_url, headers=headers, timeout=READ_TIMEOUT, transport=transport)
+        self._http = httpx.Client(
+            base_url=base_url, headers=headers, timeout=READ_TIMEOUT, limits=IMMICH_LIMITS, transport=transport
+        )
 
     def close(self) -> None:
         """Release the connection pool."""
@@ -82,9 +118,12 @@ class ImmichClient:
     def _send(
         self, method: str, path: str, body: object = None, timeout: httpx.Timeout = READ_TIMEOUT, expected: int = 200
     ) -> httpx.Response:
-        try:
+        def send() -> httpx.Response:
             # The httpx library sends no body for json=None.
-            response = self._http.request(method, path, json=body, timeout=timeout)
+            return self._http.request(method, path, json=body, timeout=timeout)
+
+        try:
+            response = retry_dropped(send) if method == "GET" else send()
         except httpx.HTTPError as error:
             raise ImmichError(f"Immich is unreachable: {type(error).__name__}") from error
         _raise_for_status(response, path, expected=expected)
@@ -98,7 +137,9 @@ class ImmichClient:
             raise ImmichError(f"Immich returned invalid JSON for {path}") from error
 
     @contextmanager
-    def _open_image(self, asset_id: str, size: str, edited: bool = False) -> Generator[httpx.Response]:
+    def _open_image(
+        self, asset_id: str, size: str, edited: bool = False, retry_send: bool = True
+    ) -> Generator[httpx.Response]:
         """Stream an asset image, unedited unless `edited`, following redirects that stay on Immich's own origin."""
         if size not in IMAGE_SIZES:
             raise ValueError(f"size must be one of {', '.join(IMAGE_SIZES)}")
@@ -109,7 +150,8 @@ class ImmichClient:
         )
         for _ in range(MAX_REDIRECTS + 1):
             try:
-                response = self._http.send(request, stream=True)
+                send = partial(self._http.send, request, stream=True)
+                response = retry_dropped(send) if retry_send else send()
             except httpx.HTTPError as error:
                 raise ImmichError(f"Immich is unreachable: {type(error).__name__}") from error
             if response.status_code not in REDIRECT_STATUSES:
@@ -131,13 +173,26 @@ class ImmichClient:
             response.close()
 
     def asset_image(self, asset_id: str, size: str, edited: bool = False) -> ImageBytes:
-        """Fetch an asset image at one size, the edited one when `edited`; only HTTP 200 counts as an image."""
-        with self._open_image(asset_id, size, edited) as response:
-            try:
+        """Fetch an asset image at one size, the edited one when `edited`; only HTTP 200 counts as an image.
+
+        The first fetch retries each send once.
+        A dropped read of the image body starts a second fetch, which retries no send.
+        An error body is never refetched.
+        Without a redirect the two fetches send at most three requests.
+        """
+
+        def fetch(retry_send: bool) -> ImageBytes:
+            with self._open_image(asset_id, size, edited, retry_send) as response:
                 content = response.read()
-            except httpx.HTTPError as error:
-                raise ImmichError(f"Immich is unreachable: {type(error).__name__}") from error
-            return ImageBytes(content, response.headers.get("content-type", "application/octet-stream"))
+                return ImageBytes(content, response.headers.get("content-type", "application/octet-stream"))
+
+        try:
+            try:
+                return fetch(True)
+            except DROPPED_CONNECTION:
+                return fetch(False)
+        except httpx.HTTPError as error:
+            raise ImmichError(f"Immich is unreachable: {type(error).__name__}") from error
 
     @contextmanager
     def stream_asset_image(
@@ -309,6 +364,102 @@ class ImmichClient:
                 raise ImmichError(f"Immich returned an unexpected body for {path}")
             ids.append(asset_id)
         return ids
+
+
+class MachineLearningClient:
+    """The machine-learning service's two routes, bound to its URL, sending no credential since it checks none."""
+
+    def __init__(self, base_url: str, transport: httpx.BaseTransport | None = None) -> None:
+        try:
+            self._http = httpx.Client(base_url=base_url, timeout=READ_TIMEOUT, limits=ML_LIMITS, transport=transport)
+        except httpx.InvalidURL as error:
+            raise MachineLearningServiceError(f"The service URL {base_url!r} is not a valid URL") from error
+
+    def close(self) -> None:
+        """Release the connection pool."""
+        self._http.close()
+
+    def ping(self) -> None:
+        """Check that the service answers `pong`, within the read timeout."""
+        try:
+            response = self._http.get("/ping")
+        except httpx.HTTPError as error:
+            raise MachineLearningServiceError(f"The service is unreachable: {type(error).__name__}") from error
+        if response.status_code != 200 or response.text.strip().strip('"') != "pong":
+            raise MachineLearningServiceError(f"The service answered HTTP {response.status_code} to its ping")
+
+    def encode(self, image_bytes: bytes, model_name: str) -> NDArray[np.float32]:
+        """Encode one image with the CLIP visual model and return its embedding as a float32 vector.
+
+        A 4xx answer raises `MachineLearningAssetError`. Any other failure raises `MachineLearningServiceError`.
+        A dropped connection is retried once, since the service may close a pooled connection as it is reused.
+        The embedding's dimension is the caller's to check.
+        """
+        entries = json.dumps({"clip": {"visual": {"modelName": model_name}}})
+        try:
+            response = retry_dropped(lambda: self._predict(entries, image_bytes))
+        except httpx.HTTPError as error:
+            raise MachineLearningServiceError(f"The service is unreachable: {type(error).__name__}") from error
+        if 400 <= response.status_code < 500:
+            raise MachineLearningAssetError(f"The service refused the image with HTTP {response.status_code}")
+        if response.status_code != 200:
+            raise MachineLearningServiceError(f"The service answered HTTP {response.status_code}")
+        return _parse_embedding(response)
+
+    def _predict(self, entries: str, image_bytes: bytes) -> httpx.Response:
+        return self._http.post(
+            "/predict",
+            data={"entries": entries},
+            files={"image": ("image", image_bytes, "application/octet-stream")},
+            timeout=ML_ENCODE_TIMEOUT,
+        )
+
+
+def _parse_embedding(response: httpx.Response) -> NDArray[np.float32]:
+    """The `clip` field of a predict answer, a string holding a JSON array, as a vector of numbers."""
+    try:
+        body = response.json()
+        raw = cast("dict[str, Any]", body)["clip"]
+        values = json.loads(raw)
+    except (ValueError, KeyError, TypeError) as error:
+        raise MachineLearningServiceError("The service's answer holds no parseable embedding") from error
+    if (
+        not isinstance(values, list)
+        or not values
+        or not all(isinstance(item, (int, float)) for item in cast("list[object]", values))
+    ):
+        raise MachineLearningServiceError("The service's answer is not a non-empty array of numbers")
+    return np.asarray(cast("list[float]", values), dtype=np.float32)
+
+
+def choose_ml_url(
+    configured: Sequence[str], override: str | None = None, transport: httpx.BaseTransport | None = None
+) -> str:
+    """The service URL a scan uses, trailing slashes removed.
+
+    A non-blank override is the only candidate. Otherwise the configured URLs are tried in order and the first
+    whose ping answers wins. The error names every URL tried with its own reason.
+    """
+    forced = clean_url(override)
+    candidates = [forced] if forced else [url for url in map(clean_url, configured) if url]
+    if not candidates:
+        raise MachineLearningServiceError("No machine-learning service URL is configured")
+    failures: list[str] = []
+    for url in candidates:
+        try:
+            client = MachineLearningClient(url, transport)
+        except MachineLearningError:
+            failures.append(f"{url} (not a valid URL)")
+            continue
+        try:
+            client.ping()
+        except MachineLearningError as error:
+            failures.append(f"{url} ({error})")
+            continue
+        finally:
+            client.close()
+        return url
+    raise MachineLearningServiceError(f"No machine-learning service answered at: {', '.join(failures)}")
 
 
 def _edit_list(body: dict[str, Any], path: str) -> list[dict[str, Any]]:

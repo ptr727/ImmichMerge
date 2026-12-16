@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from typing import LiteralString
+from typing import Any, LiteralString
 
 import psycopg
 
@@ -37,9 +37,20 @@ REQUIRED: dict[str, list[str]] = {
         "livePhotoVideoId",
         "originalFileName",
         "duplicateId",
+        "createdAt",
     ],
     "asset_edit": ["assetId", "action", "parameters", "sequence"],
 }
+
+OPTIONAL: dict[str, list[str]] = {"smart_search": ["assetId", "embedding"]}
+"""Columns the CLIP detector's reads name, kept out of REQUIRED so an older role still passes the check.
+
+The schema tests hold the queries to this list. At runtime only the table's presence and grant are checked.
+"""
+
+SMART_SEARCH_GRANTED = "granted"
+SMART_SEARCH_MISSING = "missing"
+SMART_SEARCH_NOT_GRANTED = "not_granted"
 
 COLUMNS_SQL = (
     "SELECT table_name, column_name FROM information_schema.columns "
@@ -113,11 +124,12 @@ ROTATE_EDITS_SQL: LiteralString = (
 # Each is on the timeline, not trashed, and has recorded dimensions.
 # None is a live photo or has a GIF or SVG file name, since Immich refuses an edit to either.
 # The doubled percent sign is a literal one, since every query here runs with parameters.
-_ORIENTATION_IMAGES: LiteralString = (
-    "FROM asset WHERE asset.\"ownerId\" = %s AND asset.type = 'IMAGE' AND asset.visibility = 'timeline' "
+ORIENTATION_CONDITIONS: LiteralString = (
+    "asset.\"ownerId\" = %s AND asset.type = 'IMAGE' AND asset.visibility = 'timeline' "
     'AND asset."deletedAt" IS NULL AND asset."livePhotoVideoId" IS NULL AND asset.width > 0 AND asset.height > 0 '
     "AND lower(asset.\"originalFileName\") NOT LIKE '%%.gif' AND lower(asset.\"originalFileName\") NOT LIKE '%%.svg'"
 )
+_ORIENTATION_IMAGES: LiteralString = "FROM asset WHERE " + ORIENTATION_CONDITIONS
 _ORIENTATION_COLUMNS: LiteralString = "asset.id::text, asset.width::integer, asset.height::integer"
 
 # The images among the given ids that the Orientation tab may queue, with each one's size after orientation and edits.
@@ -125,6 +137,8 @@ _ORIENTATION_COLUMNS: LiteralString = "asset.id::text, asset.width::integer, ass
 ORIENTATION_ASSETS_SQL: LiteralString = (
     "SELECT " + _ORIENTATION_COLUMNS + " " + _ORIENTATION_IMAGES + " AND asset.id = ANY(%s::uuid[])"
 )
+
+ORIENTATION_NEWEST_SQL: LiteralString = 'SELECT max(asset."createdAt") ' + _ORIENTATION_IMAGES
 
 # Every image the Orientation tab may queue that sits in an Immich duplicate group, with its group, by group.
 # The owner is the only parameter.
@@ -165,6 +179,38 @@ ASSET_FACES_SQL: LiteralString = (
     'ORDER BY asset_face."assetId", asset_face.id'
 )
 
+_SMART_SEARCH_ASSETS: LiteralString = (
+    'FROM asset JOIN smart_search ON smart_search."assetId" = asset.id WHERE '
+    + ORIENTATION_CONDITIONS
+    + ' AND NOT EXISTS (SELECT 1 FROM asset_edit WHERE asset_edit."assetId" = asset.id)'
+)
+"""The admitted assets the CLIP detector scores, with a smart_search row and no edit, since an edit can postdate it.
+
+The owner is the first parameter, and each query built on this adds its own after it.
+"""
+SMART_SEARCH_COUNT_SQL: LiteralString = "SELECT count(*) " + _SMART_SEARCH_ASSETS
+
+SMART_SEARCH_SAMPLE_SQL: LiteralString = (
+    "SELECT asset.id::text " + _SMART_SEARCH_ASSETS + " ORDER BY md5(asset.id::text || %s), asset.id LIMIT %s"
+)
+"""A sample ordered by a hash of each id and the seed, so one seed repeats. The parameters are owner, seed, size."""
+
+SMART_SEARCH_COPY_SQL: LiteralString = (
+    "COPY (SELECT asset.id::text, smart_search.embedding::real[] " + _SMART_SEARCH_ASSETS + ") "
+    "TO STDOUT (FORMAT BINARY)"
+)
+"""One binary COPY row per asset: its id as text, then its embedding as `real[]`, to which both vector types cast."""
+SMART_SEARCH_BY_ID_COPY_SQL: LiteralString = (
+    "COPY (SELECT asset.id::text, smart_search.embedding::real[] "
+    + _SMART_SEARCH_ASSETS
+    + " AND asset.id = ANY(%s::uuid[])) TO STDOUT (FORMAT BINARY)"
+)
+"""The same rows for the named assets. The parameters are the owner and the asset ids."""
+
+SMART_SEARCH_PRESENT_SQL: LiteralString = "SELECT to_regclass('smart_search') IS NOT NULL"
+SMART_SEARCH_GRANT_SQL: LiteralString = "SELECT has_table_privilege('smart_search', 'SELECT')"
+"""It errors on an absent table, so it runs only after the presence read says the table is there."""
+
 COUNTS_SQL: dict[str, LiteralString] = {
     "faces": "SELECT count(*) " + VISIBLE_FACES,
     "people": "SELECT count(*) FROM person",
@@ -182,6 +228,7 @@ class DatabaseStatus:
     missing: list[str] = field(default_factory=lambda: [])
     counts: dict[str, int] = field(default_factory=lambda: {})
     error: str | None = None
+    smart_search: str | None = None
 
 
 def find_missing(listing: Iterable[tuple[str, str]]) -> list[str]:
@@ -196,6 +243,26 @@ def find_missing(listing: Iterable[tuple[str, str]]) -> list[str]:
             continue
         missing.extend(f"{table}.{column}" for column in columns if column not in present[table])
     return missing
+
+
+def smart_search_state(present: bool, granted: bool) -> str:
+    """The optional `smart_search` entry: granted, missing, or not granted. A table that is absent is never granted."""
+    if not present:
+        return SMART_SEARCH_MISSING
+    return SMART_SEARCH_GRANTED if granted else SMART_SEARCH_NOT_GRANTED
+
+
+def check_smart_search(cur: psycopg.Cursor[Any]) -> str:
+    """Read the presence of `smart_search`, then its grant where it is present."""
+    cur.execute(SMART_SEARCH_PRESENT_SQL)
+    row = cur.fetchone()
+    present = bool(row and row[0])
+    granted = False
+    if present:
+        cur.execute(SMART_SEARCH_GRANT_SQL)
+        row = cur.fetchone()
+        granted = bool(row and row[0])
+    return smart_search_state(present, granted)
 
 
 def connect_read_only(url: str) -> psycopg.Connection:
@@ -220,6 +287,7 @@ def check_database(url: str | None) -> DatabaseStatus:
                 cur.execute(COLUMNS_SQL, (list(REQUIRED),))
                 status.missing = find_missing((str(row[0]), str(row[1])) for row in cur.fetchall())
                 status.schema_ok = not status.missing
+                status.smart_search = check_smart_search(cur)
                 if status.schema_ok:
                     for name, sql in COUNTS_SQL.items():
                         cur.execute(sql)

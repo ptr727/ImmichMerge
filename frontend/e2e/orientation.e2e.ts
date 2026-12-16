@@ -430,7 +430,7 @@ test.describe("Orientation tab", () => {
     await page.unroute("**/api/orientation/detection");
   });
 
-  test("the source actions queue what the scan, the smart search, and an import find", async ({ page }) => {
+  test("the source actions queue what the scan and the smart search find", async ({ page }) => {
     await openOrientation(page, SMALL);
 
     await page.getByRole("button", { name: "Scan duplicates" }).click();
@@ -455,19 +455,25 @@ test.describe("Orientation tab", () => {
     await expect(suspectCard(page, 13)).toBeVisible();
     await expect(suspectCard(page, 15)).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Import CSV" }).click();
-    const importer = page.getByRole("dialog", { name: "Import proposals" });
-    const csv = ["asset_id,turn,confidence", `${orientationAsset(14)},90,0.64`, "not-an-id,90,", `${orientationAsset(15)},90,0.5`].join("\n");
-    await importer.getByRole("textbox", { name: "CSV" }).fill(csv);
-    await importer.getByRole("button", { name: "Import" }).click();
-    await expect(importer.getByTestId("import-summary")).toHaveText(/^Import: .*, 2 rows rejected\.$/);
-    const rejected = importer.getByRole("table", { name: "Rejected rows" });
-    await expect(rejected.locator("tbody tr")).toHaveCount(2);
-    await expect(rejected).toContainText("not-an-id");
-    await expect(rejected).toContainText(orientationAsset(15));
-    await importer.getByRole("button", { name: "Close" }).click();
-    await orientationFilter(page, "Source", /^Imported/);
-    await expect(suspectCard(page, 14).getByRole("button", { name: "Turn 90° clockwise (key 2)" }).getByTestId("proposed-mark")).toBeVisible();
-    await expect(suspectCard(page, 14)).toContainText("0.64");
+    await expect(page.getByRole("button", { name: "Import CSV" })).toHaveCount(0);
+  });
+
+  test("the CLIP scan control shows its idle state and the reason a start is refused", async ({ page }) => {
+    await openOrientation(page, SMALL);
+    const clip = page.getByTestId("clip-scan");
+    await expect(clip.getByTestId("clip-state")).toHaveText("Idle");
+    await expect(clip.getByRole("button", { name: "Start CLIP scan" })).toBeEnabled();
+    await expect(clip.getByRole("button", { name: "Stop CLIP scan" })).toBeDisabled();
+    await expect(clip.getByRole("alert")).toHaveCount(0);
+    await clip.getByRole("button", { name: "Start CLIP scan" }).click();
+    await expect(clip.getByTestId("clip-request-error")).toContainText("Starting the CLIP scan failed: No database URL is configured");
+    await expect(clip.getByRole("button", { name: "Start CLIP scan" })).toBeEnabled();
+  });
+
+  test("the automatic scans area shows the schedule beside the manual actions", async ({ page }) => {
+    await openOrientation(page, SMALL);
+    const automatic = page.getByTestId("automatic-scans");
+    await expect(automatic.getByTestId("schedule-interval")).toHaveText("off");
+    await expect(automatic.getByRole("button", { name: "Scan now" })).toBeEnabled();
   });
 });

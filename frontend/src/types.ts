@@ -41,6 +41,7 @@ export interface Status {
     reachable: boolean;
     schema_ok: boolean;
     missing: string[];
+    smart_search?: "granted" | "missing" | "not_granted";
     counts: Record<string, number>;
     error: string | null;
   };
@@ -308,7 +309,7 @@ export type ActiveRun = MergeRun | OrientationRun | HeldRun;
 export type OtherRun = Exclude<ActiveRun, MergeRun>;
 
 // The Orientation tab (docs/DESIGN.md section 14).
-export type SuspectSource = "duplicates" | "import" | "search" | "flag";
+export type SuspectSource = "duplicates" | "clip" | "import" | "search" | "flag";
 export type SuspectStatus = "pending" | "dismissed" | "fixed" | "partner fixed";
 export type FaceFilter = "any" | "at-most-one" | "none";
 // A clockwise quarter turn that makes the photo upright as its edited preview shows it.
@@ -373,11 +374,60 @@ export interface SearchResult {
   kept: number;
 }
 
-export interface ImportResult {
+export interface SearchStep extends SearchResult {
+  prompt: string;
+}
+
+export interface TickSteps {
+  duplicates?: ScanResult | { skipped: string };
+  search?: SearchStep[];
+  clip?: ClipScanState | { skipped: string };
+}
+
+export type ClipState = "idle" | "running" | "finished" | "stopped" | "failed";
+
+export type ClipPhase = "checking" | "training" | "scoring" | "confirming";
+
+export interface ClipClassifier {
+  model: string;
+  version: string;
+  holdout_accuracy: number;
+}
+
+export interface ClipModelCheck {
+  answers: number;
+  median_cosine: number | null;
+  below_floor_share: number | null;
+}
+
+export interface ClipScanState {
+  state: ClipState;
+  phase: ClipPhase | null;
+  done: number;
+  total: number;
   added: number;
   updated: number;
   kept: number;
-  rejected: { line: number; asset_id: string; reason: string }[];
+  unscored: number;
+  error: string | null;
+  classifier: ClipClassifier | null;
+  model_check: ClipModelCheck | null;
+}
+
+export interface Tick {
+  started_at: string;
+  finished_at: string;
+  outcome: "ran" | "skipped" | "failed";
+  reason: string | null;
+  busy_check: boolean | null;
+  steps: TickSteps;
+}
+
+export interface Schedule {
+  interval_hours: number;
+  next_run_at: string | null;
+  running: boolean;
+  last: Tick | null;
 }
 
 export interface StatusChange {

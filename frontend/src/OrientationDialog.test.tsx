@@ -319,8 +319,11 @@ describe("EditConfirm", () => {
     refusal = 403;
     fireEvent.click(screen.getByRole("button", { name: "Apply 1 turn" }));
     await waitFor(() => expect(screen.getByTestId("edit-refusal").textContent).toBe("Immich 9.0.0 is untested"));
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(onCancel).toHaveBeenCalledTimes(1);
+    // The refusal text can commit before the effect that re-binds Esc to onCancel runs, so press until a press lands.
+    await waitFor(() => {
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(onCancel).toHaveBeenCalledTimes(1);
+    });
   });
 });
 

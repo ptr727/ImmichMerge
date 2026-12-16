@@ -8,11 +8,9 @@ The fixed list and the face detection request (section 14, Then Faces) follow a 
 The request holds the run slot while it sends, and journals each chunk in `immich_job_requests` before it is sent.
 """
 
-import csv
 import hashlib
 import io
 import json
-import math
 import sqlite3
 import threading
 import time
@@ -38,6 +36,7 @@ from immich_people_merge.immich_schema import (
     ASSET_FACES_SQL,
     DUPLICATE_IMAGES_SQL,
     ORIENTATION_ASSETS_SQL,
+    ORIENTATION_NEWEST_SQL,
     connect_read_only,
 )
 from immich_people_merge.media import CLOCKWISE, plan_crop
@@ -47,15 +46,17 @@ from immich_people_merge.state import EditChange, NewChange, Proposal, Suspect
 from immich_people_merge.tested_versions import stores_pre_edit, write_refusal
 from immich_people_merge.workbench import journal_space, journaled_by, matching_change
 
-Source = Literal["duplicates", "import", "search", "flag"]
+Source = Literal["duplicates", "clip", "import", "search", "flag"]
 Status = Literal["pending", "dismissed", "fixed", "partner fixed"]
 FaceFilter = Literal["any", "at-most-one", "none"]
 
-SOURCES: tuple[Source, ...] = ("duplicates", "import", "search", "flag")
+SOURCES: tuple[Source, ...] = ("duplicates", "clip", "import", "search", "flag")
 STATUSES: tuple[Status, ...] = ("pending", "dismissed", "fixed", "partner fixed")
 TURNS = (90, 180, 270)
-IMPORT_HEADER = ["asset_id", "turn", "confidence"]
-IMPORT_MAX_ROWS = 100_000
+ASSET_IDS_MAX = 100_000
+BUSY_QUEUES = ("thumbnailGeneration", "metadataExtraction", "smartSearch", "faceDetection", "duplicateDetection")
+SEARCH_PRESETS = ("a photo rotated sideways", "an upside-down photo")
+SEARCH_PRESET_LIMIT = 200
 COMPARE_EDGE = 32
 NOT_ADMITTED = (
     "not an image the Orientation tab can turn: it must be the key owner's image, on the timeline, not trashed, "
@@ -127,6 +128,10 @@ class SuspectSession(Protocol):
 
     def admitted(self, asset_ids: Sequence[str]) -> dict[str, tuple[int, int]]:
         """The images among the ids a source may queue, each with its width and height."""
+        ...
+
+    def newest_created_at(self) -> datetime | None:
+        """The newest creation time among the owner's admitted images, on Immich's clock, None where there is none."""
         ...
 
     def duplicate_images(self) -> list[DuplicateImage]:
@@ -208,6 +213,10 @@ class _PostgresSession:
         rows = self._conn.execute(ORIENTATION_ASSETS_SQL, (self._owner, list(asset_ids))).fetchall()
         return {str(row[0]): (int(row[1]), int(row[2])) for row in rows}
 
+    def newest_created_at(self) -> datetime | None:
+        row = self._conn.execute(ORIENTATION_NEWEST_SQL, (self._owner,)).fetchone()
+        return None if row is None or row[0] is None else cast("datetime", row[0])
+
     def duplicate_images(self) -> list[DuplicateImage]:
         rows = self._conn.execute(DUPLICATE_IMAGES_SQL, (self._owner,)).fetchall()
         return [DuplicateImage(str(row[0]), int(row[1]), int(row[2]), str(row[3])) for row in rows]
@@ -230,6 +239,19 @@ class _PostgresSession:
         return found
 
 
+def resolve_owner_id(resolve: Callable[[], str]) -> str:
+    """The key's owner id, or a `ReadFailedError` saying why it could not be looked up."""
+    try:
+        return check_uuid(resolve(), "the owner id")
+    except (OwnerLookupError, ValueError) as error:
+        raise ReadFailedError(str(error)) from error
+
+
+def database_failure(error: psycopg.Error) -> ReadFailedError:
+    """The one read failure a database outage becomes, so every read of Immich's database words it alike."""
+    return ReadFailedError(f"Reading Immich's database failed: {type(error).__name__}")
+
+
 class PostgresSuspectReads:
     """The production reads, over a read-only session for the key's owner.
 
@@ -243,15 +265,12 @@ class PostgresSuspectReads:
 
     @contextmanager
     def open(self) -> Generator[SuspectSession]:
-        try:
-            owner = check_uuid(self._resolve(), "the owner id")
-        except (OwnerLookupError, ValueError) as error:
-            raise ReadFailedError(str(error)) from error
+        owner = resolve_owner_id(self._resolve)
         try:
             with connect_read_only(self._url) as conn:
                 yield _PostgresSession(conn, owner)
         except psycopg.Error as error:
-            raise ReadFailedError(f"Reading Immich's database failed: {type(error).__name__}") from error
+            raise database_failure(error) from error
 
 
 def fixed_assets(changes: Mapping[str, Sequence[EditChange]], edits: Mapping[str, Edits]) -> set[str]:
@@ -362,6 +381,16 @@ def detection_running(queues: list[dict[str, Any]]) -> bool:
     return any(row["running"] for row in queue_rows(queues) if row["name"] == "faceDetection")
 
 
+def busy_queues(queues: list[dict[str, Any]]) -> list[str]:
+    """The names of the queues whose work a scheduled scan waits for, active, waiting, or held by a pause."""
+    held: set[object] = set()
+    for queue in queues:
+        stats = cast("dict[str, Any]", queue.get("statistics") or {})
+        if stats.get("paused"):
+            held.add(queue.get("name"))
+    return [row["name"] for row in queue_rows(queues, BUSY_QUEUES) if row["running"] or row["name"] in held]
+
+
 def _gray_square(image: Image.Image) -> NDArray[np.float32]:
     return np.asarray(image.convert("L").resize((COMPARE_EDGE, COMPARE_EDGE), Image.Resampling.BOX), dtype=np.float32)
 
@@ -437,86 +466,7 @@ def _check_ids(asset_ids: Sequence[str]) -> list[str]:
         raise SuspectError(422, str(error)) from error
 
 
-@dataclass(frozen=True)
-class _ImportRow:
-    line: int
-    asset_id: str
-    turn: int
-    confidence: float | None
-
-
-def _parse_turn(value: str) -> int | None:
-    text = value.strip()
-    return int(text) if text in ("90", "180", "270") else None
-
-
-def _parse_confidence(value: str) -> tuple[bool, float | None]:
-    """Whether the value is a valid confidence, and the confidence, None where it is blank."""
-    text = value.strip()
-    if not text:
-        return True, None
-    try:
-        confidence = float(text)
-    except ValueError:
-        return False, None
-    return math.isfinite(confidence) and 0 <= confidence <= 1, confidence
-
-
-def parse_import(text: str) -> tuple[list[_ImportRow], list[dict[str, Any]]]:
-    """The valid rows of an imported CSV and each rejected row with its reason, checked before any read.
-
-    A missing header or more than `IMPORT_MAX_ROWS` rows refuses the whole import.
-    """
-    reader = csv.reader(io.StringIO(text), strict=True)
-    valid: list[_ImportRow] = []
-    rejected: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    header: list[str] | None = None
-    rows = 0
-    try:
-        for fields in reader:
-            if not fields or all(not field.strip() for field in fields):
-                continue
-            if header is None:
-                header = [field.strip().lstrip("\ufeff").strip() for field in fields]
-                if header != IMPORT_HEADER:
-                    raise SuspectError(422, "The CSV must start with the header asset_id,turn,confidence")
-                continue
-            rows += 1
-            if rows > IMPORT_MAX_ROWS:
-                raise SuspectError(422, f"The CSV holds more than {IMPORT_MAX_ROWS:,} rows")
-            reason, row = _parse_row(reader.line_num, fields, seen)
-            if row is None:
-                rejected.append({"line": reader.line_num, "asset_id": fields[0].strip(), "reason": reason})
-            else:
-                seen.add(row.asset_id)
-                valid.append(row)
-    except csv.Error as error:
-        raise SuspectError(422, f"The CSV cannot be read: {error}") from error
-    if header is None:
-        raise SuspectError(422, "The CSV must start with the header asset_id,turn,confidence")
-    return valid, rejected
-
-
-def _parse_row(line: int, fields: list[str], seen: set[str]) -> tuple[str, _ImportRow | None]:
-    if len(fields) not in (2, 3):
-        return "the row must hold asset_id, turn, and an optional confidence", None
-    try:
-        asset_id = check_uuid(fields[0].strip(), "asset_id")
-    except ValueError:
-        return "asset_id is not a UUID", None
-    if asset_id in seen:
-        return "the asset is on an earlier row", None
-    turn = _parse_turn(fields[1])
-    if turn is None:
-        return "turn must be the integer 90, 180, or 270", None
-    valid, confidence = _parse_confidence(fields[2] if len(fields) == 3 else "")
-    if not valid:
-        return "confidence must be a number from 0 to 1", None
-    return "", _ImportRow(line, asset_id, turn, confidence)
-
-
-def _utc_now() -> datetime:
+def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
@@ -583,7 +533,7 @@ class Orientation:
         reads: SuspectReads,
         client: Callable[[], OrientationClient],
         environment: RunEnvironment | None = None,
-        clock: Callable[[], datetime] = _utc_now,
+        clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self._config_dir = config_dir
         self._reads = reads
@@ -1133,6 +1083,11 @@ class Orientation:
         warn = _detection_may_run(running, [] if last is None else [last], self._clock())
         return {"running": running, "last_request_at": last, "warn": warn}
 
+    def newest_created_at(self) -> datetime | None:
+        """The newest creation time among the owner's admitted images, on Immich's clock, for the scan watermark."""
+        with self._reads.open() as session:
+            return session.newest_created_at()
+
     def scan_duplicates(self) -> dict[str, Any]:
         """Queue both copies of each duplicate pair with swapped sizes, linked, each with the turn that matches."""
         if not self._scan_lock.acquire(blocking=False):
@@ -1179,12 +1134,25 @@ class Orientation:
             "error": error,
         }
 
-    def search(self, prompt: str, limit: int) -> dict[str, Any]:
-        """Queue the images a smart search ranks first, with no proposed turn."""
+    def turn_takers(self, asset_ids: Sequence[str]) -> tuple[list[str], set[str]]:
+        """The ids whose queue row could take a proposed turn, in order, and the live set of fixed assets among them.
+
+        A candidate with no row, or a pending row with no turn, takes one. The CLIP scan confirms only those.
+        """
+        rows = {row.asset_id: row for row in state.suspects(self._config_dir)}
+        with self._reads.open() as session:
+            fixed = self._fixed(session, set(asset_ids))
+        return [asset_id for asset_id in asset_ids if _takes_turn(rows.get(asset_id), asset_id, fixed)], fixed
+
+    def search(self, prompt: str, limit: int, search_filter: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Queue the images a smart search ranks first, with no proposed turn.
+
+        `search_filter` is Immich's smart search filter, which the scheduled scans use to limit it to new assets.
+        """
         mark = state.change_mark(self._config_dir)
         client = self._client()
         try:
-            found = client.smart_search(prompt, limit)
+            found = client.smart_search(prompt, limit, search_filter)
         except ImmichError as error:
             raise SuspectError(502, f"Smart search failed: {error}") from error
         finally:
@@ -1208,26 +1176,6 @@ class Orientation:
             "updated": counts.updated,
             "kept": counts.kept,
         }
-
-    def import_csv(self, text: str) -> dict[str, Any]:
-        """Queue an external detector's proposals, each turn made relative to the asset's edited preview."""
-        valid, rejected = parse_import(text)
-        mark = state.change_mark(self._config_dir)
-        ids = [row.asset_id for row in valid]
-        with self._reads.open() as session:
-            admitted = session.admitted(ids) if ids else {}
-            edits = session.edits(sorted(admitted)) if admitted else {}
-            fixed = self._fixed(session, set(admitted))
-        proposals: list[Proposal] = []
-        for row in valid:
-            reason, proposal = _imported_proposal(row, row.asset_id in admitted, edits.get(row.asset_id, []))
-            if proposal is None:
-                rejected.append({"line": row.line, "asset_id": row.asset_id, "reason": reason})
-            else:
-                proposals.append(proposal)
-        rejected.sort(key=lambda entry: int(entry["line"]))
-        counts = state.add_suspects(self._config_dir, proposals, fixed, mark)
-        return {"added": counts.added, "updated": counts.updated, "kept": counts.kept, "rejected": rejected}
 
     def flag(self, asset_id: str) -> dict[str, Any]:
         """Queue the asset as the user flagged it from the workbench, with no proposed turn."""
@@ -1293,21 +1241,6 @@ def _pair_proposals(first: str, second: str, scored: tuple[int, float] | None) -
         Proposal(first, "duplicates", second, turn, confidence),
         Proposal(second, "duplicates", first, 360 - turn, confidence),
     ]
-
-
-def _imported_proposal(row: _ImportRow, admitted: bool, edits: Edits) -> tuple[str, Proposal | None]:
-    """An imported row's proposal, its turn made relative to the edited preview, or the reason it is rejected.
-
-    A mirror edit reverses a turn's direction, so an asset carrying one takes no turn and the user picks it on the tab.
-    """
-    if not admitted:
-        return NOT_ADMITTED, None
-    if any(edit["action"] == "mirror" for edit in edits):
-        return "", Proposal(row.asset_id, "import")
-    turn = (row.turn - rotate_angle(edits)) % 360
-    if turn == 0:
-        return "already upright in its edited preview", None
-    return "", Proposal(row.asset_id, "import", None, turn, row.confidence)
 
 
 def _suspect_json(
