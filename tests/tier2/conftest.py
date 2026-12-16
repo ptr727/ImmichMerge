@@ -14,8 +14,9 @@ Every test here is marked `tier2` and is skipped unless the driver's environment
 
 import json
 import os
+import time
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -26,6 +27,8 @@ import pytest
 from immich_people_merge.immich_client import ImmichClient
 
 HERE = Path(__file__).parent
+WAIT_SECONDS = 120.0
+WAIT_INTERVAL = 0.5
 REQUIRED = (
     "PEOPLEMERGE_TEST_IMMICH_URL",
     "PEOPLEMERGE_TEST_API_KEY",
@@ -123,6 +126,20 @@ def client(tier2: Tier2) -> Iterator[ImmichClient]:
 def db(tier2: Tier2) -> Iterator[psycopg.Connection[Any]]:
     with psycopg.connect(tier2.database_url, autocommit=True) as conn:
         yield conn
+
+
+def finished(get: Callable[[str], dict[str, Any] | None], run_id: str) -> dict[str, Any]:
+    """Wait, bounded, for a run to end; a run that never ends fails the test with the last document."""
+    deadline = time.monotonic() + WAIT_SECONDS
+    document: dict[str, Any] = {}
+    while time.monotonic() < deadline:
+        found = get(run_id)
+        assert found is not None
+        document = found
+        if document["state"] == "done":
+            return document
+        time.sleep(WAIT_INTERVAL)
+    pytest.fail(f"the run did not finish within {WAIT_SECONDS:.0f}s: {document}")
 
 
 def portrait_people(db: psycopg.Connection[Any], tier2: Tier2) -> dict[str, set[str]]:

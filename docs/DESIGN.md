@@ -1842,9 +1842,8 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   Its Compose file publishes the machine-learning port on 127.0.0.1, and its driver leaves CLIP on so `smart_search` holds rows.
   So the `real[]` read and the model check run against real embeddings.
   No scan trains there, since the corpus has 50 photos and training needs 100.
-  Tier 2 instead makes the calls a scan makes of Immich and the service: the sample and stream reads, the preview fetch, and `/predict`.
-  Training, stage 1, stage 2, and the `clip_checks` and queue writes run in the stub tests.
-  Beyond those calls they compute locally and write only `state.db`.
+  Tier 2 instead runs a scan's `smart_search` reads, and sends `/predict` a real preview as fetched and turned each way.
+  Training, stage 1, stage 2, and the `clip_checks` and queue writes run in the stub tests alone.
 
 **State and routes.**
 

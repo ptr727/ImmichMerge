@@ -21,12 +21,14 @@ KEY = "user-key"
 ALL_PERMISSIONS = ["person.read", "person.merge", "face.read", "face.update", "asset.view", "asset.download"]
 
 
-def wait_for(condition: Callable[[], bool], seconds: float = 10.0) -> None:
-    """Poll until the condition holds, failing the test where it does not within `seconds`."""
+def wait_for(
+    condition: Callable[[], bool], seconds: float = 10.0, what: str = "the condition", interval: float = 0.01
+) -> None:
+    """Poll until the condition holds, failing the test, which names `what`, where it does not within `seconds`."""
     deadline = time.monotonic() + seconds
     while not condition():
-        assert time.monotonic() < deadline, "the condition did not come true"
-        time.sleep(0.01)
+        assert time.monotonic() < deadline, f"{what} did not come true within {seconds:g}s"
+        time.sleep(interval)
 
 
 def free_port() -> int:

@@ -60,11 +60,13 @@ def test_predict_answers_the_dimension_of_the_stored_embeddings(
         lambda image: service.encode(image, model),
         asset_id,
         as_fetched=True,
-        turns=0,
+        turns=4,
     )
     assert found.as_fetched is not None
-    assert found.as_fetched.shape == (stored,)
-    assert np.isfinite(found.as_fetched).all()
+    assert len(found.turns) == 4
+    for answer in (found.as_fetched, *found.turns):
+        assert answer.shape == (stored,)
+        assert np.isfinite(answer).all()
 
 
 def test_the_real_array_read_streams_a_row_for_each_corpus_asset(
