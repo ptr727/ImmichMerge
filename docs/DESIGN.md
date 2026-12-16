@@ -691,6 +691,7 @@ Production wiring uses `PostgresSource` once a database URL, an Immich URL, and 
   ```
 
   `smart_search` is read only by the Orientation tab's CLIP detector, and a role without it still passes the schema check.
+  A change to these tables follows "Change the Read-Only Role's Grants" in `OPERATIONS.md`.
 
 - **Two keys with separate powers.**
   The main key carries the people, face, and asset permissions.
