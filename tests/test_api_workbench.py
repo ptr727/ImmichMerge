@@ -9,6 +9,7 @@ from typing import Any
 
 import httpx
 import numpy as np
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -245,6 +246,34 @@ def test_refresh_rereads_assignments(tmp_path: Path, corpus: Corpus) -> None:
     assert body["assignment_generation"] == 1
     assert body["people"] == len(corpus.assignments.people) - 1
     assert client.get(f"/api/people/{people[-2]['id']}").status_code == 404
+
+
+@pytest.mark.parametrize("failing", ["load_assignments", "load_person_faces"])
+def test_a_failed_database_read_answers_502_with_its_reason(
+    tmp_path: Path, corpus: Corpus, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    """A merge start reads the assignments and then every face of its people, and a refresh only the assignments."""
+    source = FixtureSource(corpus.faces, corpus.assignments)
+    bench = Workbench(source)
+    assert bench.load().state == "ready"
+    client, _ = make_app(tmp_path, library_stub(corpus), bench)
+    anchor, other = (person["id"] for person in client.get("/api/people").json()["people"][:2])
+
+    def down(*_args: object) -> None:
+        raise psycopg.OperationalError("connection refused")
+
+    monkeypatch.setattr(source, failing, down)
+    merge = {"anchor_id": anchor, "person_ids": [other], "face_ids": []}
+    answers = [client.post("/api/merge", json=merge)]
+    if failing == "load_assignments":
+        answers.append(client.post("/api/refresh", json={}))
+    for answer in answers:
+        assert answer.status_code == 502
+        assert answer.json() == {"detail": "Reading Immich's database failed: OperationalError"}
+    assert client.get("/api/merges").json() == []
+    monkeypatch.undo()
+    assert client.post("/api/refresh", json={}).json()["state"] == "ready"
+    assert client.post("/api/merge", json=merge).status_code == 202
 
 
 def test_asset_faces(tmp_path: Path, corpus: Corpus) -> None:

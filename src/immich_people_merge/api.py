@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+import psycopg
 from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -54,6 +55,7 @@ from immich_people_merge.orientation import (
     ReadFailedError,
     RunEnvironment,
     SuspectReads,
+    database_failure,
     detection_running,
 )
 from immich_people_merge.orientation_api import build_router
@@ -689,6 +691,10 @@ def create_app(deps: Dependencies) -> FastAPI:
     @app.exception_handler(NotReady)
     def not_ready(_request: Request, error: NotReady) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
         return JSONResponse(status_code=503, content={"detail": {"state": error.state, "error": error.error}})
+
+    @app.exception_handler(psycopg.Error)
+    def database_read_failed(_request: Request, error: psycopg.Error) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        return JSONResponse(status_code=502, content={"detail": str(database_failure(error))})
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:  # pyright: ignore[reportUnusedFunction]
