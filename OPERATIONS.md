@@ -110,7 +110,8 @@ A grant made by hand on the test instance is lost when the instance is rebuilt, 
 The Status page names a table the role cannot read where `REQUIRED` in `src/immich_people_merge/immich_schema.py` lists it.
 It reports `smart_search` through a check of its own, and the CLIP scan is refused without that grant.
 Any other ungranted table shows up only when a read of it fails.
-The workbench then shows Postgres's `permission denied for table` message, and the Orientation tab shows only `InsufficientPrivilege`.
+The workbench's error then includes Postgres's `permission denied for table` message.
+The Orientation tab's error ends in `InsufficientPrivilege` and does not name the table.
 
 ## Backup and Recovery
 
