@@ -142,6 +142,15 @@ describe("editWarnings", () => {
     expect(editWarnings(applying(first, second), { ...live, dryRun: true }, false, "3.4.2").map((warning) => warning.key)).toEqual(["edits"]);
   });
 
+  it("warns about both copies of a pair in either order where only one row holds the link", () => {
+    const linking = suspect(1, { pair_asset_id: id(2), paired: true });
+    const unlinked = suspect(2, { paired: true });
+    const pairItems = (...suspects: Suspect[]) => editWarnings(applying(...suspects), live, false, "3.4.2").map((warning) => [warning.key, warning.items]);
+    expect(pairItems(linking, unlinked)).toEqual([["pair", ["Photo 000002"]]]);
+    expect(pairItems(unlinked, linking)).toEqual([["pair", ["Photo 000001"]]]);
+    expect(pairItems(linking, suspect(3))).toEqual([]);
+  });
+
   it("warns while face detection runs, and about faces on a rotated photo only from 4.0.0", () => {
     const rotated = suspect(3, { edits: [{ action: "rotate", parameters: { angle: 90 } }], face_count: 2, status: "fixed" });
     const undo: EditRequest = { kind: "undo", suspects: [rotated] };
