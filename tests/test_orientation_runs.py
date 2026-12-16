@@ -1,6 +1,5 @@
 """The Orientation tab's apply and undo runs, their change journal, and readiness, against the stub."""
 
-import time
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -9,6 +8,7 @@ from typing import Any
 import httpx
 import pytest
 from stub_immich import KeyRecord, StubAsset, StubImmich, face_queues
+from support import run_end
 from synthetic_images import render_scene
 
 from immich_people_merge import state
@@ -119,14 +119,7 @@ class Harness:
 
     def finish(self, document: dict[str, Any]) -> dict[str, Any]:
         """Wait at most five seconds for a run to end and answer its final document."""
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            current = self.runs.get(document["run_id"])
-            assert current is not None
-            if current["state"] == "done":
-                return current
-            time.sleep(0.01)
-        raise AssertionError("the run did not end within five seconds")
+        return run_end(lambda: self.runs.get(document["run_id"]), 5)
 
     def apply(self, asset: str, turn: int = 90, fingerprint: str | None = None) -> dict[str, Any]:
         live = self.stub.assets[asset].edits

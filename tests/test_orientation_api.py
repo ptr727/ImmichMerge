@@ -1,7 +1,6 @@
 """The `/api/orientation` suspect routes and the asset proxy's queue rule, over HTTP against the stub."""
 
 import threading
-import time
 from collections.abc import Callable, Generator
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -10,7 +9,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from stub_immich import STUB_USER_ID, KeyRecord, Library, StubAsset, StubImmich, face_queues
-from support import KEY, make_env
+from support import KEY, make_env, run_end
 from synthetic import Corpus
 from synthetic_images import render_scene
 
@@ -254,13 +253,7 @@ def test_without_the_tabs_reads_the_proxy_serves_only_the_store(tmp_path: Path) 
 
 def finished(client: TestClient, document: dict[str, Any]) -> dict[str, Any]:
     """Wait at most five seconds for a run to end, read through the merge run routes."""
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        current = client.get(f"/api/merge/{document['run_id']}").json()
-        if current["state"] == "done":
-            return current
-        time.sleep(0.01)
-    raise AssertionError("the run did not end within five seconds")
+    return run_end(lambda: client.get(f"/api/merge/{document['run_id']}").json(), 5)
 
 
 def live_client(tmp_path: Path, stub: StubImmich) -> TestClient:

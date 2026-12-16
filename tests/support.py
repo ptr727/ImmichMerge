@@ -5,6 +5,7 @@ import socket
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 
 from fastapi.testclient import TestClient
 from stub_immich import KeyRecord, Library, StubImmich
@@ -28,6 +29,18 @@ def wait_for(
     deadline = time.monotonic() + seconds
     while not condition():
         assert time.monotonic() < deadline, f"{what} did not come true within {seconds:g}s"
+        time.sleep(interval)
+
+
+def run_end(read: Callable[[], dict[str, Any] | None], seconds: float = 30.0, interval: float = 0.02) -> dict[str, Any]:
+    """Read a run's state document until it is done; one that never is fails the test with the last document."""
+    deadline = time.monotonic() + seconds
+    while True:
+        document = read()
+        assert document is not None
+        if document["state"] == "done":
+            return document
+        assert time.monotonic() < deadline, f"the run did not end within {seconds:g}s: {document}"
         time.sleep(interval)
 
 

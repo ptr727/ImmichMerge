@@ -14,7 +14,6 @@ Every test here is marked `tier2` and is skipped unless the driver's environment
 
 import json
 import os
-import time
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -23,6 +22,7 @@ from typing import Any, cast
 
 import psycopg
 import pytest
+from support import run_end
 
 from immich_people_merge.immich_client import ImmichClient
 
@@ -129,17 +129,8 @@ def db(tier2: Tier2) -> Iterator[psycopg.Connection[Any]]:
 
 
 def finished(get: Callable[[str], dict[str, Any] | None], run_id: str) -> dict[str, Any]:
-    """Wait, bounded, for a run to end; a run that never ends fails the test with the last document."""
-    deadline = time.monotonic() + WAIT_SECONDS
-    document: dict[str, Any] = {}
-    while time.monotonic() < deadline:
-        found = get(run_id)
-        assert found is not None
-        document = found
-        if document["state"] == "done":
-            return document
-        time.sleep(WAIT_INTERVAL)
-    pytest.fail(f"the run did not finish within {WAIT_SECONDS:.0f}s: {document}")
+    """A run's last document, waiting for it as long as a real Immich may take."""
+    return run_end(lambda: get(run_id), WAIT_SECONDS, WAIT_INTERVAL)
 
 
 def portrait_people(db: psycopg.Connection[Any], tier2: Tier2) -> dict[str, set[str]]:
