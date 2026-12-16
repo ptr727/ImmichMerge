@@ -9,6 +9,7 @@ from immich_people_merge import face_settings, state
 from immich_people_merge.immich_client import ImmichClient
 
 KEY = "machineLearning.facialRecognition.minFaces"
+USER_KEY = "people.minimumFaces"
 
 
 def spec() -> face_settings.SettingSpec:
@@ -62,3 +63,22 @@ def test_a_write_is_previewed_applied_verified_journaled_and_put_back(
         face_settings.apply(spec(), client, original, current["fingerprint"], tmp_path)
     assert client.admin_config()["machineLearning"]["facialRecognition"]["minFaces"] == original
     assert state.config_changes(tmp_path)[0]["outcome"] == "verified"
+
+
+def test_a_partial_preferences_write_changes_no_other_preference(client: ImmichClient, tmp_path: Path) -> None:
+    """Two others leave their defaults first, since a write that reset them all would leave a default as it was."""
+    user_spec = face_settings.SPEC_BY_KEY[USER_KEY]
+    chosen = {"people": {"enabled": False}, "memories": {"enabled": False}}
+    client.update_my_preferences(chosen)
+    before = client.my_preferences()
+    assert (before["people"]["enabled"], before["memories"]["enabled"]) == (False, False)
+    original = face_settings.lookup(before, user_spec.path)
+    changed = 7
+    assert original != changed
+    preview = face_settings.preview(user_spec, client, changed)
+    result = face_settings.apply(user_spec, client, changed, preview["fingerprint"], tmp_path)
+    assert (result["before"], result["after"]) == (original, changed)
+    after = client.my_preferences()
+    assert after == face_settings.with_value(before, user_spec.path, changed), "the write changed another preference"
+    (row,) = state.config_changes(tmp_path)
+    assert (row["path"], row["before"], row["after"], row["outcome"]) == (USER_KEY, original, changed, "verified")

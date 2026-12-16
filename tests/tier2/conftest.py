@@ -15,17 +15,20 @@ Every test here is marked `tier2` and is skipped unless the driver's environment
 import json
 import os
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
 import psycopg
 import pytest
+from support import run_end
 
 from immich_people_merge.immich_client import ImmichClient
 
 HERE = Path(__file__).parent
+WAIT_SECONDS = 120.0
+WAIT_INTERVAL = 0.5
 REQUIRED = (
     "PEOPLEMERGE_TEST_IMMICH_URL",
     "PEOPLEMERGE_TEST_API_KEY",
@@ -123,6 +126,11 @@ def client(tier2: Tier2) -> Iterator[ImmichClient]:
 def db(tier2: Tier2) -> Iterator[psycopg.Connection[Any]]:
     with psycopg.connect(tier2.database_url, autocommit=True) as conn:
         yield conn
+
+
+def finished(get: Callable[[str], dict[str, Any] | None], run_id: str) -> dict[str, Any]:
+    """A run's last document, waiting for it as long as a real Immich may take."""
+    return run_end(lambda: get(run_id), WAIT_SECONDS, WAIT_INTERVAL)
 
 
 def portrait_people(db: psycopg.Connection[Any], tier2: Tier2) -> dict[str, set[str]]:

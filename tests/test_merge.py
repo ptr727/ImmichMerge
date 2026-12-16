@@ -4,9 +4,8 @@ import dataclasses
 import json
 import sqlite3
 import threading
-import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -15,7 +14,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from stub_immich import StubImmich
-from support import KEY, URL, library_stub, make_app
+from support import KEY, URL, library_stub, make_app, run_end
 from synthetic import Corpus
 
 from immich_people_merge import state
@@ -92,19 +91,7 @@ class Live:
 
 
 def wait_done(client: TestClient, run_id: str, timeout: float = 30.0) -> Doc:
-    return wait_read(lambda: client.get(f"/api/merge/{run_id}").json(), timeout)
-
-
-def wait_read(read: Callable[[], Doc | None], timeout: float = 30.0) -> Doc:
-    """Read a run's state document until it is done, bounded by the timeout."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        document = read()
-        assert document is not None
-        if document["state"] == "done":
-            return document
-        time.sleep(0.02)
-    raise AssertionError("the run never finished")
+    return run_end(lambda: client.get(f"/api/merge/{run_id}").json(), timeout)
 
 
 def ids_of(items: list[dict[str, str]]) -> list[str]:
@@ -1135,7 +1122,7 @@ class Kinds:
         return self.runs.launch(lambda: begin_probe(self.config, self.probes))
 
     def finished(self, run_id: str) -> dict[str, Any]:
-        return wait_read(lambda: self.runs.get(run_id))
+        return run_end(lambda: self.runs.get(run_id))
 
 
 def test_a_run_of_another_kind_refuses_a_merge_with_409(tmp_path: Path, corpus: Corpus) -> None:

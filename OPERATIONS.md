@@ -51,7 +51,7 @@ uv run python scripts/tier2.py
 
 `scripts/tier2.py` starts a Compose project of its own for each Immich version in `tests/tier2/versions.json` and each minimum-faces setting, runs `pytest -m tier2` against it, and removes it.
 It covers the SQL and the schema check against a real Immich schema, and the settings write flow.
-It also covers real merges and loose-face assignment through the real API.
+It also covers real merges, loose-face assignment, and the Orientation tab's apply and undo through the real API.
 No pull request job runs it, since `.github/workflows/test-immich-tier2.yml` runs it weekly and on dispatch only.
 So run it before pushing a change to what it covers.
 `--version` and `--min-faces` narrow a run, and `uv run python scripts/tier2.py --help` lists the other options.
