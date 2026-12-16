@@ -588,7 +588,7 @@ The slider and Immich's "Maximum recognition distance" setting then mean the sam
   The box is in the preview's own pixels, which already carry the EXIF orientation, so no EXIF transpose is applied.
 - **The crop follows the asset's rotate edit on 3.4.2**, so a face shows upright as the edited photo does (section 2).
   A box with no edit, or one from before the edit, is cut from the unedited preview (`edited=false`) and turned clockwise by the edit's angle.
-  The clockwise direction is read from `server/src/utils/transform.ts` at tag v3.4.2, and the Tier 2 check in #6 confirms it on a real asset.
+  The clockwise direction is read from `server/src/utils/transform.ts` at tag v3.4.2, and Tier 2 confirms it on real photos at each tested version.
   A box detected after the edit is cut from the edited preview (`edited=true`) as it is.
   A 90 or 270 degree edit swaps the preview's width and height, which tells the two spaces apart on a photo that is not square.
   A box whose stored size has the orientation of the asset's size after the edit is in the edited space.
@@ -1198,7 +1198,9 @@ It is torn down after the run.
   The run then covers both single-face people and loose faces, including the real loose-face assignment call.
 - **Covers:** the schema check and SQL against a real Immich schema, and ranking quality against the labels.
   It also covers the CLIP detector's `/ping` and `/predict` calls and its `smart_search` read (section 14, CLIP Detector).
-  It also covers real merges through the real API, key-permission handling, the journal, and the settings write flow against a real config.
+  It also covers real merges through the real API, key-permission handling, the journal, and the settings write flow.
+  That flow writes a real config and real user preferences.
+  It also covers the Orientation tab's apply and undo, with the direction Immich draws each turn in and the stored size it leaves (section 14).
 - **Version matrix:** the same run against each supported Immich version, starting with 3.4.2 and `v4.0.0-rc.1` (then 4.0.0).
   Each run uses the database image that version's Compose file names.
   This catches schema drift and removed endpoints, and it sets the tested range the version gate on writes enforces.
@@ -1311,9 +1313,6 @@ No other operating system is required.
 - **"Also close to" warning.**
   Show when a candidate is nearly as close to another named person.
 - **Login through Immich** and multi-user support.
-- **Bulk accept on the Orientation tab** (#131).
-  Accept the proposed turns of many suspects in one action, for a detector proposing thousands of turns.
-  #131 lists what its design must settle, from the review of section 14.
 
 ## 11. Implementation Phases
 
@@ -1337,7 +1336,7 @@ No other operating system is required.
 | P15 | The face phase: the detection request, its confirmation, the link fallback, and the crop rule the journal decides. It reads the readiness P12 records | The request is gated and journaled against the stub, refuses an asset that is not a ready fix, and the version warning shows below 4.0.0 |
 | P16 | README: the Orientation tab, its permissions, and the jobs rule | The README covers section 13's Orientation items |
 | P17 | CLIP spike: the classifier and the angle choice in `clip_detector`. The `smart_search` read and its optional schema entry in `immich_schema`, and the machine-learning client in `immich_client`. Also the read-only `scripts/clip_spike.py`, which uses them (section 14, CLIP Detector, The Spike) | The unit tests pass on synthetic embeddings, and the spike's report on a real library informs the floors and the threshold |
-| P18 | CLIP build: the scan and its routes. Also the migration, the Tier 2 harness changes, the tab's controls, the Status page's `smart_search` line, and the README | A stub scan proposes the right turn on synthetic embeddings and writes each check with its proposal. Tier 2 calls `/ping` and `/predict` at each tested version |
+| P18 | CLIP build: the scan and its routes. Also the migration, the Tier 2 harness changes, the tab's controls, the Status page's `smart_search` line, and the README | A stub scan proposes the right turn on synthetic embeddings and writes each check with its proposal. Tier 2 calls `/ping` and `/predict` at each tested version, and the stub tests run training, both stages, and the writes (section 14, CLIP Detector) |
 
 ## 12. Verify Before Relying On
 
@@ -1413,14 +1412,14 @@ No `v4.0.0` tag existed yet.
 - **`fullsize` availability** for formats a browser cannot display from `original`.
 - **Immich's known merge race reports** (issues #31871, #29587, #31507) before choosing the chunk size.
 - **The Orientation tab's Immich behavior on a real asset**, in Tier 2.
-  That covers the clockwise rotate angle and the edited-thumbnail job updating `asset.width` and `asset.height`.
-  It also covers `refresh-faces` on a rotate-edited asset at 3.4.2 and 4.0.
+  That covers `refresh-faces` on a rotate-edited asset at 3.4.2 and 4.0.
   Also that `POST /assets/jobs` needs no admin key, which the controller states and no test has confirmed.
 - **The readiness baseline's edited preview for an asset with no edits.**
   Checked on Immich v3.4.2 and recorded on #6.
   `GET /assets/{id}/thumbnail?size=preview&edited=true` for an asset with no edits answers the original preview, not a 404.
   The answer is a 200 with identical bytes.
   So a first apply is not skipped as `read failed` on 3.4.2.
+  The Tier 2 apply makes the same fetch, and it passes on `v4.0.0-rc.1` too.
   The 4.0.0 half of the check is owned by #37.
   #166 depended on it and was closed on 2026-12-13 as not needed.
 
@@ -1496,7 +1495,8 @@ Read in the server source at v3.4.2 and `v4.0.0-rc.1`, the same at both unless s
   The GET checks read access, so it also answers for a partner's or an album-shared asset.
   A write is refused with 400 for a video, a live photo, a panorama, a GIF, an SVG, or an asset without recorded dimensions.
   A trashed asset is not refused, so the tool never offers one.
-  The rotate angle is applied clockwise by the image library Immich uses, which no Immich document states, so Tier 2 confirms it (#6).
+  The rotate angle is applied clockwise by the image library Immich uses, which no Immich document states.
+  Tier 2 confirms it on real photos at each tested version.
 - **What a write does.**
   The original file is never rewritten, and no API changes the EXIF orientation.
   A write queues only Immich's edited-thumbnail job.
@@ -1542,10 +1542,15 @@ Such a change may land after the source read the asset's edits, so a proposal ne
 A source adding an asset already `pending` fills in a proposed turn and its confidence only where the row has none.
 With them it sets its own source on the row, so a row's confidence always comes from the row's source.
 So the grid's sort within a source compares confidences of one scale.
+With a turn from the CLIP scan the row also stores the fingerprint of the edits it was computed against.
+Bulk accept checks it (Review below).
+The scan reads those edits before it fetches the picture it judges, so an edit made after that read leaves the fingerprint behind.
+Immich redraws an edited preview a moment after the edit, so a picture fetched in that moment can still be the older one.
+The fingerprint cannot show that, and the confirmation's contact sheet is what does.
 A row that takes no proposal keeps its source.
 The duplicate scan sets the pair link on each row it may change.
 An asset's pair partner is read from either row's link, so a link written on one side holds for both.
-A live apply clears its suspect's proposed turn and confidence when it journals the change at step 5, and a dry run clears nothing.
+A live apply clears its suspect's proposed turn, confidence, and fingerprint when it journals the change at step 5, and a dry run clears nothing.
 A turn is relative to the edits it was proposed against, which the apply changes.
 So neither an undo nor an outcome left `unknown` leaves a stale proposal marked on its card.
 A workbench flag is the one exception to the rules above, since the user asked for it.
@@ -1630,6 +1635,7 @@ A schedule also runs the duplicate scan, the two smart search presets, and the C
   While one copy has a fix, its partner shows as `partner fixed`, another status read rather than stored, and cannot be accepted.
   Undoing that fix returns the partner to `pending`, since nothing was written to its row.
   Where both copies are wrong, the partner's card offers Unpair, which clears the pair link on both rows.
+  It also clears a turn the duplicate scan proposed, since that turn was the one that matched the partner before its fix.
   The partner then shows `pending` and can be accepted.
   A later scan links the two again only where their recorded sizes are still swapped.
 - **Smart search.**
@@ -1835,6 +1841,9 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
 - **Tier 2** calls `/ping` and `/predict` at each tested version, as it checks the Postgres schema (section 8).
   Its Compose file publishes the machine-learning port on 127.0.0.1, and its driver leaves CLIP on so `smart_search` holds rows.
   So the `real[]` read and the model check run against real embeddings.
+  No scan trains there, since the corpus has 50 photos and training needs 100.
+  Tier 2 instead runs a scan's `smart_search` reads, and sends `/predict` a real preview as fetched and turned each way.
+  Training, stage 1, stage 2, and the `clip_checks` and queue writes run in the stub tests alone.
 
 **State and routes.**
 
@@ -1849,7 +1858,10 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   So it does for machine learning or CLIP turned off, and for an unreachable service.
   A config read refused with 401 or 403 answers 503 naming `adminConfig.read`, and any other failed config read answers 502.
   The duplicate scan keeps `POST /api/orientation/scan` and its own lock, since each source writes in its own transaction under the source rules.
-- `GET /api/orientation/clip` answers `{state, phase, done, total, added, updated, kept, unscored, error, classifier, model_check}`.
+- `GET /api/orientation/clip` answers `{run, state, phase, done, total, added, updated, kept, unscored, error, classifier, model_check}`.
+  `run` is a random mark each scan gets as it starts, and `null` before any scan since the process started.
+  Once a stop is accepted, the tab shows "Stopping" only while the running scan carries the mark the stop answered with.
+  So a stop never carries over to a scan that starts before the tab reads that the stopped one ended.
   `model_check` is `null` before the check runs, and otherwise holds `answers`, `median_cosine`, and `below_floor_share`.
   `answers` counts the assets whose answer parsed to the stored dimension, and the share is taken over them.
   Skipped assets count in neither.
@@ -1947,7 +1959,7 @@ It sampled 2,000 assets, held out 400, and skipped none.
   Correct proposals had a median confidence of 0.999 and a 10th percentile of 0.939.
   Wrong proposals had a median of 0.457 and a maximum of 0.850.
   So every wrong proposal scored below nine in ten of the correct ones.
-  No confidence floor is set, since every proposal is reviewed before it is applied.
+  No confidence floor is set, since every proposal is shown before it is applied.
 - **Timing.**
   An encode took 0.161 seconds at the median and 0.192 seconds at the 95th percentile.
   The first took 3.10 seconds, which includes loading the model where it was not already loaded.
@@ -1975,7 +1987,7 @@ Each card shows the asset's edited preview in the four quarter turns, drawn clie
 The keys 2 to 4 pick a turn (90, 180, 270), and 1 returns the card to its current picture.
 Enter accepts the picked turn, and D dismisses the suspect, or restores a dismissed one, as X does in the workbench.
 A card with no turn picked cannot be accepted, and the apply route takes only 90, 180, or 270.
-Turns are accepted one card at a time, so the user sees each preview before its turn is sent.
+Turns are accepted one card at a time, or in bulk as below, and the user sees each preview before its turn is sent.
 The picked and accepted turns are held in the browser, in the tab's state, which the app keeps while the user visits another tab.
 A reload of the page drops them, since nothing has been sent.
 Each holds the asset, the turn, and the suspect as its card showed it, edit fingerprint included.
@@ -1988,12 +2000,43 @@ Those photos, left as read failed, pending redraw, detection pending, not attemp
 A dry run keeps every turn.
 A turn is relative to the edits it was picked against.
 The tab counts the accepted turns and offers to clear them.
-Its apply action is the one action that starts an apply run.
-It opens the apply confirmation (Apply below) with the accepted turns as its items, in the order they were accepted, from every filter.
+An apply run starts only from the apply confirmation, which the tab's apply action and bulk accept open.
+The apply action opens it (Apply below) with the accepted turns as its items, in the order they were accepted, from every filter.
 An accepted turn the current filter hides is still among them.
 The grid sorts by confidence within a source, and a suspect with no confidence sorts last.
-No action accepts proposals in bulk in this version, since sources score confidence on different scales.
-Bulk accept is planned in #131 (section 10).
+
+**Bulk accept** accepts the CLIP scan's proposed turns at or above a confidence the user sets, since a detector can propose thousands.
+
+- **The CLIP source only.**
+  Sources score confidence on different scales, so one threshold never spans two, and `clip` is the one source whose turns can be taken in bulk.
+  A duplicate's turn depends on its partner, and nothing says which copy is wrong.
+  No imported row has a record of the edits it was proposed against, and the other sources propose no turn.
+  The action shows while the source filter is `clip`.
+  It follows the face count filter too, and always takes `pending` suspects, whatever the status filter.
+- **No default threshold.**
+  The threshold is compared with the confidence as the card shows it, rounded to two decimals.
+  The field starts empty, and the tab keeps what the user typed until a reload.
+  The dialog quotes the confidences stage 2 measured (CLIP Detector above).
+- **What it skips.**
+  It takes no copy in a duplicate pair, which stays a choice for the user to make per card.
+  Either row's link makes a pair, so the suspects route answers `paired` for both copies.
+  It takes no proposal with no confidence.
+  It takes no proposal whose stored edit fingerprint is missing or differs from the live edits, which the route answers as `proposal_current`.
+  It leaves a card whose turn the user already picked, accepted or not.
+  The tab names how many it skipped for a pair, for changed edits, and for a pick.
+- **Selection in the browser.**
+  It pages the suspects route, 500 at a time, until a suspect falls below the threshold, which the route's sort makes the last one needed.
+  It adds the turns to the accepted ones and opens the apply confirmation over all of them, so no route applies in bulk.
+  So the contact sheet shows every photo the run will turn, and the apply checks each fingerprint again at its step 2.
+  A cancel there sends nothing and keeps the turns accepted.
+- **Running it again.**
+  It first drops the turns an earlier bulk accept took, so a higher threshold narrows what is accepted.
+  A card the user accepted, un-accepted, or picked again since counts as the user's own, and stays.
+  A card returned to its current picture with 1 holds no pick, so the next bulk accept may take it again.
+  Dismissing the suspect is what keeps it out.
+- **Waiting.**
+  It is off while a run is active, and while a dismiss, restore, or unpair is still settling.
+
 A card names the asset's other edits, which the suspects route reads from `asset_edit` in `sequence` order.
 A turn is added to them rather than replacing them:
 
@@ -2211,10 +2254,13 @@ So the browser revalidates the preview under the new angle until Immich has draw
 
 Migration 3 adds `kind` to `merge_journal` and three tables to `state.db`, and migration 4 adds a fourth.
 Migration 5 adds the CLIP detector's two tables.
+Migration 6 adds `proposal_fingerprint` to `orientation_suspects`.
+It gives each `clip` row with a proposed turn the fingerprint of an empty edit list, since the scan scores only assets with no edits.
+Every other row keeps none.
 
 | Table | Columns |
 | --- | --- |
-| `orientation_suspects` | `asset_id` (primary key), `source`, `pair_asset_id`, `proposed_turn`, `confidence`, `status` (`pending` or `dismissed`, with `fixed` and `partner fixed` read rather than stored), `created_at`, `updated_at` |
+| `orientation_suspects` | `asset_id` (primary key), `source`, `pair_asset_id`, `proposed_turn`, `confidence`, `status` (`pending` or `dismissed`, with `fixed` and `partner fixed` read rather than stored), `created_at`, `updated_at`, `proposal_fingerprint` |
 | `asset_edit_changes` | `id`, `run_id` (a `merge_journal` row), `created_at`, `asset_id`, `mode`, `before_json`, `after_json`, `baseline_sha256`, `ready_at`, `face_ids_json`, `outcome`, `detail`, `undo_of` |
 | `immich_job_requests` | `id`, `created_at`, `name`, `asset_ids_json`, `mode`, `immich_version`, `outcome`, `detail` |
 | `orientation_schedule` | `id` (always 1), `watermark` (the newest asset creation time covered, in UTC, stored only after a tick that ran with no step failed), `updated_at` |
@@ -2226,7 +2272,7 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only.
 | Route | Answer |
 | --- | --- |
 | `POST /api/orientation/clip`, `GET /api/orientation/clip`, `POST /api/orientation/clip/stop` | Start, read, and stop the CLIP scan, as section 14, CLIP Detector, State and routes, states |
-| `GET /api/orientation/suspects?source=&status=&faces=&limit=&offset=` | `{total, counts, suspects}`, each suspect with its asset's size, edits in order, edit fingerprint, face count from `asset_face`, source, pair, proposed turn, confidence, and status. The status includes `fixed` and `partner fixed`. A suspect showing `fixed` also has `undo`: its fix's change id, and the reason its undo would be refused as `edited-space faces`, or `null`. Any other suspect has `undo` `null`. `source` is `duplicates`, `clip`, `import`, `search`, or `flag`, `status` is one of the four statuses, and `faces` is `any` (the default), `at-most-one`, or `none`. `limit` is 1 to 500 with a default of 100. Suspects sort by source in that order, then by confidence descending with none last. `counts` holds each source's and each status's count over the whole queue. Only rows whose asset the owner-scoped read still admits are listed or counted, so a trashed photo leaves the grid until it is restored |
+| `GET /api/orientation/suspects?source=&status=&faces=&limit=&offset=` | `{total, counts, suspects}`, each suspect with its asset's size, edits in order, edit fingerprint, face count from `asset_face`, source, pair, proposed turn, confidence, and status. `paired` says whether either copy's row links a pair, and `proposal_current` whether the live edits are those the proposed turn was computed against. The status includes `fixed` and `partner fixed`. A suspect showing `fixed` also has `undo`: its fix's change id, and the reason its undo would be refused as `edited-space faces`, or `null`. Any other suspect has `undo` `null`. `source` is `duplicates`, `clip`, `import`, `search`, or `flag`, `status` is one of the four statuses, and `faces` is `any` (the default), `at-most-one`, or `none`. `limit` is 1 to 500 with a default of 100. Suspects sort by source in that order, then by confidence descending with none last. `counts` holds each source's and each status's count over the whole queue. Only rows whose asset the owner-scoped read still admits are listed or counted, so a trashed photo leaves the grid until it is restored |
 | `POST /api/orientation/scan` | `{source: "duplicates"}` runs the duplicate scan and answers `{pairs, added, updated, kept, unscored, error}`. 409 while a scan runs |
 | `POST /api/orientation/search` | `{prompt, limit}` runs a smart search and answers `{results, rejected, added, updated, kept}`. A 400 from Immich answers 502 with its reason |
 | `GET /api/orientation/schedule` | `{interval_hours, next_run_at, running, last}`. `next_run_at` is `null` when the interval is 0, and `last` is `null` before any tick. Otherwise `last` is `{started_at, finished_at, outcome, reason, busy_check, steps}`, with `outcome` one of `ran`, `skipped`, or `failed`. `steps` is `{duplicates, search, clip}` for a tick that ran. It is `{}` for a skipped tick. A tick failed by a duplicate scan, search, database read, or Immich error holds each step and search preset that finished. The `clip` step never fails a tick. Any other failure holds `{}`. `duplicates` is the scan's answer or `{skipped: reason}`. `search` lists `{prompt, results, rejected, added, updated, kept}` for each preset. `clip` is the CLIP scan's state document or `{skipped: reason}`. Times are ISO 8601 in UTC. It answers while the tab is unconfigured |
@@ -2234,7 +2280,7 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only.
 | `POST /api/orientation/flags` | `{asset_id}` adds a workbench flag and answers `{asset_id, added}`. 422 for an id that is not a UUID or an asset the owner-scoped read rejects |
 | `POST /api/orientation/dismiss` | `{asset_ids}` dismisses suspects and answers `{changed, skipped}`, each skipped id with the status it shows, `null` where it is not queued |
 | `POST /api/orientation/restore` | `{asset_ids}` returns dismissed suspects to pending, with the same answer as dismiss |
-| `POST /api/orientation/unpair` | `{asset_ids}` clears the pair link on both rows of each asset's pair and answers `{changed, skipped}`. A skipped id had no link |
+| `POST /api/orientation/unpair` | `{asset_ids}` clears the pair link on both rows of each asset's pair, with any turn the duplicate scan proposed, and answers `{changed, skipped}`. A skipped id had no link |
 | `POST /api/orientation/apply` | `{items: [{asset_id, turn, edits_fingerprint}]}` starts an apply run and answers 202 with its state document. 403 for a live run on an untested version, 409 while any run is active |
 | `POST /api/orientation/undo` | `{asset_ids}` starts an undo run of each asset's fix, with the same answers as apply |
 | `GET /api/orientation/changes?asset_id=&limit=` | Journal rows newest first, with their ids, outcomes, and whether each is an asset's fix. Each also carries its before and after lists, its face ids, `undo_of`, `ready_at`, and whether its redraw expired. `limit` is 1 to 500 with a default of 50 |

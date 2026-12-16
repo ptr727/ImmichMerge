@@ -7,10 +7,12 @@ It writes nothing to Immich, and each confirmed candidate's check and proposal l
 """
 
 import contextlib
+import itertools
 import json
 import threading
 import time
-from collections.abc import Callable, Generator, Sequence
+import uuid
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -336,6 +338,7 @@ class _Active:
 class _Progress:
     """The state document's moving parts, guarded by the scan's guard."""
 
+    run: str | None = None
     state: str = IDLE
     phase: str | None = None
     done: int = 0
@@ -406,27 +409,34 @@ class ClipScan:
         return self._lock.locked()
 
     def document(self) -> dict[str, Any]:
-        """`{state, phase, done, total, added, updated, kept, unscored, error, classifier, model_check}`."""
+        """`{run, state, phase, done, total, added, updated, kept, unscored, error, classifier, model_check}`.
+
+        `run` is a random mark each scan gets as it starts, so a reader can tell one scan from the next.
+        """
         with self._guard:
-            progress = self._progress
-            classifier = progress.classifier
-            document = {
-                "state": progress.state,
-                "phase": progress.phase,
-                "done": progress.done,
-                "total": progress.total,
-                "added": progress.added,
-                "updated": progress.updated,
-                "kept": progress.kept,
-                "unscored": progress.unscored,
-                "error": progress.error,
-                "classifier": classifier,
-                "model_check": progress.model_check,
-            }
+            document = self._snapshot()
         if document["state"] == IDLE:
             latest = state.latest_clip_classifier(self._config_dir)
             document["classifier"] = None if latest is None else _classifier_json(latest)
         return document
+
+    def _snapshot(self) -> dict[str, Any]:
+        """The progress as the state document holds it, read under the guard the caller holds."""
+        progress = self._progress
+        return {
+            "run": progress.run,
+            "state": progress.state,
+            "phase": progress.phase,
+            "done": progress.done,
+            "total": progress.total,
+            "added": progress.added,
+            "updated": progress.updated,
+            "kept": progress.kept,
+            "unscored": progress.unscored,
+            "error": progress.error,
+            "classifier": progress.classifier,
+            "model_check": progress.model_check,
+        }
 
     def start(self) -> dict[str, Any]:
         """Start a scan in the background and answer its state document, with the refusals of `begin`."""
@@ -449,7 +459,7 @@ class ClipScan:
             previous_thread = self._thread
             closed = self._closed
             if not closed:
-                self._progress = _Progress(state=RUNNING, phase="checking")
+                self._progress = _Progress(run=uuid.uuid4().hex, state=RUNNING, phase="checking")
                 self._current = handle
         if closed:
             self._lock.release()
@@ -478,13 +488,16 @@ class ClipScan:
         return handle
 
     def stop(self) -> dict[str, Any]:
-        """Ask the scan to stop after its current request. It raises `SuspectError` with 409 where none runs."""
+        """Ask the scan to stop after its current request. It raises `SuspectError` with 409 where none runs.
+
+        The answer is read before the guard is released, so it is always of the scan asked to stop.
+        """
         with self._guard:
             handle = self._current
             if handle is None or handle.ended:
                 raise SuspectError(409, "No CLIP scan is running")
             handle.stop.set()
-        return self.document()
+            return self._snapshot()
 
     def join(self, timeout: float | None = None) -> None:
         """Wait for the latest scan's thread, which the app's shutdown does within its deadline."""
@@ -762,8 +775,11 @@ class ClipScan:
         )
         return _Active(classifier, row_id, _classifier_info(plan.model, plan.version, accuracy))
 
-    def _score(self, plan: _Plan, active: _Active, count: int) -> list[str]:
-        """Stage 1: score each stored embedding in chunks, and return the candidates still worth confirming."""
+    def _score(self, plan: _Plan, active: _Active, count: int) -> dict[str, str]:
+        """Stage 1: score each stored embedding in chunks, and return the candidates still worth confirming.
+
+        Each candidate comes with the fingerprint of its edits, read before stage 2 fetches its preview.
+        """
         assert self._environment is not None and self._queue is not None
         self._set(phase="scoring", done=0, total=count)
         scored: list[tuple[float, str]] = []
@@ -783,12 +799,12 @@ class ClipScan:
         likeliest = [asset_id for _, asset_id in sorted(scored) if asset_id not in checked]
         self._mark = state.change_mark(self._config_dir)
         takers, self._fixed = self._queue.turn_takers(likeliest)
-        return takers[:CONFIRM_CAP]
+        return dict(itertools.islice(takers.items(), CONFIRM_CAP))
 
-    def _confirm(self, plan: _Plan, active: _Active, candidates: list[str]) -> None:
+    def _confirm(self, plan: _Plan, active: _Active, candidates: Mapping[str, str]) -> None:
         """Stage 2: encode each candidate turned four ways, and write its check with its proposal."""
         self._set(phase="confirming", done=0, total=len(candidates))
-        for asset_id in candidates:
+        for asset_id, fingerprint in candidates.items():
             found = self._encode(plan, asset_id, as_fetched=False, turns=4)
             self._add(done=1)
             if found is None:
@@ -797,7 +813,7 @@ class ClipScan:
             choice = choose_turn(active.classifier.predict_proba(np.stack(found.turns)))
             turn = 90 * choice.turn
             confidence = min(max(choice.confidence or 0.0, 0.0), 1.0)
-            proposal = None if turn == 0 else Proposal(asset_id, "clip", None, turn, confidence)
+            proposal = None if turn == 0 else Proposal(asset_id, "clip", None, turn, confidence, fingerprint)
             outcome = state.record_clip_check(
                 self._config_dir,
                 active.row_id,

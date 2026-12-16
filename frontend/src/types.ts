@@ -330,7 +330,12 @@ export interface Suspect {
   face_count: number;
   source: SuspectSource;
   pair_asset_id: string | null;
+  // Whether either copy's row links the two, which `pair_asset_id` alone misses where only the partner's does.
+  paired: boolean;
   proposed_turn: Turn | null;
+  // Whether the photo's edits are still those the proposed turn was computed against.
+  // False too where the queue holds no record of them.
+  proposal_current: boolean;
   confidence: number | null;
   status: SuspectStatus;
   // A suspect showing fixed has its fix's undo offer, and any other suspect has null.
@@ -401,6 +406,7 @@ export interface ClipModelCheck {
 }
 
 export interface ClipScanState {
+  run: string | null;
   state: ClipState;
   phase: ClipPhase | null;
   done: number;

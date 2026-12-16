@@ -109,6 +109,14 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (asset_id, classifier_id)
     );
     """,
+    # The edit fingerprint each proposed turn was computed against, which bulk accept compares with the live edits.
+    # The CLIP scan scored only assets with no edits, so a turn it proposed earlier takes an empty list's fingerprint.
+    """
+    ALTER TABLE orientation_suspects ADD COLUMN proposal_fingerprint TEXT;
+    UPDATE orientation_suspects
+    SET proposal_fingerprint = '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'
+    WHERE source = 'clip' AND proposed_turn IS NOT NULL;
+    """,
 ]
 
 
@@ -335,7 +343,11 @@ LANDED_OUTCOMES = ("verified", "unknown", "interrupted")
 
 @dataclass(frozen=True)
 class Suspect:
-    """One stored row of the Orientation tab's queue."""
+    """One stored row of the Orientation tab's queue.
+
+    `proposal_fingerprint` is the fingerprint of the edits its proposed turn was computed against.
+    It is None where the row has no proposed turn, or one whose source does not record the edits.
+    """
 
     asset_id: str
     source: str
@@ -345,17 +357,24 @@ class Suspect:
     status: str
     created_at: str
     updated_at: str
+    proposal_fingerprint: str | None = None
 
 
 @dataclass(frozen=True)
 class Proposal:
-    """What a source would add for one asset: its source, and an optional pair link, turn, and confidence."""
+    """What a source would add for one asset: its source, and an optional pair link, turn, and confidence.
+
+    `edits_fingerprint` is that of the asset's edits, read before the CLIP scan fetched the picture it judged.
+    Only that scan gives one, since its proposals are the only ones bulk accept takes.
+    So an edit made after that read leaves the fingerprint behind rather than matching a turn it does not fit.
+    """
 
     asset_id: str
     source: str
     pair_asset_id: str | None = None
     proposed_turn: int | None = None
     confidence: float | None = None
+    edits_fingerprint: str | None = None
 
 
 @dataclass(frozen=True)
@@ -379,7 +398,9 @@ class AddCounts:
     kept: int = 0
 
 
-_SUSPECT_COLUMNS = "asset_id, source, pair_asset_id, proposed_turn, confidence, status, created_at, updated_at"
+_SUSPECT_COLUMNS = (
+    "asset_id, source, pair_asset_id, proposed_turn, confidence, status, created_at, updated_at, proposal_fingerprint"
+)
 
 
 def suspects(config_dir: Path) -> list[Suspect]:
@@ -460,8 +481,8 @@ def add_suspects(config_dir: Path, proposals: list[Proposal], fixed: set[str], m
     A row that is `dismissed` is kept as it is, and so is one whose asset is in `fixed`.
     So is one whose asset a change journaled since `mark` is for.
     That closes the gap between the source's read of the asset's edits and this write.
-    A `pending` row takes a proposed turn and its confidence only where it has none, and with them the proposal's
-    source.
+    A `pending` row takes a proposed turn, its confidence, and its edit fingerprint only where it has no turn, and with
+    them the proposal's source.
     So a row's confidence always comes from its own source.
     A proposal's pair link replaces the row's.
     """
@@ -495,7 +516,7 @@ def _add_one(conn: sqlite3.Connection, proposal: Proposal, blocked: set[str], st
     ).fetchone()
     if row is None:
         conn.execute(
-            f"INSERT INTO orientation_suspects ({_SUSPECT_COLUMNS}) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)",
+            f"INSERT INTO orientation_suspects ({_SUSPECT_COLUMNS}) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
             (
                 proposal.asset_id,
                 proposal.source,
@@ -504,6 +525,7 @@ def _add_one(conn: sqlite3.Connection, proposal: Proposal, blocked: set[str], st
                 proposal.confidence,
                 stamp,
                 stamp,
+                None if proposal.proposed_turn is None else proposal.edits_fingerprint,
             ),
         )
         return "added"
@@ -511,8 +533,10 @@ def _add_one(conn: sqlite3.Connection, proposal: Proposal, blocked: set[str], st
     if current.status != "pending":
         return "kept"
     source, turn, confidence = current.source, current.proposed_turn, current.confidence
+    against = current.proposal_fingerprint
     if turn is None and proposal.proposed_turn is not None:
         source, turn, confidence = proposal.source, proposal.proposed_turn, proposal.confidence
+        against = proposal.edits_fingerprint
     pair = current.pair_asset_id if proposal.pair_asset_id is None else proposal.pair_asset_id
     if (source, turn, confidence, pair) == (
         current.source,
@@ -523,8 +547,8 @@ def _add_one(conn: sqlite3.Connection, proposal: Proposal, blocked: set[str], st
         return "kept"
     conn.execute(
         "UPDATE orientation_suspects SET source = ?, proposed_turn = ?, confidence = ?, pair_asset_id = ?, "
-        "updated_at = ? WHERE asset_id = ?",
-        (source, turn, confidence, pair, stamp, proposal.asset_id),
+        "proposal_fingerprint = ?, updated_at = ? WHERE asset_id = ?",
+        (source, turn, confidence, pair, against, stamp, proposal.asset_id),
     )
     return "updated"
 
@@ -539,13 +563,14 @@ def flag_suspect(config_dir: Path, asset_id: str, source: str) -> bool:
     with closing(open_state(config_dir)) as conn, conn:
         cursor = conn.execute(
             "UPDATE orientation_suspects SET status = 'pending', proposed_turn = NULL, confidence = NULL, "
-            "updated_at = ? WHERE asset_id = ?",
+            "proposal_fingerprint = NULL, updated_at = ? WHERE asset_id = ?",
             (stamp, asset_id),
         )
         if cursor.rowcount:
             return False
         conn.execute(
-            f"INSERT INTO orientation_suspects ({_SUSPECT_COLUMNS}) VALUES (?, ?, NULL, NULL, NULL, 'pending', ?, ?)",
+            f"INSERT INTO orientation_suspects ({_SUSPECT_COLUMNS}) "
+            "VALUES (?, ?, NULL, NULL, NULL, 'pending', ?, ?, NULL)",
             (asset_id, source, stamp, stamp),
         )
         return True
@@ -700,9 +725,10 @@ def journal_change(config_dir: Path, change: NewChange, *, clear_proposal: bool)
 
 
 def _clear_proposal(conn: sqlite3.Connection, asset_id: str) -> None:
-    """Drop a suspect's proposed turn and its confidence, keeping its source, status, and pair link."""
+    """Drop a suspect's proposed turn with its confidence and edit fingerprint, keeping the rest of its row."""
     conn.execute(
-        "UPDATE orientation_suspects SET proposed_turn = NULL, confidence = NULL, updated_at = ? "
+        "UPDATE orientation_suspects SET proposed_turn = NULL, confidence = NULL, proposal_fingerprint = NULL, "
+        "updated_at = ? "
         "WHERE asset_id = ? AND (proposed_turn IS NOT NULL OR confidence IS NOT NULL)",
         (now(), asset_id),
     )
@@ -949,7 +975,11 @@ def last_detection_request(config_dir: Path) -> str | None:
 
 
 def unpair(config_dir: Path, asset_ids: list[str]) -> list[str]:
-    """Clear the pair link on both rows of each given asset's pair, and return the given ids that had one, in order."""
+    """Clear the pair link on both rows of each given asset's pair, and return the given ids that had one, in order.
+
+    A turn the duplicate scan proposed goes with the link.
+    It was the turn that made the copy match its partner, which a fix to the partner has changed since.
+    """
     stamp = now()
     with closing(open_state(config_dir)) as conn, conn:
         rows = conn.execute("SELECT asset_id, pair_asset_id FROM orientation_suspects WHERE pair_asset_id IS NOT NULL")
@@ -957,7 +987,9 @@ def unpair(config_dir: Path, asset_ids: list[str]) -> list[str]:
         changed = [asset_id for asset_id in asset_ids if asset_id in linked]
         for asset_id in changed:
             conn.execute(
-                "UPDATE orientation_suspects SET pair_asset_id = NULL, updated_at = ? "
+                "UPDATE orientation_suspects SET pair_asset_id = NULL, updated_at = ?, "
+                "proposed_turn = CASE source WHEN 'duplicates' THEN NULL ELSE proposed_turn END, "
+                "confidence = CASE source WHEN 'duplicates' THEN NULL ELSE confidence END "
                 "WHERE pair_asset_id IS NOT NULL AND (asset_id = ? OR pair_asset_id = ?)",
                 (stamp, asset_id, asset_id),
             )

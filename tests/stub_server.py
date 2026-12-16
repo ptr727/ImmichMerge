@@ -32,6 +32,7 @@ from synthetic_images import render_scene
 from immich_people_merge import state
 from immich_people_merge.api import Dependencies, create_app
 from immich_people_merge.config import Environment, Settings, SettingsStore
+from immich_people_merge.fingerprint import edits_fingerprint
 from immich_people_merge.immich_schema import DatabaseStatus
 from immich_people_merge.interrupt import run_interruptible
 from immich_people_merge.workbench import Workbench
@@ -164,8 +165,8 @@ class OrientationPhoto:
 
 
 ORIENTATION_PHOTOS = (
-    OrientationPhoto(1, 90, faces=2, queued=("import", 90, 0.93, None)),
-    OrientationPhoto(2, 180, queued=("import", 180, 0.71, None)),
+    OrientationPhoto(1, 90, faces=2, queued=("clip", 90, 0.93, None)),
+    OrientationPhoto(2, 180, queued=("clip", 180, 0.71, None)),
     OrientationPhoto(
         3,
         270,
@@ -248,7 +249,8 @@ def seed_orientation(stub: StubImmich, config_dir: Path) -> None:
         if photo.queued is not None:
             source, turn, confidence, pair = photo.queued
             partner = None if pair is None else orientation_asset(pair)
-            proposals.append(state.Proposal(orientation_asset(photo.n), source, partner, turn, confidence))
+            against = edits_fingerprint(photo.edits) if source == "clip" else None
+            proposals.append(state.Proposal(orientation_asset(photo.n), source, partner, turn, confidence, against))
     state.add_suspects(config_dir, proposals, set(), state.change_mark(config_dir))
     dismissed = [orientation_asset(photo.n) for photo in ORIENTATION_PHOTOS if photo.dismissed]
     state.set_suspect_status(config_dir, dismissed, "dismissed", set(), {}, state.change_mark(config_dir))

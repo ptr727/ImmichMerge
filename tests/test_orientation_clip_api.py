@@ -88,7 +88,9 @@ def test_the_routes_start_read_and_stop_a_scan(tmp_path: Path) -> None:
     client = make_client(tmp_path, make_stub(), service, admin_api_key=ADMIN)
     idle = client.get("/api/orientation/clip").json()
     assert idle["state"] == "idle"
+    assert idle["run"] is None
     assert set(idle) == {
+        "run",
         "state",
         "phase",
         "done",
@@ -111,6 +113,7 @@ def test_the_routes_start_read_and_stop_a_scan(tmp_path: Path) -> None:
     stopped = client.post("/api/orientation/clip/stop", json={})
     assert stopped.status_code == 200
     assert stopped.json()["state"] == "running"
+    assert stopped.json()["run"] == started.json()["run"] is not None
     service.release.set()
     wait_for(lambda: client.get("/api/orientation/clip").json()["state"] != "running")
     assert client.get("/api/orientation/clip").json()["state"] == "stopped"

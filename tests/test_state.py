@@ -6,10 +6,12 @@ from pathlib import Path
 import pytest
 
 from immich_people_merge import state
+from immich_people_merge.fingerprint import edits_fingerprint
 from immich_people_merge.state import (
     MIGRATIONS,
     ChangeMark,
     EditChange,
+    NewChange,
     Proposal,
     add_suspects,
     asset_changes,
@@ -161,6 +163,7 @@ def test_migration_three_adds_the_orientation_tables_and_the_run_kind(tmp_path: 
             "status",
             "created_at",
             "updated_at",
+            "proposal_fingerprint",
         ]
         assert columns_of(conn, "asset_edit_changes") == [
             "id",
@@ -328,6 +331,42 @@ def test_a_pending_row_takes_a_turn_only_where_it_has_none_and_with_it_the_sourc
     assert (row.source, row.proposed_turn, row.confidence, row.pair_asset_id) == ("import", 180, 0.7, ASSET_B)
     counts = add_suspects(tmp_path, [Proposal(ASSET_A, "search")], set(), no_changes())
     assert (counts.added, counts.updated, counts.kept) == (0, 0, 1)
+
+
+def fingerprints(config_dir: Path) -> dict[str, str | None]:
+    return {row.asset_id: row.proposal_fingerprint for row in suspects(config_dir)}
+
+
+def test_a_turn_brings_its_edit_fingerprint_and_a_later_proposal_replaces_neither(tmp_path: Path) -> None:
+    add_suspects(tmp_path, [Proposal(ASSET_A, "search", edits_fingerprint="unused")], set(), no_changes())
+    assert fingerprints(tmp_path) == {ASSET_A: None}
+    add_suspects(tmp_path, [Proposal(ASSET_A, "clip", None, 90, 0.9, "first")], set(), no_changes())
+    assert fingerprints(tmp_path) == {ASSET_A: "first"}
+    add_suspects(tmp_path, [Proposal(ASSET_A, "duplicates", ASSET_B, 270, 0.9, "second")], set(), no_changes())
+    assert fingerprints(tmp_path) == {ASSET_A: "first"}
+
+
+def test_a_flag_and_a_live_change_clear_the_fingerprint_with_the_proposal(tmp_path: Path) -> None:
+    proposals = [Proposal(each, "clip", None, 90, 0.9, "made-against") for each in (ASSET_A, ASSET_B)]
+    add_suspects(tmp_path, proposals, set(), no_changes())
+    flag_suspect(tmp_path, ASSET_A, "flag")
+    change = NewChange(None, ASSET_B, "live", [], ROTATE_90, "baseline", [], "sent")
+    state.journal_change(tmp_path, change, clear_proposal=True)
+    assert fingerprints(tmp_path) == {ASSET_A: None, ASSET_B: None}
+
+
+def test_migration_six_takes_an_earlier_clip_turn_as_made_against_no_edits(tmp_path: Path) -> None:
+    with closing(sqlite3.connect(tmp_path / "state.db")) as conn:
+        conn.execute("CREATE TABLE schema_version (version INTEGER NOT NULL)")
+        for version, script in enumerate(MIGRATIONS[:5], start=1):
+            conn.executescript(f"BEGIN;{script}INSERT INTO schema_version (version) VALUES ({version});COMMIT;")
+        conn.executemany(
+            "INSERT INTO orientation_suspects (asset_id, source, proposed_turn, status, created_at, updated_at) "
+            "VALUES (?, ?, ?, 'pending', 'then', 'then')",
+            [("a", "clip", 90), ("b", "clip", None), ("c", "duplicates", 90)],
+        )
+        conn.commit()
+    assert fingerprints(tmp_path) == {"a": edits_fingerprint([]), "b": None, "c": None}
 
 
 def test_a_source_never_changes_a_dismissed_or_fixed_row(tmp_path: Path) -> None:

@@ -3,21 +3,18 @@
 These tests change the library, so they run after the read-only ones (pytest orders the files by name).
 """
 
-import time
 from pathlib import Path
 from typing import Any
 
 import psycopg
 import pytest
-from conftest import Tier2, portrait_people
+from conftest import Tier2, finished, portrait_people
 
 from immich_people_merge import state
 from immich_people_merge.immich_client import ImmichClient
 from immich_people_merge.merge import MergeEnvironment, MergeManager
 from immich_people_merge.postgres_source import PostgresSource
 from immich_people_merge.workbench import Workbench
-
-WAIT_SECONDS = 120.0
 
 
 def server_version_or_none(tier2: Tier2) -> str | None:
@@ -52,20 +49,6 @@ def manager(tier2: Tier2, tmp_path: Path, workbench: Workbench) -> MergeManager:
     )
 
 
-def finished(manager: MergeManager, run_id: str) -> dict[str, Any]:
-    """Wait, bounded, for a run to end; a run that never ends fails the test with the last document."""
-    deadline = time.monotonic() + WAIT_SECONDS
-    document: dict[str, Any] = {}
-    while time.monotonic() < deadline:
-        found = manager.get(run_id)
-        assert found is not None
-        document = found
-        if document["state"] == "done":
-            return document
-        time.sleep(0.5)
-    pytest.fail(f"the run did not finish within {WAIT_SECONDS:.0f}s: {document}")
-
-
 def test_a_real_merge_moves_every_face_and_writes_the_journal(
     manager: MergeManager, workbench: Workbench, db: psycopg.Connection[Any], tier2: Tier2, tmp_path: Path
 ) -> None:
@@ -83,7 +66,7 @@ def test_a_real_merge_moves_every_face_and_writes_the_journal(
         expected_faces = int(cur.fetchone()[0])  # pyright: ignore[reportOptionalSubscript]
     started = manager.start(anchor, sources, [])
     assert started["mode"] == "live"
-    document = finished(manager, started["run_id"])
+    document = finished(manager.get, started["run_id"])
     assert document["outcome"] == "completed", document
     assert sorted(item["id"] for item in document["merged"]) == sources
     assert document["failed"] == [] and document["not_attempted"] == []
@@ -145,7 +128,7 @@ def test_a_face_is_assigned_to_a_person_through_the_real_route(
         label, face = pick
         target = named[label]
         started = manager.start(target, [], [face])
-        document = finished(manager, started["run_id"])
+        document = finished(manager.get, started["run_id"])
         assert document["outcome"] == "completed", document
         assert [item["id"] for item in document["merged"]] == [face]
         row = state.get_merge(tmp_path, document["journal_id"])

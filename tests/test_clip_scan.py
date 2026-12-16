@@ -76,10 +76,12 @@ class FakeImages:
         self.failures: dict[str, Exception] = {}
         self.fetched: list[str] = []
         self.closed = 0
+        self.on_fetch: Callable[[str], None] = lambda _asset: None
 
     def asset_image(self, asset_id: str, size: str, edited: bool = False) -> ImageBytes:
         assert (size, edited) == ("preview", True)
         self.fetched.append(asset_id)
+        self.on_fetch(asset_id)
         if asset_id in self.failures:
             raise self.failures[asset_id]
         return ImageBytes(self.previews[asset_id], "image/png")
@@ -241,12 +243,36 @@ def test_a_scan_proposes_the_turn_and_writes_each_check_with_its_proposal(librar
     expected = {asset_id(5): 270, asset_id(6): 180, asset_id(7): 90}
     assert {asset: row[1] for asset, row in rows.items() if row[1]} == expected
     assert all(row[0] == "clip" and row[2] is not None and 0 < row[2] <= 1 for row in rows.values())
+    listed = library.queue.page("clip", "pending", "any", 10, 0)["suspects"]
+    assert [entry["proposal_current"] for entry in listed] == [True, True, True]
     checks = library.checks()
     assert set(rows) <= set(checks)
     assert all(checks[asset] == (row[1], row[2]) for asset, row in rows.items())
     assert document["added"] == len(rows) == 3
     assert document["done"] == document["total"]
     assert document["unscored"] == 0
+
+
+def test_an_edit_made_while_a_photo_is_judged_leaves_its_proposal_not_current(library: Library) -> None:
+    def edit(asset: str) -> None:
+        if asset == asset_id(5) and library.scoring_began_at:
+            library.stub.assets[asset].edits = [{"action": "rotate", "parameters": {"angle": 90}}]
+
+    library.images.on_fetch = edit
+    assert library.run()["added"] == 3
+    listed = library.queue.page("clip", "pending", "any", 10, 0)["suspects"]
+    current = {entry["asset_id"]: entry["proposal_current"] for entry in listed}
+    assert current == {asset_id(5): False, asset_id(6): True, asset_id(7): True}
+
+
+def test_each_scan_gets_a_run_mark_of_its_own_and_a_refused_start_keeps_the_last(library: Library) -> None:
+    first = library.run()["run"]
+    second = library.run()["run"]
+    assert first is not None and second is not None and first != second
+    library.config = None
+    with pytest.raises(SuspectError):
+        library.scan.start()
+    assert library.scan.document()["run"] == second
 
 
 def test_a_confirmed_candidate_that_is_upright_gets_a_check_and_no_proposal(library: Library) -> None:
@@ -285,6 +311,7 @@ def test_a_later_scan_reuses_the_classifier_and_confirms_only_new_candidates(lib
 
 def test_the_idle_document_shows_the_stored_classifier(library: Library) -> None:
     assert library.scan.document() == {
+        "run": None,
         "state": "idle",
         "phase": None,
         "done": 0,

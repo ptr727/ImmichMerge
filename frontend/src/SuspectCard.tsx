@@ -58,6 +58,8 @@ export interface ReviewEntry {
   suspect: Suspect;
   turn: Turn;
   accepted: boolean;
+  // Accepted by a bulk accept and not touched since, so the next bulk accept may drop it.
+  bulk?: boolean;
 }
 
 // The picked turns by asset, with the newest acceptance last.
@@ -69,7 +71,7 @@ export const EMPTY_REVIEW: Review = new Map();
 export const shownAngle = (entry: ReviewEntry | undefined): 0 | Turn => entry?.turn ?? 0;
 
 // Picks a turn, or with 0 returns the card to its current picture, dropping any acceptance either way.
-// Picking the turn a card already shows changes nothing, so an accepted card stays accepted.
+// Picking the turn a card already shows keeps its acceptance, and makes a turn taken in bulk the user's own.
 export function pick(review: Review, suspect: Suspect, angle: 0 | Turn): Review {
   if (!canTurn(suspect)) return review;
   const entry = review.get(suspect.asset_id);
@@ -79,7 +81,7 @@ export function pick(review: Review, suspect: Suspect, angle: 0 | Turn): Review 
     next.delete(suspect.asset_id);
     return next;
   }
-  if (entry?.turn === angle) return review;
+  if (entry?.turn === angle) return entry.bulk === true ? new Map(review).set(suspect.asset_id, { ...entry, bulk: false }) : review;
   return new Map(review).set(suspect.asset_id, { suspect, turn: angle, accepted: false });
 }
 
@@ -91,7 +93,7 @@ export function toggleAccept(review: Review, suspect: Suspect): Review {
   const next = new Map(review);
   // Accepting moves the entry last, so the accepted turns keep the order they were accepted in.
   next.delete(suspect.asset_id);
-  next.set(suspect.asset_id, { ...entry, suspect, accepted: !entry.accepted });
+  next.set(suspect.asset_id, { suspect, turn: entry.turn, accepted: !entry.accepted });
   return next;
 }
 
@@ -119,6 +121,41 @@ export function reconcile(review: Review, suspects: readonly Suspect[]): Review 
     else next.set(suspect.asset_id, { ...entry, suspect });
   }
   return next ?? review;
+}
+
+// How many proposals a bulk accept passed over, by the first reason that held.
+export interface BulkSkips {
+  paired: number;
+  changed: number;
+  picked: number;
+}
+
+export interface BulkResult {
+  review: Review;
+  accepted: number;
+  skipped: BulkSkips;
+}
+
+// Accepts the proposed turn of each suspect a bulk accept may take.
+// It never takes a copy in a duplicate pair, since nothing says which copy is wrong, nor a proposal whose edits are not
+// known to be the current ones, nor one with no confidence.
+// A card the user picked a turn on keeps that pick, accepted or not.
+// The turns an earlier bulk accept took are dropped first, so a higher threshold narrows what is accepted.
+export function acceptProposals(review: Review, suspects: readonly Suspect[]): BulkResult {
+  const next = new Map([...reconcile(review, suspects)].filter(([, entry]) => entry.bulk !== true));
+  const skipped: BulkSkips = { paired: 0, changed: 0, picked: 0 };
+  let accepted = 0;
+  for (const suspect of suspects) {
+    if (!canTurn(suspect) || suspect.proposed_turn === null || suspect.confidence === null) continue;
+    if (suspect.paired) skipped.paired += 1;
+    else if (!suspect.proposal_current) skipped.changed += 1;
+    else if (next.has(suspect.asset_id)) skipped.picked += 1;
+    else {
+      next.set(suspect.asset_id, { suspect, turn: suspect.proposed_turn, accepted: true, bulk: true });
+      accepted += 1;
+    }
+  }
+  return { review: next, accepted, skipped };
 }
 
 export const acceptedEntries = (review: Review): ReviewEntry[] => [...review.values()].filter((entry) => entry.accepted);
@@ -267,7 +304,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
           <span className="truncate">
             <span className="font-semibold">{sourceLabel(suspect.source)}</span>
             {confidence !== null && <span className="text-muted tabular-nums"> {confidence}</span>}
-            {suspect.pair_asset_id !== null && <span className="text-muted"> pair</span>}
+            {suspect.paired && <span className="text-muted"> pair</span>}
           </span>
           <span className="shrink-0 text-muted tabular-nums">{plural(suspect.face_count, "face", "faces")}</span>
         </div>
