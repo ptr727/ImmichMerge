@@ -304,7 +304,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
           <span className="truncate">
             <span className="font-semibold">{sourceLabel(suspect.source)}</span>
             {confidence !== null && <span className="text-muted tabular-nums"> {confidence}</span>}
-            {suspect.pair_asset_id !== null && <span className="text-muted"> pair</span>}
+            {suspect.paired && <span className="text-muted"> pair</span>}
           </span>
           <span className="shrink-0 text-muted tabular-nums">{plural(suspect.face_count, "face", "faces")}</span>
         </div>

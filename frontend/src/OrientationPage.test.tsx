@@ -683,6 +683,13 @@ describe("OrientationPage", () => {
       expect(screen.getByRole<HTMLInputElement>("spinbutton").value).toBe("0.8");
     });
 
+    it("marks a card as a pair where only the partner's row links the two, which bulk accept skips", async () => {
+      serve([suspect(1, { source: "clip", confidence: 0.9, paired: true }), suspect(2, { source: "clip", confidence: 0.9 })]);
+      render(<Harness />);
+      await waitFor(() => expect(card(1).textContent).toContain("0.90 pair"));
+      expect(card(2).textContent).not.toContain("pair");
+    });
+
     it("holds the threshold against the confidence each card shows", async () => {
       serve([suspect(1, { source: "clip", confidence: 0.936 }), suspect(2, { source: "clip", confidence: 0.934 })]);
       const onApply = vi.fn();
