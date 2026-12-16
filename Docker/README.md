@@ -7,10 +7,11 @@ See [GitHub][immichpeoplemerge-link] for installation, configuration, usage, and
 ## Image Tags
 
 - **`latest`** - the current stable release, built from `main` for amd64 and arm64.
-- **`X.Y.Z`** - an immutable tag for one stable release, for amd64 and arm64.
+- **`X.Y.Z`** - one stable release, for amd64 and arm64.
+  A scheduled rebuild can publish the same version again with an updated base image.
 - **`develop`** - the newest prerelease, built from `develop` for amd64 only.
   It is published only when a develop build is dispatched, so it can be absent or older than the branch.
-- **`X.Y.Z-g<sha>`** - an immutable tag for one prerelease, for amd64 only.
+- **`X.Y.Z-g<sha>`** - one prerelease, for amd64 only.
 
 ## Links
 
