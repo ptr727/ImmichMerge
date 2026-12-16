@@ -82,10 +82,14 @@ export function editWarnings(request: EditRequest, mode: EditModeInfo, detection
       );
     }
     // A live run turns the first copy of a pair, then refuses the second as partner fixed.
+    // Either copy's row may be the only one holding the link, so the links of the copies already seen count too.
     const seen = new Set<string>();
+    const linked = new Set<string>();
     const seconds = suspects.filter((suspect) => {
+      const second = linked.has(suspect.asset_id) || (suspect.pair_asset_id !== null && seen.has(suspect.pair_asset_id));
       seen.add(suspect.asset_id);
-      return suspect.pair_asset_id !== null && seen.has(suspect.pair_asset_id);
+      if (suspect.pair_asset_id !== null) linked.add(suspect.pair_asset_id);
+      return second;
     });
     if (seconds.length > 0 && !mode.dryRun) {
       found.push(
