@@ -1,16 +1,16 @@
-// The Orientation tab's bulk accept: one source's proposed turns at or above a threshold the user sets
+// The Orientation tab's bulk accept: the CLIP scan's proposed turns at or above a threshold the user sets
 // (docs/DESIGN.md section 14, Review).
 import { useEffect, useRef, useState } from "react";
 import { getJsonDetailed, isAbort, messageOf, suspectsUrl } from "./api";
 import Busy from "./Busy";
 import Modal, { buttonClass, primaryClass } from "./Modal";
-import { FACE_FILTERS, acceptProposals, sourceLabel, type BulkResult, type BulkSkips, type Review } from "./SuspectCard";
+import { FACE_FILTERS, acceptProposals, type BulkResult, type BulkSkips, type Review } from "./SuspectCard";
 import type { FaceFilter, Suspect, SuspectSource, SuspectsPage } from "./types";
 
 // The most suspects one listing answer holds.
 export const BULK_PAGE = 500;
-// The sources that propose a turn with a confidence. A search result or a flag never has either.
-export const BULK_SOURCES: readonly SuspectSource[] = ["duplicates", "clip", "import"];
+// The one source whose turns can be taken in bulk. A duplicate's turn depends on its partner, and the rest propose none.
+export const BULK_SOURCE: SuspectSource = "clip";
 
 // The confidence a threshold field holds, or null where it is not a number from 0 to 1.
 export function parseThreshold(text: string): number | null {
@@ -18,17 +18,17 @@ export function parseThreshold(text: string): number | null {
   return text.trim() !== "" && value >= 0 && value <= 1 ? value : null;
 }
 
-// Reads the source's pending suspects at or above the threshold.
+// Reads the pending CLIP suspects at or above the threshold, each once, though a scan may shift the pages meanwhile.
 // The route sorts a source by confidence, with none last, so the first suspect below the threshold ends the read.
-export async function readProposals(source: SuspectSource, faces: FaceFilter, threshold: number, signal: AbortSignal): Promise<Suspect[]> {
-  const found: Suspect[] = [];
+export async function readProposals(faces: FaceFilter, threshold: number, signal: AbortSignal): Promise<Suspect[]> {
+  const found = new Map<string, Suspect>();
   for (let offset = 0; ; offset += BULK_PAGE) {
-    const page = await getJsonDetailed<SuspectsPage>(suspectsUrl({ source, status: "pending", faces }, offset, BULK_PAGE), signal);
+    const page = await getJsonDetailed<SuspectsPage>(suspectsUrl({ source: BULK_SOURCE, status: "pending", faces }, offset, BULK_PAGE), signal);
     for (const suspect of page.suspects) {
-      if (suspect.confidence === null || suspect.confidence < threshold) return found;
-      found.push(suspect);
+      if (suspect.confidence === null || suspect.confidence < threshold) return [...found.values()];
+      found.set(suspect.asset_id, suspect);
     }
-    if (page.suspects.length < BULK_PAGE) return found;
+    if (page.suspects.length < BULK_PAGE) return [...found.values()];
   }
 }
 
@@ -42,24 +42,23 @@ export function skipNote(skipped: BulkSkips): string {
 }
 
 interface Props {
-  source: SuspectSource;
   faces: FaceFilter;
-  // The threshold field's own text, which the tab keeps for each source.
+  // The threshold field's own text, which the tab keeps.
   threshold: string;
   onThreshold: (text: string) => void;
   // The picks as they are when the read ends, which the bulk accept never overrides.
   review: () => Review;
-  onAccepted: (result: BulkResult) => void;
+  // Called with every result, one that accepted nothing included, since it still drops an earlier bulk accept's turns.
+  onResult: (result: BulkResult) => void;
   onClose: () => void;
 }
 
-export default function BulkAccept({ source, faces, threshold, onThreshold, review, onAccepted, onClose }: Props) {
+export default function BulkAccept({ faces, threshold, onThreshold, review, onResult, onClose }: Props) {
   const [reading, setReading] = useState(false);
   const [note, setNote] = useState<{ text: string; failed: boolean } | null>(null);
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
   const minimum = parseThreshold(threshold);
-  const label = sourceLabel(source);
 
   const accept = async (least: number) => {
     const read = new AbortController();
@@ -67,10 +66,11 @@ export default function BulkAccept({ source, faces, threshold, onThreshold, revi
     setReading(true);
     setNote(null);
     try {
-      const result = acceptProposals(review(), await readProposals(source, faces, least, read.signal));
+      const suspects = await readProposals(faces, least, read.signal);
       if (read.signal.aborted) return;
-      if (result.accepted > 0) onAccepted(result);
-      else setNote({ text: `No turn was accepted at ${least} or above.${skipNote(result.skipped)}`, failed: false });
+      const result = acceptProposals(review(), suspects);
+      onResult(result);
+      if (result.accepted === 0) setNote({ text: `No turn was accepted at ${least} or above.${skipNote(result.skipped)}`, failed: false });
     } catch (error) {
       if (!isAbort(error)) setNote({ text: `The proposals could not be read: ${messageOf(error)}`, failed: true });
     } finally {
@@ -80,7 +80,7 @@ export default function BulkAccept({ source, faces, threshold, onThreshold, revi
 
   return (
     <Modal
-      title={`Accept ${label} proposals in bulk`}
+      title="Accept CLIP proposals in bulk"
       onEscape={onClose}
       footer={
         <>
@@ -94,7 +94,7 @@ export default function BulkAccept({ source, faces, threshold, onThreshold, revi
       }
     >
       <p>
-        Accepts the proposed turn of every pending {label} suspect at or above the confidence you set, then opens the confirmation, which shows every photo. Nothing is sent to Immich
+        Accepts the proposed turn of every pending CLIP suspect at or above the confidence you set, then opens the confirmation, which shows every photo. Nothing is sent to Immich
         until you confirm there.
       </p>
       {faces !== "any" && (
@@ -104,7 +104,7 @@ export default function BulkAccept({ source, faces, threshold, onThreshold, revi
       )}
       <p className="text-muted">
         It skips a photo in a duplicate pair, a proposal with no confidence, a proposal not known to match the photo's current edits, and a card whose turn you already picked. Those stay
-        for you to review one by one.
+        for you to review one by one. Running it again replaces the turns it accepted before.
       </p>
       <label className="flex flex-wrap items-center gap-2">
         <span className="text-muted">Lowest confidence</span>
@@ -120,11 +120,9 @@ export default function BulkAccept({ source, faces, threshold, onThreshold, revi
         />
         <span className="text-xs text-muted">0 to 1</span>
       </label>
-      {source === "clip" && (
-        <p className="text-xs text-muted">
-          On the one library the detector was measured on, no wrong proposal scored above 0.85, and nine in ten correct ones scored 0.94 or more. Yours may differ.
-        </p>
-      )}
+      <p className="text-xs text-muted">
+        On the one library the detector was measured on, no wrong proposal scored above 0.85, and nine in ten correct ones scored about 0.94 or more. Yours may differ.
+      </p>
       {reading && <Busy label="Reading the proposals" onCancel={() => controller.current?.abort()} />}
       {note !== null && (
         <p role={note.failed ? "alert" : "status"} data-testid="bulk-note" className={note.failed ? "text-bad-fg" : "text-muted"}>

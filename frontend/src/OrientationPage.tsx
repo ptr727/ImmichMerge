@@ -1,7 +1,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { getJsonDetailed, isAbort, messageOf, postJson, suspectsUrl } from "./api";
-import BulkAccept, { BULK_SOURCES, skipNote } from "./BulkAccept";
+import BulkAccept, { BULK_SOURCE, skipNote } from "./BulkAccept";
 import Busy from "./Busy";
 import { GAP, PAD } from "./CandidateGrid";
 import { Segmented } from "./controls";
@@ -81,12 +81,10 @@ export interface OrientationSession {
   setRun: Dispatch<SetStateAction<OrientationRun | null>>;
   view: OrientationView;
   setView: (view: OrientationView) => void;
-  // The bulk accept threshold the user typed for each source, since sources score confidence on different scales.
-  thresholds: BulkThresholds;
-  setThresholds: Dispatch<SetStateAction<BulkThresholds>>;
+  // The bulk accept threshold the user typed, empty until then.
+  threshold: string;
+  setThreshold: (text: string) => void;
 }
-
-type BulkThresholds = Partial<Record<SuspectSource, string>>;
 
 export function useOrientationSession(): OrientationSession {
   const [query, setQueryState] = useState<SuspectQuery>(DEFAULT_SUSPECT_QUERY);
@@ -94,7 +92,7 @@ export function useOrientationSession(): OrientationSession {
   const [focusIndex, setFocusIndex] = useState(0);
   const [run, setRun] = useState<OrientationRun | null>(null);
   const [view, setView] = useState<OrientationView>("suspects");
-  const [thresholds, setThresholds] = useState<BulkThresholds>({});
+  const [threshold, setThreshold] = useState("");
   const scroll = useRef(0);
   const queryRef = useRef(query);
   const setQuery = useCallback((patch: Partial<SuspectQuery>) => {
@@ -107,7 +105,7 @@ export function useOrientationSession(): OrientationSession {
     setFocusIndex(0);
     setQueryState(next);
   }, []);
-  return { query, setQuery, review, setReview, focusIndex, setFocusIndex, scroll, run, setRun, view, setView, thresholds, setThresholds };
+  return { query, setQuery, review, setReview, focusIndex, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold };
 }
 
 interface Listing {
@@ -394,7 +392,7 @@ interface Props {
 }
 
 export default function OrientationPage({ session, externalUrl, status, onApply, onUndo }: Props) {
-  const { query, setQuery, review, setReview, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, view, setView, thresholds, setThresholds } = session;
+  const { query, setQuery, review, setReview, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold } = session;
   const runActive = runningRun(run);
   const [version, setVersion] = useState(0);
   const refreshedAt = useRef(0);
@@ -753,11 +751,11 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   const onFocus = useCallback((index: number) => setFocusIndex(index), [setFocusIndex]);
 
   const accepted = acceptedEntries(review);
-  const bulkSource = query.source !== null && BULK_SOURCES.includes(query.source) ? query.source : null;
   // The confirmation opens over every accepted turn, those accepted one by one included, as the apply action does.
-  const onBulkAccepted = (result: BulkResult) => {
-    setBulk(false);
+  const onBulkResult = (result: BulkResult) => {
     setReview(result.review);
+    if (result.accepted === 0) return;
+    setBulk(false);
     setNote(`Accepted ${plural(result.accepted, "turn", "turns")} in bulk.${skipNote(result.skipped)}`);
     onApply(acceptedEntries(result.review));
   };
@@ -831,7 +829,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
           <ClipScan onChanged={refreshForScan} />
           <AutomaticScans onChanged={refreshForScan} />
           <div className="ml-auto flex items-center gap-2 text-sm" data-testid="accepted-bar">
-            {bulkSource !== null && (
+            {query.source === BULK_SOURCE && (
               // A card still settling a dismiss or restore could be read as pending, so the action waits for it.
               <button type="button" className={buttonClass} disabled={runActive || busyIds.size > 0} onClick={() => setBulk(true)}>
                 Accept in bulk
@@ -959,14 +957,13 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
           </div>
         </div>
       </div>
-      {bulk && bulkSource !== null && (
+      {bulk && (
         <BulkAccept
-          source={bulkSource}
           faces={query.faces}
-          threshold={thresholds[bulkSource] ?? ""}
-          onThreshold={(text) => setThresholds((previous) => ({ ...previous, [bulkSource]: text }))}
+          threshold={threshold}
+          onThreshold={setThreshold}
           review={() => reviewRef.current}
-          onAccepted={onBulkAccepted}
+          onResult={onBulkResult}
           onClose={() => setBulk(false)}
         />
       )}

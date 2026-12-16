@@ -111,7 +111,6 @@ MIGRATIONS: list[str] = [
     """,
     # The edit fingerprint each proposed turn was computed against, which bulk accept compares with the live edits.
     # The CLIP scan scored only assets with no edits, so a turn it proposed earlier takes an empty list's fingerprint.
-    # Any other earlier proposal has no record of its edits, so its fingerprint stays NULL and bulk accept skips it.
     """
     ALTER TABLE orientation_suspects ADD COLUMN proposal_fingerprint TEXT;
     UPDATE orientation_suspects
@@ -347,7 +346,7 @@ class Suspect:
     """One stored row of the Orientation tab's queue.
 
     `proposal_fingerprint` is the fingerprint of the edits its proposed turn was computed against.
-    It is None where the row has no proposed turn, or one from before the fingerprint was stored.
+    It is None where the row has no proposed turn, or one whose source does not record the edits.
     """
 
     asset_id: str
@@ -365,7 +364,8 @@ class Suspect:
 class Proposal:
     """What a source would add for one asset: its source, and an optional pair link, turn, and confidence.
 
-    `edits_fingerprint` is that of the asset's edits, read before the source fetched the picture it judged the turn on.
+    `edits_fingerprint` is that of the asset's edits, read before the CLIP scan fetched the picture it judged.
+    Only that scan gives one, since its proposals are the only ones bulk accept takes.
     So an edit made after that read leaves the fingerprint behind rather than matching a turn it does not fit.
     """
 
@@ -975,7 +975,11 @@ def last_detection_request(config_dir: Path) -> str | None:
 
 
 def unpair(config_dir: Path, asset_ids: list[str]) -> list[str]:
-    """Clear the pair link on both rows of each given asset's pair, and return the given ids that had one, in order."""
+    """Clear the pair link on both rows of each given asset's pair, and return the given ids that had one, in order.
+
+    A turn the duplicate scan proposed goes with the link.
+    It was the turn that made the copy match its partner, which a fix to the partner has changed since.
+    """
     stamp = now()
     with closing(open_state(config_dir)) as conn, conn:
         rows = conn.execute("SELECT asset_id, pair_asset_id FROM orientation_suspects WHERE pair_asset_id IS NOT NULL")
@@ -983,7 +987,9 @@ def unpair(config_dir: Path, asset_ids: list[str]) -> list[str]:
         changed = [asset_id for asset_id in asset_ids if asset_id in linked]
         for asset_id in changed:
             conn.execute(
-                "UPDATE orientation_suspects SET pair_asset_id = NULL, updated_at = ? "
+                "UPDATE orientation_suspects SET pair_asset_id = NULL, updated_at = ?, "
+                "proposed_turn = CASE source WHEN 'duplicates' THEN NULL ELSE proposed_turn END, "
+                "confidence = CASE source WHEN 'duplicates' THEN NULL ELSE confidence END "
                 "WHERE pair_asset_id IS NOT NULL AND (asset_id = ? OR pair_asset_id = ?)",
                 (stamp, asset_id, asset_id),
             )

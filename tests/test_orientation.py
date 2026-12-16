@@ -167,16 +167,6 @@ def test_the_scan_queues_both_copies_linked_each_with_its_turn(tmp_path: Path) -
     assert queued[B].confidence == confidence
 
 
-def test_a_scan_stores_each_turn_with_the_fingerprint_of_the_edits_it_scored(tmp_path: Path) -> None:
-    stub = pair_stub()
-    mirror = [{"action": "mirror", "parameters": {"axis": "horizontal"}}]
-    stub.assets[A].edits = [{"id": "e1", **mirror[0]}]
-    make_queue(tmp_path, stub).scan_duplicates()
-    queued = rows(tmp_path)
-    assert queued[A].proposal_fingerprint == edits_fingerprint(mirror)
-    assert queued[B].proposal_fingerprint == edits_fingerprint([])
-
-
 def test_a_scan_scores_the_edited_thumbnails(tmp_path: Path) -> None:
     """A copy whose rotate edit already makes it upright matches the other copy unturned, which no quarter turn does."""
     stub = pair_stub()
@@ -433,6 +423,16 @@ def test_a_copy_counts_as_paired_where_only_the_other_rows_link_names_it(tmp_pat
     assert paired() == {A: True, B: True, C: False}
     queue.unpair([B])
     assert paired() == {A: False, B: False, C: False}
+
+
+def test_unpair_drops_the_turn_the_duplicate_scan_proposed_and_keeps_any_other(tmp_path: Path) -> None:
+    proposals = [Proposal(A, "duplicates", B, 90, 0.5), Proposal(B, "clip", A, 270, 0.9, edits_fingerprint([]))]
+    add_suspects(tmp_path, proposals, set(), change_mark(tmp_path))
+    make_queue(tmp_path, listing_stub()).unpair([A])
+    queued = rows(tmp_path)
+    assert (queued[A].proposed_turn, queued[A].confidence) == (None, None)
+    assert (queued[B].proposed_turn, queued[B].confidence) == (270, 0.9)
+    assert queued[B].proposal_fingerprint == edits_fingerprint([])
 
 
 def test_the_listing_filters_and_pages(tmp_path: Path) -> None:

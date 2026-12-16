@@ -1102,9 +1102,7 @@ class Orientation:
         mark = state.change_mark(self._config_dir)
         with self._reads.open() as session:
             pairs = swapped_pairs(session.duplicate_images())
-            paired = {image.asset_id for pair in pairs for image in pair}
-            fixed = self._fixed(session, paired)
-            edits = session.edits(sorted(paired)) if paired else {}
+            fixed = self._fixed(session, {image.asset_id for pair in pairs for image in pair})
         rows = {row.asset_id: row for row in state.suspects(self._config_dir)}
         proposals: list[Proposal] = []
         unscored = 0
@@ -1124,7 +1122,7 @@ class Orientation:
                     except (ImmichError, OSError, ValueError, Image.DecompressionBombError) as failure:
                         unscored += 1
                         error = error or f"{first.asset_id} and {second.asset_id}: {failure}"
-                proposals.extend(_pair_proposals(first.asset_id, second.asset_id, scored, edits))
+                proposals.extend(_pair_proposals(first.asset_id, second.asset_id, scored))
         finally:
             client.close()
         counts = state.add_suspects(self._config_dir, proposals, fixed, mark)
@@ -1234,10 +1232,8 @@ def _takes_turn(row: Suspect | None, asset_id: str, fixed: set[str]) -> bool:
     return row is None or (row.status == "pending" and row.proposed_turn is None)
 
 
-def _pair_proposals(
-    first: str, second: str, scored: tuple[int, float] | None, edits: Mapping[str, Edits]
-) -> list[Proposal]:
-    """Both copies, linked, each with its turn and the fingerprint of the edits it was scored with.
+def _pair_proposals(first: str, second: str, scored: tuple[int, float] | None) -> list[Proposal]:
+    """Both copies, linked, each with its turn.
 
     Turning both thumbnails together changes no difference, so the second copy's turn is the first's opposite with
     the same confidence.
@@ -1246,8 +1242,8 @@ def _pair_proposals(
         return [Proposal(first, "duplicates", second), Proposal(second, "duplicates", first)]
     turn, confidence = scored
     return [
-        Proposal(first, "duplicates", second, turn, confidence, edits_fingerprint(edits.get(first, []))),
-        Proposal(second, "duplicates", first, 360 - turn, confidence, edits_fingerprint(edits.get(second, []))),
+        Proposal(first, "duplicates", second, turn, confidence),
+        Proposal(second, "duplicates", first, 360 - turn, confidence),
     ]
 
 

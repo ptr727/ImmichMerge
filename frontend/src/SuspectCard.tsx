@@ -58,6 +58,8 @@ export interface ReviewEntry {
   suspect: Suspect;
   turn: Turn;
   accepted: boolean;
+  // Accepted by a bulk accept and not touched since, so the next bulk accept may drop it.
+  bulk?: boolean;
 }
 
 // The picked turns by asset, with the newest acceptance last.
@@ -91,7 +93,7 @@ export function toggleAccept(review: Review, suspect: Suspect): Review {
   const next = new Map(review);
   // Accepting moves the entry last, so the accepted turns keep the order they were accepted in.
   next.delete(suspect.asset_id);
-  next.set(suspect.asset_id, { ...entry, suspect, accepted: !entry.accepted });
+  next.set(suspect.asset_id, { suspect, turn: entry.turn, accepted: !entry.accepted });
   return next;
 }
 
@@ -138,8 +140,9 @@ export interface BulkResult {
 // It never takes a copy in a duplicate pair, since nothing says which copy is wrong, nor a proposal whose edits are not
 // known to be the current ones, nor one with no confidence.
 // A card the user picked a turn on keeps that pick, accepted or not.
+// The turns an earlier bulk accept took are dropped first, so a higher threshold narrows what is accepted.
 export function acceptProposals(review: Review, suspects: readonly Suspect[]): BulkResult {
-  const next = new Map(reconcile(review, suspects));
+  const next = new Map([...reconcile(review, suspects)].filter(([, entry]) => entry.bulk !== true));
   const skipped: BulkSkips = { paired: 0, changed: 0, picked: 0 };
   let accepted = 0;
   for (const suspect of suspects) {
@@ -148,7 +151,7 @@ export function acceptProposals(review: Review, suspects: readonly Suspect[]): B
     else if (!suspect.proposal_current) skipped.changed += 1;
     else if (next.has(suspect.asset_id)) skipped.picked += 1;
     else {
-      next.set(suspect.asset_id, { suspect, turn: suspect.proposed_turn, accepted: true });
+      next.set(suspect.asset_id, { suspect, turn: suspect.proposed_turn, accepted: true, bulk: true });
       accepted += 1;
     }
   }

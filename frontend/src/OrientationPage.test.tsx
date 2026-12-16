@@ -606,21 +606,21 @@ describe("OrientationPage", () => {
   });
 
   describe("accepting in bulk", () => {
-    const openBulk = async (source: string, threshold: string) => {
-      fireEvent.click(await screen.findByRole("radio", { name: new RegExp(`^${source}`) }));
+    const openBulk = async (threshold: string) => {
+      fireEvent.click(await screen.findByRole("radio", { name: /^CLIP/ }));
       fireEvent.click(await screen.findByRole("button", { name: "Accept in bulk" }));
-      const dialog = screen.getByRole("dialog", { name: `Accept ${source} proposals in bulk` });
+      const dialog = screen.getByRole("dialog", { name: "Accept CLIP proposals in bulk" });
       fireEvent.change(within(dialog).getByRole("spinbutton", { name: /Lowest confidence/ }), { target: { value: threshold } });
       return dialog;
     };
     const accept = (dialog: HTMLElement) => within(dialog).getByRole<HTMLButtonElement>("button", { name: "Accept and review" });
 
-    it("offers the action only while one source that proposes turns is chosen", async () => {
-      serve([suspect(1, { source: "clip" }), suspect(2, { source: "search", proposed_turn: null, confidence: null })]);
+    it("offers the action only while the CLIP source is chosen", async () => {
+      serve([suspect(1, { source: "clip" }), suspect(2, { source: "duplicates" })]);
       render(<Harness />);
       await waitFor(() => expect(card(1)).toBeTruthy());
       expect(screen.queryByRole("button", { name: "Accept in bulk" })).toBeNull();
-      fireEvent.click(screen.getByRole("radio", { name: /^Search/ }));
+      fireEvent.click(screen.getByRole("radio", { name: /^Duplicates/ }));
       expect(screen.queryByRole("button", { name: "Accept in bulk" })).toBeNull();
       fireEvent.click(screen.getByRole("radio", { name: /^CLIP/ }));
       expect(screen.getByRole("button", { name: "Accept in bulk" })).toBeTruthy();
@@ -639,7 +639,7 @@ describe("OrientationPage", () => {
       await waitFor(() => expect(card(5)).toBeTruthy());
       press(5, "4");
       press(5, "Enter");
-      const dialog = await openBulk("CLIP", "0.9");
+      const dialog = await openBulk("0.9");
       fireEvent.click(accept(dialog));
       await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
       const entries = onApply.mock.calls[0][0] as ReviewEntry[];
@@ -661,17 +661,17 @@ describe("OrientationPage", () => {
       const server = serve(many);
       const onApply = vi.fn();
       render(<Harness onApply={onApply} />);
-      const dialog = await openBulk("CLIP", "0.7");
+      const dialog = await openBulk("0.7");
       fireEvent.click(accept(dialog));
       await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
       expect((onApply.mock.calls[0][0] as ReviewEntry[]).length).toBe(601);
       expect(server.gets.filter((url) => url.searchParams.get("limit") === "500").map((url) => url.searchParams.get("offset"))).toEqual(["0", "500"]);
     });
 
-    it("refuses a threshold that is empty or outside 0 to 1, and keeps the one typed for a source", async () => {
-      serve([suspect(1, { source: "clip" }), suspect(2)]);
+    it("refuses a threshold that is empty or outside 0 to 1, and keeps the one typed", async () => {
+      serve([suspect(1, { source: "clip" })]);
       render(<Harness />);
-      const dialog = await openBulk("CLIP", "");
+      const dialog = await openBulk("");
       expect(accept(dialog).disabled).toBe(true);
       const field = within(dialog).getByRole<HTMLInputElement>("spinbutton");
       fireEvent.change(field, { target: { value: "1.5" } });
@@ -679,20 +679,51 @@ describe("OrientationPage", () => {
       fireEvent.change(field, { target: { value: "0.8" } });
       expect(accept(dialog).disabled).toBe(false);
       fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-      fireEvent.click(screen.getByRole("radio", { name: /^Imported/ }));
-      fireEvent.click(screen.getByRole("button", { name: "Accept in bulk" }));
-      expect(screen.getByRole<HTMLInputElement>("spinbutton").value).toBe("");
-      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-      fireEvent.click(screen.getByRole("radio", { name: /^CLIP/ }));
       fireEvent.click(screen.getByRole("button", { name: "Accept in bulk" }));
       expect(screen.getByRole<HTMLInputElement>("spinbutton").value).toBe("0.8");
+    });
+
+    it("counts a suspect once when a scan shifts it onto the next page between two reads", async () => {
+      const many = Array.from({ length: 600 }, (_, index) => suspect(index + 1, { source: "clip", confidence: 0.9, paired: index === 499 }));
+      const server = serve(many);
+      const onApply = vi.fn();
+      render(<Harness onApply={onApply} />);
+      const dialog = await openBulk("0.5");
+      const real = globalThis.fetch;
+      vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+        if (url.includes("limit=500") && url.includes("offset=500")) server.queue = [suspect(9000, { source: "clip", confidence: 1 }), ...many];
+        return real(url, init);
+      });
+      fireEvent.click(accept(dialog));
+      await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
+      expect(screen.getByTestId("orientation-note").textContent).toBe("Accepted 599 turns in bulk. Skipped 1 in a duplicate pair.");
+    });
+
+    it("keeps what a refresh changed while the proposals were read", async () => {
+      const server = serve([suspect(1), suspect(2, { source: "clip" })]);
+      const onApply = vi.fn();
+      render(<Harness onApply={onApply} />);
+      await waitFor(() => expect(card(1)).toBeTruthy());
+      press(1, "2");
+      press(1, "Enter");
+      const dialog = await openBulk("0.5");
+      let open = () => {};
+      server.gate = new Promise((resolve) => (open = resolve));
+      fireEvent.click(accept(dialog));
+      fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+      await act(async () => {
+        open();
+        await server.gate;
+      });
+      await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
+      expect((onApply.mock.calls[0][0] as ReviewEntry[]).map((entry) => entry.suspect.asset_id)).toEqual([suspect(2).asset_id]);
     });
 
     it("stays open and says why when nothing was accepted or the read failed", async () => {
       const server = serve([suspect(1, { source: "clip", proposal_current: false })]);
       const onApply = vi.fn();
       render(<Harness onApply={onApply} />);
-      const dialog = await openBulk("CLIP", "0.5");
+      const dialog = await openBulk("0.5");
       fireEvent.click(accept(dialog));
       await waitFor(() =>
         expect(within(dialog).getByTestId("bulk-note").textContent).toBe("No turn was accepted at 0.5 or above. Skipped 1 not known to match the photo's current edits."),
@@ -707,7 +738,7 @@ describe("OrientationPage", () => {
       const server = serve([suspect(1, { source: "clip" })]);
       const onApply = vi.fn();
       render(<Harness onApply={onApply} />);
-      const dialog = await openBulk("CLIP", "0.5");
+      const dialog = await openBulk("0.5");
       let open = () => {};
       server.gate = new Promise((resolve) => (open = resolve));
       fireEvent.click(accept(dialog));

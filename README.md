@@ -312,13 +312,13 @@ The apply action opens a confirmation with the number of photos, the mode, and a
 It warns about photos that have other edits and about face detection running in Immich.
 Accepted turns live in the browser, so a reload drops them.
 
-To accept many proposed turns at once, filter by one source that proposes turns and choose **Accept in bulk**.
+To accept many of the CLIP detector's turns at once, filter by the CLIP source and choose **Accept in bulk**.
 Set the lowest confidence to accept, and the confirmation then shows every photo before anything is sent.
-Sources score confidence on different scales, so each one has its own threshold and no default.
-Start high, and look over the contact sheet before you confirm.
+There is no default, so start high, and look over the contact sheet before you confirm.
+Running it again replaces the turns it accepted before, so a higher confidence narrows them.
 Bulk accept skips these, which stay on the grid for you to review one by one:
 
-- A photo in a duplicate pair, since nothing says which copy is wrong.
+- A photo in a duplicate pair.
 - A proposal with no confidence.
 - A proposal not known to match the photo's current edits.
 - A card whose turn you already picked.

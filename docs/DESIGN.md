@@ -1539,8 +1539,9 @@ Such a change may land after the source read the asset's edits, so a proposal ne
 A source adding an asset already `pending` fills in a proposed turn and its confidence only where the row has none.
 With them it sets its own source on the row, so a row's confidence always comes from the row's source.
 So the grid's sort within a source compares confidences of one scale.
-With the turn the row also stores the fingerprint of the edits it was computed against, which bulk accept checks (Review below).
-A source reads those edits before it fetches the picture it judges, so an edit made after that read leaves the fingerprint behind.
+With a turn from the CLIP scan the row also stores the fingerprint of the edits it was computed against.
+Bulk accept checks it (Review below).
+The scan reads those edits before it fetches the picture it judges, so an edit made after that read leaves the fingerprint behind.
 Immich redraws an edited preview a moment after the edit, so a picture fetched in that moment can still be the older one.
 The fingerprint cannot show that, and the confirmation's contact sheet is what does.
 A row that takes no proposal keeps its source.
@@ -1631,6 +1632,7 @@ A schedule also runs the duplicate scan, the two smart search presets, and the C
   While one copy has a fix, its partner shows as `partner fixed`, another status read rather than stored, and cannot be accepted.
   Undoing that fix returns the partner to `pending`, since nothing was written to its row.
   Where both copies are wrong, the partner's card offers Unpair, which clears the pair link on both rows.
+  It also clears a turn the duplicate scan proposed, since that turn was the one that matched the partner before its fix.
   The partner then shows `pending` and can be accepted.
   A later scan links the two again only where their recorded sizes are still swapped.
 - **Smart search.**
@@ -1989,22 +1991,24 @@ Those photos, left as read failed, pending redraw, detection pending, not attemp
 A dry run keeps every turn.
 A turn is relative to the edits it was picked against.
 The tab counts the accepted turns and offers to clear them.
-Its apply action is the one action that starts an apply run.
-It opens the apply confirmation (Apply below) with the accepted turns as its items, in the order they were accepted, from every filter.
+An apply run starts only from the apply confirmation, which the tab's apply action and bulk accept open.
+The apply action opens it (Apply below) with the accepted turns as its items, in the order they were accepted, from every filter.
 An accepted turn the current filter hides is still among them.
 The grid sorts by confidence within a source, and a suspect with no confidence sorts last.
 
-**Bulk accept** accepts the proposed turns of one source at or above a confidence the user sets, since a detector can propose thousands.
+**Bulk accept** accepts the CLIP scan's proposed turns at or above a confidence the user sets, since a detector can propose thousands.
 
-- **One source at a time.**
-  Sources score confidence on different scales, so one threshold never spans two.
-  The action shows while the source filter is `duplicates`, `clip`, or `import`, the sources that propose a turn.
+- **The CLIP source only.**
+  Sources score confidence on different scales, so one threshold never spans two, and `clip` is the one source whose turns can be taken in bulk.
+  A duplicate's turn depends on its partner, and nothing says which copy is wrong.
+  No imported row has a record of the edits it was proposed against, and the other sources propose no turn.
+  The action shows while the source filter is `clip`.
   It follows the face count filter too, and always takes `pending` suspects, whatever the status filter.
 - **No default threshold.**
-  The field starts empty, and the tab keeps what the user typed for each source until a reload.
-  For `clip` the dialog quotes the confidences stage 2 measured (CLIP Detector below).
+  The field starts empty, and the tab keeps what the user typed until a reload.
+  The dialog quotes the confidences stage 2 measured (CLIP Detector above).
 - **What it skips.**
-  It takes no copy in a duplicate pair, since the confidence there says which turn makes the copies match and not which copy is wrong.
+  It takes no copy in a duplicate pair, which stays a choice for the user to make per card.
   Either row's link makes a pair, so the suspects route answers `paired` for both copies.
   It takes no proposal with no confidence.
   It takes no proposal whose stored edit fingerprint is missing or differs from the live edits, which the route answers as `proposal_current`.
@@ -2015,6 +2019,9 @@ The grid sorts by confidence within a source, and a suspect with no confidence s
   It adds the turns to the accepted ones and opens the apply confirmation over all of them, so no route applies in bulk.
   So the contact sheet shows every photo the run will turn, and the apply checks each fingerprint again at its step 2.
   A cancel there sends nothing and keeps the turns accepted.
+- **Running it again.**
+  It first drops the turns an earlier bulk accept took, so a higher threshold narrows what is accepted.
+  A card the user accepted, un-accepted, or picked again since counts as the user's own, and stays.
 - **Waiting.**
   It is off while a run is active, and while a dismiss, restore, or unpair is still settling.
 
@@ -2237,7 +2244,7 @@ Migration 3 adds `kind` to `merge_journal` and three tables to `state.db`, and m
 Migration 5 adds the CLIP detector's two tables.
 Migration 6 adds `proposal_fingerprint` to `orientation_suspects`.
 It gives each `clip` row with a proposed turn the fingerprint of an empty edit list, since the scan scores only assets with no edits.
-Any other earlier proposal keeps none, so bulk accept skips it and the card still offers it.
+Every other row keeps none.
 
 | Table | Columns |
 | --- | --- |
@@ -2261,7 +2268,7 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only.
 | `POST /api/orientation/flags` | `{asset_id}` adds a workbench flag and answers `{asset_id, added}`. 422 for an id that is not a UUID or an asset the owner-scoped read rejects |
 | `POST /api/orientation/dismiss` | `{asset_ids}` dismisses suspects and answers `{changed, skipped}`, each skipped id with the status it shows, `null` where it is not queued |
 | `POST /api/orientation/restore` | `{asset_ids}` returns dismissed suspects to pending, with the same answer as dismiss |
-| `POST /api/orientation/unpair` | `{asset_ids}` clears the pair link on both rows of each asset's pair and answers `{changed, skipped}`. A skipped id had no link |
+| `POST /api/orientation/unpair` | `{asset_ids}` clears the pair link on both rows of each asset's pair, with any turn the duplicate scan proposed, and answers `{changed, skipped}`. A skipped id had no link |
 | `POST /api/orientation/apply` | `{items: [{asset_id, turn, edits_fingerprint}]}` starts an apply run and answers 202 with its state document. 403 for a live run on an untested version, 409 while any run is active |
 | `POST /api/orientation/undo` | `{asset_ids}` starts an undo run of each asset's fix, with the same answers as apply |
 | `GET /api/orientation/changes?asset_id=&limit=` | Journal rows newest first, with their ids, outcomes, and whether each is an asset's fix. Each also carries its before and after lists, its face ids, `undo_of`, `ready_at`, and whether its redraw expired. `limit` is 1 to 500 with a default of 50 |
