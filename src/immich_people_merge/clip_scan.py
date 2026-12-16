@@ -414,26 +414,29 @@ class ClipScan:
         `run` is a random mark each scan gets as it starts, so a reader can tell one scan from the next.
         """
         with self._guard:
-            progress = self._progress
-            classifier = progress.classifier
-            document = {
-                "run": progress.run,
-                "state": progress.state,
-                "phase": progress.phase,
-                "done": progress.done,
-                "total": progress.total,
-                "added": progress.added,
-                "updated": progress.updated,
-                "kept": progress.kept,
-                "unscored": progress.unscored,
-                "error": progress.error,
-                "classifier": classifier,
-                "model_check": progress.model_check,
-            }
+            document = self._snapshot()
         if document["state"] == IDLE:
             latest = state.latest_clip_classifier(self._config_dir)
             document["classifier"] = None if latest is None else _classifier_json(latest)
         return document
+
+    def _snapshot(self) -> dict[str, Any]:
+        """The progress as the state document holds it, read under the guard the caller holds."""
+        progress = self._progress
+        return {
+            "run": progress.run,
+            "state": progress.state,
+            "phase": progress.phase,
+            "done": progress.done,
+            "total": progress.total,
+            "added": progress.added,
+            "updated": progress.updated,
+            "kept": progress.kept,
+            "unscored": progress.unscored,
+            "error": progress.error,
+            "classifier": progress.classifier,
+            "model_check": progress.model_check,
+        }
 
     def start(self) -> dict[str, Any]:
         """Start a scan in the background and answer its state document, with the refusals of `begin`."""
@@ -485,13 +488,16 @@ class ClipScan:
         return handle
 
     def stop(self) -> dict[str, Any]:
-        """Ask the scan to stop after its current request. It raises `SuspectError` with 409 where none runs."""
+        """Ask the scan to stop after its current request. It raises `SuspectError` with 409 where none runs.
+
+        The answer is read before the guard is released, so it is always of the scan asked to stop.
+        """
         with self._guard:
             handle = self._current
             if handle is None or handle.ended:
                 raise SuspectError(409, "No CLIP scan is running")
             handle.stop.set()
-        return self.document()
+            return self._snapshot()
 
     def join(self, timeout: float | None = None) -> None:
         """Wait for the latest scan's thread, which the app's shutdown does within its deadline."""
