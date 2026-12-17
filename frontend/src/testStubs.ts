@@ -44,7 +44,7 @@ export function serveFlag(asset: unknown, answer: { status: number; body: unknow
     vi.fn((url: string, init?: RequestInit) => {
       if (url === "/api/orientation/flags") {
         posts.push(JSON.parse(String(init?.body)));
-        const reply = { ok: answer.status < 400, status: answer.status, text: () => Promise.resolve(JSON.stringify(answer.body)) };
+        const reply = { ok: answer.status < 400, status: answer.status, json: () => Promise.resolve(answer.body), text: () => Promise.resolve(JSON.stringify(answer.body)) };
         return hold ? new Promise((resolve) => held.push(() => resolve(reply))) : Promise.resolve(reply);
       }
       if (url.startsWith("/api/assets/")) return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(structuredClone(asset)) });

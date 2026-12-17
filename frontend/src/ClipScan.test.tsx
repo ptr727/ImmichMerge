@@ -33,7 +33,7 @@ function serve(initial: ClipScanState) {
   let holdingPost = false;
   let releasePost: ((refused?: { status: number; detail: string }) => void) | null = null;
   let release: ((late: ClipScanState) => void) | null = null;
-  const answer = (status: number, body: unknown) => Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) });
+  const answer = (status: number, body: unknown) => Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {

@@ -47,10 +47,10 @@ function serve(initial: Schedule): {
           return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve(JSON.stringify({ detail: refusal })) });
         }
         current = { ...current, running: true };
-        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(current)) });
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(current) });
       }
       gets += 1;
-      if (failing) return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) });
+      if (failing) return Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve("{}") });
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(current) });
     }),
   );
@@ -254,7 +254,7 @@ describe("AutomaticScans", () => {
     const server = serve(schedule({ last: TICK }));
     server.failGets(true);
     render(<AutomaticScans onChanged={vi.fn()} />);
-    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("The server answered HTTP 500"));
     expect((screen.getByRole("button", { name: "Scan now" }) as HTMLButtonElement).disabled).toBe(false);
     server.failGets(false);
     await act(async () => {
@@ -272,7 +272,7 @@ describe("AutomaticScans", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(SCHEDULE_POLL_MS + 10);
     });
-    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("The server answered HTTP 500"));
     server.failGets(false);
     server.set(schedule({ last: TICK }));
     await act(async () => {

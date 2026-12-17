@@ -1,7 +1,7 @@
 // The Orientation tab's bulk accept: the CLIP scan's proposed turns at or above a threshold the user sets
 // (docs/DESIGN.md section 14, Review).
 import { useEffect, useRef, useState } from "react";
-import { getJsonDetailed, isAbort, messageOf, suspectsUrl } from "./api";
+import { getJson, isAbort, messageOf, suspectsUrl } from "./api";
 import Busy from "./Busy";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import { FACE_FILTERS, acceptProposals, formatConfidence, type BulkResult, type BulkSkips, type Review } from "./SuspectCard";
@@ -25,7 +25,7 @@ export function parseThreshold(text: string): number | null {
 export async function readProposals(faces: FaceFilter, threshold: number, signal: AbortSignal): Promise<Suspect[]> {
   const found = new Map<string, Suspect>();
   for (let offset = 0; ; offset += BULK_PAGE) {
-    const page = await getJsonDetailed<SuspectsPage>(suspectsUrl({ source: BULK_SOURCE, status: "pending", faces }, offset, BULK_PAGE), signal);
+    const page = await getJson<SuspectsPage>(suspectsUrl({ source: BULK_SOURCE, status: "pending", faces }, offset, BULK_PAGE), signal);
     for (const suspect of page.suspects) {
       if (suspect.confidence === null || Number(formatConfidence(suspect.confidence)) < threshold) return [...found.values()];
       found.set(suspect.asset_id, suspect);
