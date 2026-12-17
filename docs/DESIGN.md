@@ -1231,7 +1231,7 @@ It is torn down after the run.
   The driver uploads those with their pixels turned and the EXIF orientation that turns them back.
   It waits until every queue is idle and the face and embedding counts hold still.
   It names one person per identity, the one holding most faces from that identity's single-person portraits.
-  At minimum faces 3, recognition can leave no identity split, so the driver then splits one itself.
+  At minimum faces 3, recognition can leave no identity split, so the driver always splits one itself.
   It moves half the portrait faces of the identity whose named person holds the most to a new person.
   The ranking and merge tests therefore always have a second person to find.
   Every wait is bounded and ends as met, timed out, or the check failing, and the driver logs which.

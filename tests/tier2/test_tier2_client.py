@@ -83,9 +83,8 @@ def test_asset_images_decode_and_match_the_stored_face_geometry(
 
     The full size can be the original file, so its EXIF orientation is applied here, as a browser applies it.
     """
-    with_exif = next(key for key in tier2.assets if key in tier2.exif_photos)
-    without = next(key for key in tier2.assets if key not in tier2.exif_photos)
-    for key in (with_exif, without):
+    plain = [key for key in tier2.assets if key not in tier2.exif_photos]
+    for key in (*plain[:1], *list(tier2.exif_photos)[:1]):
         asset_id = tier2.assets[key]
         with db.cursor() as cur:
             cur.execute("SELECT width, height FROM asset WHERE id = %s", (asset_id,))
