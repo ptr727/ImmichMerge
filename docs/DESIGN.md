@@ -1736,14 +1736,18 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   A class is the clockwise quarter turn, 0, 90, 180, or 270, that makes the encoded image upright.
 - There is one per CLIP model name and Immich server version, kept in `state.db`.
   A scan with no classifier for its key trains one first, so the user never starts a training run.
-  With it are kept the ids of five reference assets from its training sample, and the service's answers for their unturned PNGs.
-  Each scan re-encodes those five, and where their median cosine to the kept answers falls below the model check's floor, it trains a new classifier.
+  With it are kept the ids of 20 reference assets from its training sample, and the service's answers for their unturned PNGs.
+  Each scan re-encodes those 20, and where their median cosine to the kept answers falls below the model check's floor, it trains a new classifier.
   So a change of the service's model files that falls below the floor retires a classifier trained on the old ones.
   That holds even where the stored embeddings were renewed to match.
   One measured change does, and two change nothing (Shipped Classifiers, below).
   A reference follows the one-asset rule below: one that fails on its own is left out of the median.
   A reference that now carries an edit is left out too, since its preview no longer matches the kept answer.
-  Fewer than three answers retire the classifier, so deleted or broken references retire it too.
+  Fewer than 12 answers retire the classifier, so deleted or broken references retire it too.
+  The check stops once 12 are out of reach, which takes at most nine failures.
+  So it retires the classifier before ten skips in a row would end the scan.
+  A classifier stored by an earlier version has five references, so the next scan trains a new one.
+  The scan does not add references to it, since the service's answers may already come from other model files.
   A connection failure or a timeout ends the scan, as anywhere else, and retires nothing.
   A classifier is replaced only when its successor is stored, so a failed retrain leaves the old one in place.
 - **Training.**
@@ -1759,7 +1763,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   The spike did not measure how much (Spike Results).
   Training runs after the model check, and only where no classifier is stored for the key or the reference check retired it.
   It needs at least 100 assets it can sample, and fewer ends the scan saying there are too few to train on.
-  So the held-out fifth and the five references always exist.
+  So the held-out fifth and the 20 references always exist.
   A fifth of the sample is held out by asset, before the four turns are generated.
   All four turns of an asset therefore stay in one split.
   The held-out accuracy is stored with the classifier and shown on the tab.
@@ -1851,7 +1855,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
 
 - A new migration adds two tables to `state.db`.
   `clip_classifiers` holds `id`, `model_name`, `immich_version`, `dimension`, `weights`, `reference_json`, `sample_count`, `holdout_accuracy`, and `trained_at`.
-  `reference_json` holds the five reference asset ids and the service's answer for each.
+  `reference_json` holds the 20 reference asset ids and the service's answer for each.
   `clip_checks` holds `asset_id`, `classifier_id`, `best_turn`, `confidence`, and `checked_at`, one row per asset and classifier.
 - `POST /api/orientation/clip` takes the body `{}`, starts the scan in the background, and answers 202.
   The empty body is the cross-site form guard every other body-less POST route carries (section 5, HTTP API).
@@ -2064,8 +2068,9 @@ The same 298 photos were encoded with each on a CPU, and the unturned encodes co
   It chose a different turn for 6.0% of the photos.
   These counts also come from a one-off run.
   The median falls below the 0.98 floor, so the model check and the trust check both catch the change.
-  It falls only just below, so the median of five of these photos drawn at random lands above it about one time in eight.
-  The five references of a locally trained classifier share that weakness.
+  It falls only just below, so the median of a few of these photos drawn at random can land above it.
+  With five photos that happens 12.9% of the time, and with 20 it happens 1.0% of the time.
+  So a locally trained classifier keeps 20 references.
   The trust check therefore needs reference pictures chosen for this model whose cosine between the revisions is well below the floor.
   Immich's issue 33286 reports the same difference.
 - **No GPU build was compared.**
