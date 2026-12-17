@@ -403,7 +403,7 @@ The coupling to Immich is kept small and in two files, so a new Immich version i
    Each release carries the range of Immich versions its Tier 2 suite passed on, in `tested_versions.py`.
    The range is the inclusive span between the lowest and highest `reported` value in `tests/tier2/versions.json`, compared as major, minor, and patch integers.
    A test fails when the packaged range and the matrix disagree.
-   The suite has passed on 3.4.2, 3.4.3, and `v4.0.0-rc.3`, each at minimum recognized faces 1 and 3.
+   The suite has passed on every version in that file, each at minimum recognized faces 1 and 3.
    A 4.0.0 release candidate reports `4.0.0`, the same as the final release.
    So the two cannot be told apart at runtime (`v4.0.0-rc.0`, `v4.0.0-rc.1`, and `v4.0.0-rc.3` all report it).
    So the range does not try to.
@@ -427,7 +427,7 @@ The coupling to Immich is kept small and in two files, so a new Immich version i
    The merge confirmation dialog shows the reason and disables the live merge button.
    The explorer shows the same reason as each setting's write block.
    The Status page shows it once, in the API key card under the merge mode.
-7. **Tier 2 runs against every supported version** (section 8), which are 3.4.2, 3.4.3, and `v4.0.0-rc.3`.
+7. **Tier 2 runs against every supported version** (section 8), the ones `tests/tier2/versions.json` lists.
 
 ### Database Reads (read-only)
 
@@ -1203,7 +1203,7 @@ It is torn down after the run.
   It also covers real merges through the real API, key-permission handling, the journal, and the settings write flow.
   That flow writes a real config and real user preferences.
   It also covers the Orientation tab's apply and undo, with the direction Immich draws each turn in and the stored size it leaves (section 14).
-- **Version matrix:** the same run against each supported Immich version, which are 3.4.2, 3.4.3, and `v4.0.0-rc.3` (then 4.0.0).
+- **Version matrix:** the same run against each supported Immich version, the ones `tests/tier2/versions.json` lists.
   Each run uses the database image that version's Compose file names.
   This catches schema drift and removed endpoints, and it sets the tested range the version gate on writes enforces.
 
