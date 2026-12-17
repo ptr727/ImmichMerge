@@ -194,6 +194,14 @@ def test_every_turn_is_png_even_for_a_jpeg_and_exif_orientation_is_ignored() -> 
         assert first.size == (4, 2)
 
 
+def test_the_color_profile_is_dropped_since_the_service_fails_on_a_large_one() -> None:
+    buffer = io.BytesIO()
+    Image.new("RGB", (4, 2)).save(buffer, format="JPEG", icc_profile=bytes(2**20 + 1))
+    for png in cd.turned_pngs(buffer.getvalue()):
+        with Image.open(io.BytesIO(png)) as turned:
+            assert "icc_profile" not in turned.info
+
+
 def test_bytes_that_are_not_an_image_are_refused() -> None:
     with pytest.raises(cd.ImageDecodeError):
         cd.turned_pngs(b"not an image")

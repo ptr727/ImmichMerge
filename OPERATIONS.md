@@ -158,6 +158,19 @@ Check those in Immich before merging them again.
   So run it against a non-production copy.
   It needs `IMMICH_URL`, an API key, `IMMICH_ADMIN_API_KEY`, and `DATABASE_URL`, and it reads `PEOPLEMERGE_ML_URL` where set.
   The database role needs `SELECT` on `smart_search`, beside the grants the README lists, `asset_edit` among them.
+  `--classifier` also scores a classifier file from `scripts/turn_classifier.py` on the same held-out photos, and reports whether it meets the match bar.
+  It then needs `--revision`, the model files the service runs, and the report says where the classifier was trained on others.
+- **`scripts/turn_classifier.py`** trains a turn classifier on public Open Images photos and scores it, run as `uv run python scripts/turn_classifier.py`.
+  Its commands are `select`, `encode`, `train`, and `compare`, in the order a run uses them.
+  `select` reads the `images-with-rotation` metadata files, which are downloaded by hand from the Open Images site.
+  Its result is committed as `scripts/turn_classifier_photos.jsonl`, with each photo's ID, author, license, and source link.
+  The list comes from [Open Images](https://storage.googleapis.com/openimages/web/index.html), whose annotations are licensed CC BY 4.0.
+  The photos themselves are not in the repository.
+  `encode` sends four `/predict` requests per photo, so point it at a machine-learning service that serves no live Immich.
+  It keeps the photos and their encodes in a cache outside the repository, and a stopped run resumes from it.
+  `--revision` names the model files the service runs, and the cache keeps each revision's encodes apart.
+  The service does not report its revision, so a resumed run encodes one finished photo again and ends where the answer differs.
+  It reads no Immich library and no database.
 - **`tests/stub_server.py`** serves the stub Immich and the app, for the browser specs and manual review.
 
 Each script and `frontend/e2e/run.sh` lists its options with `--help`.
@@ -168,7 +181,7 @@ Each script and `frontend/e2e/run.sh` lists its options with `--help`.
 - `tests/` holds the pytest suite, the stub Immich, and the synthetic corpus generator, none of which the image holds.
 - `tests/tier2/` holds the Tier 2 suite, its Compose files, its version list, and its corpus manifest.
 - `frontend/e2e/` holds the Playwright specs and `run.sh`.
-- `scripts/` holds the Tier 2 driver, the corpus fetch, the candidate benchmark, and the CLIP spike.
+- `scripts/` holds the Tier 2 driver, the corpus fetch, the candidate benchmark, the CLIP spike, and the turn classifier training.
 - `Docker/` holds the Dockerfile, the example `compose.yml`, and the Docker Hub README.
 - `docs/DESIGN.md` is the design, and the README's Configuration section documents the tool's configuration.
 
@@ -205,6 +218,9 @@ Each untrusted input below names the check it gets where it enters, or says it g
   An image is pulled by its tag or digest, with no check of its own.
   `frontend/e2e/run.sh` installs uv by version from PyPI, with no hash check.
 - **The Tier 2 corpus images are untrusted downloads.** `scripts/tier2_corpus.py` checks each against the SHA-256 in `tests/tier2/corpus.json`, on download and on every cache read.
+- **The Open Images photos and metadata files are untrusted downloads.**
+  `scripts/turn_classifier.py` skips a photo that Pillow cannot decode, and Immich's service decodes only the PNG it makes.
+  It takes a metadata row only with the expected license and a quarter turn, and reads a photo list only with plain ids.
 
 The rest is trusted, so it is guarded only against a realistic mistake that would fail silently or destructively.
 
@@ -243,4 +259,5 @@ Search these before writing a helper that does the same job.
 - `tests/synthetic.py` generates the synthetic corpus, and `tests/synthetic_images.py` draws its photos.
 
 Atomic file replacement is not consolidated yet.
-`write_settings()` in `src/immich_people_merge/config.py`, `ImageCache.put()` in `src/immich_people_merge/media.py`, and `scripts/tier2_corpus.py` each write a temporary file and replace the target.
+`write_settings()` in `src/immich_people_merge/config.py`, `ImageCache.put()` in `src/immich_people_merge/media.py`, and `replace_file()` in `scripts/tier2_corpus.py` each write a temporary file and replace the target.
+The last serves the scripts.
