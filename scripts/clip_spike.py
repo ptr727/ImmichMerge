@@ -145,6 +145,11 @@ class SuppliedClassifier:
     classifier: TurnClassifier
 
 
+def bare_model(name: str) -> str:
+    """The model name with no owner prefix, such as `immich-app/`, which Immich's service drops too."""
+    return name.rsplit("/", 1)[-1]
+
+
 def load_classifier(path: Path) -> SuppliedClassifier:
     """Read a classifier file, or raise a `ValueError` naming the path where it is not one."""
     try:
@@ -524,7 +529,7 @@ def run(args: argparse.Namespace) -> int:
         if not isinstance(model, str) or not model:
             print("No CLIP model name: pass --model", file=sys.stderr)
             return 1
-        if supplied is not None and supplied.model != model:
+        if supplied is not None and bare_model(supplied.model) != bare_model(model):
             print(f"The classifier file is for {supplied.model}, not {model}", file=sys.stderr)
             return 1
         urls = lookup(config, ("machineLearning", "urls"))

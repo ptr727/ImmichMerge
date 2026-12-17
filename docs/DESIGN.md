@@ -1408,7 +1408,7 @@ No `v4.0.0` tag existed yet.
 - **The CLIP detector's accuracy** on a real library at the default models.
   The spike measured one model on one library (section 14, CLIP Detector, Spike Results).
   Public photos measured all three common models, and a classifier trained on them is untested on a library (section 14, Shipped Classifiers).
-  Also whether a hardware-accelerated build of the service stays above that floor against rows another build wrote.
+  Also whether a hardware-accelerated build of the service stays above the model check's 0.98 floor against rows another build wrote.
   Also stage 1's recall and stage 2's angle choice on a library's own mis-rotated photos, since the spike stood in for them with turned copies.
 - **Box scaling onto real images** in Tier 2, on `preview` and `fullsize`, including rotated and edited assets.
 - **`fullsize` availability** for formats a browser cannot display from `original`.
@@ -1983,8 +1983,9 @@ It sampled 2,000 assets, held out 400, and skipped none.
 #### Shipped Classifiers
 
 Training on each user's own library is slow, and it fails on a library that is small or mostly sideways (#227).
-A classifier depends on the CLIP model, not on whose photos trained it.
-So one trained on public photos could ship with the tool for each common model.
+A classifier fits one CLIP model, and nothing ties it to one library's photos.
+So one trained on public photos might serve every library on that model, and could ship with the tool.
+The match bar below tests whether it does.
 No classifier ships yet, and every scan still trains locally.
 This part records the method, the match bar, and what public photos measured.
 
@@ -2039,7 +2040,8 @@ This part records the method, the match bar, and what public photos measured.
 - **More public photos would not help much.**
   On the two smaller models, 4,000 training photos gained less than 1 point of accuracy over 1,000.
   They made at most 1.4 points fewer upright photos candidates.
-  Five times the training iterations changed no measure by more than half a point.
+  On the same two, five times the training iterations changed no measure by more than half a point.
+  Both come from one-off runs of the script's functions, and no command repeats them.
 - **A lower threshold trades recall for load.**
   Of the thresholds measured, 0.20 is the highest that keeps upright candidates under 8% on public photos for both SigLIP2 models.
   It makes 80.8% and 81.4% of turned copies candidates.
@@ -2059,6 +2061,7 @@ The same 298 photos were encoded with each on a CPU, and the unturned encodes co
 - **For `ViT-B-32__openai` it does not.**
   The classifier trained on `v2` encodes made a different candidate decision on 11.5% of the `main` images.
   It chose a different turn for 6.0% of the photos.
+  These counts also come from a one-off run.
   The median falls below the 0.98 floor, so the model check and the trust check both catch the change.
   It falls only just below, so the median of five of these photos drawn at random lands above it about one time in eight.
   The five references of a locally trained classifier share that weakness.

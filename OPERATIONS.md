@@ -215,6 +215,9 @@ Each untrusted input below names the check it gets where it enters, or says it g
   An image is pulled by its tag or digest, with no check of its own.
   `frontend/e2e/run.sh` installs uv by version from PyPI, with no hash check.
 - **The Tier 2 corpus images are untrusted downloads.** `scripts/tier2_corpus.py` checks each against the SHA-256 in `tests/tier2/corpus.json`, on download and on every cache read.
+- **The Open Images photos and metadata files are untrusted downloads.**
+  `scripts/turn_classifier.py` skips a photo that Pillow cannot decode, and Immich's service decodes only the PNG it makes.
+  It takes a metadata row only with the expected license and a quarter turn, and reads a photo list only with plain ids.
 
 The rest is trusted, so it is guarded only against a realistic mistake that would fail silently or destructively.
 
@@ -253,4 +256,5 @@ Search these before writing a helper that does the same job.
 - `tests/synthetic.py` generates the synthetic corpus, and `tests/synthetic_images.py` draws its photos.
 
 Atomic file replacement is not consolidated yet.
-`write_settings()` in `src/immich_people_merge/config.py`, `ImageCache.put()` in `src/immich_people_merge/media.py`, and `scripts/tier2_corpus.py` each write a temporary file and replace the target.
+`write_settings()` in `src/immich_people_merge/config.py`, `ImageCache.put()` in `src/immich_people_merge/media.py`, and `replace_file()` in `scripts/tier2_corpus.py` each write a temporary file and replace the target.
+The last serves the scripts.

@@ -5,7 +5,7 @@ import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import numpy as np
 import pytest
@@ -16,6 +16,7 @@ from immich_people_merge.clip_detector import ImageDecodeError, TurnClassifier, 
 from immich_people_merge.immich_client import (
     ImmichError,
     MachineLearningAssetError,
+    MachineLearningError,
     MachineLearningServiceError,
 )
 
@@ -130,6 +131,38 @@ def test_the_report_has_aggregates_only(spike: ModuleType) -> None:
     assert "http" not in text
     assert "undecodable preview 3" in text
     assert text.isascii()
+
+
+@pytest.mark.parametrize(
+    ("configured", "message"),
+    [("immich-app/ViT-Test", "no service here"), ("ViT-Test", "no service here"), ("ViT-Other", "is for ViT-Test")],
+)
+def test_a_supplied_classifier_must_be_for_the_configured_model(
+    spike: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    configured: str,
+    message: str,
+) -> None:
+    """The service drops an owner prefix, so a name with one is the same model."""
+    path = tmp_path / "classifier.npz"
+    np.savez(path, model=np.array("ViT-Test"), weights=np.zeros((3, 4)), bias=np.zeros(4))
+    for name in ("IMMICH_API_KEY", "IMMICH_ADMIN_API_KEY"):
+        monkeypatch.setenv(name, "synthetic")
+    monkeypatch.setenv("IMMICH_URL", "http://immich.example")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://db.example/immich")
+    monkeypatch.delenv("PEOPLEMERGE_ML_URL", raising=False)
+    config = {"machineLearning": {"enabled": True, "clip": {"enabled": True, "modelName": configured}, "urls": []}}
+    client = SimpleNamespace(admin_config=lambda: config, my_user=lambda: {"id": "u1"}, close=lambda: None)
+    monkeypatch.setattr(spike, "ImmichClient", lambda _url, _key: client)
+
+    def refuse(_urls: list[str], _override: str | None) -> str:
+        raise MachineLearningError("no service here")
+
+    monkeypatch.setattr(spike, "choose_ml_url", refuse)
+    assert spike.run(spike.build_parser().parse_args(["--classifier", str(path)])) == 1
+    assert message in capsys.readouterr().err
 
 
 def fakes(

@@ -46,6 +46,13 @@ def metadata_row(script: ModuleType, image_id: str, rotation: str, **changes: st
     }
 
 
+def jpeg_with_exif(exif: bytes) -> bytes:
+    """A JPEG that states a density, since Pillow reads the EXIF on opening one that does not."""
+    buffer = io.BytesIO()
+    Image.new("RGB", (8, 6), "navy").save(buffer, format="JPEG", dpi=(72, 72), exif=exif)
+    return buffer.getvalue()
+
+
 def jpeg(orientation: int | None = None) -> bytes:
     exif = Image.Exif()
     if orientation is not None:
@@ -155,6 +162,12 @@ def test_a_refused_photo_is_skipped_and_a_failed_host_ends_the_run(script: Modul
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.parametrize("exif", [b"Exif\0\0XXXXXXXXXXXX", b"Exif\0\0II*\0"])
+def test_a_photo_with_malformed_exif_is_skipped(script: ModuleType, exif: bytes) -> None:
+    with pytest.raises(clip_scan.AssetSkippedError):
+        script.check_orientation(jpeg_with_exif(exif))
+
+
 def test_encoding_skips_a_photo_that_fails_alone_and_resumes(script: ModuleType, tmp_path: Path) -> None:
     images = {"a1": jpeg(), "a2": jpeg(6), "a3": b"not an image", "a4": jpeg(1)}
     photos = [photo(script, image_id) for image_id in images]
@@ -230,7 +243,7 @@ def test_train_writes_a_classifier_the_spike_reads_and_a_report(script: ModuleTy
     out, report = tmp_path / "classifier.npz", tmp_path / "report.md"
     done = run_script("train", *common, "--out", str(out), "--report", str(report))
     assert done.returncode == 0, done.stderr
-    held = script.load_classifier(out)
+    held = importlib.import_module("clip_spike").load_classifier(out)
     assert held.model == MODEL
     assert held.classifier.dimension == DIMENSION
     text = report.read_text(encoding="utf-8")

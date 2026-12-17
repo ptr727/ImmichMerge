@@ -10,10 +10,12 @@ import hashlib
 import json
 import os
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -90,9 +92,21 @@ def load_manifest(path: Path = MANIFEST) -> Corpus:
     return Corpus(identities, tuple(images))
 
 
-def cache_dir() -> Path:
+def cache_dir(folder: str = "tier2-corpus") -> Path:
+    """A script's own folder under the user's cache directory."""
     base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
-    return Path(base) / "immich-people-merge" / "tier2-corpus"
+    return Path(base) / "immich-people-merge" / folder
+
+
+def replace_file(path: Path, write: Callable[[Path], object]) -> None:
+    """Write a file beside its path, then rename it over, so an interrupt leaves the old content or the new."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.part")
+    try:
+        write(partial)
+        partial.replace(path)
+    finally:
+        partial.unlink(missing_ok=True)
 
 
 def cached_path(image: CorpusImage, directory: Path) -> Path:
@@ -133,17 +147,11 @@ def fetch_image(image: CorpusImage, directory: Path) -> Path:
         if sha256_of(target) == image.sha256:
             return target
         target.unlink()
-    directory.mkdir(parents=True, exist_ok=True)
     content = _download(image.url)
     found = hashlib.sha256(content).hexdigest()
     if found != image.sha256:
         raise ValueError(f"{image.key}: downloaded SHA-256 {found} differs from the manifest's {image.sha256}")
-    partial = target.with_suffix(target.suffix + ".part")
-    try:
-        partial.write_bytes(content)
-        partial.replace(target)
-    finally:
-        partial.unlink(missing_ok=True)
+    replace_file(target, lambda path: path.write_bytes(content))
     time.sleep(PAUSE_SECONDS)
     return target
 

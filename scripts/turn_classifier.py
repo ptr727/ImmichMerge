@@ -21,9 +21,8 @@ import csv
 import html
 import io
 import json
-import os
+import struct
 import sys
-import threading
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -33,9 +32,10 @@ from typing import cast
 
 import httpx
 import numpy as np
-from clip_spike import Scores, load_classifier, percent, render_scores, score, turn_labels, write_report
+from clip_spike import Scores, percent, render_scores, score, turn_labels, write_report
 from numpy.typing import NDArray
 from PIL import Image
+from tier2_corpus import cache_dir, replace_file
 
 from immich_people_merge import interrupt
 from immich_people_merge.clip_detector import TurnClassifier, choose_turn, cosine_rows, split_assets, train
@@ -107,17 +107,6 @@ def select_photos(rows: Iterable[dict[str, str]], upright: int, seed: int) -> li
     return sorted([*turned, *(level[int(i)] for i in chosen)], key=lambda photo: photo.image_id)
 
 
-def replace_file(path: Path, write: Callable[[Path], object]) -> None:
-    """Write a file beside its path, then rename it over, so an interrupt leaves the old content or the new."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    partial = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.part")
-    try:
-        write(partial)
-        os.replace(partial, path)
-    finally:
-        partial.unlink(missing_ok=True)
-
-
 def write_photos(path: Path, photos: Sequence[Photo]) -> None:
     """Write the photo list as JSON Lines, one photo a line, with any non-ASCII letter of a name escaped."""
 
@@ -142,11 +131,6 @@ def read_photos(path: Path) -> list[Photo]:
         if not photo.image_id.isalnum() or not photo.subset.isalnum():
             raise StepError(f"{path} lists an id or a subset that is not letters and digits")
     return photos
-
-
-def cache_dir() -> Path:
-    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
-    return Path(base) / "immich-people-merge" / "turn-classifier"
 
 
 def embedding_path(embeddings: Path, model: str, image_id: str) -> Path:
@@ -176,11 +160,14 @@ def fetch_photo(http: httpx.Client, photo: Photo, folder: Path) -> bytes:
 
 
 def check_orientation(image: bytes) -> None:
-    """Skip a photo whose EXIF asks for a turn, since the list does not say whether its own turn counts that one."""
+    """Skip a photo whose EXIF asks for a turn, since the list does not say whether its own turn counts that one.
+
+    Pillow raises `SyntaxError` or `struct.error` on malformed EXIF, and such a photo is skipped too.
+    """
     try:
         with Image.open(io.BytesIO(image)) as opened:
             orientation = opened.getexif().get(EXIF_ORIENTATION, 1)
-    except (OSError, ValueError, Image.DecompressionBombError) as error:
+    except (OSError, ValueError, SyntaxError, struct.error, Image.DecompressionBombError) as error:
         raise AssetSkippedError("undecodable photo") from error
     if orientation not in (0, 1):
         raise AssetSkippedError("EXIF orientation")
@@ -368,7 +355,6 @@ def run_train(args: argparse.Namespace) -> None:
         else []
     )
     save_classifier(args.out, args.model, classifier)
-    load_classifier(args.out)
     report = render_public(args.model, len(train_ids), len(held_ids), scores, turned)
     if args.report:
         write_report(args.report, report)
