@@ -131,7 +131,7 @@ def test_a_face_is_assigned_to_a_person_through_the_real_route(
 
 
 def test_reassigning_a_face_needs_face_update_and_not_person_update(db: psycopg.Connection[Any], tier2: Tier2) -> None:
-    """`PUT /api/faces/{personId}` checks the key for `face.update` alone (#2).
+    """`PUT /api/faces/{personId}` checks the key for `face.update` alone.
 
     Immich's service also checks `person.update` and `person.create`, but only as the caller's role.
     The owner's own key always holds that role on its person and face.
