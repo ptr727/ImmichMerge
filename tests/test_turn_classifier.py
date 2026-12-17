@@ -85,6 +85,9 @@ def test_a_counterclockwise_rotation_becomes_the_clockwise_turn(script: ModuleTy
 def test_a_rotation_that_is_no_quarter_turn_is_refused(script: ModuleType) -> None:
     with pytest.raises(script.StepError, match="quarter turn"):
         script.clockwise_turn("45.0")
+    for bad in ("sideways", None):
+        with pytest.raises(script.StepError, match="not a number"):
+            script.clockwise_turn(bad)
 
 
 def test_the_selection_keeps_every_turned_photo_and_samples_the_upright_ones(script: ModuleType) -> None:
@@ -206,9 +209,15 @@ def test_a_run_resumes_past_many_photos_with_an_exif_orientation(script: ModuleT
 
 @pytest.mark.parametrize("command", ["encode", "train", "compare"])
 def test_the_owner_prefix_of_a_model_name_is_dropped(script: ModuleType, command: str) -> None:
-    more = {"encode": ["--ml-url", "http://ml.example"], "train": ["--out", "c.npz"], "compare": ["--other-dir", "o"]}
-    arguments = [command, "--photos", "p.jsonl", "--model", f"immich-app/{MODEL}", *more[command]]
-    assert script.build_parser().parse_args(arguments).model == MODEL
+    more = {
+        "encode": ["--ml-url", "http://ml.example"],
+        "train": ["--out", "c.npz"],
+        "compare": ["--other-revision", "main"],
+    }
+    arguments = [command, "--photos", "p.jsonl", "--model", f"immich-app/{MODEL}", "--revision", "v2"]
+    parsed = script.build_parser().parse_args([*arguments, *more[command]])
+    assert parsed.model == MODEL
+    assert parsed.cache_dir.name == "turn-classifier"
 
 
 @pytest.mark.parametrize(
@@ -225,6 +234,24 @@ def test_encoding_ends_on_a_service_failure_or_ten_skips_in_a_row(
     with pytest.raises(script.StepError, match=reason):
         script.encode_photos(photos, lambda _p: jpeg(), encode, lambda image_id: tmp_path / f"{image_id}.npy", 2)
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_resumed_run_refuses_a_service_with_other_model_files(script: ModuleType, tmp_path: Path) -> None:
+    photos = [photo(script, "a1"), photo(script, "a2")]
+    answer = np.array([1.0, 0.0], dtype=np.float32)
+
+    def path_of(image_id: str) -> Path:
+        return tmp_path / f"{image_id}.npy"
+
+    def check(vector: NDArray[np.float32]) -> None:
+        script.check_same_files(photos, lambda _p: jpeg(), lambda _image: vector, path_of)
+
+    check(answer)
+    script.encode_photos(photos[1:], lambda _p: jpeg(), lambda _image: answer, path_of, 1)
+    check(answer)
+    for other in (np.array([1.0, 0.13], dtype=np.float32), np.ones(3, dtype=np.float32)):
+        with pytest.raises(script.StepError, match="other model files"):
+            check(other)
 
 
 def test_photos_needing_a_turn_are_scored_by_the_recorded_turn(script: ModuleType) -> None:
@@ -246,9 +273,10 @@ def prepare(script: ModuleType, folder: Path, count: int = 120) -> list[str]:
     script.write_photos(folder / "photos.jsonl", photos)
     turns = np.concatenate([synthetic_turns(count), np.roll(synthetic_turns(8, seed=9), 1, axis=1)])
     for item, encoded in zip(photos, turns, strict=True):
-        path = folder / "cache" / "embeddings" / MODEL / f"{item.image_id}.npy"  # type: ignore[attr-defined]
+        path = folder / "cache" / "embeddings" / "v2" / MODEL / f"{item.image_id}.npy"  # type: ignore[attr-defined]
         script.replace_file(path, lambda target, encoded=encoded: script.save_array(target, encoded))
-    return ["--photos", str(folder / "photos.jsonl"), "--model", MODEL, "--cache-dir", str(folder / "cache")]
+    common = ["--photos", str(folder / "photos.jsonl"), "--model", MODEL, "--revision", "v2"]
+    return [*common, "--cache-dir", str(folder / "cache")]
 
 
 def run_script(*arguments: str) -> subprocess.CompletedProcess[str]:
@@ -263,7 +291,7 @@ def test_train_writes_a_classifier_the_spike_reads_and_a_report(script: ModuleTy
     done = run_script("train", *common, "--out", str(out), "--report", str(report))
     assert done.returncode == 0, done.stderr
     held = importlib.import_module("clip_spike").load_classifier(out)
-    assert held.model == MODEL
+    assert (held.model, held.revision) == (MODEL, "v2")
     assert held.classifier.dimension == DIMENSION
     text = report.read_text(encoding="utf-8")
     assert "96 trained on, 24 held out" in text
@@ -282,9 +310,9 @@ def test_train_refuses_too_few_encoded_photos(script: ModuleType, tmp_path: Path
 
 def test_compare_reports_the_cosine_of_the_unturned_encodes(script: ModuleType, tmp_path: Path) -> None:
     common = prepare(script, tmp_path)
-    same = run_script("compare", *common, "--other-dir", str(tmp_path / "cache" / "embeddings"))
+    same = run_script("compare", *common, "--other-revision", "v2")
     assert "128 unturned photos: cosine min 1.0000, median 1.0000" in same.stdout
-    none = run_script("compare", *common, "--other-dir", str(tmp_path / "absent"))
+    none = run_script("compare", *common, "--other-revision", "main")
     assert none.returncode == 1
     assert "no photo is encoded in both" in none.stderr
 
@@ -342,7 +370,8 @@ def test_a_signal_during_encoding_leaves_no_partial_file(script: ModuleType, tmp
         script.replace_file(cache / "photos" / f"a{i}.jpg", lambda target: target.write_bytes(jpeg()))
     server = ThreadingHTTPServer(("127.0.0.1", 0), SlowService)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    arguments = ["encode", "--photos", str(tmp_path / "photos.jsonl"), "--model", MODEL, "--cache-dir", str(cache)]
+    arguments = ["encode", "--photos", str(tmp_path / "photos.jsonl"), "--model", MODEL, "--revision", "v2"]
+    arguments += ["--cache-dir", str(cache)]
     process = subprocess.Popen(
         [sys.executable, str(SCRIPT), *arguments, "--ml-url", f"http://127.0.0.1:{server.server_port}"],
         stderr=subprocess.PIPE,

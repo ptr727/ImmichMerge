@@ -107,7 +107,9 @@ def test_a_file_that_is_no_classifier_is_refused(
     path.write_bytes(b"not a classifier")
     assert spike.run(spike.build_parser().parse_args(["--classifier", str(path)])) == 2
     assert "is not a classifier file" in capsys.readouterr().err
-    np.savez(path, model=np.array("ViT-Test__synthetic"), weights=np.zeros((3, 2)), bias=np.zeros(4))
+    np.savez(
+        path, model=np.array("ViT-Test__synthetic"), revision=np.array("v2"), weights=np.zeros((3, 2)), bias=np.zeros(4)
+    )
     with pytest.raises(ValueError, match="is not a classifier file"):
         spike.load_classifier(path)
 
@@ -147,7 +149,7 @@ def test_a_supplied_classifier_must_be_for_the_configured_model(
 ) -> None:
     """The service drops an owner prefix, so a name with one is the same model."""
     path = tmp_path / "classifier.npz"
-    np.savez(path, model=np.array("ViT-Test"), weights=np.zeros((3, 4)), bias=np.zeros(4))
+    np.savez(path, model=np.array("ViT-Test"), revision=np.array("v2"), weights=np.zeros((3, 4)), bias=np.zeros(4))
     for name in ("IMMICH_API_KEY", "IMMICH_ADMIN_API_KEY"):
         monkeypatch.setenv(name, "synthetic")
     monkeypatch.setenv("IMMICH_URL", "http://immich.example")
@@ -161,7 +163,10 @@ def test_a_supplied_classifier_must_be_for_the_configured_model(
         raise MachineLearningError("no service here")
 
     monkeypatch.setattr(spike, "choose_ml_url", refuse)
-    assert spike.run(spike.build_parser().parse_args(["--classifier", str(path)])) == 1
+    for revision in ([], ["--revision", "main"]):
+        assert spike.run(spike.build_parser().parse_args(["--classifier", str(path), *revision])) == 2
+        assert "is for the v2 model files" in capsys.readouterr().err
+    assert spike.run(spike.build_parser().parse_args(["--classifier", str(path), "--revision", "v2"])) == 1
     assert message in capsys.readouterr().err
 
 
@@ -279,7 +284,16 @@ def test_help_lists_every_option_and_changes_nothing() -> None:
         done = run_script(flag)
         assert done.returncode == 0
         assert done.stdout.startswith("usage: clip_spike.py")
-        for option in ("--ml-url", "--model", "--sample", "--seed", "--classifier", "--classifier-threshold", "--out"):
+        for option in (
+            "--ml-url",
+            "--model",
+            "--sample",
+            "--seed",
+            "--classifier",
+            "--revision",
+            "--classifier-threshold",
+            "--out",
+        ):
             assert option in done.stdout
 
 

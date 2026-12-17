@@ -7,10 +7,13 @@ Run it as `uv run python scripts/turn_classifier.py COMMAND`, one command per st
            They are a seeded sample of those recorded upright, and every one recorded as needing a turn.
   encode   download each listed photo and encode it turned four ways.
            An Immich machine-learning service does the encoding.
-           What is done is kept in the cache, so a stopped run goes on where it ended.
+           What is done is kept in the cache by revision, so a stopped run goes on where it ended.
+           One photo is encoded again first, and the run ends where the service no longer answers the same.
   train    train on the upright photos, with a share held out.
            It scores the held-out ones and the ones needing a turn, then writes the classifier file and a report.
-  compare  compare the encodes of two model-file revisions, each kept in an embeddings folder of its own.
+  compare  compare the encodes of two model-file revisions.
+
+`--revision` names the model files the service runs, its `MACHINE_LEARNING_MODEL_REVISION`, which it does not report.
 
 It reads no Immich library and no database. `encode` sends about four requests per photo, so point it at a service
 that is not serving a live Immich. `scripts/clip_spike.py --classifier` scores the classifier file on a real library.
@@ -64,6 +67,7 @@ DEFAULT_WORKERS = 4
 PROGRESS_EVERY = 100
 EXIF_ORIENTATION = 0x0112
 TURNED_BY_EXIF = "EXIF orientation"
+SAME_FILES_FLOOR = 0.995
 
 
 class StepError(Exception):
@@ -87,7 +91,10 @@ def clockwise_turn(rotation: str) -> int:
 
     The dataset states the counterclockwise turn that makes the photo upright, so its 90 is 270 here.
     """
-    degrees = float(rotation)
+    try:
+        degrees = float(rotation)
+    except (TypeError, ValueError) as error:
+        raise StepError(f"a Rotation of {rotation!r} is not a number") from error
     if degrees not in (0, 90, 180, 270):
         raise StepError(f"a Rotation of {rotation} is not a quarter turn")
     return int(360 - degrees) % 360
@@ -264,9 +271,11 @@ def score_turned(
     return scores
 
 
-def render_public(model: str, trained: int, held: int, scores: Scores, turned: Sequence[TurnedScores]) -> str:
+def render_public(
+    model: str, revision: str, trained: int, held: int, scores: Scores, turned: Sequence[TurnedScores]
+) -> str:
     """The Markdown report of a training run on public photos."""
-    out = ["# Turn Classifier Report", "", f"- model: `{model}`"]
+    out = ["# Turn Classifier Report", "", f"- model: `{model}`, model files `{revision}`"]
     out.append(f"- photos recorded upright: {trained} trained on, {held} held out")
     out.append(f"- photos recorded as needing a turn: {sum(entry.photos for entry in turned)}, none trained on")
     out += ["", "## Photos Recorded Upright", "", *render_scores(scores, "###")]
@@ -284,12 +293,18 @@ def render_public(model: str, trained: int, held: int, scores: Scores, turned: S
     return "\n".join(out) + "\n"
 
 
-def save_classifier(path: Path, model: str, classifier: TurnClassifier) -> None:
+def save_classifier(path: Path, model: str, revision: str, classifier: TurnClassifier) -> None:
     """Write the classifier file `clip_spike.load_classifier` reads."""
 
     def write(target: Path) -> None:
         with target.open("wb") as handle:
-            np.savez(handle, model=np.array(model), weights=classifier.weights, bias=classifier.bias)
+            np.savez(
+                handle,
+                model=np.array(model),
+                revision=np.array(revision),
+                weights=classifier.weights,
+                bias=classifier.bias,
+            )
 
     replace_file(path, write)
 
@@ -309,10 +324,42 @@ def run_select(args: argparse.Namespace) -> None:
     print(f"{len(photos)} photos: " + ", ".join(f"{counts[turn]} at {turn}" for turn in sorted(counts)))
 
 
+def embeddings_dir(args: argparse.Namespace, revision: str) -> Path:
+    return cast("Path", args.cache_dir) / "embeddings" / revision
+
+
+def check_same_files(
+    photos: Sequence[Photo],
+    fetch: Callable[[Photo], bytes],
+    encode: Callable[[bytes], NDArray[np.float32]],
+    path_of: Callable[[str], Path],
+) -> None:
+    """Encode one finished photo again, and refuse a service that no longer answers the same.
+
+    Two revisions of one model gave a cosine of at most 0.9915, so a photo at the floor or above is the same files.
+    """
+    done = next((photo for photo in photos if path_of(photo.image_id).is_file()), None)
+    if done is None:
+        return
+    try:
+        again = encode_asset(lambda _id: fetch(done), encode, done.image_id, as_fetched=False, turns=1).turns[0]
+    except (AssetSkippedError, ScanEndedError) as error:
+        raise StepError(f"a finished photo could not be encoded again: {error}") from error
+    kept = np.load(path_of(done.image_id), allow_pickle=False)[0]
+    if kept.shape != again.shape or float(cosine_rows(kept[None], again[None])[0]) < SAME_FILES_FLOOR:
+        raise StepError("the service answers differently from the finished photos, so it runs other model files")
+
+
 def run_encode(args: argparse.Namespace) -> None:
     photos = read_photos(args.photos)[: args.limit]
-    embeddings = args.embeddings_dir or args.cache_dir / "embeddings"
+    embeddings = embeddings_dir(args, args.revision)
     ml = MachineLearningClient(args.ml_url)
+
+    def path_of(image_id: str) -> Path:
+        return embedding_path(embeddings, args.model, image_id)
+
+    def encode(image: bytes) -> NDArray[np.float32]:
+        return ml.encode(image, args.model)
 
     def progress(done: int, total: int) -> None:
         if done % PROGRESS_EVERY == 0 or done == total:
@@ -321,14 +368,12 @@ def run_encode(args: argparse.Namespace) -> None:
     try:
         ml.ping()
         with httpx.Client(timeout=60.0, transport=httpx.HTTPTransport(retries=3)) as http:
-            skipped = encode_photos(
-                photos,
-                lambda photo: fetch_photo(http, photo, args.cache_dir / "photos"),
-                lambda image: ml.encode(image, args.model),
-                lambda image_id: embedding_path(embeddings, args.model, image_id),
-                args.workers,
-                progress,
-            )
+
+            def fetch(photo: Photo) -> bytes:
+                return fetch_photo(http, photo, args.cache_dir / "photos")
+
+            check_same_files(photos, fetch, encode, path_of)
+            skipped = encode_photos(photos, fetch, encode, path_of, args.workers, progress)
     finally:
         ml.close()
     reasons = ", ".join(f"{reason} {count}" for reason, count in sorted(skipped.items())) or "none"
@@ -336,7 +381,7 @@ def run_encode(args: argparse.Namespace) -> None:
 
 
 def run_train(args: argparse.Namespace) -> None:
-    embeddings = args.embeddings_dir or args.cache_dir / "embeddings"
+    embeddings = embeddings_dir(args, args.revision)
     photos, turns = load_turns(
         read_photos(args.photos), lambda image_id: embedding_path(embeddings, args.model, image_id)
     )
@@ -359,8 +404,8 @@ def run_train(args: argparse.Namespace) -> None:
         if wrong
         else []
     )
-    save_classifier(args.out, args.model, classifier)
-    report = render_public(args.model, len(train_ids), len(held_ids), scores, turned)
+    save_classifier(args.out, args.model, args.revision, classifier)
+    report = render_public(args.model, args.revision, len(train_ids), len(held_ids), scores, turned)
     if args.report:
         write_report(args.report, report)
     else:
@@ -371,13 +416,13 @@ def run_compare(args: argparse.Namespace) -> None:
     listed = read_photos(args.photos)
     sides = [
         load_turns(listed, lambda image_id, folder=folder: embedding_path(folder, args.model, image_id))
-        for folder in (args.embeddings_dir or args.cache_dir / "embeddings", args.other_dir)
+        for folder in (embeddings_dir(args, args.revision), embeddings_dir(args, args.other_revision))
     ]
     (left_photos, left), (right_photos, right) = sides
     left_row, right_row = ({photo.image_id: i for i, photo in enumerate(side)} for side in (left_photos, right_photos))
     shared = [image_id for image_id in left_row if image_id in right_row]
     if not shared:
-        raise StepError("no photo is encoded in both folders")
+        raise StepError("no photo is encoded in both revisions")
     cosines = cosine_rows(left[[left_row[i] for i in shared], 0], right[[right_row[i] for i in shared], 0])
     low, median, high = np.percentile(cosines, [0, 50, 100])
     print(
@@ -401,8 +446,10 @@ def build_parser() -> argparse.ArgumentParser:
     listing.add_argument("--photos", type=Path, required=True, help="the photo list")
     cached = argparse.ArgumentParser(add_help=False, parents=[listing])
     cached.add_argument("--model", type=bare_model, required=True, help="the CLIP model name, as Immich names it")
-    cached.add_argument("--cache-dir", type=Path, default=cache_dir(), help="the cache (default %(default)s)")
-    cached.add_argument("--embeddings-dir", type=Path, help="where the encodes are kept, else under the cache")
+    cached.add_argument(
+        "--cache-dir", type=Path, default=cache_dir("turn-classifier"), help="the cache (default %(default)s)"
+    )
+    cached.add_argument("--revision", required=True, help="the model files the service runs, such as v2 or main")
 
     select = commands.add_parser("select", parents=[listing], help="write the photo list")
     select.add_argument("metadata", type=Path, nargs="+", help="Open Images' images-with-rotation CSV files")
@@ -424,7 +471,7 @@ def build_parser() -> argparse.ArgumentParser:
     fit.set_defaults(run=run_train)
 
     compare = commands.add_parser("compare", parents=[cached], help="compare two model-file revisions")
-    compare.add_argument("--other-dir", type=Path, required=True, help="the other revision's embeddings folder")
+    compare.add_argument("--other-revision", required=True, help="the revision to compare with")
     compare.set_defaults(run=run_compare)
     return parser
 

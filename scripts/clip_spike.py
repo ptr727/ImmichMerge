@@ -139,9 +139,10 @@ class Measurements:
 
 @dataclass(frozen=True)
 class SuppliedClassifier:
-    """A classifier file's content: the classifier and the CLIP model whose embeddings it takes."""
+    """A classifier file's content: the classifier, and the CLIP model and model files whose embeddings it takes."""
 
     model: str
+    revision: str
     classifier: TurnClassifier
 
 
@@ -154,7 +155,9 @@ def load_classifier(path: Path) -> SuppliedClassifier:
     """Read a classifier file, or raise a `ValueError` naming the path where it is not one."""
     try:
         with np.load(path, allow_pickle=False) as held:
-            return SuppliedClassifier(str(held["model"]), TurnClassifier(held["weights"], held["bias"]))
+            return SuppliedClassifier(
+                str(held["model"]), str(held["revision"]), TurnClassifier(held["weights"], held["bias"])
+            )
     except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile) as error:
         raise ValueError(f"{path} is not a classifier file: {error}") from error
 
@@ -468,6 +471,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--sample", type=int, default=DEFAULT_SAMPLE, help="assets to sample (default %(default)s)")
     parser.add_argument("--seed", type=int, default=0, help="seed of the sample and the held-out split")
     parser.add_argument("--classifier", type=Path, help="also score this classifier file beside local training")
+    parser.add_argument("--revision", help="the model files the service runs, such as v2, required with --classifier")
     parser.add_argument(
         "--classifier-threshold",
         type=float,
@@ -490,6 +494,13 @@ def run(args: argparse.Namespace) -> int:
         supplied = None if args.classifier is None else load_classifier(args.classifier)
     except ValueError as error:
         print(str(error), file=sys.stderr)
+        return 2
+    if supplied is not None and supplied.revision != args.revision:
+        print(
+            f"The classifier file is for the {supplied.revision} model files. "
+            f"Pass --revision {supplied.revision} once the service is confirmed to run them",
+            file=sys.stderr,
+        )
         return 2
     env = load_environment()
     missing = [

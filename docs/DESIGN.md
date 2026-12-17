@@ -2015,6 +2015,7 @@ This part records the method, the match bar, and what public photos measured.
 - A photo carrying an EXIF orientation is skipped, since the recorded turn may or may not count it.
   That left out 11 photos, all of them recorded as needing a turn.
 - Immich's own v3.4.2 service encoded the photos on a CPU, with the `v2` model files.
+- The script keeps each revision's encodes apart, and the classifier file names the revision it was trained on.
 - It trains on 4,000 upright photos with the app's own training code and settings, and holds out 1,000.
   No photo recorded as needing a turn is trained on.
 

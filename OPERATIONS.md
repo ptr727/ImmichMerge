@@ -159,6 +159,7 @@ Check those in Immich before merging them again.
   It needs `IMMICH_URL`, an API key, `IMMICH_ADMIN_API_KEY`, and `DATABASE_URL`, and it reads `PEOPLEMERGE_ML_URL` where set.
   The database role needs `SELECT` on `smart_search`, beside the grants the README lists, `asset_edit` among them.
   `--classifier` also scores a classifier file from `scripts/turn_classifier.py` on the same held-out photos, and reports whether it meets the match bar.
+  It needs `--revision`, the model files the service runs, and refuses a classifier trained on others.
 - **`scripts/turn_classifier.py`** trains a turn classifier on public Open Images photos and scores it, run as `uv run python scripts/turn_classifier.py`.
   Its commands are `select`, `encode`, `train`, and `compare`, in the order a run uses them.
   `select` reads the `images-with-rotation` metadata files, which are downloaded by hand from the Open Images site.
@@ -167,6 +168,8 @@ Check those in Immich before merging them again.
   The photos themselves are not in the repository.
   `encode` sends four `/predict` requests per photo, so point it at a machine-learning service that serves no live Immich.
   It keeps the photos and their encodes in a cache outside the repository, and a stopped run resumes from it.
+  `--revision` names the model files the service runs, and the cache keeps each revision's encodes apart.
+  The service does not report its revision, so a resumed run encodes one finished photo again and ends where the answer differs.
   It reads no Immich library and no database.
 - **`tests/stub_server.py`** serves the stub Immich and the app, for the browser specs and manual review.
 
