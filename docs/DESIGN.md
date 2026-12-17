@@ -34,7 +34,7 @@ The design is sized against a large test library with these measured facts.
 
 | Fact | Value |
 | --- | --- |
-| Immich version | 3.4.2 is the latest release, `v4.0.0-rc.1` is tagged, and 4.0.0 is expected soon |
+| Immich version | 3.4.3 is the latest release, `v4.0.0-rc.3` is tagged, and 4.0.0 is expected soon |
 | Live faces / embeddings | 349,421 / 349,406 |
 | People | 147,691, one library owner |
 | Named people | 284 |
@@ -128,7 +128,8 @@ Large counts of small clusters are its normal case, not an edge case.
 
 ### Immich 4.0 (read at tag `v4.0.0-rc.0` and the draft release and migration posts)
 
-3.4.2, the current release, is the primary target.
+The 3.4 line, the current release, is the primary target.
+3.4.3 changes no API route and no table.
 The 4.0 release candidate is tested too.
 Verifying 4.0.0 final is a follow-up after the beta release rather than a step before it (section 12 "Still to Verify").
 
@@ -145,7 +146,7 @@ Verifying 4.0.0 final is a follow-up after the beta release rather than a step b
 - **`AssetMediaSize` drops `original`** in favor of `GET /assets/{id}/original`.
 - **List endpoints move to keyset cursor pagination** (#32458), and which endpoints is not stated.
 - **Face detection now runs on edited previews** (#33778), and person thumbnails follow editor rotation (#33270).
-  A detection on 4.0 stores its box in the pre-edit space, so the crop rules in section 5 Images hold for 3.4.2 only.
+  A detection on 4.0 stores its box in the pre-edit space, so the crop rules in section 5 Images hold below 4.0.0 only.
   Supporting 4.0 needs a compatibility check of them, tracked in #37.
 - **Nothing in 4.0 improves merging.**
   There is no limit change, no bulk merge, no face review, and no supported integration path for third-party tools.
@@ -402,10 +403,9 @@ The coupling to Immich is kept small and in two files, so a new Immich version i
    Each release carries the range of Immich versions its Tier 2 suite passed on, in `tested_versions.py`.
    The range is the inclusive span between the lowest and highest `reported` value in `tests/tier2/versions.json`, compared as major, minor, and patch integers.
    A test fails when the packaged range and the matrix disagree.
-   The suite has passed on 3.4.2 and `v4.0.0-rc.1`, each at minimum recognized faces 1 and 3.
-   `v4.0.0-rc.1` reports `4.0.0`.
+   The suite has passed on every version in that file, each at minimum recognized faces 1 and 3.
    A 4.0.0 release candidate reports `4.0.0`, the same as the final release.
-   So the two cannot be told apart at runtime (`v4.0.0-rc.0` and `v4.0.0-rc.1` both report it).
+   So the two cannot be told apart at runtime (`v4.0.0-rc.0`, `v4.0.0-rc.1`, and `v4.0.0-rc.3` all report it).
    So the range does not try to.
    On a version outside that range, every write to Immich is refused.
    A live merge request is refused with 403 before anything is journaled.
@@ -427,7 +427,7 @@ The coupling to Immich is kept small and in two files, so a new Immich version i
    The merge confirmation dialog shows the reason and disables the live merge button.
    The explorer shows the same reason as each setting's write block.
    The Status page shows it once, in the API key card under the merge mode.
-7. **Tier 2 runs against every supported version** (section 8), starting with 3.4.2 and `v4.0.0-rc.1`.
+7. **Tier 2 runs against every supported version** (section 8), the ones `tests/tier2/versions.json` lists.
 
 ### Database Reads (read-only)
 
@@ -586,7 +586,7 @@ The slider and Immich's "Maximum recognition distance" setting then mean the sam
   Where the square leaves the image it is filled with neutral gray, and it is never shifted.
   It is cut server-side from an Immich `preview` image, by scaling the stored box by the fetched size over `imageWidth` and `imageHeight`.
   The box is in the preview's own pixels, which already carry the EXIF orientation, so no EXIF transpose is applied.
-- **The crop follows the asset's rotate edit on 3.4.2**, so a face shows upright as the edited photo does (section 2).
+- **The crop follows the asset's rotate edit**, so a face shows upright as the edited photo does (section 2).
   A box with no edit, or one from before the edit, is cut from the unedited preview (`edited=false`) and turned clockwise by the edit's angle.
   The clockwise direction is read from `server/src/utils/transform.ts` at tag v3.4.2, and Tier 2 confirms it on real photos at each tested version.
   A box detected after the edit is cut from the edited preview (`edited=true`) as it is.
@@ -611,7 +611,8 @@ The slider and Immich's "Maximum recognition distance" setting then mean the sam
   A box detected after the edit is drawn as it is.
   The edited preview also carries any crop or mirror edit, which is not read.
   So on an asset with one beside its rotate edit, the views can draw any of its boxes off the face, tracked in #85.
-  These rules are 3.4.2's, and a detection on 4.0 stores its box pre-edit, so 4.0 needs the compatibility check in #37.
+  These rules were read on 3.4.2, and they run on every version except where a rule names one.
+  A detection on 4.0 stores its box pre-edit, so 4.0 needs the compatibility check in #37.
 - The crop is resized to the requested size with Lanczos and encoded as JPEG at quality 85.
   It sits in a size-bounded disk cache under `/cache/faces`.
   Its key names the face id, the size, the crop rules version, and the preview and angle the crop used.
@@ -1202,7 +1203,7 @@ It is torn down after the run.
   It also covers real merges through the real API, key-permission handling, the journal, and the settings write flow.
   That flow writes a real config and real user preferences.
   It also covers the Orientation tab's apply and undo, with the direction Immich draws each turn in and the stored size it leaves (section 14).
-- **Version matrix:** the same run against each supported Immich version, starting with 3.4.2 and `v4.0.0-rc.1` (then 4.0.0).
+- **Version matrix:** the same run against each supported Immich version, the ones `tests/tier2/versions.json` lists.
   Each run uses the database image that version's Compose file names.
   This catches schema drift and removed endpoints, and it sets the tested range the version gate on writes enforces.
 
@@ -1247,14 +1248,16 @@ It is torn down after the run.
   The stored box has to lie where the face is in the upright photo.
   The crop has to match that part of the photo, the right way up.
 - The ranking test searches from each named person at the default cap of 0.6 and measures how many of the identity's other people it finds.
-  Measured on 3.4.2 and `v4.0.0-rc.0`, at minimum faces 1 the recall is 0.73 to 0.75 and the precision is 1.0 over 9 identities.
-  No person of another identity ranks above one of the same identity.
-  On `v4.0.0-rc.1` at minimum faces 1 the recall is 0.671 and the precision is 1.0 over 8 identities, with no inversions.
-  At minimum faces 3 on `v4.0.0-rc.1` the measurement covers one identity, with recall 1.0 and precision 1.0.
+  Over ten hosted runs up to 2026-12-17, the recall at minimum faces 1 was 0.607 to 0.778 over 7 to 9 identities.
+  The runs covered 3.4.2, 3.4.3, `v4.0.0-rc.1`, and `v4.0.0-rc.3`.
+  The recall moves as much between runs of one version as between versions, so one run inside that range does not show a regression.
+  The precision was always 1.0, and no person of another identity ranked above one of the same identity.
+  At minimum faces 3 the recall and the precision were always 1.0, over 1 to 3 identities.
   At minimum faces 3 few identities keep a second person holding only their own portraits, so the measurement covers few.
   It always covers the split the driver makes.
   The test asserts that no inversion occurs and that recall and precision exceed 0.5.
-- With CLIP on, each version's job runs both settings in under five minutes on a hosted runner, image pulls and server start included.
+- With CLIP on, each version's job runs both settings in about four to five and a half minutes on a hosted runner.
+  That includes the image pulls and the server start.
   The drain, which now waits for smart search too, took about 65 seconds per project.
 - `.github/workflows/test-immich-tier2.yml` runs one job per version on `workflow_dispatch` and weekly.
   The weekly run finds a break that a changed image brings within a week.
@@ -1339,7 +1342,7 @@ No other operating system is required.
 | P3 | Stub Immich, `immich_client` growth, media endpoints, HTTP API | Done. The API tests pass against the stub, which serves people, faces, merge, and images and runs over HTTP through `tests/stub_server.py`. |
 | P4 | Workbench frontend: anchor picker, grid, slider with histogram, inspector, lightbox, keyboard | Done. The section 9 screenshots are reviewed in both themes, and the Playwright assertions pass against the stub. The confirmation, progress, and partial-failure screenshots and the 120-person chunk assertion move to P5. |
 | P5 | Merge flow: both executors, journal, confirmation, progress, verification, report | Done. The 120-person stub merge in three chunks (`tests/test_merge.py`) and the injected-failure tests pass. The browser specs for the confirmation, a live merge, a dry run, Stop, a reload during a run, and a partial failure also pass. The confirmation, progress, partial-report, and banner screenshots are reviewed. |
-| P6 | `PostgresSource`, Tier 2 public-domain stack and corpus, and CI workflows. `PostgresSource` brings the refresh. A face the re-read no longer returns (trashed or deleted) is dropped from the store rather than treated as loose. A new face is loaded with its embedding before any assignment that names it is applied. Its load path reads the `COPY` output straight into the store's matrix. | Done. Tier 2 passes against Immich 3.4.2 and `v4.0.0-rc.1` at minimum recognized faces 1 and 3. The tool runs on the test Immich reading its Postgres. 4.0.0 final joins the matrix as a follow-up once it is tagged, and does not hold up P7. |
+| P6 | `PostgresSource`, Tier 2 public-domain stack and corpus, and CI workflows. `PostgresSource` brings the refresh. A face the re-read no longer returns (trashed or deleted) is dropped from the store rather than treated as loose. A new face is loaded with its embedding before any assignment that names it is applied. Its load path reads the `COPY` output straight into the store's matrix. | Done. Tier 2 passes against every Immich version in its matrix (section 8) at minimum recognized faces 1 and 3. The tool runs on the test Immich reading its Postgres. 4.0.0 final joins the matrix as a follow-up once it is tagged, and does not hold up P7. |
 | P7 | Beta and first public release, with develop prereleases and develop-tagged images | A beta build is published and its image runs |
 | P8 | Trial on a real library in dry-run, using a disposable copy | The maintainer accepts the workflow on the real library |
 | P9 | Enable merges, first release, README with synthetic screenshots | First real merges verified in Immich |
@@ -1420,6 +1423,9 @@ No `v4.0.0` tag existed yet.
   Between `v4.0.0-rc.0` and `v4.0.0-rc.1` the four schema files, the permission enum, and `docker/docker-compose.yml` are unchanged.
   The person and API-key controllers swap which verb is the documented update route (`PATCH` becomes the default and `PUT` is excluded from the schema).
   The tool calls neither route.
+  Between `v4.0.0-rc.1` and `v4.0.0-rc.3` the four schema files, the person and face controllers, the permission enum, and `docker/docker-compose.yml` are unchanged.
+  The admin config gains an `upload` section and a `removeStaleUploads` nightly task.
+  A settings write carries both through, since it sends the whole document back.
 - **The `vector` to `real[]` cast on the 4.0 database image.** It is confirmed on the test database image, with the load time in section 5.
 - **The CLIP detector's accuracy** on a real library at the default models.
   The spike measured one model on one library (section 14, CLIP Detector, Spike Results).

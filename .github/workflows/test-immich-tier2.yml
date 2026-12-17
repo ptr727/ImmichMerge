@@ -18,7 +18,6 @@ permissions: {}
 
 jobs:
 
-  # One job per Immich version, so a failing version does not hide the other.
   # Add a version here and to tests/tier2/versions.json together.
   tier2:
     name: Tier 2 Immich ${{ matrix.immich }} job
@@ -29,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        immich: ['3.4.2', '4.0.0-rc.1']
+        immich: ['3.4.2', '3.4.3', '4.0.0-rc.3']
     steps:
       - name: Checkout code step
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
