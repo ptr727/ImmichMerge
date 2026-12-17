@@ -6,6 +6,7 @@ These tests change the library, so they run after the read-only ones (pytest ord
 from pathlib import Path
 from typing import Any
 
+import httpx
 import psycopg
 import pytest
 from conftest import Tier2, finished, portrait_people
@@ -128,3 +129,49 @@ def test_a_face_is_assigned_to_a_person_through_the_real_route(
     with db.cursor() as cur:
         cur.execute('SELECT "personGroupId"::text FROM asset_face WHERE id = %s::uuid', (face,))
         assert cur.fetchone() == (target,)
+
+
+def test_reassigning_a_face_needs_face_update_and_not_person_update(db: psycopg.Connection[Any], tier2: Tier2) -> None:
+    """`PUT /api/faces/{personId}` checks the key for `face.update` alone (#2).
+
+    Immich's service also checks `person.update` and `person.create`, but only as the caller's role.
+    The owner's own key always holds that role on its person and face.
+    So a key holding only `person.update` is refused, and one holding only `face.update` moves the face and back.
+    """
+    named = sorted(identity["person_id"] for identity in tier2.identities.values() if identity["person_id"])
+    with db.cursor() as cur:
+        cur.execute(
+            'SELECT "personGroupId"::text, count(*) FROM asset_face WHERE "deletedAt" IS NULL '
+            'AND "personGroupId" = ANY(%s::uuid[]) GROUP BY 1 ORDER BY 2 DESC, 1',
+            (named,),
+        )
+        counts = [(str(person), int(count)) for person, count in cur.fetchall()]
+    assert len(counts) >= 2 and counts[0][1] >= 2, "no named person holds two faces beside another named person"
+    source, target = counts[0][0], counts[1][0]
+    with db.cursor() as cur:
+        cur.execute(
+            'SELECT id::text FROM asset_face WHERE "deletedAt" IS NULL AND "personGroupId" = %s::uuid ORDER BY id DESC '
+            "LIMIT 1",
+            (source,),
+        )
+        face = str(cur.fetchone()[0])  # pyright: ignore[reportOptionalSubscript]
+
+    def owner() -> str | None:
+        with db.cursor() as cur:
+            cur.execute('SELECT "personGroupId"::text FROM asset_face WHERE id = %s::uuid', (face,))
+            row = cur.fetchone()
+        return None if row is None else row[0]
+
+    def reassign(permission: str, person: str) -> httpx.Response:
+        headers = {"x-api-key": tier2.probe_keys[permission]}
+        return httpx.put(f"{tier2.url}/api/faces/{person}", json={"id": face}, headers=headers, timeout=60.0)
+
+    refused = reassign("person.update", target)
+    assert refused.status_code == 403, refused.text
+    assert owner() == source
+    moved = reassign("face.update", target)
+    assert moved.status_code == 200, moved.text
+    assert owner() == target
+    restored = reassign("face.update", source)
+    assert restored.status_code == 200, restored.text
+    assert owner() == source

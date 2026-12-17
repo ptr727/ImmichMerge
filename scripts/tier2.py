@@ -53,7 +53,6 @@ ADMIN_NAME = "Tier 2 Admin"
 TOOL_KEY_PERMISSIONS = [
     "person.read",
     "person.merge",
-    "person.update",
     "face.read",
     "face.update",
     "asset.read",
@@ -70,6 +69,7 @@ TOOL_KEY_PERMISSIONS = [
     "adminConfig.update",
     "queue.read",
 ]
+PROBE_KEY_PERMISSIONS = ("face.update", "person.update")
 # The recognition distance the corpus is recognized at, strict enough that one identity splits into several people.
 MAX_DISTANCE = 0.3
 # Features the run does not need and would only slow down on a CPU.
@@ -271,6 +271,7 @@ class Library:
     portraits: dict[str, str] = field(default_factory=lambda: {})
     exif_photos: dict[str, dict[str, Any]] = field(default_factory=lambda: {})
     owner_id: str = ""
+    probe_keys: dict[str, str] = field(default_factory=lambda: {})
 
 
 class Immich:
@@ -335,6 +336,16 @@ def create_admin(immich: Immich) -> None:
 def create_tool_key(immich: Immich) -> str:
     created = immich.post("/api/api-keys", {"name": "tier2-tool", "permissions": TOOL_KEY_PERMISSIONS})
     return str(created["secret"])
+
+
+def create_probe_keys(immich: Immich) -> dict[str, str]:
+    """Create a key holding only each probe permission, mapped from the permission to the key's secret."""
+    return {
+        permission: str(
+            immich.post("/api/api-keys", {"name": f"tier2-probe-{permission}", "permissions": [permission]})["secret"]
+        )
+        for permission in PROBE_KEY_PERMISSIONS
+    }
 
 
 def store_exif_photos(corpus: tier2_corpus.Corpus, paths: dict[str, Path], folder: Path) -> dict[str, Path]:
@@ -529,6 +540,7 @@ def run_suite(library: Library, pytest_args: list[str], state_path: Path, timeou
                 "exif_photos": library.exif_photos,
                 "owner_id": library.owner_id,
                 "key_permissions": TOOL_KEY_PERMISSIONS,
+                "probe_keys": library.probe_keys,
                 "identities": library.identities,
             },
             indent=1,
@@ -623,6 +635,7 @@ def one_run(
             raise HarnessError(f"the server reports {reported}, not {spec.reported}")
         library = Library(spec, min_faces, immich_url, database_url, ml_url, create_tool_key(immich))
         library.owner_id = str(immich.get("/api/users/me")["id"])
+        library.probe_keys = create_probe_keys(immich)
         library.exif_photos = {
             image.key: {
                 "orientation": image.exif_orientation,
