@@ -13,7 +13,7 @@ function serve(asset: AssetFaces | null): void {
     vi.fn(() =>
       Promise.resolve(
         asset === null
-          ? { ok: false, status: 500, json: () => Promise.resolve({ detail: "Down" }) }
+          ? { ok: false, status: 500, text: () => Promise.resolve('{"detail":"Down"}') }
           : { ok: true, status: 200, json: () => Promise.resolve(structuredClone(asset)) },
       ),
     ),
