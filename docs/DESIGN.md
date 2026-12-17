@@ -1388,6 +1388,9 @@ No `v4.0.0` tag existed yet.
   `thumbnail` and `preview` are already upright.
   An unknown asset answers 400.
 - **`PUT /faces/{personId}` needs `face.update`** and returns the person's DTO.
+  It checks the key for `face.update` alone, and a key holding only `person.update` is refused with 403.
+  Immich's service also names `person.update` and `person.create`, but as the caller's role on the person and the face, which the owner's own key always has.
+  A Tier 2 test calls it with a key of each permission alone, and the Tier 2 tool key holds no `person.update`.
   An unknown person or face answers 400 "Not found or no ... access".
 - **`asset_face."isVisible"`** is false only for a face outside an edited photo's crop, and Immich's own face counts exclude it (section 5).
 - **A face box is stored in the pixels of the preview detection read**, with that preview's size as `imageWidth` and `imageHeight` (section 2).
