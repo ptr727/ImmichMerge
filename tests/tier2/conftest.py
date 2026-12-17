@@ -9,7 +9,7 @@ Every test here is marked `tier2` and is skipped unless the driver's environment
 - PEOPLEMERGE_TEST_ML_URL: the machine-learning service's base URL
 - PEOPLEMERGE_TEST_IMMICH_VERSION: the major.minor.patch the server must report
 - PEOPLEMERGE_TEST_MIN_FACES: the minimum recognized faces the library was recognized with
-- PEOPLEMERGE_TEST_CORPUS_STATE: a JSON file naming the assets and the person named for each identity
+- PEOPLEMERGE_TEST_CORPUS_STATE: a JSON file naming the assets, the person named for each identity, and the probe keys
 """
 
 import json
@@ -98,6 +98,11 @@ class Tier2:
     @property
     def key_permissions(self) -> list[str]:
         return cast("list[str]", self.state["key_permissions"])
+
+    @property
+    def probe_keys(self) -> dict[str, str]:
+        """A key holding only one permission, mapped from that permission, for finding which one a route checks."""
+        return cast("dict[str, str]", self.state["probe_keys"])
 
 
 @pytest.fixture(scope="session")
