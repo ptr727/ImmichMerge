@@ -6,13 +6,12 @@ These tests change the library, so they run after the read-only ones (pytest ord
 from pathlib import Path
 from typing import Any
 
-import httpx
 import psycopg
 import pytest
 from conftest import Tier2, finished, portrait_people
 
 from immich_people_merge import state
-from immich_people_merge.immich_client import ImmichClient
+from immich_people_merge.immich_client import ImmichClient, ImmichError
 from immich_people_merge.merge import MergeEnvironment, MergeManager
 from immich_people_merge.workbench import Workbench
 
@@ -162,16 +161,18 @@ def test_reassigning_a_face_needs_face_update_and_not_person_update(db: psycopg.
             row = cur.fetchone()
         return None if row is None else row[0]
 
-    def reassign(permission: str, person: str) -> httpx.Response:
-        headers = {"x-api-key": tier2.probe_keys[permission]}
-        return httpx.put(f"{tier2.url}/api/faces/{person}", json={"id": face}, headers=headers, timeout=60.0)
+    def reassign(permission: str, person: str) -> None:
+        client = ImmichClient(tier2.url, tier2.probe_keys[permission])
+        try:
+            client.reassign_face(person, face)
+        finally:
+            client.close()
 
-    refused = reassign("person.update", target)
-    assert refused.status_code == 403, refused.text
+    with pytest.raises(ImmichError) as refused:
+        reassign("person.update", target)
+    assert refused.value.status == 403, refused.value
     assert owner() == source
-    moved = reassign("face.update", target)
-    assert moved.status_code == 200, moved.text
+    reassign("face.update", target)
     assert owner() == target
-    restored = reassign("face.update", source)
-    assert restored.status_code == 200, restored.text
+    reassign("face.update", source)
     assert owner() == source

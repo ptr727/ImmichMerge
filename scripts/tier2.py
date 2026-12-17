@@ -333,17 +333,15 @@ def create_admin(immich: Immich) -> None:
     immich.http.headers["Authorization"] = f"Bearer {login['accessToken']}"
 
 
-def create_tool_key(immich: Immich) -> str:
-    created = immich.post("/api/api-keys", {"name": "tier2-tool", "permissions": TOOL_KEY_PERMISSIONS})
+def create_key(immich: Immich, name: str, permissions: list[str]) -> str:
+    created = immich.post("/api/api-keys", {"name": name, "permissions": permissions})
     return str(created["secret"])
 
 
 def create_probe_keys(immich: Immich) -> dict[str, str]:
     """Create a key holding only each probe permission, mapped from the permission to the key's secret."""
     return {
-        permission: str(
-            immich.post("/api/api-keys", {"name": f"tier2-probe-{permission}", "permissions": [permission]})["secret"]
-        )
+        permission: create_key(immich, f"tier2-probe-{permission}", [permission])
         for permission in PROBE_KEY_PERMISSIONS
     }
 
@@ -633,7 +631,9 @@ def one_run(
         reported = f"{version['major']}.{version['minor']}.{version['patch']}"
         if reported != spec.reported:
             raise HarnessError(f"the server reports {reported}, not {spec.reported}")
-        library = Library(spec, min_faces, immich_url, database_url, ml_url, create_tool_key(immich))
+        library = Library(
+            spec, min_faces, immich_url, database_url, ml_url, create_key(immich, "tier2-tool", TOOL_KEY_PERMISSIONS)
+        )
         library.owner_id = str(immich.get("/api/users/me")["id"])
         library.probe_keys = create_probe_keys(immich)
         library.exif_photos = {
