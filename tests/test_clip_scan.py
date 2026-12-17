@@ -461,6 +461,18 @@ def test_a_library_that_lost_every_reference_retires_the_classifier_and_does_not
     assert document["unscored"] == clip_scan.REFERENCE_COUNT - clip_scan.REFERENCE_MINIMUM + 1
 
 
+@pytest.mark.parametrize("sampled", [0, clip_scan.MODEL_CHECK_SAMPLE - 1])
+def test_a_skip_beside_the_lost_references_does_not_end_the_scan(tmp_path: Path, sampled: int) -> None:
+    """The last photo of the model check is fetched just before the references, and the first of training just after."""
+    library = Library(tmp_path, count=150)
+    library.run()
+    delete_references(library, clip_scan.REFERENCE_COUNT)
+    skipped = library.reads.sample(clip_scan.MODEL_CHECK_SAMPLE, SEED)[sampled]
+    library.images.failures[skipped] = ImmichError("broken", 500)
+    document = library.run()
+    assert (document["state"], document["error"]) == ("finished", None)
+
+
 def test_the_fewest_reference_answers_allowed_keep_the_classifier(library: Library) -> None:
     library.run()
     first = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2")

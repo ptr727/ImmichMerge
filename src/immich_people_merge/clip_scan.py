@@ -699,7 +699,9 @@ class ClipScan:
 
         The check stops once too few references are left to reach REFERENCE_MINIMUM, as with a classifier stored with
         five. That takes fewer failures than SKIP_RUN_LIMIT, so lost references retrain rather than end every scan.
+        So this check and the training after it each count their skips in a row from zero.
         """
+        self._streak = 0
         row = state.clip_classifier(self._config_dir, plan.model, plan.version)
         if row is None or row.dimension != plan.dimension:
             return None
@@ -727,6 +729,7 @@ class ClipScan:
     def _train(self, plan: _Plan) -> _Active:
         """Train on up to 2,000 assets that are not queued, and store the classifier where it clears the floor."""
         assert self._environment is not None
+        self._streak = 0
         self._set(phase="training", done=0, total=0)
         queued = {row.asset_id for row in state.suspects(self._config_dir)}
         drawn = self._environment.reads.sample(2 * TRAINING_SAMPLE + len(queued), plan.seed)

@@ -1745,7 +1745,8 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   A reference that now carries an edit is left out too, since its preview no longer matches the kept answer.
   Fewer than 12 answers retire the classifier, so deleted or broken references retire it too.
   The check stops once 12 are out of reach, which takes at most nine failures.
-  So it retires the classifier before ten skips in a row would end the scan.
+  The reference check and training each count skips in a row from zero.
+  So lost references retire the classifier, and never end the scan as ten skips in a row.
   A classifier stored by an earlier version has five references, so the next scan trains a new one.
   The scan does not add references to it, since the service's answers may already come from other model files.
   A connection failure or a timeout ends the scan, as anywhere else, and retires nothing.
@@ -2069,7 +2070,7 @@ The same 298 photos were encoded with each on a CPU, and the unturned encodes co
   These counts also come from a one-off run.
   The median falls below the 0.98 floor, so the model check and the trust check both catch the change.
   It falls only just below, so the median of a few of these photos drawn at random can land above it.
-  With five photos that happens 12.9% of the time, and with 20 it happens 1.0% of the time.
+  A one-off simulation that drew photos at random put it there 12.9% of the time with five photos, and 1.0% with 20.
   So a locally trained classifier keeps 20 references.
   The trust check therefore needs reference pictures chosen for this model whose cosine between the revisions is well below the floor.
   Immich's issue 33286 reports the same difference.
