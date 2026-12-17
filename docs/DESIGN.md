@@ -586,7 +586,7 @@ The slider and Immich's "Maximum recognition distance" setting then mean the sam
   Where the square leaves the image it is filled with neutral gray, and it is never shifted.
   It is cut server-side from an Immich `preview` image, by scaling the stored box by the fetched size over `imageWidth` and `imageHeight`.
   The box is in the preview's own pixels, which already carry the EXIF orientation, so no EXIF transpose is applied.
-- **The crop follows the asset's rotate edit below 4.0.0**, so a face shows upright as the edited photo does (section 2).
+- **The crop follows the asset's rotate edit**, so a face shows upright as the edited photo does (section 2).
   A box with no edit, or one from before the edit, is cut from the unedited preview (`edited=false`) and turned clockwise by the edit's angle.
   The clockwise direction is read from `server/src/utils/transform.ts` at tag v3.4.2, and Tier 2 confirms it on real photos at each tested version.
   A box detected after the edit is cut from the edited preview (`edited=true`) as it is.
@@ -611,7 +611,8 @@ The slider and Immich's "Maximum recognition distance" setting then mean the sam
   A box detected after the edit is drawn as it is.
   The edited preview also carries any crop or mirror edit, which is not read.
   So on an asset with one beside its rotate edit, the views can draw any of its boxes off the face, tracked in #85.
-  These rules are for versions below 4.0.0, and a detection on 4.0 stores its box pre-edit, so 4.0 needs the compatibility check in #37.
+  These rules were read on 3.4.2, and they run on every version except where a rule names one.
+  A detection on 4.0 stores its box pre-edit, so 4.0 needs the compatibility check in #37.
 - The crop is resized to the requested size with Lanczos and encoded as JPEG at quality 85.
   It sits in a size-bounded disk cache under `/cache/faces`.
   Its key names the face id, the size, the crop rules version, and the preview and angle the crop used.
@@ -1249,7 +1250,7 @@ It is torn down after the run.
 - The ranking test searches from each named person at the default cap of 0.6 and measures how many of the identity's other people it finds.
   Over ten hosted runs up to 2026-12-17, the recall at minimum faces 1 was 0.607 to 0.778 over 7 to 9 identities.
   The runs covered 3.4.2, 3.4.3, `v4.0.0-rc.1`, and `v4.0.0-rc.3`.
-  The recall moves as much between runs of one version as between versions, so a change within that range is not a regression.
+  The recall moves as much between runs of one version as between versions, so one run inside that range does not show a regression.
   The precision was always 1.0, and no person of another identity ranked above one of the same identity.
   At minimum faces 3 the recall and the precision were always 1.0, over 1 to 3 identities.
   At minimum faces 3 few identities keep a second person holding only their own portraits, so the measurement covers few.
