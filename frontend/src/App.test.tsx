@@ -142,7 +142,7 @@ describe("Status page", () => {
 
   it("shows an error banner when the request fails", async () => {
     window.location.hash = "#/status";
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 502, json: () => Promise.resolve({}) }));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 502, text: () => Promise.resolve("{}") }));
     render(<App />);
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("HTTP 502"));
   });

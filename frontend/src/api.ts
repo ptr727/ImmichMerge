@@ -31,14 +31,6 @@ export const FIXED_PAGE = 100;
 export const fixedImageUrl = (asset: Pick<FixedAsset, "asset_id" | "edited" | "edits_fingerprint">): string =>
   previewUrl(asset.asset_id, asset.edited, `f=${encodeURIComponent(asset.edits_fingerprint)}`);
 
-export class HttpError extends Error {
-  readonly status: number;
-  constructor(url: string, status: number) {
-    super(`Request to ${url} failed with HTTP ${status}`);
-    this.status = status;
-  }
-}
-
 // A non-2xx answer with the server's own words, since a merge refusal explains itself in `detail`.
 export class ApiError extends Error {
   readonly status: number;
@@ -88,9 +80,6 @@ async function sendJson<T>(method: "POST" | "PUT", url: string, body: unknown, s
   return readAnswer<T>(await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal }));
 }
 
-// A GET whose refusal keeps the server's own words, as a POST's does, where getJson's HttpError keeps only the status.
-export const getJsonDetailed = async <T>(url: string, signal?: AbortSignal): Promise<T> => readAnswer<T>(await fetch(url, { signal }));
-
 export const postJson = <T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> => sendJson<T>("POST", url, body, signal);
 
 export const putJson = <T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> => sendJson<T>("PUT", url, body, signal);
@@ -108,14 +97,13 @@ export const flagSideways = (assetId: string, signal?: AbortSignal): Promise<Fla
 
 export async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch(url, { signal });
-  if (!response.ok) throw new HttpError(url, response.status);
-  return (await response.json()) as T;
+  return response.ok ? ((await response.json()) as T) : readAnswer<T>(response);
 }
 
-export const isNotFound = (error: unknown): boolean => (error instanceof ApiError || error instanceof HttpError) && error.status === 404;
+export const isNotFound = (error: unknown): boolean => error instanceof ApiError && error.status === 404;
 
 export const readCurrentRun = (signal?: AbortSignal): Promise<ActiveRun | null> =>
-  getJsonDetailed<ActiveRun>("/api/merge/current", signal).catch((error: unknown) => {
+  getJson<ActiveRun>("/api/merge/current", signal).catch((error: unknown) => {
     if (isNotFound(error)) return null;
     throw error;
   });
@@ -133,7 +121,7 @@ export function immichLink(base: string | null, path: string): string | null {
   return `${base.replace(/\/+$/, "")}${path}`;
 }
 
-export const readFixed = (offset: number, signal?: AbortSignal): Promise<FixedPage> => getJsonDetailed<FixedPage>(`/api/orientation/fixed?limit=${FIXED_PAGE}&offset=${offset}`, signal);
+export const readFixed = (offset: number, signal?: AbortSignal): Promise<FixedPage> => getJson<FixedPage>(`/api/orientation/fixed?limit=${FIXED_PAGE}&offset=${offset}`, signal);
 
 export const requestFaceDetection = (assetIds: readonly string[], signal?: AbortSignal): Promise<JobRequest[]> =>
   postJson<JobRequest[]>("/api/orientation/refresh-faces", { asset_ids: assetIds }, signal);
@@ -142,7 +130,7 @@ export const readDetection = (signal?: AbortSignal): Promise<DetectionState> => 
 
 const CLIP_URL = "/api/orientation/clip";
 
-export const readClipScan = (signal?: AbortSignal): Promise<ClipScanState> => getJsonDetailed<ClipScanState>(CLIP_URL, signal);
+export const readClipScan = (signal?: AbortSignal): Promise<ClipScanState> => getJson<ClipScanState>(CLIP_URL, signal);
 
 export const startClipScan = (signal?: AbortSignal): Promise<ClipScanState> => postJson<ClipScanState>(CLIP_URL, {}, signal);
 

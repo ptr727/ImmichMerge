@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, FACE_CROP_VERSION, detailText, faceUrl, getJsonDetailed, postJson, putJson, fixedImageUrl, suspectImageUrl, suspectsUrl } from "./api";
+import { ApiError, FACE_CROP_VERSION, detailText, faceUrl, getJson, postJson, putJson, fixedImageUrl, suspectImageUrl, suspectsUrl } from "./api";
 
 describe("detailText", () => {
   it("reads a string detail", () => {
@@ -52,14 +52,19 @@ describe("postJson and putJson", () => {
   });
 });
 
-describe("getJsonDetailed", () => {
+describe("getJson", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("sends a plain GET and throws the server's detail", async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 503, text: () => Promise.resolve('{"detail":"PEOPLEMERGE_DATABASE_URL is not set"}') });
     vi.stubGlobal("fetch", fetchMock);
-    await expect(getJsonDetailed("/api/orientation/suspects")).rejects.toMatchObject({ status: 503, message: "PEOPLEMERGE_DATABASE_URL is not set" });
+    await expect(getJson("/api/orientation/suspects")).rejects.toMatchObject({ status: 503, message: "PEOPLEMERGE_DATABASE_URL is not set" });
     expect(fetchMock.mock.calls[0][1]).toEqual({ signal: undefined });
+  });
+
+  it("rejects a successful answer whose body is not JSON", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("<html>", { status: 200 }))));
+    await expect(getJson("/api/store")).rejects.toThrow(SyntaxError);
   });
 });
 

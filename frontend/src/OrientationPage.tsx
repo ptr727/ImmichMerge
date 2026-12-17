@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
-import { getJsonDetailed, isAbort, messageOf, postJson, suspectsUrl } from "./api";
+import { getJson, isAbort, messageOf, postJson, suspectsUrl } from "./api";
 import BulkAccept, { BULK_SOURCE, skipNote } from "./BulkAccept";
 import Busy from "./Busy";
 import { GAP, PAD } from "./CandidateGrid";
@@ -157,7 +157,7 @@ export function useSuspects(query: SuspectQuery, version: number): SuspectListin
   });
 
   const isCurrent = (forKey: string, forVersion: number) => forKey === latest.current.key && forVersion === latest.current.version;
-  const readPage = (page: number, forQuery: SuspectQuery, signal: AbortSignal) => getJsonDetailed<SuspectsPage>(suspectsUrl(forQuery, page * SUSPECTS_PAGE, SUSPECTS_PAGE), signal);
+  const readPage = (page: number, forQuery: SuspectQuery, signal: AbortSignal) => getJson<SuspectsPage>(suspectsUrl(forQuery, page * SUSPECTS_PAGE, SUSPECTS_PAGE), signal);
 
   const fail = useCallback((error: unknown, forKey: string, forVersion: number) => {
     if (isAbort(error) || !isCurrent(forKey, forVersion)) return;
@@ -451,7 +451,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   useEffect(() => {
     if (runRef.current !== null) return;
     const controller = new AbortController();
-    getJsonDetailed<ActiveRun>("/api/merge/current", controller.signal).then(
+    getJson<ActiveRun>("/api/merge/current", controller.signal).then(
       (found) => {
         if (isOrientationRun(found)) setRun((previous) => previous ?? found);
       },
