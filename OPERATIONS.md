@@ -158,6 +158,13 @@ Check those in Immich before merging them again.
   So run it against a non-production copy.
   It needs `IMMICH_URL`, an API key, `IMMICH_ADMIN_API_KEY`, and `DATABASE_URL`, and it reads `PEOPLEMERGE_ML_URL` where set.
   The database role needs `SELECT` on `smart_search`, beside the grants the README lists, `asset_edit` among them.
+  `--classifier` also scores a classifier file from `scripts/turn_classifier.py` on the same held-out photos, and reports whether it meets the match bar.
+- **`scripts/turn_classifier.py`** trains a turn classifier on public Open Images photos and scores it, run as `uv run python scripts/turn_classifier.py`.
+  Its commands are `select`, `encode`, `train`, and `compare`, in the order a run uses them.
+  `select` reads the `images-with-rotation` metadata files, which are downloaded by hand from the Open Images site.
+  `encode` sends four `/predict` requests per photo, so point it at a machine-learning service that serves no live Immich.
+  It keeps the photos and their encodes in a cache outside the repository, and a stopped run resumes from it.
+  It reads no Immich library and no database.
 - **`tests/stub_server.py`** serves the stub Immich and the app, for the browser specs and manual review.
 
 Each script and `frontend/e2e/run.sh` lists its options with `--help`.
@@ -168,7 +175,7 @@ Each script and `frontend/e2e/run.sh` lists its options with `--help`.
 - `tests/` holds the pytest suite, the stub Immich, and the synthetic corpus generator, none of which the image holds.
 - `tests/tier2/` holds the Tier 2 suite, its Compose files, its version list, and its corpus manifest.
 - `frontend/e2e/` holds the Playwright specs and `run.sh`.
-- `scripts/` holds the Tier 2 driver, the corpus fetch, the candidate benchmark, and the CLIP spike.
+- `scripts/` holds the Tier 2 driver, the corpus fetch, the candidate benchmark, the CLIP spike, and the turn classifier training.
 - `Docker/` holds the Dockerfile, the example `compose.yml`, and the Docker Hub README.
 - `docs/DESIGN.md` is the design, and the README's Configuration section documents the tool's configuration.
 

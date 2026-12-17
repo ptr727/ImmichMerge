@@ -9,6 +9,9 @@ Environment, read as the tool itself reads it:
   PEOPLEMERGE_ML_URL replaces the machine-learning URLs of the admin config.
   Only this script reads it, until P18 adds it to the tool.
 
+`--classifier` also scores a classifier file `scripts/turn_classifier.py train` wrote, on the same held-out photos.
+The report then compares it with the one trained on the library, against the match bar of `docs/DESIGN.md` section 14.
+
 The Markdown report holds aggregates only, so it can be pasted into docs. Errors on stderr may name a URL.
 """
 
@@ -16,6 +19,7 @@ import argparse
 import os
 import sys
 import time
+import zipfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,6 +30,7 @@ from numpy.typing import NDArray
 
 from immich_people_merge import interrupt
 from immich_people_merge.clip_detector import (
+    TurnClassifier,
     choose_turn,
     cosine_rows,
     median_cosine,
@@ -34,7 +39,9 @@ from immich_people_merge.clip_detector import (
     turn_label,
 )
 from immich_people_merge.clip_scan import (
+    CLASSIFIER_FLOOR,
     SKIP_RUN_LIMIT,
+    STAGE1_THRESHOLD,
     TRAINING_MINIMUM,
     TRAINING_SAMPLE,
     AssetSkippedError,
@@ -59,6 +66,10 @@ THRESHOLDS = [round(0.05 * step, 2) for step in range(1, 20)]
 COSINE_FLOORS = (0.90, 0.95, 0.98, 0.99)
 READ_CHUNK = 500
 PROGRESS_EVERY = 100
+BAR_RIGHT_TURN_LOSS = 0.02
+BAR_CAUGHT_LOSS = 0.05
+BAR_UPRIGHT_CANDIDATES = 0.08
+BAR_TOLERANCE = 1e-9
 
 
 @dataclass
@@ -92,6 +103,25 @@ class Summary:
 
 
 @dataclass(frozen=True)
+class Scores:
+    """What one classifier scores on held-out upright photos, each turned four ways.
+
+    `stage1` holds, per threshold, the recall, the false positives, and the false positives on the stored rows.
+    `caught` and `upright_candidates` are the recall and the false positives at `threshold`.
+    """
+
+    accuracy: float
+    threshold: float
+    caught: float
+    upright_candidates: float
+    stage1: list[tuple[float, float, float, float | None]]
+    angle_share: dict[int, float]
+    not_queued_share: float
+    confidence_correct: Summary | None
+    confidence_wrong: Summary | None
+
+
+@dataclass(frozen=True)
 class Measurements:
     """Every figure of the report, with no asset id in it."""
 
@@ -99,67 +129,60 @@ class Measurements:
     held_out: int
     dimension: int
     stored_dimension: int
-    accuracy: float
     cosine: dict[str, float] | None
     below_floor: dict[float, float] | None
-    stage1: list[tuple[float, float, float, float | None]]
-    angle_share: dict[int, float]
-    not_queued_share: float
-    confidence_correct: Summary | None
-    confidence_wrong: Summary | None
+    local: Scores
+    supplied: Scores | None
     encode_first: float | None
     encode_rest: dict[str, float] | None
 
 
-def summarize(values: Sequence[float]) -> Summary | None:
-    """The spread of the values, or None where there are none."""
-    if not len(values):
-        return None
-    low, p10, median, p90, high = np.percentile(np.asarray(values, dtype=np.float64), [0, 10, 50, 90, 100])
-    return Summary(len(values), float(low), float(p10), float(median), float(p90), float(high))
+@dataclass(frozen=True)
+class SuppliedClassifier:
+    """A classifier file's content: the classifier and the CLIP model whose embeddings it takes."""
+
+    model: str
+    classifier: TurnClassifier
 
 
-def measure(encodes: Encodes, seed: int) -> Measurements:
-    """Everything after the encodes are in hand, as a pure function of the arrays and the split seed."""
-    ids = encodes.asset_ids
-    train_ids, held_ids = split_assets(ids, seed)
-    row = {asset: index for index, asset in enumerate(ids)}
-    train_rows = [row[asset] for asset in train_ids]
-    held_rows = [row[asset] for asset in held_ids]
-    dimension = int(encodes.turns.shape[2])
-    labels = np.array([turn_label(90 * r) for r in range(4)], dtype=np.int64)
-    model = train(encodes.turns[train_rows].reshape(-1, dimension), np.tile(labels, len(train_rows)))
-    held = encodes.turns[held_rows]
-    proba = model.predict_proba(held.reshape(-1, dimension)).reshape(len(held_rows), 4, 4)
-    accuracy = model.accuracy(held.reshape(-1, dimension), np.tile(labels, len(held_rows)))
+def load_classifier(path: Path) -> SuppliedClassifier:
+    """Read a classifier file, or raise a `ValueError` naming the path where it is not one."""
+    try:
+        with np.load(path, allow_pickle=False) as held:
+            return SuppliedClassifier(str(held["model"]), TurnClassifier(held["weights"], held["bias"]))
+    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile) as error:
+        raise ValueError(f"{path} is not a classifier file: {error}") from error
 
-    stored_dimension = int(encodes.stored.shape[1])
-    dims_match = stored_dimension == dimension
-    cosine: dict[str, float] | None = None
-    below: dict[float, float] | None = None
-    if dims_match:
-        cosines = cosine_rows(encodes.stored, encodes.as_fetched)
-        p5, p25, p75 = np.percentile(cosines, [5, 25, 75])
-        cosine = {
-            "median": median_cosine(encodes.stored, encodes.as_fetched),
-            "min": float(cosines.min()),
-            "p5": float(p5),
-            "p25": float(p25),
-            "p75": float(p75),
-        }
-        below = {floor: float((cosines < floor).mean()) for floor in COSINE_FLOORS}
 
+def turn_labels(photos: int) -> NDArray[np.int64]:
+    """The labels of `photos` upright photos, each turned clockwise by 0, 90, 180, and 270 degrees in that order."""
+    return np.tile(np.array([turn_label(90 * r) for r in range(4)], dtype=np.int64), photos)
+
+
+def score(
+    model: TurnClassifier,
+    held: NDArray[np.float32],
+    stored: NDArray[np.float32] | None = None,
+    threshold: float = STAGE1_THRESHOLD,
+) -> Scores:
+    """Score a classifier on upright photos it was not trained on.
+
+    `held[i, r]` is the encode of photo `i` turned clockwise by `r` quarter turns. `stored` is each one's stored row.
+    """
+    dimension = int(held.shape[2])
+    proba = model.predict_proba(held.reshape(-1, dimension)).reshape(len(held), 4, 4)
+    accuracy = model.accuracy(held.reshape(-1, dimension), turn_labels(len(held)))
     upright_turned = proba[:, 0, 0]
     mis_turned = proba[:, 1:, 0].reshape(-1)
-    upright_stored = model.upright_probability(encodes.stored[held_rows]) if dims_match else None
+    upright_stored = None if stored is None else model.upright_probability(stored)
     stage1 = [
         (
-            threshold,
-            float((mis_turned < threshold).mean()),
-            float((upright_turned < threshold).mean()),
-            None if upright_stored is None else float((upright_stored < threshold).mean()),
+            step,
+            float((mis_turned < step).mean()),
+            float((upright_turned < step).mean()),
+            None if upright_stored is None else float((upright_stored < step).mean()),
         )
-        for threshold in THRESHOLDS
+        for step in THRESHOLDS
     ]
 
     angle_share: dict[int, float] = {}
@@ -176,6 +199,86 @@ def measure(encodes: Encodes, seed: int) -> Measurements:
         for choice in choices:
             if choice.confidence is not None:
                 (correct_confidence if choice.turn == needed else wrong_confidence).append(choice.confidence)
+    return Scores(
+        accuracy=accuracy,
+        threshold=threshold,
+        caught=float((mis_turned < threshold).mean()),
+        upright_candidates=float((upright_turned < threshold).mean()),
+        stage1=stage1,
+        angle_share=angle_share,
+        not_queued_share=not_queued,
+        confidence_correct=summarize(correct_confidence),
+        confidence_wrong=summarize(wrong_confidence),
+    )
+
+
+def match_bar(local: Scores, supplied: Scores) -> list[tuple[str, float, float, str, bool]]:
+    """Each part of the match bar as (measure, local, supplied, limit, whether the supplied classifier meets it).
+
+    The tolerance keeps float noise in a difference of two shares from deciding a part. One photo moves a share by more.
+    """
+
+    def at_least(measure: str, ours: float, theirs: float, floor: float) -> tuple[str, float, float, str, bool]:
+        return measure, ours, theirs, f"at least {percent(floor)}", theirs >= floor - BAR_TOLERANCE
+
+    right_local, right_supplied = (float(np.mean(list(s.angle_share.values()))) for s in (local, supplied))
+    return [
+        at_least("photos given the right turn", right_local, right_supplied, right_local - BAR_RIGHT_TURN_LOSS),
+        at_least("turned photos caught", local.caught, supplied.caught, local.caught - BAR_CAUGHT_LOSS),
+        (
+            "upright photos made candidates",
+            local.upright_candidates,
+            supplied.upright_candidates,
+            f"at most {percent(BAR_UPRIGHT_CANDIDATES)}",
+            supplied.upright_candidates <= BAR_UPRIGHT_CANDIDATES + BAR_TOLERANCE,
+        ),
+        at_least("single-image accuracy", local.accuracy, supplied.accuracy, CLASSIFIER_FLOOR),
+    ]
+
+
+def summarize(values: Sequence[float]) -> Summary | None:
+    """The spread of the values, or None where there are none."""
+    if not len(values):
+        return None
+    low, p10, median, p90, high = np.percentile(np.asarray(values, dtype=np.float64), [0, 10, 50, 90, 100])
+    return Summary(len(values), float(low), float(p10), float(median), float(p90), float(high))
+
+
+def measure(
+    encodes: Encodes,
+    seed: int,
+    supplied: TurnClassifier | None = None,
+    supplied_threshold: float = STAGE1_THRESHOLD,
+) -> Measurements:
+    """Everything after the encodes are in hand, as a pure function of the arrays, the split seed, and the classifier.
+
+    The held-out photos are ones neither classifier was trained on, since the supplied one never saw this library.
+    """
+    ids = encodes.asset_ids
+    train_ids, held_ids = split_assets(ids, seed)
+    row = {asset: index for index, asset in enumerate(ids)}
+    train_rows = [row[asset] for asset in train_ids]
+    held_rows = [row[asset] for asset in held_ids]
+    dimension = int(encodes.turns.shape[2])
+    model = train(encodes.turns[train_rows].reshape(-1, dimension), turn_labels(len(train_rows)))
+    held = encodes.turns[held_rows]
+
+    stored_dimension = int(encodes.stored.shape[1])
+    dims_match = stored_dimension == dimension
+    cosine: dict[str, float] | None = None
+    below: dict[float, float] | None = None
+    if dims_match:
+        cosines = cosine_rows(encodes.stored, encodes.as_fetched)
+        p5, p25, p75 = np.percentile(cosines, [5, 25, 75])
+        cosine = {
+            "median": median_cosine(encodes.stored, encodes.as_fetched),
+            "min": float(cosines.min()),
+            "p5": float(p5),
+            "p25": float(p25),
+            "p75": float(p75),
+        }
+        below = {floor: float((cosines < floor).mean()) for floor in COSINE_FLOORS}
+    stored_held = encodes.stored[held_rows] if dims_match else None
 
     seconds = encodes.seconds
     rest = np.asarray(seconds[1:], dtype=np.float64)
@@ -184,14 +287,10 @@ def measure(encodes: Encodes, seed: int) -> Measurements:
         held_out=len(held_ids),
         dimension=dimension,
         stored_dimension=stored_dimension,
-        accuracy=accuracy,
         cosine=cosine,
         below_floor=below,
-        stage1=stage1,
-        angle_share=angle_share,
-        not_queued_share=not_queued,
-        confidence_correct=summarize(correct_confidence),
-        confidence_wrong=summarize(wrong_confidence),
+        local=score(model, held, stored_held),
+        supplied=None if supplied is None else score(supplied, held, stored_held, supplied_threshold),
         encode_first=seconds[0] if seconds else None,
         encode_rest=(
             {
@@ -209,13 +308,56 @@ def percent(value: float) -> str:
     return f"{100 * value:.1f}%"
 
 
+def render_scores(scores: Scores, level: str = "##") -> list[str]:
+    """The report lines for one classifier, its headings at `level`."""
+    out = [f"Held-out accuracy of the four-class classifier: {percent(scores.accuracy)}", "", f"{level} Stage 1", ""]
+    out.append("A candidate has P(upright) below the threshold. Positives are the 90, 180, and 270 degree turns.")
+    out.append("")
+    out.append("| threshold | recall | false positives (upright encode) | false positives (stored) |")
+    out.append("| --- | --- | --- | --- |")
+    for threshold, recall, fpr, fpr_stored in scores.stage1:
+        stored_text = "n/a" if fpr_stored is None else percent(fpr_stored)
+        out.append(f"| {threshold:.2f} | {percent(recall)} | {percent(fpr)} | {stored_text} |")
+    out += ["", f"{level} Stage 2", "", "| turn applied | share choosing the turn that undoes it |", "| --- | --- |"]
+    out += [f"| {90 * t} | {percent(share)} |" for t, share in scores.angle_share.items()]
+    out.append("")
+    out.append(f"Unturned photos left out of the queue: {percent(scores.not_queued_share)}")
+    out.append("")
+    for name, summary in (("correct", scores.confidence_correct), ("wrong", scores.confidence_wrong)):
+        if summary is None:
+            out.append(f"Confidence of {name} proposals: none")
+        else:
+            out.append(
+                f"Confidence of {name} proposals ({summary.count}): min {summary.low:.3f}, 10th {summary.p10:.3f}, "
+                f"median {summary.median:.3f}, 90th {summary.p90:.3f}, max {summary.high:.3f}"
+            )
+    return [*out, ""]
+
+
+def render_match(local: Scores, supplied: Scores) -> list[str]:
+    """The report lines that set a supplied classifier against the match bar, then its own figures."""
+    out = ["## Supplied Classifier", ""]
+    out.append(
+        f"Candidates are counted at a threshold of {local.threshold:.2f} for local training "
+        f"and {supplied.threshold:.2f} for the supplied classifier."
+    )
+    out += ["", "| measure | local training | supplied | limit | met |", "| --- | --- | --- | --- | --- |"]
+    bar = match_bar(local, supplied)
+    out += [
+        f"| {measure} | {percent(ours)} | {percent(theirs)} | {limit} | {'yes' if met else 'no'} |"
+        for measure, ours, theirs, limit, met in bar
+    ]
+    out += ["", f"Match bar met: {'yes' if all(row[4] for row in bar) else 'no'}", ""]
+    return out + render_scores(supplied, "###")
+
+
 def render(m: Measurements, model: str, sampled: int, skipped: dict[str, int], total_seconds: float) -> str:
     """The Markdown report. It holds counts and rates only."""
     out = ["# CLIP spike report", ""]
     out.append(f"- model: `{model}`, {m.dimension} dimensions, stored rows {m.stored_dimension} dimensions")
     skipped_text = ", ".join(f"{reason} {count}" for reason, count in sorted(skipped.items())) or "none"
     out.append(f"- assets: {sampled} sampled, {m.assets} used ({m.held_out} held out), skipped: {skipped_text}")
-    out += ["", "## Classifier", "", f"Held-out accuracy of the four-class classifier: {percent(m.accuracy)}", ""]
+    out.append("")
     out += ["## Stored versus re-encoded", ""]
     if m.cosine is None or m.below_floor is None:
         out.append("The dimensions differ, so the stored rows cannot be compared. That is a model mismatch.")
@@ -229,28 +371,10 @@ def render(m: Measurements, model: str, sampled: int, skipped: dict[str, int], t
         out.append("| floor | share below |")
         out.append("| --- | --- |")
         out += [f"| {floor:.2f} | {percent(share)} |" for floor, share in m.below_floor.items()]
-    out += ["", "## Stage 1", ""]
-    out.append("A candidate has P(upright) below the threshold. Positives are the 90, 180, and 270 degree turns.")
-    out.append("")
-    out.append("| threshold | recall | false positives (upright encode) | false positives (stored) |")
-    out.append("| --- | --- | --- | --- |")
-    for threshold, recall, fpr, fpr_stored in m.stage1:
-        stored_text = "n/a" if fpr_stored is None else percent(fpr_stored)
-        out.append(f"| {threshold:.2f} | {percent(recall)} | {percent(fpr)} | {stored_text} |")
-    out += ["", "## Stage 2", "", "| turn applied | share choosing the turn that undoes it |", "| --- | --- |"]
-    out += [f"| {90 * t} | {percent(share)} |" for t, share in m.angle_share.items()]
-    out.append("")
-    out.append(f"Unturned photos left out of the queue: {percent(m.not_queued_share)}")
-    out.append("")
-    for name, summary in (("correct", m.confidence_correct), ("wrong", m.confidence_wrong)):
-        if summary is None:
-            out.append(f"Confidence of {name} proposals: none")
-        else:
-            out.append(
-                f"Confidence of {name} proposals ({summary.count}): min {summary.low:.3f}, 10th {summary.p10:.3f}, "
-                f"median {summary.median:.3f}, 90th {summary.p90:.3f}, max {summary.high:.3f}"
-            )
-    out += ["", "## Timing", ""]
+    out += ["", "## Classifier", "", *render_scores(m.local)]
+    if m.supplied is not None:
+        out += render_match(m.local, m.supplied)
+    out += ["## Timing", ""]
     first = "n/a" if m.encode_first is None else f"{m.encode_first:.2f} s"
     out.append(f"- first encode (includes the model load unless it was already loaded): {first}")
     if m.encode_rest is not None:
@@ -343,6 +467,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--model", help="the CLIP model name, else machineLearning.clip.modelName of the admin config")
     parser.add_argument("--sample", type=int, default=DEFAULT_SAMPLE, help="assets to sample (default %(default)s)")
     parser.add_argument("--seed", type=int, default=0, help="seed of the sample and the held-out split")
+    parser.add_argument("--classifier", type=Path, help="also score this classifier file beside local training")
+    parser.add_argument(
+        "--classifier-threshold",
+        type=float,
+        default=STAGE1_THRESHOLD,
+        help="the supplied classifier's candidate threshold (default %(default)s)",
+    )
     parser.add_argument("--out", type=Path, help="write the Markdown report here, else print it")
     return parser
 
@@ -355,6 +486,11 @@ def write_report(path: Path, text: str) -> None:
 
 def run(args: argparse.Namespace) -> int:
     started = time.perf_counter()
+    try:
+        supplied = None if args.classifier is None else load_classifier(args.classifier)
+    except ValueError as error:
+        print(str(error), file=sys.stderr)
+        return 2
     env = load_environment()
     missing = [
         name
@@ -387,6 +523,9 @@ def run(args: argparse.Namespace) -> int:
         model = args.model or lookup(config, ("machineLearning", "clip", "modelName"))
         if not isinstance(model, str) or not model:
             print("No CLIP model name: pass --model", file=sys.stderr)
+            return 1
+        if supplied is not None and supplied.model != model:
+            print(f"The classifier file is for {supplied.model}, not {model}", file=sys.stderr)
             return 1
         urls = lookup(config, ("machineLearning", "urls"))
         override = args.ml_url or os.environ.get("PEOPLEMERGE_ML_URL")
@@ -430,7 +569,17 @@ def run(args: argparse.Namespace) -> int:
         if len(encodes.asset_ids) < MIN_ASSETS:
             print(f"Only {len(encodes.asset_ids)} assets were usable. Too few to train on", file=sys.stderr)
             return 1
-        report = render(measure(encodes, args.seed), model, len(ids), encodes.skipped, time.perf_counter() - started)
+        dimension = int(encodes.turns.shape[2])
+        if supplied is not None and supplied.classifier.dimension != dimension:
+            print(
+                f"The classifier file takes {supplied.classifier.dimension} dimensions, not {dimension}",
+                file=sys.stderr,
+            )
+            return 1
+        measured = measure(
+            encodes, args.seed, None if supplied is None else supplied.classifier, args.classifier_threshold
+        )
+        report = render(measured, model, len(ids), encodes.skipped, time.perf_counter() - started)
     finally:
         admin.close()
         user.close()
