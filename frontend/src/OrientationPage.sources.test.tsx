@@ -10,7 +10,7 @@ function serve(answers: Record<string, { status: number; body: unknown }>): { ur
     vi.fn((url: string, init?: RequestInit) => {
       posts.push({ url, body: JSON.parse(String(init?.body)) });
       const { status, body } = answers[url];
-      return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) });
+      return Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
     }),
   );
   return posts;

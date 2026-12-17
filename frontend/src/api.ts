@@ -65,15 +65,15 @@ export function detailText(body: unknown, status: number): string {
 
 // A JSON answer, or an ApiError carrying the server's own words for a non-2xx one.
 async function readAnswer<T>(response: Response): Promise<T> {
+  if (response.ok) return (await response.json()) as T;
   const text = await response.text();
   let parsed: unknown;
   try {
-    parsed = text === "" ? null : JSON.parse(text);
+    parsed = JSON.parse(text);
   } catch {
     parsed = null;
   }
-  if (!response.ok) throw new ApiError(response.status, detailText(parsed, response.status), storeStateOf(parsed));
-  return parsed as T;
+  throw new ApiError(response.status, detailText(parsed, response.status), storeStateOf(parsed));
 }
 
 async function sendJson<T>(method: "POST" | "PUT", url: string, body: unknown, signal?: AbortSignal): Promise<T> {
@@ -95,10 +95,7 @@ export interface FlagAnswer {
 export const flagSideways = (assetId: string, signal?: AbortSignal): Promise<FlagAnswer> =>
   postJson<FlagAnswer>("/api/orientation/flags", { asset_id: assetId }, signal);
 
-export async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(url, { signal });
-  return response.ok ? ((await response.json()) as T) : readAnswer<T>(response);
-}
+export const getJson = async <T>(url: string, signal?: AbortSignal): Promise<T> => readAnswer<T>(await fetch(url, { signal }));
 
 export const isNotFound = (error: unknown): boolean => error instanceof ApiError && error.status === 404;
 

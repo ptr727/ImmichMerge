@@ -47,7 +47,7 @@ function serve(initial: Schedule): {
           return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve(JSON.stringify({ detail: refusal })) });
         }
         current = { ...current, running: true };
-        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(current)) });
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(current) });
       }
       gets += 1;
       if (failing) return Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve("{}") });

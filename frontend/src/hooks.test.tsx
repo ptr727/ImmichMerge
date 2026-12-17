@@ -180,7 +180,7 @@ describe("useStore cancel and refresh", () => {
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
       if (url === "/api/store/cancel") {
         state = "cancelled";
-        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(storeBody("loading"))) });
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(storeBody("loading")) });
       }
       void init;
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(storeBody(state)) });
@@ -232,7 +232,7 @@ describe("useStore cancel and refresh", () => {
     const fetchMock = vi.fn((url: string) => {
       if (url === "/api/refresh") {
         polled = "loading";
-        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(storeBody("loading"))) });
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(storeBody("loading")) });
       }
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(storeBody(polled)) });
     });
@@ -328,7 +328,7 @@ describe("useStore cancel and refresh", () => {
         if (refreshOk) polled = "loading";
         return Promise.resolve(
           refreshOk
-            ? { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(storeBody("loading"))) }
+            ? { ok: true, status: 200, json: () => Promise.resolve(storeBody("loading")) }
             : { ok: false, status: 500, text: () => Promise.resolve(JSON.stringify({ detail: "the source is unreachable" })) },
         );
       }

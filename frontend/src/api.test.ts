@@ -31,7 +31,7 @@ describe("postJson and putJson", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   const answer = (status: number, body: string) =>
-    vi.fn().mockResolvedValue({ ok: status < 400, status, text: () => Promise.resolve(body) });
+    vi.fn<typeof fetch>(() => Promise.resolve(new Response(body, { status })));
 
   it("send the method and the JSON body and return the parsed answer", async () => {
     const fetchMock = answer(200, '{"ok":true}');
@@ -65,6 +65,7 @@ describe("getJson", () => {
   it("rejects a successful answer whose body is not JSON", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("<html>", { status: 200 }))));
     await expect(getJson("/api/store")).rejects.toThrow(SyntaxError);
+    await expect(postJson("/api/merge", {})).rejects.toThrow(SyntaxError);
   });
 });
 
