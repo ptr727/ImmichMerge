@@ -9,6 +9,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from PIL import Image, ImageOps
 from support import default_signals
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -296,3 +297,24 @@ def test_a_machine_learning_wait_that_times_out_names_the_services_reason(monkey
     with pytest.raises(tier2.HarnessError, match=r"timed out.*answered HTTP 503 to its ping"):
         tier2.wait_until("the service", lambda: tier2.ml_ready("http://ml.example.invalid:3003", transport), 0.05, 0.01)
     assert len(calls) >= 2
+
+
+def test_each_exif_photo_is_stored_turned_and_reads_upright_by_its_orientation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    tier2 = importlib.import_module("tier2")
+    upright = Image.new("L", (160, 240), 0)
+    upright.paste(255, (0, 0, 80, 60))
+    source = tmp_path / "upright.png"
+    upright.save(source)
+    written = tier2.store_exif_photos(dict.fromkeys(tier2.EXIF_PHOTOS, source), tmp_path)
+    assert set(written) == set(tier2.EXIF_PHOTOS)
+    for key, path in written.items():
+        with Image.open(path) as stored:
+            assert stored.getexif()[0x0112] == tier2.EXIF_PHOTOS[key]
+            assert stored.getpixel((10, 10)) < 128
+            shown = ImageOps.exif_transpose(stored)
+            assert shown.size == upright.size
+            corners = [shown.getpixel(at) for at in ((20, 20), (140, 20), (20, 220), (140, 220))]
+            assert [value > 128 for value in corners] == [True, False, False, False]

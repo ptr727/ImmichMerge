@@ -9,11 +9,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import psycopg
 import pytest
-from conftest import WAIT_INTERVAL, WAIT_SECONDS, Tier2, finished
-from numpy.typing import NDArray
+from conftest import WAIT_INTERVAL, WAIT_SECONDS, Tier2, finished, turn_errors
 from PIL import Image
 from support import wait_for
 
@@ -22,8 +20,6 @@ from immich_people_merge.fingerprint import edits_fingerprint
 from immich_people_merge.immich_client import ImmichClient
 from immich_people_merge.merge import RunManager
 from immich_people_merge.orientation import APPLY, TURNS, UNDO, Orientation, PostgresSuspectReads, RunEnvironment
-
-COMPARE_EDGE = 64
 
 
 def settled(what: str, condition: Callable[[], bool]) -> None:
@@ -34,20 +30,6 @@ def settled(what: str, condition: Callable[[], bool]) -> None:
 def preview(client: ImmichClient, asset_id: str, *, edited: bool) -> Image.Image:
     with Image.open(io.BytesIO(client.asset_image(asset_id, "preview", edited=edited).content)) as image:
         return image.convert("L")
-
-
-def pixels(image: Image.Image) -> NDArray[np.float64]:
-    return np.asarray(image.resize((COMPARE_EDGE, COMPARE_EDGE), Image.Resampling.BOX), dtype=np.float64)
-
-
-def turn_errors(unedited: Image.Image, edited: Image.Image) -> dict[int, float]:
-    """The mean pixel error of each clockwise turn of the unedited picture against the edited one.
-
-    numpy's `rot90` with a negative count turns clockwise.
-    It stands apart from the app's own transposes, so an error in those cannot hide one in the direction.
-    """
-    before, after = pixels(unedited), pixels(edited)
-    return {turn: float(np.abs(np.rot90(before, -turn // 90) - after).mean()) for turn in (0, *TURNS)}
 
 
 @pytest.fixture

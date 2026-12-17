@@ -1226,7 +1226,8 @@ It is torn down after the run.
   A face or smart search job that ran before the service answered would end at 3.x recorded as completed, with no row.
   It sets recognition to a maximum distance of 0.3 with the minimum faces under test.
   It also turns off OCR and duplicate detection, and leaves CLIP on so `smart_search` holds a row for every asset (section 14, CLIP Detector).
-  It then uploads the corpus, and waits until every queue is idle and the face and embedding counts hold still.
+  It then uploads the corpus, with the pixels of three portraits turned and an EXIF orientation of 3, 6, or 8 that turns them back.
+  It waits until every queue is idle and the face and embedding counts hold still.
   It names one person per identity, the one holding most faces from that identity's single-person portraits.
   Every wait is bounded and ends as met, timed out, or the check failing, and the driver logs which.
 - The suite is `pytest -m tier2` over `tests/tier2`.
@@ -1235,6 +1236,9 @@ It is torn down after the run.
   The suite builds `PostgresSource` with the admin's user id as the owner, and runs its real merge and loose-face assignment through `MergeManager` and `ImmichClient`.
   After the merge, a `Workbench` refresh shows the merged people gone and their faces on the anchor.
   The driver also runs the database-gated tests of the ordinary suite against the stack, since they read `PEOPLEMERGE_TEST_DATABASE_URL`.
+- The crop test asks the app for the face crop of each of those three portraits.
+  The stored box has to lie where the face is in the upright photo.
+  The crop has to match that part of the photo, the right way up.
 - The ranking test searches from each named person at the default cap of 0.6 and measures how many of the identity's other people it finds.
   Measured on 3.4.2 and `v4.0.0-rc.0`, at minimum faces 1 the recall is 0.73 to 0.75 and the precision is 1.0 over 9 identities.
   No person of another identity ranks above one of the same identity.
@@ -1410,7 +1414,8 @@ No `v4.0.0` tag existed yet.
   Public photos measured all three common models, and a classifier trained on them is untested on a library (section 14, Shipped Classifiers).
   Also whether a hardware-accelerated build of the service stays above the model check's 0.98 floor against rows another build wrote.
   Also stage 1's recall and stage 2's angle choice on a library's own mis-rotated photos, since the spike stood in for them with turned copies.
-- **Box scaling onto real images** in Tier 2, on `preview` and `fullsize`, including rotated and edited assets.
+- **Box scaling onto real images** in Tier 2, on `fullsize`, and on `preview` for edited assets.
+  Tier 2 covers the crop from `preview` on photos with an EXIF orientation (section 8).
 - **`fullsize` availability** for formats a browser cannot display from `original`.
 - **Immich's known merge race reports** (issues #31871, #29587, #31507) before choosing the chunk size.
 - **The Orientation tab's Immich behavior on a real asset**, in Tier 2.

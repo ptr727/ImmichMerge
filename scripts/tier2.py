@@ -31,6 +31,7 @@ from typing import Any, cast
 
 import httpx
 import psycopg
+from PIL import ExifTags, Image
 
 from immich_people_merge import interrupt
 from immich_people_merge.immich_client import MachineLearningServiceError, choose_ml_url
@@ -78,6 +79,14 @@ FACE_QUEUES = ("faceDetection", "facialRecognition")
 SMART_SEARCH_QUEUE = "smartSearch"
 DELAYED_COUNTS = (*FACE_QUEUES, SMART_SEARCH_QUEUE)
 UPLOAD_WORKERS = 4
+EXIF_PHOTOS = {
+    "neil-armstrong-portrait-of-neil-armstrong": 6,
+    "neil-armstrong-neil-armstrong-1964-portrait": 8,
+    "buzz-aldrin-portrait-aldrin-edwin-e-jr-astronaut-s63-20056": 3,
+}
+"""The images uploaded with turned pixels, and the EXIF orientation that tells a viewer how to turn them back."""
+EXIF_STORED = {3: Image.Transpose.ROTATE_180, 6: Image.Transpose.ROTATE_90, 8: Image.Transpose.ROTATE_270}
+"""The turn of the upright pixels that each EXIF orientation undoes. Pillow's transposes turn counterclockwise."""
 
 
 class Outcome(Enum):
@@ -266,6 +275,7 @@ class Library:
     assets: dict[str, str] = field(default_factory=lambda: {})
     identities: dict[str, dict[str, Any]] = field(default_factory=lambda: {})
     portraits: dict[str, str] = field(default_factory=lambda: {})
+    exif_photos: dict[str, dict[str, Any]] = field(default_factory=lambda: {})
     owner_id: str = ""
 
 
@@ -331,6 +341,18 @@ def create_admin(immich: Immich) -> None:
 def create_tool_key(immich: Immich) -> str:
     created = immich.post("/api/api-keys", {"name": "tier2-tool", "permissions": TOOL_KEY_PERMISSIONS})
     return str(created["secret"])
+
+
+def store_exif_photos(paths: dict[str, Path], folder: Path) -> dict[str, Path]:
+    """Write a copy of each EXIF_PHOTOS image with its pixels turned and an EXIF orientation that turns them back."""
+    written: dict[str, Path] = {}
+    for key, orientation in EXIF_PHOTOS.items():
+        with Image.open(paths[key]) as upright:
+            exif = Image.Exif()
+            exif[ExifTags.Base.Orientation] = orientation
+            written[key] = folder / f"{key}.jpg"
+            upright.transpose(EXIF_STORED[orientation]).save(written[key], "JPEG", quality=95, exif=exif)
+    return written
 
 
 def upload(immich_url: str, token: str, image: tier2_corpus.CorpusImage, path: Path) -> str:
@@ -481,6 +503,7 @@ def run_suite(library: Library, pytest_args: list[str], state_path: Path, timeou
                 "min_faces": library.min_faces,
                 "assets": library.assets,
                 "portraits": library.portraits,
+                "exif_photos": library.exif_photos,
                 "owner_id": library.owner_id,
                 "key_permissions": TOOL_KEY_PERMISSIONS,
                 "identities": library.identities,
@@ -577,7 +600,11 @@ def one_run(
             raise HarnessError(f"the server reports {reported}, not {spec.reported}")
         library = Library(spec, min_faces, immich_url, database_url, ml_url, create_tool_key(immich))
         library.owner_id = str(immich.get("/api/users/me")["id"])
-        library.assets = upload_corpus(immich, corpus, paths)
+        library.exif_photos = {
+            key: {"orientation": orientation, "upright": str(paths[key])} for key, orientation in EXIF_PHOTOS.items()
+        }
+        with tempfile.TemporaryDirectory(prefix="ipm-tier2-exif-") as turned:
+            library.assets = upload_corpus(immich, corpus, {**paths, **store_exif_photos(paths, Path(turned))})
         log(f"uploaded {len(library.assets)} images")
         drain = Drain(immich, connect, len(library.assets))
         wait_until("detection, recognition, and smart search to drain", drain, args.drain_timeout, interval=5.0)
