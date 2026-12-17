@@ -1231,6 +1231,9 @@ It is torn down after the run.
   The driver uploads those with their pixels turned and the EXIF orientation that turns them back.
   It waits until every queue is idle and the face and embedding counts hold still.
   It names one person per identity, the one holding most faces from that identity's single-person portraits.
+  At minimum faces 3, recognition can leave no identity split, so the driver then splits one itself.
+  It moves half the portrait faces of the identity whose named person holds the most to a new person.
+  The ranking and merge tests therefore always have a second person to find.
   Every wait is bounded and ends as met, timed out, or the check failing, and the driver logs which.
 - The suite is `pytest -m tier2` over `tests/tier2`.
   It is skipped unless the driver's environment is set, so an ordinary `pytest` run never needs Docker.
@@ -1246,7 +1249,8 @@ It is torn down after the run.
   No person of another identity ranks above one of the same identity.
   On `v4.0.0-rc.1` at minimum faces 1 the recall is 0.671 and the precision is 1.0 over 8 identities, with no inversions.
   At minimum faces 3 on `v4.0.0-rc.1` the measurement covers one identity, with recall 1.0 and precision 1.0.
-  At minimum faces 3 few identities keep a second person holding only their own portraits, so the measurement covers one identity.
+  At minimum faces 3 few identities keep a second person holding only their own portraits, so the measurement covers few.
+  It always covers the split the driver makes.
   The test asserts that no inversion occurs and that recall and precision exceed 0.5.
 - With CLIP on, each version's job runs both settings in under five minutes on a hosted runner, image pulls and server start included.
   The drain, which now waits for smart search too, took about 65 seconds per project.
@@ -1373,6 +1377,8 @@ No `v4.0.0` tag existed yet.
   `edited` defaults to false and returns the unedited image, and true returns the image with the asset's edits applied.
   Which of the two a face box maps onto by scaling depends on the asset's rotate edit (section 5 Images).
   `fullsize` may answer with a redirect to `/assets/{id}/original`, which needs `asset.download`.
+  The original keeps its EXIF orientation, which a reader of its pixels has to apply.
+  `thumbnail` and `preview` are already upright.
   An unknown asset answers 400.
 - **`PUT /faces/{personId}` needs `face.update`** and returns the person's DTO.
   An unknown person or face answers 400 "Not found or no ... access".

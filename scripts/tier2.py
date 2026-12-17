@@ -491,6 +491,32 @@ def name_clusters(
     return named
 
 
+def split_identity(connection: Callable[[], psycopg.Connection[Any]], immich: Immich, library: Library) -> None:
+    """Move half the portrait faces of the identity whose named person holds the most to a new person.
+
+    Recognition leaves few identities split when it needs several faces per person, and on some runs none.
+    The ranking and merge tests need one, so the driver makes one through Immich's own routes.
+    """
+    label = max(library.identities, key=lambda name: (library.identities[name]["faces"], name))
+    person = library.identities[label]["person_id"]
+    portraits = [library.assets[key] for key, identity in library.portraits.items() if identity == label]
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            'SELECT id::text FROM asset_face WHERE "deletedAt" IS NULL AND "personGroupId" = %s::uuid '
+            'AND "assetId" = ANY(%s::uuid[]) ORDER BY id',
+            (person, portraits),
+        )
+        faces = [str(row[0]) for row in cur.fetchall()]
+    moved = faces[: len(faces) // 2]
+    if not moved:
+        raise HarnessError("no identity's named person holds two portrait faces, so none can be split")
+    created = str(immich.post("/api/people", {})["id"])
+    for face in moved:
+        immich.put(f"/api/faces/{created}", {"id": face})
+    library.identities[label]["faces"] -= len(moved)
+    log(f"identity {label}: moved {len(moved)} of {len(faces)} portrait faces to new person {created[:8]}")
+
+
 def run_suite(library: Library, pytest_args: list[str], state_path: Path, timeout: float) -> int:
     state_path.write_text(
         json.dumps(
@@ -613,6 +639,8 @@ def one_run(
         wait_until("detection, recognition, and smart search to drain", drain, args.drain_timeout, interval=5.0)
         library.portraits = {image.key: image.identities[0] for image in corpus.images if image.is_portrait}
         library.identities = name_clusters(connect, immich, corpus, library.assets)
+        if min_faces > 1:
+            split_identity(connect, immich, library)
         with tempfile.TemporaryDirectory(prefix="ipm-tier2-state-") as scratch:
             code = run_suite(library, args.pytest_args, Path(scratch) / "corpus-state.json", args.suite_timeout)
     except KeyboardInterrupt:
