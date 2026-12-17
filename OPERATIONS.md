@@ -159,7 +159,7 @@ Check those in Immich before merging them again.
   It needs `IMMICH_URL`, an API key, `IMMICH_ADMIN_API_KEY`, and `DATABASE_URL`, and it reads `PEOPLEMERGE_ML_URL` where set.
   The database role needs `SELECT` on `smart_search`, beside the grants the README lists, `asset_edit` among them.
   `--classifier` also scores a classifier file from `scripts/turn_classifier.py` on the same held-out photos, and reports whether it meets the match bar.
-  It needs `--revision`, the model files the service runs, and refuses a classifier trained on others.
+  It then needs `--revision`, the model files the service runs, and the report says where the classifier was trained on others.
 - **`scripts/turn_classifier.py`** trains a turn classifier on public Open Images photos and scores it, run as `uv run python scripts/turn_classifier.py`.
   Its commands are `select`, `encode`, `train`, and `compare`, in the order a run uses them.
   `select` reads the `images-with-rotation` metadata files, which are downloaded by hand from the Open Images site.

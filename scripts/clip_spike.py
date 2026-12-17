@@ -337,9 +337,20 @@ def render_scores(scores: Scores, level: str = "##") -> list[str]:
     return [*out, ""]
 
 
-def render_match(local: Scores, supplied: Scores) -> list[str]:
-    """The report lines that set a supplied classifier against the match bar, then its own figures."""
+def render_match(local: Scores, supplied: Scores, revisions: tuple[str, str] | None = None) -> list[str]:
+    """The report lines that set a supplied classifier against the match bar, then its own figures.
+
+    `revisions` is the model files the classifier was trained on, then those the service runs.
+    """
     out = ["## Supplied Classifier", ""]
+    if revisions is not None:
+        trained, served = revisions
+        out += [f"It was trained on the `{trained}` model files, and the service is stated to run `{served}`.", ""]
+        if trained != served:
+            out += [
+                "**The model files differ, so this result holds only for a model that encodes the same on both.**",
+                "",
+            ]
     out.append(
         f"Candidates are counted at a threshold of {local.threshold:.2f} for local training "
         f"and {supplied.threshold:.2f} for the supplied classifier."
@@ -354,7 +365,14 @@ def render_match(local: Scores, supplied: Scores) -> list[str]:
     return out + render_scores(supplied, "###")
 
 
-def render(m: Measurements, model: str, sampled: int, skipped: dict[str, int], total_seconds: float) -> str:
+def render(
+    m: Measurements,
+    model: str,
+    sampled: int,
+    skipped: dict[str, int],
+    total_seconds: float,
+    revisions: tuple[str, str] | None = None,
+) -> str:
     """The Markdown report. It holds counts and rates only."""
     out = ["# CLIP spike report", ""]
     out.append(f"- model: `{model}`, {m.dimension} dimensions, stored rows {m.stored_dimension} dimensions")
@@ -376,7 +394,7 @@ def render(m: Measurements, model: str, sampled: int, skipped: dict[str, int], t
         out += [f"| {floor:.2f} | {percent(share)} |" for floor, share in m.below_floor.items()]
     out += ["", "## Classifier", "", *render_scores(m.local)]
     if m.supplied is not None:
-        out += render_match(m.local, m.supplied)
+        out += render_match(m.local, m.supplied, revisions)
     out += ["## Timing", ""]
     first = "n/a" if m.encode_first is None else f"{m.encode_first:.2f} s"
     out.append(f"- first encode (includes the model load unless it was already loaded): {first}")
@@ -495,10 +513,9 @@ def run(args: argparse.Namespace) -> int:
     except ValueError as error:
         print(str(error), file=sys.stderr)
         return 2
-    if supplied is not None and supplied.revision != args.revision:
+    if supplied is not None and args.revision is None:
         print(
-            f"The classifier file is for the {supplied.revision} model files. "
-            f"Pass --revision {supplied.revision} once the service is confirmed to run them",
+            f"The classifier file is for the {supplied.revision} model files. Pass the service's own as --revision",
             file=sys.stderr,
         )
         return 2
@@ -590,7 +607,8 @@ def run(args: argparse.Namespace) -> int:
         measured = measure(
             encodes, args.seed, None if supplied is None else supplied.classifier, args.classifier_threshold
         )
-        report = render(measured, model, len(ids), encodes.skipped, time.perf_counter() - started)
+        revisions = None if supplied is None else (supplied.revision, args.revision)
+        report = render(measured, model, len(ids), encodes.skipped, time.perf_counter() - started, revisions)
     finally:
         admin.close()
         user.close()

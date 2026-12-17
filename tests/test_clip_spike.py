@@ -84,6 +84,10 @@ def test_a_supplied_classifier_is_held_to_the_match_bar(spike: ModuleType) -> No
     matched = spike.measure(encodes, 1, good)
     assert [row[4] for row in spike.match_bar(matched.local, matched.supplied)] == [True] * 4
     assert "Match bar met: yes" in spike.render(matched, "ViT-Test__synthetic", 150, {}, 5.0)
+    for served, warned in (("v2", False), ("main", True)):
+        text = spike.render(matched, "ViT-Test__synthetic", 150, {}, 5.0, ("v2", served))
+        assert f"trained on the `v2` model files, and the service is stated to run `{served}`" in text
+        assert ("The model files differ" in text) is warned
     missed = spike.measure(encodes, 1, blind)
     assert [row[4] for row in spike.match_bar(missed.local, missed.supplied)] == [False, False, True, False]
     assert "Match bar met: no" in spike.render(missed, "ViT-Test__synthetic", 150, {}, 5.0)
@@ -163,9 +167,8 @@ def test_a_supplied_classifier_must_be_for_the_configured_model(
         raise MachineLearningError("no service here")
 
     monkeypatch.setattr(spike, "choose_ml_url", refuse)
-    for revision in ([], ["--revision", "main"]):
-        assert spike.run(spike.build_parser().parse_args(["--classifier", str(path), *revision])) == 2
-        assert "is for the v2 model files" in capsys.readouterr().err
+    assert spike.run(spike.build_parser().parse_args(["--classifier", str(path)])) == 2
+    assert "is for the v2 model files" in capsys.readouterr().err
     assert spike.run(spike.build_parser().parse_args(["--classifier", str(path), "--revision", "v2"])) == 1
     assert message in capsys.readouterr().err
 

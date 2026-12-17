@@ -336,7 +336,8 @@ def check_same_files(
 ) -> None:
     """Encode one finished photo again, and refuse a service that no longer answers the same.
 
-    Two revisions of one model gave a cosine of at most 0.9915, so a photo at the floor or above is the same files.
+    The two revisions of `ViT-B-32__openai` gave a cosine of at most 0.9915, which is below the floor.
+    Both SigLIP2 models encode the same on either revision, so they pass, and mixing theirs changes nothing.
     """
     done = next((photo for photo in photos if path_of(photo.image_id).is_file()), None)
     if done is None:
