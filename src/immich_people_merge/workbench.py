@@ -5,7 +5,7 @@ FastAPI runs its sync endpoints on a thread pool, so every access to either goes
 """
 
 import threading
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -433,7 +433,7 @@ class Workbench:
         return self._source.prefetch_assignments()
 
     @contextmanager
-    def _locked_prefetch(self) -> Iterator[AssignmentPrefetch | None]:
+    def _locked_prefetch(self) -> Generator[AssignmentPrefetch | None]:
         """Take the lookups outside the lock, then hold the lock for the read they belong to.
 
         A read that found the store loading took none. If the load published before this read got the lock,

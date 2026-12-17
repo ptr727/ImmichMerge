@@ -3,7 +3,7 @@
 import json
 import sqlite3
 import threading
-from collections.abc import Callable, Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Generator, Mapping
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -809,7 +809,7 @@ def _journal_changed(config_dir: Path) -> None:
 
 
 @contextmanager
-def _noting_journal_change(config_dir: Path) -> Iterator[None]:
+def _noting_journal_change(config_dir: Path) -> Generator[None]:
     """Run a write of the journal's changes, and note it once its transaction has ended."""
     try:
         yield
