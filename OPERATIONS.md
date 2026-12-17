@@ -162,6 +162,9 @@ Check those in Immich before merging them again.
 - **`scripts/turn_classifier.py`** trains a turn classifier on public Open Images photos and scores it, run as `uv run python scripts/turn_classifier.py`.
   Its commands are `select`, `encode`, `train`, and `compare`, in the order a run uses them.
   `select` reads the `images-with-rotation` metadata files, which are downloaded by hand from the Open Images site.
+  Its result is committed as `scripts/turn_classifier_photos.jsonl`, with each photo's ID, author, license, and source link.
+  The list comes from [Open Images](https://storage.googleapis.com/openimages/web/index.html), whose annotations are licensed CC BY 4.0.
+  The photos themselves are not in the repository.
   `encode` sends four `/predict` requests per photo, so point it at a machine-learning service that serves no live Immich.
   It keeps the photos and their encodes in a cache outside the repository, and a stopped run resumes from it.
   It reads no Immich library and no database.

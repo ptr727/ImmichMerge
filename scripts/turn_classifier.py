@@ -18,16 +18,18 @@ that is not serving a live Immich. `scripts/clip_spike.py --classifier` scores t
 
 import argparse
 import csv
+import html
 import io
+import json
 import os
 import sys
 import threading
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import astuple, dataclass, fields
+from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 import httpx
 import numpy as np
@@ -87,6 +89,7 @@ def select_photos(rows: Iterable[dict[str, str]], upright: int, seed: int) -> li
     """Every photo recorded as needing a turn, and a seeded sample of those recorded upright, in order of id.
 
     A row with no `Rotation`, or with another license, is left out. The ids are random, so the order mixes the two.
+    The metadata holds author names HTML-escaped, so they are unescaped.
     """
     level: list[Photo] = []
     turned: list[Photo] = []
@@ -94,16 +97,14 @@ def select_photos(rows: Iterable[dict[str, str]], upright: int, seed: int) -> li
         if row["Rotation"] == "" or row["License"] != LICENSE:
             continue
         turn = clockwise_turn(row["Rotation"])
-        photo = Photo(row["ImageID"], row["Subset"], turn, row["License"], row["Author"], row["OriginalLandingURL"])
+        author = html.unescape(row["Author"])
+        photo = Photo(row["ImageID"], row["Subset"], turn, row["License"], author, row["OriginalLandingURL"])
         (turned if turn else level).append(photo)
     if len(level) < upright:
         raise StepError(f"only {len(level)} photos are recorded upright, fewer than the {upright} asked for")
     level.sort(key=lambda photo: photo.image_id)
     chosen = np.random.default_rng(seed).permutation(len(level))[:upright]
     return sorted([*turned, *(level[int(i)] for i in chosen)], key=lambda photo: photo.image_id)
-
-
-COLUMNS = [item.name for item in fields(Photo)]
 
 
 def replace_file(path: Path, write: Callable[[Path], object]) -> None:
@@ -118,22 +119,21 @@ def replace_file(path: Path, write: Callable[[Path], object]) -> None:
 
 
 def write_photos(path: Path, photos: Sequence[Photo]) -> None:
+    """Write the photo list as JSON Lines, one photo a line, with any non-ASCII letter of a name escaped."""
+
     def write(target: Path) -> None:
-        with target.open("w", encoding="utf-8", newline="") as handle:
-            writer = csv.writer(handle, lineterminator="\n")
-            writer.writerow(COLUMNS)
-            writer.writerows(astuple(photo) for photo in photos)
+        with target.open("w", encoding="ascii", newline="\n") as handle:
+            handle.writelines(json.dumps(asdict(photo)) + "\n" for photo in photos)
 
     replace_file(path, write)
 
 
 def read_photos(path: Path) -> list[Photo]:
-    """The photo list, refusing one with other columns, a repeated id, or a photo under another license."""
-    with path.open(encoding="utf-8", newline="") as handle:
-        reader = csv.DictReader(handle)
-        if reader.fieldnames != COLUMNS:
-            raise StepError(f"{path} is not a photo list: its columns are not {', '.join(COLUMNS)}")
-        photos = [Photo(**{**row, "turn": int(row["turn"])}) for row in cast("Iterable[dict[str, Any]]", reader)]
+    """The photo list, refusing one with other fields, a repeated id, or a photo under another license."""
+    try:
+        photos = [Photo(**json.loads(line)) for line in path.read_text(encoding="utf-8").splitlines()]
+    except (ValueError, TypeError) as error:
+        raise StepError(f"{path} is not a photo list: {error}") from error
     if len({photo.image_id for photo in photos}) != len(photos):
         raise StepError(f"{path} lists a photo twice")
     for photo in photos:

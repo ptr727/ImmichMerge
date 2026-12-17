@@ -93,15 +93,29 @@ def test_the_selection_keeps_every_turned_photo_and_samples_the_upright_ones(scr
         script.select_photos(rows, 21, seed=3)
 
 
+def test_the_selection_unescapes_author_names(script: ModuleType) -> None:
+    rows = [metadata_row(script, "u1", "0.0", Author="A &amp; B &#39;C&#39;")]
+    assert script.select_photos(rows, 1, seed=3)[0].author == "A & B 'C'"
+
+
+def test_a_name_in_any_script_reads_back_from_an_ascii_list(script: ModuleType, tmp_path: Path) -> None:
+    rows = [metadata_row(script, "u1", "0.0", Author="\u5199\u771f\u5bb6 \u00e9")]
+    photos = script.select_photos(rows, 1, seed=3)
+    script.write_photos(tmp_path / "photos.jsonl", photos)
+    assert (tmp_path / "photos.jsonl").read_bytes().isascii()
+    assert script.read_photos(tmp_path / "photos.jsonl") == photos
+
+
 def test_the_photo_list_reads_back_and_a_bad_one_is_refused(script: ModuleType, tmp_path: Path) -> None:
-    path = tmp_path / "photos.csv"
+    path = tmp_path / "photos.jsonl"
     photos = [photo(script, "a1"), photo(script, "a2", 90)]
     script.write_photos(path, photos)
     assert script.read_photos(path) == photos
-    assert [p.name for p in tmp_path.iterdir()] == ["photos.csv"]
+    assert [p.name for p in tmp_path.iterdir()] == ["photos.jsonl"]
     good = path.read_text(encoding="utf-8")
     for bad, reason in (
-        (good.replace("image_id", "id"), "columns"),
+        (good.replace("image_id", "id"), "not a photo list"),
+        ("image_id,subset\n", "not a photo list"),
         (good.replace("a2", "a1"), "twice"),
         (good.replace("a2", "../a2"), "letters and digits"),
         (good.replace(script.LICENSE, "https://example/other"), "another license"),
@@ -197,12 +211,12 @@ def test_photos_needing_a_turn_are_scored_by_the_recorded_turn(script: ModuleTyp
 
 def prepare(script: ModuleType, folder: Path, count: int = 120) -> list[str]:
     photos = [photo(script, f"u{i:03d}") for i in range(count)] + [photo(script, f"w{i}", 90) for i in range(8)]
-    script.write_photos(folder / "photos.csv", photos)
+    script.write_photos(folder / "photos.jsonl", photos)
     turns = np.concatenate([synthetic_turns(count), np.roll(synthetic_turns(8, seed=9), 1, axis=1)])
     for item, encoded in zip(photos, turns, strict=True):
         path = folder / "cache" / "embeddings" / MODEL / f"{item.image_id}.npy"  # type: ignore[attr-defined]
         script.replace_file(path, lambda target, encoded=encoded: script.save_array(target, encoded))
-    return ["--photos", str(folder / "photos.csv"), "--model", MODEL, "--cache-dir", str(folder / "cache")]
+    return ["--photos", str(folder / "photos.jsonl"), "--model", MODEL, "--cache-dir", str(folder / "cache")]
 
 
 def run_script(*arguments: str) -> subprocess.CompletedProcess[str]:
@@ -250,7 +264,7 @@ def test_select_reads_the_metadata_files(script: ModuleType, tmp_path: Path) -> 
         writer = csv.DictWriter(handle, list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
-    out = tmp_path / "photos.csv"
+    out = tmp_path / "photos.jsonl"
     done = run_script("select", str(source), "--photos", str(out), "--upright", "1")
     assert done.stdout == "2 photos: 1 at 0, 1 at 270\n"
     assert [p.author for p in script.read_photos(out)] == ["A, Photographer"] * 2
@@ -291,12 +305,12 @@ def test_a_signal_during_encoding_leaves_no_partial_file(script: ModuleType, tmp
 
     cache = tmp_path / "cache"
     photos = [photo(script, f"a{i}") for i in range(40)]
-    script.write_photos(tmp_path / "photos.csv", photos)
+    script.write_photos(tmp_path / "photos.jsonl", photos)
     for i in range(40):
         script.replace_file(cache / "photos" / f"a{i}.jpg", lambda target: target.write_bytes(jpeg()))
     server = ThreadingHTTPServer(("127.0.0.1", 0), SlowService)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    arguments = ["encode", "--photos", str(tmp_path / "photos.csv"), "--model", MODEL, "--cache-dir", str(cache)]
+    arguments = ["encode", "--photos", str(tmp_path / "photos.jsonl"), "--model", MODEL, "--cache-dir", str(cache)]
     process = subprocess.Popen(
         [sys.executable, str(SCRIPT), *arguments, "--ml-url", f"http://127.0.0.1:{server.server_port}"],
         stderr=subprocess.PIPE,
