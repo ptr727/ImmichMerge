@@ -1405,10 +1405,11 @@ No `v4.0.0` tag existed yet.
   The person and API-key controllers swap which verb is the documented update route (`PATCH` becomes the default and `PUT` is excluded from the schema).
   The tool calls neither route.
 - **The `vector` to `real[]` cast on the 4.0 database image.** It is confirmed on the test database image, with the load time in section 5.
-- **The CLIP detector's accuracy** at the default models, since the spike measured one model on one library (section 14, CLIP Detector, Spike Results).
-  Also whether a model or model-file change falls below the model check's 0.98 floor, since the spike compared no mismatched pair.
+- **The CLIP detector's accuracy** on a real library at the default models.
+  The spike measured one model on one library (section 14, CLIP Detector, Spike Results).
+  Public photos measured all three common models, and a classifier trained on them is untested on a library (section 14, Shipped Classifiers).
   Also whether a hardware-accelerated build of the service stays above that floor against rows another build wrote.
-  Also stage 1's recall and stage 2's angle choice on photos that really are mis-rotated, since the spike stood in for them with turned copies.
+  Also stage 1's recall and stage 2's angle choice on a library's own mis-rotated photos, since the spike stood in for them with turned copies.
 - **Box scaling onto real images** in Tier 2, on `preview` and `fullsize`, including rotated and edited assets.
 - **`fullsize` availability** for formats a browser cannot display from `original`.
 - **Immich's known merge race reports** (issues #31871, #29587, #31507) before choosing the chunk size.
@@ -1739,7 +1740,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   Each scan re-encodes those five, and where their median cosine to the kept answers falls below the model check's floor, it trains a new classifier.
   So a change of the service's model files that falls below the floor retires a classifier trained on the old ones.
   That holds even where the stored embeddings were renewed to match.
-  Whether a real change falls below 0.98 is unverified (section 12).
+  One measured change does, and two change nothing (Shipped Classifiers, below).
   A reference follows the one-asset rule below: one that fails on its own is left out of the median.
   A reference that now carries an edit is left out too, since its preview no longer matches the kept answer.
   Fewer than three answers retire the classifier, so deleted or broken references retire it too.
@@ -1773,7 +1774,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   It samples up to 20 admitted assets that have a `smart_search` row and no edit.
   It compares each answer to that asset's stored embedding.
   A median cosine below 0.98, the model check's floor, or a dimension that differs, ends the scan as a model mismatch.
-  That catches a model or model-file change the config read alone cannot, where the change falls below the floor (section 12).
+  That catches a model or model-file change the config read alone cannot, where the change falls below the floor (Shipped Classifiers, below).
   The median is used so that one asset with a stale embedding cannot fail the check.
   A library whose rows mix two model-file revisions passes where most rows match.
   Its minority rows then do not match the encoder, and the scan cannot tell which rows they are.
@@ -1938,7 +1939,7 @@ It sampled 2,000 assets, held out 400, and skipped none.
   Immich also ships hardware-accelerated builds of the service, whose numerics can differ from the build that wrote the rows.
   The margin is a judgment about that drift, which the spike did not measure.
   A build change that drifts past it ends every scan as a model mismatch until smart search runs again.
-  Where a model-file change lands against it is a guess, since the spike compared no mismatched pair.
+  The spike compared no mismatched pair, and Shipped Classifiers below measures one for each common model.
 - **Stage 1.**
   At a threshold of 0.25, 95.1% of the turned images were candidates, along with 4.0% of the upright ones.
   Stored and re-encoded upright embeddings gave the same false-positive rates at every threshold measured, 0.05 to 0.95 in steps of 0.05.
@@ -1970,15 +1971,100 @@ It sampled 2,000 assets, held out 400, and skipped none.
   So confirming 500 candidates takes about 25 minutes.
 - **What it did not measure.**
   It ran one model on one library, so the floors and the threshold may need revisiting for the default models.
-  The 40% floor is untested on both defaults.
+  On public photos both defaults scored above the 40% floor (Shipped Classifiers, below), and neither is measured on a library.
   `ViT-B-32__openai` is the default on 3.4.2 and on a migrated 4.0 install that never set a model.
   `ViT-B-16-SigLIP2__webli` is the default on a new 4.0 install.
   If either scores below the floor, every scan trains and then fails, which takes over an hour on a large library.
   It compared no stored row against a different model or model-file revision.
-  So whether such a change falls below 0.98 is unverified.
   It did not measure how many sampled photos were not upright to begin with.
   It measured turned copies of upright photos, not real mis-rotated ones.
-  So stage 1's recall and stage 2's angle choice on photos that really are mis-rotated are unverified.
+  So stage 1's recall and stage 2's angle choice on a library's own mis-rotated photos are unverified.
+
+#### Shipped Classifiers
+
+Training on each user's own library is slow, and it fails on a library that is small or mostly sideways (#227).
+A classifier depends on the CLIP model, not on whose photos trained it.
+So one trained on public photos could ship with the tool for each common model.
+No classifier ships yet, and every scan still trains locally.
+This part records the method, the match bar, and what public photos measured.
+
+**Settled on #227.**
+
+- **The match bar.**
+  A shipped classifier is compared with one trained on a real library, on the same held-out photos of that library.
+  It may choose the right turn for at most 2 points fewer photos.
+  It may catch at most 5 points fewer turned photos at the 0.25 threshold.
+  At most 8% of upright photos may be candidates, and the 40% accuracy floor still holds.
+  Where only the threshold fails, one new threshold chosen on public photos gets one test on the library.
+- **The trust check.**
+  A shipped classifier comes with reference pictures and their encodes, and a scan compares the service's answers with them.
+  It checks the model files only, at the model check's 0.98 floor.
+  On a mismatch the scan trains locally, and the tab says why.
+- **The training photos.**
+  They are Open Images photos recorded as CC BY 2.0.
+  The committed list names each photo's ID, author, license, and source link.
+  The README names and links the dataset once a classifier ships.
+
+**Method.**
+
+- `scripts/turn_classifier.py` selects, encodes, trains, and compares, and `scripts/turn_classifier_photos.jsonl` is its photo list.
+- The list comes from the `images-with-rotation` metadata of the test and validation sets.
+  It holds 5,000 photos recorded upright, sampled with a fixed seed, and all 1,986 recorded as needing a turn.
+- Open Images records the counterclockwise turn that makes a photo upright, so its 90 is 270 here.
+- A photo carrying an EXIF orientation is skipped, since the recorded turn may or may not count it.
+  That left out 11 photos, all of them recorded as needing a turn.
+- Immich's own v3.4.2 service encoded the photos on a CPU, with the `v2` model files.
+- It trains on 4,000 upright photos with the app's own training code and settings, and holds out 1,000.
+  No photo recorded as needing a turn is trained on.
+
+**Results on public photos**, at the 0.25 threshold:
+
+| measure | `ViT-B-32__openai` | `ViT-B-16-SigLIP2__webli` | `ViT-SO400M-16-SigLIP2-384__webli` |
+| --- | --- | --- | --- |
+| four-class accuracy | 56.8% | 60.0% | 62.1% |
+| right turn chosen, held-out photos | 90.4% | 91.4% | 91.6% |
+| turned copies made candidates | 83.4% | 86.2% | 86.8% |
+| upright photos made candidates | 13.8% | 10.7% | 10.2% |
+| photos needing a turn, made candidates | 74.7% | 66.0% | 64.1% |
+| photos needing a turn, given the recorded turn | 66.9% | 56.6% | 55.7% |
+
+- **These do not decide the match.**
+  The bar is set on a library, and that test has not run.
+- **Public photos look harder than the one library measured.**
+  There the largest model, trained locally, scored 70.3% accuracy and made 4.0% of upright photos candidates.
+  Two things differ between those runs, the training photos and the test photos, so neither is shown to be the cause.
+- **The photos needing a turn understate the classifier.**
+  Some recorded turns look wrong on inspection, such as a top-down shot recorded as needing 180.
+  How many are wrong was not counted.
+- **More public photos would not help much.**
+  On the two smaller models, 4,000 training photos gained less than 1 point of accuracy over 1,000.
+  They made at most 1.4 points fewer upright photos candidates.
+  Five times the training iterations changed no measure by more than half a point.
+- **A lower threshold trades recall for load.**
+  Of the thresholds measured, 0.20 is the highest that keeps upright candidates under 8% on public photos for both SigLIP2 models.
+  It makes 80.8% and 81.4% of turned copies candidates.
+  For `ViT-B-32__openai` it is 0.15, which makes 66.5% of them candidates.
+
+**Model-file revisions.**
+The service runs the `main` files unless told otherwise at 3.4.2, and Immich's Compose file there pins `v2`.
+The same 298 photos were encoded with each on a CPU, and the unturned encodes compared:
+
+| model | lowest cosine | median cosine | below 0.98 |
+| --- | --- | --- | --- |
+| `ViT-B-32__openai` | 0.9086 | 0.9748 | 72.8% |
+| `ViT-B-16-SigLIP2__webli` | 1.0000 | 1.0000 | 0.0% |
+| `ViT-SO400M-16-SigLIP2-384__webli` | 1.0000 | 1.0000 | 0.0% |
+
+- **For both SigLIP2 models one classifier serves both revisions.**
+- **For `ViT-B-32__openai` it does not.**
+  The classifier trained on `v2` encodes made a different candidate decision on 11.5% of the `main` images.
+  It chose a different turn for 6.0% of the photos.
+  The median falls below the 0.98 floor, so the model check and the trust check both catch the change.
+  It falls only just below, so the median of five of these photos drawn at random lands above it about one time in eight.
+  The five references of a locally trained classifier share that weakness.
+  The trust check therefore needs reference pictures chosen for this model whose cosine between the revisions is well below the floor.
+  Immich's issue 33286 reports the same difference.
+- **No GPU build was compared.**
 
 ### Review
 
