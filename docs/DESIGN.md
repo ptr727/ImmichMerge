@@ -146,7 +146,7 @@ Verifying 4.0.0 final is a follow-up after the beta release rather than a step b
 - **`AssetMediaSize` drops `original`** in favor of `GET /assets/{id}/original`.
 - **List endpoints move to keyset cursor pagination** (#32458), and which endpoints is not stated.
 - **Face detection now runs on edited previews** (#33778), and person thumbnails follow editor rotation (#33270).
-  A detection on 4.0 stores its box in the pre-edit space, so the crop rules in section 5 Images hold for 3.4.2 only.
+  A detection on 4.0 stores its box in the pre-edit space, so the crop rules in section 5 Images hold below 4.0.0 only.
   Supporting 4.0 needs a compatibility check of them, tracked in #37.
 - **Nothing in 4.0 improves merging.**
   There is no limit change, no bulk merge, no face review, and no supported integration path for third-party tools.
@@ -586,7 +586,7 @@ The slider and Immich's "Maximum recognition distance" setting then mean the sam
   Where the square leaves the image it is filled with neutral gray, and it is never shifted.
   It is cut server-side from an Immich `preview` image, by scaling the stored box by the fetched size over `imageWidth` and `imageHeight`.
   The box is in the preview's own pixels, which already carry the EXIF orientation, so no EXIF transpose is applied.
-- **The crop follows the asset's rotate edit on 3.4.2**, so a face shows upright as the edited photo does (section 2).
+- **The crop follows the asset's rotate edit below 4.0.0**, so a face shows upright as the edited photo does (section 2).
   A box with no edit, or one from before the edit, is cut from the unedited preview (`edited=false`) and turned clockwise by the edit's angle.
   The clockwise direction is read from `server/src/utils/transform.ts` at tag v3.4.2, and Tier 2 confirms it on real photos at each tested version.
   A box detected after the edit is cut from the edited preview (`edited=true`) as it is.
@@ -611,7 +611,7 @@ The slider and Immich's "Maximum recognition distance" setting then mean the sam
   A box detected after the edit is drawn as it is.
   The edited preview also carries any crop or mirror edit, which is not read.
   So on an asset with one beside its rotate edit, the views can draw any of its boxes off the face, tracked in #85.
-  These rules are 3.4.2's, and a detection on 4.0 stores its box pre-edit, so 4.0 needs the compatibility check in #37.
+  These rules are for versions below 4.0.0, and a detection on 4.0 stores its box pre-edit, so 4.0 needs the compatibility check in #37.
 - The crop is resized to the requested size with Lanczos and encoded as JPEG at quality 85.
   It sits in a size-bounded disk cache under `/cache/faces`.
   Its key names the face id, the size, the crop rules version, and the preview and angle the crop used.
@@ -1247,16 +1247,16 @@ It is torn down after the run.
   The stored box has to lie where the face is in the upright photo.
   The crop has to match that part of the photo, the right way up.
 - The ranking test searches from each named person at the default cap of 0.6 and measures how many of the identity's other people it finds.
-  Measured on 3.4.2 and `v4.0.0-rc.0`, at minimum faces 1 the recall is 0.73 to 0.75 and the precision is 1.0 over 9 identities.
-  No person of another identity ranks above one of the same identity.
-  On `v4.0.0-rc.1` at minimum faces 1 the recall is 0.671 and the precision is 1.0 over 8 identities, with no inversions.
-  At minimum faces 1 the recall is 0.722 on 3.4.3 over 9 identities, and 0.744 on `v4.0.0-rc.3` over 8.
-  Both have precision 1.0 and no inversions.
-  At minimum faces 3 on `v4.0.0-rc.1` the measurement covers one identity, with recall 1.0 and precision 1.0.
+  Over ten hosted runs up to 2026-12-17, the recall at minimum faces 1 was 0.607 to 0.778 over 7 to 9 identities.
+  The runs covered 3.4.2, 3.4.3, `v4.0.0-rc.1`, and `v4.0.0-rc.3`.
+  The recall moves as much between runs of one version as between versions, so a change within that range is not a regression.
+  The precision was always 1.0, and no person of another identity ranked above one of the same identity.
+  At minimum faces 3 the recall and the precision were always 1.0, over 1 to 3 identities.
   At minimum faces 3 few identities keep a second person holding only their own portraits, so the measurement covers few.
   It always covers the split the driver makes.
   The test asserts that no inversion occurs and that recall and precision exceed 0.5.
-- With CLIP on, each version's job runs both settings in under five minutes on a hosted runner, image pulls and server start included.
+- With CLIP on, each version's job runs both settings in about four to five and a half minutes on a hosted runner.
+  That includes the image pulls and the server start.
   The drain, which now waits for smart search too, took about 65 seconds per project.
 - `.github/workflows/test-immich-tier2.yml` runs one job per version on `workflow_dispatch` and weekly.
   The weekly run finds a break that a changed image brings within a week.
@@ -1423,7 +1423,8 @@ No `v4.0.0` tag existed yet.
   The person and API-key controllers swap which verb is the documented update route (`PATCH` becomes the default and `PUT` is excluded from the schema).
   The tool calls neither route.
   Between `v4.0.0-rc.1` and `v4.0.0-rc.3` the four schema files, the person and face controllers, the permission enum, and `docker/docker-compose.yml` are unchanged.
-  The admin config gains an `upload` section, which a settings write carries through, since it sends the whole document back.
+  The admin config gains an `upload` section and a `removeStaleUploads` nightly task.
+  A settings write carries both through, since it sends the whole document back.
 - **The `vector` to `real[]` cast on the 4.0 database image.** It is confirmed on the test database image, with the load time in section 5.
 - **The CLIP detector's accuracy** on a real library at the default models.
   The spike measured one model on one library (section 14, CLIP Detector, Spike Results).
