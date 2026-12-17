@@ -1226,7 +1226,9 @@ It is torn down after the run.
   A face or smart search job that ran before the service answered would end at 3.x recorded as completed, with no row.
   It sets recognition to a maximum distance of 0.3 with the minimum faces under test.
   It also turns off OCR and duplicate detection, and leaves CLIP on so `smart_search` holds a row for every asset (section 14, CLIP Detector).
-  It then uploads the corpus, with the pixels of three portraits turned and an EXIF orientation of 3, 6, or 8 that turns them back.
+  It then uploads the corpus.
+  The manifest gives three portraits an `exif_orientation` of 3, 6, and 8.
+  The driver uploads those with their pixels turned and the EXIF orientation that turns them back.
   It waits until every queue is idle and the face and embedding counts hold still.
   It names one person per identity, the one holding most faces from that identity's single-person portraits.
   Every wait is bounded and ends as met, timed out, or the check failing, and the driver logs which.

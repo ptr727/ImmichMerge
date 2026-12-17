@@ -8,6 +8,7 @@ from PIL import Image, ImageChops, ImageOps, ImageStat
 from stub_immich import StubImmich
 from support import library_stub, make_app
 from synthetic import Corpus
+from synthetic_images import UNDO_ORIENTATION
 
 from immich_people_merge import media
 from immich_people_merge.face_store import AssetEdit
@@ -167,16 +168,6 @@ SAMPLES = ((52, 52), (108, 52), (52, 108), (108, 108))
 # Quadrants read top left, top right, bottom left, bottom right, then as each clockwise turn leaves them.
 UPRIGHT = (RED, GREEN, BLUE, YELLOW)
 TURNED = {90: (BLUE, RED, YELLOW, GREEN), 180: (YELLOW, BLUE, GREEN, RED), 270: (GREEN, YELLOW, RED, BLUE)}
-# The transpose that undoes each EXIF orientation, so a sensor image shows upright once its tag is applied.
-UNDO_ORIENTATION = {
-    2: Image.Transpose.FLIP_LEFT_RIGHT,
-    3: Image.Transpose.ROTATE_180,
-    4: Image.Transpose.FLIP_TOP_BOTTOM,
-    5: Image.Transpose.TRANSPOSE,
-    6: Image.Transpose.ROTATE_90,
-    7: Image.Transpose.TRANSVERSE,
-    8: Image.Transpose.ROTATE_270,
-}
 
 
 def upright_photo() -> Image.Image:

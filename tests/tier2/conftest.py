@@ -28,6 +28,8 @@ from PIL import Image
 from support import run_end
 
 from immich_people_merge.immich_client import ImmichClient
+from immich_people_merge.postgres_source import PostgresSource
+from immich_people_merge.workbench import Workbench
 
 HERE = Path(__file__).parent
 WAIT_SECONDS = 120.0
@@ -90,7 +92,7 @@ class Tier2:
 
     @property
     def exif_photos(self) -> dict[str, dict[str, Any]]:
-        """Each image uploaded with turned pixels: its EXIF `orientation`, and the path of its `upright` file."""
+        """Each image uploaded with turned pixels: its EXIF `orientation`, its `face_center`, and its `upright` file."""
         return cast("dict[str, dict[str, Any]]", self.state["exif_photos"])
 
     @property
@@ -135,6 +137,13 @@ def client(tier2: Tier2) -> Iterator[ImmichClient]:
 def db(tier2: Tier2) -> Iterator[psycopg.Connection[Any]]:
     with psycopg.connect(tier2.database_url, autocommit=True) as conn:
         yield conn
+
+
+@pytest.fixture
+def workbench(tier2: Tier2) -> Workbench:
+    loaded = Workbench(PostgresSource(tier2.database_url, tier2.owner_id))
+    assert loaded.load().state == "ready"
+    return loaded
 
 
 def finished(get: Callable[[str], dict[str, Any] | None], run_id: str) -> dict[str, Any]:

@@ -1,5 +1,5 @@
 {
-  "description": "Public-domain NASA and other United States government photographs used as the Tier 2 corpus. Each license was read from the image's Wikimedia Commons file page, which carries a PD-USGov template for a work of the United States government. A url is the original or, for an original wider than 1280 pixels, Wikimedia's 1280 pixel rendering of it, and sha256 and size describe the downloaded bytes. Image files are not committed; scripts/tier2_corpus.py downloads and verifies them.",
+  "description": "Public-domain NASA and other United States government photographs used as the Tier 2 corpus. Each license was read from the image's Wikimedia Commons file page, which carries a PD-USGov template for a work of the United States government. A url is the original or, for an original wider than 1280 pixels, Wikimedia's 1280 pixel rendering of it, and sha256 and size describe the downloaded bytes. Image files are not committed; scripts/tier2_corpus.py downloads and verifies them. An exif_orientation makes the Tier 2 driver upload the image with its pixels turned and that EXIF orientation to turn them back. Its face_center is where the face is in the upright image, as shares of the width and height, read by eye.",
   "identities": {
     "alan-shepard": "Alan Shepard",
     "buzz-aldrin": "Buzz Aldrin",
@@ -24,7 +24,12 @@
       "year": 1964,
       "license": "Public domain (PD-USGov-NASA)",
       "source_page": "https://commons.wikimedia.org/wiki/File:Neil_Armstrong_1964_portrait.jpg",
-      "credit": "https://www.hq.nasa.gov/alsj/a11/images11.html"
+      "credit": "https://www.hq.nasa.gov/alsj/a11/images11.html",
+      "exif_orientation": 8,
+      "face_center": [
+        0.57,
+        0.34
+      ]
     },
     {
       "key": "neil-armstrong-portrait-of-neil-armstrong",
@@ -38,7 +43,12 @@
       "year": 1969,
       "license": "Public domain (PD-USGov-NASA)",
       "source_page": "https://commons.wikimedia.org/wiki/File:Portrait_of_Neil_Armstrong.jpg",
-      "credit": "https://www.hq.nasa.gov/alsj/a11/images11.html"
+      "credit": "https://www.hq.nasa.gov/alsj/a11/images11.html",
+      "exif_orientation": 6,
+      "face_center": [
+        0.63,
+        0.27
+      ]
     },
     {
       "key": "neil-armstrong-neil-armstrong-gpn-2000-001902",
@@ -94,7 +104,12 @@
       "year": 1963,
       "license": "Public domain (PD-USGov-NASA)",
       "source_page": "https://commons.wikimedia.org/wiki/File:PORTRAIT_-_ALDRIN,_EDWIN_E_,_JR_,_ASTRONAUT_(s63-20056).jpg",
-      "credit": "This image or video was catalogued by Lyndon B. Johnson Space Center of the United States National A"
+      "credit": "This image or video was catalogued by Lyndon B. Johnson Space Center of the United States National A",
+      "exif_orientation": 3,
+      "face_center": [
+        0.42,
+        0.36
+      ]
     },
     {
       "key": "buzz-aldrin-buzz-aldrin-s69-31743-cropped",

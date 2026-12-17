@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import httpx
+import numpy as np
 import pytest
 from PIL import Image, ImageOps
 from support import default_signals
@@ -304,17 +305,20 @@ def test_each_exif_photo_is_stored_turned_and_reads_upright_by_its_orientation(
 ) -> None:
     monkeypatch.syspath_prepend(str(SCRIPTS))
     tier2 = importlib.import_module("tier2")
+    corpus = tier2.tier2_corpus.load_manifest()
+    orientations = {image.key: image.exif_orientation for image in corpus.images if image.exif_orientation}
+    assert sorted(orientations.values()) == [3, 6, 8]
     upright = Image.new("L", (160, 240), 0)
     upright.paste(255, (0, 0, 80, 60))
     source = tmp_path / "upright.png"
     upright.save(source)
-    written = tier2.store_exif_photos(dict.fromkeys(tier2.EXIF_PHOTOS, source), tmp_path)
-    assert set(written) == set(tier2.EXIF_PHOTOS)
+    written = tier2.store_exif_photos(corpus, dict.fromkeys(orientations, source), tmp_path)
+    assert set(written) == set(orientations)
     for key, path in written.items():
         with Image.open(path) as stored:
-            assert stored.getexif()[0x0112] == tier2.EXIF_PHOTOS[key]
-            assert stored.getpixel((10, 10)) < 128
-            shown = ImageOps.exif_transpose(stored)
-            assert shown.size == upright.size
-            corners = [shown.getpixel(at) for at in ((20, 20), (140, 20), (20, 220), (140, 220))]
-            assert [value > 128 for value in corners] == [True, False, False, False]
+            assert stored.getexif()[0x0112] == orientations[key]
+            assert np.asarray(stored)[10, 10] < 128
+            shown = np.asarray(ImageOps.exif_transpose(stored))
+        assert shown.shape == (240, 160)
+        corners = [bool(shown[y, x] > 128) for x, y in ((20, 20), (140, 20), (20, 220), (140, 220))]
+        assert corners == [True, False, False, False]

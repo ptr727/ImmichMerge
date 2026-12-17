@@ -37,7 +37,9 @@ from immich_people_merge import interrupt
 from immich_people_merge.immich_client import MachineLearningServiceError, choose_ml_url
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tests"))
 import tier2_corpus
+from synthetic_images import UNDO_ORIENTATION
 
 ROOT = Path(__file__).resolve().parent.parent
 TIER2_DIR = ROOT / "tests" / "tier2"
@@ -79,14 +81,6 @@ FACE_QUEUES = ("faceDetection", "facialRecognition")
 SMART_SEARCH_QUEUE = "smartSearch"
 DELAYED_COUNTS = (*FACE_QUEUES, SMART_SEARCH_QUEUE)
 UPLOAD_WORKERS = 4
-EXIF_PHOTOS = {
-    "neil-armstrong-portrait-of-neil-armstrong": 6,
-    "neil-armstrong-neil-armstrong-1964-portrait": 8,
-    "buzz-aldrin-portrait-aldrin-edwin-e-jr-astronaut-s63-20056": 3,
-}
-"""The images uploaded with turned pixels, and the EXIF orientation that tells a viewer how to turn them back."""
-EXIF_STORED = {3: Image.Transpose.ROTATE_180, 6: Image.Transpose.ROTATE_90, 8: Image.Transpose.ROTATE_270}
-"""The turn of the upright pixels that each EXIF orientation undoes. Pillow's transposes turn counterclockwise."""
 
 
 class Outcome(Enum):
@@ -343,15 +337,18 @@ def create_tool_key(immich: Immich) -> str:
     return str(created["secret"])
 
 
-def store_exif_photos(paths: dict[str, Path], folder: Path) -> dict[str, Path]:
-    """Write a copy of each EXIF_PHOTOS image with its pixels turned and an EXIF orientation that turns them back."""
+def store_exif_photos(corpus: tier2_corpus.Corpus, paths: dict[str, Path], folder: Path) -> dict[str, Path]:
+    """Write a copy of each image the manifest gives an EXIF orientation, with its pixels turned to match."""
     written: dict[str, Path] = {}
-    for key, orientation in EXIF_PHOTOS.items():
-        with Image.open(paths[key]) as upright:
+    for image in corpus.images:
+        if image.exif_orientation is None:
+            continue
+        with Image.open(paths[image.key]) as upright:
             exif = Image.Exif()
-            exif[ExifTags.Base.Orientation] = orientation
-            written[key] = folder / f"{key}.jpg"
-            upright.transpose(EXIF_STORED[orientation]).save(written[key], "JPEG", quality=95, exif=exif)
+            exif[ExifTags.Base.Orientation] = image.exif_orientation
+            written[image.key] = folder / f"{image.key}.jpg"
+            stored = upright.transpose(UNDO_ORIENTATION[image.exif_orientation])
+            stored.save(written[image.key], "JPEG", quality=95, exif=exif)
     return written
 
 
@@ -601,10 +598,16 @@ def one_run(
         library = Library(spec, min_faces, immich_url, database_url, ml_url, create_tool_key(immich))
         library.owner_id = str(immich.get("/api/users/me")["id"])
         library.exif_photos = {
-            key: {"orientation": orientation, "upright": str(paths[key])} for key, orientation in EXIF_PHOTOS.items()
+            image.key: {
+                "orientation": image.exif_orientation,
+                "face_center": image.face_center,
+                "upright": str(paths[image.key]),
+            }
+            for image in corpus.images
+            if image.exif_orientation is not None
         }
         with tempfile.TemporaryDirectory(prefix="ipm-tier2-exif-") as turned:
-            library.assets = upload_corpus(immich, corpus, {**paths, **store_exif_photos(paths, Path(turned))})
+            library.assets = upload_corpus(immich, corpus, {**paths, **store_exif_photos(corpus, paths, Path(turned))})
         log(f"uploaded {len(library.assets)} images")
         drain = Drain(immich, connect, len(library.assets))
         wait_until("detection, recognition, and smart search to drain", drain, args.drain_timeout, interval=5.0)
