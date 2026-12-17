@@ -3,18 +3,20 @@
 import importlib
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import numpy as np
 import pytest
 from numpy.typing import NDArray
 
 from immich_people_merge import clip_scan
-from immich_people_merge.clip_detector import ImageDecodeError
+from immich_people_merge.clip_detector import ImageDecodeError, TurnClassifier, train
 from immich_people_merge.immich_client import (
     ImmichError,
     MachineLearningAssetError,
+    MachineLearningError,
     MachineLearningServiceError,
 )
 
@@ -51,25 +53,69 @@ def test_the_measurements_on_separable_synthetic_embeddings(spike: ModuleType) -
     result = spike.measure(synthetic_encodes(spike, 150), seed=1)
     assert result.assets == 150
     assert result.held_out == 30
-    assert result.accuracy > 0.95
+    assert result.supplied is None
+    assert result.local.accuracy > 0.95
     assert result.cosine["median"] > 0.95
     assert result.below_floor[0.90] < 0.2
-    thresholds = [row[0] for row in result.stage1]
+    thresholds = [row[0] for row in result.local.stage1]
     assert thresholds[0] == 0.05
     assert thresholds[-1] == 0.95
     assert len(thresholds) == 19
-    recall_at_half = next(row for row in result.stage1 if row[0] == 0.5)
+    recall_at_half = next(row for row in result.local.stage1 if row[0] == 0.5)
     assert recall_at_half[1] > 0.9
     assert recall_at_half[2] < 0.1
     assert recall_at_half[3] is not None
-    recalls = [row[1] for row in result.stage1]
+    recalls = [row[1] for row in result.local.stage1]
     assert recalls == sorted(recalls)
-    assert all(share > 0.9 for share in result.angle_share.values())
-    assert result.not_queued_share > 0.9
-    assert result.confidence_correct is not None
-    assert result.confidence_correct.median > 0.5
+    assert all(share > 0.9 for share in result.local.angle_share.values())
+    assert result.local.not_queued_share > 0.9
+    assert result.local.confidence_correct is not None
+    assert result.local.confidence_correct.median > 0.5
     assert result.encode_first == 3.0
     assert result.encode_rest["max"] == 0.6
+
+
+def test_a_supplied_classifier_is_held_to_the_match_bar(spike: ModuleType) -> None:
+    """The blind classifier gives each turn 0.25, so nothing is below the threshold and no photo is turned."""
+    encodes = synthetic_encodes(spike, 150)
+    fit = encodes.turns.reshape(-1, DIMENSION)  # type: ignore[attr-defined]
+    good = train(fit, spike.turn_labels(150))
+    blind = TurnClassifier(np.zeros((DIMENSION, 4)), np.zeros(4))
+    matched = spike.measure(encodes, 1, good)
+    assert [row[4] for row in spike.match_bar(matched.local, matched.supplied)] == [True] * 4
+    assert "Match bar met: yes" in spike.render(matched, "ViT-Test__synthetic", 150, {}, 5.0)
+    for served, warned in (("v2", False), ("main", True)):
+        text = spike.render(matched, "ViT-Test__synthetic", 150, {}, 5.0, ("v2", served))
+        assert f"trained on the `v2` model files, and the service is stated to run `{served}`" in text
+        assert ("The model files differ" in text) is warned
+    missed = spike.measure(encodes, 1, blind)
+    assert [row[4] for row in spike.match_bar(missed.local, missed.supplied)] == [False, False, True, False]
+    assert "Match bar met: no" in spike.render(missed, "ViT-Test__synthetic", 150, {}, 5.0)
+    flooded = spike.measure(encodes, 1, blind, supplied_threshold=0.3)
+    assert flooded.supplied.upright_candidates == 1.0
+    assert flooded.local.threshold == 0.25
+
+
+@pytest.mark.parametrize(("loss", "met"), [(0.02, True), (0.021, False)])
+def test_the_match_bar_admits_a_loss_of_exactly_its_limit(spike: ModuleType, loss: float, met: bool) -> None:
+    encodes = synthetic_encodes(spike, 120)
+    local = replace(spike.measure(encodes, 1).local, angle_share=dict.fromkeys(range(4), 0.985))
+    supplied = replace(local, angle_share=dict.fromkeys(range(4), 0.985 - loss))
+    assert spike.match_bar(local, supplied)[0][4] is met
+
+
+def test_a_file_that_is_no_classifier_is_refused(
+    spike: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "classifier.npz"
+    path.write_bytes(b"not a classifier")
+    assert spike.run(spike.build_parser().parse_args(["--classifier", str(path)])) == 2
+    assert "is not a classifier file" in capsys.readouterr().err
+    np.savez(
+        path, model=np.array("ViT-Test__synthetic"), revision=np.array("v2"), weights=np.zeros((3, 2)), bias=np.zeros(4)
+    )
+    with pytest.raises(ValueError, match="is not a classifier file"):
+        spike.load_classifier(path)
 
 
 def test_a_dimension_mismatch_skips_the_stored_comparison(spike: ModuleType) -> None:
@@ -78,7 +124,7 @@ def test_a_dimension_mismatch_skips_the_stored_comparison(spike: ModuleType) -> 
     result = spike.measure(encodes, seed=1)
     assert result.cosine is None
     assert result.below_floor is None
-    assert all(row[3] is None for row in result.stage1)
+    assert all(row[3] is None for row in result.local.stage1)
     assert "model mismatch" in spike.render(result, "model", 130, {}, 5.0)
 
 
@@ -91,6 +137,40 @@ def test_the_report_has_aggregates_only(spike: ModuleType) -> None:
     assert "http" not in text
     assert "undecodable preview 3" in text
     assert text.isascii()
+
+
+@pytest.mark.parametrize(
+    ("configured", "message"),
+    [("immich-app/ViT-Test", "no service here"), ("ViT-Test", "no service here"), ("ViT-Other", "is for ViT-Test")],
+)
+def test_a_supplied_classifier_must_be_for_the_configured_model(
+    spike: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    configured: str,
+    message: str,
+) -> None:
+    """The service drops an owner prefix, so a name with one is the same model."""
+    path = tmp_path / "classifier.npz"
+    np.savez(path, model=np.array("ViT-Test"), revision=np.array("v2"), weights=np.zeros((3, 4)), bias=np.zeros(4))
+    for name in ("IMMICH_API_KEY", "IMMICH_ADMIN_API_KEY"):
+        monkeypatch.setenv(name, "synthetic")
+    monkeypatch.setenv("IMMICH_URL", "http://immich.example")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://db.example/immich")
+    monkeypatch.delenv("PEOPLEMERGE_ML_URL", raising=False)
+    config = {"machineLearning": {"enabled": True, "clip": {"enabled": True, "modelName": configured}, "urls": []}}
+    client = SimpleNamespace(admin_config=lambda: config, my_user=lambda: {"id": "u1"}, close=lambda: None)
+    monkeypatch.setattr(spike, "ImmichClient", lambda _url, _key: client)
+
+    def refuse(_urls: list[str], _override: str | None) -> str:
+        raise MachineLearningError("no service here")
+
+    monkeypatch.setattr(spike, "choose_ml_url", refuse)
+    assert spike.run(spike.build_parser().parse_args(["--classifier", str(path)])) == 2
+    assert "is for the v2 model files" in capsys.readouterr().err
+    assert spike.run(spike.build_parser().parse_args(["--classifier", str(path), "--revision", "v2"])) == 1
+    assert message in capsys.readouterr().err
 
 
 def fakes(
@@ -207,7 +287,16 @@ def test_help_lists_every_option_and_changes_nothing() -> None:
         done = run_script(flag)
         assert done.returncode == 0
         assert done.stdout.startswith("usage: clip_spike.py")
-        for option in ("--ml-url", "--model", "--sample", "--seed", "--out"):
+        for option in (
+            "--ml-url",
+            "--model",
+            "--sample",
+            "--seed",
+            "--classifier",
+            "--revision",
+            "--classifier-threshold",
+            "--out",
+        ):
             assert option in done.stdout
 
 
@@ -215,6 +304,24 @@ def test_an_unknown_argument_is_refused_before_any_work() -> None:
     done = run_script("--bogus")
     assert done.returncode == 2
     assert "unrecognized arguments" in done.stderr
+
+
+def test_an_interrupted_report_write_leaves_the_old_report(
+    spike: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    report = tmp_path / "reports" / "report.md"
+    spike.write_report(report, "old report\n")
+    written = Path.write_text
+
+    def interrupted(path: Path, text: str, encoding: str | None = None) -> int:
+        written(path, text[:3], encoding=encoding)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Path, "write_text", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        spike.write_report(report, "new report\n")
+    assert report.read_text(encoding="utf-8") == "old report\n"
+    assert list(report.parent.iterdir()) == [report]
 
 
 def test_missing_settings_are_named_and_the_run_stops(
