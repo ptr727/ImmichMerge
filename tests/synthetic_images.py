@@ -13,6 +13,17 @@ from synthetic import Corpus
 
 Color = tuple[int, int, int]
 
+UNDO_ORIENTATION = {
+    2: Image.Transpose.FLIP_LEFT_RIGHT,
+    3: Image.Transpose.ROTATE_180,
+    4: Image.Transpose.FLIP_TOP_BOTTOM,
+    5: Image.Transpose.TRANSPOSE,
+    6: Image.Transpose.ROTATE_90,
+    7: Image.Transpose.TRANSVERSE,
+    8: Image.Transpose.ROTATE_270,
+}
+"""The transpose that undoes each EXIF orientation, so a sensor image shows upright once its tag is applied."""
+
 SKIN_TONES: tuple[Color, ...] = (
     (255, 224, 196),
     (241, 194, 150),

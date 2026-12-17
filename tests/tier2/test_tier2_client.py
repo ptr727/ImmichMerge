@@ -6,7 +6,7 @@ from typing import Any
 import psycopg
 import pytest
 from conftest import Tier2
-from PIL import Image
+from PIL import Image, ImageOps
 
 from immich_people_merge.immich_client import ImmichClient, ImmichError, has_permission
 
@@ -79,15 +79,21 @@ def test_an_unknown_key_is_refused_with_401(tier2: Tier2) -> None:
 def test_asset_images_decode_and_match_the_stored_face_geometry(
     client: ImmichClient, db: psycopg.Connection[Any], tier2: Tier2
 ) -> None:
-    """A stored box is in the preview's pixels, scaled by its stored size, so every size keeps the asset's shape."""
-    asset_id = next(iter(tier2.assets.values()))
-    with db.cursor() as cur:
-        cur.execute("SELECT width, height FROM asset WHERE id = %s", (asset_id,))
-        row = cur.fetchone()
-    assert row is not None
-    width, height = int(row[0]), int(row[1])
-    for size in ("thumbnail", "preview", "fullsize"):
-        image = client.asset_image(asset_id, size)
-        assert image.content_type.startswith("image/")
-        with Image.open(io.BytesIO(image.content)) as decoded:
-            assert decoded.width / decoded.height == pytest.approx(width / height, rel=0.02)
+    """A stored box is in the preview's pixels, scaled by its stored size, so every size keeps the asset's shape.
+
+    The full size can be the original file, so its EXIF orientation is applied here, as a browser applies it.
+    """
+    plain = [key for key in tier2.assets if key not in tier2.exif_photos]
+    for key in (*plain[:1], *list(tier2.exif_photos)[:1]):
+        asset_id = tier2.assets[key]
+        with db.cursor() as cur:
+            cur.execute("SELECT width, height FROM asset WHERE id = %s", (asset_id,))
+            row = cur.fetchone()
+        assert row is not None
+        width, height = int(row[0]), int(row[1])
+        for size in ("thumbnail", "preview", "fullsize"):
+            image = client.asset_image(asset_id, size)
+            assert image.content_type.startswith("image/")
+            with Image.open(io.BytesIO(image.content)) as decoded:
+                shown = ImageOps.exif_transpose(decoded)
+            assert shown.width / shown.height == pytest.approx(width / height, rel=0.02), (key, size)

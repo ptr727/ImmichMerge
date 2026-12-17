@@ -1213,6 +1213,8 @@ It is torn down after the run.
 - `uv run python scripts/tier2_corpus.py fetch` downloads and verifies the corpus alone.
   Images live in `${XDG_CACHE_HOME:-$HOME/.cache}/immich-people-merge/tier2-corpus`, one file per SHA-256.
   Wikimedia answers a burst of requests with a 429, so the fetch waits out `Retry-After`, and a cold cache can take minutes.
+  The workflow falls back to the images an earlier manifest cached, so a manifest edit downloads only what is missing.
+  Wikimedia has served a hosted runner other bytes for a photo whose rendering was unchanged elsewhere, which fails its check.
   The manifest holds 50 images of 9 identities, 45 single-person portraits and 5 group shots.
   Each is a United States government work whose Commons file page carries a PD-USGov template.
   Most URLs name Wikimedia's 1280 pixel rendering of the original, since originals are throttled much harder than renderings.
@@ -1226,8 +1228,14 @@ It is torn down after the run.
   A face or smart search job that ran before the service answered would end at 3.x recorded as completed, with no row.
   It sets recognition to a maximum distance of 0.3 with the minimum faces under test.
   It also turns off OCR and duplicate detection, and leaves CLIP on so `smart_search` holds a row for every asset (section 14, CLIP Detector).
-  It then uploads the corpus, and waits until every queue is idle and the face and embedding counts hold still.
+  It then uploads the corpus.
+  The manifest gives three portraits an `exif_orientation` of 3, 6, and 8.
+  The driver uploads those with their pixels turned and the EXIF orientation that turns them back.
+  It waits until every queue is idle and the face and embedding counts hold still.
   It names one person per identity, the one holding most faces from that identity's single-person portraits.
+  At minimum faces 3, recognition can leave no identity split, so the driver always splits one itself.
+  It moves half the portrait faces of the identity whose named person holds the most to a new person.
+  The ranking and merge tests therefore always have a second person to find.
   Every wait is bounded and ends as met, timed out, or the check failing, and the driver logs which.
 - The suite is `pytest -m tier2` over `tests/tier2`.
   It is skipped unless the driver's environment is set, so an ordinary `pytest` run never needs Docker.
@@ -1235,16 +1243,22 @@ It is torn down after the run.
   The suite builds `PostgresSource` with the admin's user id as the owner, and runs its real merge and loose-face assignment through `MergeManager` and `ImmichClient`.
   After the merge, a `Workbench` refresh shows the merged people gone and their faces on the anchor.
   The driver also runs the database-gated tests of the ordinary suite against the stack, since they read `PEOPLEMERGE_TEST_DATABASE_URL`.
+- The crop test asks the app for the face crop of each of those three portraits.
+  The stored box has to lie where the face is in the upright photo.
+  The crop has to match that part of the photo, the right way up.
 - The ranking test searches from each named person at the default cap of 0.6 and measures how many of the identity's other people it finds.
   Measured on 3.4.2 and `v4.0.0-rc.0`, at minimum faces 1 the recall is 0.73 to 0.75 and the precision is 1.0 over 9 identities.
   No person of another identity ranks above one of the same identity.
   On `v4.0.0-rc.1` at minimum faces 1 the recall is 0.671 and the precision is 1.0 over 8 identities, with no inversions.
   At minimum faces 3 on `v4.0.0-rc.1` the measurement covers one identity, with recall 1.0 and precision 1.0.
-  At minimum faces 3 few identities keep a second person holding only their own portraits, so the measurement covers one identity.
+  At minimum faces 3 few identities keep a second person holding only their own portraits, so the measurement covers few.
+  It always covers the split the driver makes.
   The test asserts that no inversion occurs and that recall and precision exceed 0.5.
 - With CLIP on, each version's job runs both settings in under five minutes on a hosted runner, image pulls and server start included.
   The drain, which now waits for smart search too, took about 65 seconds per project.
 - `.github/workflows/test-immich-tier2.yml` runs one job per version on `workflow_dispatch` and weekly.
+  The weekly run finds a break that a changed image brings within a week.
+  It does not notice a photo removed from Wikimedia while a cache still holds it.
 
 ### Tier 3: A Disposable Copy of a Real Library, Dry-Run
 
@@ -1367,6 +1381,8 @@ No `v4.0.0` tag existed yet.
   `edited` defaults to false and returns the unedited image, and true returns the image with the asset's edits applied.
   Which of the two a face box maps onto by scaling depends on the asset's rotate edit (section 5 Images).
   `fullsize` may answer with a redirect to `/assets/{id}/original`, which needs `asset.download`.
+  The original keeps its EXIF orientation, which a reader of its pixels has to apply.
+  `thumbnail` and `preview` are already upright.
   An unknown asset answers 400.
 - **`PUT /faces/{personId}` needs `face.update`** and returns the person's DTO.
   An unknown person or face answers 400 "Not found or no ... access".
@@ -1410,7 +1426,8 @@ No `v4.0.0` tag existed yet.
   Public photos measured all three common models, and a classifier trained on them is untested on a library (section 14, Shipped Classifiers).
   Also whether a hardware-accelerated build of the service stays above the model check's 0.98 floor against rows another build wrote.
   Also stage 1's recall and stage 2's angle choice on a library's own mis-rotated photos, since the spike stood in for them with turned copies.
-- **Box scaling onto real images** in Tier 2, on `preview` and `fullsize`, including rotated and edited assets.
+- **Box scaling onto real images** in Tier 2, on `fullsize`, and on `preview` for edited assets.
+  Tier 2 covers the crop from `preview` on photos with an EXIF orientation (section 8).
 - **`fullsize` availability** for formats a browser cannot display from `original`.
 - **Immich's known merge race reports** (issues #31871, #29587, #31507) before choosing the chunk size.
 - **The Orientation tab's Immich behavior on a real asset**, in Tier 2.
@@ -1736,14 +1753,18 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   A class is the clockwise quarter turn, 0, 90, 180, or 270, that makes the encoded image upright.
 - There is one per CLIP model name and Immich server version, kept in `state.db`.
   A scan with no classifier for its key trains one first, so the user never starts a training run.
-  With it are kept the ids of five reference assets from its training sample, and the service's answers for their unturned PNGs.
-  Each scan re-encodes those five, and where their median cosine to the kept answers falls below the model check's floor, it trains a new classifier.
+  With it are kept the ids of 20 reference assets from its training sample, and the service's answers for their unturned PNGs.
+  Each scan re-encodes those 20, and where their median cosine to the kept answers falls below the model check's floor, it trains a new classifier.
   So a change of the service's model files that falls below the floor retires a classifier trained on the old ones.
   That holds even where the stored embeddings were renewed to match.
   One measured change does, and two change nothing (Shipped Classifiers, below).
   A reference follows the one-asset rule below: one that fails on its own is left out of the median.
   A reference that now carries an edit is left out too, since its preview no longer matches the kept answer.
-  Fewer than three answers retire the classifier, so deleted or broken references retire it too.
+  Fewer than 12 answers retire the classifier, so deleted or broken references retire it too.
+  The check stops once 12 are out of reach, which takes at most nine failures.
+  So lost references retire the classifier before ten skips in a row would end the scan.
+  A classifier stored by an earlier version has five references, so the next scan trains a new one.
+  The scan does not add references to it, since the service's answers may already come from other model files.
   A connection failure or a timeout ends the scan, as anywhere else, and retires nothing.
   A classifier is replaced only when its successor is stored, so a failed retrain leaves the old one in place.
 - **Training.**
@@ -1759,7 +1780,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   The spike did not measure how much (Spike Results).
   Training runs after the model check, and only where no classifier is stored for the key or the reference check retired it.
   It needs at least 100 assets it can sample, and fewer ends the scan saying there are too few to train on.
-  So the held-out fifth and the five references always exist.
+  So the held-out fifth and the 20 references always exist.
   A fifth of the sample is held out by asset, before the four turns are generated.
   All four turns of an asset therefore stay in one split.
   The held-out accuracy is stored with the classifier and shown on the tab.
@@ -1833,6 +1854,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   So does a `/predict` answer of 4xx for that image.
   A preview fetch that answers 5xx skips the asset the same way, since one asset's file can fail while Immich is up.
   Ten skipped assets in a row end the scan, since that is Immich failing rather than one asset.
+  The model check, the reference check, training, and stage 2 each count them from zero.
   A preview fetch that meets a connection failure or a timeout ends the scan, as a service failure does below.
   In training a skipped asset is replaced from the sample.
   In the model check and the reference check it is left out of the median.
@@ -1851,7 +1873,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
 
 - A new migration adds two tables to `state.db`.
   `clip_classifiers` holds `id`, `model_name`, `immich_version`, `dimension`, `weights`, `reference_json`, `sample_count`, `holdout_accuracy`, and `trained_at`.
-  `reference_json` holds the five reference asset ids and the service's answer for each.
+  `reference_json` holds the 20 reference asset ids and the service's answer for each.
   `clip_checks` holds `asset_id`, `classifier_id`, `best_turn`, `confidence`, and `checked_at`, one row per asset and classifier.
 - `POST /api/orientation/clip` takes the body `{}`, starts the scan in the background, and answers 202.
   The empty body is the cross-site form guard every other body-less POST route carries (section 5, HTTP API).
@@ -2064,8 +2086,9 @@ The same 298 photos were encoded with each on a CPU, and the unturned encodes co
   It chose a different turn for 6.0% of the photos.
   These counts also come from a one-off run.
   The median falls below the 0.98 floor, so the model check and the trust check both catch the change.
-  It falls only just below, so the median of five of these photos drawn at random lands above it about one time in eight.
-  The five references of a locally trained classifier share that weakness.
+  It falls only just below, so the median of a few of these photos drawn at random can land above it.
+  A one-off simulation that drew photos at random put it there 12.9% of the time with five photos, and 1.0% with 20.
+  So a locally trained classifier keeps 20 references.
   The trust check therefore needs reference pictures chosen for this model whose cosine between the revisions is well below the floor.
   Immich's issue 33286 reports the same difference.
 - **No GPU build was compared.**
