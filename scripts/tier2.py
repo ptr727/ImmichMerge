@@ -23,7 +23,7 @@ import tempfile
 import time
 import types
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -611,7 +611,7 @@ def one_run(
 
 
 @contextlib.contextmanager
-def signal_guard() -> Iterator[None]:
+def signal_guard() -> Generator[None]:
     """Hold signals while teardown runs, then raise the first one that arrived during it.
 
     A second Ctrl-C then cannot leave the project behind, and a first one is not lost.

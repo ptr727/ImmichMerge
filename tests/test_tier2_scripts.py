@@ -4,7 +4,7 @@ import os
 import signal
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Generator
 from pathlib import Path
 
 import httpx
@@ -215,7 +215,7 @@ class FakeStack:
         return [queue("smartSearch", active=self.busy)]
 
     @contextlib.contextmanager
-    def connect(self) -> Iterator[FakeStack]:
+    def connect(self) -> Generator[FakeStack]:
         yield self
 
     def cursor(self) -> FakeStack:

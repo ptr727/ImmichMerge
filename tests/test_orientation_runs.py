@@ -206,24 +206,27 @@ class FakeEdits:
     def __init__(self, write: ImmichError | None, reread: list[dict[str, Any]] | ImmichError) -> None:
         self.write, self.reread = write, reread
 
-    def replace_asset_edits(self, _asset_id: str, edits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def replace_asset_edits(self, asset_id: str, edits: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if self.write is not None:
             raise self.write
         return edits
 
-    def delete_asset_edits(self, _asset_id: str) -> None:
+    def delete_asset_edits(self, asset_id: str) -> None:
         if self.write is not None:
             raise self.write
 
-    def asset_edits(self, _asset_id: str) -> list[dict[str, Any]]:
+    def asset_edits(self, asset_id: str) -> list[dict[str, Any]]:
         if isinstance(self.reread, ImmichError):
             raise self.reread
         return self.reread
 
-    def asset_image(self, _asset_id: str, _size: str, edited: bool = False) -> Any:
+    def asset_image(self, asset_id: str, size: str, edited: bool = False) -> Any:
         raise NotImplementedError
 
-    def smart_search(self, _query: str, _size: int, _filter: object = None) -> list[str]:
+    def smart_search(self, query: str, size: int, search_filter: dict[str, Any] | None = None) -> list[str]:
+        raise NotImplementedError
+
+    def refresh_faces(self, asset_ids: list[str]) -> None:
         raise NotImplementedError
 
     def close(self) -> None:
