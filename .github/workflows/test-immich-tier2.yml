@@ -8,7 +8,6 @@ name: Test Immich Tier 2 action
 on:
   workflow_dispatch:
   schedule:
-    # Weekly (Mon 04:00 UTC), so a new Immich image or a removed corpus link is found within a week.
     - cron: '0 4 * * MON'
 
 concurrency:

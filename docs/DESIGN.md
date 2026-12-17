@@ -1257,6 +1257,8 @@ It is torn down after the run.
 - With CLIP on, each version's job runs both settings in under five minutes on a hosted runner, image pulls and server start included.
   The drain, which now waits for smart search too, took about 65 seconds per project.
 - `.github/workflows/test-immich-tier2.yml` runs one job per version on `workflow_dispatch` and weekly.
+  The weekly run finds a break that a changed image brings within a week.
+  It does not notice a photo removed from Wikimedia while a cache still holds it.
 
 ### Tier 3: A Disposable Copy of a Real Library, Dry-Run
 
