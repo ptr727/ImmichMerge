@@ -199,6 +199,7 @@ def turned_pngs(image_bytes: bytes) -> list[bytes]:
 
     The EXIF orientation is deliberately not applied, since the machine-learning service ignores it.
     The unturned image is re-encoded too, so no class is told apart by its file format.
+    The color profile is dropped. The service ignores it, but answers 500 to a PNG whose profile is over 1 MB.
     """
     try:
         image = decode_rgb(image_bytes)
@@ -208,6 +209,6 @@ def turned_pngs(image_bytes: bytes) -> list[bytes]:
     encoded: list[bytes] = []
     for method in methods:
         buffer = io.BytesIO()
-        (image if method is None else image.transpose(method)).save(buffer, format="PNG")
+        (image if method is None else image.transpose(method)).save(buffer, format="PNG", icc_profile=None)
         encoded.append(buffer.getvalue())
     return encoded
