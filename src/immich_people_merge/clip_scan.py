@@ -70,8 +70,8 @@ TRAINING_SAMPLE = 2000
 TRAINING_MINIMUM = 100
 MODEL_CHECK_SAMPLE = 20
 MODEL_CHECK_MINIMUM = 5
-REFERENCE_COUNT = 5
-REFERENCE_MINIMUM = 3
+REFERENCE_COUNT = 20
+REFERENCE_MINIMUM = 12
 SKIP_RUN_LIMIT = 10
 READ_CHUNK = 500
 SEED_RANGE = 2**31
@@ -695,7 +695,13 @@ class ClipScan:
         return int(pairs[0][0].shape[0])
 
     def _stored_classifier(self, plan: _Plan) -> _Active | None:
-        """The classifier stored for the key, unless the reference check retires it."""
+        """The classifier stored for the key, unless the reference check retires it.
+
+        The check stops once too few references are left to reach REFERENCE_MINIMUM, as with a classifier stored with
+        five. That takes fewer failures than SKIP_RUN_LIMIT, so lost references retrain rather than end every scan.
+        So each phase of a scan counts its skips in a row from zero.
+        """
+        self._streak = 0
         row = state.clip_classifier(self._config_dir, plan.model, plan.version)
         if row is None or row.dimension != plan.dimension:
             return None
@@ -704,10 +710,11 @@ class ClipScan:
         cosines: list[float] = []
         assert self._environment is not None
         edited = self._environment.reads.edited([str(reference["asset_id"]) for reference in references])
-        for reference in references:
-            if str(reference["asset_id"]) in edited:
-                self._add(done=1)
-                continue
+        usable = [reference for reference in references if str(reference["asset_id"]) not in edited]
+        self._add(done=len(references) - len(usable))
+        for position, reference in enumerate(usable):
+            if len(cosines) + len(usable) - position < REFERENCE_MINIMUM:
+                return None
             kept = np.asarray(reference["embedding"], dtype=np.float32)
             found = self._encode(plan, str(reference["asset_id"]), as_fetched=False, turns=1)
             self._add(done=1)
@@ -722,6 +729,7 @@ class ClipScan:
     def _train(self, plan: _Plan) -> _Active:
         """Train on up to 2,000 assets that are not queued, and store the classifier where it clears the floor."""
         assert self._environment is not None
+        self._streak = 0
         self._set(phase="training", done=0, total=0)
         queued = {row.asset_id for row in state.suspects(self._config_dir)}
         drawn = self._environment.reads.sample(2 * TRAINING_SAMPLE + len(queued), plan.seed)
@@ -802,6 +810,7 @@ class ClipScan:
 
     def _confirm(self, plan: _Plan, active: _Active, candidates: Mapping[str, str]) -> None:
         """Stage 2: encode each candidate turned four ways, and write its check with its proposal."""
+        self._streak = 0
         self._set(phase="confirming", done=0, total=len(candidates))
         for asset_id, fingerprint in candidates.items():
             found = self._encode(plan, asset_id, as_fetched=False, turns=4)

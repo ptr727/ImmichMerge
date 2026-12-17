@@ -225,6 +225,13 @@ class Library:
         return {str(row[0]): (int(row[1]), row[2]) for row in found}
 
 
+def reference_ids(library: Library) -> list[str]:
+    """The reference assets of the classifier stored for the test model."""
+    row = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2")
+    assert row is not None
+    return [reference["asset_id"] for reference in json.loads(row.reference_json)["assets"]]
+
+
 @pytest.fixture
 def library(tmp_path: Path) -> Library:
     return Library(tmp_path, {5: 90, 6: 180, 7: 270})
@@ -433,26 +440,84 @@ def test_a_reference_answer_that_drifts_retires_the_classifier(library: Library)
     assert library.ml.calls > 4 * clip_scan.TRAINING_MINIMUM
 
 
-def test_fewer_than_three_reference_answers_retire_the_classifier(library: Library) -> None:
+def delete_references(library: Library, count: int) -> None:
+    """Delete the last of the stored classifier's references from the library, as a user's deletes do."""
+    for identifier in reference_ids(library)[-count:]:
+        library.images.failures[identifier] = ImmichError("gone", 404)
+        del library.reads.stored[identifier]
+
+
+def test_a_library_that_lost_every_reference_retires_the_classifier_and_does_not_fail(library: Library) -> None:
     library.run()
     first = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2")
     assert first is not None
-    for reference in json.loads(first.reference_json)["assets"][:3]:
-        library.images.failures[reference["asset_id"]] = ImmichError("gone", 404)
+    assert len(reference_ids(library)) == clip_scan.REFERENCE_COUNT
+    delete_references(library, clip_scan.REFERENCE_COUNT)
     document = library.run()
-    assert document["state"] == "finished"
+    assert (document["state"], document["error"]) == ("finished", None)
     second = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2")
     assert second is not None
     assert second.id != first.id
-    assert document["unscored"] >= 3
+    assert document["unscored"] == clip_scan.REFERENCE_COUNT - clip_scan.REFERENCE_MINIMUM + 1
+
+
+@pytest.mark.parametrize("sampled", [0, clip_scan.MODEL_CHECK_SAMPLE - 1])
+def test_a_skip_beside_the_lost_references_does_not_end_the_scan(tmp_path: Path, sampled: int) -> None:
+    """The last photo of the model check is fetched just before the references, and the first of training just after."""
+    library = Library(tmp_path, count=150)
+    library.run()
+    delete_references(library, clip_scan.REFERENCE_COUNT)
+    skipped = library.reads.sample(clip_scan.MODEL_CHECK_SAMPLE, SEED)[sampled]
+    library.images.failures[skipped] = ImmichError("broken", 500)
+    document = library.run()
+    assert (document["state"], document["error"]) == ("finished", None)
+
+
+def test_the_fewest_reference_answers_allowed_keep_the_classifier(library: Library) -> None:
+    library.run()
+    first = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2")
+    delete_references(library, clip_scan.REFERENCE_COUNT - clip_scan.REFERENCE_MINIMUM)
+    assert library.run()["state"] == "finished"
+    assert state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2") == first
+
+
+def test_candidates_that_fail_after_lost_references_do_not_end_the_scan(library: Library) -> None:
+    library.run()
+    first = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2")
+    lost = clip_scan.REFERENCE_COUNT - clip_scan.REFERENCE_MINIMUM
+    kept = [n for n in range(8, COUNT + 1) if asset_id(n) not in reference_ids(library)]
+    for n in kept[: clip_scan.SKIP_RUN_LIMIT - lost]:
+        library.reads.stored[asset_id(n)] = embedding_of(png(photo(n).transpose(CLOCKWISE[90])))
+        library.images.failures[asset_id(n)] = ImmichError("broken", 500)
+    delete_references(library, lost)
+    document = library.run()
+    assert (document["state"], document["error"]) == ("finished", None)
+    assert document["unscored"] >= clip_scan.SKIP_RUN_LIMIT
+    assert state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2") == first
+
+
+def test_a_classifier_stored_with_five_references_is_replaced_without_checking_them(library: Library) -> None:
+    library.run()
+    first = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2")
+    assert first is not None
+    five = json.loads(first.reference_json)["assets"][:5]
+    with closing(state.open_state(library.config_dir)) as conn, conn:
+        conn.execute("UPDATE clip_classifiers SET reference_json = ?", (json.dumps({"assets": five}),))
+    library.images.fetched.clear()
+    library.scoring_began_at.clear()
+    assert library.run()["state"] == "finished"
+    second = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2")
+    assert second is not None
+    assert second.id != first.id
+    assert len(reference_ids(library)) == clip_scan.REFERENCE_COUNT
+    assert len(library.trained_on()) == second.sample_count
 
 
 def test_a_failed_retrain_leaves_the_old_classifier_in_place(library: Library) -> None:
     library.run()
     first = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2")
     assert first is not None
-    for reference in json.loads(first.reference_json)["assets"][:3]:
-        library.images.failures[reference["asset_id"]] = ImmichError("gone", 404)
+    delete_references(library, clip_scan.REFERENCE_COUNT)
     library.ml.hook = lambda call: (_ for _ in ()).throw(MachineLearningServiceError("down")) if call > 40 else None
     document = library.run()
     assert document["state"] == "failed"
@@ -962,14 +1027,15 @@ def test_a_reference_that_now_carries_an_edit_is_left_out_of_the_median(library:
     library.run()
     first = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2")
     assert first is not None
-    references = [reference["asset_id"] for reference in json.loads(first.reference_json)["assets"]]
-    library.reads.edited_ids = set(references[:2])
+    references = reference_ids(library)
+    spare = clip_scan.REFERENCE_COUNT - clip_scan.REFERENCE_MINIMUM
+    library.reads.edited_ids = set(references[:spare])
     library.ml.calls = 0
     document = library.run()
     assert document["state"] == "finished"
-    assert library.ml.calls == clip_scan.MODEL_CHECK_SAMPLE + 3
+    assert library.ml.calls == clip_scan.MODEL_CHECK_SAMPLE + clip_scan.REFERENCE_MINIMUM
     assert state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2") == first
-    library.reads.edited_ids = set(references[:3])
+    library.reads.edited_ids = set(references[: spare + 1])
     library.run()
     second = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2")
     assert second is not None
