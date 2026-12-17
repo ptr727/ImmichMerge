@@ -51,16 +51,16 @@ describe("useCandidates", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("reports a failure and retries", async () => {
+  it("reports the server's reason for a failure and retries", async () => {
     let fail = true;
     vi.stubGlobal(
       "fetch",
       vi.fn(() =>
-        Promise.resolve(fail ? { ok: false, status: 500, json: () => Promise.resolve({}) } : { ok: true, status: 200, json: () => Promise.resolve(response("a")) }),
+        Promise.resolve(fail ? { ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich\'s database is down"}') } : { ok: true, status: 200, json: () => Promise.resolve(response("a")) }),
       ),
     );
     const { result } = renderHook(() => useCandidates("a"));
-    await waitFor(() => expect(result.current.error).toContain("HTTP 500"));
+    await waitFor(() => expect(result.current.error).toBe("Immich's database is down"));
     fail = false;
     act(() => result.current.retry());
     await waitFor(() => expect(result.current.data?.anchor_id).toBe("a"));
@@ -71,7 +71,7 @@ describe("useCandidates", () => {
 describe("useCandidates when the store is not ready", () => {
   it("asks for the store's state on a 503 and on no other failure", async () => {
     let status = 503;
-    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: false, status, json: () => Promise.resolve({}) })));
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: false, status, text: () => Promise.resolve("{}") })));
     const onNotReady = vi.fn();
     const { result } = renderHook(() => useCandidates("a", onNotReady));
     await waitFor(() => expect(result.current.error).toContain("HTTP 503"));
@@ -165,7 +165,7 @@ describe("usePeople", () => {
   });
 
   it("reports a failed first page", async () => {
-    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) })));
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve("{}") })));
     const { result } = renderHook(() => usePeople(DEFAULT_PEOPLE_QUERY));
     await waitFor(() => expect(result.current.error).toContain("HTTP 500"));
     expect(result.current.total).toBeNull();
@@ -180,7 +180,7 @@ describe("useStore cancel and refresh", () => {
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
       if (url === "/api/store/cancel") {
         state = "cancelled";
-        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(storeBody("loading"))) });
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(storeBody("loading")) });
       }
       void init;
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(storeBody(state)) });
@@ -232,7 +232,7 @@ describe("useStore cancel and refresh", () => {
     const fetchMock = vi.fn((url: string) => {
       if (url === "/api/refresh") {
         polled = "loading";
-        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(storeBody("loading"))) });
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(storeBody("loading")) });
       }
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(storeBody(polled)) });
     });
@@ -328,7 +328,7 @@ describe("useStore cancel and refresh", () => {
         if (refreshOk) polled = "loading";
         return Promise.resolve(
           refreshOk
-            ? { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(storeBody("loading"))) }
+            ? { ok: true, status: 200, json: () => Promise.resolve(storeBody("loading")) }
             : { ok: false, status: 500, text: () => Promise.resolve(JSON.stringify({ detail: "the source is unreachable" })) },
         );
       }
@@ -382,7 +382,13 @@ describe("useStore cancel and refresh", () => {
     let up = true;
     vi.stubGlobal(
       "fetch",
-      vi.fn(() => Promise.resolve(up ? { ok: true, status: 200, json: () => Promise.resolve(storeBody("ready")) } : { ok: false, status: 502, text: () => Promise.resolve("{}") })),
+      vi.fn((url: string) =>
+        Promise.resolve(
+          up
+            ? { ok: true, status: 200, json: () => Promise.resolve(storeBody("ready")) }
+            : { ok: false, status: 502, text: () => Promise.resolve(JSON.stringify({ detail: url === "/api/refresh" ? "the refresh failed" : "the store read failed" })) },
+        ),
+      ),
     );
     const { result } = renderHook(() => useStore());
     await waitFor(() => expect(result.current.data?.state).toBe("ready"));
@@ -392,9 +398,9 @@ describe("useStore cancel and refresh", () => {
       outcome = await result.current.refresh();
     });
     expect(outcome?.status).toBeNull();
-    expect(outcome?.error).toContain("502");
+    expect(outcome?.error).toBe("the refresh failed");
     expect(result.current.data?.state).toBe("ready");
-    expect(result.current.error).toContain("/api/store");
+    expect(result.current.error).toBe("the store read failed");
   });
 });
 
@@ -438,7 +444,7 @@ describe("useMergePolling", () => {
     let fail = true;
     vi.stubGlobal(
       "fetch",
-      vi.fn(() => Promise.resolve(fail ? { ok: false, status: 500, json: () => Promise.resolve({}) } : { ok: true, status: 200, json: () => Promise.resolve(doc("running")) })),
+      vi.fn(() => Promise.resolve(fail ? { ok: false, status: 500, text: () => Promise.resolve("{}") } : { ok: true, status: 200, json: () => Promise.resolve(doc("running")) })),
     );
     const { result } = renderHook(() => useMergePolling("7", () => undefined));
     await act(() => vi.advanceTimersByTimeAsync(MERGE_POLL_MS));
@@ -482,11 +488,11 @@ describe("useCurrentRunPolling", () => {
   it("drops a failed read's error once its poll stops, so a restarted poll does not show it", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(() => Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}), text: () => Promise.resolve("{}") })),
+      vi.fn(() => Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve("{}") })),
     );
     const onCurrent = vi.fn();
     const polled = renderHook(({ active }) => useCurrentRunPolling(active, onCurrent), { initialProps: { active: true } });
-    await waitFor(() => expect(polled.result.current).toBe("Request to /api/merge/current failed with HTTP 500"), { timeout: 3000 });
+    await waitFor(() => expect(polled.result.current).toBe("The server answered HTTP 500"), { timeout: 3000 });
     polled.rerender({ active: false });
     expect(polled.result.current).toBeNull();
     polled.rerender({ active: true });

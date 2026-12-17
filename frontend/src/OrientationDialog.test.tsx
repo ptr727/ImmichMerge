@@ -87,7 +87,6 @@ function run(patch: Partial<OrientationRun> = {}): OrientationRun {
   };
 }
 
-// A fetch answer both readers take: getJson reads json(), and the detailed readers read text().
 const answer = (status: number, body: unknown) =>
   Promise.resolve({ ok: status < 300, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
 

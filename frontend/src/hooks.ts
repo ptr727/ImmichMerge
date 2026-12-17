@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { ApiError, HttpError, getJson, isAbort, isNotFound, messageOf, postJson } from "./api";
+import { ApiError, getJson, isAbort, isNotFound, messageOf, postJson } from "./api";
 import { isCurrentResponse } from "./logic";
 import { shortId } from "./merge";
 import { PEOPLE_PAGE, missingPages, pagesForRange, peopleUrl, queryKey } from "./people";
@@ -155,7 +155,7 @@ export function useCandidates(anchor: string | null, onNotReady?: () => void): C
       (error: unknown) => {
         if (isAbort(error) || current.current !== anchor) return;
         setState((previous) => ({ data: previous.data, error: messageOf(error), settled: anchor }));
-        if (error instanceof HttpError && error.status === 503) onNotReady?.();
+        if (error instanceof ApiError && error.status === 503) onNotReady?.();
       },
     );
     return () => controller.abort();
