@@ -37,6 +37,11 @@ def turn_label(degrees_clockwise: int) -> int:
     return ((360 - degrees_clockwise) % 360) // 90
 
 
+def turn_labels(photos: int) -> NDArray[np.int64]:
+    """The labels of `photos` upright photos, each turned as `turned_pngs` turns it, in that order."""
+    return np.tile(np.array([turn_label(90 * r) for r in range(QUARTER_TURNS)], dtype=np.int64), photos)
+
+
 def normalize_rows(embeddings: NDArray[np.floating]) -> Matrix:
     """Each row scaled to unit length, a zero row staying zero.
 

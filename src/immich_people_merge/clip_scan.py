@@ -32,7 +32,7 @@ from immich_people_merge.clip_detector import (
     median_cosine,
     split_assets,
     train,
-    turn_label,
+    turn_labels,
     turned_pngs,
 )
 from immich_people_merge.face_settings import lookup
@@ -745,11 +745,10 @@ class ClipScan:
             raise _EndedError(FINISHED, f"Only {len(ids)} assets could be encoded, too few to train on")
         by_id = dict(zip(ids, views, strict=True))
         training, held = split_assets(ids, plan.seed)
-        labels = np.array([turn_label(90 * turned) for turned in range(4)], dtype=np.int64)
 
         def features(assets: Sequence[str]) -> tuple[NDArray[np.float32], NDArray[np.int64]]:
             matrix = np.stack([np.stack(by_id[asset]) for asset in assets]).reshape(-1, plan.dimension)
-            return matrix, np.tile(labels, len(assets))
+            return matrix, turn_labels(len(assets))
 
         classifier = train(*features(training))
         accuracy = classifier.accuracy(*features(held))

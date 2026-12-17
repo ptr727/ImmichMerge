@@ -36,7 +36,7 @@ from immich_people_merge.clip_detector import (
     median_cosine,
     split_assets,
     train,
-    turn_label,
+    turn_labels,
 )
 from immich_people_merge.clip_scan import (
     CLASSIFIER_FLOOR,
@@ -157,11 +157,6 @@ def load_classifier(path: Path) -> SuppliedClassifier:
             return SuppliedClassifier(str(held["model"]), TurnClassifier(held["weights"], held["bias"]))
     except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile) as error:
         raise ValueError(f"{path} is not a classifier file: {error}") from error
-
-
-def turn_labels(photos: int) -> NDArray[np.int64]:
-    """The labels of `photos` upright photos, each turned clockwise by 0, 90, 180, and 270 degrees in that order."""
-    return np.tile(np.array([turn_label(90 * r) for r in range(4)], dtype=np.int64), photos)
 
 
 def score(

@@ -32,13 +32,20 @@ from typing import cast
 
 import httpx
 import numpy as np
-from clip_spike import Scores, percent, render_scores, score, turn_labels, write_report
+from clip_spike import Scores, bare_model, percent, render_scores, score, write_report
 from numpy.typing import NDArray
 from PIL import Image
 from tier2_corpus import cache_dir, replace_file
 
 from immich_people_merge import interrupt
-from immich_people_merge.clip_detector import TurnClassifier, choose_turn, cosine_rows, split_assets, train
+from immich_people_merge.clip_detector import (
+    TurnClassifier,
+    choose_turn,
+    cosine_rows,
+    split_assets,
+    train,
+    turn_labels,
+)
 from immich_people_merge.clip_scan import (
     MODEL_CHECK_FLOOR,
     SKIP_RUN_LIMIT,
@@ -56,6 +63,7 @@ DEFAULT_UPRIGHT = 5000
 DEFAULT_WORKERS = 4
 PROGRESS_EVERY = 100
 EXIF_ORIENTATION = 0x0112
+TURNED_BY_EXIF = "EXIF orientation"
 
 
 class StepError(Exception):
@@ -118,7 +126,7 @@ def write_photos(path: Path, photos: Sequence[Photo]) -> None:
 
 
 def read_photos(path: Path) -> list[Photo]:
-    """The photo list, refusing one with other fields, a repeated id, or a photo under another license."""
+    """The photo list, refusing one with other fields, a repeated id, or an id unfit for a path."""
     try:
         photos = [Photo(**json.loads(line)) for line in path.read_text(encoding="utf-8").splitlines()]
     except (ValueError, TypeError) as error:
@@ -126,16 +134,12 @@ def read_photos(path: Path) -> list[Photo]:
     if len({photo.image_id for photo in photos}) != len(photos):
         raise StepError(f"{path} lists a photo twice")
     for photo in photos:
-        if photo.license != LICENSE or photo.turn not in (0, 90, 180, 270):
-            raise StepError(f"{path} lists {photo.image_id} with another license or turn")
         if not photo.image_id.isalnum() or not photo.subset.isalnum():
             raise StepError(f"{path} lists an id or a subset that is not letters and digits")
     return photos
 
 
 def embedding_path(embeddings: Path, model: str, image_id: str) -> Path:
-    if Path(model).name != model:
-        raise StepError(f"{model!r} is not a CLIP model name")
     return embeddings / model / f"{image_id}.npy"
 
 
@@ -170,7 +174,7 @@ def check_orientation(image: bytes) -> None:
     except (OSError, ValueError, SyntaxError, struct.error, Image.DecompressionBombError) as error:
         raise AssetSkippedError("undecodable photo") from error
     if orientation not in (0, 1):
-        raise AssetSkippedError("EXIF orientation")
+        raise AssetSkippedError(TURNED_BY_EXIF)
 
 
 def encode_photos(
@@ -185,6 +189,8 @@ def encode_photos(
 
     A photo that fails on its own is skipped, and a failure of a service ends the run with `StepError`.
     So do ten skips in a row, in the order the photos finish.
+    A skip for the EXIF orientation is not counted among those, since it says nothing of a service.
+    A resumed run meets every earlier one of them first, so counting them would end it.
     """
 
     def work(photo: Photo) -> None:
@@ -206,7 +212,7 @@ def encode_photos(
                 in_a_row = 0
             except AssetSkippedError as skip:
                 skipped[skip.reason] += 1
-                in_a_row += 1
+                in_a_row += skip.reason != TURNED_BY_EXIF
                 if in_a_row >= SKIP_RUN_LIMIT:
                     raise StepError(f"{SKIP_RUN_LIMIT} photos in a row were skipped, so the run ends") from skip
             except ScanEndedError as error:
@@ -306,7 +312,6 @@ def run_select(args: argparse.Namespace) -> None:
 def run_encode(args: argparse.Namespace) -> None:
     photos = read_photos(args.photos)[: args.limit]
     embeddings = args.embeddings_dir or args.cache_dir / "embeddings"
-    embedding_path(embeddings, args.model, "check")
     ml = MachineLearningClient(args.ml_url)
 
     def progress(done: int, total: int) -> None:
@@ -395,7 +400,7 @@ def build_parser() -> argparse.ArgumentParser:
     listing = argparse.ArgumentParser(add_help=False)
     listing.add_argument("--photos", type=Path, required=True, help="the photo list")
     cached = argparse.ArgumentParser(add_help=False, parents=[listing])
-    cached.add_argument("--model", required=True, help="the CLIP model name, as Immich names it")
+    cached.add_argument("--model", type=bare_model, required=True, help="the CLIP model name, as Immich names it")
     cached.add_argument("--cache-dir", type=Path, default=cache_dir(), help="the cache (default %(default)s)")
     cached.add_argument("--embeddings-dir", type=Path, help="where the encodes are kept, else under the cache")
 

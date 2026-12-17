@@ -125,7 +125,6 @@ def test_the_photo_list_reads_back_and_a_bad_one_is_refused(script: ModuleType, 
         ("image_id,subset\n", "not a photo list"),
         (good.replace("a2", "a1"), "twice"),
         (good.replace("a2", "../a2"), "letters and digits"),
-        (good.replace(script.LICENSE, "https://example/other"), "another license"),
     ):
         path.write_text(bad, encoding="utf-8")
         with pytest.raises(script.StepError, match=reason):
@@ -190,6 +189,26 @@ def test_encoding_skips_a_photo_that_fails_alone_and_resumes(script: ModuleType,
     loaded, turns = script.load_turns(photos, lambda image_id: tmp_path / f"{image_id}.npy")
     assert [p.image_id for p in loaded] == ["a1", "a4"]
     assert turns.shape == (2, 4, 3)
+
+
+def test_a_run_resumes_past_many_photos_with_an_exif_orientation(script: ModuleType, tmp_path: Path) -> None:
+    photos = [photo(script, f"a{i:02d}") for i in range(13)]
+    skipped = script.encode_photos(
+        photos,
+        lambda p: jpeg(None if p.image_id == "a12" else 6),
+        lambda _image: np.ones(3, dtype=np.float32),
+        lambda image_id: tmp_path / f"{image_id}.npy",
+        1,
+    )
+    assert skipped == {"EXIF orientation": 12}
+    assert [p.name for p in tmp_path.iterdir()] == ["a12.npy"]
+
+
+@pytest.mark.parametrize("command", ["encode", "train", "compare"])
+def test_the_owner_prefix_of_a_model_name_is_dropped(script: ModuleType, command: str) -> None:
+    more = {"encode": ["--ml-url", "http://ml.example"], "train": ["--out", "c.npz"], "compare": ["--other-dir", "o"]}
+    arguments = [command, "--photos", "p.jsonl", "--model", f"immich-app/{MODEL}", *more[command]]
+    assert script.build_parser().parse_args(arguments).model == MODEL
 
 
 @pytest.mark.parametrize(
