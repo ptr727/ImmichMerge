@@ -441,8 +441,8 @@ def test_a_reference_answer_that_drifts_retires_the_classifier(library: Library)
 
 
 def delete_references(library: Library, count: int) -> None:
-    """Delete the first of the stored classifier's references from the library, as a user's deletes do."""
-    for identifier in reference_ids(library)[:count]:
+    """Delete the last of the stored classifier's references from the library, as a user's deletes do."""
+    for identifier in reference_ids(library)[-count:]:
         library.images.failures[identifier] = ImmichError("gone", 404)
         del library.reads.stored[identifier]
 
@@ -478,6 +478,21 @@ def test_the_fewest_reference_answers_allowed_keep_the_classifier(library: Libra
     first = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2")
     delete_references(library, clip_scan.REFERENCE_COUNT - clip_scan.REFERENCE_MINIMUM)
     assert library.run()["state"] == "finished"
+    assert state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2") == first
+
+
+def test_candidates_that_fail_after_lost_references_do_not_end_the_scan(library: Library) -> None:
+    library.run()
+    first = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2")
+    lost = clip_scan.REFERENCE_COUNT - clip_scan.REFERENCE_MINIMUM
+    kept = [n for n in range(8, COUNT + 1) if asset_id(n) not in reference_ids(library)]
+    for n in kept[: clip_scan.SKIP_RUN_LIMIT - lost]:
+        library.reads.stored[asset_id(n)] = embedding_of(png(photo(n).transpose(CLOCKWISE[90])))
+        library.images.failures[asset_id(n)] = ImmichError("broken", 500)
+    delete_references(library, lost)
+    document = library.run()
+    assert (document["state"], document["error"]) == ("finished", None)
+    assert document["unscored"] >= clip_scan.SKIP_RUN_LIMIT
     assert state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "3.4.2") == first
 
 

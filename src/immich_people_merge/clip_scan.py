@@ -699,7 +699,7 @@ class ClipScan:
 
         The check stops once too few references are left to reach REFERENCE_MINIMUM, as with a classifier stored with
         five. That takes fewer failures than SKIP_RUN_LIMIT, so lost references retrain rather than end every scan.
-        So this check and the training after it each count their skips in a row from zero.
+        So each phase of a scan counts its skips in a row from zero.
         """
         self._streak = 0
         row = state.clip_classifier(self._config_dir, plan.model, plan.version)
@@ -810,6 +810,7 @@ class ClipScan:
 
     def _confirm(self, plan: _Plan, active: _Active, candidates: Mapping[str, str]) -> None:
         """Stage 2: encode each candidate turned four ways, and write its check with its proposal."""
+        self._streak = 0
         self._set(phase="confirming", done=0, total=len(candidates))
         for asset_id, fingerprint in candidates.items():
             found = self._encode(plan, asset_id, as_fetched=False, turns=4)
