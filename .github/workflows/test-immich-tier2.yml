@@ -44,6 +44,7 @@ jobs:
         with:
           path: ~/.cache/immich-people-merge/tier2-corpus
           key: tier2-corpus-${{ hashFiles('tests/tier2/corpus.json') }}
+          restore-keys: tier2-corpus-
       - name: Run Tier 2 suite step
         env:
           IMMICH_VERSION: ${{ matrix.immich }}

@@ -1213,6 +1213,8 @@ It is torn down after the run.
 - `uv run python scripts/tier2_corpus.py fetch` downloads and verifies the corpus alone.
   Images live in `${XDG_CACHE_HOME:-$HOME/.cache}/immich-people-merge/tier2-corpus`, one file per SHA-256.
   Wikimedia answers a burst of requests with a 429, so the fetch waits out `Retry-After`, and a cold cache can take minutes.
+  The workflow falls back to the images an earlier manifest cached, so a manifest edit downloads only what is missing.
+  Wikimedia has served a hosted runner other bytes for a photo whose rendering was unchanged elsewhere, which fails its check.
   The manifest holds 50 images of 9 identities, 45 single-person portraits and 5 group shots.
   Each is a United States government work whose Commons file page carries a PD-USGov template.
   Most URLs name Wikimedia's 1280 pixel rendering of the original, since originals are throttled much harder than renderings.
