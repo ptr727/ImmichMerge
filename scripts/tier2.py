@@ -31,12 +31,15 @@ from typing import Any, cast
 
 import httpx
 import psycopg
+from PIL import ExifTags, Image
 
 from immich_people_merge import interrupt
 from immich_people_merge.immich_client import MachineLearningServiceError, choose_ml_url
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tests"))
 import tier2_corpus
+from synthetic_images import UNDO_ORIENTATION
 
 ROOT = Path(__file__).resolve().parent.parent
 TIER2_DIR = ROOT / "tests" / "tier2"
@@ -266,6 +269,7 @@ class Library:
     assets: dict[str, str] = field(default_factory=lambda: {})
     identities: dict[str, dict[str, Any]] = field(default_factory=lambda: {})
     portraits: dict[str, str] = field(default_factory=lambda: {})
+    exif_photos: dict[str, dict[str, Any]] = field(default_factory=lambda: {})
     owner_id: str = ""
 
 
@@ -331,6 +335,21 @@ def create_admin(immich: Immich) -> None:
 def create_tool_key(immich: Immich) -> str:
     created = immich.post("/api/api-keys", {"name": "tier2-tool", "permissions": TOOL_KEY_PERMISSIONS})
     return str(created["secret"])
+
+
+def store_exif_photos(corpus: tier2_corpus.Corpus, paths: dict[str, Path], folder: Path) -> dict[str, Path]:
+    """Write a copy of each image the manifest gives an EXIF orientation, with its pixels turned to match."""
+    written: dict[str, Path] = {}
+    for image in corpus.images:
+        if image.exif_orientation is None:
+            continue
+        with Image.open(paths[image.key]) as upright:
+            exif = Image.Exif()
+            exif[ExifTags.Base.Orientation] = image.exif_orientation
+            written[image.key] = folder / f"{image.key}.jpg"
+            stored = upright.transpose(UNDO_ORIENTATION[image.exif_orientation])
+            stored.save(written[image.key], "JPEG", quality=95, exif=exif)
+    return written
 
 
 def upload(immich_url: str, token: str, image: tier2_corpus.CorpusImage, path: Path) -> str:
@@ -472,6 +491,32 @@ def name_clusters(
     return named
 
 
+def split_identity(connection: Callable[[], psycopg.Connection[Any]], immich: Immich, library: Library) -> None:
+    """Move half the portrait faces of the identity whose named person holds the most to a new person.
+
+    Recognition leaves few identities split when it needs several faces per person, and on some runs none.
+    The ranking and merge tests need one, so the driver makes one through Immich's own routes.
+    """
+    label = max(library.identities, key=lambda name: (library.identities[name]["faces"], name))
+    person = library.identities[label]["person_id"]
+    portraits = [library.assets[key] for key, identity in library.portraits.items() if identity == label]
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            'SELECT id::text FROM asset_face WHERE "deletedAt" IS NULL AND "personGroupId" = %s::uuid '
+            'AND "assetId" = ANY(%s::uuid[]) ORDER BY id',
+            (person, portraits),
+        )
+        faces = [str(row[0]) for row in cur.fetchall()]
+    moved = faces[: len(faces) // 2]
+    if not moved:
+        raise HarnessError("no identity's named person holds two portrait faces, so none can be split")
+    created = str(immich.post("/api/people", {})["id"])
+    for face in moved:
+        immich.put(f"/api/faces/{created}", {"id": face})
+    library.identities[label]["faces"] -= len(moved)
+    log(f"identity {label}: moved {len(moved)} of {len(faces)} portrait faces to new person {created[:8]}")
+
+
 def run_suite(library: Library, pytest_args: list[str], state_path: Path, timeout: float) -> int:
     state_path.write_text(
         json.dumps(
@@ -481,6 +526,7 @@ def run_suite(library: Library, pytest_args: list[str], state_path: Path, timeou
                 "min_faces": library.min_faces,
                 "assets": library.assets,
                 "portraits": library.portraits,
+                "exif_photos": library.exif_photos,
                 "owner_id": library.owner_id,
                 "key_permissions": TOOL_KEY_PERMISSIONS,
                 "identities": library.identities,
@@ -577,12 +623,24 @@ def one_run(
             raise HarnessError(f"the server reports {reported}, not {spec.reported}")
         library = Library(spec, min_faces, immich_url, database_url, ml_url, create_tool_key(immich))
         library.owner_id = str(immich.get("/api/users/me")["id"])
-        library.assets = upload_corpus(immich, corpus, paths)
+        library.exif_photos = {
+            image.key: {
+                "orientation": image.exif_orientation,
+                "face_center": image.face_center,
+                "upright": str(paths[image.key]),
+            }
+            for image in corpus.images
+            if image.exif_orientation is not None
+        }
+        with tempfile.TemporaryDirectory(prefix="ipm-tier2-exif-") as turned:
+            library.assets = upload_corpus(immich, corpus, {**paths, **store_exif_photos(corpus, paths, Path(turned))})
         log(f"uploaded {len(library.assets)} images")
         drain = Drain(immich, connect, len(library.assets))
         wait_until("detection, recognition, and smart search to drain", drain, args.drain_timeout, interval=5.0)
         library.portraits = {image.key: image.identities[0] for image in corpus.images if image.is_portrait}
         library.identities = name_clusters(connect, immich, corpus, library.assets)
+        if min_faces > 1:
+            split_identity(connect, immich, library)
         with tempfile.TemporaryDirectory(prefix="ipm-tier2-state-") as scratch:
             code = run_suite(library, args.pytest_args, Path(scratch) / "corpus-state.json", args.suite_timeout)
     except KeyboardInterrupt:

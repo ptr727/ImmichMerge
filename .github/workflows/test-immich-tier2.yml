@@ -8,7 +8,6 @@ name: Test Immich Tier 2 action
 on:
   workflow_dispatch:
   schedule:
-    # Weekly (Mon 04:00 UTC), so a new Immich image or a removed corpus link is found within a week.
     - cron: '0 4 * * MON'
 
 concurrency:
@@ -44,6 +43,7 @@ jobs:
         with:
           path: ~/.cache/immich-people-merge/tier2-corpus
           key: tier2-corpus-${{ hashFiles('tests/tier2/corpus.json') }}
+          restore-keys: tier2-corpus-
       - name: Run Tier 2 suite step
         env:
           IMMICH_VERSION: ${{ matrix.immich }}

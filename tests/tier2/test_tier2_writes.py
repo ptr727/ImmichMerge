@@ -13,7 +13,6 @@ from conftest import Tier2, finished, portrait_people
 from immich_people_merge import state
 from immich_people_merge.immich_client import ImmichClient
 from immich_people_merge.merge import MergeEnvironment, MergeManager
-from immich_people_merge.postgres_source import PostgresSource
 from immich_people_merge.workbench import Workbench
 
 
@@ -24,13 +23,6 @@ def server_version_or_none(tier2: Tier2) -> str | None:
         return client.server_version_or_none()
     finally:
         client.close()
-
-
-@pytest.fixture
-def workbench(tier2: Tier2) -> Workbench:
-    loaded = Workbench(PostgresSource(tier2.database_url, tier2.owner_id))
-    assert loaded.load().state == "ready"
-    return loaded
 
 
 @pytest.fixture

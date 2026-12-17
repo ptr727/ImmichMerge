@@ -20,15 +20,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
+import numpy as np
 import psycopg
 import pytest
+from numpy.typing import NDArray
+from PIL import Image
 from support import run_end
 
 from immich_people_merge.immich_client import ImmichClient
+from immich_people_merge.postgres_source import PostgresSource
+from immich_people_merge.workbench import Workbench
 
 HERE = Path(__file__).parent
 WAIT_SECONDS = 120.0
 WAIT_INTERVAL = 0.5
+COMPARE_EDGE = 64
 REQUIRED = (
     "PEOPLEMERGE_TEST_IMMICH_URL",
     "PEOPLEMERGE_TEST_API_KEY",
@@ -85,6 +91,11 @@ class Tier2:
         return cast("dict[str, str]", self.state["portraits"])
 
     @property
+    def exif_photos(self) -> dict[str, dict[str, Any]]:
+        """Each image uploaded with turned pixels: its EXIF `orientation`, its `face_center`, and its `upright` file."""
+        return cast("dict[str, dict[str, Any]]", self.state["exif_photos"])
+
+    @property
     def key_permissions(self) -> list[str]:
         return cast("list[str]", self.state["key_permissions"])
 
@@ -128,9 +139,30 @@ def db(tier2: Tier2) -> Iterator[psycopg.Connection[Any]]:
         yield conn
 
 
+@pytest.fixture
+def workbench(tier2: Tier2) -> Workbench:
+    loaded = Workbench(PostgresSource(tier2.database_url, tier2.owner_id))
+    assert loaded.load().state == "ready"
+    return loaded
+
+
 def finished(get: Callable[[str], dict[str, Any] | None], run_id: str) -> dict[str, Any]:
     """A run's last document, waiting for it as long as a real Immich may take."""
     return run_end(lambda: get(run_id), WAIT_SECONDS, WAIT_INTERVAL)
+
+
+def pixels(image: Image.Image) -> NDArray[np.float64]:
+    return np.asarray(image.resize((COMPARE_EDGE, COMPARE_EDGE), Image.Resampling.BOX), dtype=np.float64)
+
+
+def turn_errors(before: Image.Image, after: Image.Image) -> dict[int, float]:
+    """The mean pixel error of each clockwise turn of one grayscale picture against another.
+
+    numpy's `rot90` with a negative count turns clockwise.
+    It stands apart from the app's own transposes, so an error in those cannot hide one in the direction.
+    """
+    first, second = pixels(before), pixels(after)
+    return {turn: float(np.abs(np.rot90(first, -turn // 90) - second).mean()) for turn in (0, 90, 180, 270)}
 
 
 def portrait_people(db: psycopg.Connection[Any], tier2: Tier2) -> dict[str, set[str]]:

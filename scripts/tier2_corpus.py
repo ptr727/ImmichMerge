@@ -45,6 +45,8 @@ class CorpusImage:
     kind: str
     identities: tuple[str, ...]
     year: int | None
+    exif_orientation: int | None = None
+    face_center: tuple[float, float] | None = None
 
     @property
     def extension(self) -> str:
@@ -80,6 +82,8 @@ def load_manifest(path: Path = MANIFEST) -> Corpus:
             kind=str(item["kind"]),
             identities=tuple(cast("list[str]", item["identities"])),
             year=int(item["year"]) if item.get("year") else None,
+            exif_orientation=item.get("exif_orientation"),
+            face_center=(item["face_center"][0], item["face_center"][1]) if "exif_orientation" in item else None,
         )
         unknown = [label for label in image.identities if label not in identities]
         if unknown or not image.license or not image.source_page or image.kind not in ("portrait", "group"):

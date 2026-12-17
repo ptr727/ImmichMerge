@@ -1213,6 +1213,8 @@ It is torn down after the run.
 - `uv run python scripts/tier2_corpus.py fetch` downloads and verifies the corpus alone.
   Images live in `${XDG_CACHE_HOME:-$HOME/.cache}/immich-people-merge/tier2-corpus`, one file per SHA-256.
   Wikimedia answers a burst of requests with a 429, so the fetch waits out `Retry-After`, and a cold cache can take minutes.
+  The workflow falls back to the images an earlier manifest cached, so a manifest edit downloads only what is missing.
+  Wikimedia has served a hosted runner other bytes for a photo whose rendering was unchanged elsewhere, which fails its check.
   The manifest holds 50 images of 9 identities, 45 single-person portraits and 5 group shots.
   Each is a United States government work whose Commons file page carries a PD-USGov template.
   Most URLs name Wikimedia's 1280 pixel rendering of the original, since originals are throttled much harder than renderings.
@@ -1226,8 +1228,14 @@ It is torn down after the run.
   A face or smart search job that ran before the service answered would end at 3.x recorded as completed, with no row.
   It sets recognition to a maximum distance of 0.3 with the minimum faces under test.
   It also turns off OCR and duplicate detection, and leaves CLIP on so `smart_search` holds a row for every asset (section 14, CLIP Detector).
-  It then uploads the corpus, and waits until every queue is idle and the face and embedding counts hold still.
+  It then uploads the corpus.
+  The manifest gives three portraits an `exif_orientation` of 3, 6, and 8.
+  The driver uploads those with their pixels turned and the EXIF orientation that turns them back.
+  It waits until every queue is idle and the face and embedding counts hold still.
   It names one person per identity, the one holding most faces from that identity's single-person portraits.
+  At minimum faces 3, recognition can leave no identity split, so the driver always splits one itself.
+  It moves half the portrait faces of the identity whose named person holds the most to a new person.
+  The ranking and merge tests therefore always have a second person to find.
   Every wait is bounded and ends as met, timed out, or the check failing, and the driver logs which.
 - The suite is `pytest -m tier2` over `tests/tier2`.
   It is skipped unless the driver's environment is set, so an ordinary `pytest` run never needs Docker.
@@ -1235,16 +1243,22 @@ It is torn down after the run.
   The suite builds `PostgresSource` with the admin's user id as the owner, and runs its real merge and loose-face assignment through `MergeManager` and `ImmichClient`.
   After the merge, a `Workbench` refresh shows the merged people gone and their faces on the anchor.
   The driver also runs the database-gated tests of the ordinary suite against the stack, since they read `PEOPLEMERGE_TEST_DATABASE_URL`.
+- The crop test asks the app for the face crop of each of those three portraits.
+  The stored box has to lie where the face is in the upright photo.
+  The crop has to match that part of the photo, the right way up.
 - The ranking test searches from each named person at the default cap of 0.6 and measures how many of the identity's other people it finds.
   Measured on 3.4.2 and `v4.0.0-rc.0`, at minimum faces 1 the recall is 0.73 to 0.75 and the precision is 1.0 over 9 identities.
   No person of another identity ranks above one of the same identity.
   On `v4.0.0-rc.1` at minimum faces 1 the recall is 0.671 and the precision is 1.0 over 8 identities, with no inversions.
   At minimum faces 3 on `v4.0.0-rc.1` the measurement covers one identity, with recall 1.0 and precision 1.0.
-  At minimum faces 3 few identities keep a second person holding only their own portraits, so the measurement covers one identity.
+  At minimum faces 3 few identities keep a second person holding only their own portraits, so the measurement covers few.
+  It always covers the split the driver makes.
   The test asserts that no inversion occurs and that recall and precision exceed 0.5.
 - With CLIP on, each version's job runs both settings in under five minutes on a hosted runner, image pulls and server start included.
   The drain, which now waits for smart search too, took about 65 seconds per project.
 - `.github/workflows/test-immich-tier2.yml` runs one job per version on `workflow_dispatch` and weekly.
+  The weekly run finds a break that a changed image brings within a week.
+  It does not notice a photo removed from Wikimedia while a cache still holds it.
 
 ### Tier 3: A Disposable Copy of a Real Library, Dry-Run
 
@@ -1367,6 +1381,8 @@ No `v4.0.0` tag existed yet.
   `edited` defaults to false and returns the unedited image, and true returns the image with the asset's edits applied.
   Which of the two a face box maps onto by scaling depends on the asset's rotate edit (section 5 Images).
   `fullsize` may answer with a redirect to `/assets/{id}/original`, which needs `asset.download`.
+  The original keeps its EXIF orientation, which a reader of its pixels has to apply.
+  `thumbnail` and `preview` are already upright.
   An unknown asset answers 400.
 - **`PUT /faces/{personId}` needs `face.update`** and returns the person's DTO.
   An unknown person or face answers 400 "Not found or no ... access".
@@ -1410,7 +1426,8 @@ No `v4.0.0` tag existed yet.
   Public photos measured all three common models, and a classifier trained on them is untested on a library (section 14, Shipped Classifiers).
   Also whether a hardware-accelerated build of the service stays above the model check's 0.98 floor against rows another build wrote.
   Also stage 1's recall and stage 2's angle choice on a library's own mis-rotated photos, since the spike stood in for them with turned copies.
-- **Box scaling onto real images** in Tier 2, on `preview` and `fullsize`, including rotated and edited assets.
+- **Box scaling onto real images** in Tier 2, on `fullsize`, and on `preview` for edited assets.
+  Tier 2 covers the crop from `preview` on photos with an EXIF orientation (section 8).
 - **`fullsize` availability** for formats a browser cannot display from `original`.
 - **Immich's known merge race reports** (issues #31871, #29587, #31507) before choosing the chunk size.
 - **The Orientation tab's Immich behavior on a real asset**, in Tier 2.

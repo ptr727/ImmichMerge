@@ -6,9 +6,12 @@ import subprocess
 import sys
 from collections.abc import Generator
 from pathlib import Path
+from typing import Any
 
 import httpx
+import numpy as np
 import pytest
+from PIL import Image, ImageOps
 from support import default_signals
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -32,7 +35,8 @@ directory = Path(sys.argv[1])
 
 def block(_self, _target):
     print("ready", flush=True)
-    time.sleep(60)
+    for _ in range(1200):
+        time.sleep(0.05)
 
 Path.replace = block
 sys.exit(interrupt.run_interruptible(lambda: (tier2_corpus.fetch_image(image, directory), 0)[1], "tier2_corpus"))
@@ -49,7 +53,8 @@ marker = Path(sys.argv[1])
 
 def block(seconds):
     print("ready", flush=True)
-    time.sleep(seconds)
+    for _ in range(int(seconds * 20)):
+        time.sleep(0.05)
 
 def up(_self):
     {up}
@@ -72,7 +77,11 @@ SIGNAL_IN_TEARDOWN = TIER2_DRIVER.format(
 
 
 def signal_driver(code: str, argument: Path, sent: signal.Signals) -> tuple[int, str, str]:
-    """Run the driver with default signal dispositions, wait for it to say ready, signal it, and return its end."""
+    """Run the driver with default signal dispositions, wait for it to say ready, signal it, and return its end.
+
+    The drivers sleep in short steps after `ready`. Python only notes a signal that lands just before a sleep starts,
+    so one long sleep would run on past the timeout here.
+    """
     process = subprocess.Popen(
         [sys.executable, "-c", code, str(argument)],
         stdout=subprocess.PIPE,
@@ -296,3 +305,84 @@ def test_a_machine_learning_wait_that_times_out_names_the_services_reason(monkey
     with pytest.raises(tier2.HarnessError, match=r"timed out.*answered HTTP 503 to its ping"):
         tier2.wait_until("the service", lambda: tier2.ml_ready("http://ml.example.invalid:3003", transport), 0.05, 0.01)
     assert len(calls) >= 2
+
+
+def test_each_exif_photo_is_stored_turned_and_reads_upright_by_its_orientation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    tier2 = importlib.import_module("tier2")
+    corpus = tier2.tier2_corpus.load_manifest()
+    orientations = {image.key: image.exif_orientation for image in corpus.images if image.exif_orientation}
+    assert sorted(orientations.values()) == [3, 6, 8]
+    upright = Image.new("L", (160, 240), 0)
+    upright.paste(255, (0, 0, 80, 60))
+    source = tmp_path / "upright.png"
+    upright.save(source)
+    written = tier2.store_exif_photos(corpus, dict.fromkeys(orientations, source), tmp_path)
+    assert set(written) == set(orientations)
+    for key, path in written.items():
+        with Image.open(path) as stored:
+            assert stored.getexif()[0x0112] == orientations[key]
+            assert np.asarray(stored)[10, 10] < 128
+            shown = np.asarray(ImageOps.exif_transpose(stored))
+        assert shown.shape == (240, 160)
+        corners = [bool(shown[y, x] > 128) for x, y in ((20, 20), (140, 20), (20, 220), (140, 220))]
+        assert corners == [True, False, False, False]
+
+
+class FakeFaces(FakeStack):
+    """Answers the face query with a person's faces, and records each write."""
+
+    def __init__(self, faces: list[str]) -> None:
+        super().__init__((0, 0, 0))
+        self.faces = faces
+        self.writes: list[tuple[str, object]] = []
+
+    def execute(self, sql: str, params: tuple[object, ...] = ()) -> None:
+        self.last, self.params = sql, params
+
+    def fetchall(self) -> list[tuple[str]]:
+        return [(face,) for face in self.faces]
+
+    def post(self, path: str, body: object) -> dict[str, str]:
+        self.writes.append((path, body))
+        return {"id": "new-person"}
+
+    def put(self, path: str, body: object) -> None:
+        self.writes.append((path, body))
+
+
+def split_library(tier2: Any) -> Any:
+    """Two identities, where `b` has the named person holding the most portrait faces."""
+    library = tier2.Library(None, 3, "", "", "", "")
+    library.assets = {"a1": "asset-a1", "b1": "asset-b1", "b2": "asset-b2", "group": "asset-group"}
+    library.portraits = {"a1": "a", "b1": "b", "b2": "b"}
+    library.identities = {"a": {"person_id": "person-a", "faces": 1}, "b": {"person_id": "person-b", "faces": 5}}
+    return library
+
+
+def test_half_the_portrait_faces_of_the_largest_identity_move_to_a_new_person(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    tier2 = importlib.import_module("tier2")
+    immich = FakeFaces(["f1", "f2", "f3", "f4", "f5"])
+    library = split_library(tier2)
+    tier2.split_identity(immich.connect, immich, library)
+    assert immich.params == ("person-b", ["asset-b1", "asset-b2"])
+    assert immich.writes == [
+        ("/api/people", {}),
+        ("/api/faces/new-person", {"id": "f1"}),
+        ("/api/faces/new-person", {"id": "f2"}),
+    ]
+    assert library.identities["b"] == {"person_id": "person-b", "faces": 3}
+
+
+def test_a_library_with_no_identity_to_split_fails_before_any_write(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    tier2 = importlib.import_module("tier2")
+    immich = FakeFaces(["f1"])
+    with pytest.raises(tier2.HarnessError, match="none can be split"):
+        tier2.split_identity(immich.connect, immich, split_library(tier2))
+    assert immich.writes == []
