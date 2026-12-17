@@ -27,6 +27,7 @@ from typing import cast
 
 import numpy as np
 from numpy.typing import NDArray
+from tier2_corpus import replace_file
 
 from immich_people_merge import interrupt
 from immich_people_merge.clip_detector import (
@@ -501,9 +502,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def write_report(path: Path, text: str) -> None:
-    """Write the report to its path, creating the folder it names."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    """Write the report to its path, creating the folder it names. An interrupt leaves the old report or the new."""
+    replace_file(path, lambda target: target.write_text(text, encoding="utf-8"))
 
 
 def run(args: argparse.Namespace) -> int:

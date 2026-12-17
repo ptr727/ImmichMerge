@@ -306,6 +306,24 @@ def test_an_unknown_argument_is_refused_before_any_work() -> None:
     assert "unrecognized arguments" in done.stderr
 
 
+def test_an_interrupted_report_write_leaves_the_old_report(
+    spike: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    report = tmp_path / "reports" / "report.md"
+    spike.write_report(report, "old report\n")
+    written = Path.write_text
+
+    def interrupted(path: Path, text: str, encoding: str | None = None) -> int:
+        written(path, text[:3], encoding=encoding)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Path, "write_text", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        spike.write_report(report, "new report\n")
+    assert report.read_text(encoding="utf-8") == "old report\n"
+    assert list(report.parent.iterdir()) == [report]
+
+
 def test_missing_settings_are_named_and_the_run_stops(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], spike: ModuleType
 ) -> None:
