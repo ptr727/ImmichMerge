@@ -34,7 +34,7 @@ The design is sized against a large test library with these measured facts.
 
 | Fact | Value |
 | --- | --- |
-| Immich version | 3.4.2 is the latest release, `v4.0.0-rc.1` is tagged, and 4.0.0 is expected soon |
+| Immich version | 3.4.3 is the latest release, `v4.0.0-rc.3` is tagged, and 4.0.0 is expected soon |
 | Live faces / embeddings | 349,421 / 349,406 |
 | People | 147,691, one library owner |
 | Named people | 284 |
@@ -128,7 +128,8 @@ Large counts of small clusters are its normal case, not an edge case.
 
 ### Immich 4.0 (read at tag `v4.0.0-rc.0` and the draft release and migration posts)
 
-3.4.2, the current release, is the primary target.
+The 3.4 line, the current release, is the primary target.
+3.4.3 changes no API route and no table.
 The 4.0 release candidate is tested too.
 Verifying 4.0.0 final is a follow-up after the beta release rather than a step before it (section 12 "Still to Verify").
 
@@ -402,10 +403,9 @@ The coupling to Immich is kept small and in two files, so a new Immich version i
    Each release carries the range of Immich versions its Tier 2 suite passed on, in `tested_versions.py`.
    The range is the inclusive span between the lowest and highest `reported` value in `tests/tier2/versions.json`, compared as major, minor, and patch integers.
    A test fails when the packaged range and the matrix disagree.
-   The suite has passed on 3.4.2 and `v4.0.0-rc.1`, each at minimum recognized faces 1 and 3.
-   `v4.0.0-rc.1` reports `4.0.0`.
+   The suite has passed on 3.4.2, 3.4.3, and `v4.0.0-rc.3`, each at minimum recognized faces 1 and 3.
    A 4.0.0 release candidate reports `4.0.0`, the same as the final release.
-   So the two cannot be told apart at runtime (`v4.0.0-rc.0` and `v4.0.0-rc.1` both report it).
+   So the two cannot be told apart at runtime (`v4.0.0-rc.0`, `v4.0.0-rc.1`, and `v4.0.0-rc.3` all report it).
    So the range does not try to.
    On a version outside that range, every write to Immich is refused.
    A live merge request is refused with 403 before anything is journaled.
@@ -427,7 +427,7 @@ The coupling to Immich is kept small and in two files, so a new Immich version i
    The merge confirmation dialog shows the reason and disables the live merge button.
    The explorer shows the same reason as each setting's write block.
    The Status page shows it once, in the API key card under the merge mode.
-7. **Tier 2 runs against every supported version** (section 8), starting with 3.4.2 and `v4.0.0-rc.1`.
+7. **Tier 2 runs against every supported version** (section 8), which are 3.4.2, 3.4.3, and `v4.0.0-rc.3`.
 
 ### Database Reads (read-only)
 
@@ -1202,7 +1202,7 @@ It is torn down after the run.
   It also covers real merges through the real API, key-permission handling, the journal, and the settings write flow.
   That flow writes a real config and real user preferences.
   It also covers the Orientation tab's apply and undo, with the direction Immich draws each turn in and the stored size it leaves (section 14).
-- **Version matrix:** the same run against each supported Immich version, starting with 3.4.2 and `v4.0.0-rc.1` (then 4.0.0).
+- **Version matrix:** the same run against each supported Immich version, which are 3.4.2, 3.4.3, and `v4.0.0-rc.3` (then 4.0.0).
   Each run uses the database image that version's Compose file names.
   This catches schema drift and removed endpoints, and it sets the tested range the version gate on writes enforces.
 
@@ -1250,6 +1250,8 @@ It is torn down after the run.
   Measured on 3.4.2 and `v4.0.0-rc.0`, at minimum faces 1 the recall is 0.73 to 0.75 and the precision is 1.0 over 9 identities.
   No person of another identity ranks above one of the same identity.
   On `v4.0.0-rc.1` at minimum faces 1 the recall is 0.671 and the precision is 1.0 over 8 identities, with no inversions.
+  At minimum faces 1 the recall is 0.722 on 3.4.3 over 9 identities, and 0.744 on `v4.0.0-rc.3` over 8.
+  Both have precision 1.0 and no inversions.
   At minimum faces 3 on `v4.0.0-rc.1` the measurement covers one identity, with recall 1.0 and precision 1.0.
   At minimum faces 3 few identities keep a second person holding only their own portraits, so the measurement covers few.
   It always covers the split the driver makes.
@@ -1420,6 +1422,8 @@ No `v4.0.0` tag existed yet.
   Between `v4.0.0-rc.0` and `v4.0.0-rc.1` the four schema files, the permission enum, and `docker/docker-compose.yml` are unchanged.
   The person and API-key controllers swap which verb is the documented update route (`PATCH` becomes the default and `PUT` is excluded from the schema).
   The tool calls neither route.
+  Between `v4.0.0-rc.1` and `v4.0.0-rc.3` the four schema files, the person and face controllers, the permission enum, and `docker/docker-compose.yml` are unchanged.
+  The admin config gains an `upload` section, which a settings write carries through, since it sends the whole document back.
 - **The `vector` to `real[]` cast on the 4.0 database image.** It is confirmed on the test database image, with the load time in section 5.
 - **The CLIP detector's accuracy** on a real library at the default models.
   The spike measured one model on one library (section 14, CLIP Detector, Spike Results).
