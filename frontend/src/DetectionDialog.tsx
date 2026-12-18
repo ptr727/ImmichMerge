@@ -53,7 +53,7 @@ export function detectionWarnings(assets: readonly FixedAsset[], version: string
     found.push(
       listedWarning(
         "undo",
-        `${edited > 0 ? "" : `${subject} `}Afterwards, while Immich is below 4.0.0, a fix on a photo that keeps any crop, rotate, or mirror edit cannot be undone once Immich stores new faces on it, since they are in an edited space. A fix that leaves the photo with no edit can still be undone.`,
+        `${edited > 0 ? "" : `${subject} `}Afterwards, while Immich is below 4.0.0, a fix on a photo that keeps a crop, rotate, or mirror edit cannot be undone once Immich detects new faces on it, since they are in an edited space. A fix that leaves the photo with no edit, or edits that cancel out, can still be undone.`,
       ),
     );
   }

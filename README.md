@@ -352,11 +352,12 @@ It refuses a photo whose edits changed since, rather than overwriting them.
 An edit you make later in Immich's own editor ends the fix, and the suspect shows as pending again.
 
 Below Immich 4.0.0, or where the version cannot be read, Immich stores a face detected on an edited photo in the edited space.
-So a fix on a photo that keeps any crop, rotate, or mirror edit cannot be undone once such a face exists.
+So a fix on a photo that keeps a crop, rotate, or mirror edit cannot be undone once such a face exists.
 The card says so.
-Undo then lasts only while Immich stores no face after the fix, whether detected or added by hand in Immich.
+Undo then lasts only while Immich stores no face detected after the fix.
 Deleting every such face in Immich allows the undo again.
-A box drawn by hand is drawn on the rotated image, so undo would misplace it.
+A face you drew by hand is stored before the edits, so it does not block the undo.
+Where the kept edits cancel to no change, such as both mirrors with a half turn, the undo goes ahead.
 A detection that finds no face leaves the undo allowed.
 A fix that leaves the photo with no edit can still be undone.
 On 4.0.0 and later Immich stores a detected face in the unedited space, and the undo goes ahead, with a warning on the confirmation.
@@ -410,12 +411,14 @@ These cases still crop wrong, with no warning:
   Their crops are cut wrong, and they refuse an apply or undo as `edited-space faces`.
 
 Below 4.0.0, or where the version cannot be read, a photo with a crop, rotate, or mirror edit and such a face refuses.
-It refuses an undo, and any apply, as `edited-space faces`.
+Only where the face's stored size shows it is in the edited space.
+Where the edits keep the photo's shape, such as a mirror alone or a half turn, the size cannot tell, and the apply goes ahead.
+The face's crop is then cut wrong.
+A refused photo refuses an undo, and any apply, as `edited-space faces`.
 The refusal names the faces and links the photo in Immich, whose own editor can still make the change.
-A face added by hand in Immich counts the same as a detected one.
-A box drawn by hand is drawn on the edited image.
-On 4.0.0 and later the tool treats a face added by hand like a detected one, and the undo goes ahead.
-Where Immich stores such a face there is not yet verified.
+A face drawn by hand in Immich is stored before the edits, so the tool takes it as unedited and it never refuses.
+On 4.0.0 and later the undo goes ahead whatever the face.
+Where Immich stores a hand-drawn face there is not yet verified.
 
 ## How This Project Is Built
 

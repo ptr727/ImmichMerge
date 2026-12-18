@@ -254,11 +254,12 @@ Ideas worth borrowing are the audit log and backup discipline of Face Workbench,
    It shows every ML face option, explains what each does to existing data, and says what to run after a change (section 6).
 8. **An Orientation tab.**
    It finds photos stored the wrong way up and fixes them with a gated rotate edit that can be undone exactly.
-   Below 4.0.0, or with the version unread, undo of a fix that left any crop, rotate, or mirror edit is refused.
-   That holds while Immich stores any face after the fix, detected or added by hand.
-   Deleting every such face allows the undo again.
-   A hand-drawn box is drawn on the rotated image, so undo would misplace it.
+   Below 4.0.0, or with the version unread, undo of a fix that left a crop, rotate, or mirror edit is refused.
+   That holds while a face is in an edited space.
+   A face detected after the fix is in one, and a face added by hand is not, since Immich stores it before the edits.
+   Deleting every such detected face allows the undo again.
    A detection that finds no face leaves the undo allowed, and a fix that left the photo with no edit stays undoable.
+   So does a fix whose kept edits cancel to no change, such as both mirrors with a half turn.
    It then detects their faces again (section 14).
 
 ### Non-Goals
@@ -616,6 +617,8 @@ The slider and Immich's "Maximum recognition distance" setting then mean the sam
   Where the edit is later changed, such as from 90 to 270 degrees, or removed, that box is cut wrong with no warning.
   No stored field tells this case apart either.
   On an asset with a current Orientation tab change, each face takes its space from that tab's journal instead (section 14, Then Faces).
+  A face drawn by hand in Immich is taken as unedited there whatever the journal holds, since Immich stores it with the original size.
+  The assignments read keeps those faces, from `asset_face."sourceType"`.
   That holds only below 4.0.0, by the version the last assignments read recorded.
   Where that read recorded no version, a face keeps the size test.
   The square is cut whole from the unedited preview.
@@ -2299,7 +2302,8 @@ Below 4.0.0, by the version the run reads at its start, a box detected after an 
 An edit here is a crop, a rotate, or a mirror.
 Section 5 (Images) states that rule.
 On an asset with a current change, the journal decides each face's space rather than section 5's size test.
-A face the change journaled is taken as pre-edit.
+A face the change journaled is taken as pre-edit, and so is a face drawn by hand, read from `asset_face."sourceType"`.
+Immich stores a hand-drawn face with the original image's size, so it is pre-edit whatever the journal holds.
 Below 4.0.0 no change is made over a face the size test places in an edited space.
 The test runs whenever the asset's live edits are not empty, and builds the asset's whole edit list.
 That list is the crop, rotate, and mirror edits in sequence, with the asset's size after them and the original image's EXIF-oriented size from `asset_exif`.
@@ -2309,9 +2313,9 @@ It is also after any edit list that leaves the photo's aspect unchanged within l
 Such a list is a mirror alone, a half turn with or without mirrors, or a crop that keeps the photo's shape.
 So is a crop to the turned shape followed by a quarter turn.
 So its crop is cut wrong with no warning, the gap section 5 already names, and the README states it.
-A face it did not journal was stored after it, detected or added by hand, in the space of the asset's live edits.
-The tool's request or Immich's own action may have run that detection, or a person may have drawn the face by hand in Immich.
-A box drawn by hand is drawn on the edited image, so below 4.0.0 it is in that space as well.
+A detected face it did not journal was stored after it, in the space of the asset's live edits.
+The tool's request or Immich's own action may have run that detection.
+A face a person drew by hand in Immich is stored before the edits, with the original size, so it is pre-edit.
 That fails after a round trip in Immich's own editor, where the rotate is removed, faces are detected, and the same rotate returns.
 The change is then current again, so those faces are taken as edited although they were detected unedited.
 Their crops are cut wrong with no warning, and they refuse an apply or undo as `edited-space faces`.
@@ -2320,7 +2324,7 @@ The size test misjudges the journaled faces until Immich updates the asset's siz
 It also misjudges later faces for good, on a half turn or a square photo, which is the stronger reason to keep the journal.
 On an asset with no current change, the size test decides.
 A face it places in the edited space was stored after an edit made in Immich's own editor.
-Either kind, where the live edits hold any edit, is in a space no edit describes once they change again.
+Such a face, where the live edits hold any edit, is in a space no edit describes once they change again.
 So the undo, and any apply to that asset, is refused as `edited-space faces` while the asset holds one.
 The refusal names the faces, and the asset's link to Immich, whose own editor still makes the change.
 A run whose version read fails takes the version as below 4.0.0, the side that refuses.
@@ -2396,7 +2400,8 @@ A photo whose fix left no edit at all is read unedited, so it is not counted.
 With no such photo the confirmation shows no such warning, and with only some it says how many of the photos it holds for.
 Where that warning shows, it says that the new boxes are stored in the edited space and show off their faces in Immich's own views.
 Where it does not, the undo note opens with the sentence saying the version is below 4.0.0 or could not be read.
-It says too that a fix leaving any crop, rotate, or mirror edit cannot be undone below 4.0.0 once Immich stores new faces there.
+It says too that a fix leaving a crop, rotate, or mirror edit cannot be undone below 4.0.0 once Immich detects new faces there.
+Edits that cancel to no change, or no edit at all, leave the undo allowed.
 That note shows whenever the version is below 4.0.0.
 Those faces are in an edited space.
 A fix that leaves the photo with no edit can still be undone.
