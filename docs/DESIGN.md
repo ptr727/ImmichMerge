@@ -618,7 +618,7 @@ The slider and Immich's "Maximum recognition distance" setting then mean the sam
   On an asset with a current Orientation tab change, each face takes its space from that tab's journal instead (section 14, Then Faces).
   That holds only below 4.0.0, by the version the last assignments read recorded.
   Where that read recorded no version, a face keeps the size test.
-  A face drawn by hand in Immich is taken as unedited there whatever the journal holds, since Immich stores it with the original size.
+  A face drawn by hand in Immich is taken as unedited there whatever the journal holds, since Immich stores it before the edits.
   It has no embedding, so the store never holds it, and only the apply and undo checks decide its space (section 14, Apply).
   The square is cut whole from the unedited preview.
   So a box near the edge of a crop edit can show pixels the crop removed.
@@ -1252,6 +1252,7 @@ It is torn down after the run.
   The driver then lists the project's containers, networks, and volumes to prove none remain.
 - `tests/tier2/compose.yml` holds the four services, and `tests/tier2/versions.json` copies the images and the machine learning model revision from each version's own `docker-compose.yml` at its tag.
   Adding a version means adding its entry and its matrix line in `.github/workflows/test-immich-tier2.yml`.
+  The `4.0.0-pg14` entry runs 4.0.0 on the PostgreSQL 14 image its release candidates named, since 4.0.0 still runs on it.
 - The driver waits for the server, the schema, and the machine-learning service's ping, and creates the admin.
   A face or smart search job that ran before the service answered would end at 3.x recorded as completed, with no row.
   It sets recognition to a maximum distance of 0.3 with the minimum faces under test.
@@ -1474,7 +1475,7 @@ No `v4.0.0` tag existed yet.
   The admin config gained an `upload` section and a `removeStaleUploads` nightly task, which a settings write carries through.
   The final release adds one migration, which takes `asset.replace` off every API key, a permission the tool never asks for.
   The deprecated routes #33591 removed are on the asset media and partner controllers, which the tool never calls.
-  A manual face is still mapped back to the original and stored with the original size.
+  A manual face on an edited photo is still mapped back to the unedited space before it is stored.
 - **The `v4.0.0` database image is PostgreSQL 19 with VectorChord 1.5.0,** from 14 and 0.4.3 in the release candidates.
   The tool reads that database directly.
   Tier 2 runs on that image, and its `PostgresSource` load confirms the `vector` to `real[]` cast there (section 8).
@@ -2313,7 +2314,7 @@ It is also after any edit list that leaves the photo's aspect unchanged within l
 Such a list is a mirror alone, a half turn with or without mirrors, or a crop that keeps the photo's shape.
 So is a crop to the turned shape followed by a quarter turn.
 So its crop is cut wrong with no warning, the gap section 5 already names, and the README states it.
-A face a person drew by hand in Immich is stored before the edits, with the original size, so it is pre-edit.
+A face a person drew by hand in Immich is stored before the edits, so it is pre-edit.
 A detected face it did not journal was stored after it, in the space of the asset's live edits.
 The tool's request or Immich's own action may have run that detection.
 That fails after a round trip in Immich's own editor, where the rotate is removed, faces are detected, and the same rotate returns.
@@ -2332,7 +2333,7 @@ That happens in a dry run, or where `PEOPLEMERGE_ALLOW_UNTESTED_VERSION` lifts t
 On 4.0.0 and later a detected face goes ahead, and the confirmation warns that it was detected on an edited photo.
 That warning says nothing of a face added by hand.
 On 4.0.0 and later the tool treats a face added by hand like a detected one and goes ahead.
-Immich stores such a face pre-edit there too, with the original size (section 12, Confirmed From Source).
+Immich stores such a face pre-edit there too (section 12, Confirmed From Source).
 A face detected before an Immich upgrade from below 4.0.0 is read at the newer version, since Immich stores no detection version.
 The tool's own detection requests journal the version in `immich_job_requests`, but no rule reads it, so it decides no face's space.
 The README names that case.
