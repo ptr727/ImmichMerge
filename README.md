@@ -23,6 +23,8 @@ It runs as a container beside Immich, and the [Setup][setup] section below gives
 
 ### Releases <!-- omit from toc -->
 
+A release is published weekly on Monday, or on demand.
+
 [![GitHub Release][release-version-shield]][releases-link]\
 [![GitHub Pre-Release][pre-release-version-shield]][releases-link]\
 [![Docker Latest][docker-latest-version-shield]][docker-hub-link]\
