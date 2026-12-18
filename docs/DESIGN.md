@@ -34,7 +34,7 @@ The design is sized against a large test library with these measured facts.
 
 | Fact | Value |
 | --- | --- |
-| Immich version | 3.4.3 is the latest release, `v4.0.0-rc.3` is tagged, and 4.0.0 is expected soon |
+| Immich version | 4.0.0 is the latest release, tagged on 2026-12-18, and 3.4.3 the latest of the 3.4 line |
 | Live faces / embeddings | 349,421 / 349,406 |
 | People | 147,691, one library owner |
 | Named people | 284 |
@@ -130,8 +130,7 @@ Large counts of small clusters are its normal case, not an edge case.
 
 The 3.4 line, the current release, is the primary target.
 3.4.3 changes no API route and no table.
-The 4.0 release candidate is tested too.
-Verifying 4.0.0 final is a follow-up after the beta release rather than a step before it (section 12 "Still to Verify").
+4.0.0 final is tested too, and it changes nothing the tool reads or calls since the release candidate (section 12).
 
 - **What this design touches is unchanged in the release candidate.**
   `asset-face.table.ts`, `face-search.table.ts`, `person.table.ts`, and `person-group.table.ts` are byte-identical to 3.4.2.
@@ -1370,7 +1369,7 @@ No other operating system is required.
 | P3 | Stub Immich, `immich_client` growth, media endpoints, HTTP API | Done. The API tests pass against the stub, which serves people, faces, merge, and images and runs over HTTP through `tests/stub_server.py`. |
 | P4 | Workbench frontend: anchor picker, grid, slider with histogram, inspector, lightbox, keyboard | Done. The section 9 screenshots are reviewed in both themes, and the Playwright assertions pass against the stub. The confirmation, progress, and partial-failure screenshots and the 120-person chunk assertion move to P5. |
 | P5 | Merge flow: both executors, journal, confirmation, progress, verification, report | Done. The 120-person stub merge in three chunks (`tests/test_merge.py`) and the injected-failure tests pass. The browser specs for the confirmation, a live merge, a dry run, Stop, a reload during a run, and a partial failure also pass. The confirmation, progress, partial-report, and banner screenshots are reviewed. |
-| P6 | `PostgresSource`, Tier 2 public-domain stack and corpus, and CI workflows. `PostgresSource` brings the refresh. A face the re-read no longer returns (trashed or deleted) is dropped from the store rather than treated as loose. A new face is loaded with its embedding before any assignment that names it is applied. Its load path reads the `COPY` output straight into the store's matrix. | Done. Tier 2 passes against every Immich version in its matrix (section 8) at minimum recognized faces 1 and 3. The tool runs on the test Immich reading its Postgres. 4.0.0 final joins the matrix as a follow-up once it is tagged, and does not hold up P7. |
+| P6 | `PostgresSource`, Tier 2 public-domain stack and corpus, and CI workflows. `PostgresSource` brings the refresh. A face the re-read no longer returns (trashed or deleted) is dropped from the store rather than treated as loose. A new face is loaded with its embedding before any assignment that names it is applied. Its load path reads the `COPY` output straight into the store's matrix. | Done. Tier 2 passes against every Immich version in its matrix (section 8) at minimum recognized faces 1 and 3. The tool runs on the test Immich reading its Postgres. 4.0.0 final replaced the release candidate in the matrix on 2026-12-18. |
 | P7 | Beta and first public release, with develop prereleases and develop-tagged images | A beta build is published and its image runs |
 | P8 | Trial on a real library in dry-run, using a disposable copy | The maintainer accepts the workflow on the real library |
 | P9 | Enable merges, first release, README with synthetic screenshots | First real merges verified in Immich |
@@ -1467,19 +1466,28 @@ No `v4.0.0` tag existed yet.
 - **`GET /admin/config/fields` (4.0 only)** needs `adminConfig.read` and returns an array.
   Each element holds the field's key, environment variable name, effective value, its sources lowest priority first, and `isEditable`.
 - **The `asset` read and the `asset_edit` and `system_metadata` tables** are identical at both tags (section 5).
+- **`v4.0.0` final changes nothing the tool reads or calls since the release candidates.**
+  Compared with `v4.0.0-rc.3` on 2026-12-18.
+  The table definitions, the person and face controllers, and the permission enum are unchanged, and `PUT /faces/{id}` is still served.
+  The release candidates differed only in two places the tool does not depend on.
+  The person and API-key routes swapped their documented update verb, and the tool calls neither.
+  The admin config gained an `upload` section, which a settings write carries through.
+  Its one new migration takes `asset.replace` off every API key, a permission the tool never asks for.
+  The deprecated routes #33591 removed are on the asset media and partner controllers, which the tool never calls.
+  A manual face is still mapped back to the original and stored with the original size.
+  The database image moves to Postgres 19 with VectorChord 1.5.0, which Tier 2 runs (section 8).
+- **The readiness baseline's edited preview for an asset with no edits.**
+  Checked on Immich v3.4.2 and recorded on #6.
+  `GET /assets/{id}/thumbnail?size=preview&edited=true` for an asset with no edits answers the original preview, not a 404.
+  The answer is a 200 with identical bytes.
+  So a first apply is not skipped as `read failed`.
+  The Tier 2 apply makes the same fetch, and it passes on `v4.0.0-rc.1` and `v4.0.0` too.
+  #166 depended on it and was closed on 2026-12-13 as not needed.
 
 ### Still to Verify
 
-- **Immich 4.0 final against the release candidate.**
-  This is a follow-up once `v4.0.0` is tagged, and it does not hold up the beta release.
-  Re-diff the four schema files, the person and face controllers, and the permission enum at the `v4.0.0` tag, and read what #33591 removed.
-  Between `v4.0.0-rc.0` and `v4.0.0-rc.1` the four schema files, the permission enum, and `docker/docker-compose.yml` are unchanged.
-  The person and API-key controllers swap which verb is the documented update route (`PATCH` becomes the default and `PUT` is excluded from the schema).
-  The tool calls neither route.
-  Between `v4.0.0-rc.1` and `v4.0.0-rc.3` the four schema files, the person and face controllers, the permission enum, and `docker/docker-compose.yml` are unchanged.
-  The admin config gains an `upload` section and a `removeStaleUploads` nightly task.
-  A settings write carries both through, since it sends the whole document back.
 - **The `vector` to `real[]` cast on the 4.0 database image.** It is confirmed on the test database image, with the load time in section 5.
+  Tier 2 runs it on the `v4.0.0` image, Postgres 19 with VectorChord 1.5.0.
 - **The CLIP detector's accuracy** on a real library at the default models.
   The spike measured one model on one library (section 14, CLIP Detector, Spike Results).
   Public photos measured all three common models, and a classifier trained on them is untested on a library (section 14, Shipped Classifiers).
@@ -1492,14 +1500,6 @@ No `v4.0.0` tag existed yet.
 - **The Orientation tab's Immich behavior on a real asset**, in Tier 2.
   That covers `refresh-faces` on a rotate-edited asset at 3.4.2 and 4.0.
   Also that `POST /assets/jobs` needs no admin key, which the controller states and no test has confirmed.
-- **The readiness baseline's edited preview for an asset with no edits.**
-  Checked on Immich v3.4.2 and recorded on #6.
-  `GET /assets/{id}/thumbnail?size=preview&edited=true` for an asset with no edits answers the original preview, not a 404.
-  The answer is a 200 with identical bytes.
-  So a first apply is not skipped as `read failed` on 3.4.2.
-  The Tier 2 apply makes the same fetch, and it passes on `v4.0.0-rc.1` too.
-  The 4.0.0 half of the check is owned by #37.
-  #166 depended on it and was closed on 2026-12-13 as not needed.
 
 ## 13. README Requirements
 
