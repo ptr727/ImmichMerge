@@ -56,7 +56,7 @@ const lightbox = (assetId: string) => (
 
 const show = (assetId: string) => render(lightbox(assetId));
 
-const face = (id: string, box: Box, width: number, height: number, boxEdited: boolean): AssetFace => ({
+const face = (id: string, box: Box, width: number, height: number, boxEdited: boolean, viewBox: Box | null = box, viewSize: [number, number] = [width, height]): AssetFace => ({
   id,
   box,
   image_width: width,
@@ -65,6 +65,9 @@ const face = (id: string, box: Box, width: number, height: number, boxEdited: bo
   name: null,
   is_hidden: false,
   box_edited: boxEdited,
+  view_box: viewBox,
+  view_width: viewSize[0],
+  view_height: viewSize[1],
 });
 
 function boxes(): Record<string, [number, number, number, number]> {
@@ -98,13 +101,13 @@ describe("Lightbox on a rotate-edited asset", () => {
       asset_id: `asset-${angle}`,
       photo_date: "2020-01-01T00:00:00",
       edited: true,
-      edit_angle: angle,
-      faces: [face("before", before, 400, 300, false), face("after", after, width, height, true)],
+      edits_key: `k${angle}`,
+      faces: [face("before", before, 400, 300, false, after, [width, height]), face("after", after, width, height, true)],
     });
     show(`asset-${angle}`);
     await waitFor(() => expect(screen.getAllByTestId("face-box")).toHaveLength(2));
     const photo = screen.getByTestId("lightbox-photo");
-    expect(photo.getAttribute("src")).toBe(`/img/asset/asset-${angle}?size=preview&edited=true&a=${angle}`);
+    expect(photo.getAttribute("src")).toBe(`/img/asset/asset-${angle}?size=preview&edited=true&e=k${angle}`);
     expect([parseFloat(photo.style.width), parseFloat(photo.style.height)]).toEqual([width, height]);
     const [x1, y1, x2, y2] = after;
     const expected = [x1, y1, x2 - x1, y2 - y1];
@@ -113,7 +116,7 @@ describe("Lightbox on a rotate-edited asset", () => {
 
   it("shows the unedited preview with the stored box on an asset with no edit", async () => {
     stageSize = { width: 400, height: 300 };
-    serve({ asset_id: "plain", photo_date: "2020-01-01T00:00:00", edited: false, edit_angle: 0, faces: [face("before", before, 400, 300, false)] });
+    serve({ asset_id: "plain", photo_date: "2020-01-01T00:00:00", edited: false, edits_key: "", faces: [face("before", before, 400, 300, false)] });
     show("plain");
     await waitFor(() => expect(screen.getAllByTestId("face-box")).toHaveLength(1));
     expect(screen.getByTestId("lightbox-photo").getAttribute("src")).toBe("/img/asset/plain?size=preview");
@@ -129,7 +132,7 @@ describe("Lightbox on a rotate-edited asset", () => {
 });
 
 describe("Lightbox flag", () => {
-  const plain: AssetFaces = { asset_id: "plain", photo_date: "2020-01-01T00:00:00", edited: false, edit_angle: 0, faces: [] };
+  const plain: AssetFaces = { asset_id: "plain", photo_date: "2020-01-01T00:00:00", edited: false, edits_key: "", faces: [] };
   const ok = { status: 200, body: { asset_id: "plain", added: true } };
   const flagButton = () => screen.getByRole("button", { name: /Photo is sideways|Flagging/ });
 
