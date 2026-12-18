@@ -1231,7 +1231,7 @@ It is torn down after the run.
   That flow writes a real config and real user preferences.
   It also covers the Orientation tab's apply and undo, with the direction Immich draws each turn in and the stored size it leaves (section 14).
 - **Version matrix:** the same run against each supported Immich version, the ones `tests/tier2/versions.json` lists.
-  Each run uses the database image that version's Compose file names.
+  Each run uses the database image that version's Compose file names, except the `4.0.0-pg14` entry.
   This catches schema drift and removed endpoints, and it sets the tested range the version gate on writes enforces.
 
 **Running the harness:**
