@@ -368,7 +368,7 @@ def edited_space_faces(
     if angle == 0:
         return []
     journaled = journaled_by(current)
-    edit = AssetEdit(angle, size[0], size[1])
+    edit = AssetEdit.rotated(angle, size[0], size[1])
     return [
         face.face_id
         for face in faces

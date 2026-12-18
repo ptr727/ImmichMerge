@@ -29,6 +29,7 @@ from immich_people_merge.clip_scan import (
 )
 from immich_people_merge.config import MAX_DISTANCE_CAP, Environment, SettingsFileError, SettingsStore
 from immich_people_merge.face_settings import Gates, SettingsClient, WriteRefused
+from immich_people_merge.face_store import AssetEdit
 from immich_people_merge.immich_client import (
     BulkIdResult,
     ImageBytes,
@@ -41,10 +42,11 @@ from immich_people_merge.immich_schema import DatabaseStatus, check_database
 from immich_people_merge.media import (
     CACHE_MAX_BYTES,
     ImageCache,
+    Space,
     check_image_size,
     crop_face,
-    edit_angle,
     plan_crop,
+    view_box,
 )
 from immich_people_merge.merge import MERGE, MergeEnvironment, MergeManager, RunManager, RunRefused
 from immich_people_merge.orientation import (
@@ -64,6 +66,7 @@ from immich_people_merge.postgres_source import OwnerLookupError, PostgresSource
 from immich_people_merge.state import asset_changes, config_changes, landed_asset_ids, record_settings_change
 from immich_people_merge.tested_versions import TESTED_HIGHEST, TESTED_LOWEST, format_version, judge, write_refusal
 from immich_people_merge.workbench import (
+    AssetFace,
     NamedFilter,
     NotLoading,
     NotReady,
@@ -512,6 +515,25 @@ def _box_json(box: tuple[int, int, int, int]) -> list[int]:
     return list(box)
 
 
+def _asset_face_json(face: AssetFace, edit: AssetEdit | None, space: Space | None) -> dict[str, Any]:
+    """One face of an asset, with its stored box and the same box on the preview the verify views show."""
+    box_edited = plan_crop((face.image_width, face.image_height), edit, space).edited
+    shown, (view_width, view_height) = view_box(face.box, (face.image_width, face.image_height), edit, box_edited)
+    return {
+        "id": face.id,
+        "box": _box_json(face.box),
+        "image_width": face.image_width,
+        "image_height": face.image_height,
+        "person_id": face.person_id,
+        "name": face.name,
+        "is_hidden": face.is_hidden,
+        "box_edited": box_edited,
+        "view_box": None if shown is None else _box_json(shown),
+        "view_width": view_width,
+        "view_height": view_height,
+    }
+
+
 def _not_found(error: UnknownIdError) -> HTTPException:
     return HTTPException(status_code=404, detail=f"{error.args[0]} is not in the face store")
 
@@ -875,28 +897,13 @@ def create_app(deps: Dependencies) -> FastAPI:
             result = workbench.asset_faces(asset_id)
         except UnknownIdError as error:
             raise _not_found(error) from error
-        angle = edit_angle(result.edit)
         faces = journaled(result.asset_id, result.journal_fingerprint)
         return {
             "asset_id": result.asset_id,
             "photo_date": result.photo_date.isoformat(),
-            "edited": angle != 0,
-            "edit_angle": angle,
-            "faces": [
-                {
-                    "id": face.id,
-                    "box": _box_json(face.box),
-                    "image_width": face.image_width,
-                    "image_height": face.image_height,
-                    "person_id": face.person_id,
-                    "name": face.name,
-                    "is_hidden": face.is_hidden,
-                    "box_edited": plan_crop(
-                        (face.image_width, face.image_height), result.edit, journal_space(face.id, faces)
-                    ).edited,
-                }
-                for face in result.faces
-            ],
+            "edited": result.edit is not None,
+            "edits_key": "" if result.edit is None else result.edit.key,
+            "faces": [_asset_face_json(face, result.edit, journal_space(face.id, faces)) for face in result.faces],
         }
 
     @app.get("/img/face/{face_id}")
@@ -923,7 +930,9 @@ def create_app(deps: Dependencies) -> FastAPI:
         try:
             check_image_size(face.id, face.image_width, face.image_height)
             preview = client.asset_image(face.asset_id, "preview", edited=plan.edited)
-            crop = crop_face(preview.content, face.box, (face.image_width, face.image_height), s, face.id, plan.turn)
+            crop = crop_face(
+                preview.content, face.box, (face.image_width, face.image_height), s, face.id, plan.transpose
+            )
         except ImmichError as error:
             raise HTTPException(status_code=502, detail=str(error)) from error
         except (OSError, ValueError) as error:

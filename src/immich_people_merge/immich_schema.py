@@ -40,6 +40,7 @@ REQUIRED: dict[str, list[str]] = {
         "createdAt",
     ],
     "asset_edit": ["assetId", "action", "parameters", "sequence"],
+    "asset_exif": ["assetId", "exifImageWidth", "exifImageHeight", "orientation"],
 }
 
 OPTIONAL: dict[str, list[str]] = {"smart_search": ["assetId", "embedding"]}
@@ -111,14 +112,21 @@ PEOPLE_SQL: LiteralString = (
     'SELECT "personGroupId"::text, name, "isHidden", "faceAssetId"::text FROM person WHERE "ownerId" = %s'
 )
 
-# Every rotate edit on one owner's assets, with the asset's size after orientation and edits, 0 where Immich has none.
-# Immich allows one rotate edit per asset and validates its angle as 0, 90, 180, or 270.
-ROTATE_EDITS_SQL: LiteralString = (
-    "SELECT asset.id::text, (asset_edit.parameters->>'angle')::integer, "
-    "coalesce(asset.width, 0)::integer, coalesce(asset.height, 0)::integer "
+EDIT_LISTS_SQL: LiteralString = (
+    "SELECT asset.id::text, asset_edit.action::text, asset_edit.parameters, "
+    "coalesce(asset.width, 0)::integer, coalesce(asset.height, 0)::integer, "
+    'coalesce(asset_exif."exifImageWidth", 0)::integer, coalesce(asset_exif."exifImageHeight", 0)::integer, '
+    "asset_exif.orientation "
     'FROM asset_edit JOIN asset ON asset.id = asset_edit."assetId" '
-    'WHERE asset_edit.action = \'rotate\' AND asset."deletedAt" IS NULL AND asset."ownerId" = %s'
+    'LEFT JOIN asset_exif ON asset_exif."assetId" = asset.id '
+    'WHERE asset."deletedAt" IS NULL AND asset."ownerId" = %s '
+    'ORDER BY asset_edit."assetId", asset_edit.sequence'
 )
+"""Every edit on one owner's assets in sequence order, with the asset's size after orientation and edits.
+
+Each row also carries the original image's EXIF size and orientation, which a crop is measured in.
+A size Immich has not recorded is 0, and an asset with no EXIF row has a null orientation.
+"""
 
 # The owner's images the Orientation tab may queue, the owner being the first parameter.
 # Each is on the timeline, not trashed, and has recorded dimensions.

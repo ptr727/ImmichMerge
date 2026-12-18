@@ -23,6 +23,8 @@ from immich_people_merge.face_store import (
     AssetRecord,
     AssignmentPrefetch,
     AssignmentSnapshot,
+    CropRect,
+    EditStep,
     FaceSnapshot,
     PersonRecord,
 )
@@ -31,12 +33,12 @@ from immich_people_merge.immich_client import check_uuid
 from immich_people_merge.immich_schema import (
     ASSET_EDITS_SQL,
     ASSIGNMENTS_SQL,
+    EDIT_LISTS_SQL,
     FACES_BY_ID_COPY_SQL,
     FACES_COPY_SQL,
     FACES_COUNT_SQL,
     PEOPLE_SQL,
     PERSON_FACES_SQL,
-    ROTATE_EDITS_SQL,
     SMART_SEARCH_BY_ID_COPY_SQL,
     SMART_SEARCH_COPY_SQL,
     SMART_SEARCH_COUNT_SQL,
@@ -250,6 +252,50 @@ OWNER_LOOKUP_MAX_DELAY = 30.0
 OWNER_LOOKUP_SLICE = 0.5
 
 
+FLIPPED_ORIENTATIONS = frozenset({5, 6, 7, 8, -90, 90})
+
+
+def exif_oriented_size(width: int, height: int, orientation: str | None) -> tuple[int, int]:
+    """The original image's size after its EXIF orientation, as Immich reads it, 0 by 0 where either side is missing."""
+    if width <= 0 or height <= 0:
+        return 0, 0
+    try:
+        flipped = int(orientation or "") in FLIPPED_ORIENTATIONS
+    except ValueError:
+        flipped = False
+    return (height, width) if flipped else (width, height)
+
+
+def asset_edits_from_rows(rows: Iterable[Sequence[Any]]) -> dict[str, AssetEdit]:
+    """The edit lists `EDIT_LISTS_SQL` read, one `AssetEdit` per asset, from rows in sequence order per asset.
+
+    An action Immich does not define is skipped, and an asset left with no edit has no entry.
+    """
+    crops: dict[str, CropRect] = {}
+    steps: dict[str, list[EditStep]] = {}
+    sizes: dict[str, tuple[int, int, int, int]] = {}
+    for asset, action, parameters, width, height, exif_width, exif_height, orientation in rows:
+        key = str(asset)
+        original = exif_oriented_size(
+            int(exif_width), int(exif_height), None if orientation is None else str(orientation)
+        )
+        sizes[key] = (int(width), int(height), *original)
+        steps.setdefault(key, [])
+        if action == "crop":
+            crops[key] = CropRect(
+                int(parameters["x"]), int(parameters["y"]), int(parameters["width"]), int(parameters["height"])
+            )
+        elif action == "rotate":
+            steps[key].append(EditStep("rotate", angle=int(parameters["angle"]) % 360))
+        elif action == "mirror" and parameters["axis"] in ("horizontal", "vertical"):
+            steps[key].append(EditStep("mirror", axis=parameters["axis"]))
+    return {
+        asset: AssetEdit(crops.get(asset), tuple(steps[asset]), *sizes[asset])
+        for asset in sizes
+        if asset in crops or steps[asset]
+    }
+
+
 def read_edit_lists(conn: psycopg.Connection, owner: str, asset_ids: Sequence[str]) -> dict[str, list[dict[str, Any]]]:
     """The edit list of each of the owner's given assets that has any, each edit as its action and parameters.
 
@@ -418,10 +464,7 @@ class PostgresSource:
                 str(face): None if group is None else str(group)
                 for face, group in conn.execute(ASSIGNMENTS_SQL, (owner,)).fetchall()
             }
-            asset_edits = {
-                str(asset): AssetEdit(int(angle), int(width), int(height))
-                for asset, angle, width, height in conn.execute(ROTATE_EDITS_SQL, (owner,)).fetchall()
-            }
+            asset_edits = asset_edits_from_rows(conn.execute(EDIT_LISTS_SQL, (owner,)).fetchall())
             edits = read_edit_lists(conn, owner, journaled) if journaled else {}
         return AssignmentSnapshot(
             people=people,

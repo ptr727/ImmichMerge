@@ -24,6 +24,7 @@ from immich_people_merge.candidates import CandidateEngine
 from immich_people_merge.face_store import (
     AssetEdit,
     AssignmentSnapshot,
+    EditStep,
     FaceSnapshot,
     FaceSource,
     FaceStore,
@@ -286,9 +287,26 @@ def test_asset_faces(tmp_path: Path, corpus: Corpus) -> None:
     ids = {face["id"] for face in body["faces"]}
     assert faces.face_ids[0] in ids
     face = next(item for item in body["faces"] if item["id"] == faces.face_ids[0])
-    assert set(face) == {"id", "box", "image_width", "image_height", "person_id", "name", "is_hidden", "box_edited"}
+    assert set(face) == {
+        "id",
+        "box",
+        "image_width",
+        "image_height",
+        "person_id",
+        "name",
+        "is_hidden",
+        "box_edited",
+        "view_box",
+        "view_width",
+        "view_height",
+    }
     assert face["person_id"] == corpus.assignments.face_person[faces.face_ids[0]]
-    assert (body["edited"], body["edit_angle"], face["box_edited"]) == (False, 0, False)
+    assert (body["edited"], body["edits_key"], face["box_edited"]) == (False, "", False)
+    assert (face["view_box"], face["view_width"], face["view_height"]) == (
+        face["box"],
+        face["image_width"],
+        face["image_height"],
+    )
     assert client.get("/api/assets/nope/faces").status_code == 404
 
 
@@ -305,11 +323,34 @@ def test_asset_faces_names_the_rotate_edit_and_the_space_of_each_box(
     width, height = (int(value) for value in corpus.faces.image_sizes[0])
     assert width != height
     assert stub.library is not None
-    stub.library.asset_edits[asset] = AssetEdit(angle, *((height, width) if swapped else (width, height)))
+    stub.library.asset_edits[asset] = AssetEdit.rotated(angle, *((height, width) if swapped else (width, height)))
     workbench.refresh()
     body = client.get(f"/api/assets/{asset}/faces").json()
-    assert (body["edited"], body["edit_angle"]) == (True, angle)
+    assert (body["edited"], body["edits_key"]) == (True, stub.library.asset_edits[asset].key)
     assert {face["box_edited"] for face in body["faces"]} == {box_edited}
+    for face in body["faces"]:
+        assert face["view_box"] is None or len(face["view_box"]) == 4
+        assert (face["view_width"], face["view_height"]) in {(width, height), (height, width)}
+
+
+def test_asset_faces_gives_a_mirrored_asset_its_boxes_mirrored_on_the_edited_preview(
+    tmp_path: Path, corpus: Corpus
+) -> None:
+    stub = library_stub(corpus)
+    client, workbench = make_app(tmp_path, stub)
+    asset = corpus.faces.assets[int(corpus.faces.face_asset[0])].id
+    width, height = (int(value) for value in corpus.faces.image_sizes[0])
+    assert stub.library is not None
+    edit = AssetEdit(None, (EditStep("mirror", axis="horizontal"),), width, height, width, height)
+    stub.library.asset_edits[asset] = edit
+    workbench.refresh()
+    body = client.get(f"/api/assets/{asset}/faces").json()
+    assert (body["edited"], body["edits_key"]) == (True, edit.key)
+    for face in body["faces"]:
+        x1, y1, x2, y2 = face["box"]
+        assert face["box_edited"] is False
+        assert (face["view_width"], face["view_height"]) == (width, height)
+        assert face["view_box"] == [width - x2, y1, width - x1, y2]
 
 
 def journal(config_dir: Path, asset_id: str, after: list[dict[str, Any]], face_ids: list[str], outcome: str) -> int:
@@ -373,7 +414,7 @@ def journaled_asset(tmp_path: Path, corpus: Corpus, angle: int, edit_size: tuple
     ids = [faces.face_ids[index] for index in rows]
     width, height = (int(value) for value in faces.image_sizes[rows[0]])
     assert stub.library is not None
-    stub.library.asset_edits[asset] = AssetEdit(angle, *(edit_size or (width, height)))
+    stub.library.asset_edits[asset] = AssetEdit.rotated(angle, *(edit_size or (width, height)))
     journal(tmp_path / "cfg", asset, rotated(angle), [ids[0]], "verified")
     source.fingerprints[asset] = edits_fingerprint(rotated(angle))
     bench.refresh()
@@ -405,7 +446,8 @@ def test_the_journal_decides_each_face_space_below_4_0_where_the_size_test_canno
     assert boxes_edited(subject) == {subject.first: False} | dict.fromkeys(subject.later, True)
     first = subject.client.get(f"/img/face/{subject.first}").headers["etag"]
     later = subject.client.get(f"/img/face/{subject.later[0]}").headers["etag"]
-    assert (first, later) == (f'"r{CROP_RULES_VERSION}-u{angle}"', f'"r{CROP_RULES_VERSION}-e{angle}"')
+    key = subject.stub.library.asset_edits[subject.asset].key if subject.stub.library else ""
+    assert (first, later) == (f'"r{CROP_RULES_VERSION}-u-{key}"', f'"r{CROP_RULES_VERSION}-e-{key}"')
 
 
 def test_a_journal_decided_crop_answers_304_with_no_immich_call(tmp_path: Path, corpus: Corpus) -> None:
@@ -451,7 +493,7 @@ def test_asset_proxy_relays_the_edited_preview_only_when_asked(tmp_path: Path, c
     client, _ = make_app(tmp_path, stub)
     asset = corpus.faces.assets[int(corpus.faces.face_asset[0])].id
     assert stub.library is not None
-    stub.library.asset_edits[asset] = AssetEdit(90, 1, 2)
+    stub.library.asset_edits[asset] = AssetEdit.rotated(90, 1, 2)
     unedited = decode(client.get(f"/img/asset/{asset}").content)
     response = client.get(f"/img/asset/{asset}", params={"edited": edited} if edited else {})
     assert response.status_code == 200
