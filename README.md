@@ -399,6 +399,7 @@ These cases still crop wrong, with no warning:
   So can one detected on a square photo, or one with no stored image size.
   So can one detected after any edit list that leaves the photo's shape unchanged.
   That is a mirror alone, a half turn with or without mirrors, or a crop that keeps the shape.
+  It is also a crop to the turned shape followed by a quarter turn.
   The tool cannot tell its space from the sizes alone.
 - A face detected after a fix but before an upgrade from Immich below 4.0.0 is read at the newer version.
   Immich stores no detection version, so the tool cannot tell, and that face's crop can be wrong.

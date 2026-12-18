@@ -34,6 +34,7 @@ CLIP_TOLERANCE = 2
 ASPECT_TOLERANCE = 0.02
 MIN_ASPECT_CHANGE = 0.15
 OVERLAP = 0.5
+MAX_OVERLAP = 0.3
 EDITS_AFTER_CROP: list[dict[str, Any]] = [
     {"action": "rotate", "parameters": {"angle": 90}},
     {"action": "mirror", "parameters": {"axis": "horizontal"}},
@@ -65,7 +66,9 @@ def view_fraction(face: dict[str, Any]) -> Box:
 
 
 def single_face_asset(db: psycopg.Connection[Any], tier2: Tier2) -> str:
-    """The last portrait, by key, that is oblong with exactly one face, and no photo the orientation test turns.
+    """The last portrait, by key, that is oblong with one face and no edit, and no photo the orientation test turns.
+
+    A photo with an edit is skipped, since the test ends by deleting its edits and so restores only an unedited photo.
 
     That test turns the first oblong photos by key, one for each of its turns, and runs after this one.
     """
@@ -80,7 +83,9 @@ def single_face_asset(db: psycopg.Connection[Any], tier2: Tier2) -> str:
         with db.cursor() as cur:
             cur.execute(
                 'SELECT (SELECT count(*) FROM asset_face WHERE "assetId" = asset.id AND "deletedAt" IS NULL), '
-                "asset.width <> asset.height FROM asset WHERE id = %s::uuid",
+                "asset.width <> asset.height "
+                'AND NOT EXISTS (SELECT 1 FROM asset_edit WHERE asset_edit."assetId" = asset.id) '
+                "FROM asset WHERE id = %s::uuid",
                 (asset_id,),
             )
             row = cur.fetchone()
@@ -117,11 +122,11 @@ def stored_face(db: psycopg.Connection[Any], asset_id: str) -> tuple[Box, tuple[
 
 
 def crop_holding(face: Box, stored: tuple[int, int], original: tuple[int, int]) -> dict[str, Any]:
-    """A crop edit that holds the face off its diagonal and moves it clear of where it stood, so detection adds a face.
+    """A crop edit that holds the face off its diagonal and moves it away from where it stood, so detection adds a face.
 
     Below 4.0.0 detection after an edit keeps an old face whose normalized box overlaps a new one by over 0.5.
     The edits turn the crop's normalized point (u, v) into (v, u), so a face on the diagonal could stay in place.
-    The crop puts the face's centre near (0.8, 0.2) of the crop, and the test checks the two boxes do not overlap.
+    The crop puts the face's centre near (0.8, 0.2) of the crop, and the test checks the boxes overlap by under 0.3.
     """
     width, height = original
     left, top = face[0] * width / stored[0], face[1] * height / stored[1]
@@ -141,7 +146,7 @@ def crop_holding(face: Box, stored: tuple[int, int], original: tuple[int, int]) 
                     continue
                 u1, v1 = (left - x) / crop_width, (top - y) / crop_height
                 u2, v2 = (right - x) / crop_width, (bottom - y) / crop_height
-                if overlap((v1, u1, v2, u2), before) == 0:
+                if overlap((v1, u1, v2, u2), before) < MAX_OVERLAP:
                     parameters = {"x": x, "y": y, "width": crop_width, "height": crop_height}
                     return {"action": "crop", "parameters": parameters}
     pytest.fail(f"no crop holds the face {face} of size {stored} clear of its place in the original {original}")

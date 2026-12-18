@@ -609,6 +609,7 @@ The slider and Immich's "Maximum recognition distance" setting then mean the sam
   Where the two aspects differ by less than 0.005 in natural log, no stored field tells the spaces apart.
   Such a box is taken as unedited, which is what Immich itself assumes.
   That covers a half turn, a mirror alone, a square photo, and a crop of the photo's own shape.
+  It covers a crop to the turned shape with a quarter turn too, since the two cancel in aspect.
   Otherwise the box is edited when its stored size has an aspect nearer the edited aspect in natural log, and a tie is unedited.
   On a rotate-only asset this keeps the older answers: a quarter turn of a photo that is not square goes by orientation.
   A box detected after an edit stays in that edit's space.
@@ -632,7 +633,8 @@ The slider and Immich's "Maximum recognition distance" setting then mean the sam
   Tier 2 checks the boxes against `GET /faces?id=` of Immich within 2 pixels.
   A box on an asset with no edit is drawn as stored.
 - **A face detected after an edit is placed by version.**
-  Below 4.0.0 it is stored in the edited preview's pixels with that preview's size, so it is planned as edited.
+  Below 4.0.0 it is stored in the edited preview's pixels with that preview's size.
+  So it is planned as edited when the size test can tell.
   On 4.0 detection maps the box back to the original and stores the original size, so it is planned as unedited.
   Tier 2 runs detection again on an edited photo and checks that the new face overlaps the view box of the face it re-detected.
   The edit list is read with the assignments, so an edit changed later in Immich gets a new crop at the next read.
@@ -2305,6 +2307,7 @@ Where the size test cannot tell, that face can be in an edited space.
 That is after a half-turn edit, or on a square or unsized photo.
 It is also after any edit list that leaves the photo's aspect unchanged within ln 0.005.
 Such a list is a mirror alone, a half turn with or without mirrors, or a crop that keeps the photo's shape.
+So is a crop to the turned shape followed by a quarter turn.
 So its crop is cut wrong with no warning, the gap section 5 already names, and the README states it.
 A face it did not journal was stored after it, detected or added by hand, in the space of the asset's live edits.
 The tool's request or Immich's own action may have run that detection, or a person may have drawn the face by hand in Immich.
