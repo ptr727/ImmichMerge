@@ -1474,7 +1474,7 @@ No `v4.0.0` tag existed yet.
   The person and API-key routes swapped their documented update verb, and the tool calls neither.
   The admin config gained an `upload` section and a `removeStaleUploads` nightly task, which a settings write carries through.
   The final release adds one migration, which takes `asset.replace` off every API key, a permission the tool never asks for.
-  The deprecated routes #33591 removed are on the asset media and partner controllers, which the tool never calls.
+  The deprecated routes #33591 removed are on the asset media and partner controllers, and the tool calls none of those routes.
   A manual face on an edited photo is still mapped back to the unedited space before it is stored.
 - **The `v4.0.0` database image is PostgreSQL 19 with VectorChord 1.5.0,** from 14 and 0.4.3 in the release candidates.
   The tool reads that database directly.
