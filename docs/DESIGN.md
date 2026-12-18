@@ -443,12 +443,14 @@ The schema check opens its session through the same read-only helper as the face
 - `asset_face(id, "assetId", "personGroupId", "boundingBoxX1/Y1/X2/Y2", "imageWidth", "imageHeight", "deletedAt", "isVisible", "ownerId")`
 - `person("ownerId", "personGroupId", name, "faceAssetId", "isHidden")`
 - `asset(id, "ownerId", "localDateTime", "deletedAt", visibility, width, height)`, and for the Orientation tab also `type`, `"livePhotoVideoId"`, `"originalFileName"`, and `"duplicateId"`
-- `asset_edit("assetId", action, parameters)`, and for the Orientation tab also `sequence`
+- `asset_edit("assetId", action, parameters, sequence)`
+- `asset_exif("assetId", "exifImageWidth", "exifImageHeight", orientation)`, for the original size a crop is measured in
 - `smart_search("assetId", embedding)`, for the Orientation tab's CLIP detector, reported apart from the tables the workbench needs.
   It is `vector` at 3.4.2 and `halfvec` at 4.0, both read as `real[]`.
 
 Every table above except `smart_search` is identical in 3.4.2 and `v4.0.0-rc.0`, compared column by column.
 `smart_search` has the same columns in 3.4.2 and `v4.0.0-rc.1`, and only its `embedding` type differs, as listed.
+`asset_exif` has the same four columns at 3.4.2 and `v4.0.0-rc.3`, compared on 2026-12-17.
 `asset_edit` was compared on 2026-12-10, `smart_search` on 2026-12-13, and the others on 2026-12-06.
 The Orientation tab's added columns are identical in 3.4.2 and `v4.0.0-rc.1`, the 4.0 tag the tab was read at, compared column by column on 2026-12-11.
 The recognition distance shown as a marker on the slider comes from `GET /admin/config` through `/api/face-settings`, not from the database.
@@ -460,8 +462,11 @@ The merge journal's read of each merged person's faces is the one exception, and
 
 The status counts are faces, people, named people, and loose faces.
 
-The rotate edits of the owner's assets are read with the assignments, one row per edited asset.
-Each row holds the edit's angle and the asset's `width` and `height`, which are the size after orientation and edits.
+The edit lists of the owner's assets are read with the assignments, one entry per edited asset.
+Each entry holds the crop and the rotate and mirror edits in sequence order.
+It holds too the asset's `width` and `height`, which are the size after orientation and edits.
+It holds the original image's size too, from `asset_exif`.
+The dimensions are swapped where the EXIF orientation is 5, 6, 7, 8, 90, or -90, as Immich's `getDimensions` does.
 A size Immich has not recorded reads as 0 by 0.
 An edit changes how a face is cropped and not which faces exist, so a changed edit does not move the assignment generation.
 The face image route reads the edits without the lock, from the mapping the last assignments read replaced.
@@ -586,43 +591,62 @@ The slider and Immich's "Maximum recognition distance" setting then mean the sam
   Where the square leaves the image it is filled with neutral gray, and it is never shifted.
   It is cut server-side from an Immich `preview` image, by scaling the stored box by the fetched size over `imageWidth` and `imageHeight`.
   The box is in the preview's own pixels, which already carry the EXIF orientation, so no EXIF transpose is applied.
-- **The crop follows the asset's rotate edit**, so a face shows upright as the edited photo does (section 2).
-  A box with no edit, or one from before the edit, is cut from the unedited preview (`edited=false`) and turned clockwise by the edit's angle.
-  The clockwise direction is read from `server/src/utils/transform.ts` at tag v3.4.2, and Tier 2 confirms it on real photos at each tested version.
+- **The crop follows the asset's whole edit list**, so a face shows as the edited photo does (section 2).
+  The list is the crop, then each rotate and mirror edit in sequence order.
+  The rotate and mirror edits fold into one of the eight orientations of a photo, which is one Pillow transpose or none.
+  A clockwise quarter turn is Pillow's 270 degree transpose.
+  A mirror applied after a turn reverses that turn, and a `vertical` mirror is a left to right one plus a half turn.
+  The clockwise direction and the mirror axes are read from `server/src/utils/transform.ts` at tag v3.4.2.
+  Tier 2 confirms them on real photos at each tested version.
+  A box with no edit, or one from before the edit, is cut from the unedited preview (`edited=false`) and transposed by the whole orientation.
   A box detected after the edit is cut from the edited preview (`edited=true`) as it is.
-  A 90 or 270 degree edit swaps the preview's width and height, which tells the two spaces apart on a photo that is not square.
-  A box whose stored size has the orientation of the asset's size after the edit is in the edited space.
-  No stored field tells the two spaces apart for a 180 degree edit.
-  Such a box is taken as pre-edit, which is what Immich itself assumes.
+  An asset whose edits leave the photo as it was, with no crop and an identity orientation, is cut as unedited with no transpose.
+- **The size test tells the two spaces apart by aspect ratio.**
+  The unedited aspect is the original image's, which is its size after the EXIF orientation, read from `asset_exif`.
+  Where that size is not recorded and there is no crop, it is the edited size with a quarter turn undone.
+  The edited aspect is the asset's `width` and `height`, which are the size after the edits.
+  Any size of 0 makes the box unedited.
+  Where the two aspects differ by less than 0.005 in natural log, no stored field tells the spaces apart.
+  Such a box is taken as unedited, which is what Immich itself assumes.
+  That covers a half turn, a mirror alone, a square photo, and a crop of the photo's own shape.
+  Otherwise the box is edited when its stored size has an aspect nearer the edited aspect in natural log, and a tie is unedited.
+  On a rotate-only asset this keeps the older answers: a quarter turn of a photo that is not square goes by orientation.
   A box detected after an edit stays in that edit's space.
   Where the edit is later changed, such as from 90 to 270 degrees, or removed, that box is cut wrong with no warning.
   No stored field tells this case apart either.
-  A square photo, or an asset with no recorded size, is taken as pre-edit too.
   On an asset with a current Orientation tab change, each face takes its space from that tab's journal instead (section 14, Then Faces).
   That holds only below 4.0.0, by the version the last assignments read recorded.
   Where that read recorded no version, a face keeps the size test.
-  The size test assumes a crop edit keeps the photo's orientation, and a mirror edit is not applied to the crop.
-  Only rotate edits are read, so a box detected after a crop edit is cut from the uncropped preview, off the face, tracked in #85.
-  The verify views, the inspector and the lightbox, follow the same rules, so they show a rotate-edited photo upright.
-  A box lands off its face there in each case above that cuts a crop wrong.
-  `GET /api/assets/{id}/faces` names the asset's angle and each box's space, which the server decides by the crop's own rules.
-  The views then show the edited preview (`edited=true`) of a rotate-edited asset.
-  A box from before the edit is turned clockwise by the edit's angle to lie on that preview.
-  A box detected after the edit is drawn as it is.
-  The edited preview also carries any crop or mirror edit, which is not read.
-  So on an asset with one beside its rotate edit, the views can draw any of its boxes off the face, tracked in #85.
-  These rules were read on 3.4.2, and they run on every version except where a rule names one.
-  A detection on 4.0 stores its box pre-edit, so 4.0 needs the compatibility check in #37.
+  The square is cut whole from the unedited preview.
+  So a box near the edge of a crop edit can show pixels the crop removed.
+- **The verify views draw each box where the server puts it.**
+  The views, the inspector and the lightbox, show the edited preview (`edited=true`) of any asset that has an edit.
+  `GET /api/assets/{id}/faces` decides each box's space by the crop's own rules and returns the box on that preview.
+  A box in the edited space goes as it is.
+  A box in the unedited space goes through the same mapping Immich's `transformFaceBoundingBox` applies.
+  The box is scaled from its stored size to the original size, and the crop's offset is taken off.
+  Then each rotate and mirror is applied around the current center.
+  The edited size is the crop's size, with width and height swapped by each quarter turn.
+  The result is truncated, as Immich truncates it, and clipped to the preview.
+  Where nothing of the box is left, or where the original size is unknown, the face's `view_box` is null and the views skip it.
+  Tier 2 checks the boxes against `GET /faces?id=` of Immich within 2 pixels.
+  A box on an asset with no edit is drawn as stored.
+- **A face detected after an edit is placed by version.**
+  Below 4.0.0 it is stored in the edited preview's pixels with that preview's size, so it is planned as edited.
+  On 4.0 detection maps the box back to the original and stores the original size, so it is planned as unedited.
+  Tier 2 runs detection again on an edited photo and checks that the new face overlaps the view box of the face it re-detected.
+  The edit list is read with the assignments, so an edit changed later in Immich gets a new crop at the next read.
+  These rules were read on 3.4.2 and 4.0.0-rc.3, and they run on every version except where a rule names one.
 - The crop is resized to the requested size with Lanczos and encoded as JPEG at quality 85.
   It sits in a size-bounded disk cache under `/cache/faces`.
-  Its key names the face id, the size, the crop rules version, and the preview and angle the crop used.
+  Its key names the face id, the size, the crop rules version, the preview, and a fingerprint of the asset's edit list.
   So an edit made later in Immich, read at the next assignments read, gets a new cache entry rather than the old crop.
   The frontend's face URL carries `v` from `frontend/src/api.ts`, which the server ignores.
   It exists once, to get past the crops the 0.1 releases served as immutable for a year.
   A later change to how a crop is cut from the preview it names raises `CROP_RULES_VERSION` in `media` instead.
   Both the ETag and the cache key carry it.
-  A change only to which preview and angle a face takes needs no raise, since the key and ETag name both.
-  Responses carry `Cache-Control: no-cache` and an `ETag` naming the crop rules version, the preview, and the angle.
+  A change only to which preview and edits a face takes needs no raise, since the key and ETag name both.
+  Responses carry `Cache-Control: no-cache` and an `ETag` naming the crop rules version, the preview, and the edit list's fingerprint.
   A request whose `If-None-Match` matches that tag answers 304 with no Immich call.
   The cache is 2 GiB by default and writes atomically.
   Once over the bound it evicts the oldest entries by mtime down to 90 percent.
@@ -631,8 +655,8 @@ The slider and Immich's "Maximum recognition distance" setting then mean the sam
   A face id not in the store answers 404.
 - `GET /img/asset/{assetId}?size=preview|fullsize&edited=` is a streamed proxy.
   `edited` defaults to false and asks Immich for the unedited image, and true asks for the image with the asset's edits applied.
-  The frontend's asset URL also carries the edit's angle as `a`, which the server ignores.
-  It makes a changed angle a new URL, since the proxy lets the browser cache an image for a day.
+  The frontend's asset URL also carries the fingerprint of the asset's edit list as `e`, which the server ignores.
+  It makes a crop, rotate, or mirror change a new URL, since the proxy lets the browser cache an image for a day.
   An asset awaiting the redraw of an Orientation tab change is served with `no-cache` instead (section 14, Then Faces).
   A crop or mirror edit changed later keeps the URL, so the browser can show the earlier preview for that day.
   The browser never talks to Immich, so the API key stays on the server.
@@ -658,7 +682,7 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `GET /api/people/{id}` | One person of the same shape |
 | `GET /api/people/{id}/faces?near=&limit=` | `{person_id, total, faces}`, each face with `id`, `asset_id`, `box`, `image_width`, `image_height`, and `photo_date`. Faces are ordered by distance in time from `near`, else by date ascending. |
 | `GET /api/candidates?anchor=&cap=` | The engine's result for the anchor. `cap` defaults to `default_distance_cap` and an explicit one outside 0 to 1 answers 422. The document holds `anchor_id`, `cap`, `method`, `anchor_faces`, `candidate_faces`, `survivors`, `seconds`, `assignment_generation`, and `candidates`. Each is as in the candidate engine's output with ISO 8601 dates, including `in_cap_distances` and `known_companions`. |
-| `GET /api/assets/{id}/faces` | `{asset_id, photo_date, edited, edit_angle, faces}`. `edit_angle` is the asset's clockwise rotate edit, 0 for none. `edited` says the verify views show the edited preview, which they do for any rotate edit. Each face has its box, image size, person id, name, hidden flag, and `box_edited`, true for a box in the edited preview's space (Images) |
+| `GET /api/assets/{id}/faces` | `{asset_id, photo_date, edited, edits_key, faces}`. `edited` says the verify views show the edited preview, which they do for any asset with an edit. `edits_key` is a fingerprint of the asset's edit list, empty for none. Each face has its box, image size, person id, name, and hidden flag. It has `box_edited` too, true for a box in the edited preview's space. And it has `view_box`, the box on the shown preview. That box is clipped to it and null where nothing is left. `view_width` and `view_height` give that preview's size (Images) |
 | `POST /api/merge` | Starts a merge run (Merge Flow). The body is the JSON model `{anchor_id, person_ids, face_ids}`, and the answer is 202 with the run's state document. 422 for an invalid request and 404 when the anchor is gone. 403 when a live request meets a key whose permissions Immich does not report, or an untested Immich version (Compatibility Rules item 6). 403 too when one with faces meets a key lacking `face.update`. 409 while a run of any kind is active, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails. |
 | `GET /api/merge/current` | The active run's state document, whatever its kind, or the held document while the face detection request holds the slot (section 14), else 404 |
 | `GET /api/merge/{run_id}` | A run's state document, of any kind, from memory for a run started since the process began and else from the journal. 404 for an unknown id. |
@@ -689,7 +713,7 @@ Production wiring uses `PostgresSource` once a database URL, an Immich URL, and 
   CREATE ROLE peoplemerge_ro LOGIN PASSWORD '<password>';
   GRANT CONNECT ON DATABASE immich TO peoplemerge_ro;
   GRANT USAGE ON SCHEMA public TO peoplemerge_ro;
-  GRANT SELECT ON face_search, asset_face, person, asset, asset_edit, smart_search TO peoplemerge_ro;
+  GRANT SELECT ON face_search, asset_face, person, asset, asset_edit, asset_exif, smart_search TO peoplemerge_ro;
   ```
 
   `smart_search` is read only by the Orientation tab's CLIP detector, and a role without it still passes the schema check.
@@ -965,7 +989,7 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
   Leaving a card cancels a pending dwell and keeps what is shown, so moving to the inspector changes nothing.
   Focus changes clear the preview.
   The source photo's boxes are placed by the rendered size over `image_width` and `image_height`, and EXIF is not applied.
-  On a rotate-edited asset the photo is the edited preview and each box is first mapped into it (Images).
+  On an edited asset the photo is the edited preview and each box is the server's `view_box` on it (Images).
   The photo waits for the asset's faces, which say which preview to show, and falls back to the unedited one when they fail to load.
   Each box's name label takes the first free spot of: above the box, below it, above right-aligned, below right-aligned, inside its top-left corner.
   All spots are kept inside the photo.
@@ -1382,11 +1406,33 @@ No `v4.0.0` tag existed yet.
   It copies a source's name and birth date only where the target has none.
 - **`GET /assets/{id}/thumbnail?size=thumbnail|preview|fullsize&edited=true|false`** needs `asset.view`.
   `edited` defaults to false and returns the unedited image, and true returns the image with the asset's edits applied.
-  Which of the two a face box maps onto by scaling depends on the asset's rotate edit (section 5 Images).
+  Which of the two a face box maps onto by scaling depends on the asset's edit list (section 5 Images).
   `fullsize` may answer with a redirect to `/assets/{id}/original`, which needs `asset.download`.
   The original keeps its EXIF orientation, which a reader of its pixels has to apply.
   `thumbnail` and `preview` are already upright.
   An unknown asset answers 400.
+- **An asset's edit list is a crop, rotate edits, and mirror edits, ordered by `sequence`.**
+  Read at `v3.4.2` and `v4.0.0-rc.3`, on 2026-12-17.
+  An asset holds at most one crop, one rotate, and one mirror per axis, and Immich refuses a list whose crop is not first.
+  A crop's `x`, `y`, `width`, and `height` are pixels of the original image after its EXIF orientation.
+  That size is `getDimensions`: `exifImageWidth` by `exifImageHeight`.
+  It is swapped for the EXIF orientations 5, 6, 7, 8, 90, and -90, and it is 0 by 0 where either is missing.
+- **The edited image is the crop, then each rotate and mirror in sequence order.**
+  A rotate is clockwise by its angle.
+  A `horizontal` mirror flips left to right, and a `vertical` one flips top to bottom.
+  `transformPoints` maps a point the same way.
+  It takes off the crop's offset, then turns or flips around the current center.
+  A turn of 90 or 270 swaps width and height.
+  An asset's `width` and `height` are the output size, which is the crop's size with width and height swapped for each quarter turn.
+- **`GET /faces?id=<assetId>` maps every stored box into the edited space.**
+  `transformFaceBoundingBox` assumes each stored box is pre-edit.
+  It scales the box from its `imageWidth` and `imageHeight` to the original size, runs `transformPoints`, truncates, and answers the output size as the image size.
+  So it draws a box detected after an edit off the face below 4.0.0, and it does not clip a box the crop removed.
+- **Where detection stores a box differs by version.**
+  At 3.4.2 a face detected after an edit stores its box in the edited preview's pixels, with that preview's size.
+  At 4.0.0-rc.3 detection maps the box back to the original with `inverseTransformFaceBoundingBox` and stores the original size.
+  So a detection on 4.0 matches an existing face by overlap and keeps it, where one at 3.4.2 compares boxes from two spaces.
+  A manual face is stored pre-edit at both versions.
 - **`PUT /faces/{personId}` needs `face.update`** and returns the person's DTO.
   It checks the key for `face.update` alone, and a key holding only `person.update` is refused with 403.
   Immich's service also names `person.update` and `person.create`, but as the caller's role on the person and the face, which the owner's own key always has.
@@ -2328,7 +2374,7 @@ At startup a request still `pending` becomes `unknown`, since Immich may have ac
 The tool does not wait for the job itself.
 An apply or undo run, and the list's Refresh, end with the store's assignments read, as a merge chunk does, where the store is ready.
 Otherwise the store's next load reads the new state, and the run's outcome does not depend on it.
-So the crops take the new angle at once, and a Refresh brings the newly detected faces in.
+So the crops take the new edits at once, and a Refresh brings the newly detected faces in.
 Immich may still be running it when a merge starts.
 So the merge confirmation warns while the queue status (section 6) shows face detection running.
 Where the admin key cannot read queues, it warns for an hour after the tool's last detection request instead.
@@ -2350,7 +2396,7 @@ A request whose version read fails warns as below 4.0.0 and journals no version.
 
 **The crop rules learn the space of these faces from the journal.**
 Below 4.0.0, on an asset with a current change, the rule under Apply decides each face's space rather than section 5's size test.
-So section 5 (Images) cuts a face the change journaled from the unedited preview, turned by the edit's angle.
+So section 5 (Images) cuts a face the change journaled from the unedited preview, transposed by the edit list's orientation.
 It cuts a face detected after the change from the edited preview as it is.
 That holds for a half turn and a square photo too, where the size test cannot tell.
 It also holds before Immich's job updates the asset's size, where the size test would read the old one.
