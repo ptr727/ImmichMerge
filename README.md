@@ -388,7 +388,7 @@ Most or all existing machine-learning faces on them are deleted.
 That is because the new boxes are stored in the edited space and rarely overlap the old ones.
 Immich's own views draw those boxes off their faces.
 A photo whose fix left no edit is not counted, and a mixed selection says how many photos the warning holds for.
-It adds that the fix can then no longer be undone while any crop, rotate, or mirror edit remains.
+It adds that the fix can then no longer be undone while a crop, rotate, or mirror edit remains that does not cancel out.
 That note shows on such a version even where no photo has an edit, and then it opens with the version.
 The merge confirmation warns while Immich's queue status shows face detection running.
 Where the admin key cannot read queues, it warns for an hour after the tool's last request instead.
