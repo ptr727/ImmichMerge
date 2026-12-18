@@ -61,6 +61,7 @@ See [Release History][history] for complete release notes and older versions.
   - [5. Turn Off Dry Run](#5-turn-off-dry-run)
   - [Configuration](#configuration)
 - [The Orientation Tab](#the-orientation-tab)
+  - [Automatic Scans](#automatic-scans)
   - [What Each Source Finds](#what-each-source-finds)
   - [Turning Photos](#turning-photos)
   - [Undo](#undo)
@@ -458,25 +459,26 @@ The third-party tools, libraries, and actions this project depends on.
 - [Immich][immich-link]: Self-hosted photo and video management platform.
 - [jsdom][jsdom-link]: Browser environment for the frontend unit tests.
 - [markdownlint-cli2][markdownlint-link]: Markdown linter.
-- [mypy][mypy-link]: Static type checker for Python, the one CI runs.
+- [mypy][mypy-link]: Static type checker for Python.
 - [Nerdbank.GitVersioning][nbgv-link]: Version computation from git height.
 - [Node.js][nodejs-link]: JavaScript runtime and npm, which build and test the frontend.
-- [NumPy][numpy-link]: Array math for the face embeddings.
+- [NumPy][numpy-link]: Numerical computing library for Python.
 - [Paths Filter][paths-filter-link]: GitHub action that filters jobs by changed paths.
-- [Pillow][pillow-link]: Image library that cuts the face crops.
-- [Playwright][playwright-link]: Browser test runner for the end-to-end tests.
+- [Pillow][pillow-link]: Imaging library for Python.
+- [Playwright][playwright-link]: Browser automation framework.
 - [PostgreSQL][postgresql-link]: Immich's database, which the tool reads through a read-only role.
 - [pre-commit][pre-commit-link]: Git hook manager.
 - [psycopg][psycopg-link]: PostgreSQL driver.
-- [Pydantic][pydantic-link]: Data validation for settings and requests.
-- [pyright][pyright-link]: Static type checker for Python, run in the editor through Pylance.
-- [pytest][pytest-link]: Python test runner, with [pytest-cov][pytest-cov-link] for coverage.
+- [Pydantic][pydantic-link]: Data validation library for Python.
+- [pyright][pyright-link]: Static type checker for Python.
+- [pytest][pytest-link]: Test framework for Python.
+- [pytest-cov][pytest-cov-link]: Coverage plugin for pytest.
 - [Python][python-link]: Backend language and runtime.
 - [React][react-link]: UI library for the frontend.
 - [ruff][ruff-link]: Python linter and formatter.
 - [ShellCheck][shellcheck-link]: Shell script linter.
 - [shfmt][shfmt-link]: Shell script formatter.
-- [SQLite][sqlite-link]: Embedded database that holds the tool's state.
+- [SQLite][sqlite-link]: Embedded relational database engine.
 - [Tailwind CSS][tailwindcss-link]: Utility-first CSS framework for the frontend.
 - [TanStack Virtual][tanstack-virtual-link]: Virtualized rendering for the long grids and lists.
 - [Testing Library][testing-library-link]: Component test helpers for React.
@@ -547,7 +549,7 @@ Licensed under the [MIT License][license]\
 [nodejs-link]: https://nodejs.org/
 [numpy-link]: https://numpy.org/
 [paths-filter-link]: https://github.com/dorny/paths-filter
-[pillow-link]: https://python-pillow.github.io/
+[pillow-link]: https://python-pillow.org/
 [playwright-link]: https://playwright.dev/
 [postgresql-link]: https://www.postgresql.org/
 [pre-commit-link]: https://pre-commit.com/
@@ -561,7 +563,7 @@ Licensed under the [MIT License][license]\
 [ruff-link]: https://docs.astral.sh/ruff/
 [shellcheck-link]: https://www.shellcheck.net/
 [shfmt-link]: https://github.com/mvdan/sh
-[sqlite-link]: https://sqlite.org/
+[sqlite-link]: https://www.sqlite.org/
 [tailwindcss-link]: https://tailwindcss.com/
 [tanstack-virtual-link]: https://tanstack.com/virtual
 [testing-library-link]: https://testing-library.com/
