@@ -196,6 +196,9 @@ def test_the_edited_space_rule_takes_the_journal_where_there_is_a_current_change
     assert edited_space_faces("3.4.2", ROTATE_90, (300, 400), original, both, None) == ["f2"]
     assert edited_space_faces("3.4.2", ROTATE_90, (300, 400), original, both, current) == ["f2"]
     assert edited_space_faces("3.4.2", ROTATE_90, (300, 400), original, [AssetFace("f3", 400, 300)], current) == ["f3"]
+    drawn = AssetFace("f2", 300, 400, manual=True)
+    assert edited_space_faces("3.4.2", ROTATE_90, (300, 400), original, [drawn], current) == []
+    assert edited_space_faces("3.4.2", ROTATE_90, (300, 400), original, [drawn], None) == ["f2"]
     assert edited_space_faces(None, ROTATE_90, (300, 400), original, [portrait], None) == ["f2"]
     assert edited_space_faces("4.0.0", ROTATE_90, (300, 400), original, [portrait], None) == []
     assert edited_space_faces("3.4.2", [], (300, 400), original, [portrait], None) == []

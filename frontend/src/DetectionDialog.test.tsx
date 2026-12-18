@@ -89,7 +89,7 @@ describe("detectionWarnings", () => {
     expect(below.map((item) => item.key)).toEqual(["deleted", "below-4", "undo"]);
     expect(below[1].text).toMatch(/^Immich 3\.4\.2 is below 4\.0\.0\. .*most or all existing machine-learning faces on these photos are deleted\. Immich's own views also draw the new boxes off their faces\.$/);
     expect(below[2].text).toBe(
-      "Afterwards, while Immich is below 4.0.0, a fix on a photo that keeps any crop, rotate, or mirror edit cannot be undone once Immich stores new faces on it, since they are in an edited space. A fix that leaves the photo with no edit can still be undone.",
+      "Afterwards, while Immich is below 4.0.0, a fix on a photo that keeps a crop, rotate, or mirror edit cannot be undone once Immich detects new faces on it, since they are in an edited space. A fix that leaves the photo with no edit, or edits that cancel out, can still be undone.",
     );
     expect(detectionWarnings([fixedAsset(1)], null)[1].text).toMatch(/^The Immich version could not be read, so it is taken as below 4\.0\.0\. /);
   });

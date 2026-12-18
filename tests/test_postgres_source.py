@@ -235,7 +235,8 @@ CREATE TABLE {schema}.asset_exif ("assetId" uuid PRIMARY KEY, "exifImageWidth" i
     orientation text);
 CREATE TABLE {schema}.asset_face (id uuid PRIMARY KEY, "assetId" uuid, "personGroupId" uuid, "ownerId" uuid,
     "imageWidth" integer, "imageHeight" integer, "boundingBoxX1" integer, "boundingBoxY1" integer,
-    "boundingBoxX2" integer, "boundingBoxY2" integer, "deletedAt" timestamptz, "isVisible" boolean);
+    "boundingBoxX2" integer, "boundingBoxY2" integer, "deletedAt" timestamptz, "isVisible" boolean,
+    "sourceType" text NOT NULL DEFAULT 'machine-learning');
 CREATE TABLE {schema}.person ("ownerId" uuid, "personGroupId" uuid, name text, "faceAssetId" uuid,
     "isHidden" boolean, PRIMARY KEY ("ownerId", "personGroupId"));
 CREATE TABLE {schema}.face_search ("faceId" uuid PRIMARY KEY, embedding real[]);
