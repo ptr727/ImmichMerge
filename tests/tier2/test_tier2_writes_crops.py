@@ -1,7 +1,11 @@
 """Crop, rotate, and mirror edits on a real photo: the boxes the verify views draw, and faces detected after the edit.
 
 This test edits a photo and runs face detection on it, so like the merges it runs after the read-only ones.
-It restores the photo's edits and its faces before it ends.
+It restores the photo's edits before it ends, and detects its faces again.
+Below 4.0.0 the detection after the edit finds the face in a new place, so Immich deletes the original face.
+That takes the face's person assignment with it.
+The detection that follows the restore adds a new face with no person, so the photo's face and person do not come back.
+The photo is one the orientation test cannot pick, and no later test reads its face or person.
 """
 
 import io
@@ -21,6 +25,7 @@ from support import make_env, wait_for
 from immich_people_merge.api import Dependencies, create_app
 from immich_people_merge.config import SettingsStore
 from immich_people_merge.immich_client import ImmichClient
+from immich_people_merge.orientation import TURNS
 from immich_people_merge.postgres_source import PostgresSource, exif_oriented_size
 from immich_people_merge.tested_versions import stores_pre_edit
 from immich_people_merge.workbench import Workbench
@@ -53,9 +58,18 @@ def overlap(first: Box, second: Box) -> float:
 
 
 def single_face_asset(db: psycopg.Connection[Any], tier2: Tier2) -> str:
-    """The last portrait, by key, that is not square and holds exactly one face, so other tests keep their assets."""
+    """The last portrait, by key, that is oblong with exactly one face, and no photo the orientation test turns.
+
+    That test turns the first oblong photos by key, one for each of its turns, and runs after this one.
+    """
+    with db.cursor() as cur:
+        cur.execute("SELECT id::text FROM asset WHERE width <> height")
+        oblong = {str(row[0]) for row in cur.fetchall()}
+    reserved = [each for _, each in sorted(tier2.assets.items()) if each in oblong][: len(TURNS)]
     for key in sorted(tier2.portraits, reverse=True):
         asset_id = tier2.assets[key]
+        if asset_id in reserved:
+            continue
         with db.cursor() as cur:
             cur.execute(
                 'SELECT (SELECT count(*) FROM asset_face WHERE "assetId" = asset.id AND "deletedAt" IS NULL), '
@@ -96,17 +110,34 @@ def stored_face(db: psycopg.Connection[Any], asset_id: str) -> tuple[Box, tuple[
 
 
 def crop_holding(face: Box, stored: tuple[int, int], original: tuple[int, int]) -> dict[str, Any]:
-    """A crop edit that holds the face, starts inside the image on both axes, and changes the aspect clearly."""
+    """A crop edit that holds the face off its diagonal and moves it clear of where it stood, so detection adds a face.
+
+    Below 4.0.0 detection after an edit keeps an old face whose normalized box overlaps a new one by over 0.5.
+    The edits turn the crop's normalized point (u, v) into (v, u), so a face on the diagonal could stay in place.
+    The crop puts the face's centre near (0.8, 0.2) of the crop, and the test checks the two boxes do not overlap.
+    """
     width, height = original
     left, top = face[0] * width / stored[0], face[1] * height / stored[1]
     right, bottom = face[2] * width / stored[0], face[3] * height / stored[1]
-    crop_width = min(width - 2, max(round(width * 0.9), math.ceil(right - left) + 4))
-    crop_height = min(height - 2, max(round(height * 0.6), math.ceil(bottom - top) + 4))
-    x = min(max(round((left + right) / 2 - crop_width / 2), 1), width - crop_width - 1)
-    y = min(max(round((top + bottom) / 2 - crop_height / 2), 1), height - crop_height - 1)
-    assert x <= left and right <= x + crop_width and y <= top and bottom <= y + crop_height, "the crop misses the face"
-    assert abs(math.log(crop_width / crop_height) - math.log(width / height)) > MIN_ASPECT_CHANGE
-    return {"action": "crop", "parameters": {"x": x, "y": y, "width": crop_width, "height": crop_height}}
+    before = (face[0] / stored[0], face[1] / stored[1], face[2] / stored[0], face[3] / stored[1])
+    for u, v in ((0.8, 0.2), (0.2, 0.8), (0.7, 0.3), (0.3, 0.7)):
+        for wide in (0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3):
+            for high in (0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3):
+                crop_width, crop_height = round(width * wide), round(height * high)
+                x = round((left + right) / 2 - u * crop_width)
+                y = round((top + bottom) / 2 - v * crop_height)
+                inside = x >= 1 and x + crop_width <= width - 1 and y >= 1 and y + crop_height <= height - 1
+                holds = x <= left and right <= x + crop_width and y <= top and bottom <= y + crop_height
+                if not (inside and holds):
+                    continue
+                if abs(math.log(crop_width / crop_height) - math.log(width / height)) <= MIN_ASPECT_CHANGE:
+                    continue
+                u1, v1 = (left - x) / crop_width, (top - y) / crop_height
+                u2, v2 = (right - x) / crop_width, (bottom - y) / crop_height
+                if overlap((v1, u1, v2, u2), before) == 0:
+                    parameters = {"x": x, "y": y, "width": crop_width, "height": crop_height}
+                    return {"action": "crop", "parameters": parameters}
+    pytest.fail(f"no crop holds the face {face} of size {stored} clear of its place in the original {original}")
 
 
 def stored_size(db: psycopg.Connection[Any], asset_id: str) -> tuple[int, int]:

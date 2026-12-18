@@ -88,8 +88,8 @@ KEY_CANNOT_READ_USER = (
 FACE_SIZES = (160, 320)
 # Only raster types a browser displays safely are relayed, so a proxied image can never carry script.
 DISPLAYABLE_TYPES = ("image/jpeg", "image/png", "image/webp", "image/avif", "image/gif")
-# A face crop changes when its asset is rotate-edited in Immich, so a browser revalidates it against its ETag.
 FACE_CACHE_CONTROL = "no-cache"
+"""A face crop changes when its asset is edited in Immich, so a browser revalidates it against its ETag."""
 ASSET_CACHE_CONTROL = "private, max-age=86400"
 # An asset whose Orientation tab change Immich has not yet redrawn is revalidated, so the old preview is not kept.
 ASSET_REVALIDATE = "no-cache"

@@ -25,21 +25,21 @@ EVICT_TO_FRACTION = 0.9
 CROP_RULES_VERSION = 2
 # The transpose that turns an image clockwise by each quarter turn, as Immich turns a rotate edit.
 # Pillow's transposes turn counterclockwise, so a clockwise quarter turn is its 270 degree one.
-# The crop rules and the Orientation tab's duplicate scan both turn by it.
 CLOCKWISE = {
     90: Image.Transpose.ROTATE_270,
     180: Image.Transpose.ROTATE_180,
     270: Image.Transpose.ROTATE_90,
 }
+"""`ORIENTATIONS` builds on it, and the Orientation tab's duplicate scan turns by it directly."""
 
 Space = Literal["unedited", "edited"]
 Box = tuple[int, int, int, int]
 
 ORIENTATIONS: dict[tuple[int, bool], Image.Transpose | None] = {
     (0, False): None,
-    (1, False): Image.Transpose.ROTATE_270,
-    (2, False): Image.Transpose.ROTATE_180,
-    (3, False): Image.Transpose.ROTATE_90,
+    (1, False): CLOCKWISE[90],
+    (2, False): CLOCKWISE[180],
+    (3, False): CLOCKWISE[270],
     (0, True): Image.Transpose.FLIP_LEFT_RIGHT,
     (1, True): Image.Transpose.TRANSVERSE,
     (2, True): Image.Transpose.FLIP_TOP_BOTTOM,

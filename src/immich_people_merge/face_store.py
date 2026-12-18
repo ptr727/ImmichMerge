@@ -155,11 +155,11 @@ class FaceSnapshot:
 
 @dataclass(frozen=True)
 class AssignmentSnapshot:
-    """The person table and each face's person, for every face that is present, and the rotate-edited assets.
+    """The person table and each face's person, for every face that is present, and the edited assets.
 
     A face mapped to None is loose. A store face absent from the mapping has vanished, and a mapped face the store
-    does not hold is new. `asset_edits` holds only the assets that carry a rotate edit, by asset id. It is read with
-    the assignments because an edit made in Immich changes how a face is cropped, not which faces exist.
+    does not hold is new. `asset_edits` holds every asset that carries a crop, rotate, or mirror edit, by asset id.
+    It is read with the assignments because an edit made in Immich changes how a face is cropped, not which faces exist.
 
     `edit_fingerprints` holds the fingerprint of the whole edit list of each asset the Orientation tab's journal holds
     a landed change for. `immich_version` is the server version read beside them, None where the read failed. Both

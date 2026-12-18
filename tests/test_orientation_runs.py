@@ -191,13 +191,31 @@ def test_the_current_change_and_the_fix_are_the_newest_landed_match() -> None:
 def test_the_edited_space_rule_takes_the_journal_where_there_is_a_current_change() -> None:
     landscape, portrait = AssetFace("f1", 400, 300), AssetFace("f2", 300, 400)
     current = change(1, ROTATE_90, face_ids=["f1"])
+    both, original = [landscape, portrait], (400, 300)
     # The asset's size after a quarter turn is portrait, so the size test places f2 in the edited space.
-    assert edited_space_faces("3.4.2", ROTATE_90, (300, 400), [landscape, portrait], None) == ["f2"]
-    assert edited_space_faces("3.4.2", ROTATE_90, (300, 400), [landscape, portrait], current) == ["f2"]
-    assert edited_space_faces("3.4.2", ROTATE_90, (300, 400), [AssetFace("f3", 400, 300)], current) == ["f3"]
-    assert edited_space_faces(None, ROTATE_90, (300, 400), [portrait], None) == ["f2"]
-    assert edited_space_faces("4.0.0", ROTATE_90, (300, 400), [portrait], None) == []
-    assert edited_space_faces("3.4.2", [CROP], (300, 400), [portrait], None) == []
+    assert edited_space_faces("3.4.2", ROTATE_90, (300, 400), original, both, None) == ["f2"]
+    assert edited_space_faces("3.4.2", ROTATE_90, (300, 400), original, both, current) == ["f2"]
+    assert edited_space_faces("3.4.2", ROTATE_90, (300, 400), original, [AssetFace("f3", 400, 300)], current) == ["f3"]
+    assert edited_space_faces(None, ROTATE_90, (300, 400), original, [portrait], None) == ["f2"]
+    assert edited_space_faces("4.0.0", ROTATE_90, (300, 400), original, [portrait], None) == []
+    assert edited_space_faces("3.4.2", [], (300, 400), original, [portrait], None) == []
+
+
+CROP_SHAPE = {"action": "crop", "parameters": {"x": 100, "y": 50, "width": 200, "height": 100}}
+
+
+def test_the_edited_space_rule_reads_the_whole_edit_list() -> None:
+    """A crop and a rotate leave a portrait asset, and a crop alone moves the edited space too.
+
+    The original size comes from the EXIF read, not from the turn.
+    """
+    before, after = AssetFace("f1", 400, 300), AssetFace("f2", 100, 200)
+    faces, original = [before, after], (400, 300)
+    assert edited_space_faces("3.4.2", [CROP_SHAPE, *ROTATE_90], (100, 200), original, faces, None) == ["f2"]
+    assert edited_space_faces("3.4.2", [CROP_SHAPE, *ROTATE_90], (100, 200), original, [before], None) == []
+    crop_after = AssetFace("f3", 200, 100)
+    assert edited_space_faces("3.4.2", [CROP_SHAPE], (200, 100), original, [before, crop_after], None) == ["f3"]
+    assert edited_space_faces("4.0.0", [CROP_SHAPE], (200, 100), original, [crop_after], None) == []
 
 
 class FakeEdits:

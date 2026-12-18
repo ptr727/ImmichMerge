@@ -328,8 +328,16 @@ def test_asset_faces_names_the_rotate_edit_and_the_space_of_each_box(
     body = client.get(f"/api/assets/{asset}/faces").json()
     assert (body["edited"], body["edits_key"]) == (True, stub.library.asset_edits[asset].key)
     assert {face["box_edited"] for face in body["faces"]} == {box_edited}
+    original_width, original_height = (width, height) if swapped or angle == 180 else (height, width)
+    assert body["faces"]
     for face in body["faces"]:
-        assert face["view_box"] is None or len(face["view_box"]) == 4
+        x1, y1, x2, y2 = face["box"]
+        expected = {
+            (90, False): (original_height - y2, x1, original_height - y1, x2),
+            (180, False): (original_width - x2, original_height - y2, original_width - x1, original_height - y1),
+            (270, False): (y1, original_width - x2, y2, original_width - x1),
+        }.get((angle, box_edited), (x1, y1, x2, y2))
+        assert face["view_box"] == list(expected)
         assert (face["view_width"], face["view_height"]) in {(width, height), (height, width)}
 
 

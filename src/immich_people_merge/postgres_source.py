@@ -444,7 +444,7 @@ class PostgresSource:
         return AssignmentPrefetch(journaled, self._server_version() if journaled else None, sequence, owner)
 
     def load_assignments(self, prefetched: AssignmentPrefetch | None = None) -> AssignmentSnapshot:
-        """The owner's people, the person of every store face, None for a loose one, and the rotate-edited assets.
+        """The owner's people, the person of every store face, None for a loose one, and the edited assets.
 
         It also holds the edit fingerprint of each journaled asset, and the Immich version where any is journaled.
         Where `prefetched` is given it supplies the owner and both, and the read looks nothing up outside Postgres.

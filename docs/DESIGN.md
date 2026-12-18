@@ -658,7 +658,6 @@ The slider and Immich's "Maximum recognition distance" setting then mean the sam
   The frontend's asset URL also carries the fingerprint of the asset's edit list as `e`, which the server ignores.
   It makes a crop, rotate, or mirror change a new URL, since the proxy lets the browser cache an image for a day.
   An asset awaiting the redraw of an Orientation tab change is served with `no-cache` instead (section 14, Then Faces).
-  A crop or mirror edit changed later keeps the URL, so the browser can show the earlier preview for that day.
   The browser never talks to Immich, so the API key stays on the server.
   An asset not in the store or the orientation queue answers 404, so the browser cannot make the server fetch an arbitrary asset.
   Only `image/jpeg`, `image/png`, `image/webp`, `image/avif`, and `image/gif` are relayed, and any other type answers 502.
@@ -2294,11 +2293,14 @@ Where the edits differ from the fix's after list, it refuses that asset as `chan
 **Faces in an edited space.**
 Each undo or apply reads the asset's faces, with their stored image sizes, from `asset_face` at its step 1.
 So it never depends on the store having seen them.
-Below 4.0.0, by the version the run reads at its start, a box detected after a rotate edit is in that edit's space.
+Below 4.0.0, by the version the run reads at its start, a box detected after an edit is in that edit's space.
+An edit here is a crop, a rotate, or a mirror.
 Section 5 (Images) states that rule.
 On an asset with a current change, the journal decides each face's space rather than section 5's size test.
 A face the change journaled is taken as pre-edit.
 Below 4.0.0 no change is made over a face the size test places in an edited space.
+The test runs whenever the asset's live edits are not empty, and builds the asset's whole edit list.
+That list is the crop, rotate, and mirror edits in sequence, with the asset's size after them and the original image's EXIF-oriented size from `asset_exif`.
 Where the size test cannot tell, after a half-turn edit or on a square or unsized photo, that face can be in an edited space.
 So its crop is cut wrong with no warning, the gap section 5 already names, and the README states it.
 A face it did not journal was stored after it, detected or added by hand, in the space of the asset's live edits.
@@ -2312,7 +2314,7 @@ The size test misjudges the journaled faces until Immich updates the asset's siz
 It also misjudges later faces for good, on a half turn or a square photo, which is the stronger reason to keep the journal.
 On an asset with no current change, the size test decides.
 A face it places in the edited space was stored after an edit made in Immich's own editor.
-Either kind, where the live edits hold a rotate, is in a space no edit describes once they change again.
+Either kind, where the live edits hold any edit, is in a space no edit describes once they change again.
 So the undo, and any apply to that asset, is refused as `edited-space faces` while the asset holds one.
 The refusal names the faces, and the asset's link to Immich, whose own editor still makes the change.
 A run whose version read fails takes the version as below 4.0.0, the side that refuses.

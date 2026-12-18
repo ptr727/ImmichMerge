@@ -96,6 +96,8 @@ class StubAsset:
     """One asset behind the edit and asset job routes.
 
     `size` is its recorded width and height, or None where Immich has not recorded them.
+    `original_size` is the original image's size after its EXIF orientation.
+    Where unset, the stub undoes a quarter turn of the size.
     `refusal` is the reason Immich refuses an edit write to it, as for a video, a live photo, a panorama, a GIF, or
     an SVG.
     An asset that is not `owned` belongs to another user.
@@ -116,6 +118,7 @@ class StubAsset:
 
     edits: list[dict[str, Any]] = field(default_factory=lambda: [])
     size: tuple[int, int] | None = (4000, 3000)
+    original_size: tuple[int, int] | None = None
     refusal: str | None = None
     owned: bool = True
     shared: bool = False
@@ -241,6 +244,16 @@ class _StubSuspectSession:
                 asset = self._stub.assets.get(asset_id)
                 if asset is not None and asset.admitted and asset.size is not None:
                     found[asset_id] = asset.size
+            return found
+
+    def original_sizes(self, asset_ids: Sequence[str]) -> dict[str, tuple[int, int]]:
+        self._stub.read_calls.append(("original_sizes", list(asset_ids)))
+        with self._stub.lock:
+            found: dict[str, tuple[int, int]] = {}
+            for asset_id in asset_ids:
+                asset = self._stub.assets.get(asset_id)
+                if asset is not None and asset.admitted and asset.size is not None:
+                    found[asset_id] = asset.original_size or _unturned(asset)
             return found
 
     def newest_created_at(self) -> datetime | None:
@@ -860,6 +873,13 @@ def edited_render(image: Image.Image, edit: AssetEdit) -> Image.Image:
         )
     transpose = orientation_transpose(edit)
     return image if transpose is None else image.transpose(transpose)
+
+
+def _unturned(asset: StubAsset) -> tuple[int, int]:
+    """The asset's size with a quarter turn of its rotate edit undone, the original size where it sets none."""
+    width, height = asset.size or (0, 0)
+    turned = any(edit["action"] == "rotate" and edit["parameters"]["angle"] in (90, 270) for edit in asset.edits)
+    return (height, width) if turned else (width, height)
 
 
 def _is_int(value: object) -> bool:

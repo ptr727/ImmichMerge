@@ -146,6 +146,18 @@ ORIENTATION_ASSETS_SQL: LiteralString = (
     "SELECT " + _ORIENTATION_COLUMNS + " " + _ORIENTATION_IMAGES + " AND asset.id = ANY(%s::uuid[])"
 )
 
+ORIENTATION_ORIGINALS_SQL: LiteralString = (
+    'SELECT asset.id::text, coalesce(asset_exif."exifImageWidth", 0)::integer, '
+    'coalesce(asset_exif."exifImageHeight", 0)::integer, asset_exif.orientation '
+    'FROM asset LEFT JOIN asset_exif ON asset_exif."assetId" = asset.id WHERE '
+    + ORIENTATION_CONDITIONS
+    + " AND asset.id = ANY(%s::uuid[])"
+)
+"""The same images' original size and EXIF orientation, which an edit list's crop is measured in.
+
+The parameters are the owner and the asset ids.
+"""
+
 ORIENTATION_NEWEST_SQL: LiteralString = 'SELECT max(asset."createdAt") ' + _ORIENTATION_IMAGES
 
 # Every image the Orientation tab may queue that sits in an Immich duplicate group, with its group, by group.

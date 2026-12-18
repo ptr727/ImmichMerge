@@ -25,7 +25,6 @@ from immich_people_merge.orientation import (
     duplicate_turn,
     fixed_assets,
     pair_partners,
-    rotate_angle,
     shown_status,
     swapped_pairs,
 )
@@ -135,13 +134,6 @@ def test_a_status_read_wins_over_the_stored_one_fixed_first() -> None:
     assert partners == {A: {B}, B: {A}}
     assert [shown_status(entry, {B}, partners) for entry in queue] == ["partner fixed", "fixed", "dismissed", "pending"]
     assert shown_status(queue[0], {A, B}, partners) == "fixed"
-
-
-def test_rotate_angle_reads_the_rotate_edit() -> None:
-    assert rotate_angle([]) == 0
-    assert (
-        rotate_angle([{"action": "crop", "parameters": {}}, {"action": "rotate", "parameters": {"angle": 270}}]) == 270
-    )
 
 
 def pair_stub(seed: int = 1) -> StubImmich:
@@ -534,6 +526,7 @@ def test_the_postgres_reads_scope_each_query_to_the_resolved_owner(monkeypatch: 
     conn = FakeConnection(
         {
             immich_schema.ORIENTATION_ASSETS_SQL: [(A, 400, 300)],
+            immich_schema.ORIENTATION_ORIGINALS_SQL: [(A, 300, 400, "6"), (B, 0, 0, None)],
             immich_schema.DUPLICATE_IMAGES_SQL: [(A, 400, 300, "g1")],
             immich_schema.ORIENTATION_NEWEST_SQL: [(datetime(2025, 1, 2, tzinfo=UTC),)],
             immich_schema.ASSET_EDITS_SQL: [(A, "crop", {"x": 0}), (A, "rotate", {"angle": 90})],
@@ -551,6 +544,7 @@ def test_the_postgres_reads_scope_each_query_to_the_resolved_owner(monkeypatch: 
     reads = orientation.PostgresSuspectReads("postgresql://example.invalid/db", resolve)
     with reads.open() as session:
         assert session.admitted([A]) == {A: (400, 300)}
+        assert session.original_sizes([A, B]) == {A: (400, 300), B: (0, 0)}
         assert session.newest_created_at() == datetime(2025, 1, 2, tzinfo=UTC)
         assert session.duplicate_images() == [DuplicateImage(A, 400, 300, "g1")]
         assert session.edits([A]) == {
