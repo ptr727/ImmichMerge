@@ -441,7 +441,7 @@ The optional table is reported on its own, as granted, missing, or not granted, 
 The schema check opens its session through the same read-only helper as the face source.
 
 - `face_search("faceId", embedding)`
-- `asset_face(id, "assetId", "personGroupId", "boundingBoxX1/Y1/X2/Y2", "imageWidth", "imageHeight", "deletedAt", "isVisible", "ownerId")`
+- `asset_face(id, "assetId", "personGroupId", "boundingBoxX1/Y1/X2/Y2", "imageWidth", "imageHeight", "deletedAt", "isVisible", "ownerId", "sourceType")`
 - `person("ownerId", "personGroupId", name, "faceAssetId", "isHidden")`
 - `asset(id, "ownerId", "localDateTime", "deletedAt", visibility, width, height)`, and for the Orientation tab also `type`, `"livePhotoVideoId"`, `"originalFileName"`, and `"duplicateId"`
 - `asset_edit("assetId", action, parameters, sequence)`
@@ -617,10 +617,10 @@ The slider and Immich's "Maximum recognition distance" setting then mean the sam
   Where the edit is later changed, such as from 90 to 270 degrees, or removed, that box is cut wrong with no warning.
   No stored field tells this case apart either.
   On an asset with a current Orientation tab change, each face takes its space from that tab's journal instead (section 14, Then Faces).
-  A face drawn by hand in Immich is taken as unedited there whatever the journal holds, since Immich stores it with the original size.
-  It has no embedding, so the store never holds it, and only the apply and undo checks read it (section 14, Apply).
   That holds only below 4.0.0, by the version the last assignments read recorded.
   Where that read recorded no version, a face keeps the size test.
+  A face drawn by hand in Immich is taken as unedited there whatever the journal holds, since Immich stores it with the original size.
+  It has no embedding, so the store never holds it, and only the apply and undo checks decide its space (section 14, Apply).
   The square is cut whole from the unedited preview.
   So a box near the edge of a crop edit can show pixels the crop removed.
 - **The verify views draw each box where the server puts it.**
@@ -2313,9 +2313,9 @@ It is also after any edit list that leaves the photo's aspect unchanged within l
 Such a list is a mirror alone, a half turn with or without mirrors, or a crop that keeps the photo's shape.
 So is a crop to the turned shape followed by a quarter turn.
 So its crop is cut wrong with no warning, the gap section 5 already names, and the README states it.
+A face a person drew by hand in Immich is stored before the edits, with the original size, so it is pre-edit.
 A detected face it did not journal was stored after it, in the space of the asset's live edits.
 The tool's request or Immich's own action may have run that detection.
-A face a person drew by hand in Immich is stored before the edits, with the original size, so it is pre-edit.
 That fails after a round trip in Immich's own editor, where the rotate is removed, faces are detected, and the same rotate returns.
 The change is then current again, so those faces are taken as edited although they were detected unedited.
 Their crops are cut wrong with no warning, and they refuse an apply or undo as `edited-space faces`.

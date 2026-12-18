@@ -107,9 +107,10 @@ REDRAW_EXPIRED = "redraw expired"
 
 @dataclass(frozen=True)
 class AssetFace:
-    """One face on an asset that is not deleted, with the size of the image its box was detected on.
+    """One face on an asset that is not deleted, with the size its box is stored against.
 
     `named` says whether it sits on a person with a name. `manual` says whether it was drawn by hand.
+    The size is the detected image's, or the original image's for a hand-drawn face.
     """
 
     face_id: str

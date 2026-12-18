@@ -416,7 +416,7 @@ On a photo with no current fix, the face's stored size must show it is in the ed
 Where the edits keep the photo's shape, such as a mirror alone or a half turn, the size cannot tell.
 The apply then goes ahead, and the face's crop is cut wrong.
 The refusal names the faces and links the photo in Immich, whose own editor can still make the change.
-A face drawn by hand in Immich is stored before the edits, so the tool takes it as unedited and it never refuses.
+A face drawn by hand in Immich is stored before the edits with the original size, so it is taken as unedited and never refuses.
 On 4.0.0 and later the tool treats a detected face like that too, and the undo goes ahead.
 Where Immich 4.0.0 and later stores a hand-drawn face is not yet verified.
 
