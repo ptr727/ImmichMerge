@@ -109,9 +109,6 @@ PERSON_FACES_SQL: LiteralString = (
     'WHERE "deletedAt" IS NULL AND "ownerId" = %s AND "personGroupId" = ANY(%s::uuid[]) '
     'ORDER BY "personGroupId", id'
 )
-MANUAL_FACES_SQL: LiteralString = (
-    'SELECT id::text FROM asset_face WHERE "deletedAt" IS NULL AND "ownerId" = %s AND "sourceType" = \'manual\''
-)
 PEOPLE_SQL: LiteralString = (
     'SELECT "personGroupId"::text, name, "isHidden", "faceAssetId"::text FROM person WHERE "ownerId" = %s'
 )
