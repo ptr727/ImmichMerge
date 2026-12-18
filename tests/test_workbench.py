@@ -346,7 +346,7 @@ def test_search_rereads_assignments_after_a_merge(corpus: Corpus) -> None:
 def test_a_faces_rotate_edit_is_read_at_load_and_follows_every_refresh(corpus: Corpus) -> None:
     face_id = corpus.faces.face_ids[0]
     asset_id = corpus.faces.assets[int(corpus.faces.face_asset[0])].id
-    edit = AssetEdit(270, 30, 40)
+    edit = AssetEdit.rotated(270, 30, 40)
     source = FixtureSource(corpus.faces, replace(corpus.assignments, asset_edits={asset_id: edit}))
     bench = Workbench(source)
     assert bench.load().state == "ready"
@@ -764,7 +764,7 @@ def test_a_face_that_vanishes_between_the_two_reads_is_left_out(corpus: Corpus) 
 
     racing = Racing()
     bench._source = racing  # type: ignore[assignment]  # pyright: ignore[reportPrivateUsage, reportAttributeAccessIssue]
-    edit = AssetEdit(90, 20, 10)
+    edit = AssetEdit.rotated(90, 20, 10)
     source.assignments = replace(corpus.assignments, asset_edits={bench.face(ids[0]).asset_id: edit})
     bench.refresh()
     with pytest.raises(UnknownIdError):

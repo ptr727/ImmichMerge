@@ -177,7 +177,7 @@ def test_a_column_the_queries_read_is_found_whether_quoted_qualified_or_bare() -
 
 def test_the_queries_are_collected() -> None:
     assert {
-        "ROTATE_EDITS_SQL",
+        "EDIT_LISTS_SQL",
         "PEOPLE_SQL",
         "FACES_COPY_SQL",
         "COUNTS_SQL[faces]",

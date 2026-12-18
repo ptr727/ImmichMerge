@@ -166,7 +166,7 @@ class MergeView:
 
 @dataclass(frozen=True)
 class _Lookup:
-    """Face and asset ids with their boxes, sizes, dates, rotate edits, and journal fingerprints, read without the lock.
+    """Face and asset ids with their boxes, sizes, dates, edits, and journal fingerprints, read without the lock.
 
     A refresh publishes a new one whole, so a reader never pairs one read's faces with another read's edits.
     """
@@ -695,7 +695,7 @@ class Workbench:
             )
 
     def asset_faces(self, asset_id: str) -> AssetFaces:
-        """Every face on an asset with its person, including loose faces, the asset's rotate edit, and its fingerprint.
+        """Every face on an asset with its person, including loose faces, the asset's edits, and its fingerprint.
 
         The fingerprint is the asset's journal fingerprint, as `FaceRow` carries it.
         """
@@ -735,7 +735,7 @@ class Workbench:
         return lookup
 
     def face(self, face_id: str) -> FaceRow:
-        """One face's asset, box, image size, its asset's rotate edit, and its asset's journal fingerprint.
+        """One face's asset, box, image size, its asset's edits, and its asset's journal fingerprint.
 
         It reads an immutable snapshot, so it never waits for a search. Both are as of the last assignments read.
         """

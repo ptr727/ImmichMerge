@@ -36,7 +36,7 @@ def parse_version(text: str | None) -> Version | None:
 
 
 def stores_pre_edit(text: str | None) -> bool | None:
-    """Whether a server version stores a box detected after a rotate edit pre-edit, None where it cannot be read.
+    """Whether a server version stores a box detected after an edit pre-edit, None where it cannot be read.
 
     Below 4.0.0 such a box stays in that edit's space (docs/DESIGN.md section 5, Images).
     """

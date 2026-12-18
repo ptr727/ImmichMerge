@@ -8,10 +8,12 @@ The face set itself changes slowly: a new face is appended into spare matrix row
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, runtime_checkable
 
 import numpy as np
 from numpy.typing import NDArray
+
+from immich_people_merge.fingerprint import edits_fingerprint
 
 FloatMatrix = NDArray[np.float32]
 IntMatrix = NDArray[np.int32]
@@ -21,6 +23,8 @@ LOOSE = -1
 NORMALIZE_CELLS = 4 * 1024 * 1024
 # Rows between two checkpoint calls while a source loads faces.
 CHECKPOINT_ROWS = 4096
+EDITS_KEY_LENGTH = 16
+"""Hex digits of an edit list's fingerprint that name it in a URL and a cache key."""
 
 
 class CapacityExhausted(Exception):  # noqa: N818 - names the condition the workbench answers with a reload
@@ -51,15 +55,86 @@ class AssetRecord:
 
 
 @dataclass(frozen=True)
-class AssetEdit:
-    """An asset's Immich rotate edit: the clockwise angle and the asset's size after orientation and edits.
+class CropRect:
+    """A crop edit's rectangle, in pixels of the original image after its EXIF orientation."""
 
-    A size Immich has not recorded is 0 by 0.
-    """
-
-    angle: int
+    x: int
+    y: int
     width: int
     height: int
+
+
+@dataclass(frozen=True)
+class EditStep:
+    """One rotate or mirror edit. A rotate has an `angle` clockwise and a mirror has an `axis`.
+
+    A `horizontal` mirror flips left to right and a `vertical` one flips top to bottom.
+    """
+
+    action: Literal["rotate", "mirror"]
+    angle: int = 0
+    axis: Literal["horizontal", "vertical"] = "horizontal"
+
+    @property
+    def parameters(self) -> dict[str, Any]:
+        """The edit's parameters as Immich stores them."""
+        return {"angle": self.angle} if self.action == "rotate" else {"axis": self.axis}
+
+
+@dataclass(frozen=True)
+class AssetEdit:
+    """An asset's Immich edit list: the crop, then each rotate and mirror in sequence order.
+
+    `width` and `height` are the asset's size after the edits.
+    `original_width` and `original_height` are the original image's size after its EXIF orientation, which is what a
+    crop is measured in.
+    A size Immich has not recorded is 0.
+    """
+
+    crop: CropRect | None = None
+    steps: tuple[EditStep, ...] = ()
+    width: int = 0
+    height: int = 0
+    original_width: int = 0
+    original_height: int = 0
+
+    @classmethod
+    def rotated(cls, angle: int, width: int, height: int) -> AssetEdit:
+        """An edit list holding one rotate, given the asset's size after it; the original size follows from it."""
+        swapped = angle in (90, 270)
+        return cls(
+            None,
+            (EditStep("rotate", angle=angle),),
+            width,
+            height,
+            height if swapped else width,
+            width if swapped else height,
+        )
+
+    @property
+    def actions(self) -> list[dict[str, Any]]:
+        """The edit list as Immich's action and parameters documents, in order."""
+        crop = (
+            []
+            if self.crop is None
+            else [
+                {
+                    "action": "crop",
+                    "parameters": {
+                        "x": self.crop.x,
+                        "y": self.crop.y,
+                        "width": self.crop.width,
+                        "height": self.crop.height,
+                    },
+                }
+            ]
+        )
+        return crop + [{"action": step.action, "parameters": step.parameters} for step in self.steps]
+
+    @property
+    def key(self) -> str:
+        """A short fingerprint of the edit list, which changes with any crop, rotate, or mirror edit."""
+        return edits_fingerprint(self.actions)[:EDITS_KEY_LENGTH]
 
 
 @dataclass(frozen=True)
@@ -80,11 +155,11 @@ class FaceSnapshot:
 
 @dataclass(frozen=True)
 class AssignmentSnapshot:
-    """The person table and each face's person, for every face that is present, and the rotate-edited assets.
+    """The person table and each face's person, for every face that is present, and the edited assets.
 
     A face mapped to None is loose. A store face absent from the mapping has vanished, and a mapped face the store
-    does not hold is new. `asset_edits` holds only the assets that carry a rotate edit, by asset id. It is read with
-    the assignments because an edit made in Immich changes how a face is cropped, not which faces exist.
+    does not hold is new. `asset_edits` holds every asset that carries a crop, rotate, or mirror edit, by asset id.
+    It is read with the assignments because an edit made in Immich changes how a face is cropped, not which faces exist.
 
     `edit_fingerprints` holds the fingerprint of the whole edit list of each asset the Orientation tab's journal holds
     a landed change for. `immich_version` is the server version read beside them, None where the read failed. Both

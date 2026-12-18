@@ -48,7 +48,7 @@ const inspector = (assetId: string) => (
 
 const show = (assetId: string) => render(inspector(assetId));
 
-const face = (id: string, box: Box, width: number, height: number, boxEdited: boolean): AssetFace => ({
+const face = (id: string, box: Box, width: number, height: number, boxEdited: boolean, viewBox: Box | null = box, viewSize: [number, number] = [width, height]): AssetFace => ({
   id,
   box,
   image_width: width,
@@ -57,6 +57,9 @@ const face = (id: string, box: Box, width: number, height: number, boxEdited: bo
   name: null,
   is_hidden: false,
   box_edited: boxEdited,
+  view_box: viewBox,
+  view_width: viewSize[0],
+  view_height: viewSize[1],
 });
 
 const photo = () => within(screen.getByTestId("photo-frame")).queryByRole("img", { name: "Source photo" });
@@ -70,18 +73,18 @@ afterEach(() => {
 });
 
 describe("Inspector source photo", () => {
-  it("shows the edited preview of a rotate-edited asset with boxes from both spaces on the face", async () => {
+  it("shows the edited preview of an edited asset with the server's boxes from both spaces on the face", async () => {
     frameSize = { width: 300, height: 400 };
     serve({
       asset_id: "turned",
       photo_date: "2020-01-01T00:00:00",
       edited: true,
-      edit_angle: 90,
-      faces: [face("before", [40, 30, 120, 90], 400, 300, false), face("after", [210, 40, 270, 120], 300, 400, true)],
+      edits_key: "k90",
+      faces: [face("before", [40, 30, 120, 90], 400, 300, false, [210, 40, 270, 120], [300, 400]), face("after", [210, 40, 270, 120], 300, 400, true)],
     });
     show("turned");
     await waitFor(() => expect(screen.getAllByTestId("face-box")).toHaveLength(2));
-    expect(photo()?.getAttribute("src")).toBe("/img/asset/turned?size=preview&edited=true&a=90");
+    expect(photo()?.getAttribute("src")).toBe("/img/asset/turned?size=preview&edited=true&e=k90");
     const rects = screen.getAllByTestId("face-box").map((node) => [node.style.left, node.style.top, node.style.width, node.style.height].map((value) => parseFloat(value)));
     expect(rects).toEqual([
       [210, 40, 60, 80],
@@ -98,7 +101,7 @@ describe("Inspector source photo", () => {
 });
 
 describe("Inspector flag", () => {
-  const plain: AssetFaces = { asset_id: "plain", photo_date: "2020-01-01T00:00:00", edited: false, edit_angle: 0, faces: [] };
+  const plain: AssetFaces = { asset_id: "plain", photo_date: "2020-01-01T00:00:00", edited: false, edits_key: "", faces: [] };
   const ok = { status: 200, body: { asset_id: "plain", added: true } };
   const flagButton = () => screen.getByRole("button", { name: /Photo is sideways|Flagging/ });
 

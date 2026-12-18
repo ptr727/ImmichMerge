@@ -83,13 +83,13 @@ describe("detectionWarnings", () => {
     expect(detectionWarnings([fixedAsset(1)], "4.0.0")[0].text).toContain("No face on these photos sits on a named person.");
   });
 
-  it("warns below 4.0.0, or where the version is unread, that faces are lost and a fix leaving a rotate cannot be undone while it stays there", () => {
+  it("warns below 4.0.0, or where the version is unread, that faces are lost and a fix leaving any edit cannot be undone while it stays there", () => {
     expect(detectionWarnings([fixedAsset(1)], "4.0.0").map((item) => item.key)).toEqual(["deleted"]);
     const below = detectionWarnings([fixedAsset(1)], "3.4.2");
     expect(below.map((item) => item.key)).toEqual(["deleted", "below-4", "undo"]);
     expect(below[1].text).toMatch(/^Immich 3\.4\.2 is below 4\.0\.0\. .*most or all existing machine-learning faces on these photos are deleted\. Immich's own views also draw the new boxes off their faces\.$/);
     expect(below[2].text).toBe(
-      "Afterwards, while Immich is below 4.0.0, a fix that leaves a rotate edit cannot be undone once Immich stores new faces on its photo, since they are in an edited space. A fix that removed the photo's rotate edit can still be undone.",
+      "Afterwards, while Immich is below 4.0.0, a fix on a photo that keeps any crop, rotate, or mirror edit cannot be undone once Immich stores new faces on it, since they are in an edited space. A fix that leaves the photo with no edit can still be undone.",
     );
     expect(detectionWarnings([fixedAsset(1)], null)[1].text).toMatch(/^The Immich version could not be read, so it is taken as below 4\.0\.0\. /);
   });
