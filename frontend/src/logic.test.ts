@@ -25,7 +25,6 @@ import {
   matchingCount,
   cardRows,
   toggled,
-  uprightBox,
   uprightFaces,
   verifyPhoto,
   withIds,
@@ -33,7 +32,7 @@ import {
   zoomTransform,
   type Filters,
 } from "./logic";
-import type { AssetFaces, Box, Candidate, FaceSetting, FaceSettingsDocument } from "./types";
+import type { AssetFaces, Candidate, FaceSetting, FaceSettingsDocument } from "./types";
 
 function candidate(id: string, distance: number, extra: Partial<Candidate> = {}): Candidate {
   return {
@@ -210,41 +209,19 @@ describe("photo geometry", () => {
     expect(boxRect([1000, 500, 2000, 1500], 4000, 2000, shown)).toEqual({ x: 100, y: 150, w: 100, h: 100 });
   });
 
-  const box: Box = [40, 30, 120, 90];
-  const turned: [number, Box, number, number][] = [
-    [90, [210, 40, 270, 120], 300, 400],
-    [180, [280, 210, 360, 270], 400, 300],
-    [270, [30, 280, 90, 360], 300, 400],
-  ];
+  const view = { view_box: null, view_width: 300, view_height: 400 };
+  const stored = { person_id: null, name: null, is_hidden: false, box_edited: false, image_width: 400, image_height: 300 };
 
-  it("keeps a box as it is on an asset with no rotate edit", () => {
-    expect(uprightBox(box, 400, 300, 0, false)).toEqual({ box, width: 400, height: 300 });
-  });
-
-  it.each(turned)("turns a box from before a %i degree edit clockwise into the edited preview", (angle, edited, width, height) => {
-    expect(uprightBox(box, 400, 300, angle, false)).toEqual({ box: edited, width, height });
-  });
-
-  it.each(turned)("keeps a box detected after a %i degree edit, already in the edited preview, as it is", (angle, edited, width, height) => {
-    expect(uprightBox(edited, width, height, angle, true)).toEqual({ box: edited, width, height });
-  });
-
-  it("turns a box back where it started after four quarter turns", () => {
-    let sized = { box, width: 400, height: 300 };
-    for (let turn = 0; turn < 4; turn += 1) sized = uprightBox(sized.box, sized.width, sized.height, 90, false);
-    expect(sized).toEqual({ box, width: 400, height: 300 });
-  });
-
-  it("puts every face of a rotate-edited asset in the edited preview, from either box space", () => {
-    const face = { person_id: null, name: null, is_hidden: false };
+  it("puts every face on the preview the server placed it on, and skips a face the edits cut away", () => {
     const asset: AssetFaces = {
       asset_id: "asset",
       photo_date: "2020-01-01T00:00:00",
       edited: true,
-      edit_angle: 90,
+      edits_key: "k",
       faces: [
-        { ...face, id: "before", box, image_width: 400, image_height: 300, box_edited: false },
-        { ...face, id: "after", box: [210, 40, 270, 120], image_width: 300, image_height: 400, box_edited: true },
+        { ...stored, ...view, id: "before", box: [40, 30, 120, 90], view_box: [210, 40, 270, 120] },
+        { ...stored, ...view, id: "after", box: [210, 40, 270, 120], box_edited: true, image_width: 300, image_height: 400, view_box: [210, 40, 270, 120] },
+        { ...stored, ...view, id: "cut", box: [0, 0, 10, 10] },
       ],
     };
     expect(uprightFaces(asset).map(({ id, box, image_width, image_height }) => ({ id, box, image_width, image_height }))).toEqual([
@@ -254,11 +231,17 @@ describe("photo geometry", () => {
   });
 
   it("waits for the asset's faces before naming a photo, and falls back to the unedited preview when they fail", () => {
-    const asset: AssetFaces = { asset_id: "a", photo_date: "2020-01-01T00:00:00", edited: true, edit_angle: 270, faces: [] };
-    expect(verifyPhoto("a", asset, false)).toEqual({ src: "/img/asset/a?size=preview&edited=true&a=270", faces: [] });
-    expect(verifyPhoto("a", { ...asset, edited: false, edit_angle: 0 }, false).src).toBe("/img/asset/a?size=preview");
+    const asset: AssetFaces = { asset_id: "a", photo_date: "2020-01-01T00:00:00", edited: true, edits_key: "ab 12", faces: [] };
+    expect(verifyPhoto("a", asset, false)).toEqual({ src: "/img/asset/a?size=preview&edited=true&e=ab%2012", faces: [] });
+    expect(verifyPhoto("a", { ...asset, edited: false, edits_key: "" }, false).src).toBe("/img/asset/a?size=preview");
     expect(verifyPhoto("a", null, false)).toEqual({ src: null, faces: null });
     expect(verifyPhoto("a", null, true)).toEqual({ src: "/img/asset/a?size=preview", faces: null });
+  });
+
+  it("gives a crop or mirror change a new preview URL through the edits key", () => {
+    const first = verifyPhoto("a", { asset_id: "a", photo_date: "", edited: true, edits_key: "one", faces: [] }, false).src;
+    const second = verifyPhoto("a", { asset_id: "a", photo_date: "", edited: true, edits_key: "two", faces: [] }, false).src;
+    expect(first).not.toBe(second);
   });
 
   it("centres the zoomed face in the viewport when the photo has room", () => {

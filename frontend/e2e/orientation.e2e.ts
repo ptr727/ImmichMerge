@@ -413,7 +413,7 @@ test.describe("Orientation tab", () => {
     await expect(dialog.getByTestId("contact-sheet")).toHaveAttribute("data-count", "2");
     await expect(dialog.locator('[data-warning="deleted"]')).toContainText("No face on these photos sits on a named person.");
     await expect(dialog.locator('[data-warning="below-4"]')).toContainText("most or all existing machine-learning faces on these photos are deleted");
-    await expect(dialog.locator('[data-warning="undo"]')).toContainText("A fix that removed the photo's rotate edit can still be undone.");
+    await expect(dialog.locator('[data-warning="undo"]')).toContainText("A fix that leaves the photo with no edit can still be undone.");
     const send = dialog.getByRole("button", { name: "Simulate detecting faces on 2 photos" });
     await expect(send).toBeDisabled();
     await dialog.getByRole("checkbox", { name: "Each photo above is upright" }).check();

@@ -23,6 +23,8 @@ It runs as a container beside Immich, and the [Setup][setup] section below gives
 
 ### Releases <!-- omit from toc -->
 
+A release is published weekly on Monday, or on demand.
+
 [![GitHub Release][release-version-shield]][releases-link]\
 [![GitHub Pre-Release][pre-release-version-shield]][releases-link]\
 [![Docker Latest][docker-latest-version-shield]][docker-hub-link]\
@@ -59,6 +61,7 @@ See [Release History][history] for complete release notes and older versions.
   - [5. Turn Off Dry Run](#5-turn-off-dry-run)
   - [Configuration](#configuration)
 - [The Orientation Tab](#the-orientation-tab)
+  - [Automatic Scans](#automatic-scans)
   - [What Each Source Finds](#what-each-source-finds)
   - [Turning Photos](#turning-photos)
   - [Undo](#undo)
@@ -105,10 +108,11 @@ Choose your own password.
 CREATE ROLE peoplemerge_ro LOGIN PASSWORD '<password>';
 GRANT CONNECT ON DATABASE immich TO peoplemerge_ro;
 GRANT USAGE ON SCHEMA public TO peoplemerge_ro;
-GRANT SELECT ON face_search, asset_face, person, asset, asset_edit, smart_search TO peoplemerge_ro;
+GRANT SELECT ON face_search, asset_face, person, asset, asset_edit, asset_exif, smart_search TO peoplemerge_ro;
 ```
 
 A role created for an earlier version of the tool also needs `GRANT SELECT ON asset_edit TO peoplemerge_ro;`, since the tool reads rotate edits to show faces upright.
+It also needs `GRANT SELECT ON asset_exif TO peoplemerge_ro;`, since the tool reads the original size of an asset with a crop, rotate, or mirror edit to place its faces.
 It also needs `GRANT SELECT ON smart_search TO peoplemerge_ro;`, since the CLIP detector reads the stored search embeddings.
 A role without that grant still passes the Status page's check, and only the CLIP scan is refused, naming the missing grant.
 The Status page names any table the role cannot read, and says where `smart_search` is missing or not granted.
@@ -349,12 +353,13 @@ It refuses a photo whose edits changed since, rather than overwriting them.
 An edit you make later in Immich's own editor ends the fix, and the suspect shows as pending again.
 
 Below Immich 4.0.0, or where the version cannot be read, Immich stores a face detected on an edited photo in the edited space.
-So a fix that leaves a rotate edit cannot be undone once such a face exists, and the card says so.
+So a fix on a photo that keeps any crop, rotate, or mirror edit cannot be undone once such a face exists.
+The card says so.
 Undo then lasts only while Immich stores no face after the fix, whether detected or added by hand in Immich.
 Deleting every such face in Immich allows the undo again.
 A box drawn by hand is drawn on the rotated image, so undo would misplace it.
 A detection that finds no face leaves the undo allowed.
-A fix that removed a rotate edit can still be undone.
+A fix that leaves the photo with no edit can still be undone.
 On 4.0.0 and later Immich stores a detected face in the unedited space, and the undo goes ahead, with a warning on the confirmation.
 
 ### Detecting Faces Again
@@ -383,7 +388,7 @@ Most or all existing machine-learning faces on them are deleted.
 That is because the new boxes are stored in the edited space and rarely overlap the old ones.
 Immich's own views draw those boxes off their faces.
 A photo whose fix left no edit is not counted, and a mixed selection says how many photos the warning holds for.
-It adds that the fix can then no longer be undone while a rotate edit remains.
+It adds that the fix can then no longer be undone while any crop, rotate, or mirror edit remains.
 That note shows on such a version even where no photo has an edit, and then it opens with the version.
 The merge confirmation warns while Immich's queue status shows face detection running.
 Where the admin key cannot read queues, it warns for an hour after the tool's last request instead.
@@ -395,6 +400,9 @@ These cases still crop wrong, with no warning:
 
 - A face detected after a half-turn rotate edit in Immich can be cropped wrong after a fix.
   So can one detected on a square photo, or one with no stored image size.
+  So can one detected after any edit list that leaves the photo's shape unchanged.
+  That is a mirror alone, a half turn with or without mirrors, or a crop that keeps the shape.
+  It is also a crop to the turned shape followed by a quarter turn.
   The tool cannot tell its space from the sizes alone.
 - A face detected after a fix but before an upgrade from Immich below 4.0.0 is read at the newer version.
   Immich stores no detection version, so the tool cannot tell, and that face's crop can be wrong.
@@ -402,7 +410,7 @@ These cases still crop wrong, with no warning:
   The tool then takes those faces as detected on the edited photo, although they were detected unedited.
   Their crops are cut wrong, and they refuse an apply or undo as `edited-space faces`.
 
-Below 4.0.0, or where the version cannot be read, a photo with a rotate edit and such a face refuses.
+Below 4.0.0, or where the version cannot be read, a photo with a crop, rotate, or mirror edit and such a face refuses.
 It refuses an undo, and any apply, as `edited-space faces`.
 The refusal names the faces and links the photo in Immich, whose own editor can still make the change.
 A face added by hand in Immich counts the same as a detected one.
@@ -451,25 +459,26 @@ The third-party tools, libraries, and actions this project depends on.
 - [Immich][immich-link]: Self-hosted photo and video management platform.
 - [jsdom][jsdom-link]: Browser environment for the frontend unit tests.
 - [markdownlint-cli2][markdownlint-link]: Markdown linter.
-- [mypy][mypy-link]: Static type checker for Python, the one CI runs.
+- [mypy][mypy-link]: Static type checker for Python.
 - [Nerdbank.GitVersioning][nbgv-link]: Version computation from git height.
 - [Node.js][nodejs-link]: JavaScript runtime and npm, which build and test the frontend.
-- [NumPy][numpy-link]: Array math for the face embeddings.
+- [NumPy][numpy-link]: Numerical computing library for Python.
 - [Paths Filter][paths-filter-link]: GitHub action that filters jobs by changed paths.
-- [Pillow][pillow-link]: Image library that cuts the face crops.
-- [Playwright][playwright-link]: Browser test runner for the end-to-end tests.
+- [Pillow][pillow-link]: Imaging library for Python.
+- [Playwright][playwright-link]: Browser automation framework.
 - [PostgreSQL][postgresql-link]: Immich's database, which the tool reads through a read-only role.
 - [pre-commit][pre-commit-link]: Git hook manager.
 - [psycopg][psycopg-link]: PostgreSQL driver.
-- [Pydantic][pydantic-link]: Data validation for settings and requests.
-- [pyright][pyright-link]: Static type checker for Python, run in the editor through Pylance.
-- [pytest][pytest-link]: Python test runner, with [pytest-cov][pytest-cov-link] for coverage.
+- [Pydantic][pydantic-link]: Data validation library for Python.
+- [pyright][pyright-link]: Static type checker for Python.
+- [pytest][pytest-link]: Test framework for Python.
+- [pytest-cov][pytest-cov-link]: Coverage plugin for pytest.
 - [Python][python-link]: Backend language and runtime.
 - [React][react-link]: UI library for the frontend.
 - [ruff][ruff-link]: Python linter and formatter.
 - [ShellCheck][shellcheck-link]: Shell script linter.
 - [shfmt][shfmt-link]: Shell script formatter.
-- [SQLite][sqlite-link]: Embedded database that holds the tool's state.
+- [SQLite][sqlite-link]: Embedded relational database engine.
 - [Tailwind CSS][tailwindcss-link]: Utility-first CSS framework for the frontend.
 - [TanStack Virtual][tanstack-virtual-link]: Virtualized rendering for the long grids and lists.
 - [Testing Library][testing-library-link]: Component test helpers for React.
@@ -540,7 +549,7 @@ Licensed under the [MIT License][license]\
 [nodejs-link]: https://nodejs.org/
 [numpy-link]: https://numpy.org/
 [paths-filter-link]: https://github.com/dorny/paths-filter
-[pillow-link]: https://python-pillow.github.io/
+[pillow-link]: https://python-pillow.org/
 [playwright-link]: https://playwright.dev/
 [postgresql-link]: https://www.postgresql.org/
 [pre-commit-link]: https://pre-commit.com/
@@ -554,7 +563,7 @@ Licensed under the [MIT License][license]\
 [ruff-link]: https://docs.astral.sh/ruff/
 [shellcheck-link]: https://www.shellcheck.net/
 [shfmt-link]: https://github.com/mvdan/sh
-[sqlite-link]: https://sqlite.org/
+[sqlite-link]: https://www.sqlite.org/
 [tailwindcss-link]: https://tailwindcss.com/
 [tanstack-virtual-link]: https://tanstack.com/virtual
 [testing-library-link]: https://testing-library.com/

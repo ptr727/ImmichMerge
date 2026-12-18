@@ -213,13 +213,16 @@ export interface AssetFace {
   name: string | null;
   is_hidden: boolean;
   box_edited: boolean;
+  view_box: Box | null;
+  view_width: number;
+  view_height: number;
 }
 
 export interface AssetFaces {
   asset_id: string;
   photo_date: string;
   edited: boolean;
-  edit_angle: number;
+  edits_key: string;
   faces: AssetFace[];
 }
 

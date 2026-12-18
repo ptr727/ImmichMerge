@@ -35,6 +35,7 @@ from immich_people_merge.face_store import (
     PersonRecord,
     faces_by_person,
 )
+from immich_people_merge.media import orientation_transpose, original_size
 from immich_people_merge.orientation import AssetFace, DuplicateImage, ReadFailedError, SuspectSession
 
 # The key owner's id, a UUID as Immich's are.
@@ -95,12 +96,14 @@ class StubAsset:
     """One asset behind the edit and asset job routes.
 
     `size` is its recorded width and height, or None where Immich has not recorded them.
+    `original_size` is the original image's size after its EXIF orientation.
+    Where unset, the stub undoes a quarter turn of the size.
     `refusal` is the reason Immich refuses an edit write to it, as for a video, a live photo, a panorama, a GIF, or
     an SVG.
     An asset that is not `owned` belongs to another user.
     It is `shared` where a partner or a shared album lets the key's owner read it, which the edits GET admits.
     These edits are what Immich's edit routes answer.
-    `Library.asset_edits` is the database's rotate and size, which the face crops and the drawn images read.
+    `Library.asset_edits` is the database's edit list and sizes, which the face crops and the drawn images read.
     In Immich a write changes the rotate at once, and the size and the drawn images once its thumbnail job runs.
     The stub models the drawn images alone.
     While `StubImmich.hold_redraw` is set, a write leaves `drawn` holding the edits the images were last drawn with.
@@ -115,6 +118,7 @@ class StubAsset:
 
     edits: list[dict[str, Any]] = field(default_factory=lambda: [])
     size: tuple[int, int] | None = (4000, 3000)
+    original_size: tuple[int, int] | None = None
     refusal: str | None = None
     owned: bool = True
     shared: bool = False
@@ -240,6 +244,16 @@ class _StubSuspectSession:
                 asset = self._stub.assets.get(asset_id)
                 if asset is not None and asset.admitted and asset.size is not None:
                     found[asset_id] = asset.size
+            return found
+
+    def original_sizes(self, asset_ids: Sequence[str]) -> dict[str, tuple[int, int]]:
+        self._stub.read_calls.append(("original_sizes", list(asset_ids)))
+        with self._stub.lock:
+            found: dict[str, tuple[int, int]] = {}
+            for asset_id in asset_ids:
+                asset = self._stub.assets.get(asset_id)
+                if asset is not None and asset.admitted and asset.size is not None:
+                    found[asset_id] = asset.original_size or _unturned(asset)
             return found
 
     def newest_created_at(self) -> datetime | None:
@@ -731,7 +745,7 @@ class StubImmich:
         if not isinstance(face_id, str):
             return _error(400, "Validation failed")
         if face_id in self.reassign_fail_ids:
-            return _error(400, "Not found or no face.update access")
+            return _error(400, "Not found or no person.create access")
         if self.reassign_noop:
             return _ok({"id": person_id, "name": "", "isHidden": False, "thumbnailPath": ""})
         with self.lock:
@@ -740,7 +754,7 @@ class StubImmich:
             if person is None:
                 return _error(400, "Not found or no person.update access")
             if face_id not in library.face_person:
-                return _error(400, "Not found or no face.update access")
+                return _error(400, "Not found or no person.create access")
             old_id = library.face_person[face_id]
             library.face_person[face_id] = person_id
             # Immich's reassignFacesById gives a person without a feature face the face that moved to it.
@@ -775,7 +789,7 @@ class StubImmich:
             width, height = max(1, round(width * scale)), max(1, round(height * scale))
         image = render_asset(self.library.corpus, row, width, height)
         if edit is not None and request.url.params.get("edited") == "true":
-            image = image.rotate(-edit.angle, expand=True)
+            image = edited_render(image, edit)
         out = io.BytesIO()
         image.save(out, "JPEG", quality=80)
         return httpx.Response(200, content=out.getvalue(), headers={"content-type": IMAGE_TYPE})
@@ -841,6 +855,31 @@ class StubImmich:
         for key, value in _flatten(cast("dict[str, Any]", body)).items():
             _set(record.preferences, key, value)
         return _ok(record.preferences)
+
+
+def edited_render(image: Image.Image, edit: AssetEdit) -> Image.Image:
+    """The picture Immich's edited preview shows: the crop scaled to the image, then the rotate and mirror steps."""
+    original_width, original_height = original_size(edit)
+    if edit.crop is not None and original_width > 0 and original_height > 0:
+        scale_x, scale_y = image.width / original_width, image.height / original_height
+        crop = edit.crop
+        image = image.crop(
+            (
+                round(crop.x * scale_x),
+                round(crop.y * scale_y),
+                round((crop.x + crop.width) * scale_x),
+                round((crop.y + crop.height) * scale_y),
+            )
+        )
+    transpose = orientation_transpose(edit)
+    return image if transpose is None else image.transpose(transpose)
+
+
+def _unturned(asset: StubAsset) -> tuple[int, int]:
+    """The asset's size with a quarter turn of its rotate edit undone, the original size where it sets none."""
+    width, height = asset.size or (0, 0)
+    turned = any(edit["action"] == "rotate" and edit["parameters"]["angle"] in (90, 270) for edit in asset.edits)
+    return (height, width) if turned else (width, height)
 
 
 def _is_int(value: object) -> bool:

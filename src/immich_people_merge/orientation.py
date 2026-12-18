@@ -28,7 +28,6 @@ from PIL import Image
 
 from immich_people_merge import state
 from immich_people_merge.face_settings import queue_rows
-from immich_people_merge.face_store import AssetEdit
 from immich_people_merge.fingerprint import edit_actions, edits_fingerprint
 from immich_people_merge.immich_client import ImageBytes, ImmichError, check_uuid, has_permission
 from immich_people_merge.immich_schema import (
@@ -37,11 +36,17 @@ from immich_people_merge.immich_schema import (
     DUPLICATE_IMAGES_SQL,
     ORIENTATION_ASSETS_SQL,
     ORIENTATION_NEWEST_SQL,
+    ORIENTATION_ORIGINALS_SQL,
     connect_read_only,
 )
 from immich_people_merge.media import CLOCKWISE, plan_crop
 from immich_people_merge.merge import EARLIER_FAILURE, Mode, Run, RunKind, RunManager, RunRefused
-from immich_people_merge.postgres_source import OwnerLookupError, read_edit_lists
+from immich_people_merge.postgres_source import (
+    OwnerLookupError,
+    asset_edits_from_rows,
+    exif_oriented_size,
+    read_edit_lists,
+)
 from immich_people_merge.state import EditChange, NewChange, Proposal, Suspect
 from immich_people_merge.tested_versions import stores_pre_edit, write_refusal
 from immich_people_merge.workbench import journal_space, journaled_by, matching_change
@@ -130,6 +135,10 @@ class SuspectSession(Protocol):
         """The images among the ids a source may queue, each with its width and height."""
         ...
 
+    def original_sizes(self, asset_ids: Sequence[str]) -> dict[str, tuple[int, int]]:
+        """Each admitted image's original size after its EXIF orientation, (0, 0) where Immich has not recorded it."""
+        ...
+
     def newest_created_at(self) -> datetime | None:
         """The newest creation time among the owner's admitted images, on Immich's clock, None where there is none."""
         ...
@@ -212,6 +221,13 @@ class _PostgresSession:
     def admitted(self, asset_ids: Sequence[str]) -> dict[str, tuple[int, int]]:
         rows = self._conn.execute(ORIENTATION_ASSETS_SQL, (self._owner, list(asset_ids))).fetchall()
         return {str(row[0]): (int(row[1]), int(row[2])) for row in rows}
+
+    def original_sizes(self, asset_ids: Sequence[str]) -> dict[str, tuple[int, int]]:
+        rows = self._conn.execute(ORIENTATION_ORIGINALS_SQL, (self._owner, list(asset_ids))).fetchall()
+        return {
+            str(asset): exif_oriented_size(int(width), int(height), None if orientation is None else str(orientation))
+            for asset, width, height, orientation in rows
+        }
 
     def newest_created_at(self) -> datetime | None:
         row = self._conn.execute(ORIENTATION_NEWEST_SQL, (self._owner,)).fetchone()
@@ -300,14 +316,6 @@ def shown_status(row: Suspect, fixed: set[str], partners: Mapping[str, set[str]]
     return "dismissed" if row.status == "dismissed" else "pending"
 
 
-def rotate_angle(edits: Edits) -> int:
-    """The angle of an edit list's rotate edit, 0 where it has none."""
-    for edit in edits:
-        if edit["action"] == "rotate":
-            return int(edit["parameters"]["angle"]) % 360
-    return 0
-
-
 def turned_edits(edits: Sequence[Mapping[str, Any]], turn: int) -> Edits:
     """The edit list that turns the asset's edited preview clockwise by `turn` (section 14, Review).
 
@@ -345,7 +353,7 @@ def fix_of(changes: Sequence[EditChange], live: Edits) -> EditChange | None:
 
 
 def edited_space_version(version: str | None) -> bool:
-    """Whether a version stores a box detected after a rotate edit in that edit's space: below 4.0.0, or unread."""
+    """Whether a version stores a box detected after an edit in that edit's space: below 4.0.0, or unread."""
     return not stores_pre_edit(version)
 
 
@@ -353,22 +361,23 @@ def edited_space_faces(
     version: str | None,
     live: Edits,
     size: tuple[int, int],
+    original: tuple[int, int],
     faces: Sequence[AssetFace],
     current: EditChange | None,
 ) -> list[str]:
     """The faces that refuse an apply or an undo of the asset as `edited-space faces` (section 14, Apply).
 
-    Only below 4.0.0, or where the version could not be read, and only while the live edits hold a rotate.
+    Only below 4.0.0, or where the version could not be read, and only while the live edits are not empty.
+    `size` is the asset's size after its edits, and `original` is the original image's size after its EXIF orientation.
+    The asset's whole edit list is built from them, the crop, rotate, and mirror edits in sequence.
     On an asset with a current change, a face the change journaled is pre-edit and any other is in the edited space.
     On one with none, section 5's size test decides.
     """
-    if not edited_space_version(version):
-        return []
-    angle = rotate_angle(live)
-    if angle == 0:
+    if not edited_space_version(version) or not live:
         return []
     journaled = journaled_by(current)
-    edit = AssetEdit(angle, size[0], size[1])
+    rows = [("", edit["action"], edit["parameters"], *size, *original, None) for edit in live]
+    edit = asset_edits_from_rows(rows).get("")
     return [
         face.face_id
         for face in faces
@@ -624,6 +633,7 @@ class Orientation:
             return {}
         version = self._version()
         faces = session.faces(fixed)
+        originals = session.original_sizes(fixed)
         changes = state.asset_changes(self._config_dir, fixed)
         offers: dict[str, dict[str, Any]] = {}
         for asset_id in fixed:
@@ -632,7 +642,12 @@ class Orientation:
             if fix is None:
                 continue
             space = edited_space_faces(
-                version, live, sizes[asset_id], faces.get(asset_id, []), current_change(mine, live)
+                version,
+                live,
+                sizes[asset_id],
+                originals.get(asset_id, (0, 0)),
+                faces.get(asset_id, []),
+                current_change(mine, live),
             )
             offers[asset_id] = {"change_id": fix.id, "refused": self._space_reason(asset_id, space) if space else None}
         return offers
@@ -873,6 +888,7 @@ class Orientation:
                 admitted = session.admitted([asset_id])
                 edits = session.edits([asset_id, *partners])
                 faces = session.faces([asset_id]).get(asset_id, [])
+                originals = session.original_sizes([asset_id])
         except ReadFailedError as error:
             return READ_FAILED, f"Reading the asset: {error}"
         live = edits.get(asset_id, [])
@@ -886,7 +902,8 @@ class Orientation:
         fix = fix_of(mine, live)
         if work.kind == UNDO_KIND and fix is None:
             return NO_FIX, "It has no fix to undo"
-        space = edited_space_faces(work.version, live, admitted[asset_id], faces, current)
+        original = originals.get(asset_id, (0, 0))
+        space = edited_space_faces(work.version, live, admitted[asset_id], original, faces, current)
         if space:
             return EDITED_SPACE_FACES, self._space_reason(asset_id, space)
         if work.kind == APPLY_KIND:

@@ -5,6 +5,7 @@ import struct
 import uuid
 from collections.abc import Iterator, Sequence
 from datetime import datetime
+from typing import Any
 
 import numpy as np
 import psycopg
@@ -12,7 +13,7 @@ import pytest
 from psycopg import conninfo, sql
 
 from immich_people_merge import postgres_source
-from immich_people_merge.face_store import AssetEdit, AssignmentSnapshot, FaceStore
+from immich_people_merge.face_store import AssetEdit, AssignmentSnapshot, CropRect, EditStep, FaceStore
 from immich_people_merge.fingerprint import edits_fingerprint
 from immich_people_merge.immich_schema import check_database, connect_read_only
 from immich_people_merge.postgres_source import (
@@ -20,7 +21,9 @@ from immich_people_merge.postgres_source import (
     CopyFormatError,
     FaceFields,
     PostgresSource,
+    asset_edits_from_rows,
     embedding_chunks,
+    exif_oriented_size,
     float4_array_values,
     parse_embedding_row,
     parse_face_row,
@@ -228,6 +231,8 @@ CREATE TABLE {schema}.asset (id uuid PRIMARY KEY, "ownerId" uuid, "localDateTime
     "originalFileName" text, "duplicateId" uuid, "createdAt" timestamptz NOT NULL DEFAULT now());
 CREATE TABLE {schema}.asset_edit (id serial PRIMARY KEY, "assetId" uuid, action text, parameters jsonb,
     sequence integer);
+CREATE TABLE {schema}.asset_exif ("assetId" uuid PRIMARY KEY, "exifImageWidth" integer, "exifImageHeight" integer,
+    orientation text);
 CREATE TABLE {schema}.asset_face (id uuid PRIMARY KEY, "assetId" uuid, "personGroupId" uuid, "ownerId" uuid,
     "imageWidth" integer, "imageHeight" integer, "boundingBoxX1" integer, "boundingBoxY1" integer,
     "boundingBoxX2" integer, "boundingBoxY2" integer, "deletedAt" timestamptz, "isVisible" boolean);
@@ -248,6 +253,10 @@ SIZE_ASSET = sql.SQL("UPDATE {schema}.asset SET width = %s, height = %s WHERE id
 DELETE_ASSET = sql.SQL('UPDATE {schema}.asset SET "deletedAt" = now() WHERE id = %s')
 HIDE_FACE = sql.SQL('UPDATE {schema}.asset_face SET "isVisible" = false WHERE id = %s')
 DELETE_FACE = sql.SQL('UPDATE {schema}.asset_face SET "deletedAt" = now() WHERE id = %s')
+INSERT_EXIF = sql.SQL(
+    'INSERT INTO {schema}.asset_exif ("assetId", "exifImageWidth", "exifImageHeight", orientation) '
+    "VALUES (%s, %s, %s, %s)"
+)
 INSERT_EDIT = sql.SQL(
     'INSERT INTO {schema}.asset_edit ("assetId", action, parameters, sequence) VALUES (%s, %s, %s::jsonb, %s)'
 )
@@ -377,7 +386,7 @@ def test_a_person_row_of_another_owner_does_not_name_my_face(scratch: Scratch) -
 
 
 @needs_database
-def test_rotate_edits_are_read_with_the_assignments_for_the_owner_only(scratch: Scratch) -> None:
+def test_edit_lists_are_read_with_the_assignments_for_the_owner_only(scratch: Scratch) -> None:
     asset_c, asset_d = face_id(700), face_id(701)
     scratch.add_face(1, MINE, None, ASSET_A)
     scratch.add_face(2, OTHER, None, ASSET_B)
@@ -391,9 +400,22 @@ def test_rotate_edits_are_read_with_the_assignments_for_the_owner_only(scratch: 
     scratch.run(INSERT_EDIT, (asset_c, "rotate", '{"angle": 180}', 0))
     scratch.run(INSERT_EDIT, (asset_d, "rotate", '{"angle": 90}', 0))
     scratch.run(DELETE_ASSET, (asset_d,))
+    scratch.run(INSERT_EXIF, (ASSET_A, 640, 480, "1"))
+    scratch.run(INSERT_EXIF, (ASSET_B, 640, 480, "6"))
     edits = PostgresSource(scratch.options, MINE).load_assignments().asset_edits
-    assert edits == {ASSET_A: AssetEdit(90, 480, 640), asset_c: AssetEdit(180, 0, 0)}
-    assert PostgresSource(scratch.options, OTHER).load_assignments().asset_edits == {ASSET_B: AssetEdit(270, 0, 0)}
+    assert edits == {
+        ASSET_A: AssetEdit(
+            CropRect(0, 0, 640, 480),
+            (EditStep("rotate", angle=90), EditStep("mirror", axis="horizontal")),
+            480,
+            640,
+            640,
+            480,
+        ),
+        asset_c: AssetEdit(None, (EditStep("rotate", angle=180),)),
+    }
+    other = PostgresSource(scratch.options, OTHER).load_assignments().asset_edits
+    assert other == {ASSET_B: AssetEdit(None, (EditStep("rotate", angle=270),), 0, 0, 480, 640)}
 
 
 @needs_database
@@ -491,3 +513,47 @@ def test_embedding_chunks_need_the_trailer_and_allow_no_rows() -> None:
     assert list(embedding_chunks([stream([])])) == []
     with pytest.raises(CopyFormatError, match="trailer"):
         list(embedding_chunks([stream([embedding_row(ASSET_A, [1.0])], trailer=False)]))
+
+
+def edit_row(
+    asset: str, action: str, parameters: dict[str, Any], *, size: tuple[int, int] = (480, 640)
+) -> tuple[Any, ...]:
+    return (asset, action, parameters, *size, 640, 480, "1")
+
+
+def test_edit_rows_become_one_edit_list_per_asset_in_order() -> None:
+    rows = [
+        edit_row(ASSET_A, "crop", {"x": 10, "y": 20, "width": 300, "height": 200}),
+        edit_row(ASSET_A, "rotate", {"angle": 90}),
+        edit_row(ASSET_A, "mirror", {"axis": "vertical"}),
+        edit_row(ASSET_B, "mirror", {"axis": "sideways"}),
+        edit_row(ASSET_B, "unknown", {}),
+    ]
+    assert asset_edits_from_rows(rows) == {
+        ASSET_A: AssetEdit(
+            CropRect(10, 20, 300, 200),
+            (EditStep("rotate", angle=90), EditStep("mirror", axis="vertical")),
+            480,
+            640,
+            640,
+            480,
+        )
+    }
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "orientation", "expected"),
+    [
+        (640, 480, "1", (640, 480)),
+        (640, 480, None, (640, 480)),
+        (640, 480, "6", (480, 640)),
+        (640, 480, "-90", (480, 640)),
+        (640, 480, "3", (640, 480)),
+        (640, 480, "unreadable", (640, 480)),
+        (0, 480, "6", (0, 0)),
+    ],
+)
+def test_the_original_size_follows_the_exif_orientation(
+    width: int, height: int, orientation: str | None, expected: tuple[int, int]
+) -> None:
+    assert exif_oriented_size(width, height, orientation) == expected
