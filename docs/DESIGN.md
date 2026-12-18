@@ -128,9 +128,9 @@ Large counts of small clusters are its normal case, not an edge case.
 
 ### Immich 4.0 (read at tag `v4.0.0-rc.0` and the draft release and migration posts)
 
-The 3.4 line, the current release, is the primary target.
+4.0.0 is the current release, and the 3.4 line is supported too.
 3.4.3 changes no API route and no table.
-4.0.0 final is tested too, and it changes nothing the tool reads or calls since the release candidate (section 12).
+4.0.0 final changes no API route or table the tool uses since the release candidate, and Tier 2 runs it (section 12).
 
 - **What this design touches is unchanged in the release candidate.**
   `asset-face.table.ts`, `face-search.table.ts`, `person.table.ts`, and `person-group.table.ts` are byte-identical to 3.4.2.
@@ -146,7 +146,7 @@ The 3.4 line, the current release, is the primary target.
 - **List endpoints move to keyset cursor pagination** (#32458), and which endpoints is not stated.
 - **Face detection now runs on edited previews** (#33778), and person thumbnails follow editor rotation (#33270).
   A detection on 4.0 stores its box in the pre-edit space, so the crop rules in section 5 Images hold below 4.0.0 only.
-  Supporting 4.0 needs a compatibility check of them, tracked in #37.
+  Section 5 Images places such a box by version.
 - **Nothing in 4.0 improves merging.**
   There is no limit change, no bulk merge, no face review, and no supported integration path for third-party tools.
   The team says it will slow development after 4.0.
@@ -1466,16 +1466,18 @@ No `v4.0.0` tag existed yet.
 - **`GET /admin/config/fields` (4.0 only)** needs `adminConfig.read` and returns an array.
   Each element holds the field's key, environment variable name, effective value, its sources lowest priority first, and `isEditable`.
 - **The `asset` read and the `asset_edit` and `system_metadata` tables** are identical at both tags (section 5).
-- **`v4.0.0` final changes nothing the tool reads or calls since the release candidates.**
+- **`v4.0.0` final changes no API route or table the tool uses since the release candidates.**
   Compared with `v4.0.0-rc.3` on 2026-12-18.
   The table definitions, the person and face controllers, and the permission enum are unchanged, and `PUT /faces/{id}` is still served.
-  The release candidates differed only in two places the tool does not depend on.
+  Across the release candidates, the four schema files, the permission enum, and `docker/docker-compose.yml` did not change.
   The person and API-key routes swapped their documented update verb, and the tool calls neither.
-  The admin config gained an `upload` section, which a settings write carries through.
-  Its one new migration takes `asset.replace` off every API key, a permission the tool never asks for.
+  The admin config gained an `upload` section and a `removeStaleUploads` nightly task, which a settings write carries through.
+  The final release adds one migration, which takes `asset.replace` off every API key, a permission the tool never asks for.
   The deprecated routes #33591 removed are on the asset media and partner controllers, which the tool never calls.
   A manual face is still mapped back to the original and stored with the original size.
-  The database image moves to Postgres 19 with VectorChord 1.5.0, which Tier 2 runs (section 8).
+- **The `v4.0.0` database image is PostgreSQL 19 with VectorChord 1.5.0,** from 14 and 0.4.3 in the release candidates.
+  The tool reads that database directly.
+  Tier 2 runs on that image, and its `PostgresSource` load confirms the `vector` to `real[]` cast there (section 8).
 - **The readiness baseline's edited preview for an asset with no edits.**
   Checked on Immich v3.4.2 and recorded on #6.
   `GET /assets/{id}/thumbnail?size=preview&edited=true` for an asset with no edits answers the original preview, not a 404.
@@ -1486,8 +1488,6 @@ No `v4.0.0` tag existed yet.
 
 ### Still to Verify
 
-- **The `vector` to `real[]` cast on the 4.0 database image.** It is confirmed on the test database image, with the load time in section 5.
-  Tier 2 runs it on the `v4.0.0` image, Postgres 19 with VectorChord 1.5.0.
 - **The CLIP detector's accuracy** on a real library at the default models.
   The spike measured one model on one library (section 14, CLIP Detector, Spike Results).
   Public photos measured all three common models, and a classifier trained on them is untested on a library (section 14, Shipped Classifiers).
@@ -2332,7 +2332,7 @@ That happens in a dry run, or where `PEOPLEMERGE_ALLOW_UNTESTED_VERSION` lifts t
 On 4.0.0 and later a detected face goes ahead, and the confirmation warns that it was detected on an edited photo.
 That warning says nothing of a face added by hand.
 On 4.0.0 and later the tool treats a face added by hand like a detected one and goes ahead.
-Where Immich stores such a face there is unverified, and issue 37 tracks it.
+Immich stores such a face pre-edit there too, with the original size (section 12, Confirmed From Source).
 A face detected before an Immich upgrade from below 4.0.0 is read at the newer version, since Immich stores no detection version.
 The tool's own detection requests journal the version in `immich_job_requests`, but no rule reads it, so it decides no face's space.
 The README names that case.
@@ -2418,7 +2418,7 @@ It reads the journal from `state.db`, so a crop makes no Immich call to decide t
 The space it decides is the preview the crop's cache key and ETag already name, so a 304 still answers with no Immich call.
 While that read recorded no version, a face keeps section 5's size test.
 On 4.0.0 and later the journal does not decide either.
-Such a face is pre-edit there, which the crop rules for 4.0 in #37 handle.
+Such a face is pre-edit there, which section 5's rules for a face detected after an edit handle.
 After this phase, the workbench works on correct crops, outside the editor round trip that Apply names.
 
 The asset proxy serves an asset whose current change is not yet ready with `Cache-Control: no-cache`.
