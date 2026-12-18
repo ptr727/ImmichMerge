@@ -164,6 +164,7 @@ class AssignmentSnapshot:
     `edit_fingerprints` holds the fingerprint of the whole edit list of each asset the Orientation tab's journal holds
     a landed change for. `immich_version` is the server version read beside them, None where the read failed. Both
     stay empty while the journal holds no landed change (docs/DESIGN.md section 5, Database Reads).
+    `manual_faces` holds the faces drawn by hand in Immich, which it stores before the asset's edits.
     """
 
     people: Sequence[PersonRecord]
@@ -171,6 +172,7 @@ class AssignmentSnapshot:
     asset_edits: Mapping[str, AssetEdit] = field(default_factory=lambda: {})
     edit_fingerprints: Mapping[str, str] = field(default_factory=lambda: {})
     immich_version: str | None = None
+    manual_faces: frozenset[str] = frozenset()
 
 
 class FaceSource(Protocol):
@@ -318,6 +320,7 @@ class FaceStore:
     asset_edits: Mapping[str, AssetEdit]
     edit_fingerprints: Mapping[str, str]
     immich_version: str | None
+    manual_faces: frozenset[str]
 
     def __init__(self, faces: FaceSnapshot, assignments: AssignmentSnapshot) -> None:
         buffer = faces.embeddings
@@ -459,6 +462,7 @@ class FaceStore:
         self.asset_edits = dict(assignments.asset_edits)
         self.edit_fingerprints = dict(assignments.edit_fingerprints)
         self.immich_version = assignments.immich_version
+        self.manual_faces = assignments.manual_faces
         self.person_index = person_index
         self.face_person = face_person
         self._count_people()

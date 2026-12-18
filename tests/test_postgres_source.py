@@ -235,7 +235,8 @@ CREATE TABLE {schema}.asset_exif ("assetId" uuid PRIMARY KEY, "exifImageWidth" i
     orientation text);
 CREATE TABLE {schema}.asset_face (id uuid PRIMARY KEY, "assetId" uuid, "personGroupId" uuid, "ownerId" uuid,
     "imageWidth" integer, "imageHeight" integer, "boundingBoxX1" integer, "boundingBoxY1" integer,
-    "boundingBoxX2" integer, "boundingBoxY2" integer, "deletedAt" timestamptz, "isVisible" boolean);
+    "boundingBoxX2" integer, "boundingBoxY2" integer, "deletedAt" timestamptz, "isVisible" boolean,
+    "sourceType" text NOT NULL DEFAULT 'machine-learning');
 CREATE TABLE {schema}.person ("ownerId" uuid, "personGroupId" uuid, name text, "faceAssetId" uuid,
     "isHidden" boolean, PRIMARY KEY ("ownerId", "personGroupId"));
 CREATE TABLE {schema}.face_search ("faceId" uuid PRIMARY KEY, embedding real[]);
@@ -252,6 +253,7 @@ ARCHIVE_ASSET = sql.SQL("UPDATE {schema}.asset SET visibility = 'archive' WHERE 
 SIZE_ASSET = sql.SQL("UPDATE {schema}.asset SET width = %s, height = %s WHERE id = %s")
 DELETE_ASSET = sql.SQL('UPDATE {schema}.asset SET "deletedAt" = now() WHERE id = %s')
 HIDE_FACE = sql.SQL('UPDATE {schema}.asset_face SET "isVisible" = false WHERE id = %s')
+DRAW_FACE = sql.SQL("UPDATE {schema}.asset_face SET \"sourceType\" = 'manual' WHERE id = %s")
 DELETE_FACE = sql.SQL('UPDATE {schema}.asset_face SET "deletedAt" = now() WHERE id = %s')
 INSERT_EXIF = sql.SQL(
     'INSERT INTO {schema}.asset_exif ("assetId", "exifImageWidth", "exifImageHeight", orientation) '
@@ -451,6 +453,16 @@ def test_an_assignments_read_fingerprints_journaled_assets_and_reads_the_version
         ASSET_B: edits_fingerprint([]),
     }
     assert (read.immich_version, versions) == ("3.4.2", ["3.4.2"])
+
+
+@needs_database
+def test_an_assignments_read_lists_the_owners_hand_drawn_faces_that_are_not_deleted(scratch: Scratch) -> None:
+    for n, owner in ((1, MINE), (2, MINE), (3, MINE), (4, OTHER)):
+        scratch.add_face(n, owner, None, ASSET_A if owner == MINE else ASSET_B)
+        scratch.run(DRAW_FACE, (face_id(n),))
+    scratch.run(DELETE_FACE, (face_id(3),))
+    scratch.add_face(5, MINE, None, ASSET_A)
+    assert PostgresSource(scratch.options, MINE).load_assignments().manual_faces == {face_id(1), face_id(2)}
 
 
 @needs_database

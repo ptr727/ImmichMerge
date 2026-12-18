@@ -109,13 +109,14 @@ REDRAW_EXPIRED = "redraw expired"
 class AssetFace:
     """One face on an asset that is not deleted, with the size of the image its box was detected on.
 
-    `named` says whether it sits on a person with a name.
+    `named` says whether it sits on a person with a name. `manual` says whether it was drawn by hand.
     """
 
     face_id: str
     width: int
     height: int
     named: bool = False
+    manual: bool = False
 
 
 @dataclass(frozen=True)
@@ -246,11 +247,11 @@ class _PostgresSession:
 
     def faces(self, asset_ids: Sequence[str]) -> dict[str, list[AssetFace]]:
         found: dict[str, list[AssetFace]] = {}
-        for asset_id, face_id, width, height, named in self._conn.execute(
+        for asset_id, face_id, width, height, named, manual in self._conn.execute(
             ASSET_FACES_SQL, (self._owner, list(asset_ids))
         ).fetchall():
             found.setdefault(str(asset_id), []).append(
-                AssetFace(str(face_id), int(width or 0), int(height or 0), bool(named))
+                AssetFace(str(face_id), int(width or 0), int(height or 0), bool(named), bool(manual))
             )
         return found
 
@@ -370,7 +371,7 @@ def edited_space_faces(
     Only below 4.0.0, or where the version could not be read, and only while the live edits are not empty.
     `size` is the asset's size after its edits, and `original` is the original image's size after its EXIF orientation.
     The asset's whole edit list is built from them, the crop, rotate, and mirror edits in sequence.
-    On an asset with a current change, a face the change journaled is pre-edit and any other is in the edited space.
+    On an asset with a current change, a face the change journaled or a hand-drawn one is pre-edit, any other is edited.
     On one with none, section 5's size test decides.
     """
     if not edited_space_version(version) or not live:
@@ -381,7 +382,7 @@ def edited_space_faces(
     return [
         face.face_id
         for face in faces
-        if plan_crop((face.width, face.height), edit, journal_space(face.face_id, journaled)).edited
+        if plan_crop((face.width, face.height), edit, journal_space(face.face_id, journaled, manual=face.manual)).edited
     ]
 
 

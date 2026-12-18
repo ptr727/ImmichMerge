@@ -37,6 +37,7 @@ from immich_people_merge.immich_schema import (
     FACES_BY_ID_COPY_SQL,
     FACES_COPY_SQL,
     FACES_COUNT_SQL,
+    MANUAL_FACES_SQL,
     PEOPLE_SQL,
     PERSON_FACES_SQL,
     SMART_SEARCH_BY_ID_COPY_SQL,
@@ -464,6 +465,7 @@ class PostgresSource:
                 str(face): None if group is None else str(group)
                 for face, group in conn.execute(ASSIGNMENTS_SQL, (owner,)).fetchall()
             }
+            manual_faces = frozenset(str(row[0]) for row in conn.execute(MANUAL_FACES_SQL, (owner,)).fetchall())
             asset_edits = asset_edits_from_rows(conn.execute(EDIT_LISTS_SQL, (owner,)).fetchall())
             edits = read_edit_lists(conn, owner, journaled) if journaled else {}
         return AssignmentSnapshot(
@@ -472,6 +474,7 @@ class PostgresSource:
             asset_edits=asset_edits,
             edit_fingerprints={asset: edits_fingerprint(edits.get(asset, [])) for asset in journaled},
             immich_version=prefetched.immich_version if journaled else None,
+            manual_faces=manual_faces,
         )
 
 
