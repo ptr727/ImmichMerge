@@ -428,6 +428,13 @@ def test_the_journal_space_is_unedited_for_a_journaled_face_and_edited_for_a_lat
     assert journal_space("f1", None) is None
 
 
+def test_the_journal_space_is_unedited_for_a_hand_drawn_face_whatever_the_journal_holds() -> None:
+    assert journal_space("f2", frozenset({"f1"}), manual=True) == "unedited"
+    assert journal_space("f2", frozenset(), manual=True) == "unedited"
+    assert journal_space("f1", frozenset({"f1"}), manual=True) == "unedited"
+    assert journal_space("f2", None, manual=True) is None
+
+
 def test_refresh_rereads_without_searching(corpus: Corpus) -> None:
     stub = library_stub(corpus)
     bench = Workbench(stub.face_source())

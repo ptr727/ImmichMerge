@@ -781,14 +781,14 @@ def journaled_by(current: EditChange | None) -> frozenset[str] | None:
     return None if current is None else frozenset(current.face_ids)
 
 
-def journal_space(face_id: str, journaled: Collection[str] | None) -> Space | None:
-    """The space the journal puts a face in: unedited where the current change journaled it, else edited.
+def journal_space(face_id: str, journaled: Collection[str] | None, *, manual: bool = False) -> Space | None:
+    """The space the journal puts a face in: unedited where the change journaled it or it is hand-drawn, else edited.
 
     None where the journal does not decide, so the face keeps section 5's size test.
     """
     if journaled is None:
         return None
-    return "unedited" if face_id in journaled else "edited"
+    return "unedited" if manual or face_id in journaled else "edited"
 
 
 def _name_key(person: PersonRecord, row: int) -> tuple[str, str, int]:
