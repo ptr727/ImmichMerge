@@ -62,8 +62,6 @@ export function editedSpaceStored(version: string | null): boolean {
   return major !== null && Number(major[1]) >= 4;
 }
 
-const holdsRotate = (suspect: Suspect): boolean => suspect.edits.some((edit) => edit.action === "rotate");
-
 export type EditWarning = ListedWarning<"edits" | "pair" | "detection" | "edited-faces">;
 
 // `detection` is whether Immich's queue status shows face detection running, and null where it cannot be read.
@@ -111,13 +109,13 @@ export function editWarnings(request: EditRequest, mode: EditModeInfo, detection
     );
   }
   if (editedSpaceStored(version)) {
-    const rotated = suspects.filter((suspect) => holdsRotate(suspect) && suspect.face_count > 0);
-    if (rotated.length > 0) {
+    const edited = suspects.filter((suspect) => suspect.edits.length > 0 && suspect.face_count > 0);
+    if (edited.length > 0) {
       found.push(
         listedWarning(
           "edited-faces",
-          `${plural(rotated.length, "photo holds", "photos hold")} a rotate edit and faces. Any face Immich detected after that edit was detected on the edited photo. On Immich 4.0 and later the change still goes ahead.`,
-          rotated.map(photoLabel),
+          `${plural(edited.length, "photo holds", "photos hold")} a crop, rotate, or mirror edit and faces. Any face Immich detected after that edit was detected on the edited photo. On Immich 4.0 and later the change still goes ahead.`,
+          edited.map(photoLabel),
         ),
       );
     }

@@ -150,11 +150,14 @@ describe("editWarnings", () => {
     expect(pairItems(linking, suspect(3))).toEqual([]);
   });
 
-  it("warns while face detection runs, and about faces on a rotated photo only from 4.0.0", () => {
+  it("warns while face detection runs, and about faces on an edited photo only from 4.0.0", () => {
     const rotated = suspect(3, { edits: [{ action: "rotate", parameters: { angle: 90 } }], face_count: 2, status: "fixed" });
     const undo: EditRequest = { kind: "undo", suspects: [rotated] };
     expect(editWarnings(undo, live, true, "3.4.2").map((warning) => warning.key)).toEqual(["detection"]);
     expect(editWarnings(undo, live, null, "v4.0.0").map((warning) => warning.key)).toEqual(["edited-faces"]);
+    const cropped = suspect(4, { edits: [{ action: "crop", parameters: { x: 0, y: 0, width: 10, height: 20 } }], face_count: 1, status: "fixed" });
+    expect(editWarnings({ kind: "undo", suspects: [cropped] }, live, null, "v4.0.0").map((warning) => warning.key)).toEqual(["edited-faces"]);
+    expect(editWarnings({ kind: "undo", suspects: [suspect(5, { face_count: 1, status: "fixed" })] }, live, null, "v4.0.0")).toEqual([]);
     expect(editedSpaceStored("v4.0.0-rc.1")).toBe(false);
     expect(editedSpaceStored(null)).toBe(false);
     expect(editedSpaceStored("3.4.2")).toBe(false);
