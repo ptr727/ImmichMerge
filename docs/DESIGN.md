@@ -126,7 +126,7 @@ Large counts of small clusters are its normal case, not an edge case.
   `PUT /jobs/{name}` is the only endpoint that queues these runs, and it is deprecated in both versions.
   `GET /queues` (permission `queue.read`, on an admin's key) is the non-deprecated status read.
 
-### Immich 4.0 (read at tag `v4.0.0-rc.0` and the draft release and migration posts)
+### Immich 4.0 (read at tag `v4.0.0-rc.0` and the draft release and migration posts, then checked against `v4.0.0`)
 
 4.0.0 is the current release, and the 3.4 line is supported too.
 3.4.3 changes no API route and no table.
