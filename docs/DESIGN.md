@@ -448,10 +448,10 @@ The schema check opens its session through the same read-only helper as the face
 - `smart_search("assetId", embedding)`, for the Orientation tab's CLIP detector, reported apart from the tables the workbench needs.
   It is `vector` at 3.4.2 and `halfvec` at 4.0, both read as `real[]`.
 
-Every table above except `smart_search` is identical in 3.4.2 and `v4.0.0-rc.0`, compared column by column.
+Every table above except `smart_search` and `asset_exif` is identical in 3.4.2 and `v4.0.0-rc.0`, compared column by column.
 `smart_search` has the same columns in 3.4.2 and `v4.0.0-rc.1`, and only its `embedding` type differs, as listed.
 `asset_exif` has the same four columns at 3.4.2 and `v4.0.0-rc.3`, compared on 2026-12-17.
-`asset_edit` was compared on 2026-12-10, `smart_search` on 2026-12-13, and the others on 2026-12-06.
+`asset_edit` was compared on 2026-12-10, `smart_search` on 2026-12-13, and the rest but `asset_exif` on 2026-12-06.
 The Orientation tab's added columns are identical in 3.4.2 and `v4.0.0-rc.1`, the 4.0 tag the tab was read at, compared column by column on 2026-12-11.
 The recognition distance shown as a marker on the slider comes from `GET /admin/config` through `/api/face-settings`, not from the database.
 

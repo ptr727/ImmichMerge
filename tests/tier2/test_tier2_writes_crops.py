@@ -57,6 +57,13 @@ def overlap(first: Box, second: Box) -> float:
     return inside / (area - inside)
 
 
+def view_fraction(face: dict[str, Any]) -> Box:
+    """A face's view box as fractions of the image it is drawn on, so boxes on previews of two sizes compare."""
+    x1, y1, x2, y2 = face["view_box"]
+    width, height = face["view_width"], face["view_height"]
+    return (x1 / width, y1 / height, x2 / width, y2 / height)
+
+
 def single_face_asset(db: psycopg.Connection[Any], tier2: Tier2) -> str:
     """The last portrait, by key, that is oblong with exactly one face, and no photo the orientation test turns.
 
@@ -130,7 +137,7 @@ def crop_holding(face: Box, stored: tuple[int, int], original: tuple[int, int]) 
                 holds = x <= left and right <= x + crop_width and y <= top and bottom <= y + crop_height
                 if not (inside and holds):
                     continue
-                if abs(math.log(crop_width / crop_height) - math.log(width / height)) <= MIN_ASPECT_CHANGE:
+                if abs(math.log(crop_height / crop_width) - math.log(width / height)) <= MIN_ASPECT_CHANGE:
                     continue
                 u1, v1 = (left - x) / crop_width, (top - y) / crop_height
                 u2, v2 = (right - x) / crop_width, (bottom - y) / crop_height
@@ -234,7 +241,7 @@ def test_the_view_boxes_follow_a_crop_a_quarter_turn_and_a_mirror_and_detection_
                 assert shown["view_box"] is None
             else:
                 assert shown["view_box"] == pytest.approx(wanted, abs=CLIP_TOLERANCE), shown
-        before = {face["id"]: tuple(face["view_box"]) for face in ours.values() if face["view_box"] is not None}
+        before = {face["id"]: view_fraction(face) for face in ours.values() if face["view_box"] is not None}
         assert before, "the crop holds the face, so its box is on the edited preview"
 
         detect_again(client, asset_id)
@@ -244,7 +251,7 @@ def test_the_view_boxes_follow_a_crop_a_quarter_turn_and_a_mirror_and_detection_
         for face_id, face in after.items():
             assert face["box_edited"] is (below_4 and face_id not in before), (tier2.version, face)
             assert face["view_box"] is not None, face
-            assert max(overlap(tuple(face["view_box"]), box) for box in before.values()) > OVERLAP, face
+            assert max(overlap(view_fraction(face), box) for box in before.values()) > OVERLAP, face
         if below_4:
             assert set(after) - set(before), "detection after an edit adds a face in the edited space below 4.0.0"
     finally:
