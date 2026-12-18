@@ -618,7 +618,7 @@ The slider and Immich's "Maximum recognition distance" setting then mean the sam
   No stored field tells this case apart either.
   On an asset with a current Orientation tab change, each face takes its space from that tab's journal instead (section 14, Then Faces).
   A face drawn by hand in Immich is taken as unedited there whatever the journal holds, since Immich stores it with the original size.
-  The assignments read keeps those faces, from `asset_face."sourceType"`.
+  It has no embedding, so the store never holds it, and only the apply and undo checks read it (section 14, Apply).
   That holds only below 4.0.0, by the version the last assignments read recorded.
   Where that read recorded no version, a face keeps the size test.
   The square is cut whole from the unedited preview.

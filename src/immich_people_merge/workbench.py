@@ -101,7 +101,6 @@ class FaceRow:
     photo_date: datetime
     edit: AssetEdit | None
     journal_fingerprint: str | None = None
-    manual: bool = False
 
 
 @dataclass(frozen=True)
@@ -113,7 +112,6 @@ class AssetFace:
     person_id: str | None
     name: str | None
     is_hidden: bool
-    manual: bool = False
 
 
 @dataclass(frozen=True)
@@ -182,7 +180,6 @@ class _Lookup:
     asset_index: dict[str, int]
     asset_edits: Mapping[str, AssetEdit]
     journal_fingerprints: Mapping[str, str]
-    manual_faces: frozenset[str]
 
     def face(self, face_id: str) -> FaceRow:
         row = self.face_index.get(face_id)
@@ -410,7 +407,6 @@ class Workbench:
             self._asset_index,
             store.asset_edits,
             journal_fingerprints(store),
-            store.manual_faces,
         )
 
     def _release(self) -> None:
@@ -495,10 +491,7 @@ class Workbench:
             self._index_faces(store)
         elif self._lookup is not None and self._lookup.asset_edits is not store.asset_edits:
             self._lookup = replace(
-                self._lookup,
-                asset_edits=store.asset_edits,
-                journal_fingerprints=journal_fingerprints(store),
-                manual_faces=store.manual_faces,
+                self._lookup, asset_edits=store.asset_edits, journal_fingerprints=journal_fingerprints(store)
             )
         if store.assignment_generation != self._status.assignment_generation:
             with self._transition:
@@ -725,7 +718,6 @@ class Workbench:
                         person_id=person.id if person else None,
                         name=person.name if person else None,
                         is_hidden=person.is_hidden if person else False,
-                        manual=store.face_ids[row] in store.manual_faces,
                     )
                 )
             return AssetFaces(
@@ -789,7 +781,7 @@ def journaled_by(current: EditChange | None) -> frozenset[str] | None:
     return None if current is None else frozenset(current.face_ids)
 
 
-def journal_space(face_id: str, journaled: Collection[str] | None, *, manual: bool) -> Space | None:
+def journal_space(face_id: str, journaled: Collection[str] | None, *, manual: bool = False) -> Space | None:
     """The space the journal puts a face in: unedited where the change journaled it or it is hand-drawn, else edited.
 
     None where the journal does not decide, so the face keeps section 5's size test.
@@ -816,8 +808,6 @@ class _FaceRows(Protocol):
     def assets(self) -> list[AssetRecord]: ...
     @property
     def asset_edits(self) -> Mapping[str, AssetEdit]: ...
-    @property
-    def manual_faces(self) -> frozenset[str]: ...
 
 
 def _face_row(rows: _FaceRows, face_id: str, row: int, journal: Mapping[str, str]) -> FaceRow:
@@ -836,7 +826,6 @@ def _face_row(rows: _FaceRows, face_id: str, row: int, journal: Mapping[str, str
         photo_date=asset.local_datetime,
         edit=rows.asset_edits.get(asset.id),
         journal_fingerprint=journal.get(asset.id),
-        manual=face_id in rows.manual_faces,
     )
 
 

@@ -380,7 +380,6 @@ class JournalSource:
         self.inner = inner
         self.version: str | None = "3.4.2"
         self.fingerprints: dict[str, str] = {}
-        self.manual: frozenset[str] = frozenset()
 
     def load_faces(self, checkpoint: Callable[[], None], expect: Callable[[int], None] | None = None) -> FaceSnapshot:
         return self.inner.load_faces(checkpoint, expect)
@@ -393,9 +392,7 @@ class JournalSource:
 
     def load_assignments(self) -> AssignmentSnapshot:
         snapshot = self.inner.load_assignments()
-        return replace(
-            snapshot, edit_fingerprints=dict(self.fingerprints), immich_version=self.version, manual_faces=self.manual
-        )
+        return replace(snapshot, edit_fingerprints=dict(self.fingerprints), immich_version=self.version)
 
 
 @dataclass
@@ -459,16 +456,6 @@ def test_the_journal_decides_each_face_space_below_4_0_where_the_size_test_canno
     later = subject.client.get(f"/img/face/{subject.later[0]}").headers["etag"]
     key = subject.stub.library.asset_edits[subject.asset].key if subject.stub.library else ""
     assert (first, later) == (f'"r{CROP_RULES_VERSION}-u-{key}"', f'"r{CROP_RULES_VERSION}-e-{key}"')
-
-
-def test_a_hand_drawn_face_is_taken_as_pre_edit_whatever_the_journal_holds(tmp_path: Path, corpus: Corpus) -> None:
-    subject = journaled_asset(tmp_path, corpus, 90)
-    drawn, detected = subject.later[0], subject.later[1:]
-    subject.source.manual = frozenset({drawn})
-    subject.workbench.refresh()
-    assert crop_edited(subject, drawn) is False
-    assert all(crop_edited(subject, face) for face in detected)
-    assert boxes_edited(subject) == dict.fromkeys([subject.first, drawn], False) | dict.fromkeys(detected, True)
 
 
 def test_a_journal_decided_crop_answers_304_with_no_immich_call(tmp_path: Path, corpus: Corpus) -> None:

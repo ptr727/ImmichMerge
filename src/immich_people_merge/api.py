@@ -903,10 +903,7 @@ def create_app(deps: Dependencies) -> FastAPI:
             "photo_date": result.photo_date.isoformat(),
             "edited": result.edit is not None,
             "edits_key": "" if result.edit is None else result.edit.key,
-            "faces": [
-                _asset_face_json(face, result.edit, journal_space(face.id, faces, manual=face.manual))
-                for face in result.faces
-            ],
+            "faces": [_asset_face_json(face, result.edit, journal_space(face.id, faces)) for face in result.faces],
         }
 
     @app.get("/img/face/{face_id}")
@@ -917,7 +914,7 @@ def create_app(deps: Dependencies) -> FastAPI:
             face = workbench.face(face_id)
         except UnknownIdError as error:
             raise _not_found(error) from error
-        space = journal_space(face.id, journaled(face.asset_id, face.journal_fingerprint), manual=face.manual)
+        space = journal_space(face.id, journaled(face.asset_id, face.journal_fingerprint))
         plan = plan_crop((face.image_width, face.image_height), face.edit, space)
         # The URL names the face and size, so the plan alone tells one crop of it from another.
         etag = f'"{plan.key}"'

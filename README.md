@@ -411,14 +411,14 @@ These cases still crop wrong, with no warning:
   Their crops are cut wrong, and they refuse an apply or undo as `edited-space faces`.
 
 Below 4.0.0, or where the version cannot be read, a photo with a crop, rotate, or mirror edit and such a face refuses.
-Only where the face's stored size shows it is in the edited space.
-Where the edits keep the photo's shape, such as a mirror alone or a half turn, the size cannot tell, and the apply goes ahead.
-The face's crop is then cut wrong.
-A refused photo refuses an undo, and any apply, as `edited-space faces`.
+It refuses an undo, and any apply, as `edited-space faces`.
+On a photo with no current fix, the face's stored size must show it is in the edited space.
+Where the edits keep the photo's shape, such as a mirror alone or a half turn, the size cannot tell.
+The apply then goes ahead, and the face's crop is cut wrong.
 The refusal names the faces and links the photo in Immich, whose own editor can still make the change.
 A face drawn by hand in Immich is stored before the edits, so the tool takes it as unedited and it never refuses.
-On 4.0.0 and later the undo goes ahead whatever the face.
-Where Immich stores a hand-drawn face there is not yet verified.
+On 4.0.0 and later the tool treats a detected face like that too, and the undo goes ahead.
+Where Immich 4.0.0 and later stores a hand-drawn face is not yet verified.
 
 ## How This Project Is Built
 

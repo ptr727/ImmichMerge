@@ -279,7 +279,7 @@ def test_the_assignments_read_takes_the_owner_from_the_prefetch_and_never_resolv
     source._owner = None  # pyright: ignore[reportPrivateUsage]
     snapshot = source.load_assignments(prefetched)
     assert snapshot.people == []
-    assert calls == ["resolve", OWNER, OWNER, OWNER, OWNER]
+    assert calls == ["resolve", OWNER, OWNER, OWNER]
     with pytest.raises(ValueError, match="names the owner"):
         source.load_assignments(AssignmentPrefetch([], None))
 

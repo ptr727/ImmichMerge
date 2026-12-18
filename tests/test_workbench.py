@@ -422,10 +422,10 @@ def test_journaled_faces_are_those_of_the_newest_landed_change_matching_the_edit
 
 
 def test_the_journal_space_is_unedited_for_a_journaled_face_and_edited_for_a_later_one() -> None:
-    assert journal_space("f1", frozenset({"f1"}), manual=False) == "unedited"
-    assert journal_space("f2", frozenset({"f1"}), manual=False) == "edited"
-    assert journal_space("f2", frozenset(), manual=False) == "edited"
-    assert journal_space("f1", None, manual=False) is None
+    assert journal_space("f1", frozenset({"f1"})) == "unedited"
+    assert journal_space("f2", frozenset({"f1"})) == "edited"
+    assert journal_space("f2", frozenset()) == "edited"
+    assert journal_space("f1", None) is None
 
 
 def test_the_journal_space_is_unedited_for_a_hand_drawn_face_whatever_the_journal_holds() -> None:
@@ -433,18 +433,6 @@ def test_the_journal_space_is_unedited_for_a_hand_drawn_face_whatever_the_journa
     assert journal_space("f2", frozenset(), manual=True) == "unedited"
     assert journal_space("f1", frozenset({"f1"}), manual=True) == "unedited"
     assert journal_space("f2", None, manual=True) is None
-
-
-def test_a_hand_drawn_face_carries_its_source_on_each_face_read(corpus: Corpus) -> None:
-    face_id = corpus.faces.face_ids[0]
-    asset_id = corpus.faces.assets[int(corpus.faces.face_asset[0])].id
-    bench = Workbench(FixtureSource(corpus.faces, replace(corpus.assignments, manual_faces=frozenset({face_id}))))
-    assert bench.load().state == "ready"
-    assert bench.face(face_id).manual
-    assert {face.id for face in bench.asset_faces(asset_id).faces if face.manual} == {face_id}
-    person = corpus.assignments.face_person[face_id]
-    assert person is not None
-    assert {row.id for row in bench.person_faces(person, limit=10_000).faces if row.manual} == {face_id}
 
 
 def test_refresh_rereads_without_searching(corpus: Corpus) -> None:
