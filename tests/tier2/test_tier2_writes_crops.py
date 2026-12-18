@@ -186,21 +186,22 @@ def immich_faces(tier2: Tier2, asset_id: str) -> list[dict[str, Any]]:
     return list(answer.json())
 
 
-def detection_completed(client: ImmichClient) -> tuple[int, bool]:
-    """The face detection queue's completed count, and whether it is idle."""
-    (queue,) = [row for row in client.queues() if row["name"] == "faceDetection"]
-    statistics = queue["statistics"]
-    return int(statistics["completed"]), int(statistics["active"]) + int(statistics["waiting"]) == 0
+def faces_recognized_at(db: psycopg.Connection[Any], asset_id: str) -> Any:
+    """When Immich last finished face detection for the asset, or None."""
+    with db.cursor() as cur:
+        cur.execute('SELECT "facesRecognizedAt" FROM asset_job_status WHERE "assetId" = %s::uuid', (asset_id,))
+        row = cur.fetchone()
+    return None if row is None else row[0]
 
 
-def detect_again(client: ImmichClient, asset_id: str) -> None:
-    """Queue face detection for the asset and wait until the queue has finished a job and is idle."""
-    before, _ = detection_completed(client)
+def detect_again(client: ImmichClient, db: psycopg.Connection[Any], asset_id: str) -> None:
+    """Queue face detection for the asset and wait until Immich records that it finished the asset."""
+    before = faces_recognized_at(db, asset_id)
     client.refresh_faces([asset_id])
 
     def done() -> bool:
-        completed, idle = detection_completed(client)
-        return completed > before and idle
+        after = faces_recognized_at(db, asset_id)
+        return after is not None and (before is None or after > before)
 
     settled("face detection to finish", done)
 
@@ -249,7 +250,7 @@ def test_the_view_boxes_follow_a_crop_a_quarter_turn_and_a_mirror_and_detection_
         before = {face["id"]: view_fraction(face) for face in ours.values() if face["view_box"] is not None}
         assert before, "the crop holds the face, so its box is on the edited preview"
 
-        detect_again(client, asset_id)
+        detect_again(client, db, asset_id)
         _, after = view_faces(app_over(tier2, tmp_path), asset_id)
         assert after, "detection found no face on the edited preview"
         below_4 = stores_pre_edit(tier2.version) is False
@@ -264,5 +265,5 @@ def test_the_view_boxes_follow_a_crop_a_quarter_turn_and_a_mirror_and_detection_
             client.delete_asset_edits(asset_id)
         settled(f"the stored size becoming {unedited_size}", lambda: stored_size(db, asset_id) == unedited_size)
         settled("the redraw of the restored preview", lambda: preview_aspect_is(client, asset_id, unedited_size))
-        detect_again(client, asset_id)
+        detect_again(client, db, asset_id)
         assert current_faces(db, asset_id)
