@@ -1,6 +1,7 @@
 name: Publish project release action
 
 # Publishing model: scheduled.
+# A dependency bump cannot cheaply be told apart as affecting the image or not, so bot merges batch into one weekly build.
 # Scheduled and on-demand publisher, one run publishes one branch, the trigger ref.
 # The weekly schedule rebuilds main only, refreshing the latest image and its base image for security fixes.
 # A manual dispatch publishes the branch it is started from, main as stable and develop as prerelease.
