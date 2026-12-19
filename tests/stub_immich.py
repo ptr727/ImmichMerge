@@ -176,6 +176,7 @@ class Library:
     # The edited image is the unedited one turned clockwise by the edit's angle, as Immich turns it.
     asset_edits: dict[str, AssetEdit] = field(default_factory=lambda: {})
     outside_store: dict[str, str] = field(default_factory=lambda: {})
+    face_asset_ids: dict[str, str] = field(default_factory=lambda: {})
 
     @classmethod
     def from_corpus(cls, corpus: Corpus) -> Library:
@@ -204,14 +205,16 @@ class Library:
             )
             for row in first
         }
-        return cls(corpus, people, dict(corpus.assignments.face_person), asset_rows, asset_sizes)
+        library = cls(corpus, people, dict(corpus.assignments.face_person), asset_rows, asset_sizes)
+        library.face_asset_ids = {
+            face_id: faces.assets[int(asset)].id
+            for face_id, asset in zip(faces.face_ids, faces.face_asset, strict=True)
+        }
+        return library
 
     def asset_of_face(self, face_id: str | None) -> str | None:
         """The asset a store face sits on, or None for no face or a face the store never loads."""
-        faces = self.corpus.faces
-        if face_id is None or face_id not in faces.face_ids:
-            return None
-        return faces.assets[int(faces.face_asset[faces.face_ids.index(face_id)])].id
+        return None if face_id is None else self.face_asset_ids.get(face_id)
 
 
 class _LibrarySource:
