@@ -26,7 +26,7 @@ USER = ["userPreference.read", "userPreference.update", "person.read"]
 MAX_DISTANCE = "machineLearning.facialRecognition.maxDistance"
 
 
-def make_stub(version: tuple[int, int, int] = (3, 4, 2), admin: list[str] | None = None) -> StubImmich:
+def make_stub(version: tuple[int, int, int] = (4, 0, 0), admin: list[str] | None = None) -> StubImmich:
     stub = StubImmich(version=version, queues=face_queues())
     stub.keys["admin-key"] = KeyRecord(ADMIN if admin is None else admin)
     stub.keys["user-key"] = KeyRecord(USER, admin=False)
@@ -83,15 +83,13 @@ def test_every_covered_setting_is_described() -> None:
         assert ".".join(spec.path) == spec.key
 
 
-def test_document_on_3_4_2(tmp_path: Path) -> None:
+def test_document_reports_values_defaults_and_queues(tmp_path: Path) -> None:
     stub = make_stub()
     stub.config["machineLearning"]["facialRecognition"]["maxDistance"] = 0.3
     body = make_app(tmp_path, stub)[0].get("/api/face-settings").json()
     assert body["errors"] == []
-    assert body["sources_known"] is False
-    assert body["config_file"] is False
     row = setting(body, MAX_DISTANCE)
-    assert (row["value"], row["default"], row["source"]) == (0.3, 0.5, "unknown")
+    assert (row["value"], row["default"], row["source"]) == (0.3, 0.5, "database")
     assert row["writable"] is True
     prefs = setting(body, "people.minimumFaces")
     assert (prefs["value"], prefs["default"], prefs["source"]) == (3, 3, "user preference")
@@ -104,28 +102,17 @@ def test_document_on_3_4_2(tmp_path: Path) -> None:
     assert "admin-key" not in str(body)
 
 
-def test_document_on_4_0_reports_sources_and_locks(tmp_path: Path) -> None:
-    stub = make_stub((4, 0, 0))
+def test_document_reports_sources_and_locks(tmp_path: Path) -> None:
+    stub = make_stub()
     stub.config["machineLearning"]["facialRecognition"]["minFaces"] = 2
     stub.locked = {"machineLearning.facialRecognition.minScore"}
     body = make_app(tmp_path, stub)[0].get("/api/face-settings").json()
-    assert body["sources_known"] is True
     assert setting(body, "machineLearning.facialRecognition.minFaces")["source"] == "database"
     assert setting(body, MAX_DISTANCE)["source"] == "default"
     locked = setting(body, "machineLearning.facialRecognition.minScore")
     assert locked["source"] == "file"
     assert locked["writable"] is False
     assert "config file" in locked["write_block"]
-
-
-def test_config_file_on_3_4_2_blocks_admin_writes(tmp_path: Path) -> None:
-    stub = make_stub()
-    stub.config_file = True
-    body = make_app(tmp_path, stub)[0].get("/api/face-settings").json()
-    row = setting(body, MAX_DISTANCE)
-    assert row["source"] == "file"
-    assert "config file" in row["write_block"]
-    assert setting(body, "people.minimumFaces")["writable"] is True
 
 
 def test_running_queue_is_flagged(tmp_path: Path) -> None:
@@ -323,7 +310,7 @@ def test_an_untested_version_refuses_settings_writes(tmp_path: Path) -> None:
     for key in (MAX_DISTANCE, USER_KEY):
         row = setting(body, key)
         assert row["writable"] is False
-        assert "Immich 4.1.0 is outside the range this release was tested on (3.4.2 to 4.0.0)" in row["write_block"]
+        assert "Immich 4.1.0 is outside the range this release was tested on (4.0.0 to 4.0.0)" in row["write_block"]
         assert "PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true" in row["write_block"]
     assert client.get("/api/status").json()["modes"]["settings_writable"] is False
     assert_no_settings_write(client, stub, config_dir, "Immich 4.1.0 is outside")
@@ -416,7 +403,6 @@ def test_lookup_admin_lock_and_source_edges(tmp_path: Path) -> None:
     assert lookup({"a": 1}, ("a", "b")) is None
     assert coerce(SPEC_BY_KEY["machineLearning.enabled"], False) is False
     assert admin_lock(LockState(fields=[]), MAX_DISTANCE) == "Immich did not report this field's source."
-    assert admin_lock(LockState(), MAX_DISTANCE) == "Immich did not say whether a config file is in use."
     stub = make_stub((4, 0, 0))
     del stub.config["machineLearning"]["facialRecognition"]["maxDistance"]
     body = make_app(tmp_path, stub)[0].get("/api/face-settings").json()
@@ -532,16 +518,8 @@ def test_permission_read_failure_is_reported(tmp_path: Path) -> None:
     assert setting(body, "people.enabled")["write_block"] == "The API key's permissions could not be read."
 
 
-def test_4_0_never_calls_the_deprecated_features_route(tmp_path: Path) -> None:
-    stub = make_stub((4, 0, 0))
-    client = make_app(tmp_path, stub)[0]
-    client.get("/api/face-settings")
-    assert apply_once(client, MAX_DISTANCE, 0.35).status_code == 200
-    assert all(request.url.path != "/api/server/features" for request in stub.requests)
-
-
-def test_failed_sources_read_on_4_0_is_not_taken_for_3x(tmp_path: Path) -> None:
-    stub = make_stub((4, 0, 0))
+def test_failed_sources_read_blocks_admin_writes(tmp_path: Path) -> None:
+    stub = make_stub()
     stub.fail_routes = {"/api/admin/config/fields"}
     client = make_app(tmp_path, stub)[0]
     body = client.get("/api/face-settings").json()
@@ -549,16 +527,7 @@ def test_failed_sources_read_on_4_0_is_not_taken_for_3x(tmp_path: Path) -> None:
     assert (row["source"], row["writable"]) == ("unknown", False)
     assert "could not be read" in row["write_block"]
     assert any("setting sources" in error for error in body["errors"])
-    assert all(request.url.path != "/api/server/features" for request in stub.requests)
     assert client.post("/api/face-settings/preview", json={"key": MAX_DISTANCE, "value": 0.35}).status_code == 409
-
-
-def test_failed_features_read_on_3x_blocks_admin_writes(tmp_path: Path) -> None:
-    stub = make_stub()
-    stub.fail_routes = {"/api/server/features"}
-    body = make_app(tmp_path, stub)[0].get("/api/face-settings").json()
-    assert "could not be read" in setting(body, MAX_DISTANCE)["write_block"]
-    assert any("feature flags" in error for error in body["errors"])
 
 
 def test_unreadable_settings_file_is_never_overwritten(tmp_path: Path) -> None:

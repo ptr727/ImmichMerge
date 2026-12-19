@@ -18,13 +18,11 @@ from immich_people_merge.merge import RunManager, RunRefused
 from immich_people_merge.orientation import (
     APPLY,
     UNDO,
-    AssetFace,
     Orientation,
     RunEnvironment,
     SuspectError,
     current_change,
     detection_running,
-    edited_space_faces,
     fix_of,
     turned_edits,
 )
@@ -33,7 +31,6 @@ from immich_people_merge.state import EditChange, NewChange, Proposal
 from immich_people_merge.workbench import NotReady
 
 URL = "http://immich-server.example.invalid:2283"
-EXTERNAL_URL = "https://photos.example.invalid"
 KEY = "orientation-key"
 ROTATE_90 = [{"action": "rotate", "parameters": {"angle": 90}}]
 CROP = {"action": "crop", "parameters": {"x": 0, "y": 0, "width": 10, "height": 10}}
@@ -81,7 +78,7 @@ class Harness:
         self.stub = stub
         self.dry_run = False
         self.permissions: list[str] | None = ["all"]
-        self.version: str | None = "3.4.2"
+        self.version: str | None = "4.0.0"
         self.allow_untested = False
         self.detection: bool | None = None
         self.after_runs = 0
@@ -104,7 +101,6 @@ class Harness:
             lambda: self.permissions,
             lambda: self.version,
             self.allow_untested,
-            EXTERNAL_URL,
             lambda: self.detection,
             after_run,
             require_store,
@@ -188,39 +184,6 @@ def test_the_current_change_and_the_fix_are_the_newest_landed_match() -> None:
     assert current_change(newest_first, [rotate(180)]) is None
 
 
-def test_the_edited_space_rule_takes_the_journal_where_there_is_a_current_change() -> None:
-    landscape, portrait = AssetFace("f1", 400, 300), AssetFace("f2", 300, 400)
-    current = change(1, ROTATE_90, face_ids=["f1"])
-    both, original = [landscape, portrait], (400, 300)
-    # The asset's size after a quarter turn is portrait, so the size test places f2 in the edited space.
-    assert edited_space_faces("3.4.2", ROTATE_90, (300, 400), original, both, None) == ["f2"]
-    assert edited_space_faces("3.4.2", ROTATE_90, (300, 400), original, both, current) == ["f2"]
-    assert edited_space_faces("3.4.2", ROTATE_90, (300, 400), original, [AssetFace("f3", 400, 300)], current) == ["f3"]
-    drawn = AssetFace("f2", 300, 400, manual=True)
-    assert edited_space_faces("3.4.2", ROTATE_90, (300, 400), original, [drawn], current) == []
-    assert edited_space_faces("3.4.2", ROTATE_90, (300, 400), original, [drawn], None) == ["f2"]
-    assert edited_space_faces(None, ROTATE_90, (300, 400), original, [portrait], None) == ["f2"]
-    assert edited_space_faces("4.0.0", ROTATE_90, (300, 400), original, [portrait], None) == []
-    assert edited_space_faces("3.4.2", [], (300, 400), original, [portrait], None) == []
-
-
-CROP_SHAPE = {"action": "crop", "parameters": {"x": 100, "y": 50, "width": 200, "height": 100}}
-
-
-def test_the_edited_space_rule_reads_the_whole_edit_list() -> None:
-    """A crop and a rotate leave a portrait asset, and a crop alone moves the edited space too.
-
-    The original size comes from the EXIF read, not from the turn.
-    """
-    before, after = AssetFace("f1", 400, 300), AssetFace("f2", 100, 200)
-    faces, original = [before, after], (400, 300)
-    assert edited_space_faces("3.4.2", [CROP_SHAPE, *ROTATE_90], (100, 200), original, faces, None) == ["f2"]
-    assert edited_space_faces("3.4.2", [CROP_SHAPE, *ROTATE_90], (100, 200), original, [before], None) == []
-    crop_after = AssetFace("f3", 200, 100)
-    assert edited_space_faces("3.4.2", [CROP_SHAPE], (200, 100), original, [before, crop_after], None) == ["f3"]
-    assert edited_space_faces("4.0.0", [CROP_SHAPE], (200, 100), original, [crop_after], None) == []
-
-
 class FakeEdits:
     """An edit client whose write and re-read each answer, fail, or drop as a test sets."""
 
@@ -301,10 +264,7 @@ def test_a_stub_apply_journals_before_it_sends_and_verifies_by_re_reading(tmp_pa
     # The live apply cleared the suspect's proposal, so no stale turn stays on its card.
     assert state.suspects(tmp_path)[0].proposed_turn is None
     assert harness.after_runs == 1
-    assert harness.queue.page(None, "fixed", "any", 10, 0)["suspects"][0]["undo"] == {
-        "change_id": journaled.id,
-        "refused": None,
-    }
+    assert harness.queue.page(None, "fixed", "any", 10, 0)["suspects"][0]["undo"] == {"change_id": journaled.id}
 
 
 def test_an_asset_whose_edits_changed_since_its_card_is_skipped_unsent(tmp_path: Path) -> None:
@@ -387,7 +347,7 @@ def test_a_live_run_is_refused_before_journaling_on_an_untested_version_or_unrea
     with pytest.raises(RunRefused) as untested:
         harness.queue.apply([(A, 90, edits_fingerprint([]))])
     assert untested.value.status == 403
-    harness.version, harness.permissions = "3.4.2", None
+    harness.version, harness.permissions = "4.0.0", None
     with pytest.raises(RunRefused) as unread:
         harness.queue.undo([A])
     assert unread.value.status == 403
@@ -512,36 +472,14 @@ def test_partner_fixed_refuses_an_apply_never_an_undo_and_unpair_frees_the_partn
     assert harness.queue.unpair([A, B]) == {"changed": [A, B], "skipped": []}
 
 
-def test_a_face_detected_on_an_edited_photo_refuses_its_change_below_4_0(tmp_path: Path) -> None:
+def test_a_face_stored_at_the_edited_size_does_not_refuse_a_change(tmp_path: Path) -> None:
     stub = make_stub()
     stub.assets[A].edits = [{"id": "e1", **rotate(90)}]
     stub.assets[A].size = (300, 400)
     stub.assets[A].face_sizes = {FACE: (300, 400)}
     harness = Harness(tmp_path, stub)
     harness.suspect(A)
-    item = only(harness.apply(A))
-    assert item["outcome"] == "edited-space faces"
-    assert FACE in item["detail"]
-    assert f"{EXTERNAL_URL}/photos/{A}" in item["detail"]
-    # A dry run is allowed on a version it cannot read, and takes that version as below 4.0.0, the side that refuses.
-    harness.version, harness.dry_run = None, True
-    assert only(harness.apply(A))["outcome"] == "edited-space faces"
-    harness.version, harness.dry_run = "4.0.0", False
     assert only(harness.apply(A))["outcome"] == "verified"
-
-
-def test_a_face_detected_after_a_fix_refuses_its_undo_below_4_0_and_the_card_says_so(tmp_path: Path) -> None:
-    stub = make_stub()
-    harness = Harness(tmp_path, stub)
-    harness.suspect(A)
-    harness.apply(A)
-    stub.assets[A].face_sizes = {FACE: (300, 400)}
-    offer = harness.queue.page(None, "fixed", "any", 10, 0)["suspects"][0]["undo"]
-    assert FACE in offer["refused"]
-    assert "stored on the edited photo" in offer["refused"]
-    assert "Immich detected" not in offer["refused"]
-    assert f"{EXTERNAL_URL}/photos/{A}" in offer["refused"]
-    assert only(harness.undo(A))["outcome"] == "edited-space faces"
 
 
 def journal_request(config_dir: Path, asset: str, outcome: str, created: datetime) -> None:
@@ -668,7 +606,7 @@ def test_a_dry_run_whose_permissions_cannot_be_read_still_runs_from_the_database
         tmp_path,
         harness.stub.suspect_reads(),
         lambda: ImmichClient(URL, KEY, transport=harness.stub.transport()),
-        RunEnvironment(harness.runs, lambda: True, unread, lambda: "3.4.2", False),
+        RunEnvironment(harness.runs, lambda: True, unread, lambda: "4.0.0", False),
     )
     harness.suspect(A)
     assert only(harness.apply(A))["outcome"] == "simulated"

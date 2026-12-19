@@ -159,9 +159,6 @@ class OrientationPhoto:
     dismissed: bool = False
     # A landed fix of `edits`, journaled as an apply would journal it.
     fixed: bool = False
-    # Faces detected after `edits`, on the edited picture, which no fix journaled.
-    # On a fixed photo below Immich 4.0.0 they refuse its undo as edited-space faces.
-    edited_faces: int = 0
 
 
 ORIENTATION_PHOTOS = (
@@ -193,14 +190,13 @@ ORIENTATION_PHOTOS = (
         fixed=True,
     ),
     OrientationPhoto(9, 0, faces=1, queued=("duplicates", None, None, 8)),
-    # A fix whose undo is refused, since Immich detected a face on the turned picture after it.
+    # A fix of a rotate edit.
     OrientationPhoto(
         16,
         90,
         edits=({"action": "rotate", "parameters": {"angle": 90}},),
         queued=("flag", None, None, None),
         fixed=True,
-        edited_faces=1,
     ),
     # A duplicate pair with swapped sizes for the scan, the second copy stored sideways.
     OrientationPhoto(10, 0, duplicate_id="dup-a"),
@@ -231,8 +227,6 @@ def seed_orientation(stub: StubImmich, config_dir: Path) -> None:
     for photo in ORIENTATION_PHOTOS:
         upright = render_scene(photo.n, 400, 300)
         picture = upright.rotate(photo.stored_ccw, expand=True, resample=Image.Resampling.NEAREST)
-        quarter = any(edit["action"] == "rotate" and edit["parameters"]["angle"] in (90, 270) for edit in photo.edits)
-        edited_size = (picture.height, picture.width) if quarter else picture.size
         stub.assets[orientation_asset(photo.n)] = StubAsset(
             # Immich stores each edit with an id, which its edits route answers.
             edits=[{"id": orientation_edit(photo.n, index), **edit} for index, edit in enumerate(photo.edits)],
@@ -240,7 +234,6 @@ def seed_orientation(stub: StubImmich, config_dir: Path) -> None:
             kind=photo.kind,
             duplicate_id=photo.duplicate_id,
             faces=photo.faces,
-            face_sizes={orientation_face(photo.n, index): edited_size for index in range(photo.edited_faces)},
             picture=picture,
         )
     stub.smart_results = [orientation_asset(n) for n in ORIENTATION_SMART_RESULTS]
@@ -307,7 +300,7 @@ def make_handler(stub: StubImmich) -> type[BaseHTTPRequestHandler]:
 
 def build_stub(corpus_name: str, seed: int) -> StubImmich:
     corpus = synthetic.large(seed) if corpus_name == "large" else synthetic.small(seed)
-    stub = StubImmich(version=(3, 4, 2), library=Library.from_corpus(corpus))
+    stub = StubImmich(version=(4, 0, 0), library=Library.from_corpus(corpus))
     stub.keys[MAIN_KEY] = KeyRecord(MAIN_PERMISSIONS, admin=False)
     stub.keys[ADMIN_KEY] = KeyRecord(ADMIN_PERMISSIONS)
     return stub

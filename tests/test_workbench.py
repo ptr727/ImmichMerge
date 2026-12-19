@@ -24,17 +24,13 @@ from immich_people_merge.face_store import (
     FixtureSource,
     PersonRecord,
 )
-from immich_people_merge.fingerprint import edits_fingerprint
 from immich_people_merge.immich_client import ImmichClient
-from immich_people_merge.state import EditChange
 from immich_people_merge.workbench import (
     NotLoading,
     NotReady,
     Searched,
     UnknownIdError,
     Workbench,
-    journal_space,
-    journaled_faces,
 )
 
 
@@ -368,71 +364,6 @@ def test_a_faces_rotate_edit_is_read_at_load_and_follows_every_refresh(corpus: C
     # A reader still holding the earlier snapshot sees that read's faces and edits together.
     assert published.face(face_id).edit == edit
     assert all(row.edit is None for row in bench.person_faces(person, limit=10_000).faces)
-
-
-@pytest.mark.parametrize(
-    ("version", "decides"),
-    [("3.4.2", True), ("3.99.0", True), ("4.0.0", False), ("4.1.0", False), (None, False), ("garbled", False)],
-)
-def test_the_journal_fingerprint_follows_the_assignments_read_and_its_version(
-    corpus: Corpus, version: str | None, decides: bool
-) -> None:
-    face_id = corpus.faces.face_ids[0]
-    asset_id = corpus.faces.assets[int(corpus.faces.face_asset[0])].id
-    journaled = replace(corpus.assignments, edit_fingerprints={asset_id: "print"}, immich_version=version)
-    source = FixtureSource(corpus.faces, journaled)
-    bench = Workbench(source)
-    assert bench.load().state == "ready"
-    expected = "print" if decides else None
-    assert bench.face(face_id).journal_fingerprint == expected
-    assert bench.asset_faces(asset_id).journal_fingerprint == expected
-    other = next(asset.id for asset in corpus.faces.assets if asset.id != asset_id)
-    assert bench.asset_faces(other).journal_fingerprint is None
-    person = corpus.assignments.face_person[face_id]
-    assert person is not None
-    rows = bench.person_faces(person, limit=10_000).faces
-    assert all(row.journal_fingerprint == (expected if row.asset_id == asset_id else None) for row in rows)
-    source.assignments = corpus.assignments
-    bench.refresh()
-    assert bench.face(face_id).journal_fingerprint is None
-    assert bench.asset_faces(asset_id).journal_fingerprint is None
-
-
-def change(
-    change_id: int, after: list[dict[str, object]], face_ids: list[str], outcome: str = "verified"
-) -> EditChange:
-    return EditChange(
-        change_id, None, "2026-01-01T00:00:00+00:00", "a", "live", [], after, None, None, face_ids, outcome, None, None
-    )
-
-
-def test_journaled_faces_are_those_of_the_newest_landed_change_matching_the_edits() -> None:
-    turned = [{"action": "rotate", "parameters": {"angle": 90}}]
-    halved = [{"action": "rotate", "parameters": {"angle": 180}}]
-    changes = [
-        change(5, turned, ["refused"], "refused"),
-        change(4, halved, ["half"]),
-        change(3, turned, ["newest"], "interrupted"),
-        change(2, turned, ["older"]),
-    ]
-    assert journaled_faces(changes, edits_fingerprint(turned)) == {"newest"}
-    assert journaled_faces(changes, edits_fingerprint(halved)) == {"half"}
-    assert journaled_faces(changes, edits_fingerprint([])) is None
-    assert journaled_faces([], edits_fingerprint(turned)) is None
-
-
-def test_the_journal_space_is_unedited_for_a_journaled_face_and_edited_for_a_later_one() -> None:
-    assert journal_space("f1", frozenset({"f1"})) == "unedited"
-    assert journal_space("f2", frozenset({"f1"})) == "edited"
-    assert journal_space("f2", frozenset()) == "edited"
-    assert journal_space("f1", None) is None
-
-
-def test_the_journal_space_is_unedited_for_a_hand_drawn_face_whatever_the_journal_holds() -> None:
-    assert journal_space("f2", frozenset({"f1"}), manual=True) == "unedited"
-    assert journal_space("f2", frozenset(), manual=True) == "unedited"
-    assert journal_space("f1", frozenset({"f1"}), manual=True) == "unedited"
-    assert journal_space("f2", None, manual=True) is None
 
 
 def test_refresh_rereads_without_searching(corpus: Corpus) -> None:
@@ -1008,7 +939,7 @@ class SlowLookupSource:
         if self.armed:
             self.entered.set()
             assert self.release.wait(10)
-        return AssignmentPrefetch(["asset-1"], "3.4.2")
+        return AssignmentPrefetch(owner="asset-1")
 
     def load_assignments(self, prefetched: AssignmentPrefetch | None = None) -> AssignmentSnapshot:
         self.reads.append(prefetched)
@@ -1041,7 +972,7 @@ def test_a_slow_lookup_does_not_hold_the_lock_and_its_answer_reaches_the_read(co
         release.set()
         for thread in searches:
             thread.join(10)
-    assert source.reads == [AssignmentPrefetch(["asset-1"], "3.4.2")] * 2
+    assert source.reads == [AssignmentPrefetch(owner="asset-1")] * 2
 
 
 class OrderedLookupSource(SlowLookupSource):
@@ -1054,16 +985,16 @@ class OrderedLookupSource(SlowLookupSource):
 
     def prefetch_assignments(self) -> AssignmentPrefetch:
         if not self.armed:
-            return AssignmentPrefetch([], None)
+            return AssignmentPrefetch()
         self.lookups += 1
         if self.lookups == 1:
             self.entered.set()
             assert self.release.wait(10)
-            return AssignmentPrefetch(["old"], None, 1)
-        return AssignmentPrefetch(["new"], None, 2)
+            return AssignmentPrefetch(1, "old")
+        return AssignmentPrefetch(2, "new")
 
     def load_assignments(self, prefetched: AssignmentPrefetch | None = None) -> AssignmentSnapshot:
-        if prefetched is not None and prefetched.journaled == ["new"]:
+        if prefetched is not None and prefetched.owner == "new":
             self.second_applied.set()
         return super().load_assignments(prefetched)
 
@@ -1084,7 +1015,7 @@ def test_a_read_that_waited_does_not_apply_lookups_older_than_the_last_read(corp
     finally:
         release.set()
         first.join(10)
-    assert source.reads == [AssignmentPrefetch(["new"], None, 2)] * 2
+    assert source.reads == [AssignmentPrefetch(2, "new")] * 2
 
 
 class DescendingLookupSource(SlowLookupSource):
@@ -1096,7 +1027,7 @@ class DescendingLookupSource(SlowLookupSource):
 
     def prefetch_assignments(self) -> AssignmentPrefetch:
         self.lookups += 1
-        return AssignmentPrefetch([f"lookup-{self.lookups}"], None, 10 - self.lookups)
+        return AssignmentPrefetch(10 - self.lookups, f"lookup-{self.lookups}")
 
 
 def test_a_load_records_its_lookups_so_a_later_read_with_older_ones_reuses_them(corpus: Corpus) -> None:
@@ -1104,7 +1035,7 @@ def test_a_load_records_its_lookups_so_a_later_read_with_older_ones_reuses_them(
     bench = Workbench(source)
     assert bench.load().state == "ready"
     bench.refresh()
-    assert [read.journaled for read in source.reads if read is not None] == [["lookup-1"], ["lookup-1"]]
+    assert [read.owner for read in source.reads if read is not None] == ["lookup-1", "lookup-1"]
 
 
 class AscendingLookupSource(DescendingLookupSource):
@@ -1112,7 +1043,7 @@ class AscendingLookupSource(DescendingLookupSource):
 
     def prefetch_assignments(self) -> AssignmentPrefetch:
         self.lookups += 1
-        return AssignmentPrefetch([f"lookup-{self.lookups}"], None, self.lookups)
+        return AssignmentPrefetch(self.lookups, f"lookup-{self.lookups}")
 
 
 def test_a_read_that_met_a_loading_store_takes_its_lookups_again_once_ready(
@@ -1136,7 +1067,7 @@ def test_a_read_that_met_a_loading_store_takes_its_lookups_again_once_ready(
     bench.refresh()
     assert len(calls) == 2
     assert source.lookups == 2
-    assert [read.journaled for read in source.reads if read is not None] == [["lookup-2"]]
+    assert [read.owner for read in source.reads if read is not None] == ["lookup-2"]
 
 
 def test_a_read_on_a_store_that_is_not_ready_is_refused_without_taking_lookups(corpus: Corpus) -> None:
@@ -1185,4 +1116,4 @@ def test_a_read_retakes_its_lookups_at_most_once(corpus: Corpus, monkeypatch: py
     thread.join(10)
     assert not thread.is_alive(), "the retake did not stop"
     assert len(calls) == 2
-    assert [read.journaled for read in source.reads if read is not None] == [["lookup-1"]]
+    assert [read.owner for read in source.reads if read is not None] == ["lookup-1"]

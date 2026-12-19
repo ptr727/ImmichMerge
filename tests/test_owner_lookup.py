@@ -281,7 +281,7 @@ def test_the_assignments_read_takes_the_owner_from_the_prefetch_and_never_resolv
     assert snapshot.people == []
     assert calls == ["resolve", OWNER, OWNER, OWNER]
     with pytest.raises(ValueError, match="names the owner"):
-        source.load_assignments(AssignmentPrefetch([], None))
+        source.load_assignments(AssignmentPrefetch())
 
 
 def test_the_locked_face_and_person_reads_never_resolve_the_owner() -> None:

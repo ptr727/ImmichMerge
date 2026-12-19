@@ -1,4 +1,3 @@
-from dataclasses import replace
 from datetime import datetime
 
 import numpy as np
@@ -84,15 +83,6 @@ def test_rotate_edits_are_replaced_with_the_assignments_without_moving_the_gener
     store.apply_assignments(build_assignments())
     assert store.asset_edits == {}
     assert held == {"a1": AssetEdit.rotated(90, 80, 100)}
-    assert store.assignment_generation == 0
-
-
-def test_the_journal_fingerprints_and_version_are_replaced_with_the_assignments() -> None:
-    journaled = replace(build_assignments(), edit_fingerprints={"a1": "print"}, immich_version="3.4.2")
-    store = FaceStore(build_faces(), journaled)
-    assert (store.edit_fingerprints, store.immich_version) == ({"a1": "print"}, "3.4.2")
-    store.apply_assignments(build_assignments())
-    assert (store.edit_fingerprints, store.immich_version) == ({}, None)
     assert store.assignment_generation == 0
 
 
