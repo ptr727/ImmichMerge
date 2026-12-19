@@ -397,8 +397,9 @@ The confirmation warns about a photo that holds an edit and faces.
 Only an edit changed in Immich's own editor, and the cases below that the sizes cannot tell apart, go unwarned.
 These cases still crop wrong:
 
-- A face of that kind is cropped wrong after the fix is undone, or the photo is turned again.
-  It can also be cropped wrong after a fix.
+- A face of that kind can be cropped wrong after the fix is undone, or the photo is turned again.
+  That is one detected while the fix left the photo with an edit.
+  Any face of that kind can also be cropped wrong after a fix.
   So can one detected on a square photo, or one with no stored image size.
   So can one detected after any edit list that leaves the photo's shape unchanged.
   That is a mirror alone, a half turn with or without mirrors, or a crop that keeps the shape.
