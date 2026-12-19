@@ -85,7 +85,7 @@ Large counts of small clusters are its normal case, not an edge case.
   Asset image sizes are `thumbnail`, `preview`, `fullsize`, and `original`.
 - **A merge is irreversible.**
   The server moves the faces, deletes the merged person, and offers no undo endpoint.
-- **A face box lives in the pixels of the preview detection read.**
+- **A detected face's box lives in the pixels of the preview detection read.**
   The `asset_face` row stores that preview's size as `imageWidth` and `imageHeight`.
   A preview has the EXIF orientation baked into its pixels and carries no Orientation tag, so a box needs no EXIF transpose.
 - **A rotate edit leaves faces alone.**
@@ -1380,7 +1380,7 @@ No `v4.0.0` tag existed yet.
 
 - **`PUT /faces/{id}` takes the person in the path and the face in the body.**
   The service passes the path id as the person group and the body id to the face lookup, and the repository moves that face.
-  Tier 2 still confirms it on both versions before any real use.
+  Tier 2 confirms it on 4.0.0 before any real use.
 - **The API's person id is `person."personGroupId"`,** and `asset_face` carries `"personGroupId"` with no person id column, at both tags.
 - **`GET /api-keys/me` needs no permission.**
   Its permission list is a flat array of strings, `["all"]` for a full-access key, and it refuses a session that is not an API key.
@@ -1431,10 +1431,10 @@ No `v4.0.0` tag existed yet.
   A Tier 2 test calls it with a key of each permission alone, and the Tier 2 tool key holds no `person.update`.
   An unknown person or face answers 400 "Not found or no ... access".
 - **`asset_face."isVisible"`** is false only for a face outside an edited photo's crop, and Immich's own face counts exclude it (section 5).
-- **A face box is stored in the pixels of the preview detection read**, with that preview's size as `imageWidth` and `imageHeight` (section 2).
+- **A detected face's box is stored in the pixels of the preview detection read**, with that preview's size as `imageWidth` and `imageHeight` (section 2).
   On 3.x a detection that ran after an edit read the edited preview and stored its box there without turning it back.
   An upgraded library's faces keep that space, so the crop picks its preview by the box's space (section 5, Images).
-  On 4.0 a detection stores the box before the edits.
+  On 4.0 a detection on an edited preview instead stores the box before the edits, with the original size.
 - **Detection and recognition `force`.**
   Detection with `force` undefined queues every asset and keeps existing faces, which is the UI's Refresh, and "Reset" sends `true` and "Missing" `false`.
   `false` queues only assets never processed, and `true` deletes machine learning faces first.
