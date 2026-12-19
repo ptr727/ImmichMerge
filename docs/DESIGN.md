@@ -1254,10 +1254,11 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    Otherwise the status is `unchanged`, or `moved_since` when the face left.
    A merge copies a source's name and birth date only where the anchor has none.
    The undo therefore clears the anchor's name or birth date only in one case.
-   The journal's anchor had none, and the current value equals one a merged person had.
+   The journal's anchor had none, and the current value equals the first one a merged person had, which is the one Immich copies.
    The status is `kept` where the anchor had its own, and `changed_since` where the value is no merged person's.
    Clearing is one `PATCH` with an empty name and a null birth date, which Immich's update accepts at `v4.0.0` (`dtos/person.dto.ts`, `services/person.service.ts`).
    A re-read then checks that they are cleared, and a field that is not is reported as failed.
+   An anchor that vanishes meanwhile ends the run as `failed`.
    A version 1 journal holds no anchor object, so none of the anchor's restores run, and the report says so.
 8. **The report** is the run's state document, and `GET /api/merge/{run_id}` serves it from memory or the journal.
    It lists the restored people with the old id, the new id, the name, the faces restored, and the feature face's status.

@@ -983,7 +983,22 @@ def test_a_clear_that_did_not_take_is_failed_for_each_field(undoer: Undoer) -> N
     }
 
 
-def test_the_anchor_vanishing_during_the_clear_leaves_its_fields_unjudged(undoer: Undoer) -> None:
+def test_a_name_the_merge_did_not_copy_is_not_cleared(undoer: Undoer) -> None:
+    library = undoer.library
+    sources = undoer.rich_sources(2)
+    anchor = library.people[undoer.anchor]
+    anchor.name = None
+    library.people[sources[0]].name = "First Name"
+    library.people[sources[1]].name = "Second Name"
+    merge = undoer.run(sources)
+    assert anchor.name == "First Name"
+    anchor.name = "Second Name"
+    document = undoer.undo(merge)
+    assert anchor.name == "Second Name"
+    assert document["anchor"]["name"] == "changed_since"
+
+
+def test_the_anchor_vanishing_during_the_clear_ends_the_run(undoer: Undoer) -> None:
     library = undoer.library
     sources = undoer.rich_sources(1)
     library.people[undoer.anchor].name = None
@@ -998,4 +1013,5 @@ def test_the_anchor_vanishing_during_the_clear_leaves_its_fields_unjudged(undoer
 
     undoer.stub.after = vanish
     document = undoer.undo(merge)
-    assert document["anchor"]["name"] == "restored"
+    assert document["outcome"] == "failed"
+    assert "anchor" in document["error"]

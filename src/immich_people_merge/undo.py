@@ -257,9 +257,9 @@ def classify(merge_id: int, payload: dict[str, Any], workbench: ViewReader, anch
         if old_id in view.people:
             skipped_people.append((old_id, name, NOT_MERGED))
             continue
-        if name:
+        if name and not merged_names:
             merged_names.append(name)
-        if person.get("birth_date"):
+        if person.get("birth_date") and not merged_dates:
             merged_dates.append(person["birth_date"])
         restore = tuple(face for face in person.get("face_ids", []) if face in on_anchor)
         skipped = tuple(
@@ -745,7 +745,7 @@ class UndoRun(Run):
         if self._mode == "live":
             anchor = self._workbench.merge_view([self._plan.anchor_id], []).people.get(self._plan.anchor_id)
             if anchor is None:
-                return name, date
+                raise Halt("failed", ANCHOR_GONE, "The anchor person no longer exists in Immich")
             if "name" in changes and anchor.name:
                 name = "failed"
                 self._fail(self._plan.anchor_id, "anchor", "verification failed: the name was not cleared")
