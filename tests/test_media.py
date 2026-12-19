@@ -327,11 +327,11 @@ def test_the_route_revalidates_by_etag_and_answers_a_match_without_immich(tmp_pa
     response = client.get(url)
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-cache"
-    assert response.headers["etag"] == f'"r{media.CROP_RULES_VERSION}-u"'
+    assert response.headers["etag"] == '"r2-u"'
     assert preview_calls(stub) == [{"size": "preview", "edited": "false"}]
-    again = client.get(url, headers={"If-None-Match": f'"x", "r{media.CROP_RULES_VERSION}-u"'})
+    again = client.get(url, headers={"If-None-Match": '"x", "r2-u"'})
     assert again.status_code == 304
-    assert again.headers["etag"] == f'"r{media.CROP_RULES_VERSION}-u"'
+    assert again.headers["etag"] == '"r2-u"'
     assert len(preview_calls(stub)) == 1
 
 

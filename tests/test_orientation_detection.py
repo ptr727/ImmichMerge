@@ -57,11 +57,11 @@ def jobs(stub: StubImmich) -> list[list[str]]:
 def test_the_fixed_list_shows_each_fix_with_its_faces_counts_and_readiness(tmp_path: Path) -> None:
     """A face detected after the fix is listed and counted, but is not one the fix journaled."""
     stub = make_stub(A, B, C)
-    stub.assets[A].face_sizes = {FACE_1: (400, 300), FACE_2: (400, 300)}
+    stub.assets[A].face_ids = {FACE_1, FACE_2}
     stub.assets[A].named_faces = {FACE_2}
     harness = fixed(tmp_path, A, wire=Wire(stub))
     harness.suspect(B)
-    stub.assets[A].face_sizes[FACE_3] = (300, 400)
+    stub.assets[A].face_ids.add(FACE_3)
     stub.assets[A].named_faces.add(FACE_3)
     listing = harness.queue.fixed(10, 0)
     assert listing["total"] == 1

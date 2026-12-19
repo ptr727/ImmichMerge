@@ -239,7 +239,7 @@ def test_a_write_is_judged_as_a_settings_write_is(
 
 def test_a_stub_apply_journals_before_it_sends_and_verifies_by_re_reading(tmp_path: Path) -> None:
     stub = make_stub()
-    stub.assets[A].face_sizes = {FACE: (400, 300)}
+    stub.assets[A].face_ids = {FACE}
     seen: list[str | None] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -470,16 +470,6 @@ def test_partner_fixed_refuses_an_apply_never_an_undo_and_unpair_frees_the_partn
     assert only(harness.undo(A))["outcome"] == "verified"
     # Both copies of one pair named in one request each had a link, so neither is skipped.
     assert harness.queue.unpair([A, B]) == {"changed": [A, B], "skipped": []}
-
-
-def test_a_face_stored_at_the_edited_size_does_not_refuse_a_change(tmp_path: Path) -> None:
-    stub = make_stub()
-    stub.assets[A].edits = [{"id": "e1", **rotate(90)}]
-    stub.assets[A].size = (300, 400)
-    stub.assets[A].face_sizes = {FACE: (300, 400)}
-    harness = Harness(tmp_path, stub)
-    harness.suspect(A)
-    assert only(harness.apply(A))["outcome"] == "verified"
 
 
 def journal_request(config_dir: Path, asset: str, outcome: str, created: datetime) -> None:

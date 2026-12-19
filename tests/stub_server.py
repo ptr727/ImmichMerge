@@ -237,7 +237,7 @@ def seed_orientation(stub: StubImmich, config_dir: Path) -> None:
             kind=photo.kind,
             duplicate_id=photo.duplicate_id,
             faces=photo.faces,
-            face_sizes={orientation_face(photo.n, index): picture.size for index in range(photo.edited_faces)},
+            face_ids={orientation_face(photo.n, index) for index in range(photo.edited_faces)},
             picture=picture,
         )
     stub.smart_results = [orientation_asset(n) for n in ORIENTATION_SMART_RESULTS]

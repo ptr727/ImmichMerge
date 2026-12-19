@@ -21,7 +21,7 @@ NEUTRAL_GRAY = (128, 128, 128)
 JPEG_QUALITY = 85
 EVICT_TO_FRACTION = 0.9
 # Raised whenever the crop rules change, so no cached crop or browser revalidation outlives the rules that made it.
-CROP_RULES_VERSION = 3
+CROP_RULES_VERSION = 2
 # The transpose that turns an image clockwise by each quarter turn, as Immich turns a rotate edit.
 # Pillow's transposes turn counterclockwise, so a clockwise quarter turn is its 270 degree one.
 CLOCKWISE = {

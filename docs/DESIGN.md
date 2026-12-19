@@ -601,7 +601,8 @@ The slider and Immich's "Maximum recognition distance" setting then mean the sam
   It covers a crop to the turned shape with a quarter turn too, since the two cancel in aspect.
   Otherwise the box is edited when its stored size has an aspect nearer the edited aspect in natural log, and a tie is unedited.
   On a rotate-only asset this keeps the older answers: a quarter turn of a photo that is not square goes by orientation.
-  A box detected after an edit stays in that edit's space.
+  On 4.0 a box detected after an edit is stored in the unedited space.
+  Only a face a 3.x detection stored before an upgrade stays in that edit's space.
   Where the edit is later changed, such as from 90 to 270 degrees, or removed, that box is cut wrong with no warning.
   No stored field tells this case apart either.
   The square is cut whole from the unedited preview.
@@ -1530,7 +1531,8 @@ The README explains the settings below, what each does to the data, and the reas
   Document the apply and undo gates, and the face phase.
   Document that a face detected on 3.x after an edit keeps its edited-space box after an upgrade.
   Document that the crop places such a face by its stored size.
-  Document that a face detected after a half-turn Immich edit, or on a square or unsized photo, can be cropped wrong after a fix.
+  Document that a face a 3.x detection stored after a half-turn edit can be cropped wrong after a fix.
+  Document the same for a face on a square or unsized photo.
   Document the key permissions it adds, and that the tool starts a face detection job only for assets it fixed.
 - **The CLIP detector:** that it needs the admin key, the `smart_search` grant, and the tool's container on Immich's Docker network.
   Document `PEOPLEMERGE_ML_URL`, an upgrade note giving the grant for a role created before the detector, and the known limits.
