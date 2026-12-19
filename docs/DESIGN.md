@@ -282,7 +282,7 @@ One container, one process.
 | `state` | exists | SQLite `state.db` creation and schema-versioned migrations |
 | `fingerprint` | exists | The stable hash a write's confirmation compares: the settings write's over the config read, and the Orientation tab's over an asset's edit list (section 14) |
 | `immich_schema` | exists | The only module containing SQL. Names every table and column read, checks on request that each exists, and reports counts. It also holds the face, count, assignment, people, and person-faces queries that `postgres_source` runs, all scoped to one owner. The Orientation tab's image, edit, and face count reads live there too, scoped the same way. The CLIP detector's `smart_search` count, training sample, model-check sample, and stage-1 reads live there as well (section 14). The schema check and `postgres_source` both read through the read-only session it opens. |
-| `immich_client` | exists | REST client: server version and features, current user, key permissions, admin config, user preferences, and queues, plus `merge_people`, `reassign_face`, and `asset_image` with a streaming variant. It also holds the Orientation tab's calls: an asset's edits read, replaced, and cleared, the face detection request, and smart search. A second client there calls Immich's machine-learning service for the CLIP detector, with no key (section 14, CLIP Detector). Each id it puts in a path is checked where it enters. `merge` checks a merge's ids as UUIDs, and an asset route serves only a face store asset or an asset in the orientation queue. |
+| `immich_client` | exists | REST client: server version, current user, key permissions, admin config, user preferences, and queues, plus `merge_people`, `reassign_face`, and `asset_image` with a streaming variant. It also holds the Orientation tab's calls: an asset's edits read, replaced, and cleared, the face detection request, and smart search. A second client there calls Immich's machine-learning service for the CLIP detector, with no key (section 14, CLIP Detector). Each id it puts in a path is checked where it enters. `merge` checks a merge's ids as UUIDs, and an asset route serves only a face store asset or an asset in the orientation queue. |
 | `api` | exists | FastAPI routes: `/healthz`, `/api/status`, `/api/settings`, the `/api/face-settings` routes, the workbench routes, the merge routes, and the `/img` routes (HTTP API below), then the built frontend |
 | `face_settings` | exists | The Face Settings explorer (section 6): the covered settings and their text, the document the page shows, and the gated one-field write |
 | `face_store` | exists | Embeddings in memory as one L2-normalized float32 matrix (N x D, with D taken from the data and 512 in Immich today). The matrix is indexed by face id, with per-face asset id, person id, and box alongside. A `FaceSource` protocol has a `FixtureSource` for tests and the Postgres source below, so most tests need no database. The store adopts a float32 C-contiguous matrix as it is, with spare rows after the used ones. New faces are appended into the spare rows, and vanished faces are swap-removed. The last used row moves into the gap across every per-row array. |
@@ -603,7 +603,8 @@ The slider and Immich's "Maximum recognition distance" setting then mean the sam
   On a rotate-only asset this keeps the older answers: a quarter turn of a photo that is not square goes by orientation.
   On 4.0 a box detected after an edit is stored in the unedited space.
   Only a face a 3.x detection stored before an upgrade stays in that edit's space.
-  Where the edit is later changed, such as from 90 to 270 degrees, or removed, that box is cut wrong with no warning.
+  Where the edit is later changed, such as from 90 to 270 degrees, or removed, that box is cut wrong.
+  The edit warning covers an apply or undo, and not an edit changed in Immich's own editor.
   No stored field tells this case apart either.
   The square is cut whole from the unedited preview.
   So a box near the edge of a crop edit can show pixels the crop removed.
@@ -1431,8 +1432,9 @@ No `v4.0.0` tag existed yet.
   An unknown person or face answers 400 "Not found or no ... access".
 - **`asset_face."isVisible"`** is false only for a face outside an edited photo's crop, and Immich's own face counts exclude it (section 5).
 - **A face box is stored in the pixels of the preview detection read**, with that preview's size as `imageWidth` and `imageHeight` (section 2).
-  A detection that runs after an edit reads the edited preview and stores its box there without turning it back.
-  So the crop picks its preview by the box's space (section 5, Images).
+  On 3.x a detection that ran after an edit read the edited preview and stored its box there without turning it back.
+  An upgraded library's faces keep that space, so the crop picks its preview by the box's space (section 5, Images).
+  On 4.0 a detection stores the box before the edits.
 - **Detection and recognition `force`.**
   Detection with `force` undefined queues every asset and keeps existing faces, which is the UI's Refresh, and "Reset" sends `true` and "Missing" `false`.
   `false` queues only assets never processed, and `true` deletes machine learning faces first.
@@ -2281,9 +2283,13 @@ Where the edits differ from the fix's after list, it refuses that asset as `chan
 Immich 4.0 stores a detected face before the edits, so an apply or undo never refuses over a face.
 A face a 3.x detection stored after an edit stays in that edit's space.
 The 4.0 upgrade does not convert face boxes.
-So undoing a fix, or applying another turn, leaves such a face's box in a space neither the new edits nor the unedited photo describe.
+So undoing a fix, or applying another turn, can leave such a face's box in a space that fits neither edit list.
+That holds for a face detected while the fix left the photo with an edit.
 Its crop is then cut wrong.
-Section 5 (Images) places each face by its stored size, and where the size cannot tell, its crop is cut wrong with no warning.
+A face detected after a fix that left no edit is placed correctly.
+So is a face where the undo restores the exact edits it was detected under.
+Section 5 (Images) places each face by its stored size, and where the size cannot tell, its crop is cut wrong.
+Only that case and an edit changed in Immich's own editor go unwarned.
 That is after a half-turn edit, or on a square or unsized photo.
 It is also after any edit list that leaves the photo's aspect unchanged within ln 0.005.
 Such a list is a mirror alone, a half turn with or without mirrors, or a crop that keeps the photo's shape.

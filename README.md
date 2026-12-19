@@ -38,7 +38,7 @@ A release is published weekly on Monday, or on demand.
 
 - Requires Immich 4.0.0 and later, and drops support for Immich 3.x.
 - Tested against Immich 4.0.0, on the PostgreSQL 19 and 14 images.
-- A deployment on Immich 3.x stays on release 0.1.110.
+- A deployment on Immich 3.x stays on the last 0.1 release.
 
 **Version 0.1**:
 
@@ -95,7 +95,7 @@ It never writes to the database.
 
 - Immich 4.0.0, which is the range the tool writes to Immich on.
   It was tested on 4.0.0, on the PostgreSQL 19 and 14 images.
-  A deployment on Immich 3.x stays on release 0.1.110.
+  A deployment on Immich 3.x stays on the last 0.1 release.
   On another version you can browse and dry-run.
   A live merge, orientation change, face detection request, or settings change is refused until you set `PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true`.
 - Docker with Compose, on the host that runs Immich's own compose project.
@@ -360,7 +360,9 @@ Each change is recorded in the journal, and only one merge or orientation run is
 A fixed photo's card offers Undo fix, which restores the edits it had before the fix.
 It refuses a photo whose edits changed since, rather than overwriting them.
 An edit you make later in Immich's own editor ends the fix, and the suspect shows as pending again.
-On a library upgraded from Immich 3.x, undoing a fix, or turning the photo again, crops wrong any face 3.x detected after that fix.
+On a library upgraded from Immich 3.x, undoing a fix or turning the photo again can crop a face wrong.
+That is a face 3.x detected while the fix left the photo with an edit.
+A face detected after a fix that left no edit is placed correctly.
 
 ### Detecting Faces Again
 
@@ -391,7 +393,9 @@ Where the admin key cannot read queues, it warns for an hour after the tool's la
 Immich 4.0 stores a detected face before the edits, so a crop follows the fix.
 A face detected on Immich 3.x after a crop, rotate, or mirror edit keeps its edited-space box after an upgrade.
 The crop places such a face by its stored image size, which is nearer the edited shape or the unedited shape.
-These cases still crop wrong, with no warning:
+The confirmation warns about a photo that holds an edit and faces.
+Only an edit changed in Immich's own editor, and the cases below that the sizes cannot tell apart, go unwarned.
+These cases still crop wrong:
 
 - A face of that kind is cropped wrong after the fix is undone, or the photo is turned again.
   It can also be cropped wrong after a fix.
