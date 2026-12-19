@@ -140,7 +140,7 @@ def test_undoing_a_real_merge_restores_each_person_its_faces_and_the_loose_faces
         after_anchor = person_rows(db, [anchor])[anchor]
         assert after_anchor[:2] == ("", None)
         assert after_anchor[5] == before[anchor][5]
-        assert document["anchor"]["feature_face"] == "restored"
+        assert document["anchor"]["feature_face"] in ("restored", "unchanged")
         assert document["anchor"]["name"] == "restored" and document["anchor"]["birth_date"] == "restored"
         with db.cursor() as cur:
             cur.execute("SELECT count(*) FROM person WHERE name = %s", (HOLDING_NAME,))

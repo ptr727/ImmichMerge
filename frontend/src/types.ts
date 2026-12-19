@@ -278,6 +278,7 @@ export interface UndoRestored {
 export interface UndoFlight {
   id: string;
   kind: string;
+  action?: string;
   name?: string;
 }
 

@@ -1,5 +1,5 @@
 import { formatCount, plural, reasonText as mergeReasonText, type Tone } from "./merge";
-import type { MergeKind, MergeRun, UndoRun } from "./types";
+import type { MergeKind, MergeRun, UndoFlight, UndoRun } from "./types";
 
 export const UNDO_KIND = "merge_undo";
 
@@ -81,6 +81,15 @@ const FEATURE_STATUS: Record<string, string> = {
 export const featureStatusText = (status: string): string => FEATURE_STATUS[status] ?? status;
 
 export const isUndoRunning = (run: UndoRun): boolean => run.state === "running";
+
+const FLIGHT_VERB: Record<string, string> = { create: "created", delete: "deleted", update: "changed" };
+
+export function flightText(item: UndoFlight): string | null {
+  const verb = FLIGHT_VERB[item.action ?? (item.name ? "create" : "")];
+  if (verb === undefined) return null;
+  const subject = item.kind === "holding" ? "the holding person" : item.kind === "person" ? (item.name ? `a person named ${item.name}` : "a person") : "the person's cover or fields";
+  return `${subject} may have been ${verb}`;
+}
 
 export function undoProgressText(run: UndoRun): string {
   const verb = run.mode === "dry_run" ? "Simulating undo" : "Undoing";

@@ -2,7 +2,7 @@
 
 import json
 import sqlite3
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -228,16 +228,27 @@ def finish_merge(config_dir: Path, journal_id: int, outcome: str, results: dict[
     return finished
 
 
-def _unsent_ids(payload: dict[str, Any], results: dict[str, Any]) -> list[dict[str, str]]:
-    """The people and faces the journal payload lists that no results bucket accounts for, in payload order."""
-    buckets = ("merged", "failed", "not_attempted", "in_flight")
-    accounted = {entry["id"] for bucket in buckets for entry in results.get(bucket, [])}
-    return [
-        {"id": entry["id"], "kind": kind}
-        for key, kind in (("people", "person"), ("faces", "face"))
-        for entry in payload.get(key, [])
-        if entry["id"] not in accounted
-    ]
+def unsent_ids(
+    payload: dict[str, Any],
+    results: dict[str, Any],
+    buckets: Sequence[str],
+    extra: Collection[str] = (),
+    *,
+    person_faces: str | None = None,
+    faces_key: str = "faces",
+) -> list[dict[str, str]]:
+    """The people and faces a journal payload lists that no results bucket and no extra id accounts for, in order.
+
+    `person_faces` names the key of each person's own face ids, where the payload nests them.
+    `faces_key` names the list of loose faces.
+    """
+    accounted = {entry["id"] for bucket in buckets for entry in results.get(bucket, [])} | set(extra)
+    people: list[dict[str, Any]] = payload.get("people", [])
+    items = [(person["id"], "person") for person in people]
+    if person_faces is not None:
+        items += [(face, "face") for person in people for face in person.get(person_faces, [])]
+    items += [(face["id"], "face") for face in payload.get(faces_key, [])]
+    return [{"id": item, "kind": kind} for item, kind in items if item not in accounted]
 
 
 SweepHook = Callable[[sqlite3.Connection, int, dict[str, Any], dict[str, Any]], dict[str, Any]]
@@ -255,7 +266,8 @@ def sweep_merge(
 
     It gains an `unsent` list of the payload's people and faces that were neither sent nor settled.
     """
-    return {**results, "unsent": _unsent_ids(payload, results)}
+    buckets = ("merged", "failed", "not_attempted", "in_flight")
+    return {**results, "unsent": unsent_ids(payload, results, buckets)}
 
 
 def interrupt_open_merges(config_dir: Path, sweeps: Mapping[str, SweepHook] | None = None) -> int:
@@ -339,13 +351,21 @@ def undo_wrote(results: dict[str, Any]) -> bool:
     """Whether an undo run's results record a write that may have reached Immich.
 
     That is a restored person, a holding person, a face moved, anything in flight, or a write that failed unverified.
+    An anchor write counts too, whether it was restored or failed.
     A run that wrote nothing, such as one stopped before its first write, left the merge as it was.
     """
     holding: dict[str, Any] = results.get("holding", {})
     done: dict[str, int] = results.get("done", {})
     unverified = any(is_unverified(entry) for entry in results.get("failed", []))
+    anchor: dict[str, str] = results.get("anchor", {})
+    anchored = any(status in ("restored", "failed") for status in anchor.values())
     return bool(
-        results.get("restored") or results.get("in_flight") or holding.get("id") or any(done.values()) or unverified
+        results.get("restored")
+        or results.get("in_flight")
+        or holding.get("id")
+        or any(done.values())
+        or unverified
+        or anchored
     )
 
 

@@ -4,6 +4,7 @@ import {
   VERSION_ONE_LIMITS,
   anchorStatusText,
   featureStatusText,
+  flightText,
   isUndoable,
   limitsText,
   reasonText,
@@ -61,6 +62,19 @@ const undo: UndoRun = {
   started_at: "2026-01-01T00:02:00+00:00",
   finished_at: "2026-01-01T00:03:00+00:00",
 };
+
+describe("flightText", () => {
+  it("words each in-flight write from its action", () => {
+    expect(flightText({ id: "a", kind: "person", action: "create", name: "Ada" })).toBe("a person named Ada may have been created");
+    expect(flightText({ id: "a", kind: "person", action: "delete", name: "Ada" })).toBe("a person named Ada may have been deleted");
+    expect(flightText({ id: "h", kind: "holding", action: "delete", name: "Holding" })).toBe("the holding person may have been deleted");
+    expect(flightText({ id: "h", kind: "holding", action: "create" })).toBe("the holding person may have been created");
+    expect(flightText({ id: "a", kind: "anchor", action: "update" })).toBe("the person's cover or fields may have been changed");
+    expect(flightText({ id: "n", kind: "person", action: "create" })).toBe("a person may have been created");
+    expect(flightText({ id: "o", kind: "person", name: "Old" })).toBe("a person named Old may have been created");
+    expect(flightText({ id: "f", kind: "face" })).toBeNull();
+  });
+});
 
 describe("isUndoable", () => {
   it("accepts only a finished live merge with no undo yet", () => {

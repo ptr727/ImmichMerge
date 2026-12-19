@@ -10,6 +10,7 @@ import {
   VERSION_ONE_LIMITS,
   anchorStatusText,
   featureStatusText,
+  flightText,
   isUndoRunning,
   limitsText,
   reasonText,
@@ -196,7 +197,7 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
     key: `${item.id}-${index}`,
     id: item.id,
     label: item.kind,
-    detail: item.name ? `a person named ${item.name} may have been created` : null,
+    detail: flightText(item),
   }));
   const unsent = (run.unsent ?? []).map((item, index) => ({ key: `${item.id}-${index}`, id: item.id, label: item.kind, detail: null }));
   const tone = good ? "bg-ok-bg text-ok-fg" : "bg-warn-bg text-warn-fg";
