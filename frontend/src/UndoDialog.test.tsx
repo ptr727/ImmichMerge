@@ -212,6 +212,8 @@ describe("UndoDialog", () => {
         { id: "face-1", kind: "face", reason: "moved_since", person_id: "aaaaaaaa-1" },
         { id: "bbbbbbbb-2", kind: "person", reason: "nothing_to_restore", name: "Grace Example" },
         { id: "face-2", kind: "face", reason: "not_merged", person_id: null },
+        { id: "cccccccc-3", kind: "person", reason: "run_ended", name: "Ada Example", removed_id: "dddddddd-4" },
+        { id: "eeeeeeee-5", kind: "person", reason: "nothing_to_restore", name: "Alan Example", removed_id: "ffffffff-6" },
       ],
       failed: [{ id: "hhhhhhhh-1", kind: "holding", error: "The holding person was not deleted: Immich answered HTTP 400" }],
       not_attempted: [{ id: "face-3", kind: "face", reason: "earlier_failure" }],
@@ -226,7 +228,9 @@ describe("UndoDialog", () => {
     expect(skipped).toContain("moved to another person or unassigned since the merge");
     expect(skipped).toContain("of aaaa-1");
     expect(skipped).toContain("Grace Example");
-    expect(skipped).toContain("not recreated");
+    expect(skipped).toContain("None of its faces are still on the anchor. It was not recreated.");
+    expect(skipped).toContain("The run ended before any of its faces moved back. It was recreated as dddd-4 and removed.");
+    expect(skipped).toContain("None of its faces are still on the anchor. It was recreated as ffff-6 and removed.");
     expect(screen.getByTestId("undo-failed").textContent).toContain("The holding person was not deleted");
     expect(screen.getByTestId("undo-not-attempted").textContent).toContain("an earlier merge failed");
     expect(screen.getByTestId("undo-report-limits").textContent).toContain("birth date, color");

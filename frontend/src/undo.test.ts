@@ -10,6 +10,7 @@ import {
   limitsText,
   reasonText,
   scopeText,
+  skippedText,
   undoCounts,
   undoFraction,
   undoHeadline,
@@ -146,7 +147,9 @@ describe("the report words", () => {
     expect(reasonText("unverifiable")).toContain("Could not be placed");
     expect(reasonText("run_ended")).toContain("run ended before any of its faces moved back");
     expect(reasonText("not_merged")).toContain("never merged");
-    expect(reasonText("nothing_to_restore")).toContain("not recreated");
+    expect(reasonText("nothing_to_restore")).toBe("None of its faces are still on the anchor");
+    expect(skippedText({ id: "p1", kind: "person", reason: "nothing_to_restore" })).toBe("None of its faces are still on the anchor. It was not recreated.");
+    expect(skippedText({ id: "f1", kind: "face", reason: "moved_since" })).toBe(reasonText("moved_since"));
     expect(reasonText("gone")).toBe("No longer exists");
     expect(reasonText("stopped")).toBe("Not reached, the run was stopped");
     expect(reasonText("other")).toBe("other");

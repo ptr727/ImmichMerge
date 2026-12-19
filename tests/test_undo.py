@@ -16,7 +16,7 @@ from test_merge import Live, Pause, wait_done
 
 from immich_people_merge import state
 from immich_people_merge.immich_client import ImmichClient, ImmichError
-from immich_people_merge.merge import ANCHOR_GONE, MERGE, Halt, RunManager, RunRefused
+from immich_people_merge.merge import ANCHOR_GONE, EARLIER_FAILURE, MERGE, Halt, RunManager, RunRefused
 from immich_people_merge.undo import (
     HOLDING_NAME,
     UNDO,
@@ -417,9 +417,15 @@ def test_a_stop_between_people_still_restores_the_anchor(undoer: Undoer) -> None
     assert document["anchor"]["name"] == "restored"
 
 
-@pytest.mark.parametrize("failure", [RuntimeError("the database is away"), Halt("failed", ANCHOR_GONE, "gone")])
+@pytest.mark.parametrize(
+    ("failure", "text"),
+    [
+        (RuntimeError("the database is away"), "RuntimeError: the database is away"),
+        (Halt("failed", ANCHOR_GONE, "gone"), "gone"),
+    ],
+)
 def test_a_stop_stays_stopped_when_the_anchor_restore_after_it_fails(
-    undoer: Undoer, monkeypatch: pytest.MonkeyPatch, failure: Exception
+    undoer: Undoer, monkeypatch: pytest.MonkeyPatch, failure: Exception, text: str
 ) -> None:
     merge, sources = undoer.merged(2, 0)
     gate = threading.Event()
@@ -441,7 +447,7 @@ def test_a_stop_stays_stopped_when_the_anchor_restore_after_it_fails(
     gate.set()
     document = wait_done(undoer.client, run_id)
     assert document["outcome"] == "stopped"
-    assert document["error"] == f"stopped; then the anchor restore after the halt failed: {failure}"
+    assert document["error"] == f"The anchor restore after the halt failed: {text}"
     assert {item["reason"] for item in document["not_attempted"]} == {"stopped"}
     assert {item["id"] for item in document["not_attempted"] if item["kind"] == "person"} == {sources[1]}
 
@@ -458,10 +464,31 @@ def test_a_failed_run_stays_failed_with_its_own_error_first_when_the_anchor_rest
     monkeypatch.setattr(UndoRun, "_restore_anchor", broken)
     document = undoer.undo(merge)
     assert document["outcome"] == "failed"
-    first, _, second = document["error"].partition("; then the anchor restore after the halt failed: ")
+    first, _, second = document["error"].partition("; then The anchor restore after the halt failed: ")
     assert first
     assert "the database is away" not in first
-    assert second == "the database is away"
+    assert second == "RuntimeError: the database is away"
+
+
+def test_a_long_halt_error_does_not_cut_the_anchor_failure_that_follows_it(
+    undoer: Undoer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    merge, _sources = undoer.merged(1, 1)
+    long_error = "x" * 450
+
+    def halt(_self: UndoRun) -> None:
+        raise Halt("failed", EARLIER_FAILURE, long_error)
+
+    def broken(_self: UndoRun) -> None:
+        raise RuntimeError("the database is away")
+
+    monkeypatch.setattr(UndoRun, "_release_loose", halt)
+    monkeypatch.setattr(UndoRun, "_restore_anchor", broken)
+    document = undoer.undo(merge)
+    assert document["outcome"] == "failed"
+    assert document["error"] == (
+        f"{long_error}; then The anchor restore after the halt failed: RuntimeError: the database is away"
+    )
 
 
 def test_a_halt_before_any_face_lands_removes_the_person_with_the_run_ended_reason(undoer: Undoer) -> None:

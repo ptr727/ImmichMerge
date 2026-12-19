@@ -102,11 +102,12 @@ class DryRunExecutor:
 class Halt(Exception):  # noqa: N818 - control flow inside a run, which `Run` catches
     """Ends a run early with an outcome and the reason the remaining items were not attempted."""
 
-    def __init__(self, outcome: str, reason: str, error: str | None = None) -> None:
+    def __init__(self, outcome: str, reason: str, error: str | None = None, *, after: str | None = None) -> None:
         super().__init__(error or reason)
         self.outcome = outcome
         self.reason = reason
         self.error = error
+        self.after = after
 
 
 def _state_document(
@@ -245,6 +246,8 @@ class Run(ABC):
         except Halt as halt:
             if halt.error is not None:
                 self._add_error(halt.error)
+            if halt.after is not None:
+                self._add_error(halt.after)
             self._halted(halt.reason)
             return halt.outcome
         except Exception as error:  # any other failure ends the run with the cause recorded

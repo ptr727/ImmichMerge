@@ -9,6 +9,7 @@ import type { MergeRun, UndoRun } from "./types";
 import {
   VERSION_ONE_LIMITS,
   isUnverified,
+  skippedText,
   anchorStatusText,
   featureStatusText,
   flightText,
@@ -139,7 +140,7 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
     key: `${item.id}-${index}`,
     id: item.id,
     label: item.kind === "face" ? "Face" : personLabel(item.name),
-    detail: `${reasonText(item.reason)}${item.kind === "face" && item.person_id ? `, of ${shortId(item.person_id)}` : ""}`,
+    detail: `${skippedText(item)}${item.kind === "face" && item.person_id ? `, of ${shortId(item.person_id)}` : ""}`,
   }));
   const failed = run.failed.map((item, index) => ({ key: `${item.id}-${index}`, id: item.id, label: item.kind, detail: item.error }));
   const notAttempted = run.not_attempted.map((item, index) => ({ key: `${item.id}-${index}`, id: item.id, label: item.kind, detail: reasonText(item.reason) }));

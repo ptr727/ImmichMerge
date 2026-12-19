@@ -1,5 +1,5 @@
-import { formatCount, plural, reasonText as mergeReasonText, type Tone } from "./merge";
-import type { MergeKind, MergeRun, UndoFlight, UndoRun } from "./types";
+import { formatCount, plural, reasonText as mergeReasonText, shortId, type Tone } from "./merge";
+import type { MergeKind, MergeRun, UndoFlight, UndoRun, UndoSkipped } from "./types";
 
 export const UNDO_KIND = "merge_undo";
 
@@ -51,13 +51,20 @@ const REASONS: Record<string, string> = {
   not_merged: "Was never merged, so it is where it was",
   moved_since: "Was moved to another person or unassigned since the merge, so it was left alone",
   unverifiable: "Could not be placed in Immich, so it was left alone",
-  nothing_to_restore: "None of its faces are still on the anchor, so it was not recreated",
-  run_ended: "The run ended before any of its faces moved back, so the recreated person was removed",
+  nothing_to_restore: "None of its faces are still on the anchor",
+  run_ended: "The run ended before any of its faces moved back",
   gone: "No longer exists",
 };
 
 export function reasonText(reason: string): string {
   return REASONS[reason] ?? mergeReasonText(reason);
+}
+
+export function skippedText(item: UndoSkipped): string {
+  const reason = reasonText(item.reason);
+  if (item.kind !== "person") return reason;
+  if (item.removed_id) return `${reason}. It was recreated as ${shortId(item.removed_id)} and removed.`;
+  return item.reason === "nothing_to_restore" ? `${reason}. It was not recreated.` : reason;
 }
 
 const ANCHOR_STATUS: Record<string, string> = {

@@ -557,7 +557,7 @@ class UndoRun(JournaledRun):
         It runs only where a face landed, and it gives up where the anchor no longer exists.
         After an unexpected exception it does not run, so the report shows the anchor as not reached.
         The halt that ended the run stays what propagates, with its outcome and reason.
-        A failure of this step is added to its error, so a stopped run still ends stopped.
+        A failure of this step is carried beside its error, so a stopped run still ends stopped.
         """
         with self._lock:
             landed = bool(self._moved)
@@ -568,10 +568,9 @@ class UndoRun(JournaledRun):
         except Exception as error:
             if not isinstance(error, Halt):
                 self._settle_in_flight(error)
-            text = str(error.error or error.reason) if isinstance(error, Halt) else str(error)
-            first = halt.error or halt.reason
-            combined = f"{first}; then the anchor restore after the halt failed: {text}"
-            raise Halt(halt.outcome, halt.reason, combined) from error
+            text = str(error.error or error.reason) if isinstance(error, Halt) else f"{type(error).__name__}: {error}"
+            after = f"The anchor restore after the halt failed: {text}"
+            raise Halt(halt.outcome, halt.reason, halt.error, after=after) from error
 
     def _copied(self, value: str | None, source_id: str | None) -> str | None:
         """The value the merge copied, only where the person it came from has a face this run restored."""
