@@ -8,7 +8,6 @@ import threading
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 
 from PIL import Image
 
@@ -22,7 +21,7 @@ NEUTRAL_GRAY = (128, 128, 128)
 JPEG_QUALITY = 85
 EVICT_TO_FRACTION = 0.9
 # Raised whenever the crop rules change, so no cached crop or browser revalidation outlives the rules that made it.
-CROP_RULES_VERSION = 2
+CROP_RULES_VERSION = 3
 # The transpose that turns an image clockwise by each quarter turn, as Immich turns a rotate edit.
 # Pillow's transposes turn counterclockwise, so a clockwise quarter turn is its 270 degree one.
 CLOCKWISE = {
@@ -32,7 +31,6 @@ CLOCKWISE = {
 }
 """`ORIENTATIONS` builds on it, and the Orientation tab's duplicate scan turns by it directly."""
 
-Space = Literal["unedited", "edited"]
 Box = tuple[int, int, int, int]
 
 ORIENTATIONS: dict[tuple[int, bool], Image.Transpose | None] = {
@@ -165,7 +163,7 @@ def _aspect_gap(first: tuple[int, int], second: tuple[int, int]) -> float:
 
 
 def _box_in_edited_space(image_size: tuple[int, int], edit: AssetEdit) -> bool:
-    """Whether a stored box's image size is nearer the edited aspect than the unedited one, with no journal to say."""
+    """Whether a stored box's image size is nearer the edited aspect than the unedited one."""
     unedited, edited = original_size(edit), (edit.width, edit.height)
     if min(*unedited, *edited, *image_size) <= 0:
         return False
@@ -174,25 +172,23 @@ def _box_in_edited_space(image_size: tuple[int, int], edit: AssetEdit) -> bool:
     return abs(_aspect_gap(image_size, edited)) < abs(_aspect_gap(image_size, unedited))
 
 
-def plan_crop(image_size: tuple[int, int], edit: AssetEdit | None, space: Space | None = None) -> CropPlan:
+def plan_crop(image_size: tuple[int, int], edit: AssetEdit | None) -> CropPlan:
     """Decide which space a stored box is in from its stored image size and the asset's edit list.
 
-    On Immich 3.4.2 a face detected before an edit keeps a box in the unedited preview.
-    One detected after the edit has a box in the edited preview.
+    Immich 4.0 stores a face in the unedited preview.
+    A library upgraded from 3.x can hold a face detected after an edit, with a box in the edited preview.
     Each space has an aspect ratio, the original image's and the edited asset's.
     The box is in the space whose aspect its stored image size is nearer to, in the natural log.
     The two aspects can be about equal, as after a half turn or a crop of the same shape.
     Then no stored field tells the spaces apart.
     Such a box is taken as unedited, as Immich itself assumes, and so is a box where any size is unknown.
-
-    A `space` the Orientation tab's journal decided wins over that size test.
     """
     if edit is None:
         return CropPlan(edited=False)
     transpose = orientation_transpose(edit)
     if edit.crop is None and transpose is None:
         return CropPlan(edited=False)
-    edited = space == "edited" if space is not None else _box_in_edited_space(image_size, edit)
+    edited = _box_in_edited_space(image_size, edit)
     return CropPlan(edited=edited, transpose=None if edited else transpose, edits_key=edit.key)
 
 

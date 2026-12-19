@@ -3,11 +3,10 @@
 import asyncio
 import threading
 import time
-from collections.abc import Callable, Collection, Iterator, MutableMapping
+from collections.abc import Callable, Iterator, MutableMapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
 from typing import Any, Literal, Protocol
 
 import psycopg
@@ -42,7 +41,6 @@ from immich_people_merge.immich_schema import DatabaseStatus, check_database
 from immich_people_merge.media import (
     CACHE_MAX_BYTES,
     ImageCache,
-    Space,
     check_image_size,
     crop_face,
     plan_crop,
@@ -63,7 +61,7 @@ from immich_people_merge.orientation import (
 from immich_people_merge.orientation_api import build_router
 from immich_people_merge.orientation_schedule import ScanSchedule
 from immich_people_merge.postgres_source import OwnerLookupError, PostgresSource
-from immich_people_merge.state import asset_changes, config_changes, landed_asset_ids, record_settings_change
+from immich_people_merge.state import config_changes, record_settings_change
 from immich_people_merge.tested_versions import TESTED_HIGHEST, TESTED_LOWEST, format_version, judge, write_refusal
 from immich_people_merge.workbench import (
     AssetFace,
@@ -75,8 +73,6 @@ from immich_people_merge.workbench import (
     StoreStatus,
     UnknownIdError,
     Workbench,
-    journal_space,
-    journaled_faces,
 )
 
 NO_DATABASE_URL = "No database URL is configured, so there is no face source"
@@ -515,9 +511,9 @@ def _box_json(box: tuple[int, int, int, int]) -> list[int]:
     return list(box)
 
 
-def _asset_face_json(face: AssetFace, edit: AssetEdit | None, space: Space | None) -> dict[str, Any]:
+def _asset_face_json(face: AssetFace, edit: AssetEdit | None) -> dict[str, Any]:
     """One face of an asset, with its stored box and the same box on the preview the verify views show."""
-    box_edited = plan_crop((face.image_width, face.image_height), edit, space).edited
+    box_edited = plan_crop((face.image_width, face.image_height), edit).edited
     shown, (view_width, view_height) = view_box(face.box, (face.image_width, face.image_height), edit, box_edited)
     return {
         "id": face.id,
@@ -641,7 +637,6 @@ def create_app(deps: Dependencies) -> FastAPI:
                 key_permissions,
                 lambda: _server_version_or_none(deps.env, deps.client_factory),
                 deps.env.allow_untested_version,
-                deps.env.immich_external_url,
                 face_detection_running,
                 store_reread,
                 require_store,
@@ -653,15 +648,6 @@ def create_app(deps: Dependencies) -> FastAPI:
         if queue is None:
             raise HTTPException(status_code=503, detail=_unconfigured_reason(deps.env))
         return queue
-
-    def journaled(asset_id: str, fingerprint: str | None) -> frozenset[str] | None:
-        """The faces the asset's current change journaled, read from state.db, where the journal decides its crops.
-
-        The fingerprint is the asset's journal fingerprint from the last assignments read, so no Immich call is made.
-        """
-        if fingerprint is None:
-            return None
-        return journaled_faces(asset_changes(deps.env.config_dir, [asset_id]).get(asset_id, []), fingerprint)
 
     def queued_image(asset_id: str) -> bool:
         """The asset proxy's queue rule, which reads state.db and the database, so it answers while the store loads."""
@@ -897,13 +883,12 @@ def create_app(deps: Dependencies) -> FastAPI:
             result = workbench.asset_faces(asset_id)
         except UnknownIdError as error:
             raise _not_found(error) from error
-        faces = journaled(result.asset_id, result.journal_fingerprint)
         return {
             "asset_id": result.asset_id,
             "photo_date": result.photo_date.isoformat(),
             "edited": result.edit is not None,
             "edits_key": "" if result.edit is None else result.edit.key,
-            "faces": [_asset_face_json(face, result.edit, journal_space(face.id, faces)) for face in result.faces],
+            "faces": [_asset_face_json(face, result.edit) for face in result.faces],
         }
 
     @app.get("/img/face/{face_id}")
@@ -914,8 +899,7 @@ def create_app(deps: Dependencies) -> FastAPI:
             face = workbench.face(face_id)
         except UnknownIdError as error:
             raise _not_found(error) from error
-        space = journal_space(face.id, journaled(face.asset_id, face.journal_fingerprint))
-        plan = plan_crop((face.image_width, face.image_height), face.edit, space)
+        plan = plan_crop((face.image_width, face.image_height), face.edit)
         # The URL names the face and size, so the plan alone tells one crop of it from another.
         etag = f'"{plan.key}"'
         headers = {"Cache-Control": FACE_CACHE_CONTROL, "ETag": etag}
@@ -1048,18 +1032,8 @@ def _database_reads(
     if env.database_url is None or env.immich_url is None or env.api_key is None:
         return None
     owner = _remembered(_owner_resolver(env.immich_url, env.api_key, client_factory))
-    source = PostgresSource(
-        env.database_url,
-        owner,
-        journaled=lambda: _journaled_assets(env.config_dir),
-        server_version=VersionCache(lambda: _server_version_or_none(env, client_factory)),
-    )
+    source = PostgresSource(env.database_url, owner)
     return source, PostgresSuspectReads(env.database_url, owner), PostgresClipReads(env.database_url, owner)
-
-
-def _journaled_assets(config_dir: Path) -> Collection[str]:
-    """The assets the Orientation tab's journal holds a landed change for, whose crops the journal may decide."""
-    return landed_asset_ids(config_dir)
 
 
 def _remembered(resolve: Callable[[], str]) -> Callable[[], str]:

@@ -6,7 +6,7 @@ from typing import Any, LiteralString
 
 import psycopg
 
-# Verified against Immich 3.4.2.
+# Verified against Immich 4.0.0.
 # Person has no id column, since it is keyed by personGroupId and ownerId.
 REQUIRED: dict[str, list[str]] = {
     "face_search": ["faceId", "embedding"],
@@ -23,7 +23,6 @@ REQUIRED: dict[str, list[str]] = {
         "deletedAt",
         "isVisible",
         "ownerId",
-        "sourceType",
     ],
     "person": ["ownerId", "personGroupId", "name", "faceAssetId", "isHidden"],
     "asset": [
@@ -147,18 +146,6 @@ ORIENTATION_ASSETS_SQL: LiteralString = (
     "SELECT " + _ORIENTATION_COLUMNS + " " + _ORIENTATION_IMAGES + " AND asset.id = ANY(%s::uuid[])"
 )
 
-ORIENTATION_ORIGINALS_SQL: LiteralString = (
-    'SELECT asset.id::text, coalesce(asset_exif."exifImageWidth", 0)::integer, '
-    'coalesce(asset_exif."exifImageHeight", 0)::integer, asset_exif.orientation '
-    'FROM asset LEFT JOIN asset_exif ON asset_exif."assetId" = asset.id WHERE '
-    + ORIENTATION_CONDITIONS
-    + " AND asset.id = ANY(%s::uuid[])"
-)
-"""The same images' original size and EXIF orientation, which an edit list's crop is measured in.
-
-The parameters are the owner and the asset ids.
-"""
-
 ORIENTATION_NEWEST_SQL: LiteralString = 'SELECT max(asset."createdAt") ' + _ORIENTATION_IMAGES
 
 # Every image the Orientation tab may queue that sits in an Immich duplicate group, with its group, by group.
@@ -189,11 +176,11 @@ ASSET_FACE_COUNTS_SQL: LiteralString = (
 )
 
 # Each face that is not deleted on the owner's given assets, with the size its box is stored against.
-# That is the detected image's size, or the original image's size for a face drawn by hand, which the last column flags.
+# That is the detected image's size, or the original image's size for a face drawn by hand.
 # The parameters are the owner and the asset ids.
 ASSET_FACES_SQL: LiteralString = (
     'SELECT asset_face."assetId"::text, asset_face.id::text, asset_face."imageWidth", asset_face."imageHeight", '
-    "coalesce(person.name, '') <> '', asset_face.\"sourceType\" = 'manual' "
+    "coalesce(person.name, '') <> '' "
     'FROM asset_face JOIN asset ON asset.id = asset_face."assetId" '
     'LEFT JOIN person ON person."personGroupId" = asset_face."personGroupId" '
     'AND person."ownerId" = asset_face."ownerId" '

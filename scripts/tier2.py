@@ -44,7 +44,6 @@ from synthetic_images import UNDO_ORIENTATION
 ROOT = Path(__file__).resolve().parent.parent
 TIER2_DIR = ROOT / "tests" / "tier2"
 COMPOSE_FILE = TIER2_DIR / "compose.yml"
-COMPOSE_ML_FILE = TIER2_DIR / "compose.ml-revision.yml"
 VERSIONS_FILE = TIER2_DIR / "versions.json"
 PROJECT_PREFIX = "ipm-tier2-"
 ADMIN_EMAIL = "tier2-admin@example.invalid"
@@ -143,7 +142,6 @@ class VersionSpec:
     reported: str
     database_image: str
     redis_image: str
-    ml_model_revision: str | None
 
 
 def load_versions() -> dict[str, VersionSpec]:
@@ -156,7 +154,6 @@ def load_versions() -> dict[str, VersionSpec]:
             reported=str(item["reported"]),
             database_image=str(item["database_image"]),
             redis_image=str(item["redis_image"]),
-            ml_model_revision=cast("str | None", item["ml_model_revision"]),
         )
     return versions
 
@@ -194,11 +191,8 @@ class Stack:
             "TIER2_DB_IMAGE": spec.database_image,
             "TIER2_REDIS_IMAGE": spec.redis_image,
             "TIER2_DB_PASSWORD": self.password,
-            "TIER2_ML_MODEL_REVISION": spec.ml_model_revision or "",
         }
         self._files = ["-f", str(COMPOSE_FILE)]
-        if spec.ml_model_revision:
-            self._files += ["-f", str(COMPOSE_ML_FILE)]
         self.started = False
 
     def compose(
