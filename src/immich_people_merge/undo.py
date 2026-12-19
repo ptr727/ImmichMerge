@@ -507,13 +507,13 @@ class UndoRun(Run):
             if unsettled:
                 self._not_sent(loose.id, "face", reason)
 
-    def _require_anchor(self) -> set[str]:
-        """The faces on the anchor now; the run ends where the anchor no longer exists."""
-        view = self._workbench.merge_view([self._plan.anchor_id], [], every_face_of=[self._plan.anchor_id])
+    def _require_anchor(self, faces: Sequence[str]) -> tuple[set[str], dict[str, Any]]:
+        """Read the anchor's faces and the given faces in one step; the run ends where the anchor is gone."""
+        view = self._workbench.merge_view([self._plan.anchor_id], faces, every_face_of=[self._plan.anchor_id])
         anchor = view.people.get(self._plan.anchor_id)
         if anchor is None:
             raise Halt("failed", ANCHOR_GONE, "The anchor person no longer exists in Immich")
-        return set(anchor.face_ids)
+        return set(anchor.face_ids), dict(view.faces)
 
     def _execute(self) -> None:
         for person in self._plan.people:
@@ -554,8 +554,7 @@ class UndoRun(Run):
             if start:
                 self.check_stop()
             group = faces[start : start + FACE_GROUP]
-            on_anchor = self._require_anchor()
-            current = self._workbench.merge_view([], group).faces
+            on_anchor, current = self._require_anchor(group)
             sendable: list[str] = []
             for face in group:
                 if face in on_anchor:

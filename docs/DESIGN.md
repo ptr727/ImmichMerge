@@ -206,7 +206,8 @@ Ideas worth borrowing are the audit log and backup discipline of Face Workbench,
   The image cache is a separate disposable volume.
 - **Secrets stay file-based.**
 - **Version 1 is the merge core.**
-  Undo, persistent "not this person", unnamed duplicate groups, and removing wrong faces are future features (section 10).
+  Persistent "not this person", unnamed duplicate groups, and removing wrong faces are future features (section 10).
+  Undo of a merge came later (Undo Flow).
 - **Loose-face assignment is in version 1**, so the tool works the same at any minimum faces setting.
 - **Version 1 has no login of its own.**
   Login through Immich stays a future feature.
@@ -1454,10 +1455,13 @@ No other operating system is required.
 - **Maintainer review:** synthetic-corpus screenshots go to the maintainer for review.
   Final acceptance is the maintainer using the Tier 3 dry-run deployment from a desktop browser on a large display.
 
-## 10. Future Features (Planned, Not in Version 1)
+## 10. Future Features
+
+Each entry links its issue.
+Undo is built, and the others are planned.
 
 - **Undo for merges** ([#294](https://github.com/ptr727/ImmichPeopleMerge/issues/294)).
-  Built: see Undo Flow in section 7.
+  Built in version 0.2, and described under Undo Flow in section 7.
 - **Persistent "not this person"** ([#295](https://github.com/ptr727/ImmichPeopleMerge/issues/295)).
   Store rejected anchor and candidate pairs in `state.db` so they stay hidden across sessions.
 - **Unnamed duplicate groups** ([#296](https://github.com/ptr727/ImmichPeopleMerge/issues/296)).
@@ -1650,7 +1654,7 @@ The README explains the settings below, what each does to the data, and the reas
   Document the main key and the optional admin key, their permissions, and that a key without `person.merge` forces dry-run.
 - **Configuration:** the environment variables, `settings.json` fields, and the `/config` and `/cache` volumes.
 - **Security:** no login of its own, so it belongs on a trusted network behind a reverse proxy.
-- **Safety:** dry-run mode, the merge journal, and that an Immich merge cannot be undone in version 1.
+- **Safety:** dry-run mode, the merge journal, and that Immich cannot undo a merge, so the tool replays its journal (Undo Flow).
 - **Upgrades:** stop the tool during an Immich major upgrade, and expect merges and settings changes to stay off on an untested version.
 - **The Orientation tab:** what each suspect source finds, and that a fix is a rotate edit Immich can undo.
   Document the apply and undo gates, and the face phase.

@@ -196,9 +196,9 @@ The tool starts in dry run, so a merge only simulates and sends nothing to Immic
 Try a few merges that way first.
 Then set `"dry_run": false` in `config/settings.json`, which the tool creates the first time the page loads and applies without a restart.
 The file belongs to uid 1000, so edit it with `sudo` if that is not your user.
-A merge in Immich cannot be undone.
+Immich has no call that undoes a merge.
 The tool keeps a journal of every run, listed under Recent merges on the Status page.
-It can undo a live merge from that journal: open the merge's report and choose Undo this merge.
+It can replay that journal to undo a live merge: open the merge's report and choose Undo this merge.
 Undo recreates each merged person with its name, birth date, favorite flag, color, and feature face, and moves its faces back.
 It returns the merge's loose faces to unassigned.
 Each restored person gets a new id.
