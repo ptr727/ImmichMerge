@@ -1179,6 +1179,73 @@ def test_the_anchor_vanishing_after_the_holding_person_ends_the_run(undoer: Undo
     assert document["holding"]["deleted"] is True
 
 
+def clear_check_raises(undoer: Undoer, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every re-read fail once the anchor's name clear has reached Immich."""
+    cleared = threading.Event()
+    original = undoer.workbench.merge_view
+
+    def sent(request: httpx.Request, _response: httpx.Response) -> None:
+        if request.method == "PATCH" and "name" in json.loads(request.content):
+            cleared.set()
+
+    def failing(person_ids: Any, face_ids: Any, **options: Any) -> MergeView:
+        if cleared.is_set():
+            raise RuntimeError("the database is away")
+        return original(person_ids, face_ids, **options)
+
+    undoer.stub.after = sent
+    monkeypatch.setattr(undoer.workbench, "merge_view", failing)
+
+
+def unverified_clears(document: Doc) -> list[str]:
+    return [
+        item["error"]
+        for item in document["failed"]
+        if item["kind"] == "anchor" and item["error"].startswith("unverified: the clear was sent and its check failed")
+    ]
+
+
+def test_a_failed_cover_check_then_a_failed_clear_check_reports_the_clear_once(
+    undoer: Undoer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = undoer.library
+    sources = undoer.rich_sources(1)
+    anchor = library.people[undoer.anchor]
+    anchor.name = None
+    library.people[sources[0]].name = "Copied"
+    merge = undoer.run(sources)
+    original = anchor.feature_face_id
+    assert original is not None
+    library.face_person[original] = library.face_person.pop(original)
+    anchor.feature_face_id = undoer.faces[sources[0]][0]
+
+    def keep_cover(request: httpx.Request) -> httpx.Response | None:
+        if request.method == "PATCH" and "featureFaceAssetId" in json.loads(request.content):
+            return httpx.Response(200, json={"id": undoer.anchor})
+        return None
+
+    undoer.stub.before = keep_cover
+    clear_check_raises(undoer, monkeypatch)
+    document = undoer.undo(merge)
+    assert document["outcome"] == "failed"
+    assert any(item["kind"] == "feature_face" for item in document["failed"])
+    assert len(unverified_clears(document)) == 1
+    assert "the database is away" in unverified_clears(document)[0]
+
+
+def test_a_failed_clear_check_alone_reports_the_clear_once(undoer: Undoer, monkeypatch: pytest.MonkeyPatch) -> None:
+    library = undoer.library
+    sources = undoer.rich_sources(1)
+    library.people[undoer.anchor].name = None
+    library.people[sources[0]].name = "Copied"
+    merge = undoer.run(sources)
+    clear_check_raises(undoer, monkeypatch)
+    document = undoer.undo(merge)
+    assert document["outcome"] == "failed"
+    assert len(unverified_clears(document)) == 1
+    assert not [item for item in document["failed"] if item["kind"] == "feature_face"]
+
+
 def test_a_feature_face_without_a_recorded_asset_is_not_restored(undoer: Undoer) -> None:
     library = undoer.library
     merge, sources = undoer.merged(1, 0)

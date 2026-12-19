@@ -888,7 +888,13 @@ class UndoRun(JournaledRun):
             self._failed_with(self._anchor_id, "anchor", _failure_text(error))
             return ("failed" if "name" in changes else name), ("failed" if "birthDate" in changes else date)
         if self._mode == "live":
-            anchor = self._read_anchor().people[self._anchor_id]
+            try:
+                anchor = self._read_anchor().people[self._anchor_id]
+            except Exception as error:
+                self._failed_with(
+                    self._anchor_id, "anchor", f"unverified: the clear was sent and its check failed: {error}"
+                )
+                raise
             if "name" in changes and anchor.name:
                 name = "failed"
                 self._failed_with(self._anchor_id, "anchor", "verification failed: the name was not cleared")
