@@ -51,8 +51,6 @@ const destructive: FaceSetting = {
 function document_(overrides: Partial<FaceSettingsDocument> = {}): FaceSettingsDocument {
   return {
     settings: [base, locked, destructive],
-    sources_known: true,
-    config_file: false,
     queues: [
       { name: "faceDetection", active: 1, waiting: 2, paused: false, running: false },
       { name: "facialRecognition", active: 0, waiting: 4, paused: false, running: false },

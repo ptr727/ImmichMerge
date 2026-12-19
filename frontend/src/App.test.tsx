@@ -18,13 +18,13 @@ const status: Status = {
     url: "http://immich-server.example.invalid:2283",
     external_url: null,
     reachable: true,
-    version: "3.4.2",
+    version: "4.0.0",
     error: null,
   },
   key: { present: true, permissions: ["person.merge", "person.read"], error: null },
   admin_key: { present: false, permissions: null, error: null },
   modes: { merge_enabled: false, settings_readable: false, settings_writable: false },
-  version_check: { tested_lowest: "3.4.2", tested_highest: "4.0.0", in_range: true, override: false, merge_allowed: true },
+  version_check: { tested_lowest: "4.0.0", tested_highest: "4.0.0", in_range: true, override: false, merge_allowed: true },
   database: {
     reachable: true,
     schema_ok: false,
@@ -46,7 +46,7 @@ describe("Status page", () => {
     window.location.hash = "#/status";
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: () => Promise.resolve(status) }));
     render(<App />);
-    await waitFor(() => expect(screen.getByText("3.4.2")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("4.0.0")).toBeTruthy());
     expect(screen.getByText("person.merge")).toBeTruthy();
     expect(screen.getByText("1,234,567")).toBeTruthy();
     expect(screen.getByText("asset_face.personGroupId")).toBeTruthy();
@@ -121,7 +121,7 @@ describe("Status page", () => {
     const notes = screen.getAllByText(/Immich 9\.9\.9 is outside/);
     expect(notes.length).toBe(1);
     expect(notes[0].textContent).toBe(
-      "Immich 9.9.9 is outside the range this release was tested on (3.4.2 to 4.0.0), so live merging and settings changes are refused. Set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true to lift this.",
+      "Immich 9.9.9 is outside the range this release was tested on (4.0.0 to 4.0.0), so live merging and settings changes are refused. Set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true to lift this.",
     );
   });
 

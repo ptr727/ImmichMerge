@@ -76,8 +76,6 @@ export interface QueueStatus {
 
 export interface FaceSettingsDocument {
   settings: FaceSetting[];
-  sources_known: boolean;
-  config_file: boolean | null;
   queues: QueueStatus[] | null;
   recognition_running: boolean;
   links: { settings: string; queues: string } | null;
@@ -347,10 +345,9 @@ export interface Suspect {
   updated_at: string;
 }
 
-// A fixed suspect's undo offer: its fix's change, and the reason its undo would be refused as edited-space faces.
+// A fixed suspect's undo offer: its fix's change.
 export interface SuspectUndo {
   change_id: number;
-  refused: string | null;
 }
 
 export interface SuspectsPage {

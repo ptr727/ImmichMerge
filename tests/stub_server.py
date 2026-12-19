@@ -159,6 +159,8 @@ class OrientationPhoto:
     dismissed: bool = False
     # A landed fix of `edits`, journaled as an apply would journal it.
     fixed: bool = False
+    # Faces Immich detected after the fix, which the fix's journal does not hold.
+    edited_faces: int = 0
 
 
 ORIENTATION_PHOTOS = (
@@ -190,13 +192,14 @@ ORIENTATION_PHOTOS = (
         fixed=True,
     ),
     OrientationPhoto(9, 0, faces=1, queued=("duplicates", None, None, 8)),
-    # A fix of a rotate edit.
+    # A fix with a face Immich detected after it.
     OrientationPhoto(
         16,
         90,
         edits=({"action": "rotate", "parameters": {"angle": 90}},),
         queued=("flag", None, None, None),
         fixed=True,
+        edited_faces=1,
     ),
     # A duplicate pair with swapped sizes for the scan, the second copy stored sideways.
     OrientationPhoto(10, 0, duplicate_id="dup-a"),
@@ -234,6 +237,7 @@ def seed_orientation(stub: StubImmich, config_dir: Path) -> None:
             kind=photo.kind,
             duplicate_id=photo.duplicate_id,
             faces=photo.faces,
+            face_sizes={orientation_face(photo.n, index): picture.size for index in range(photo.edited_faces)},
             picture=picture,
         )
     stub.smart_results = [orientation_asset(n) for n in ORIENTATION_SMART_RESULTS]

@@ -190,7 +190,7 @@ describe("MergeDialog", () => {
   it("explains an untested Immich version and disables the live merge button", () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
-    const reason = "Immich 4.1.0 is outside the range this release was tested on (3.4.2 to 4.0.0), so merging is off.";
+    const reason = "Immich 4.1.0 is outside the range this release was tested on (4.0.0 to 4.0.0), so merging is off.";
     const blocked: ConfirmInfo = { ...info, mode: { ...info.mode, blocked: reason } };
     render(<MergeDialog confirm={blocked} initialRun={null} lookup={new Map()} onClose={vi.fn()} />);
     expect(screen.getByTestId("merge-blocked").textContent).toContain(reason);
