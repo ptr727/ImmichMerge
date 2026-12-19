@@ -8,7 +8,6 @@ import {
   confirmLabel,
   editMode,
   editWarnings,
-  editedSpaceStored,
   outcomeCounts,
   outcomeDetail,
   outcomeLabel,
@@ -28,11 +27,11 @@ function status(patch: { dryRun?: boolean; permissions?: string[] | null; presen
   return {
     tool: { version: "1.2.3", config_dir: "/config", settings_error: null },
     settings: { schema_version: 1, default_distance_cap: 0.6, merge_chunk_size: 50, dry_run: patch.dryRun ?? false, theme: "dark", allow_immich_config_writes: false },
-    immich: { url: "http://immich.example.invalid", external_url: null, reachable: true, version: patch.version === undefined ? "3.4.2" : patch.version, error: null },
+    immich: { url: "http://immich.example.invalid", external_url: null, reachable: true, version: patch.version === undefined ? "4.0.0" : patch.version, error: null },
     key: { present: patch.present ?? true, permissions: patch.permissions === undefined ? ["asset.read", ...EDITS] : patch.permissions, error: null },
     admin_key: { present: false, permissions: null, error: null },
     modes: { merge_enabled: true, settings_readable: false, settings_writable: false },
-    version_check: { tested_lowest: "3.4.2", tested_highest: "4.0.0", in_range: patch.allowed ?? true, override: false, merge_allowed: patch.allowed ?? true },
+    version_check: { tested_lowest: "4.0.0", tested_highest: "4.0.0", in_range: patch.allowed ?? true, override: false, merge_allowed: patch.allowed ?? true },
     database: { reachable: true, schema_ok: true, missing: [], counts: {}, error: null },
   };
 }
@@ -121,7 +120,7 @@ describe("editMode", () => {
     );
     expect(editMode(status({ present: false, permissions: null })).blocked).toMatch(/^No API key is set/);
     expect(editMode(status({ allowed: false, version: "5.0.0" })).blocked).toMatch(
-      /^Immich 5.0.0 is outside the range this release was tested on \(3.4.2 to 4.0.0\), so turning photos is off\./,
+      /^Immich 5.0.0 is outside the range this release was tested on \(4.0.0 to 4.0.0\), so turning photos is off\./,
     );
     expect(editMode(status({ dryRun: true, permissions: null, allowed: false })).blocked).toBeNull();
   });
@@ -133,35 +132,31 @@ describe("editWarnings", () => {
   it("warns about other edits, and about both copies of a pair only on a live run", () => {
     const first = suspect(1, { pair_asset_id: id(2), edits: [{ action: "crop", parameters: {} }] });
     const second = suspect(2, { pair_asset_id: id(1) });
-    const found = editWarnings(applying(first, second), live, false, "3.4.2");
+    const found = editWarnings(applying(first, second), live, false);
     expect(found.map((warning) => warning.key)).toEqual(["edits", "pair"]);
     expect(found[0].text).toBe("1 photo has other edits in Immich. The turn is added to them rather than replacing them.");
     expect(found[0].items).toEqual(["Photo 000001 (crop)"]);
     expect(found[1].items).toEqual(["Photo 000002"]);
-    expect(editWarnings(applying(first, second), { ...live, dryRun: true }, false, "3.4.2").map((warning) => warning.key)).toEqual(["edits"]);
+    expect(editWarnings(applying(first, second), { ...live, dryRun: true }, false).map((warning) => warning.key)).toEqual(["edits"]);
   });
 
   it("warns about both copies of a pair in either order where only one row holds the link", () => {
     const linking = suspect(1, { pair_asset_id: id(2), paired: true });
     const unlinked = suspect(2, { paired: true });
-    const pairItems = (...suspects: Suspect[]) => editWarnings(applying(...suspects), live, false, "3.4.2").map((warning) => [warning.key, warning.items]);
+    const pairItems = (...suspects: Suspect[]) => editWarnings(applying(...suspects), live, false).map((warning) => [warning.key, warning.items]);
     expect(pairItems(linking, unlinked)).toEqual([["pair", ["Photo 000002"]]]);
     expect(pairItems(unlinked, linking)).toEqual([["pair", ["Photo 000001"]]]);
     expect(pairItems(linking, suspect(3))).toEqual([]);
   });
 
-  it("warns while face detection runs, and about faces on an edited photo only from 4.0.0", () => {
+  it("warns while face detection runs, and about faces on an edited photo", () => {
     const rotated = suspect(3, { edits: [{ action: "rotate", parameters: { angle: 90 } }], face_count: 2, status: "fixed" });
     const undo: EditRequest = { kind: "undo", suspects: [rotated] };
-    expect(editWarnings(undo, live, true, "3.4.2").map((warning) => warning.key)).toEqual(["detection"]);
-    expect(editWarnings(undo, live, null, "v4.0.0").map((warning) => warning.key)).toEqual(["edited-faces"]);
+    expect(editWarnings(undo, live, true).map((warning) => warning.key)).toEqual(["detection", "edited-faces"]);
+    expect(editWarnings(undo, live, null).map((warning) => warning.key)).toEqual(["edited-faces"]);
     const cropped = suspect(4, { edits: [{ action: "crop", parameters: { x: 0, y: 0, width: 10, height: 20 } }], face_count: 1, status: "fixed" });
-    expect(editWarnings({ kind: "undo", suspects: [cropped] }, live, null, "v4.0.0").map((warning) => warning.key)).toEqual(["edited-faces"]);
-    expect(editWarnings({ kind: "undo", suspects: [suspect(5, { face_count: 1, status: "fixed" })] }, live, null, "v4.0.0")).toEqual([]);
-    expect(editedSpaceStored("v4.0.0-rc.1")).toBe(false);
-    expect(editedSpaceStored(null)).toBe(false);
-    expect(editedSpaceStored("3.4.2")).toBe(false);
-    expect(editedSpaceStored("4.1.0")).toBe(true);
+    expect(editWarnings({ kind: "undo", suspects: [cropped] }, live, null).map((warning) => warning.key)).toEqual(["edited-faces"]);
+    expect(editWarnings({ kind: "undo", suspects: [suspect(5, { face_count: 1, status: "fixed" })] }, live, null)).toEqual([]);
   });
 });
 
@@ -196,7 +191,6 @@ describe("run results", () => {
     expect(runHeadline(run({ state: "running", outcome: null, done: 1, items: [item(1, "verified"), item(2, null)] }))).toBe("Turning photos: 1 of 2 photos");
     expect(runHeadline(run({ outcome: "stopped", items: [item(1, "verified"), item(2, "not attempted", "stopped")] }))).toBe("Stopped: turned 1 of 2 photos");
     expect(runHeadline(run({ outcome: "failed", items: [item(1, "verified"), item(2, "read failed"), item(3, "unknown")] }))).toBe("Failed: turned 1 of 3 photos");
-    expect(outcomeLabel(item(1, "edited-space faces"), "undo")).toBe("Faces in an edited space");
     expect(outcomeLabel(item(1, "something new"), "apply")).toBe("something new");
     // A live apply that ended spends the turns that landed or found their card out of date, and keeps the ones to try again.
     const ended = run({

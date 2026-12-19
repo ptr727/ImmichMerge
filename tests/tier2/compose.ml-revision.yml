@@ -1,7 +1,0 @@
-# Added for the 3.x releases, whose own compose file pins the machine learning model revision.
-# 4.0 removed the variable from its compose file.
-# So a version whose entry in versions.json sets no ml_model_revision never loads this file.
-services:
-  immich-machine-learning:
-    environment:
-      MACHINE_LEARNING_MODEL_REVISION: ${TIER2_ML_MODEL_REVISION:?TIER2_ML_MODEL_REVISION is required}

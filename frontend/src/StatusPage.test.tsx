@@ -6,11 +6,11 @@ import type { Status } from "./types";
 const status = {
   tool: { version: "1.2.3", config_dir: "/config", settings_error: null },
   settings: { dry_run: false, allow_immich_config_writes: false },
-  immich: { url: "http://immich-server.example.invalid:2283", external_url: null, reachable: true, version: "3.4.2", error: null },
+  immich: { url: "http://immich-server.example.invalid:2283", external_url: null, reachable: true, version: "4.0.0", error: null },
   key: { present: true, permissions: null, error: null },
   admin_key: { present: false, permissions: null, error: null },
   modes: { merge_enabled: false, settings_readable: false, settings_writable: false },
-  version_check: { tested_lowest: "3.4.2", tested_highest: "4.0.0", in_range: true, override: false, merge_allowed: true },
+  version_check: { tested_lowest: "4.0.0", tested_highest: "4.0.0", in_range: true, override: false, merge_allowed: true },
   database: { reachable: true, schema_ok: true, missing: [], counts: {}, error: null },
 } as unknown as Status;
 

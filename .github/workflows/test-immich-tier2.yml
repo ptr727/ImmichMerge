@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        immich: ['3.4.2', '3.4.3', '4.0.0-rc.3']
+        immich: ['4.0.0', '4.0.0-pg14']
     steps:
       - name: Checkout code step
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

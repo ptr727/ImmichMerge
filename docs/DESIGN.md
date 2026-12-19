@@ -34,7 +34,7 @@ The design is sized against a large test library with these measured facts.
 
 | Fact | Value |
 | --- | --- |
-| Immich version | 3.4.3 is the latest release, `v4.0.0-rc.3` is tagged, and 4.0.0 is expected soon |
+| Immich version | 4.0.0, the latest release, tagged on 2026-12-18 |
 | Live faces / embeddings | 349,421 / 349,406 |
 | People | 147,691, one library owner |
 | Named people | 284 |
@@ -85,14 +85,15 @@ Large counts of small clusters are its normal case, not an edge case.
   Asset image sizes are `thumbnail`, `preview`, `fullsize`, and `original`.
 - **A merge is irreversible.**
   The server moves the faces, deletes the merged person, and offers no undo endpoint.
-- **A face box lives in the pixels of the preview detection read.**
+- **A detected face's box lives in the pixels of the preview detection read.**
   The `asset_face` row stores that preview's size as `imageWidth` and `imageHeight`.
   A preview has the EXIF orientation baked into its pixels and carries no Orientation tag, so a box needs no EXIF transpose.
 - **A rotate edit leaves faces alone.**
   `PUT /assets/{id}/edits` neither moves nor deletes boxes and does not rerun detection.
   A face detected before the edit keeps its box in the unedited preview.
-  A detection that runs after the edit reads the edited preview (`asset_file."isEdited"`) and stores its box there, unturned.
+  At 3.4.2 a detection that runs after the edit reads the edited preview (`asset_file."isEdited"`) and stores its box there, unturned.
   Immich itself treats every box as pre-edit and turns it through the edit, so it shows such a box off the face.
+  A library upgraded from 3.x can still hold such a face, which section 5 Images places by its stored size.
   A 90 degree edit turns the photo clockwise (`server/src/utils/transform.ts` at tag v3.4.2), and an asset holds at most one rotate edit.
   These findings come from a measurement maintained outside this repository and from reading the server code.
 - **The `person` table has no id column.**
@@ -103,12 +104,12 @@ Large counts of small clusters are its normal case, not an edge case.
 
 ### Immich Configuration and Job Semantics
 
-- **The config API exists in both versions.**
-  `GET /admin/config` and `PUT /admin/config` (permissions `adminConfig.read` and `adminConfig.update`) exist in 3.4.2 and `v4.0.0-rc.0`.
-  `GET /admin/config/defaults` exists in both.
+- **The config API.**
+  `GET /admin/config` and `PUT /admin/config` (permissions `adminConfig.read` and `adminConfig.update`) exist in `v4.0.0-rc.0`.
+  `GET /admin/config/defaults` exists too.
   `GET /config` returns the user-visible subset.
   `/system-config` is deprecated.
-- **4.0 adds `GET /admin/config/fields`.**
+- **`GET /admin/config/fields`.**
   It gives each property's effective value and its source (default, database, or file).
 - **`AdminConfigFacialRecognitionDto` fields:**
   `enabled`, `modelName`, `minScore` (0.1 to 1), `maxDistance` (0.1 to 2), and `minFaces` (1 or more).
@@ -123,15 +124,13 @@ Large counts of small clusters are its normal case, not an edge case.
   - Recognition filters matches with `minBirthDate`.
   - Recognition requires `visibility = Timeline` for core faces.
 - **Job control.**
-  `PUT /jobs/{name}` is the only endpoint that queues these runs, and it is deprecated in both versions.
+  `PUT /jobs/{name}` is the only endpoint that queues these runs, and it is deprecated.
   `GET /queues` (permission `queue.read`, on an admin's key) is the non-deprecated status read.
 
-### Immich 4.0 (read at tag `v4.0.0-rc.0` and the draft release and migration posts)
+### Immich 4.0 (read at tag `v4.0.0-rc.0` and the draft release and migration posts, then checked against `v4.0.0`)
 
-The 3.4 line, the current release, is the primary target.
-3.4.3 changes no API route and no table.
-The 4.0 release candidate is tested too.
-Verifying 4.0.0 final is a follow-up after the beta release rather than a step before it (section 12 "Still to Verify").
+4.0.0 is the current release, and the only one supported.
+4.0.0 final changes no API route or table the tool uses since the release candidate, and Tier 2 runs it (section 12).
 
 - **What this design touches is unchanged in the release candidate.**
   `asset-face.table.ts`, `face-search.table.ts`, `person.table.ts`, and `person-group.table.ts` are byte-identical to 3.4.2.
@@ -146,8 +145,8 @@ Verifying 4.0.0 final is a follow-up after the beta release rather than a step b
 - **`AssetMediaSize` drops `original`** in favor of `GET /assets/{id}/original`.
 - **List endpoints move to keyset cursor pagination** (#32458), and which endpoints is not stated.
 - **Face detection now runs on edited previews** (#33778), and person thumbnails follow editor rotation (#33270).
-  A detection on 4.0 stores its box in the pre-edit space, so the crop rules in section 5 Images hold below 4.0.0 only.
-  Supporting 4.0 needs a compatibility check of them, tracked in #37.
+  A detection on 4.0 stores its box in the pre-edit space.
+  A face a 3.x detection stored in an edited space survives an upgrade, and section 5 Images places it by its stored size.
 - **Nothing in 4.0 improves merging.**
   There is no limit change, no bulk merge, no face review, and no supported integration path for third-party tools.
   The team says it will slow development after 4.0.
@@ -254,12 +253,6 @@ Ideas worth borrowing are the audit log and backup discipline of Face Workbench,
    It shows every ML face option, explains what each does to existing data, and says what to run after a change (section 6).
 8. **An Orientation tab.**
    It finds photos stored the wrong way up and fixes them with a gated rotate edit that can be undone exactly.
-   Below 4.0.0, or with the version unread, undo of a fix that left a crop, rotate, or mirror edit is refused.
-   That holds while a face is in an edited space.
-   A face detected after the fix is in one, and a face added by hand is not, since Immich stores it before the edits.
-   Deleting every such detected face allows the undo again.
-   A detection that finds no face leaves the undo allowed, and a fix that left the photo with no edit stays undoable.
-   So does a fix whose kept edits cancel to no change, such as both mirrors with a half turn.
    It then detects their faces again (section 14).
 
 ### Non-Goals
@@ -289,7 +282,7 @@ One container, one process.
 | `state` | exists | SQLite `state.db` creation and schema-versioned migrations |
 | `fingerprint` | exists | The stable hash a write's confirmation compares: the settings write's over the config read, and the Orientation tab's over an asset's edit list (section 14) |
 | `immich_schema` | exists | The only module containing SQL. Names every table and column read, checks on request that each exists, and reports counts. It also holds the face, count, assignment, people, and person-faces queries that `postgres_source` runs, all scoped to one owner. The Orientation tab's image, edit, and face count reads live there too, scoped the same way. The CLIP detector's `smart_search` count, training sample, model-check sample, and stage-1 reads live there as well (section 14). The schema check and `postgres_source` both read through the read-only session it opens. |
-| `immich_client` | exists | REST client: server version and features, current user, key permissions, admin config, user preferences, and queues, plus `merge_people`, `reassign_face`, and `asset_image` with a streaming variant. It also holds the Orientation tab's calls: an asset's edits read, replaced, and cleared, the face detection request, and smart search. A second client there calls Immich's machine-learning service for the CLIP detector, with no key (section 14, CLIP Detector). Each id it puts in a path is checked where it enters. `merge` checks a merge's ids as UUIDs, and an asset route serves only a face store asset or an asset in the orientation queue. |
+| `immich_client` | exists | REST client: server version, current user, key permissions, admin config, user preferences, and queues, plus `merge_people`, `reassign_face`, and `asset_image` with a streaming variant. It also holds the Orientation tab's calls: an asset's edits read, replaced, and cleared, the face detection request, and smart search. A second client there calls Immich's machine-learning service for the CLIP detector, with no key (section 14, CLIP Detector). Each id it puts in a path is checked where it enters. `merge` checks a merge's ids as UUIDs, and an asset route serves only a face store asset or an asset in the orientation queue. |
 | `api` | exists | FastAPI routes: `/healthz`, `/api/status`, `/api/settings`, the `/api/face-settings` routes, the workbench routes, the merge routes, and the `/img` routes (HTTP API below), then the built frontend |
 | `face_settings` | exists | The Face Settings explorer (section 6): the covered settings and their text, the document the page shows, and the gated one-field write |
 | `face_store` | exists | Embeddings in memory as one L2-normalized float32 matrix (N x D, with D taken from the data and 512 in Immich today). The matrix is indexed by face id, with per-face asset id, person id, and box alongside. A `FaceSource` protocol has a `FixtureSource` for tests and the Postgres source below, so most tests need no database. The store adopts a float32 C-contiguous matrix as it is, with spare rows after the used ones. New faces are appended into the spare rows, and vanished faces are swap-removed. The last used row moves into the gap across every per-row array. |
@@ -378,11 +371,11 @@ The coupling to Immich is kept small and in two files, so a new Immich version i
 3. **All SQL lives in `immich_schema`, all REST calls in `immich_client`.**
    Nothing else knows a table, column, or route name.
 4. **The REST surface is:**
-   - server version and features, current user, and key permissions (`GET /api-keys/me`),
+   - server version, current user, and key permissions (`GET /api-keys/me`),
    - `POST /people/merge`,
    - `PUT /faces/{personId}` to put a loose face on a person,
    - asset images (`GET /assets/{id}/thumbnail` with `size` and `edited`, and `GET /assets/{id}/original` where `fullsize` redirects to it),
-   - `GET /admin/config`, `PUT /admin/config`, `GET /admin/config/defaults`, and in 4.0 `GET /admin/config/fields`,
+   - `GET /admin/config`, `PUT /admin/config`, `GET /admin/config/defaults`, and `GET /admin/config/fields`,
    - `GET /users/me/preferences` and `PUT /users/me/preferences`,
    - `GET /queues`,
    - `GET /assets/{id}/edits`, `PUT /assets/{id}/edits`, and `DELETE /assets/{id}/edits`,
@@ -395,9 +388,6 @@ The coupling to Immich is kept small and in two files, so a new Immich version i
    People, faces, and the Orientation tab's assets are listed from the database, not from paginated list endpoints.
 5. **Only non-deprecated endpoints are used**, always with a JSON content type.
    The machine-learning service's `/predict` takes a multipart form, so it is the one exception to the content type.
-   The one exception to the deprecation rule is `GET /server/features` on 3.x, called only where `GET /admin/config/fields` is absent.
-   It is deprecated since 3.2.0.
-   It is the only 3.x response reporting a config file in use, which 3.x needs for the settings lock gate (section 6, Write Flow).
    A `null` or empty person name both mean unnamed.
 6. **The status check verifies the schema, and every write to Immich checks the server version.**
    A missing table or column is reported by `/api/status`, naming it.
@@ -420,7 +410,6 @@ The coupling to Immich is kept small and in two files, so a new Immich version i
    The Orientation tab still reads it for its own records (section 14).
    The version is read from Immich at the start of each merge run, and for each explorer load, settings preview, and settings apply.
    It is read too at the start of each Orientation run and detection request.
-   An assignments read reads it while the tab's journal holds a landed change (section 5, Database Reads).
    It is never read once at startup and kept.
    So a stack restart that brings Immich up after this tool cannot leave the tool stuck.
    `/api/status` reports the tested range, whether the current version is inside it, and whether the override is set, as `version_check`.
@@ -432,7 +421,7 @@ The coupling to Immich is kept small and in two files, so a new Immich version i
 
 ### Database Reads (read-only)
 
-The required schema in `immich_schema` is verified against Immich 3.4.2.
+The required schema in `immich_schema` is verified against Immich 4.0.0.
 It lists exactly the columns the queries read, and a test derives that list from the queries.
 The list is split into required columns and optional ones, and the test compares the two together with what the queries read.
 Only a missing required column fails the check.
@@ -441,19 +430,18 @@ The optional table is reported on its own, as granted, missing, or not granted, 
 The schema check opens its session through the same read-only helper as the face source.
 
 - `face_search("faceId", embedding)`
-- `asset_face(id, "assetId", "personGroupId", "boundingBoxX1/Y1/X2/Y2", "imageWidth", "imageHeight", "deletedAt", "isVisible", "ownerId", "sourceType")`
+- `asset_face(id, "assetId", "personGroupId", "boundingBoxX1/Y1/X2/Y2", "imageWidth", "imageHeight", "deletedAt", "isVisible", "ownerId")`
 - `person("ownerId", "personGroupId", name, "faceAssetId", "isHidden")`
 - `asset(id, "ownerId", "localDateTime", "deletedAt", visibility, width, height)`, and for the Orientation tab also `type`, `"livePhotoVideoId"`, `"originalFileName"`, and `"duplicateId"`
 - `asset_edit("assetId", action, parameters, sequence)`
 - `asset_exif("assetId", "exifImageWidth", "exifImageHeight", orientation)`, for the original size a crop is measured in
 - `smart_search("assetId", embedding)`, for the Orientation tab's CLIP detector, reported apart from the tables the workbench needs.
-  It is `vector` at 3.4.2 and `halfvec` at 4.0, both read as `real[]`.
+  It is `halfvec` at 4.0 and `vector` before it, both read as `real[]`.
 
-Every table above except `smart_search` and `asset_exif` is identical in 3.4.2 and `v4.0.0-rc.0`, compared column by column.
-`smart_search` has the same columns in 3.4.2 and `v4.0.0-rc.1`, and only its `embedding` type differs, as listed.
-`asset_exif` has the same four columns at 3.4.2 and `v4.0.0-rc.3`, compared on 2026-12-17.
+Every table above except `smart_search` and `asset_exif` was compared column by column at `v4.0.0-rc.0`.
+`smart_search` was compared at `v4.0.0-rc.1` and `asset_exif` at `v4.0.0-rc.3`, on 2026-12-17.
 `asset_edit` was compared on 2026-12-10, `smart_search` on 2026-12-13, and the rest but `asset_exif` on 2026-12-06.
-The Orientation tab's added columns are identical in 3.4.2 and `v4.0.0-rc.1`, the 4.0 tag the tab was read at, compared column by column on 2026-12-11.
+The Orientation tab's added columns were compared at `v4.0.0-rc.1`, the 4.0 tag the tab was read at, on 2026-12-11.
 The recognition distance shown as a marker on the slider comes from `GET /admin/config` through `/api/face-settings`, not from the database.
 
 Faces are read with the filter Immich applies to its own person face counts, so the tool's counts match Immich's pages.
@@ -471,10 +459,6 @@ The dimensions are swapped where the EXIF orientation is 5, 6, 7, 8, 90, or -90,
 A size Immich has not recorded reads as 0 by 0.
 An edit changes how a face is cropped and not which faces exist, so a changed edit does not move the assignment generation.
 The face image route reads the edits without the lock, from the mapping the last assignments read replaced.
-While the Orientation tab's journal holds a landed change, each assignments read also reads the Immich server version.
-It keeps it beside that mapping, or none where the read fails, so a library the tab never touched makes no extra call.
-It also keeps the fingerprint of the whole edit list of each asset the journal holds a landed change for.
-The face image route takes both from there (section 14, Then Faces), so a crop reads neither from Immich.
 
 Every query is scoped to one owner, the owner of the API key.
 The app passes `PostgresSource` a resolver that looks up the key's current user, and the source calls it at the start of the first load.
@@ -603,6 +587,10 @@ The slider and Immich's "Maximum recognition distance" setting then mean the sam
   A box detected after the edit is cut from the edited preview (`edited=true`) as it is.
   An asset whose edits leave the photo as it was, with no crop and an identity orientation, is cut as unedited with no transpose.
 - **The size test tells the two spaces apart by aspect ratio.**
+  Immich 4.0 stores a detected face before the edits.
+  A library upgraded from 3.x can hold a face detected after an edit, stored in that edit's space.
+  The upgrade does not convert face boxes.
+  The size test places each face, and it is the only rule that does.
   The unedited aspect is the original image's, which is its size after the EXIF orientation, read from `asset_exif`.
   Where that size is not recorded and there is no crop, it is the edited size with a quarter turn undone.
   The edited aspect is the asset's `width` and `height`, which are the size after the edits.
@@ -613,14 +601,11 @@ The slider and Immich's "Maximum recognition distance" setting then mean the sam
   It covers a crop to the turned shape with a quarter turn too, since the two cancel in aspect.
   Otherwise the box is edited when its stored size has an aspect nearer the edited aspect in natural log, and a tie is unedited.
   On a rotate-only asset this keeps the older answers: a quarter turn of a photo that is not square goes by orientation.
-  A box detected after an edit stays in that edit's space.
-  Where the edit is later changed, such as from 90 to 270 degrees, or removed, that box is cut wrong with no warning.
+  On 4.0 a box detected after an edit is stored in the unedited space.
+  Only a face a 3.x detection stored before an upgrade stays in that edit's space.
+  Where the edit is later changed, such as from 90 to 270 degrees, or removed, that box is cut wrong.
+  The edit warning covers an apply or undo, and not an edit changed in Immich's own editor.
   No stored field tells this case apart either.
-  On an asset with a current Orientation tab change, each face takes its space from that tab's journal instead (section 14, Then Faces).
-  That holds only below 4.0.0, by the version the last assignments read recorded.
-  Where that read recorded no version, a face keeps the size test.
-  A face drawn by hand in Immich is taken as unedited there whatever the journal holds, since Immich stores it with the original size.
-  It has no embedding, so the store never holds it, and only the apply and undo checks decide its space (section 14, Apply).
   The square is cut whole from the unedited preview.
   So a box near the edge of a crop edit can show pixels the crop removed.
 - **The verify views draw each box where the server puts it.**
@@ -635,13 +620,13 @@ The slider and Immich's "Maximum recognition distance" setting then mean the sam
   Where nothing of the box is left, or where the original size is unknown, the face's `view_box` is null and the views skip it.
   Tier 2 checks the boxes against `GET /faces?id=` of Immich within 2 pixels.
   A box on an asset with no edit is drawn as stored.
-- **A face detected after an edit is placed by version.**
-  Below 4.0.0 it is stored in the edited preview's pixels with that preview's size.
+- **A face detected after an edit is placed by its stored size.**
+  A 3.x detection stored it in the edited preview's pixels with that preview's size.
   So it is planned as edited when the size test can tell.
   On 4.0 detection maps the box back to the original and stores the original size, so it is planned as unedited.
   Tier 2 runs detection again on an edited photo and checks that the new face overlaps the view box of the face it re-detected.
   The edit list is read with the assignments, so an edit changed later in Immich gets a new crop at the next read.
-  These rules were read on 3.4.2 and 4.0.0-rc.3, and they run on every version except where a rule names one.
+  These rules were read on 3.4.2 and 4.0.0-rc.3.
 - The crop is resized to the requested size with Lanczos and encoded as JPEG at quality 85.
   It sits in a size-bounded disk cache under `/cache/faces`.
   Its key names the face id, the size, the crop rules version, the preview, and a fingerprint of the asset's edit list.
@@ -774,8 +759,8 @@ It deep-links the follow-up jobs rather than starting them (section 3).
 
 - **Live value**, read from `GET /admin/config` (or `/users/me/preferences` for the user preferences).
 - **Default**, read from `GET /admin/config/defaults`.
-- **Source** (default, database, or file), from `GET /admin/config/fields` on 4.0.
-  On 3.4.2 the source is shown as unknown.
+- **Source** (default, database, or file), from `GET /admin/config/fields`.
+  A field that route does not list shows as unknown.
 - **Meaning** in plain language.
 - **Effect on existing data.**
 - **Required follow-up**, which names the job and mode to run in Immich.
@@ -813,9 +798,9 @@ A write is possible only when all four gates hold.
 2. The `allow_immich_config_writes` setting is on.
 3. The Immich version is inside the tested range, or `PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true` is set (section 5, Compatibility Rules item 6).
 4. The field is not locked.
-   On 4.0 a field whose `GET /admin/config/fields` entry has `isEditable` false is locked, since the config file or an environment variable sets it.
-   On 3.x, where that route is absent, `GET /server/features` reporting `configFile` locks every field, because Immich then refuses every `PUT /admin/config`.
-   A failed read of either leaves the field locked with that reason, rather than read as 3.x or as unlocked.
+   A field whose `GET /admin/config/fields` entry has `isEditable` false is locked, since the config file or an environment variable sets it.
+   A field the route does not list is locked too.
+   A failed read of the route leaves every field locked with that reason, rather than read as unlocked.
 
 Every gate is checked again on the server at preview and at apply, not only by the page.
 Applies run one at a time, since two built from the same config would each PUT the full object. The later one would undo the earlier one.
@@ -1232,7 +1217,7 @@ It is torn down after the run.
   That flow writes a real config and real user preferences.
   It also covers the Orientation tab's apply and undo, with the direction Immich draws each turn in and the stored size it leaves (section 14).
 - **Version matrix:** the same run against each supported Immich version, the ones `tests/tier2/versions.json` lists.
-  Each run uses the database image that version's Compose file names.
+  Each run uses the database image that version's Compose file names, except the PostgreSQL 14 twin.
   This catches schema drift and removed endpoints, and it sets the tested range the version gate on writes enforces.
 
 **Running the harness:**
@@ -1251,10 +1236,12 @@ It is torn down after the run.
   Every Compose command names that project, so no other container, network, or volume is read or changed.
   `down -v` runs on success, on failure, and on SIGINT, SIGTERM, or SIGHUP.
   The driver then lists the project's containers, networks, and volumes to prove none remain.
-- `tests/tier2/compose.yml` holds the four services, and `tests/tier2/versions.json` copies the images and the machine learning model revision from each version's own `docker-compose.yml` at its tag.
+- `tests/tier2/compose.yml` holds the four services, and `tests/tier2/versions.json` copies the images from each version's own `docker-compose.yml` at its tag.
   Adding a version means adding its entry and its matrix line in `.github/workflows/test-immich-tier2.yml`.
+  Tier 2 keeps one PostgreSQL 14 twin, for the highest tested version, since 4.0 still runs on that image.
+  Adding a newer version renames the twin to `<version>-pg14`, retags it, and updates its matrix line in `.github/workflows/test-immich-tier2.yml`.
 - The driver waits for the server, the schema, and the machine-learning service's ping, and creates the admin.
-  A face or smart search job that ran before the service answered would end at 3.x recorded as completed, with no row.
+  A face or smart search job that ran before the service answered can end recorded as completed, with no row.
   It sets recognition to a maximum distance of 0.3 with the minimum faces under test.
   It also turns off OCR and duplicate detection, and leaves CLIP on so `smart_search` holds a row for every asset (section 14, CLIP Detector).
   It then uploads the corpus.
@@ -1370,16 +1357,16 @@ No other operating system is required.
 | P3 | Stub Immich, `immich_client` growth, media endpoints, HTTP API | Done. The API tests pass against the stub, which serves people, faces, merge, and images and runs over HTTP through `tests/stub_server.py`. |
 | P4 | Workbench frontend: anchor picker, grid, slider with histogram, inspector, lightbox, keyboard | Done. The section 9 screenshots are reviewed in both themes, and the Playwright assertions pass against the stub. The confirmation, progress, and partial-failure screenshots and the 120-person chunk assertion move to P5. |
 | P5 | Merge flow: both executors, journal, confirmation, progress, verification, report | Done. The 120-person stub merge in three chunks (`tests/test_merge.py`) and the injected-failure tests pass. The browser specs for the confirmation, a live merge, a dry run, Stop, a reload during a run, and a partial failure also pass. The confirmation, progress, partial-report, and banner screenshots are reviewed. |
-| P6 | `PostgresSource`, Tier 2 public-domain stack and corpus, and CI workflows. `PostgresSource` brings the refresh. A face the re-read no longer returns (trashed or deleted) is dropped from the store rather than treated as loose. A new face is loaded with its embedding before any assignment that names it is applied. Its load path reads the `COPY` output straight into the store's matrix. | Done. Tier 2 passes against every Immich version in its matrix (section 8) at minimum recognized faces 1 and 3. The tool runs on the test Immich reading its Postgres. 4.0.0 final joins the matrix as a follow-up once it is tagged, and does not hold up P7. |
+| P6 | `PostgresSource`, Tier 2 public-domain stack and corpus, and CI workflows. `PostgresSource` brings the refresh. A face the re-read no longer returns (trashed or deleted) is dropped from the store rather than treated as loose. A new face is loaded with its embedding before any assignment that names it is applied. Its load path reads the `COPY` output straight into the store's matrix. | Done. Tier 2 passes against every Immich version in its matrix (section 8) at minimum recognized faces 1 and 3. The tool runs on the test Immich reading its Postgres. 4.0.0 final replaced the release candidate in the matrix on 2026-12-18. |
 | P7 | Beta and first public release, with develop prereleases and develop-tagged images | A beta build is published and its image runs |
 | P8 | Trial on a real library in dry-run, using a disposable copy | The maintainer accepts the workflow on the real library |
 | P9 | Enable merges, first release, README with synthetic screenshots | First real merges verified in Immich |
-| P10 | Orientation foundations: migration 3, the schema columns, and the `immich_client` edit, asset job, and smart search calls with their stub routes | The client calls pass against the stub, and the schema check names the new columns, compared column by column at 3.4.2 and `v4.0.0-rc.1` |
+| P10 | Orientation foundations: migration 3, the schema columns, and the `immich_client` edit, asset job, and smart search calls with their stub routes | The client calls pass against the stub, and the schema check names the new columns, compared column by column at `v4.0.0-rc.1` |
 | P11 | Orientation suspects: the `orientation` module and its four sources, the router's suspect routes, and the asset proxy's queue rule | Each source adds only owner-scoped image suspects, and the duplicate turn is right on a synthetic rotated pair. The CSV import it once covered was removed under #182 |
 | P12 | Orientation apply and undo: `merge`'s run machinery and journal generalized to run kinds, and the apply and undo runs in `orientation`. The router gains its apply, undo, change, and unpair routes. Also readiness with its baseline and its expiry, the `pending redraw` refusal, and the asset proxy's `no-cache`. The workbench's run views attach only to merge runs | A stub apply journals before it sends, verifies by re-reading, skips a changed asset, and undoes exactly. A dry run sends nothing, and a merge run and an apply run exclude each other. `GET /api/merges` lists merges only unless asked for another kind. An asset whose current change is not ready is refused as `pending redraw`, and the proxy serves it with `no-cache`. `ready_at` is set once and never moves back |
 | P13 | Orientation tab frontend: the page, the review grid, and the apply and undo dialogs | The browser specs pass against the stub, and the screenshots are reviewed in both themes |
 | P14 | The workbench flag: "Photo is sideways" in the inspector and the lightbox | A flag adds the suspect and the tab shows it |
-| P15 | The face phase: the detection request, its confirmation, the link fallback, and the crop rule the journal decides. It reads the readiness P12 records | The request is gated and journaled against the stub, refuses an asset that is not a ready fix, and the version warning shows below 4.0.0 |
+| P15 | The face phase: the detection request, its confirmation, and the link fallback. It reads the readiness P12 records | The request is gated and journaled against the stub, and refuses an asset that is not a ready fix |
 | P16 | README: the Orientation tab, its permissions, and the jobs rule | The README covers section 13's Orientation items |
 | P17 | CLIP spike: the classifier and the angle choice in `clip_detector`. The `smart_search` read and its optional schema entry in `immich_schema`, and the machine-learning client in `immich_client`. Also the read-only `scripts/clip_spike.py`, which uses them (section 14, CLIP Detector, The Spike) | The unit tests pass on synthetic embeddings, and the spike's report on a real library informs the floors and the threshold |
 | P18 | CLIP build: the scan and its routes. Also the migration, the Tier 2 harness changes, the tab's controls, the Status page's `smart_search` line, and the README | A stub scan proposes the right turn on synthetic embeddings and writes each check with its proposal. Tier 2 calls `/ping` and `/predict` at each tested version, and the stub tests run training, both stages, and the writes (section 14, CLIP Detector) |
@@ -1393,7 +1380,7 @@ No `v4.0.0` tag existed yet.
 
 - **`PUT /faces/{id}` takes the person in the path and the face in the body.**
   The service passes the path id as the person group and the body id to the face lookup, and the repository moves that face.
-  Tier 2 still confirms it on both versions before any real use.
+  Tier 2 confirms it on 4.0.0 before any real use.
 - **The API's person id is `person."personGroupId"`,** and `asset_face` carries `"personGroupId"` with no person id column, at both tags.
 - **`GET /api-keys/me` needs no permission.**
   Its permission list is a flat array of strings, `["all"]` for a full-access key, and it refuses a session that is not an API key.
@@ -1431,21 +1418,23 @@ No `v4.0.0` tag existed yet.
 - **`GET /faces?id=<assetId>` maps every stored box into the edited space.**
   `transformFaceBoundingBox` assumes each stored box is pre-edit.
   It scales the box from its `imageWidth` and `imageHeight` to the original size, runs `transformPoints`, truncates, and answers the output size as the image size.
-  So it draws a box detected after an edit off the face below 4.0.0, and it does not clip a box the crop removed.
+  So it draws a box a 3.x detection stored after an edit off the face, and it does not clip a box the crop removed.
 - **Where detection stores a box differs by version.**
   At 3.4.2 a face detected after an edit stores its box in the edited preview's pixels, with that preview's size.
   At 4.0.0-rc.3 detection maps the box back to the original with `inverseTransformFaceBoundingBox` and stores the original size.
   So a detection on 4.0 matches an existing face by overlap and keeps it, where one at 3.4.2 compares boxes from two spaces.
   A manual face is stored pre-edit at both versions.
+  The 4.0 upgrade does not convert face boxes, so a face detected on 3.x after an edit stays in that edit's space.
 - **`PUT /faces/{personId}` needs `face.update`** and returns the person's DTO.
   It checks the key for `face.update` alone, and a key holding only `person.update` is refused with 403.
   Immich's service also names `person.update` and `person.create`, but as the caller's role on the person and the face, which the owner's own key always has.
   A Tier 2 test calls it with a key of each permission alone, and the Tier 2 tool key holds no `person.update`.
   An unknown person or face answers 400 "Not found or no ... access".
 - **`asset_face."isVisible"`** is false only for a face outside an edited photo's crop, and Immich's own face counts exclude it (section 5).
-- **A face box is stored in the pixels of the preview detection read**, with that preview's size as `imageWidth` and `imageHeight` (section 2).
-  A detection that runs after an edit reads the edited preview and stores its box there without turning it back.
-  So the crop picks its preview by the box's space (section 5, Images).
+- **A detected face's box is stored in the pixels of the preview detection read**, with that preview's size as `imageWidth` and `imageHeight` (section 2).
+  On 3.x a detection that ran after an edit read the edited preview and stored its box there without turning it back.
+  An upgraded library's faces keep that space, so the crop picks its preview by the box's space (section 5, Images).
+  On 4.0 a detection on an edited preview instead stores the box before the edits, with the original size.
 - **Detection and recognition `force`.**
   Detection with `force` undefined queues every asset and keeps existing faces, which is the UI's Refresh, and "Reset" sends `true` and "Missing" `false`.
   `false` queues only assets never processed, and `true` deletes machine learning faces first.
@@ -1460,26 +1449,34 @@ No `v4.0.0` tag existed yet.
 - **`people.minimumFaces` is applied by the server's People query**, which keeps a person with a name or with at least that many faces, defaulting to 3.
   `people.enabled` is read only by the web app.
 - **Saving `modelName` starts nothing.** The model is passed at detect time only.
-- **Settings with a config file in use differ between versions.**
-  At 3.4.2 `PUT /admin/config` refuses with 400 while `IMMICH_CONFIG_FILE` is set, and `GET /server/features` reports `configFile`.
-  At 4.0 the config is layered default, database, file, then environment, each later layer winning per field.
+- **Settings with a config file in use.**
+  The config is layered default, database, file, then environment, each later layer winning per field.
   A field set by the file or the environment is locked, and a write that changes a locked field is refused with 400.
-- **`GET /admin/config/fields` (4.0 only)** needs `adminConfig.read` and returns an array.
+- **`GET /admin/config/fields`** needs `adminConfig.read` and returns an array.
   Each element holds the field's key, environment variable name, effective value, its sources lowest priority first, and `isEditable`.
 - **The `asset` read and the `asset_edit` and `system_metadata` tables** are identical at both tags (section 5).
+- **`v4.0.0` final changes no API route or table the tool uses since the release candidates.**
+  Compared with `v4.0.0-rc.3` on 2026-12-18.
+  The table definitions, the person and face controllers, and the permission enum are unchanged, and `PUT /faces/{id}` is still served.
+  Across the release candidates, the four schema files, the permission enum, and `docker/docker-compose.yml` did not change.
+  The person and API-key routes swapped their documented update verb, and the tool calls neither.
+  The admin config gained an `upload` section and a `removeStaleUploads` nightly task, which a settings write carries through.
+  The final release adds one migration, which takes `asset.replace` off every API key, a permission the tool never asks for.
+  The deprecated routes #33591 removed are on the asset media and partner controllers, and the tool calls none of those routes.
+  A manual face on an edited photo is still mapped back to the unedited space before it is stored.
+- **The `v4.0.0` database image is PostgreSQL 19 with VectorChord 1.5.0,** from 14 and 0.4.3 in the release candidates.
+  The tool reads that database directly.
+  Tier 2 runs on that image, and its `PostgresSource` load confirms the `vector` to `real[]` cast there (section 8).
+- **The readiness baseline's edited preview for an asset with no edits.**
+  Checked on Immich v3.4.2 and recorded on #6.
+  `GET /assets/{id}/thumbnail?size=preview&edited=true` for an asset with no edits answers the original preview, not a 404.
+  The answer is a 200 with identical bytes.
+  So a first apply is not skipped as `read failed`.
+  The Tier 2 apply makes the same fetch, and it passes on `v4.0.0-rc.1` and `v4.0.0` too.
+  #166 depended on it and was closed on 2026-12-13 as not needed.
 
 ### Still to Verify
 
-- **Immich 4.0 final against the release candidate.**
-  This is a follow-up once `v4.0.0` is tagged, and it does not hold up the beta release.
-  Re-diff the four schema files, the person and face controllers, and the permission enum at the `v4.0.0` tag, and read what #33591 removed.
-  Between `v4.0.0-rc.0` and `v4.0.0-rc.1` the four schema files, the permission enum, and `docker/docker-compose.yml` are unchanged.
-  The person and API-key controllers swap which verb is the documented update route (`PATCH` becomes the default and `PUT` is excluded from the schema).
-  The tool calls neither route.
-  Between `v4.0.0-rc.1` and `v4.0.0-rc.3` the four schema files, the person and face controllers, the permission enum, and `docker/docker-compose.yml` are unchanged.
-  The admin config gains an `upload` section and a `removeStaleUploads` nightly task.
-  A settings write carries both through, since it sends the whole document back.
-- **The `vector` to `real[]` cast on the 4.0 database image.** It is confirmed on the test database image, with the load time in section 5.
 - **The CLIP detector's accuracy** on a real library at the default models.
   The spike measured one model on one library (section 14, CLIP Detector, Spike Results).
   Public photos measured all three common models, and a classifier trained on them is untested on a library (section 14, Shipped Classifiers).
@@ -1490,16 +1487,8 @@ No `v4.0.0` tag existed yet.
 - **`fullsize` availability** for formats a browser cannot display from `original`.
 - **Immich's known merge race reports** (issues #31871, #29587, #31507) before choosing the chunk size.
 - **The Orientation tab's Immich behavior on a real asset**, in Tier 2.
-  That covers `refresh-faces` on a rotate-edited asset at 3.4.2 and 4.0.
+  That covers `refresh-faces` on a rotate-edited asset at 4.0.
   Also that `POST /assets/jobs` needs no admin key, which the controller states and no test has confirmed.
-- **The readiness baseline's edited preview for an asset with no edits.**
-  Checked on Immich v3.4.2 and recorded on #6.
-  `GET /assets/{id}/thumbnail?size=preview&edited=true` for an asset with no edits answers the original preview, not a 404.
-  The answer is a 200 with identical bytes.
-  So a first apply is not skipped as `read failed` on 3.4.2.
-  The Tier 2 apply makes the same fetch, and it passes on `v4.0.0-rc.1` too.
-  The 4.0.0 half of the check is owned by #37.
-  #166 depended on it and was closed on 2026-12-13 as not needed.
 
 ## 13. README Requirements
 
@@ -1542,9 +1531,11 @@ The README explains the settings below, what each does to the data, and the reas
 - **Safety:** dry-run mode, the merge journal, and that an Immich merge cannot be undone in version 1.
 - **Upgrades:** stop the tool during an Immich major upgrade, and expect merges and settings changes to stay off on an untested version.
 - **The Orientation tab:** what each suspect source finds, and that a fix is a rotate edit Immich can undo.
-  Document the apply and undo gates, the face phase, and its warning below 4.0.0.
-  Document that a face detected after a fix but before an upgrade from below 4.0.0 is read at the newer version.
-  Document that a face detected after a half-turn Immich edit, or on a square or unsized photo, can be cropped wrong after a fix.
+  Document the apply and undo gates, and the face phase.
+  Document that a face detected on 3.x after an edit keeps its edited-space box after an upgrade.
+  Document that the crop places such a face by its stored size.
+  Document that a face a 3.x detection stored after a half-turn edit can be cropped wrong after a fix.
+  Document the same for a face on a square or unsized photo.
   Document the key permissions it adds, and that the tool starts a face detection job only for assets it fixed.
 - **The CLIP detector:** that it needs the admin key, the `smart_search` grant, and the tool's container on Immich's Docker network.
   Document `PEOPLEMERGE_ML_URL`, an upgrade note giving the grant for a role created before the detector, and the known limits.
@@ -1588,16 +1579,12 @@ Read in the server source at v3.4.2 and `v4.0.0-rc.1`, the same at both unless s
   It keeps an existing face, and its person, only where a new box overlaps it with an IoU above 0.5.
   Every other machine-learning face on the asset is deleted with its person assignment.
   New faces then go through recognition.
-  On v3.4.2 a new box is stored in the edited preview's space.
-  So it rarely overlaps a box from before the edit, and most or all existing machine-learning faces on the asset are deleted.
-  A face near the center of a half-turned or square photo can still overlap and keep its person.
-  Immich's own views also draw the new boxes off their faces.
   On `v4.0.0-rc.1` a new box is mapped back to the unedited space before it is compared and stored.
   So faces that still match keep their people (immich-app/immich#33778).
-- **Person thumbnails** ignore edits on v3.4.2 and honor them from v4.0.0 (immich-app/immich#33270).
+- **Person thumbnails** honor edits from v4.0.0 (immich-app/immich#33270).
 - **Smart search** is `POST /search/smart` (`asset.read`), whose `size` is 1 to 1000.
   It answers 400 where smart search or machine learning is off.
-  Only the non-deprecated body shape (`query`, `size`, `filter`) is used, in one request with no paging, since that shape pages on v3.4.2 not at all.
+  Only the non-deprecated body shape (`query`, `size`, `filter`) is used, in one request with no paging.
 - **Duplicates.** `asset."duplicateId"` names an asset's Immich duplicate group at both versions.
 - **Immich has no "probably mis-rotated" signal.**
 
@@ -1633,10 +1620,8 @@ A turn is relative to the edits it was proposed against, which the apply changes
 So neither an undo nor an outcome left `unknown` leaves a stale proposal marked on its card.
 A workbench flag is the one exception to the rules above, since the user asked for it.
 It returns a `dismissed` row to `pending` and clears its proposal, keeping the row's source.
-An asset with a fix stays fixed, and its card offers undo while the undo would not be refused as `edited-space faces`.
-So the suspects route gives each suspect showing `fixed` its fix's change id and that refusal, or none.
-It reads the Immich version for it once per listing, only where the page lists a fixed suspect.
-A read that fails is taken as below 4.0.0, the side that refuses, as the run takes it.
+An asset with a fix stays fixed, and its card offers undo.
+So the suspects route gives each suspect showing `fixed` its fix's change id.
 Restore returns `dismissed` suspects to `pending`, from the grid's dismissed filter, which reaches a photo with no face to flag from the workbench.
 Every source only adds suspects that an owner-scoped database read confirms.
 That means the key owner's image, visible on the timeline, not trashed, and with recorded dimensions.
@@ -2249,7 +2234,6 @@ Each asset is applied in order:
 
 1. Refuse it as `pending redraw` where its current change is not yet ready (Then Faces below).
    Refuse it as `not a suspect` where it is not in the queue, or the owner-scoped read that admits a suspect no longer confirms it.
-   Refuse it as `edited-space faces` where the rule below says so.
    Refuse it as `partner fixed` where its pair partner has a fix, read live, so a run holding both copies turns only the first.
    An undo is never refused as `partner fixed`, since it removes the asset's own fix rather than adding a second.
    An undo refuses an asset with no fix as `no fix`.
@@ -2296,46 +2280,23 @@ So it journals its own baseline and face ids, as its own row naming the change i
 Where the edits differ from the fix's after list, it refuses that asset as `changed` rather than overwriting them.
 
 **Faces in an edited space.**
-Each undo or apply reads the asset's faces, with their stored image sizes, from `asset_face` at its step 1.
-So it never depends on the store having seen them.
-Below 4.0.0, by the version the run reads at its start, a box detected after an edit is in that edit's space.
-An edit here is a crop, a rotate, or a mirror.
-Section 5 (Images) states that rule.
-On an asset with a current change, the journal decides each face's space rather than section 5's size test.
-A face the change journaled is taken as pre-edit, and so is a face drawn by hand, read from `asset_face."sourceType"`.
-Immich stores a hand-drawn face with the original image's size, so it is pre-edit whatever the journal holds.
-Below 4.0.0 no change is made over a face the size test places in an edited space.
-The test runs whenever the asset's live edits are not empty, and builds the asset's whole edit list.
-That list is the crop, rotate, and mirror edits in sequence, with the asset's size after them and the original image's EXIF-oriented size from `asset_exif`.
-Where the size test cannot tell, that face can be in an edited space.
+Immich 4.0 stores a detected face before the edits, so an apply or undo never refuses over a face.
+A face a 3.x detection stored after an edit stays in that edit's space.
+The 4.0 upgrade does not convert face boxes.
+So undoing a fix, or applying another turn, can leave such a face's box in a space that fits neither edit list.
+That holds for a face detected while the fix left the photo with an edit.
+Its crop is then cut wrong.
+A face detected after a fix that left no edit is placed correctly.
+So is a face where the undo restores the exact edits it was detected under.
+Section 5 (Images) places each face by its stored size, and where the size cannot tell, its crop is cut wrong.
+Only that case and an edit changed in Immich's own editor go unwarned.
 That is after a half-turn edit, or on a square or unsized photo.
 It is also after any edit list that leaves the photo's aspect unchanged within ln 0.005.
 Such a list is a mirror alone, a half turn with or without mirrors, or a crop that keeps the photo's shape.
 So is a crop to the turned shape followed by a quarter turn.
-So its crop is cut wrong with no warning, the gap section 5 already names, and the README states it.
-A face a person drew by hand in Immich is stored before the edits, with the original size, so it is pre-edit.
-A detected face it did not journal was stored after it, in the space of the asset's live edits.
-The tool's request or Immich's own action may have run that detection.
-That fails after a round trip in Immich's own editor, where the rotate is removed, faces are detected, and the same rotate returns.
-The change is then current again, so those faces are taken as edited although they were detected unedited.
-Their crops are cut wrong with no warning, and they refuse an apply or undo as `edited-space faces`.
-That gap is accepted over the size test's.
-The size test misjudges the journaled faces until Immich updates the asset's size.
-It also misjudges later faces for good, on a half turn or a square photo, which is the stronger reason to keep the journal.
-On an asset with no current change, the size test decides.
-A face it places in the edited space was stored after an edit made in Immich's own editor.
-Such a face, where the live edits hold any edit, is in a space no edit describes once they change again.
-So the undo, and any apply to that asset, is refused as `edited-space faces` while the asset holds one.
-The refusal names the faces, and the asset's link to Immich, whose own editor still makes the change.
-A run whose version read fails takes the version as below 4.0.0, the side that refuses.
-That happens in a dry run, or where `PEOPLEMERGE_ALLOW_UNTESTED_VERSION` lifts the version gate.
-On 4.0.0 and later a detected face goes ahead, and the confirmation warns that it was detected on an edited photo.
-That warning says nothing of a face added by hand.
-On 4.0.0 and later the tool treats a face added by hand like a detected one and goes ahead.
-Where Immich stores such a face there is unverified, and issue 37 tracks it.
-A face detected before an Immich upgrade from below 4.0.0 is read at the newer version, since Immich stores no detection version.
-The tool's own detection requests journal the version in `immich_job_requests`, but no rule reads it, so it decides no face's space.
-The README names that case.
+The README states that gap.
+The confirmation warns, without refusing, about assets that hold an edit and faces.
+The tool's own detection requests journal the version in `immich_job_requests`, but no rule reads it.
 
 ### Then Faces
 
@@ -2394,32 +2355,11 @@ That request is the newest live one that may have reached Immich, so a `simulate
 `GET /api/orientation/detection` answers the warning, which the merge confirmation reads.
 The detection confirmation says that machine-learning faces the new detection does not overlap are deleted with their person assignment.
 It counts the faces on named people that are at risk, manual faces included, so the count is an upper bound and reads "Up to".
-On a version below 4.0.0 it also warns, without refusing, about the assets that still have an edit, crop and mirror included.
-Most or all existing machine-learning faces on those assets are deleted.
-A photo whose fix left no edit at all is read unedited, so it is not counted.
-With no such photo the confirmation shows no such warning, and with only some it says how many of the photos it holds for.
-Where that warning shows, it says that the new boxes are stored in the edited space and show off their faces in Immich's own views.
-Where it does not, the undo note opens with the sentence saying the version is below 4.0.0 or could not be read.
-It says too that a fix leaving a crop, rotate, or mirror edit cannot be undone below 4.0.0 once Immich detects new faces there.
-Edits that cancel to no change, or no edit at all, leave the undo allowed.
-That note shows whenever the version is below 4.0.0.
-Those faces are in an edited space.
-A fix that leaves the photo with no edit can still be undone.
-A request whose version read fails warns as below 4.0.0 and journals no version.
+A request whose version read fails journals no version.
 
-**The crop rules learn the space of these faces from the journal.**
-Below 4.0.0, on an asset with a current change, the rule under Apply decides each face's space rather than section 5's size test.
-So section 5 (Images) cuts a face the change journaled from the unedited preview, transposed by the edit list's orientation.
-It cuts a face detected after the change from the edited preview as it is.
-That holds for a half turn and a square photo too, where the size test cannot tell.
-It also holds before Immich's job updates the asset's size, where the size test would read the old one.
-The face image route takes the version and the asset's edit fingerprint from the store's last assignments read (section 5, Database Reads).
-It reads the journal from `state.db`, so a crop makes no Immich call to decide the space.
-The space it decides is the preview the crop's cache key and ETag already name, so a 304 still answers with no Immich call.
-While that read recorded no version, a face keeps section 5's size test.
-On 4.0.0 and later the journal does not decide either.
-Such a face is pre-edit there, which the crop rules for 4.0 in #37 handle.
-After this phase, the workbench works on correct crops, outside the editor round trip that Apply names.
+After this phase, the workbench works on correct crops.
+The exception is a face a 3.x detection stored in an edited space.
+The size test places it and can place it wrong (see Faces in an edited space).
 
 The asset proxy serves an asset whose current change is not yet ready with `Cache-Control: no-cache`.
 It does so for a day after that change's `ready_at` too, the proxy's own cache lifetime.
@@ -2454,7 +2394,7 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only.
 | Route | Answer |
 | --- | --- |
 | `POST /api/orientation/clip`, `GET /api/orientation/clip`, `POST /api/orientation/clip/stop` | Start, read, and stop the CLIP scan, as section 14, CLIP Detector, State and routes, states |
-| `GET /api/orientation/suspects?source=&status=&faces=&limit=&offset=` | `{total, counts, suspects}`, each suspect with its asset's size, edits in order, edit fingerprint, face count from `asset_face`, source, pair, proposed turn, confidence, and status. `paired` says whether either copy's row links a pair, and `proposal_current` whether the live edits are those the proposed turn was computed against. The status includes `fixed` and `partner fixed`. A suspect showing `fixed` also has `undo`: its fix's change id, and the reason its undo would be refused as `edited-space faces`, or `null`. Any other suspect has `undo` `null`. `source` is `duplicates`, `clip`, `import`, `search`, or `flag`, `status` is one of the four statuses, and `faces` is `any` (the default), `at-most-one`, or `none`. `limit` is 1 to 500 with a default of 100. Suspects sort by source in that order, then by confidence descending with none last. `counts` holds each source's and each status's count over the whole queue. Only rows whose asset the owner-scoped read still admits are listed or counted, so a trashed photo leaves the grid until it is restored |
+| `GET /api/orientation/suspects?source=&status=&faces=&limit=&offset=` | `{total, counts, suspects}`, each suspect with its asset's size, edits in order, edit fingerprint, face count from `asset_face`, source, pair, proposed turn, confidence, and status. `paired` says whether either copy's row links a pair, and `proposal_current` whether the live edits are those the proposed turn was computed against. The status includes `fixed` and `partner fixed`. A suspect showing `fixed` also has `undo`: its fix's change id. Any other suspect has `undo` `null`. `source` is `duplicates`, `clip`, `import`, `search`, or `flag`, `status` is one of the four statuses, and `faces` is `any` (the default), `at-most-one`, or `none`. `limit` is 1 to 500 with a default of 100. Suspects sort by source in that order, then by confidence descending with none last. `counts` holds each source's and each status's count over the whole queue. Only rows whose asset the owner-scoped read still admits are listed or counted, so a trashed photo leaves the grid until it is restored |
 | `POST /api/orientation/scan` | `{source: "duplicates"}` runs the duplicate scan and answers `{pairs, added, updated, kept, unscored, error}`. 409 while a scan runs |
 | `POST /api/orientation/search` | `{prompt, limit}` runs a smart search and answers `{results, rejected, added, updated, kept}`. A 400 from Immich answers 502 with its reason |
 | `GET /api/orientation/schedule` | `{interval_hours, next_run_at, running, last}`. `next_run_at` is `null` when the interval is 0, and `last` is `null` before any tick. Otherwise `last` is `{started_at, finished_at, outcome, reason, busy_check, steps}`, with `outcome` one of `ran`, `skipped`, or `failed`. `steps` is `{duplicates, search, clip}` for a tick that ran. It is `{}` for a skipped tick. A tick failed by a duplicate scan, search, database read, or Immich error holds each step and search preset that finished. The `clip` step never fails a tick. Any other failure holds `{}`. `duplicates` is the scan's answer or `{skipped: reason}`. `search` lists `{prompt, results, rejected, added, updated, kept}` for each preset. `clip` is the CLIP scan's state document or `{skipped: reason}`. Times are ISO 8601 in UTC. It answers while the tab is unconfigured |

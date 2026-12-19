@@ -4,6 +4,12 @@ Find and merge similar people in Immich using face-embedding distance.
 
 ## Release History
 
+- Version 0.2:
+  - Supports Immich 4.0.0 only, and drops support for Immich 3.x.
+  - Tested against Immich 4.0.0, on the PostgreSQL 19 and 14 images.
+  - A later Immich version is refused for live changes until it is tested, or until you set `PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true`.
+  - A deployment on Immich 3.x stays on the last 0.1 release.
+
 - Version 0.1:
   - First release.
   - Finds every person and loose face within a chosen distance of one person, using Immich's face embeddings.

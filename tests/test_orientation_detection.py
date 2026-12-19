@@ -57,11 +57,11 @@ def jobs(stub: StubImmich) -> list[list[str]]:
 def test_the_fixed_list_shows_each_fix_with_its_faces_counts_and_readiness(tmp_path: Path) -> None:
     """A face detected after the fix is listed and counted, but is not one the fix journaled."""
     stub = make_stub(A, B, C)
-    stub.assets[A].face_sizes = {FACE_1: (400, 300), FACE_2: (400, 300)}
+    stub.assets[A].face_ids = {FACE_1, FACE_2}
     stub.assets[A].named_faces = {FACE_2}
     harness = fixed(tmp_path, A, wire=Wire(stub))
     harness.suspect(B)
-    stub.assets[A].face_sizes[FACE_3] = (300, 400)
+    stub.assets[A].face_ids.add(FACE_3)
     stub.assets[A].named_faces.add(FACE_3)
     listing = harness.queue.fixed(10, 0)
     assert listing["total"] == 1
@@ -160,7 +160,7 @@ def test_a_live_request_is_journaled_pending_then_sent_with_the_version(tmp_path
         "name": "refresh-faces",
         "asset_ids": [B, A],
         "mode": "live",
-        "immich_version": "3.4.2",
+        "immich_version": "4.0.0",
         "outcome": "sent",
         "detail": None,
     }
@@ -292,8 +292,8 @@ def test_a_refusal_names_twenty_assets_and_counts_the_rest(tmp_path: Path) -> No
 @pytest.mark.parametrize(
     ("permissions", "version", "reason"),
     [
-        (None, "3.4.2", "permissions could not be read"),
-        (["asset.edit.get", "asset.edit.create", "asset.edit.delete", "asset.update"], "3.4.2", "lacks job.create"),
+        (None, "4.0.0", "permissions could not be read"),
+        (["asset.edit.get", "asset.edit.create", "asset.edit.delete", "asset.update"], "4.0.0", "lacks job.create"),
         (["job.create"], "9.0.0", "Immich 9.0.0 is outside"),
         (["job.create"], None, "could not be read"),
     ],
@@ -328,7 +328,7 @@ def test_a_dry_run_is_allowed_on_any_version_and_sends_nothing(tmp_path: Path, v
     (row,) = harness.queue.refresh_faces([A])
     assert (row["mode"], row["outcome"], row["immich_version"]) == ("dry_run", "simulated", version)
     assert jobs(harness.stub) == []
-    harness.dry_run, harness.permissions, harness.version = False, ["all"], "3.4.2"
+    harness.dry_run, harness.permissions, harness.version = False, ["all"], "4.0.0"
     assert only(harness.undo(A))["outcome"] == "verified"
 
 
@@ -392,8 +392,8 @@ def test_the_request_is_refused_with_409_while_a_run_is_active(tmp_path: Path) -
 
 
 def test_a_request_left_pending_becomes_unknown_at_startup(tmp_path: Path) -> None:
-    pending = state.journal_job_request(tmp_path, "refresh-faces", [A], "live", "3.4.2", "pending")
-    sent = state.journal_job_request(tmp_path, "refresh-faces", [B], "live", "3.4.2", "sent")
+    pending = state.journal_job_request(tmp_path, "refresh-faces", [A], "live", "4.0.0", "pending")
+    sent = state.journal_job_request(tmp_path, "refresh-faces", [B], "live", "4.0.0", "sent")
     RunManager(tmp_path, [APPLY, UNDO])
     first, second = state.job_requests(tmp_path, [pending, sent])
     assert (first.outcome, first.detail) == ("unknown", "interrupted before Immich answered")

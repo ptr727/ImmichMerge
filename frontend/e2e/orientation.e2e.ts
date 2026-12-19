@@ -256,18 +256,9 @@ test.describe("Orientation tab", () => {
     await expect(confirm.getByRole("img", { name: /turned 90° clockwise$/ })).toBeVisible();
   });
 
-  test("says why a fix cannot be undone, and simulates the undo of one that can", async ({ page }) => {
+  test("simulates the undo of a fix", async ({ page }) => {
     await openOrientation(page, SMALL);
     await orientationFilter(page, "Status", /^Fixed/);
-
-    // Immich detected a face on photo 16 after its fix, so its undo is refused with the reason and the photo's Immich link.
-    const refused = suspectCard(page, 16);
-    await expect(refused.getByRole("button", { name: "Undo fix" })).toHaveCount(0);
-    await refused.getByRole("button", { name: "Undo refused" }).click();
-    const note = page.getByTestId("orientation-note");
-    await expect(note).toContainText("Undo is refused. Faces stored on the edited photo");
-    await expect(note).toContainText(`/photos/${orientationAsset(16)}`);
-    await expect(refused.getByRole("link", { name: "Open in Immich" })).toHaveAttribute("href", new RegExp(`/photos/${orientationAsset(16)}$`));
 
     await suspectCard(page, 8).getByRole("button", { name: "Undo fix" }).click();
     const dialog = page.getByRole("dialog", { name: "Confirm undo" });
@@ -412,8 +403,6 @@ test.describe("Orientation tab", () => {
     await expect(dialog.getByTestId("detection-mode")).toHaveAttribute("data-mode", "dry_run");
     await expect(dialog.getByTestId("contact-sheet")).toHaveAttribute("data-count", "2");
     await expect(dialog.locator('[data-warning="deleted"]')).toContainText("No face on these photos sits on a named person.");
-    await expect(dialog.locator('[data-warning="below-4"]')).toContainText("most or all existing machine-learning faces on these photos are deleted");
-    await expect(dialog.locator('[data-warning="undo"]')).toContainText("A fix that leaves the photo with no edit, or edits that cancel out, can still be undone.");
     const send = dialog.getByRole("button", { name: "Simulate detecting faces on 2 photos" });
     await expect(send).toBeDisabled();
     await dialog.getByRole("checkbox", { name: "Each photo above is upright" }).check();

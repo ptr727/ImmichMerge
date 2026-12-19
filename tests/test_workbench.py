@@ -16,7 +16,6 @@ from synthetic import Corpus
 
 from immich_people_merge.face_store import (
     AssetEdit,
-    AssignmentPrefetch,
     AssignmentSnapshot,
     FaceSnapshot,
     FaceSource,
@@ -24,17 +23,13 @@ from immich_people_merge.face_store import (
     FixtureSource,
     PersonRecord,
 )
-from immich_people_merge.fingerprint import edits_fingerprint
 from immich_people_merge.immich_client import ImmichClient
-from immich_people_merge.state import EditChange
 from immich_people_merge.workbench import (
     NotLoading,
     NotReady,
     Searched,
     UnknownIdError,
     Workbench,
-    journal_space,
-    journaled_faces,
 )
 
 
@@ -368,71 +363,6 @@ def test_a_faces_rotate_edit_is_read_at_load_and_follows_every_refresh(corpus: C
     # A reader still holding the earlier snapshot sees that read's faces and edits together.
     assert published.face(face_id).edit == edit
     assert all(row.edit is None for row in bench.person_faces(person, limit=10_000).faces)
-
-
-@pytest.mark.parametrize(
-    ("version", "decides"),
-    [("3.4.2", True), ("3.99.0", True), ("4.0.0", False), ("4.1.0", False), (None, False), ("garbled", False)],
-)
-def test_the_journal_fingerprint_follows_the_assignments_read_and_its_version(
-    corpus: Corpus, version: str | None, decides: bool
-) -> None:
-    face_id = corpus.faces.face_ids[0]
-    asset_id = corpus.faces.assets[int(corpus.faces.face_asset[0])].id
-    journaled = replace(corpus.assignments, edit_fingerprints={asset_id: "print"}, immich_version=version)
-    source = FixtureSource(corpus.faces, journaled)
-    bench = Workbench(source)
-    assert bench.load().state == "ready"
-    expected = "print" if decides else None
-    assert bench.face(face_id).journal_fingerprint == expected
-    assert bench.asset_faces(asset_id).journal_fingerprint == expected
-    other = next(asset.id for asset in corpus.faces.assets if asset.id != asset_id)
-    assert bench.asset_faces(other).journal_fingerprint is None
-    person = corpus.assignments.face_person[face_id]
-    assert person is not None
-    rows = bench.person_faces(person, limit=10_000).faces
-    assert all(row.journal_fingerprint == (expected if row.asset_id == asset_id else None) for row in rows)
-    source.assignments = corpus.assignments
-    bench.refresh()
-    assert bench.face(face_id).journal_fingerprint is None
-    assert bench.asset_faces(asset_id).journal_fingerprint is None
-
-
-def change(
-    change_id: int, after: list[dict[str, object]], face_ids: list[str], outcome: str = "verified"
-) -> EditChange:
-    return EditChange(
-        change_id, None, "2026-01-01T00:00:00+00:00", "a", "live", [], after, None, None, face_ids, outcome, None, None
-    )
-
-
-def test_journaled_faces_are_those_of_the_newest_landed_change_matching_the_edits() -> None:
-    turned = [{"action": "rotate", "parameters": {"angle": 90}}]
-    halved = [{"action": "rotate", "parameters": {"angle": 180}}]
-    changes = [
-        change(5, turned, ["refused"], "refused"),
-        change(4, halved, ["half"]),
-        change(3, turned, ["newest"], "interrupted"),
-        change(2, turned, ["older"]),
-    ]
-    assert journaled_faces(changes, edits_fingerprint(turned)) == {"newest"}
-    assert journaled_faces(changes, edits_fingerprint(halved)) == {"half"}
-    assert journaled_faces(changes, edits_fingerprint([])) is None
-    assert journaled_faces([], edits_fingerprint(turned)) is None
-
-
-def test_the_journal_space_is_unedited_for_a_journaled_face_and_edited_for_a_later_one() -> None:
-    assert journal_space("f1", frozenset({"f1"})) == "unedited"
-    assert journal_space("f2", frozenset({"f1"})) == "edited"
-    assert journal_space("f2", frozenset()) == "edited"
-    assert journal_space("f1", None) is None
-
-
-def test_the_journal_space_is_unedited_for_a_hand_drawn_face_whatever_the_journal_holds() -> None:
-    assert journal_space("f2", frozenset({"f1"}), manual=True) == "unedited"
-    assert journal_space("f2", frozenset(), manual=True) == "unedited"
-    assert journal_space("f1", frozenset({"f1"}), manual=True) == "unedited"
-    assert journal_space("f2", None, manual=True) is None
 
 
 def test_refresh_rereads_without_searching(corpus: Corpus) -> None:
@@ -983,206 +913,3 @@ def test_a_face_set_that_never_settles_ends_in_the_error_state(corpus: Corpus) -
     assert status.error is not None
     assert "kept changing" in status.error
     assert source.face_loads == 3
-
-
-class SlowLookupSource:
-    """A prefetching source whose lookup blocks until released, as a slow or unreachable Immich does."""
-
-    def __init__(self, inner: FaceSource, entered: threading.Event, release: threading.Event) -> None:
-        self.inner = inner
-        self.entered = entered
-        self.release = release
-        self.reads: list[AssignmentPrefetch | None] = []
-        self.armed = False
-
-    def load_faces(self, checkpoint: Callable[[], None], expect: Callable[[int], None] | None = None) -> FaceSnapshot:
-        return self.inner.load_faces(checkpoint, expect)
-
-    def load_faces_by_id(self, face_ids: Sequence[str]) -> FaceSnapshot:
-        return self.inner.load_faces_by_id(face_ids)
-
-    def load_person_faces(self, person_ids: Sequence[str]) -> Mapping[str, Sequence[str]]:
-        return self.inner.load_person_faces(person_ids)
-
-    def prefetch_assignments(self) -> AssignmentPrefetch:
-        if self.armed:
-            self.entered.set()
-            assert self.release.wait(10)
-        return AssignmentPrefetch(["asset-1"], "3.4.2")
-
-    def load_assignments(self, prefetched: AssignmentPrefetch | None = None) -> AssignmentSnapshot:
-        self.reads.append(prefetched)
-        return self.inner.load_assignments()
-
-
-def test_a_slow_lookup_does_not_hold_the_lock_and_its_answer_reaches_the_read(corpus: Corpus) -> None:
-    entered, release = threading.Event(), threading.Event()
-    source = SlowLookupSource(FixtureSource(corpus.faces, corpus.assignments), entered, release)
-    bench = Workbench(source)
-    assert bench.load().state == "ready"
-    source.reads.clear()
-    source.armed = True
-    anchor = corpus.largest_person[0]
-    searches = [threading.Thread(target=bench.search, args=(anchor, 0.6)) for _ in range(2)]
-    for thread in searches:
-        thread.start()
-    try:
-        assert entered.wait(10)
-        done = threading.Event()
-
-        def other_route() -> None:
-            bench.people()
-            done.set()
-
-        threading.Thread(target=other_route).start()
-        assert done.wait(5), "the lookup holds the workbench lock"
-        assert source.reads == []
-    finally:
-        release.set()
-        for thread in searches:
-            thread.join(10)
-    assert source.reads == [AssignmentPrefetch(["asset-1"], "3.4.2")] * 2
-
-
-class OrderedLookupSource(SlowLookupSource):
-    """A source whose first lookup stalls and answers an older journal than the second."""
-
-    def __init__(self, inner: FaceSource, entered: threading.Event, release: threading.Event) -> None:
-        super().__init__(inner, entered, release)
-        self.lookups = 0
-        self.second_applied = threading.Event()
-
-    def prefetch_assignments(self) -> AssignmentPrefetch:
-        if not self.armed:
-            return AssignmentPrefetch([], None)
-        self.lookups += 1
-        if self.lookups == 1:
-            self.entered.set()
-            assert self.release.wait(10)
-            return AssignmentPrefetch(["old"], None, 1)
-        return AssignmentPrefetch(["new"], None, 2)
-
-    def load_assignments(self, prefetched: AssignmentPrefetch | None = None) -> AssignmentSnapshot:
-        if prefetched is not None and prefetched.journaled == ["new"]:
-            self.second_applied.set()
-        return super().load_assignments(prefetched)
-
-
-def test_a_read_that_waited_does_not_apply_lookups_older_than_the_last_read(corpus: Corpus) -> None:
-    entered, release = threading.Event(), threading.Event()
-    source = OrderedLookupSource(FixtureSource(corpus.faces, corpus.assignments), entered, release)
-    bench = Workbench(source)
-    assert bench.load().state == "ready"
-    source.reads.clear()
-    source.armed = True
-    first = threading.Thread(target=bench.refresh)
-    first.start()
-    try:
-        assert entered.wait(10)
-        bench.refresh()
-        assert source.second_applied.is_set()
-    finally:
-        release.set()
-        first.join(10)
-    assert source.reads == [AssignmentPrefetch(["new"], None, 2)] * 2
-
-
-class DescendingLookupSource(SlowLookupSource):
-    """A source whose each lookup answers an older journal read than the one before."""
-
-    def __init__(self, inner: FaceSource) -> None:
-        super().__init__(inner, threading.Event(), threading.Event())
-        self.lookups = 0
-
-    def prefetch_assignments(self) -> AssignmentPrefetch:
-        self.lookups += 1
-        return AssignmentPrefetch([f"lookup-{self.lookups}"], None, 10 - self.lookups)
-
-
-def test_a_load_records_its_lookups_so_a_later_read_with_older_ones_reuses_them(corpus: Corpus) -> None:
-    source = DescendingLookupSource(FixtureSource(corpus.faces, corpus.assignments))
-    bench = Workbench(source)
-    assert bench.load().state == "ready"
-    bench.refresh()
-    assert [read.journaled for read in source.reads if read is not None] == [["lookup-1"], ["lookup-1"]]
-
-
-class AscendingLookupSource(DescendingLookupSource):
-    """A source whose each lookup answers a newer journal read than the one before."""
-
-    def prefetch_assignments(self) -> AssignmentPrefetch:
-        self.lookups += 1
-        return AssignmentPrefetch([f"lookup-{self.lookups}"], None, self.lookups)
-
-
-def test_a_read_that_met_a_loading_store_takes_its_lookups_again_once_ready(
-    corpus: Corpus, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source = AscendingLookupSource(FixtureSource(corpus.faces, corpus.assignments))
-    bench = Workbench(source)
-    assert bench.load().state == "ready"
-    source.reads.clear()
-    real_prefetch = bench._prefetch
-    calls: list[int] = []
-
-    def raced_prefetch() -> AssignmentPrefetch | None:
-        calls.append(1)
-        if len(calls) == 1:
-            return None
-        assert not bench._lock.locked()
-        return real_prefetch()
-
-    monkeypatch.setattr(bench, "_prefetch", raced_prefetch)
-    bench.refresh()
-    assert len(calls) == 2
-    assert source.lookups == 2
-    assert [read.journaled for read in source.reads if read is not None] == [["lookup-2"]]
-
-
-def test_a_read_on_a_store_that_is_not_ready_is_refused_without_taking_lookups(corpus: Corpus) -> None:
-    source = AscendingLookupSource(FixtureSource(corpus.faces, corpus.assignments))
-    bench = Workbench(source)
-    refused: list[type[BaseException]] = []
-
-    def read() -> None:
-        for call in (lambda: bench.search(corpus.largest_person[0], 0.6), lambda: bench.merge_view([], [])):
-            try:
-                call()
-            except NotReady:
-                refused.append(NotReady)
-
-    thread = threading.Thread(target=read, daemon=True)
-    thread.start()
-    thread.join(10)
-    assert not thread.is_alive(), "a read on a store that is not ready did not return"
-    assert refused == [NotReady, NotReady]
-    assert source.lookups == 0
-
-
-def test_a_read_that_found_the_store_ready_takes_its_lookups_once(corpus: Corpus) -> None:
-    source = AscendingLookupSource(FixtureSource(corpus.faces, corpus.assignments))
-    bench = Workbench(source)
-    assert bench.load().state == "ready"
-    assert source.lookups == 1
-    bench.refresh()
-    assert source.lookups == 2
-
-
-def test_a_read_retakes_its_lookups_at_most_once(corpus: Corpus, monkeypatch: pytest.MonkeyPatch) -> None:
-    source = AscendingLookupSource(FixtureSource(corpus.faces, corpus.assignments))
-    bench = Workbench(source)
-    assert bench.load().state == "ready"
-    source.reads.clear()
-    calls: list[int] = []
-
-    def empty_prefetch() -> AssignmentPrefetch | None:
-        calls.append(1)
-        return None
-
-    monkeypatch.setattr(bench, "_prefetch", empty_prefetch)
-    thread = threading.Thread(target=bench.refresh, daemon=True)
-    thread.start()
-    thread.join(10)
-    assert not thread.is_alive(), "the retake did not stop"
-    assert len(calls) == 2
-    assert [read.journaled for read in source.reads if read is not None] == [["lookup-1"]]

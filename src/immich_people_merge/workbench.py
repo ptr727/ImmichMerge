@@ -5,8 +5,7 @@ FastAPI runs its sync endpoints on a thread pool, so every access to either goes
 """
 
 import threading
-from collections.abc import Callable, Collection, Generator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Literal, Protocol, cast
@@ -19,17 +18,11 @@ from immich_people_merge.face_store import (
     LOOSE,
     AssetEdit,
     AssetRecord,
-    AssignmentPrefetch,
     AssignmentSnapshot,
     FaceSource,
     FaceStore,
     PersonRecord,
-    PrefetchingSource,
 )
-from immich_people_merge.fingerprint import edits_fingerprint
-from immich_people_merge.media import Space
-from immich_people_merge.state import EditChange
-from immich_people_merge.tested_versions import stores_pre_edit
 
 State = Literal["unconfigured", "loading", "ready", "error", "cancelled"]
 NamedFilter = Literal["named", "unnamed", "all"]
@@ -100,7 +93,6 @@ class FaceRow:
     image_height: int
     photo_date: datetime
     edit: AssetEdit | None
-    journal_fingerprint: str | None = None
 
 
 @dataclass(frozen=True)
@@ -120,7 +112,6 @@ class AssetFaces:
     photo_date: datetime
     faces: tuple[AssetFace, ...]
     edit: AssetEdit | None
-    journal_fingerprint: str | None = None
 
 
 @dataclass(frozen=True)
@@ -166,7 +157,7 @@ class MergeView:
 
 @dataclass(frozen=True)
 class _Lookup:
-    """Face and asset ids with their boxes, sizes, dates, edits, and journal fingerprints, read without the lock.
+    """Face and asset ids with their boxes, sizes, dates, and edits, read without the lock.
 
     A refresh publishes a new one whole, so a reader never pairs one read's faces with another read's edits.
     """
@@ -179,13 +170,12 @@ class _Lookup:
     assets: list[AssetRecord]
     asset_index: dict[str, int]
     asset_edits: Mapping[str, AssetEdit]
-    journal_fingerprints: Mapping[str, str]
 
     def face(self, face_id: str) -> FaceRow:
         row = self.face_index.get(face_id)
         if row is None:
             raise UnknownIdError(face_id)
-        return _face_row(self, face_id, row, self.journal_fingerprints)
+        return _face_row(self, face_id, row)
 
 
 @dataclass(frozen=True)
@@ -212,7 +202,6 @@ class Workbench:
     def __init__(self, source: FaceSource | None = None, unconfigured_reason: str | None = None) -> None:
         self._source = source
         self._lock = threading.Lock()
-        self._prefetch_applied: AssignmentPrefetch | None = None
         self._transition = threading.Lock()
         self._settled = threading.Event()
         self._thread: threading.Thread | None = None
@@ -311,13 +300,12 @@ class Workbench:
         with self._lock:
             pass
         try:
-            store, prefetched = self._load_store(checkpoint, expect)
+            store = self._load_store(checkpoint, expect)
             checkpoint()
             engine = CandidateEngine(store)
             with self._lock:
                 checkpoint()
                 self._store, self._engine = store, engine
-                self._current_prefetch(prefetched)
                 self._derived_generation = -1
                 self._index_faces(store)
                 with self._transition:
@@ -334,14 +322,11 @@ class Workbench:
             self._set_state(state, error)
             self._settled.set()
 
-    def _load_store(
-        self, checkpoint: Callable[[], None], expect: Callable[[int], None]
-    ) -> tuple[FaceStore, AssignmentPrefetch | None]:
+    def _load_store(self, checkpoint: Callable[[], None], expect: Callable[[int], None]) -> FaceStore:
         """Read the faces, then the assignments, and reconcile them: Immich keeps changing between the two reads.
 
         The store is built with every face loose and no people, then reconciled against the real assignments. Where
         the faces added since the faces read exceed the spare rows, the whole load runs again, a few times at most.
-        It answers the lookups the assignments were read with, for the caller to record when it publishes the store.
         """
         assert self._source is not None
         for _ in range(LOAD_ATTEMPTS):
@@ -349,16 +334,12 @@ class Workbench:
             checkpoint()
             store = FaceStore(faces, AssignmentSnapshot([], dict.fromkeys(faces.face_ids)))
             del faces
-            if isinstance(self._source, PrefetchingSource):
-                prefetched = self._source.prefetch_assignments()
-                assignments = self._source.load_assignments(prefetched)
-            else:
-                prefetched, assignments = None, self._source.load_assignments()
+            assignments = self._source.load_assignments()
             checkpoint()
             if self._reconcile(store, assignments) is not None:
                 # The provisional assignments are not a change a reader saw, so a fresh store starts at 0.
                 store.assignment_generation = 0
-                return store, prefetched
+                return store
             # The next read starts only after this matrix is freed, so two full matrices never coexist.
             del store
         raise RuntimeError(f"The face set kept changing during {LOAD_ATTEMPTS} loads")
@@ -406,7 +387,6 @@ class Workbench:
             store.assets,
             self._asset_index,
             store.asset_edits,
-            journal_fingerprints(store),
         )
 
     def _release(self) -> None:
@@ -422,54 +402,8 @@ class Workbench:
         self._is_named = np.empty(0, dtype=np.bool_)
         self._is_hidden = np.empty(0, dtype=np.bool_)
 
-    def _prefetch(self) -> AssignmentPrefetch | None:
-        """The lookups an assignments read needs outside Postgres. The caller holds no lock while it runs.
-
-        They reach the journal and Immich, which can be slow, so a read takes them before it takes the lock.
-        A read that finds the store not ready takes none, since it is refused at once.
-        """
-        if self._state != "ready" or not isinstance(self._source, PrefetchingSource):
-            return None
-        return self._source.prefetch_assignments()
-
-    @contextmanager
-    def _locked_prefetch(self) -> Generator[AssignmentPrefetch | None]:
-        """Take the lookups outside the lock, then hold the lock for the read they belong to.
-
-        A read that found the store loading took none. If the load published before this read got the lock,
-        the lookups the load recorded may be older than this read. They are then taken again once, outside the lock.
-        A read that finds the store not ready still takes none and is refused under the lock.
-        """
-        for attempt in range(2):
-            taken = self._prefetch()
-            with self._lock:
-                if (
-                    attempt == 0
-                    and taken is None
-                    and self._state == "ready"
-                    and isinstance(self._source, PrefetchingSource)
-                ):
-                    continue
-                yield taken
-                return
-
-    def _current_prefetch(self, taken: AssignmentPrefetch | None) -> AssignmentPrefetch | None:
-        """The lookups to read with: the given ones, unless a read already applied lookups of a newer journal read.
-
-        A read that waited for the lock may hold lookups the journal has since moved past. Caller holds the lock.
-        """
-        applied = self._prefetch_applied
-        if taken is None:
-            return applied
-        if applied is not None and taken.sequence < applied.sequence:
-            return applied
-        self._prefetch_applied = taken
-        return taken
-
-    def _reread(self, store: FaceStore, taken: AssignmentPrefetch | None) -> bool:
+    def _reread(self, store: FaceStore) -> bool:
         """Re-read the assignments and bring the face set up to date. Caller holds the lock.
-
-        `taken` is what `_prefetch` answered before the lock was taken.
 
         New faces are fetched by id and appended, vanished faces are swap-removed, and then the assignments are
         applied. Where the new faces exceed the spare rows, the store is released and a background reload starts,
@@ -477,10 +411,7 @@ class Workbench:
         """
         assert self._source is not None
         source = self._source
-        prefetched = self._current_prefetch(taken)
-        assignments = (
-            source.load_assignments(prefetched) if isinstance(source, PrefetchingSource) else source.load_assignments()
-        )
+        assignments = source.load_assignments()
         changed = self._reconcile(store, assignments)
         if changed is None:
             self._release()
@@ -490,9 +421,7 @@ class Workbench:
         if changed:
             self._index_faces(store)
         elif self._lookup is not None and self._lookup.asset_edits is not store.asset_edits:
-            self._lookup = replace(
-                self._lookup, asset_edits=store.asset_edits, journal_fingerprints=journal_fingerprints(store)
-            )
+            self._lookup = replace(self._lookup, asset_edits=store.asset_edits)
         if store.assignment_generation != self._status.assignment_generation:
             with self._transition:
                 self._publish(store)
@@ -531,9 +460,9 @@ class Workbench:
         if self._state in ("error", "cancelled"):
             self.start()
             return self._status
-        with self._locked_prefetch() as taken:
+        with self._lock:
             store, _ = self._ready()
-            self._reread(store, taken)
+            self._reread(store)
             del store
             return self._status
 
@@ -545,9 +474,9 @@ class Workbench:
         The `face_ids` of each person named in `every_face_of` is read from the source and holds the faces the store
         leaves out. Every other person's `face_ids` is its store faces, which need no source read of their own.
         """
-        with self._locked_prefetch() as taken:
+        with self._lock:
             store, _ = self._ready()
-            if self._reread(store, taken):
+            if self._reread(store):
                 del store
                 raise NotReady(self._state, self._error)
             rows = {pid: store.person_index[pid] for pid in person_ids if pid in store.person_index}
@@ -577,9 +506,9 @@ class Workbench:
 
     def search(self, anchor_id: str, cap: float) -> Searched:
         """Re-read assignments and search, as one step, so the answer matches Immich as of this call."""
-        with self._locked_prefetch() as taken:
+        with self._lock:
             store, engine = self._ready()
-            if self._reread(store, taken):
+            if self._reread(store):
                 del store, engine
                 raise NotReady(self._state, self._error)
             try:
@@ -687,18 +616,14 @@ class Workbench:
                 keys = times
             order = np.lexsort((rows, keys))
             page = rows[order][:limit]
-            journal = journal_fingerprints(store)
             return PersonFaces(
                 person_id,
                 int(rows.size),
-                tuple(_face_row(store, store.face_ids[int(row)], int(row), journal) for row in page),
+                tuple(_face_row(store, store.face_ids[int(row)], int(row)) for row in page),
             )
 
     def asset_faces(self, asset_id: str) -> AssetFaces:
-        """Every face on an asset with its person, including loose faces, the asset's edits, and its fingerprint.
-
-        The fingerprint is the asset's journal fingerprint, as `FaceRow` carries it.
-        """
+        """Every face on an asset with its person, including loose faces, and the asset's edits."""
         with self._lock:
             store, _ = self._ready()
             asset_row = self._asset_index.get(asset_id)
@@ -725,7 +650,6 @@ class Workbench:
                 store.assets[asset_row].local_datetime,
                 tuple(faces),
                 store.asset_edits.get(asset_id),
-                journal_fingerprints(store).get(asset_id),
             )
 
     def _lookup_or_raise(self) -> _Lookup:
@@ -735,60 +659,15 @@ class Workbench:
         return lookup
 
     def face(self, face_id: str) -> FaceRow:
-        """One face's asset, box, image size, its asset's edits, and its asset's journal fingerprint.
+        """One face's asset, box, image size, and its asset's edits.
 
-        It reads an immutable snapshot, so it never waits for a search. Both are as of the last assignments read.
+        It reads an immutable snapshot, so it never waits for a search. They are as of the last assignments read.
         """
         return self._lookup_or_raise().face(face_id)
 
     def has_asset(self, asset_id: str) -> bool:
         """Whether the store holds the asset. Like `face`, it never takes the lock."""
         return asset_id in self._lookup_or_raise().asset_index
-
-
-def journal_fingerprints(store: FaceStore) -> Mapping[str, str]:
-    """The edit fingerprints of the journaled assets whose crops the journal decides (docs/DESIGN.md section 14).
-
-    The journal decides only below 4.0.0, by the version the last assignments read recorded. Where that read
-    recorded no version, no asset is decided, so each face keeps section 5's size test.
-    """
-    if stores_pre_edit(store.immich_version) is not False:
-        return {}
-    return store.edit_fingerprints
-
-
-def matching_change(changes: Sequence[EditChange], fingerprint: str) -> EditChange | None:
-    """The newest landed change whose after list has the given edit fingerprint, or None where none has.
-
-    `changes` is one asset's changes newest first. With the fingerprint of the asset's edits, the result is its
-    current change (docs/DESIGN.md section 14, Apply), which `orientation.current_change` reads through here.
-    """
-    return next(
-        (change for change in changes if change.landed and edits_fingerprint(change.after) == fingerprint), None
-    )
-
-
-def journaled_faces(changes: Sequence[EditChange], fingerprint: str) -> frozenset[str] | None:
-    """The faces the asset's current change journaled, or None where the asset has no current change.
-
-    `fingerprint` is that of the asset's edits, as the last assignments read recorded it.
-    """
-    return journaled_by(matching_change(changes, fingerprint))
-
-
-def journaled_by(current: EditChange | None) -> frozenset[str] | None:
-    """The faces a current change journaled, or None where there is no current change, as `journal_space` takes them."""
-    return None if current is None else frozenset(current.face_ids)
-
-
-def journal_space(face_id: str, journaled: Collection[str] | None, *, manual: bool = False) -> Space | None:
-    """The space the journal puts a face in: unedited where the change journaled it or it is hand-drawn, else edited.
-
-    None where the journal does not decide, so the face keeps section 5's size test.
-    """
-    if journaled is None:
-        return None
-    return "unedited" if manual or face_id in journaled else "edited"
 
 
 def _name_key(person: PersonRecord, row: int) -> tuple[str, str, int]:
@@ -810,11 +689,8 @@ class _FaceRows(Protocol):
     def asset_edits(self) -> Mapping[str, AssetEdit]: ...
 
 
-def _face_row(rows: _FaceRows, face_id: str, row: int, journal: Mapping[str, str]) -> FaceRow:
-    """The one place a `FaceRow` is built, so every reader of a face sees the same fields.
-
-    `journal` is the journal fingerprints `journal_fingerprints` gives for the same read as `rows`.
-    """
+def _face_row(rows: _FaceRows, face_id: str, row: int) -> FaceRow:
+    """The one place a `FaceRow` is built, so every reader of a face sees the same fields."""
     asset = rows.assets[int(rows.face_asset[row])]
     box = rows.boxes[row]
     return FaceRow(
@@ -825,7 +701,6 @@ def _face_row(rows: _FaceRows, face_id: str, row: int, journal: Mapping[str, str
         image_height=int(rows.image_sizes[row][1]),
         photo_date=asset.local_datetime,
         edit=rows.asset_edits.get(asset.id),
-        journal_fingerprint=journal.get(asset.id),
     )
 
 

@@ -27,7 +27,7 @@ function fixedAsset(n: number, patch: Partial<FixedAsset> = {}): FixedAsset {
 }
 
 function row(n: number, assetIds: string[], outcome: JobRequest["outcome"], detail: string | null = null): JobRequest {
-  return { id: n, created_at: "2026-01-01T00:00:00+00:00", name: "refresh-faces", asset_ids: assetIds, mode: "live", immich_version: "3.4.2", outcome, detail };
+  return { id: n, created_at: "2026-01-01T00:00:00+00:00", name: "refresh-faces", asset_ids: assetIds, mode: "live", immich_version: "4.0.0", outcome, detail };
 }
 
 const storeStatus: StoreStatus = {
@@ -45,11 +45,11 @@ const storeStatus: StoreStatus = {
 const status: Status = {
   tool: { version: "1.2.3", config_dir: "/config", settings_error: null },
   settings: { schema_version: 1, default_distance_cap: 0.6, merge_chunk_size: 50, dry_run: true, theme: "dark", allow_immich_config_writes: false },
-  immich: { url: "http://immich.example.invalid", external_url: null, reachable: true, version: "3.4.2", error: null },
+  immich: { url: "http://immich.example.invalid", external_url: null, reachable: true, version: "4.0.0", error: null },
   key: { present: true, permissions: ["asset.read"], error: null },
   admin_key: { present: false, permissions: null, error: null },
   modes: { merge_enabled: true, settings_readable: false, settings_writable: false },
-  version_check: { tested_lowest: "3.4.2", tested_highest: "4.0.0", in_range: true, override: false, merge_allowed: true },
+  version_check: { tested_lowest: "4.0.0", tested_highest: "4.0.0", in_range: true, override: false, merge_allowed: true },
   database: { reachable: true, schema_ok: true, missing: [], counts: {}, error: null },
 };
 

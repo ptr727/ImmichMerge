@@ -712,11 +712,6 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     [refusedWhileBusy, sendForCard],
   );
 
-  const onExplainUndo = useCallback((suspect: Suspect) => {
-    const refused = suspect.undo?.refused ?? null;
-    if (refused !== null) setNote(`Undo is refused. ${refused}`);
-  }, []);
-
   const moveTo = useCallback(
     (next: number) => {
       pendingFocus.current = next;
@@ -943,7 +938,6 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
                         onAccept={onAccept}
                         onDismiss={onDismiss}
                         onUndo={onUndo}
-                        onExplainUndo={onExplainUndo}
                         onUnpair={onUnpair}
                         runActive={runActive}
                         onFocus={onFocus}

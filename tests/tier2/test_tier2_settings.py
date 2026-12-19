@@ -36,7 +36,6 @@ def test_the_document_reports_the_setting_writable_with_its_value(client: Immich
     assert document["errors"] == []
     row = next(item for item in document["settings"] if item["key"] == KEY)
     assert (row["value"], row["writable"]) == (tier2.min_faces, True)
-    assert document["sources_known"] is (int(tier2.version.split(".")[0]) >= 4)
     assert document["queues"] is not None
 
 

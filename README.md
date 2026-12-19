@@ -32,6 +32,15 @@ A release is published weekly on Monday, or on demand.
 
 ### Release Notes <!-- omit from toc -->
 
+**Version 0.2**:
+
+**Summary**:
+
+- Supports Immich 4.0.0 only, and drops support for Immich 3.x.
+- Tested against Immich 4.0.0, on the PostgreSQL 19 and 14 images.
+- A later Immich version is refused for live changes until it is tested, or until you set `PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true`.
+- A deployment on Immich 3.x stays on the last 0.1 release.
+
 **Version 0.1**:
 
 **Summary**:
@@ -85,8 +94,9 @@ It never writes to the database.
 
 ### Requirements
 
-- Immich 3.4.2 to 4.0.0, the range the tool writes to Immich on.
-  It was tested on 3.4.2, 3.4.3, and the release candidate 4.0.0-rc.3.
+- Immich 4.0.0, which is the range the tool writes to Immich on.
+  It was tested on 4.0.0, on the PostgreSQL 19 and 14 images.
+  A deployment on Immich 3.x stays on the last 0.1 release.
   On another version you can browse and dry-run.
   A live merge, orientation change, face detection request, or settings change is refused until you set `PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true`.
 - Docker with Compose, on the host that runs Immich's own compose project.
@@ -351,17 +361,9 @@ Each change is recorded in the journal, and only one merge or orientation run is
 A fixed photo's card offers Undo fix, which restores the edits it had before the fix.
 It refuses a photo whose edits changed since, rather than overwriting them.
 An edit you make later in Immich's own editor ends the fix, and the suspect shows as pending again.
-
-Below Immich 4.0.0, or where the version cannot be read, Immich stores a face detected on an edited photo in the edited space.
-So a fix on a photo that keeps a crop, rotate, or mirror edit cannot be undone once such a face exists.
-The card says so.
-Undo then lasts only while Immich stores no face detected after the fix.
-Deleting every such face in Immich allows the undo again.
-A face you drew by hand is stored before the edits, so it does not block the undo.
-Where the kept edits cancel to no change, such as both mirrors with a half turn, the undo goes ahead.
-A detection that finds no face leaves the undo allowed.
-A fix that leaves the photo with no edit can still be undone.
-On 4.0.0 and later Immich stores a detected face in the unedited space, and the undo goes ahead, with a warning on the confirmation.
+On a library upgraded from Immich 3.x, undoing a fix or turning the photo again can crop a face wrong.
+That is a face 3.x detected while the fix left the photo with an edit.
+A face detected after a fix that left no edit is placed correctly.
 
 ### Detecting Faces Again
 
@@ -384,42 +386,26 @@ Each photo then links to Immich, whose own menu holds the same action.
 The confirmation shows each photo's upright preview, and you confirm they are upright before it sends.
 It warns that machine-learning faces the new detection does not overlap are deleted, with their person assignment.
 It gives an upper bound on the faces on named people at risk, since manual faces are counted too.
-Below Immich 4.0.0, or where the version cannot be read, it also warns about the photos that still have an edit.
-Most or all existing machine-learning faces on them are deleted.
-That is because the new boxes are stored in the edited space and rarely overlap the old ones.
-Immich's own views draw those boxes off their faces.
-A photo whose fix left no edit is not counted, and a mixed selection says how many photos the warning holds for.
-It adds that the fix can then no longer be undone while a crop, rotate, or mirror edit remains that does not cancel out.
-That note shows on such a version even where no photo has an edit, and then it opens with the version.
 The merge confirmation warns while Immich's queue status shows face detection running.
 Where the admin key cannot read queues, it warns for an hour after the tool's last request instead.
 
 ### Where Face Crops Can Still Be Wrong
 
-Below 4.0.0 the tool decides each face's space from its own journal, for a photo it fixed.
-These cases still crop wrong, with no warning:
+Immich 4.0 stores a detected face before the edits, so a crop follows the fix.
+A face detected on Immich 3.x after a crop, rotate, or mirror edit keeps its edited-space box after an upgrade.
+The crop places such a face by its stored image size, which is nearer the edited shape or the unedited shape.
+The confirmation warns about a photo that holds an edit and faces.
+Only an edit changed in Immich's own editor, and the cases below that the sizes cannot tell apart, go unwarned.
+These cases still crop wrong:
 
-- A face detected after a half-turn rotate edit in Immich can be cropped wrong after a fix.
+- A face of that kind can be cropped wrong after the fix is undone, or the photo is turned again.
+  That is one detected while the fix left the photo with an edit.
+  Any face of that kind can also be cropped wrong after a fix.
   So can one detected on a square photo, or one with no stored image size.
   So can one detected after any edit list that leaves the photo's shape unchanged.
   That is a mirror alone, a half turn with or without mirrors, or a crop that keeps the shape.
   It is also a crop to the turned shape followed by a quarter turn.
   The tool cannot tell its space from the sizes alone.
-- A face detected after a fix but before an upgrade from Immich below 4.0.0 is read at the newer version.
-  Immich stores no detection version, so the tool cannot tell, and that face's crop can be wrong.
-- A round trip in Immich's own editor removes the rotate, detects faces, and puts the same rotate back.
-  The tool then takes those faces as detected on the edited photo, although they were detected unedited.
-  Their crops are cut wrong, and they refuse an apply or undo as `edited-space faces`.
-
-Below 4.0.0, or where the version cannot be read, a photo with a crop, rotate, or mirror edit and such a face refuses.
-It refuses an undo, and any apply, as `edited-space faces`.
-On a photo with no current fix, the face's stored size must show it is in the edited space.
-Where the edits keep the photo's shape, such as a mirror alone or a half turn, the size cannot tell.
-The apply then goes ahead, and the face's crop is cut wrong.
-The refusal names the faces and links the photo in Immich, whose own editor can still make the change.
-A face drawn by hand in Immich is stored before the edits with the original size, so it is taken as unedited and never refuses.
-On 4.0.0 and later the tool treats a detected face like that too, and the undo goes ahead.
-Where Immich 4.0.0 and later stores a hand-drawn face is not yet verified.
 
 ## How This Project Is Built
 

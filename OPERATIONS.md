@@ -88,10 +88,13 @@ Never point a test or a review at a live Immich library, since the tool can merg
 ### Add a Tested Immich Version
 
 The "Running the harness" list in `docs/DESIGN.md` section 8 names the files a new version's entry touches.
-An entry in `tests/tier2/versions.json` is keyed by the version name without the `v`, and also carries its `tag` and the `reported` version its server reports.
+An entry in `tests/tier2/versions.json` is keyed by the version name without the `v`, the PostgreSQL 14 twin below excepted.
+It also carries its `tag` and the `reported` version its server reports.
 A release candidate reports the version it leads to, so `4.0.0-rc.3` reports `4.0.0`.
 `TESTED_LOWEST` and `TESTED_HIGHEST` in `src/immich_people_merge/tested_versions.py` mirror the lowest and highest `reported` value in `tests/tier2/versions.json`.
 The version gate on writes reads them, and a test keeps them equal to the file.
+Tier 2 keeps one PostgreSQL 14 twin, for the highest tested version.
+Adding a newer version renames the twin to `<version>-pg14`, retags it, and updates its matrix line in `.github/workflows/test-immich-tier2.yml`.
 Then run the whole Local Verification set, since tests pin the tested range, and run `scripts/tier2.py` against the new version.
 Update the tested versions in the README's Release Notes and Requirements sections and in `HISTORY.md`, and the range Requirements states.
 

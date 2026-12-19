@@ -5,7 +5,7 @@ import json
 import math
 import threading
 from collections.abc import Callable, Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol, cast
 
@@ -16,8 +16,7 @@ from immich_people_merge.state import record_config_change, set_config_change_ou
 Scope = Literal["admin", "user"]
 Kind = Literal["bool", "int", "float", "str"]
 
-# Citations below are to Immich's repository at the v3.4.2 and v4.0.0-rc.0 tags.
-# They are written "3.4.2 / 4.0" where the line numbers differ.
+# Citations below are to Immich's repository at the v4.0.0-rc.0 tag.
 # "s/" stands for server/src/.
 # Each statement shown to the user is sourced there.
 
@@ -40,10 +39,10 @@ class SettingSpec:
 
 
 SPECS: tuple[SettingSpec, ...] = (
-    # The isMachineLearningEnabled helper gates isFacialRecognitionEnabled: s/utils/misc.ts:94,99-100 / :93,98-99.
+    # The isMachineLearningEnabled helper gates isFacialRecognitionEnabled: s/utils/misc.ts:93,98-99.
     # Every detection and recognition handler returns Skipped on it.
-    # See s/services/person.service.ts:361,387,509,565 / :439,465,582,638.
-    # Its schema has no bounds: s/dtos/config.dto.ts:222 / :235.
+    # See s/services/person.service.ts:439,465,582,638.
+    # Its schema has no bounds: s/dtos/config.dto.ts:235.
     SettingSpec(
         key="machineLearning.enabled",
         scope="admin",
@@ -60,9 +59,9 @@ SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     # The same helper reads facialRecognition.enabled, so one flag gates detection and recognition together.
-    # See s/utils/misc.ts:99-100 / :98-99.
+    # See s/utils/misc.ts:98-99.
     # The admin Job Queues page disables both queue cards on it.
-    # See web/src/routes/admin/queues/QueuePanel.svelte:63-72 / :56-65.
+    # See web/src/routes/admin/queues/QueuePanel.svelte:56-65.
     SettingSpec(
         key="machineLearning.facialRecognition.enabled",
         scope="admin",
@@ -78,10 +77,10 @@ SPECS: tuple[SettingSpec, ...] = (
             "to process the photos added while it was off."
         ),
     ),
-    # The model is passed only at detect time: s/services/person.service.ts:401-403 / :479-481.
+    # The model is passed only at detect time: s/services/person.service.ts:479-481.
     # No config update handler reads it, so saving starts nothing.
     # Detection with force true deletes machine learning faces and cleans up people.
-    # See s/services/person.service.ts:365-375 / :443-453.
+    # See s/services/person.service.ts:443-453.
     SettingSpec(
         key="machineLearning.facialRecognition.modelName",
         scope="admin",
@@ -101,11 +100,11 @@ SPECS: tuple[SettingSpec, ...] = (
         ),
         destructive_follow_up=True,
     ),
-    # Bounds 0.1 to 1: s/dtos/config.dto.ts:240-258 / :253-271.
+    # Bounds 0.1 to 1: s/dtos/config.dto.ts:253-271.
     # "Missing" sends force false and takes only assets never processed.
-    # See s/repositories/asset-job.repository.ts:446-452 / :430-436.
+    # See s/repositories/asset-job.repository.ts:430-436.
     # "Refresh" sends force undefined and re-queues every asset keeping faces.
-    # See s/services/person.service.ts:365-379 / :443-457.
+    # See s/services/person.service.ts:443-457.
     # The button mapping is web/src/routes/admin/queues/QueueCard.svelte:156,162,167.
     SettingSpec(
         key="machineLearning.facialRecognition.minScore",
@@ -122,9 +121,9 @@ SPECS: tuple[SettingSpec, ...] = (
             'photo and keeps existing faces. "Reset" deletes every machine learning face first.'
         ),
     ),
-    # Bounds 0.1 to 2: s/dtos/config.dto.ts:240-258 / :253-271.
-    # Recognition with force false takes only faces on no person (s/services/person.service.ts:545-548 / :618-621).
-    # Force true takes every machine learning face off its person (:529-532 / :602-605).
+    # Bounds 0.1 to 2: s/dtos/config.dto.ts:253-271.
+    # Recognition with force false takes only faces on no person (s/services/person.service.ts:618-621).
+    # Force true takes every machine learning face off its person (:602-605).
     SettingSpec(
         key="machineLearning.facialRecognition.maxDistance",
         scope="admin",
@@ -140,7 +139,7 @@ SPECS: tuple[SettingSpec, ...] = (
             "its person and clusters again, which can delete people left empty, named ones included."
         ),
     ),
-    # Integer, at least 1: s/dtos/config.dto.ts:240-258 / :253-271.
+    # Integer, at least 1: s/dtos/config.dto.ts:253-271.
     # A migration copied it into each user's people.minimumFaces.
     # See s/schema/migrations/1784836013770-MinFacePreferenceMigration.ts:3-20.
     SettingSpec(
@@ -161,7 +160,7 @@ SPECS: tuple[SettingSpec, ...] = (
             "its person and clusters again, which can delete people left empty, named ones included."
         ),
     ),
-    # Stored and merged by the server but never read there (s/services/user.service.ts:84-93 at 3.4.2).
+    # Stored and merged by the server but never read there (s/services/user.service.ts:84-93).
     # The web app reads it for the sidebar entry and the command palette.
     # See web/src/lib/components/shared-components/side-bar/UserSidebar.svelte:59 and web/src/lib/commands.ts:103.
     SettingSpec(
@@ -204,10 +203,9 @@ WATCHED_QUEUES = ("faceDetection", "facialRecognition")
 class SettingsClient(Protocol):
     """The Immich calls the explorer makes."""
 
-    def server_features(self) -> dict[str, Any]: ...
     def admin_config(self) -> dict[str, Any]: ...
     def admin_config_defaults(self) -> dict[str, Any]: ...
-    def admin_config_fields(self) -> list[dict[str, Any]] | None: ...
+    def admin_config_fields(self) -> list[dict[str, Any]]: ...
     def update_admin_config(self, config: dict[str, Any]) -> dict[str, Any]: ...
     def my_preferences(self) -> dict[str, Any]: ...
     def update_my_preferences(self, changes: dict[str, Any]) -> dict[str, Any]: ...
@@ -306,52 +304,32 @@ class Gates:
 
 @dataclass(frozen=True)
 class LockState:
-    """What says whether Immich accepts a change: 4.0's field sources, or 3.x's config-file flag."""
+    """What says whether Immich accepts a change: each admin field's sources and editability."""
 
-    fields: list[dict[str, Any]] | None = None
-    config_file: bool | None = None
+    fields: list[dict[str, Any]] = field(default_factory=lambda: [])
     error: str | None = None
 
 
 def read_lock_state(client: SettingsClient) -> LockState:
-    """Read the field sources, falling back to the config-file flag only where the fields route is absent."""
+    """Read the field sources, answering an error state where the read fails."""
     try:
-        fields = client.admin_config_fields()
+        return LockState(fields=client.admin_config_fields())
     except ImmichError as error:
         return LockState(error=f"Reading Immich's setting sources: {error}")
-    if fields is not None:
-        return LockState(fields=fields)
-    # 3.x has no fields route.
-    # Its /server/features, deprecated since 3.2.0, is the only report of a config file in use.
-    # The configFile field appears in no other 3.4.2 response.
-    # 4.0 never reaches this call.
-    try:
-        features = client.server_features()
-    except ImmichError as error:
-        return LockState(error=f"Reading Immich's feature flags: {error}")
-    flag = features.get("configFile")
-    return LockState(config_file=flag if isinstance(flag, bool) else None)
 
 
 def admin_lock(state: LockState, key: str) -> str | None:
     """Why an admin field cannot be written, or None when nothing locks it."""
     if state.error is not None:
         return "Whether Immich accepts changes to this setting could not be read."
-    if state.fields is not None:
-        # On 4.0 a field set by the config file or an environment variable is locked.
-        # A PUT changing it is refused: s/utils/config.ts:59-60 and s/services/system-config.service.ts:97-106.
-        for field in state.fields:
-            if field.get("key") == key:
-                if field.get("isEditable") is False:
-                    return "Set by Immich's config file or an environment variable, so Immich refuses changes."
-                return None
-        return "Immich did not report this field's source."
-    if state.config_file:
-        # On 3.4.2 every PUT is refused while IMMICH_CONFIG_FILE is in use: s/services/system-config.service.ts:85-88.
-        return "Immich is using a config file, so it refuses every settings change."
-    if state.config_file is None:
-        return "Immich did not say whether a config file is in use."
-    return None
+    # A field set by the config file or an environment variable is locked.
+    # A PUT changing it is refused: s/utils/config.ts:59-60 and s/services/system-config.service.ts:97-106.
+    for each in state.fields:
+        if each.get("key") == key:
+            if each.get("isEditable") is False:
+                return "Set by Immich's config file or an environment variable, so Immich refuses changes."
+            return None
+    return "Immich did not report this field's source."
 
 
 def write_block(spec: SettingSpec, gates: Gates, lock: str | None) -> str | None:
@@ -376,12 +354,9 @@ def write_block(spec: SettingSpec, gates: Gates, lock: str | None) -> str | None
 def _source(state: LockState, spec: SettingSpec) -> str:
     if spec.scope == "user":
         return "user preference"
-    if state.fields is None:
-        # 3.x reports no per-field source, and a config file in use there owns every field.
-        return "file" if state.config_file else "unknown"
-    for field in state.fields:
-        if field.get("key") == spec.key:
-            sources = field.get("sources")
+    for each in state.fields:
+        if each.get("key") == spec.key:
+            sources = each.get("sources")
             if isinstance(sources, list) and sources:
                 # Sources are listed lowest priority first, so the last one decides the value.
                 last = cast("list[object]", sources)[-1]
@@ -486,8 +461,6 @@ def build_document(
     rows = None if queues is None else queue_rows(queues)
     return {
         "settings": settings,
-        "sources_known": lock_state.fields is not None,
-        "config_file": lock_state.config_file,
         "queues": rows,
         "recognition_running": rows is not None and any(row["running"] for row in rows),
         "links": links,
