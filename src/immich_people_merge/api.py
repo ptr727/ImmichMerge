@@ -577,7 +577,7 @@ def create_app(deps: Dependencies) -> FastAPI:
         deps.env.allow_untested_version,
     )
     merges = MergeManager(workbench, merge_environment, runs)
-    undos = UndoManager(workbench, merge_environment, runs, immich_client)
+    undos = UndoManager(workbench, merge_environment, runs)
 
     def queue_status() -> list[dict[str, Any]] | None:
         """Immich's queue status, None where the admin key is not set or cannot read queues."""

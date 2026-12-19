@@ -2,10 +2,11 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { ApiError, immichLink, messageOf, postJson, readCurrentRun, suspectImageUrl } from "./api";
 import { TILE, TileBadge, TileSheet } from "./ContactSheet";
-import { useCurrentRunPolling, useMergePolling } from "./hooks";
+import { useCurrentRunPolling } from "./hooks";
 import { CheckIcon, WarnIcon } from "./icons";
 import { DRY_RUN_REASON, formatCount, grants, activeRunName, isHeldRun, keyUnknown, listedWarning, plural, reasonText, shortId, unknownKeyBlock, untestedReason, type ListedWarning } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
+import { useStoppableRun } from "./RunParts";
 import { describeEdits, photoLabel, rotation, type ReviewEntry } from "./SuspectCard";
 import { useFaceSettings } from "./useFaceSettings";
 import type { ActiveRun, OrientationRun, OrientationRunItem, Status, Suspect, Turn } from "./types";
@@ -396,8 +397,6 @@ interface PanelProps {
 
 // The tab's view of its apply or undo run: progress and Stop while it runs, then each photo's outcome.
 export function RunPanel({ run, externalUrl, onState, onClose }: PanelProps) {
-  const [stopping, setStopping] = useState(false);
-  const [stopError, setStopError] = useState<string | null>(null);
   const running = run.state === "running";
   const onPolled = useCallback(
     (next: ActiveRun) => {
@@ -405,16 +404,9 @@ export function RunPanel({ run, externalUrl, onState, onClose }: PanelProps) {
     },
     [onState],
   );
-  const pollError = useMergePolling(running ? run.run_id : null, onPolled);
+  const { stopping, stop, error: stopOrPollError } = useStoppableRun<ActiveRun>(run, onPolled);
   const percent = run.totals.assets === 0 ? 100 : Math.round((Math.min(run.done, run.totals.assets) / run.totals.assets) * 100);
   const good = !running && (run.outcome === "completed" || run.outcome === "simulated");
-  const stop = () => {
-    setStopping(true);
-    postJson<ActiveRun>(`/api/merge/${encodeURIComponent(run.run_id)}/stop`, {}).then(onPolled, (error: unknown) => {
-      setStopping(false);
-      setStopError(messageOf(error));
-    });
-  };
   const items = shownItems(run);
   const note = shownNote(run);
   const summary = outcomeCounts(run);
@@ -469,9 +461,9 @@ export function RunPanel({ run, externalUrl, onState, onClose }: PanelProps) {
         </p>
       )}
       {running && <p className="text-xs text-muted">The run keeps going if this page is closed. Stopping ends it after the photo in progress.</p>}
-      {(run.error ?? stopError ?? pollError) !== null && (
+      {(run.error ?? stopOrPollError) !== null && (
         <p role="alert" className="rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
-          {run.error ?? stopError ?? pollError}
+          {run.error ?? stopOrPollError}
         </p>
       )}
       {items.length > 0 && (

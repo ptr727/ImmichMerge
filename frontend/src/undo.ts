@@ -12,10 +12,12 @@ export interface UndoScope {
   faces: number;
 }
 
+export const isUnverified = (error: string): boolean => error.startsWith("unverified");
+
 export function undoScope(run: MergeRun): UndoScope {
-  const unverified = run.failed.filter((item) => item.error.startsWith("unverified"));
+  const failed = run.failed.filter((item) => item.kind === "person" || isUnverified(item.error));
   const planned = new Map<string, MergeKind>();
-  for (const item of [...run.merged, ...(run.in_flight ?? []), ...unverified]) planned.set(item.id, item.kind);
+  for (const item of [...run.merged, ...(run.in_flight ?? []), ...failed]) planned.set(item.id, item.kind);
   const kinds = [...planned.values()];
   return {
     people: kinds.filter((kind) => kind === "person").length,
@@ -50,6 +52,7 @@ const REASONS: Record<string, string> = {
   moved_since: "Was moved to another person or unassigned since the merge, so it was left alone",
   unverifiable: "Could not be placed in Immich, so it was left alone",
   nothing_to_restore: "None of its faces are still on the anchor, so it was not recreated",
+  run_ended: "The run ended before any of its faces moved back, so the recreated person was removed",
   gone: "No longer exists",
 };
 
@@ -105,7 +108,8 @@ export function undoProgressText(run: UndoRun): string {
 export function undoFraction(run: UndoRun): number {
   const total = run.totals.faces + run.totals.loose_faces;
   if (total === 0) return run.state === "done" ? 1 : 0;
-  return Math.min(1, (run.done.faces_restored + run.done.loose_faces_released + run.failed.length) / total);
+  const failedFaces = run.failed.filter((item) => item.kind === "face").length;
+  return Math.min(1, (run.done.faces_restored + run.done.loose_faces_released + failedFaces) / total);
 }
 
 const HEADLINES: Record<string, string> = {

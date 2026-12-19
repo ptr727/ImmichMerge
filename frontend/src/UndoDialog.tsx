@@ -8,6 +8,7 @@ import { ROW_HEIGHT, RowList, RunProgress } from "./RunParts";
 import type { MergeRun, UndoRun } from "./types";
 import {
   VERSION_ONE_LIMITS,
+  isUnverified,
   anchorStatusText,
   featureStatusText,
   flightText,
@@ -156,7 +157,7 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
   const holdingMayExist =
     live &&
     run.holding.id === null &&
-    (run.failed.some((item) => item.id === "holding" && item.kind === "holding" && item.error.startsWith("unverified")) ||
+    (run.failed.some((item) => item.id === "holding" && item.kind === "holding" && isUnverified(item.error)) ||
       (run.in_flight ?? []).some((item) => item.id === "holding" && item.kind === "holding"));
   return (
     <Modal

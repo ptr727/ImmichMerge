@@ -6,6 +6,7 @@ import {
   featureStatusText,
   flightText,
   isUndoable,
+  isUnverified,
   limitsText,
   reasonText,
   scopeText,
@@ -106,6 +107,23 @@ describe("isUndoable", () => {
     };
     expect(undoScope(run)).toEqual({ people: 2, faces: 1 });
   });
+
+  it("plans every failed person whatever its error, and a failed face only when unverified", () => {
+    const run: MergeRun = {
+      ...merge,
+      merged: [],
+      failed: [
+        { id: "p3", kind: "person", error: "verification failed: the person still exists" },
+        { id: "f3", kind: "face", error: "verification failed: the face is not on the anchor" },
+      ],
+    };
+    expect(undoScope(run)).toEqual({ people: 1, faces: 0 });
+  });
+
+  it("reads an error as unverified by its prefix", () => {
+    expect(isUnverified("unverified: Immich is unreachable")).toBe(true);
+    expect(isUnverified("verification failed: the face is not on the anchor")).toBe(false);
+  });
 });
 
 describe("the confirmation text", () => {
@@ -126,6 +144,7 @@ describe("the report words", () => {
   it("states each skip reason in plain words, falling back to the merge's reasons", () => {
     expect(reasonText("moved_since")).toContain("moved to another person");
     expect(reasonText("unverifiable")).toContain("Could not be placed");
+    expect(reasonText("run_ended")).toContain("run ended before any of its faces moved back");
     expect(reasonText("not_merged")).toContain("never merged");
     expect(reasonText("nothing_to_restore")).toContain("not recreated");
     expect(reasonText("gone")).toBe("No longer exists");
@@ -159,6 +178,12 @@ describe("the report words", () => {
     );
     expect(undoProgressText({ ...undo, mode: "dry_run", totals: { people: 1, faces: 1, loose_faces: 0 } })).toBe("Simulating undo: 2 of 1 person, 10 of 1 face");
     expect(undoFraction({ ...undo, done: { people_restored: 1, faces_restored: 4, loose_faces_released: 1 } })).toBeCloseTo(5 / 13);
+    const failed = [
+      { id: "p1", kind: "person", error: "Immich answered HTTP 500" },
+      { id: "anchor", kind: "anchor", error: "verification failed: the name was not cleared" },
+      { id: "f1", kind: "face", error: "Immich answered HTTP 400" },
+    ];
+    expect(undoFraction({ ...undo, failed, done: { people_restored: 1, faces_restored: 4, loose_faces_released: 1 } })).toBeCloseTo(6 / 13);
     expect(undoFraction({ ...undo, totals: { people: 0, faces: 0, loose_faces: 0 } })).toBe(1);
     expect(undoFraction({ ...undo, state: "running", totals: { people: 0, faces: 0, loose_faces: 0 } })).toBe(0);
     expect(undoFraction({ ...undo, done: { people_restored: 2, faces_restored: 99, loose_faces_released: 3 } })).toBe(1);

@@ -16,12 +16,13 @@ from test_merge import Live, Pause, wait_done
 
 from immich_people_merge import state
 from immich_people_merge.immich_client import ImmichClient, ImmichError
-from immich_people_merge.merge import MERGE, RunManager, RunRefused
+from immich_people_merge.merge import ANCHOR_GONE, MERGE, Halt, RunManager, RunRefused
 from immich_people_merge.undo import (
     HOLDING_NAME,
     UNDO,
     DryRunUndoExecutor,
     PersonPlan,
+    UndoRun,
     classify,
     sweep_undo,
 )
@@ -416,6 +417,63 @@ def test_a_stop_between_people_still_restores_the_anchor(undoer: Undoer) -> None
     assert document["anchor"]["name"] == "restored"
 
 
+@pytest.mark.parametrize("failure", [RuntimeError("the database is away"), Halt("failed", ANCHOR_GONE, "gone")])
+def test_a_stop_stays_stopped_when_the_anchor_restore_after_it_fails(
+    undoer: Undoer, monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
+    merge, sources = undoer.merged(2, 0)
+    gate = threading.Event()
+    reached = threading.Event()
+
+    def hold(request: httpx.Request) -> None:
+        if request.method == "POST" and request.url.path == "/api/people":
+            reached.set()
+            assert gate.wait(20)
+
+    def broken(_self: UndoRun) -> None:
+        raise failure
+
+    undoer.stub.before = hold
+    monkeypatch.setattr(UndoRun, "_restore_anchor", broken)
+    run_id = undoer.post_undo(merge).json()["run_id"]
+    assert reached.wait(20)
+    undoer.client.post(f"/api/merge/{run_id}/stop", json={})
+    gate.set()
+    document = wait_done(undoer.client, run_id)
+    assert document["outcome"] == "stopped"
+    assert document["error"] == f"stopped; then the anchor restore after the halt failed: {failure}"
+    assert {item["reason"] for item in document["not_attempted"]} == {"stopped"}
+    assert {item["id"] for item in document["not_attempted"] if item["kind"] == "person"} == {sources[1]}
+
+
+def test_a_failed_run_stays_failed_with_its_own_error_first_when_the_anchor_restore_fails(
+    undoer: Undoer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    merge, _sources = undoer.merged(1, 0)
+    undoer.stub.reassign_fail_ids = {undoer.faces[_sources[0]][1]}
+
+    def broken(_self: UndoRun) -> None:
+        raise RuntimeError("the database is away")
+
+    monkeypatch.setattr(UndoRun, "_restore_anchor", broken)
+    document = undoer.undo(merge)
+    assert document["outcome"] == "failed"
+    first, _, second = document["error"].partition("; then the anchor restore after the halt failed: ")
+    assert first
+    assert "the database is away" not in first
+    assert second == "the database is away"
+
+
+def test_a_halt_before_any_face_lands_removes_the_person_with_the_run_ended_reason(undoer: Undoer) -> None:
+    merge, sources = undoer.merged(1, 0)
+    undoer.stub.reassign_fail_ids = {undoer.faces[sources[0]][0]}
+    document = undoer.undo(merge)
+    assert document["outcome"] == "failed"
+    skipped = entry(document["skipped"], "id", sources[0])
+    assert skipped["reason"] == "run_ended"
+    assert skipped["removed_id"]
+
+
 def test_a_name_changed_since_is_kept_and_an_own_name_is_never_cleared(undoer: Undoer) -> None:
     library = undoer.library
     sources = undoer.rich_sources(1)
@@ -652,7 +710,7 @@ def test_a_move_that_does_not_land_fails_the_verification(undoer: Undoer) -> Non
     assert document["restored"] == []
     assert document["done"]["people_restored"] == 0
     skipped = entry(document["skipped"], "id", sources[0])
-    assert skipped["reason"] == "nothing_to_restore"
+    assert skipped["reason"] == "run_ended"
     assert skipped["removed_id"]
     assert undoer.library.people.get(skipped["removed_id"]) is None
 
@@ -762,6 +820,24 @@ def test_a_delete_that_changes_nothing_fails_the_verification(undoer: Undoer) ->
     errors = {item["error"] for item in document["failed"]}
     assert "verification failed: the holding person still exists" in errors
     assert any("still assigned" in error for error in errors)
+
+
+def test_a_face_the_store_leaves_out_is_not_released_while_the_holding_person_exists(undoer: Undoer) -> None:
+    library = undoer.library
+    merge, _ = undoer.merged(1, 2)
+    victim = undoer.loose[0]
+
+    def keep_and_lose(request: httpx.Request, response: httpx.Response) -> None:
+        if request.method == "POST" and json.loads(request.content).get("name") == HOLDING_NAME:
+            undoer.stub.delete_noop_ids.add(response.json()["id"])
+        if request.method == "DELETE":
+            library.face_person.pop(victim)
+
+    undoer.stub.after = keep_and_lose
+    document = undoer.undo(merge)
+    assert document["outcome"] == "partial"
+    assert document["holding"]["deleted"] is False
+    assert document["done"]["loose_faces_released"] == 0
 
 
 def test_a_refused_holding_create_ends_the_run_and_still_restores_the_anchor(undoer: Undoer) -> None:
