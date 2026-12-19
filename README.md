@@ -204,8 +204,9 @@ It returns the merge's loose faces to unassigned.
 Each restored person gets a new id.
 Anything outside the tool that pointed at the old one, such as a link or a person shared with another user, does not follow.
 A face that was moved or deleted since the merge is left where it is, and the report says why.
-A merge run by an earlier release did not record the birth date, favorite flag, color, or feature face.
-It did not record the anchor's own name and birth date either, so an undo of it cannot restore those.
+A merge run by an earlier release did not record the birth date, favorite flag, or color of each person.
+It did not record the anchor's own birth date either, so an undo of it cannot restore those.
+It also cannot restore each person's feature face.
 Undo needs `person.create`, `person.update`, `face.update`, and `person.delete`, and is refused on an Immich version outside the tested range, like a merge.
 
 ### Configuration
