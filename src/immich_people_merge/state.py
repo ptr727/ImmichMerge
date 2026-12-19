@@ -325,24 +325,45 @@ def get_merge_payload(config_dir: Path, journal_id: int) -> dict[str, Any] | Non
     return None if row is None else cast("dict[str, Any]", json.loads(row[0]))
 
 
-def get_merge_payload_version(config_dir: Path, journal_id: int) -> int:
-    """Return the version of a journal row's payload, which a payload from before versions were recorded lacks as 1."""
-    payload = get_merge_payload(config_dir, journal_id)
+def payload_version(payload: dict[str, Any] | None) -> int:
+    """The version of a journal payload, which one from before versions were recorded lacks as 1."""
     return 1 if payload is None else int(payload.get("payload_version", 1))
 
 
-def undo_run_for_merge(config_dir: Path, merge_id: int, undo_kind: str) -> int | None:
-    """The journal id of the oldest live undo run of the kind that names the merge in its payload, or None.
+def get_merge_payload_version(config_dir: Path, journal_id: int) -> int:
+    """Return the version of a journal row's payload."""
+    return payload_version(get_merge_payload(config_dir, journal_id))
 
-    A dry run moved nothing, so it does not count as an undo.
+
+def undo_wrote(results: dict[str, Any]) -> bool:
+    """Whether an undo run's results record a write that may have reached Immich.
+
+    That is a restored person, a holding person, a face moved, anything in flight, or a write that failed unverified.
+    A run that wrote nothing, such as one stopped before its first write, left the merge as it was.
+    """
+    holding: dict[str, Any] = results.get("holding", {})
+    done: dict[str, int] = results.get("done", {})
+    unverified = any(str(entry.get("error", "")).startswith("unverified") for entry in results.get("failed", []))
+    return bool(
+        results.get("restored") or results.get("in_flight") or holding.get("id") or any(done.values()) or unverified
+    )
+
+
+def undo_run_for_merge(config_dir: Path, merge_id: int, undo_kind: str) -> int | None:
+    """The journal id of the oldest live undo run of the kind that names the merge and wrote something, or None.
+
+    A dry run moved nothing, and a live run that wrote nothing left the merge undoable again, so neither counts.
     """
     with closing(open_state(config_dir)) as conn:
-        row = conn.execute(
-            "SELECT id FROM merge_journal WHERE kind = ? AND mode = 'live' "
-            "AND json_extract(payload_json, '$.merge_id') = ? ORDER BY id LIMIT 1",
+        rows = conn.execute(
+            "SELECT id, results_json FROM merge_journal WHERE kind = ? AND mode = 'live' "
+            "AND json_extract(payload_json, '$.merge_id') = ? ORDER BY id",
             (undo_kind, merge_id),
-        ).fetchone()
-    return None if row is None else int(row[0])
+        ).fetchall()
+    for journal_id, results_json in rows:
+        if undo_wrote(json.loads(results_json)):
+            return int(journal_id)
+    return None
 
 
 def person_summary(person_id: str, name: str | None, feature_face_id: str | None) -> dict[str, Any]:
@@ -350,16 +371,12 @@ def person_summary(person_id: str, name: str | None, feature_face_id: str | None
     return {"id": person_id, "name": name or None, "feature_face_id": feature_face_id}
 
 
-def get_merge_people(config_dir: Path, journal_id: int) -> list[dict[str, Any]]:
-    """Return the name and feature face id each person had when the run was confirmed, from the journal payload.
+def payload_people(payload: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The name and feature face id each person had when the run was confirmed, from a journal payload.
 
-    An absent row, or a payload with no people list, answers an empty list.
+    An absent payload, or one with no people list, answers an empty list.
     """
-    with closing(open_state(config_dir)) as conn:
-        row = conn.execute("SELECT payload_json FROM merge_journal WHERE id = ?", (journal_id,)).fetchone()
-    if row is None:
-        return []
-    people: list[dict[str, Any]] = json.loads(row[0]).get("people", [])
+    people: list[dict[str, Any]] = [] if payload is None else payload.get("people", [])
     return [person_summary(person["id"], person["name"], person["feature_face_id"]) for person in people]
 
 

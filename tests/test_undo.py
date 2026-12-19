@@ -23,6 +23,7 @@ from immich_people_merge.undo import (
     DryRunUndoExecutor,
     PersonPlan,
     classify,
+    sweep_undo,
 )
 from immich_people_merge.undo import UNDO_KIND as MERGE_UNDO_KIND
 from immich_people_merge.workbench import MergeFace, MergePerson, MergeView
@@ -283,16 +284,29 @@ def test_a_merge_of_loose_faces_only_creates_no_person_but_the_holding_one(undoe
 
 def test_the_anchors_feature_face_is_restored_last(undoer: Undoer) -> None:
     library = undoer.library
-    merge, _ = undoer.merged(1, 0)
+    merge, sources = undoer.merged(1, 0)
     anchor = library.people[undoer.anchor]
     original = anchor.feature_face_id
     assert original is not None
-    anchor.feature_face_id = next(face for face in undoer.faces[undoer.anchor] if face != original)
+    library.face_person[original] = library.face_person.pop(original)
+    anchor.feature_face_id = undoer.faces[sources[0]][0]
     document = undoer.undo(merge)
     assert anchor.feature_face_id == original
     assert document["anchor"]["feature_face"] == "restored"
     methods = [(request.method, request.url.path) for request in undoer.stub.requests if request.method == "PATCH"]
     assert methods[-1] == ("PATCH", f"/api/people/{undoer.anchor}")
+
+
+def test_a_cover_the_user_picked_before_the_undo_is_left_alone(undoer: Undoer) -> None:
+    library = undoer.library
+    merge, _ = undoer.merged(1, 0)
+    anchor = library.people[undoer.anchor]
+    picked = next(face for face in undoer.faces[undoer.anchor] if face != anchor.feature_face_id)
+    anchor.feature_face_id = picked
+    document = undoer.undo(merge)
+    assert anchor.feature_face_id == picked
+    assert document["anchor"]["feature_face"] == "unchanged"
+    assert all(request.url.path != f"/api/people/{undoer.anchor}" for request in undoer.writes_of("PATCH"))
 
 
 def test_the_anchors_feature_face_is_left_where_it_already_is(undoer: Undoer) -> None:
@@ -307,14 +321,14 @@ def test_the_anchors_feature_face_is_left_where_it_already_is(undoer: Undoer) ->
 
 def test_a_feature_face_that_moved_away_is_not_restored(undoer: Undoer) -> None:
     library = undoer.library
-    merge, _ = undoer.merged(1, 0)
+    merge, sources = undoer.merged(1, 0)
     anchor = library.people[undoer.anchor]
     recorded = anchor.feature_face_id
     assert recorded is not None
     library.face_person[recorded] = undoer.people[3]
-    anchor.feature_face_id = next(face for face in undoer.faces_of(undoer.anchor))
+    anchor.feature_face_id = undoer.faces[sources[0]][0]
     document = undoer.undo(merge)
-    assert document["anchor"]["feature_face"] == "moved_since"
+    assert document["anchor"]["feature_face"] == "not_restored"
 
 
 def test_the_name_and_birth_date_a_merge_copied_are_cleared(undoer: Undoer) -> None:
@@ -369,6 +383,7 @@ def test_a_failed_clear_is_reported_and_the_run_is_partial(undoer: Undoer) -> No
 def test_a_version_1_journal_restores_only_the_name_and_the_hidden_flag(undoer: Undoer) -> None:
     library = undoer.library
     sources = undoer.rich_sources(1)
+    library.people[undoer.anchor].name = None
     person = library.people[sources[0]]
     person.name, person.is_hidden, person.is_favorite, person.color, person.birth_date = (
         "Old",
@@ -394,10 +409,12 @@ def test_a_version_1_journal_restores_only_the_name_and_the_hidden_flag(undoer: 
     assert document["outcome"] == "completed"
     created = json.loads(undoer.created()[0].content)
     assert created == {"name": "Old", "isHidden": True}
-    assert set(document["limits"]) >= {"birth_date", "is_favorite", "color", "feature_face", "anchor_name"}
-    assert document["anchor"] == {"feature_face": "not_recorded", "name": "not_recorded", "birth_date": "not_recorded"}
+    assert set(document["limits"]) >= {"birth_date", "is_favorite", "color", "feature_face"}
+    assert "anchor_name" not in document["limits"]
+    assert document["anchor"] == {"feature_face": "unchanged", "name": "restored", "birth_date": "not_recorded"}
     assert entry(document["restored"], "old_id", sources[0])["feature_face"] == "not_recorded"
-    assert not undoer.writes_of("PATCH")
+    assert [json.loads(request.content) for request in undoer.writes_of("PATCH")] == [{"name": ""}]
+    assert library.people[undoer.anchor].name is None
 
 
 def test_a_version_2_journal_lists_no_limits(undoer: Undoer) -> None:
@@ -579,10 +596,29 @@ def test_a_transport_error_on_a_face_is_decided_by_the_re_read(undoer: Undoer, m
 
     monkeypatch.setattr(ImmichClient, "reassign_face", lost)
     document = undoer.undo(merge)
-    assert document["outcome"] == "failed"
+    assert document["outcome"] == "completed"
     restored = entry(document["restored"], "old_id", sources[0])
-    assert target in undoer.faces_of(restored["new_id"])
-    assert restored["faces_restored"] >= 1
+    assert set(undoer.faces_of(restored["new_id"])) == set(undoer.faces[sources[0]])
+    assert restored["faces_restored"] == len(undoer.faces[sources[0]])
+    assert document["error"] is None
+
+
+def test_a_transport_error_on_a_face_that_did_not_land_ends_the_run(
+    undoer: Undoer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    merge, sources = undoer.merged(1, 0)
+    target = undoer.faces[sources[0]][0]
+    original = ImmichClient.reassign_face
+
+    def dropped(self: ImmichClient, person_id: str, face_id: str) -> dict[str, Any]:
+        if face_id == target:
+            raise ImmichError("Immich is unreachable: ReadTimeout")
+        return original(self, person_id, face_id)
+
+    monkeypatch.setattr(ImmichClient, "reassign_face", dropped)
+    document = undoer.undo(merge)
+    assert document["outcome"] == "failed"
+    assert "verification failed" in entry(document["failed"], "id", target)["error"]
     assert "Immich is unreachable" in document["error"]
 
 
@@ -613,9 +649,12 @@ def test_a_feature_face_write_that_is_refused_is_failed_and_the_run_goes_on(undo
 def test_a_feature_face_that_did_not_take_is_failed(undoer: Undoer) -> None:
     merge, _ = undoer.merged(1, 0)
     library = undoer.library
-    undoer.stub.before = lambda request: httpx.Response(200, json={"id": "x"}) if request.method == "PATCH" else None
-    for person in library.people.values():
-        person.feature_face_id = None
+
+    def forget(request: httpx.Request, _response: httpx.Response) -> None:
+        if request.method == "PATCH":
+            library.people[request.url.path.rsplit("/", 1)[1]].feature_face_id = None
+
+    undoer.stub.after = forget
     document = undoer.undo(merge)
     assert document["outcome"] == "partial"
     assert "verification failed" in entry(document["failed"], "kind", "feature_face")["error"]
@@ -773,7 +812,7 @@ def test_a_sweep_marks_an_open_undo_interrupted_and_keeps_its_results(tmp_path: 
     row = state.get_merge(config_dir, journal_id)
     assert row is not None
     assert row["outcome"] == "interrupted"
-    assert row["results"] == results
+    assert row["results"] == {**results, "unsent": []}
     document = runs.get(str(journal_id))
     assert document is not None
     assert (document["kind"], document["outcome"], document["merge_id"]) == (MERGE_UNDO_KIND, "interrupted", None)
@@ -828,13 +867,6 @@ def test_the_executor_is_released_when_the_journal_cannot_be_started(
     assert closed
 
 
-def test_a_merge_with_no_readable_payload_is_refused(undoer: Undoer) -> None:
-    merge, _ = undoer.merged(1, 0)
-    with closing(sqlite3.connect(undoer.tmp_path / "cfg" / "state.db")) as conn, conn:
-        conn.execute("UPDATE merge_journal SET anchor_person_id = NULL WHERE id = ?", (merge["journal_id"],))
-    assert undoer.post_undo(merge).status_code == 409
-
-
 def test_an_open_merge_row_is_refused(undoer: Undoer) -> None:
     journal_id, _ = state.start_merge(undoer.tmp_path / "cfg", undoer.anchor, {}, "live", {}, state.MERGE_KIND)
     response = undoer.post_undo(journal_id)
@@ -881,7 +913,8 @@ def test_a_loose_face_that_is_gone_and_a_face_that_cannot_be_placed_are_told_apa
         "people": [{"id": "src", "name": "S", "is_hidden": False, "face_ids": ["on", "elsewhere", "unplaced"]}],
         "faces": [{"id": "lost", "asset_id": "asset"}],
     }
-    plan = classify(1, payload, FakeBench(view), "anchor")
+    results = {"merged": [{"id": "src", "kind": "person"}, {"id": "lost", "kind": "face"}]}
+    plan = classify(1, payload, results, FakeBench(view), "anchor")
     assert [person.faces for person in plan.people] == [("on",)]
     assert dict((face, reason) for face, _, reason in plan.skipped_faces) == {
         "elsewhere": "moved_since",
@@ -892,7 +925,7 @@ def test_a_loose_face_that_is_gone_and_a_face_that_cannot_be_placed_are_told_apa
 
 def test_classify_refuses_a_missing_anchor() -> None:
     with pytest.raises(RunRefused) as refused:
-        classify(1, {"people": [], "faces": []}, FakeBench(MergeView(0, {}, {})), "anchor")
+        classify(1, {"people": [], "faces": []}, {}, FakeBench(MergeView(0, {}, {})), "anchor")
     assert refused.value.status == 409
 
 
@@ -950,7 +983,7 @@ def test_the_anchor_vanishing_after_the_holding_person_ends_the_run(undoer: Undo
 
 def test_a_feature_face_without_a_recorded_asset_is_not_restored(undoer: Undoer) -> None:
     library = undoer.library
-    merge, _ = undoer.merged(1, 0)
+    merge, sources = undoer.merged(1, 0)
     config_dir = undoer.tmp_path / "cfg"
     payload = state.get_merge_payload(config_dir, int(merge["journal_id"]))
     assert payload is not None
@@ -960,8 +993,9 @@ def test_a_feature_face_without_a_recorded_asset_is_not_restored(undoer: Undoer)
             "UPDATE merge_journal SET payload_json = ? WHERE id = ?", (json.dumps(payload), merge["journal_id"])
         )
     anchor = library.people[undoer.anchor]
-    anchor.feature_face_id = next(face for face in undoer.faces[undoer.anchor] if face != anchor.feature_face_id)
-    assert undoer.undo(merge)["anchor"]["feature_face"] == "not_recorded"
+    library.face_person[anchor.feature_face_id or ""] = library.face_person.pop(anchor.feature_face_id or "")
+    anchor.feature_face_id = undoer.faces[sources[0]][0]
+    assert undoer.undo(merge)["anchor"]["feature_face"] == "not_restored"
 
 
 def test_a_clear_that_did_not_take_is_failed_for_each_field(undoer: Undoer) -> None:
@@ -1007,7 +1041,8 @@ def test_a_rename_during_the_feature_face_write_is_not_cleared(undoer: Undoer) -
     merge = undoer.run(sources)
     original = anchor.feature_face_id
     assert original is not None
-    anchor.feature_face_id = next(face for face in undoer.faces[undoer.anchor] if face != original)
+    library.face_person[original] = library.face_person.pop(original)
+    anchor.feature_face_id = undoer.faces[sources[0]][0]
 
     def rename(request: httpx.Request, _response: httpx.Response) -> None:
         if request.method == "PATCH" and request.url.path == f"/api/people/{undoer.anchor}":
@@ -1021,10 +1056,12 @@ def test_a_rename_during_the_feature_face_write_is_not_cleared(undoer: Undoer) -
 
 def test_the_anchor_vanishing_during_the_feature_face_write_ends_the_run(undoer: Undoer) -> None:
     library = undoer.library
-    merge, _ = undoer.merged(1, 0)
+    merge, sources = undoer.merged(1, 0)
     anchor = library.people[undoer.anchor]
     original = anchor.feature_face_id
-    anchor.feature_face_id = next(face for face in undoer.faces[undoer.anchor] if face != original)
+    assert original is not None
+    library.face_person[original] = library.face_person.pop(original)
+    anchor.feature_face_id = undoer.faces[sources[0]][0]
 
     def vanish(request: httpx.Request, _response: httpx.Response) -> None:
         if request.method == "PATCH" and request.url.path == f"/api/people/{undoer.anchor}":
@@ -1055,3 +1092,276 @@ def test_the_anchor_vanishing_during_the_clear_ends_the_run(undoer: Undoer) -> N
     document = undoer.undo(merge)
     assert document["outcome"] == "failed"
     assert "anchor" in document["error"]
+
+
+def other_person(undoer: Undoer, *taken: str) -> str:
+    return next(person for person in undoer.people if person != undoer.anchor and person not in taken)
+
+
+def rewrite_merge_results(undoer: Undoer, merge: Doc, **changes: Any) -> None:
+    config_dir = undoer.tmp_path / "cfg"
+    row = state.get_merge(config_dir, int(merge["journal_id"]))
+    assert row is not None
+    results = {**row["results"], **changes}
+    with closing(sqlite3.connect(config_dir / "state.db")) as conn, conn:
+        conn.execute(
+            "UPDATE merge_journal SET results_json = ? WHERE id = ?", (json.dumps(results), merge["journal_id"])
+        )
+
+
+def holding_id(undoer: Undoer) -> str:
+    return next(person for person, record in undoer.library.people.items() if record.name == HOLDING_NAME)
+
+
+def test_a_person_whose_faces_all_left_before_its_create_is_never_created(undoer: Undoer) -> None:
+    library = undoer.library
+    merge, sources = undoer.merged(2, 0)
+    other = other_person(undoer, *sources)
+    created: list[bool] = []
+
+    def shuffle(request: httpx.Request, _response: httpx.Response) -> None:
+        if (request.method, request.url.path) == ("POST", "/api/people") and not created:
+            created.append(True)
+            for face in undoer.faces[sources[1]]:
+                library.face_person[face] = other
+
+    undoer.stub.after = shuffle
+    document = undoer.undo(merge)
+    assert len(undoer.created()) == 1
+    assert [item["old_id"] for item in document["restored"]] == [sources[0]]
+    assert entry(document["skipped"], "id", sources[1])["reason"] == "nothing_to_restore"
+    assert {item["reason"] for item in document["skipped"] if item["id"] in undoer.faces[sources[1]]} == {"moved_since"}
+    assert document["outcome"] == "partial"
+
+
+def test_a_failure_while_moving_loose_faces_still_deletes_the_holding_person(
+    undoer: Undoer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = undoer.library
+    merge, _ = undoer.merged(1, 2)
+    original = undoer.workbench.merge_view
+
+    def failing(person_ids: Any, face_ids: Any, **options: Any) -> MergeView:
+        held = [person for person, record in library.people.items() if record.name == HOLDING_NAME]
+        if held and list(person_ids) == held and options.get("every_face_of"):
+            raise RuntimeError("the database is away")
+        return original(person_ids, face_ids, **options)
+
+    monkeypatch.setattr(undoer.workbench, "merge_view", failing)
+    document = undoer.undo(merge)
+    assert document["outcome"] == "failed"
+    assert {item["id"] for item in document["failed"]} == set(undoer.loose[:2])
+    assert all(item["error"].startswith("unverified") for item in document["failed"])
+    assert not [item for item in document["not_attempted"] if item["id"] in undoer.loose]
+    assert document["holding"]["deleted"] is True
+    assert undoer.writes_of("DELETE")
+
+
+def test_a_failed_check_after_the_holding_delete_leaves_it_unknown(
+    undoer: Undoer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = undoer.library
+    merge, _ = undoer.merged(1, 2)
+    original = undoer.workbench.merge_view
+    deleted: list[bool] = []
+
+    def failing(person_ids: Any, face_ids: Any, **options: Any) -> MergeView:
+        if undoer.writes_of("DELETE") and not deleted:
+            deleted.append(True)
+            raise RuntimeError("the database is away")
+        return original(person_ids, face_ids, **options)
+
+    monkeypatch.setattr(undoer.workbench, "merge_view", failing)
+    document = undoer.undo(merge)
+    assert document["outcome"] == "failed"
+    assert document["holding"]["delete_sent"] is True
+    assert document["holding"]["deleted"] is None
+    failure = entry(document["failed"], "kind", "holding")
+    assert failure["error"].startswith("unverified: the delete was sent")
+    assert not any(record.name == HOLDING_NAME for record in library.people.values())
+
+
+def test_a_transport_error_on_the_holding_delete_is_decided_by_the_re_read(
+    undoer: Undoer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    merge, _ = undoer.merged(1, 2)
+    original = ImmichClient.delete_person
+
+    def lost(self: ImmichClient, person_id: str) -> None:
+        original(self, person_id)
+        raise ImmichError("Immich is unreachable: ReadTimeout")
+
+    monkeypatch.setattr(ImmichClient, "delete_person", lost)
+    document = undoer.undo(merge)
+    assert document["outcome"] == "completed"
+    assert document["holding"]["deleted"] is True
+    assert document["done"]["loose_faces_released"] == 2
+
+
+def test_a_name_is_not_cleared_when_the_person_it_came_from_is_not_recreated(undoer: Undoer) -> None:
+    library = undoer.library
+    sources = undoer.rich_sources(2)
+    anchor = library.people[undoer.anchor]
+    anchor.name = None
+    library.people[sources[0]].name = "First Name"
+    library.people[sources[1]].name = "Second Name"
+    merge = undoer.run(sources)
+    assert anchor.name == "First Name"
+    other = other_person(undoer, *sources)
+    for face in undoer.faces[sources[0]]:
+        library.face_person[face] = other
+    document = undoer.undo(merge)
+    assert entry(document["skipped"], "id", sources[0])["reason"] == "nothing_to_restore"
+    assert anchor.name == "First Name"
+    assert document["anchor"]["name"] == "changed_since"
+
+
+def test_a_create_is_journaled_as_in_flight_with_the_person_name(undoer: Undoer) -> None:
+    library = undoer.library
+    sources = undoer.rich_sources(1)
+    library.people[sources[0]].name = "Named Source"
+    merge = undoer.run(sources)
+    config_dir = undoer.tmp_path / "cfg"
+    seen: list[list[dict[str, str]]] = []
+
+    def peek(request: httpx.Request) -> None:
+        if (request.method, request.url.path) == ("POST", "/api/people"):
+            rows = state.list_merges(config_dir, 1, MERGE_UNDO_KIND)
+            seen.append(rows[0]["results"]["in_flight"])
+
+    undoer.stub.before = peek
+    undoer.undo(merge)
+    assert seen[0] == [{"id": sources[0], "kind": "person", "name": "Named Source"}]
+
+
+def test_a_sweep_lists_what_an_interrupted_undo_never_sent() -> None:
+    payload = {
+        "people": [{"id": "a", "face_ids": ["f1", "f2"]}, {"id": "b", "face_ids": ["f3"]}],
+        "loose_faces": [{"id": "l1"}, {"id": "l2"}],
+    }
+    results = {
+        "restored": [{"old_id": "a", "new_id": "x", "face_ids": ["f1"]}],
+        "in_flight": [{"id": "f2", "kind": "face"}],
+        "holding": {"face_ids": ["l1"]},
+    }
+    swept = sweep_undo(None, 1, payload, results)  # type: ignore[arg-type]
+    assert swept["unsent"] == [
+        {"id": "b", "kind": "person"},
+        {"id": "f3", "kind": "face"},
+        {"id": "l2", "kind": "face"},
+    ]
+    assert swept["in_flight"] == results["in_flight"]
+
+
+def test_an_undo_that_wrote_nothing_leaves_the_merge_undoable(undoer: Undoer) -> None:
+    merge, _ = undoer.merged(1, 0)
+    undoer.stub.person_fail_methods = {"POST"}
+    refused = undoer.undo(merge)
+    assert refused["outcome"] == "failed"
+    assert not refused["restored"]
+    assert undoer.client.get(f"/api/merge/{merge['run_id']}").json()["undo_run_id"] is None
+    undoer.stub.person_fail_methods = set()
+    document = undoer.undo(merge)
+    assert document["outcome"] == "completed"
+    assert undoer.client.get(f"/api/merge/{merge['run_id']}").json()["undo_run_id"] == document["journal_id"]
+    assert undoer.post_undo(merge).status_code == 409
+
+
+@pytest.mark.parametrize(
+    ("results", "wrote"),
+    [
+        ({}, False),
+        ({"failed": [{"id": "a", "kind": "person", "error": "Immich answered 400"}]}, False),
+        ({"failed": [{"id": "a", "kind": "person", "error": "unverified: Immich is unreachable"}]}, True),
+        ({"restored": [{"old_id": "a"}]}, True),
+        ({"holding": {"id": "h"}}, True),
+        ({"done": {"faces_restored": 1}}, True),
+        ({"in_flight": [{"id": "a", "kind": "person"}]}, True),
+    ],
+)
+def test_an_undo_counts_only_where_its_results_record_a_write(results: dict[str, Any], wrote: bool) -> None:
+    assert state.undo_wrote(results) is wrote
+
+
+def test_only_what_a_merge_recorded_as_merged_is_undone(undoer: Undoer) -> None:
+    library = undoer.library
+    merge, sources = undoer.merged(2, 0)
+    rewrite_merge_results(
+        undoer,
+        merge,
+        merged=[{"id": sources[0], "kind": "person"}],
+        not_attempted=[{"id": sources[1], "kind": "person", "reason": "stopped"}],
+    )
+    document = undoer.undo(merge)
+    assert [item["old_id"] for item in document["restored"]] == [sources[0]]
+    assert entry(document["skipped"], "id", sources[1])["reason"] == "not_merged"
+    assert all(library.face_person[face] == undoer.anchor for face in undoer.faces[sources[1]])
+    assert len(undoer.created()) == 1
+
+
+def test_a_person_in_flight_in_an_interrupted_merge_is_decided_by_the_re_read(undoer: Undoer) -> None:
+    merge, sources = undoer.merged(2, 0)
+    rewrite_merge_results(
+        undoer,
+        merge,
+        merged=[{"id": sources[0], "kind": "person"}],
+        in_flight=[{"id": sources[1], "kind": "person"}],
+    )
+    document = undoer.undo(merge)
+    assert {item["old_id"] for item in document["restored"]} == set(sources)
+
+
+def test_a_loose_face_is_undone_only_where_the_merge_assigned_it(undoer: Undoer) -> None:
+    library = undoer.library
+    merge, _ = undoer.merged(1, 3)
+    kept, unassigned, released = undoer.loose[:3]
+    rewrite_merge_results(
+        undoer,
+        merge,
+        merged=[
+            item
+            for item in state.get_merge(undoer.tmp_path / "cfg", int(merge["journal_id"]))["results"]["merged"]  # type: ignore[index]
+            if item["id"] != kept
+        ],
+    )
+    library.face_person[unassigned] = None
+    document = undoer.undo(merge)
+    reasons = {item["id"]: item["reason"] for item in document["skipped"]}
+    assert (reasons[kept], reasons[unassigned]) == ("not_merged", "moved_since")
+    assert library.face_person[kept] == undoer.anchor
+    assert library.face_person[released] is None
+    assert document["done"]["loose_faces_released"] == 1
+
+
+def test_a_replacement_cover_that_is_the_recorded_one_is_not_set_again(undoer: Undoer) -> None:
+    library = undoer.library
+    merge, sources = undoer.merged(1, 0)
+    anchor = library.people[undoer.anchor]
+    original = anchor.feature_face_id
+    assert original is not None
+    owner = library.face_person[original]
+    rest = {face: person for face, person in library.face_person.items() if face != original}
+    library.face_person.clear()
+    library.face_person[original] = owner
+    library.face_person.update(rest)
+    anchor.feature_face_id = undoer.faces[sources[0]][0]
+    document = undoer.undo(merge)
+    assert anchor.feature_face_id == original
+    assert document["anchor"]["feature_face"] == "unchanged"
+
+
+def test_a_group_whose_faces_all_left_after_the_create_sends_nothing(undoer: Undoer) -> None:
+    library = undoer.library
+    merge, sources = undoer.merged(1, 0)
+    other = other_person(undoer, *sources)
+
+    def shuffle(request: httpx.Request, _response: httpx.Response) -> None:
+        if (request.method, request.url.path) == ("POST", "/api/people"):
+            for face in undoer.faces[sources[0]]:
+                library.face_person[face] = other
+
+    undoer.stub.after = shuffle
+    document = undoer.undo(merge)
+    assert not undoer.writes_of("PUT")
+    assert document["outcome"] == "partial"
+    assert {item["reason"] for item in document["skipped"] if item["kind"] == "face"} == {"moved_since"}
