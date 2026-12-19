@@ -1,5 +1,5 @@
 {
-  "source": "Each entry copies the images from docker/docker-compose.yml at the version's own tag in github.com/immich-app/immich. The 4.0.0-pg14 entry is the one exception: it runs the newest 4.0.x on the PostgreSQL 14 database image its release candidates named.",
+  "source": "Each entry copies the images from docker/docker-compose.yml at the version's own tag in github.com/immich-app/immich. The PostgreSQL 14 twin is the one exception: one entry, named <version>-pg14, for the highest tested version, on the PostgreSQL 14 database image.",
   "versions": {
     "4.0.0": {
       "tag": "v4.0.0",

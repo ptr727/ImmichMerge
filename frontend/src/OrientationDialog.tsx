@@ -106,7 +106,7 @@ export function editWarnings(request: EditRequest, mode: EditModeInfo, detection
     found.push(
       listedWarning(
         "edited-faces",
-        `${plural(edited.length, "photo holds", "photos hold")} a crop, rotate, or mirror edit and faces. A face detected on Immich 3.x after that edit has its box in the edited photo, and the crop places it by its stored size. The change still goes ahead.`,
+        `${plural(edited.length, "photo holds", "photos hold")} a crop, rotate, or mirror edit and faces. On a library upgraded from Immich 3.x, a face 3.x detected after that edit keeps its box in the edited photo, so its crop can be wrong after this change. The change still goes ahead.`,
         edited.map(photoLabel),
       ),
     );

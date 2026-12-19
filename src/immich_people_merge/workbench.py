@@ -23,8 +23,6 @@ from immich_people_merge.face_store import (
     FaceStore,
     PersonRecord,
 )
-from immich_people_merge.fingerprint import edits_fingerprint
-from immich_people_merge.state import EditChange
 
 State = Literal["unconfigured", "loading", "ready", "error", "cancelled"]
 NamedFilter = Literal["named", "unnamed", "all"]
@@ -670,17 +668,6 @@ class Workbench:
     def has_asset(self, asset_id: str) -> bool:
         """Whether the store holds the asset. Like `face`, it never takes the lock."""
         return asset_id in self._lookup_or_raise().asset_index
-
-
-def matching_change(changes: Sequence[EditChange], fingerprint: str) -> EditChange | None:
-    """The newest landed change whose after list has the given edit fingerprint, or None where none has.
-
-    `changes` is one asset's changes newest first. With the fingerprint of the asset's edits, the result is its
-    current change (docs/DESIGN.md section 14, Apply), which `orientation.current_change` reads through here.
-    """
-    return next(
-        (change for change in changes if change.landed and edits_fingerprint(change.after) == fingerprint), None
-    )
 
 
 def _name_key(person: PersonRecord, row: int) -> tuple[str, str, int]:

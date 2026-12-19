@@ -360,6 +360,7 @@ Each change is recorded in the journal, and only one merge or orientation run is
 A fixed photo's card offers Undo fix, which restores the edits it had before the fix.
 It refuses a photo whose edits changed since, rather than overwriting them.
 An edit you make later in Immich's own editor ends the fix, and the suspect shows as pending again.
+On a library upgraded from Immich 3.x, undoing a fix, or turning the photo again, crops wrong any face 3.x detected after that fix.
 
 ### Detecting Faces Again
 
@@ -392,7 +393,8 @@ A face detected on Immich 3.x after a crop, rotate, or mirror edit keeps its edi
 The crop places such a face by its stored image size, which is nearer the edited shape or the unedited shape.
 These cases still crop wrong, with no warning:
 
-- A face of that kind can be cropped wrong after a fix.
+- A face of that kind is cropped wrong after the fix is undone, or the photo is turned again.
+  It can also be cropped wrong after a fix.
   So can one detected on a square photo, or one with no stored image size.
   So can one detected after any edit list that leaves the photo's shape unchanged.
   That is a mirror alone, a half turn with or without mirrors, or a crop that keeps the shape.

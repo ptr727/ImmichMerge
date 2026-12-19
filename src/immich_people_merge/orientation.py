@@ -46,7 +46,6 @@ from immich_people_merge.postgres_source import (
 )
 from immich_people_merge.state import EditChange, NewChange, Proposal, Suspect
 from immich_people_merge.tested_versions import write_refusal
-from immich_people_merge.workbench import matching_change
 
 Source = Literal["duplicates", "clip", "import", "search", "flag"]
 Status = Literal["pending", "dismissed", "fixed", "partner fixed"]
@@ -323,7 +322,10 @@ def current_change(changes: Sequence[EditChange], live: Edits) -> EditChange | N
 
     `changes` is the asset's changes newest first, and an asset whose edits match none has no current change.
     """
-    return matching_change(changes, edits_fingerprint(live))
+    fingerprint = edits_fingerprint(live)
+    return next(
+        (change for change in changes if change.landed and edits_fingerprint(change.after) == fingerprint), None
+    )
 
 
 def fix_of(changes: Sequence[EditChange], live: Edits) -> EditChange | None:

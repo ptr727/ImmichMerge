@@ -1216,7 +1216,7 @@ It is torn down after the run.
   That flow writes a real config and real user preferences.
   It also covers the Orientation tab's apply and undo, with the direction Immich draws each turn in and the stored size it leaves (section 14).
 - **Version matrix:** the same run against each supported Immich version, the ones `tests/tier2/versions.json` lists.
-  Each run uses the database image that version's Compose file names, except the `4.0.0-pg14` entry.
+  Each run uses the database image that version's Compose file names, except the PostgreSQL 14 twin.
   This catches schema drift and removed endpoints, and it sets the tested range the version gate on writes enforces.
 
 **Running the harness:**
@@ -1237,7 +1237,8 @@ It is torn down after the run.
   The driver then lists the project's containers, networks, and volumes to prove none remain.
 - `tests/tier2/compose.yml` holds the four services, and `tests/tier2/versions.json` copies the images from each version's own `docker-compose.yml` at its tag.
   Adding a version means adding its entry and its matrix line in `.github/workflows/test-immich-tier2.yml`.
-  The `4.0.0-pg14` entry runs the newest 4.0.x on the PostgreSQL 14 image its release candidates named, since 4.0 still runs on it.
+  Tier 2 keeps one PostgreSQL 14 twin, for the highest tested version, since 4.0 still runs on that image.
+  Adding a newer version renames the twin to `<version>-pg14`, retags it, and updates its matrix line in `.github/workflows/test-immich-tier2.yml`.
 - The driver waits for the server, the schema, and the machine-learning service's ping, and creates the admin.
   A face or smart search job that ran before the service answered can end recorded as completed, with no row.
   It sets recognition to a maximum distance of 0.3 with the minimum faces under test.
@@ -2280,6 +2281,8 @@ Where the edits differ from the fix's after list, it refuses that asset as `chan
 Immich 4.0 stores a detected face before the edits, so an apply or undo never refuses over a face.
 A face a 3.x detection stored after an edit stays in that edit's space.
 The 4.0 upgrade does not convert face boxes.
+So undoing a fix, or applying another turn, leaves such a face's box in a space neither the new edits nor the unedited photo describe.
+Its crop is then cut wrong.
 Section 5 (Images) places each face by its stored size, and where the size cannot tell, its crop is cut wrong with no warning.
 That is after a half-turn edit, or on a square or unsized photo.
 It is also after any edit list that leaves the photo's aspect unchanged within ln 0.005.
