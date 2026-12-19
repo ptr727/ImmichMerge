@@ -9,7 +9,7 @@ deletes.
 """
 
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar, Protocol
@@ -30,7 +30,7 @@ from immich_people_merge.merge import (
     RunRefused,
 )
 from immich_people_merge.tested_versions import write_refusal
-from immich_people_merge.workbench import MergeFace, Workbench
+from immich_people_merge.workbench import MergeFace, MergeView, Workbench
 
 UNDO_KIND = state.MERGE_UNDO_KIND
 UNDO_PAYLOAD_VERSION = 1
@@ -208,7 +208,17 @@ class UndoPlan:
         }
 
 
-def classify(merge_id: int, payload: dict[str, Any], workbench: Workbench, anchor_id: str) -> UndoPlan:
+class ViewReader(Protocol):
+    """What a classification reads: the workbench's re-read view."""
+
+    def merge_view(
+        self, person_ids: Sequence[str], face_ids: Sequence[str], *, every_face_of: Collection[str] = ()
+    ) -> MergeView:
+        """Re-read assignments, then report the requested people and faces that still exist."""
+        ...
+
+
+def classify(merge_id: int, payload: dict[str, Any], workbench: ViewReader, anchor_id: str) -> UndoPlan:
     """Classify a merge payload against a fresh re-read of Immich's assignments.
 
     A recorded person whose id still exists was never merged. Of the faces of a person that is gone, a face is restored
@@ -541,7 +551,8 @@ class UndoRun(Run):
         """Move faces from the anchor onto a person in groups, and answer the faces that verified there."""
         landed: set[str] = set()
         for start in range(0, len(faces), FACE_GROUP):
-            self.check_stop()
+            if start:
+                self.check_stop()
             group = faces[start : start + FACE_GROUP]
             on_anchor = self._require_anchor()
             current = self._workbench.merge_view([], group).faces
