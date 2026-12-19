@@ -6,7 +6,6 @@ with numpy, never one Python float per value.
 """
 
 import struct
-import threading
 import time
 from collections.abc import Callable, Generator, Iterable, Sequence
 from dataclasses import dataclass
@@ -21,7 +20,6 @@ from immich_people_merge.face_store import (
     CHECKPOINT_ROWS,
     AssetEdit,
     AssetRecord,
-    AssignmentPrefetch,
     AssignmentSnapshot,
     CropRect,
     EditStep,
@@ -320,9 +318,8 @@ class PostgresSource:
     The owner is a UUID, or a resolver that returns it. A resolver runs at the start of the first read, retrying a
     retryable `OwnerLookupError` with backoff, and its answer is kept for every later read.
 
-    The owner lookup can retry for minutes before the first read has resolved it, so `prefetch_assignments` runs it
-    ahead of the read.
-    A caller that holds a lock runs it before taking the lock, and passes its answer to `load_assignments`.
+    The owner lookup can retry for minutes, so only the faces read runs it.
+    A read made under the workbench lock uses the owner the faces read resolved.
     """
 
     def __init__(
@@ -334,8 +331,6 @@ class PostgresSource:
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._url = url
-        self._sequence_lock = threading.Lock()
-        self._sequence = 0
         self._owner: str | None = None
         self._resolver: Callable[[], str] | None = None
         if callable(owner):
@@ -378,7 +373,7 @@ class PostgresSource:
     def _resolved_owner(self) -> str:
         """The owner a read that may run under a lock uses. It never looks the owner up, so it cannot retry."""
         if self._owner is None:
-            raise RuntimeError("The owner is resolved by the faces read or the prefetch, before a locked read")
+            raise RuntimeError("The owner is resolved by the faces read, before a locked read")
         return self._owner
 
     def _back_off(self, seconds: float, checkpoint: Callable[[], None]) -> None:
@@ -427,24 +422,12 @@ class PostgresSource:
                 faces[str(group)].append(str(face))
         return faces
 
-    def prefetch_assignments(self) -> AssignmentPrefetch:
-        """The owner, and the number of this prefetch. It reads no Postgres."""
-        owner = self._owner_id(lambda: None)
-        with self._sequence_lock:
-            self._sequence += 1
-            sequence = self._sequence
-        return AssignmentPrefetch(sequence, owner)
-
-    def load_assignments(self, prefetched: AssignmentPrefetch | None = None) -> AssignmentSnapshot:
+    def load_assignments(self) -> AssignmentSnapshot:
         """The owner's people, the person of every store face, None for a loose one, and the edited assets.
 
-        Where `prefetched` is given it supplies the owner, and the read looks nothing up outside Postgres.
+        It uses the owner the faces read resolved, and looks nothing up outside Postgres.
         """
-        if prefetched is None:
-            prefetched = self.prefetch_assignments()
-        owner = prefetched.owner
-        if owner is None:
-            raise ValueError("The assignments read needs the prefetch of a Postgres source, which names the owner")
+        owner = self._resolved_owner()
         with connect_read_only(self._url) as conn:
             people = [
                 PersonRecord(str(group), name or None, bool(hidden), None if feature is None else str(feature))

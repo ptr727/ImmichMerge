@@ -148,8 +148,8 @@ def test_the_duplicate_images_edits_and_face_counts_are_the_owners_only(scratch:
         }
         assert session.face_counts([first, second, theirs]) == {first: 2, second: 1}
         assert session.faces([first, second, theirs]) == {
-            first: [AssetFace(asset_id(101), 400, 300), AssetFace(asset_id(102), 400, 300, named=True)],
-            second: [AssetFace(asset_id(105), 400, 300)],
+            first: [AssetFace(asset_id(101)), AssetFace(asset_id(102), named=True)],
+            second: [AssetFace(asset_id(105))],
         }
 
 

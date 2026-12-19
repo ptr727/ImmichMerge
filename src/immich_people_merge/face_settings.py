@@ -39,10 +39,10 @@ class SettingSpec:
 
 
 SPECS: tuple[SettingSpec, ...] = (
-    # The isMachineLearningEnabled helper gates isFacialRecognitionEnabled: s/utils/misc.ts:94,99-100 / :93,98-99.
+    # The isMachineLearningEnabled helper gates isFacialRecognitionEnabled: s/utils/misc.ts:93,98-99.
     # Every detection and recognition handler returns Skipped on it.
-    # See s/services/person.service.ts:361,387,509,565 / :439,465,582,638.
-    # Its schema has no bounds: s/dtos/config.dto.ts:222 / :235.
+    # See s/services/person.service.ts:439,465,582,638.
+    # Its schema has no bounds: s/dtos/config.dto.ts:235.
     SettingSpec(
         key="machineLearning.enabled",
         scope="admin",
@@ -59,9 +59,9 @@ SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     # The same helper reads facialRecognition.enabled, so one flag gates detection and recognition together.
-    # See s/utils/misc.ts:99-100 / :98-99.
+    # See s/utils/misc.ts:98-99.
     # The admin Job Queues page disables both queue cards on it.
-    # See web/src/routes/admin/queues/QueuePanel.svelte:63-72 / :56-65.
+    # See web/src/routes/admin/queues/QueuePanel.svelte:56-65.
     SettingSpec(
         key="machineLearning.facialRecognition.enabled",
         scope="admin",
@@ -77,10 +77,10 @@ SPECS: tuple[SettingSpec, ...] = (
             "to process the photos added while it was off."
         ),
     ),
-    # The model is passed only at detect time: s/services/person.service.ts:401-403 / :479-481.
+    # The model is passed only at detect time: s/services/person.service.ts:479-481.
     # No config update handler reads it, so saving starts nothing.
     # Detection with force true deletes machine learning faces and cleans up people.
-    # See s/services/person.service.ts:365-375 / :443-453.
+    # See s/services/person.service.ts:443-453.
     SettingSpec(
         key="machineLearning.facialRecognition.modelName",
         scope="admin",
@@ -100,11 +100,11 @@ SPECS: tuple[SettingSpec, ...] = (
         ),
         destructive_follow_up=True,
     ),
-    # Bounds 0.1 to 1: s/dtos/config.dto.ts:240-258 / :253-271.
+    # Bounds 0.1 to 1: s/dtos/config.dto.ts:253-271.
     # "Missing" sends force false and takes only assets never processed.
-    # See s/repositories/asset-job.repository.ts:446-452 / :430-436.
+    # See s/repositories/asset-job.repository.ts:430-436.
     # "Refresh" sends force undefined and re-queues every asset keeping faces.
-    # See s/services/person.service.ts:365-379 / :443-457.
+    # See s/services/person.service.ts:443-457.
     # The button mapping is web/src/routes/admin/queues/QueueCard.svelte:156,162,167.
     SettingSpec(
         key="machineLearning.facialRecognition.minScore",
@@ -121,9 +121,9 @@ SPECS: tuple[SettingSpec, ...] = (
             'photo and keeps existing faces. "Reset" deletes every machine learning face first.'
         ),
     ),
-    # Bounds 0.1 to 2: s/dtos/config.dto.ts:240-258 / :253-271.
-    # Recognition with force false takes only faces on no person (s/services/person.service.ts:545-548 / :618-621).
-    # Force true takes every machine learning face off its person (:529-532 / :602-605).
+    # Bounds 0.1 to 2: s/dtos/config.dto.ts:253-271.
+    # Recognition with force false takes only faces on no person (s/services/person.service.ts:618-621).
+    # Force true takes every machine learning face off its person (:602-605).
     SettingSpec(
         key="machineLearning.facialRecognition.maxDistance",
         scope="admin",
@@ -139,7 +139,7 @@ SPECS: tuple[SettingSpec, ...] = (
             "its person and clusters again, which can delete people left empty, named ones included."
         ),
     ),
-    # Integer, at least 1: s/dtos/config.dto.ts:240-258 / :253-271.
+    # Integer, at least 1: s/dtos/config.dto.ts:253-271.
     # A migration copied it into each user's people.minimumFaces.
     # See s/schema/migrations/1784836013770-MinFacePreferenceMigration.ts:3-20.
     SettingSpec(

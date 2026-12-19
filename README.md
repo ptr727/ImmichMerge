@@ -93,7 +93,7 @@ It never writes to the database.
 
 ### Requirements
 
-- Immich 4.0.0 and later, which is the range the tool writes to Immich on.
+- Immich 4.0.0, which is the range the tool writes to Immich on.
   It was tested on 4.0.0, on the PostgreSQL 19 and 14 images.
   A deployment on Immich 3.x stays on release 0.1.110.
   On another version you can browse and dry-run.

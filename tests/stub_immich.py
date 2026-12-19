@@ -285,8 +285,7 @@ class _StubSuspectSession:
         with self._stub.lock:
             return {
                 asset_id: [
-                    AssetFace(face_id, *size, named=face_id in asset.named_faces)
-                    for face_id, size in sorted(asset.face_sizes.items())
+                    AssetFace(face_id, named=face_id in asset.named_faces) for face_id in sorted(asset.face_sizes)
                 ]
                 for asset_id in asset_ids
                 if (asset := self._stub.assets.get(asset_id)) is not None and asset.owned and asset.face_sizes

@@ -300,7 +300,7 @@ class Immich:
 def ml_ready(url: str, transport: httpx.BaseTransport | None = None) -> bool:
     """Hold once the machine-learning service answers its ping, or raise MachineLearningServiceError naming why not.
 
-    A face or smart search job that runs before it does ends at 3.x recorded as completed, with no row written.
+    A face or smart search job that runs before it does can end recorded as completed, with no row written.
     """
     choose_ml_url([url], transport=transport)
     return True
@@ -418,7 +418,7 @@ def queue_load(queues: list[dict[str, Any]]) -> int:
 class Drain:
     """The check that the queues are done: every queue idle and the face and embedding counts holding still.
 
-    Immich 3.x records a job that throws as completed, so no failed count names it.
+    Immich can record a job that throws as completed, so no failed count names it.
     Idle queues whose counts stay short of the assets for STALLED_POLLS polls therefore raise CheckFailed.
     """
 

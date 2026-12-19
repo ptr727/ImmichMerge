@@ -103,15 +103,12 @@ REDRAW_EXPIRED = "redraw expired"
 
 @dataclass(frozen=True)
 class AssetFace:
-    """One face on an asset that is not deleted, with the size its box is stored against.
+    """One face on an asset that is not deleted.
 
     `named` says whether it sits on a person with a name.
-    The size is the detected image's, or the original image's for a hand-drawn face.
     """
 
     face_id: str
-    width: int
-    height: int
     named: bool = False
 
 
@@ -232,12 +229,8 @@ class _PostgresSession:
 
     def faces(self, asset_ids: Sequence[str]) -> dict[str, list[AssetFace]]:
         found: dict[str, list[AssetFace]] = {}
-        for asset_id, face_id, width, height, named in self._conn.execute(
-            ASSET_FACES_SQL, (self._owner, list(asset_ids))
-        ).fetchall():
-            found.setdefault(str(asset_id), []).append(
-                AssetFace(str(face_id), int(width or 0), int(height or 0), bool(named))
-            )
+        for asset_id, face_id, named in self._conn.execute(ASSET_FACES_SQL, (self._owner, list(asset_ids))).fetchall():
+            found.setdefault(str(asset_id), []).append(AssetFace(str(face_id), bool(named)))
         return found
 
 
@@ -445,7 +438,7 @@ class RunEnvironment:
     """What the apply and undo runs need from the app.
 
     `dry_run` is the tool's setting, and `permissions` the key's as Immich reports them now, None where it does not.
-    `server_version` is read at the start of each run and of each listing, None where it cannot be read.
+    `server_version` is read at the start of each run, None where it cannot be read.
     `detection_running` says whether the queue status shows face detection running, None where the admin key cannot
     read queues.
     `after_run` reads the store's assignments where the store is ready, after a live run.

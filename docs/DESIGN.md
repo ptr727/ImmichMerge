@@ -2276,7 +2276,8 @@ Where the edits differ from the fix's after list, it refuses that asset as `chan
 
 **Faces in an edited space.**
 Immich 4.0 stores a detected face before the edits, so an apply or undo never refuses over a face.
-A face a 3.x detection stored after an edit stays in that edit's space after an upgrade, since Immich stores no detection version.
+A face a 3.x detection stored after an edit stays in that edit's space.
+The 4.0 upgrade does not convert face boxes.
 Section 5 (Images) places each face by its stored size, and where the size cannot tell, its crop is cut wrong with no warning.
 That is after a half-turn edit, or on a square or unsized photo.
 It is also after any edit list that leaves the photo's aspect unchanged within ln 0.005.
@@ -2346,6 +2347,8 @@ It counts the faces on named people that are at risk, manual faces included, so 
 A request whose version read fails journals no version.
 
 After this phase, the workbench works on correct crops.
+The exception is a face a 3.x detection stored in an edited space.
+The size test places it and can place it wrong (see Faces in an edited space).
 
 The asset proxy serves an asset whose current change is not yet ready with `Cache-Control: no-cache`.
 It does so for a day after that change's `ready_at` too, the proxy's own cache lifetime.
