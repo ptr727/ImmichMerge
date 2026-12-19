@@ -311,35 +311,6 @@ def _server_version_or_none(env: Environment, client_factory: ClientFactory) -> 
     return _with_client(env, client_factory, env.api_key, lambda client: client.server_version_or_none())
 
 
-VERSION_TTL = 30.0
-VERSION_FAILURE_TTL = 5.0
-
-
-class VersionCache:
-    """The Immich version for the assignments read, kept for `VERSION_TTL`, so a burst of reads makes one call.
-
-    It serves reads that run before the workbench lock is taken and are never gates. A write gate reads the version
-    afresh. A failed read, None, is kept for `VERSION_FAILURE_TTL`. A caller arriving while a read is in flight waits
-    for that read rather than starting its own.
-    """
-
-    def __init__(self, read: Callable[[], str | None], clock: Callable[[], float] = time.monotonic) -> None:
-        self._read = read
-        self._clock = clock
-        self._lock = threading.Lock()
-        self._expires = float("-inf")
-        self._value: str | None = None
-
-    def __call__(self) -> str | None:
-        with self._lock:
-            if self._clock() < self._expires:
-                return self._value
-            value = self._read()
-            self._value = value
-            self._expires = self._clock() + (VERSION_TTL if value is not None else VERSION_FAILURE_TTL)
-            return value
-
-
 def _gates(deps: Dependencies) -> Gates:
     admin, admin_error = _permissions(deps, deps.env.admin_api_key, "admin key")
     user, user_error = _permissions(deps, deps.env.api_key, "API key")
