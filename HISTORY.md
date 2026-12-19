@@ -5,8 +5,9 @@ Find and merge similar people in Immich using face-embedding distance.
 ## Release History
 
 - Version 0.2:
-  - Requires Immich 4.0.0 and later, and drops support for Immich 3.x.
+  - Supports Immich 4.0.0 only, and drops support for Immich 3.x.
   - Tested against Immich 4.0.0, on the PostgreSQL 19 and 14 images.
+  - A later Immich version is refused for live changes until it is tested, or until you set `PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true`.
   - A deployment on Immich 3.x stays on the last 0.1 release.
 
 - Version 0.1:
@@ -21,4 +22,4 @@ Find and merge similar people in Immich using face-embedding distance.
     It accepts the CLIP detector's proposed turns in bulk, down to a confidence you set.
   - Asks Immich to detect faces again on the photos it fixed, and only those.
   - Cuts face crops to follow the fix, with the known exceptions listed under The Orientation Tab in the README.
-  - Tested against Immich 3.4.2, 3.4.3, and 4.0.0.
+  - Tested against Immich 3.4.2, 3.4.3, and the release candidate 4.0.0-rc.3.
