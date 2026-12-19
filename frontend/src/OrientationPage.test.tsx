@@ -769,11 +769,9 @@ describe("OrientationPage", () => {
     });
   });
 
-  it("offers undo on a fixed card, says why a refused one has none, and unpairs a partner-fixed card", async () => {
-    const reason = "Faces stored on the edited photo: f1. Change the photo in Immich's own editor";
+  it("offers undo on a fixed card, and unpairs a partner-fixed card", async () => {
     const server = serve([
-      suspect(1, { status: "fixed", undo: { change_id: 4, refused: null } }),
-      suspect(2, { status: "fixed", undo: { change_id: 5, refused: reason } }),
+      suspect(1, { status: "fixed", undo: { change_id: 4 } }),
       suspect(3, { status: "partner fixed", pair_asset_id: suspect(1).asset_id }),
     ]);
     const onUndo = vi.fn();
@@ -782,17 +780,13 @@ describe("OrientationPage", () => {
     await waitFor(() => expect(card(3)).toBeTruthy());
     fireEvent.click(within(card(1)).getByRole("button", { name: "Undo fix" }));
     expect(onUndo).toHaveBeenCalledWith(server.queue[0]);
-    expect(within(card(2)).queryByRole("button", { name: "Undo fix" })).toBeNull();
-    expect(card(2).getAttribute("aria-label")).toContain("undo refused");
-    fireEvent.click(within(card(2)).getByRole("button", { name: "Undo refused" }));
-    expect(screen.getByTestId("orientation-note").textContent).toBe(`Undo is refused. ${reason}`);
 
     // The focused card's own control is reached with Tab, and the others' are not.
     expect(within(card(1)).getByRole("button", { name: "Undo fix" }).tabIndex).toBe(0);
     // Enter on the control is left to press it, rather than being taken as the card's accept key.
-    const before = screen.getByTestId("orientation-note").textContent;
+    const before = screen.queryByTestId("orientation-note")?.textContent ?? null;
     expect(fireEvent.keyDown(within(card(1)).getByRole("button", { name: "Undo fix" }), { key: "Enter" })).toBe(true);
-    expect(screen.getByTestId("orientation-note").textContent).toBe(before);
+    expect(screen.queryByTestId("orientation-note")?.textContent ?? null).toBe(before);
     expect(within(card(3)).getByRole("button", { name: "Unpair" }).tabIndex).toBe(-1);
     fireEvent.click(within(card(3)).getByRole("button", { name: "Unpair" }));
     // The button turns disabled while the unpair is out, so its card takes the focus.
@@ -803,7 +797,7 @@ describe("OrientationPage", () => {
   });
 
   it("follows a run that is active when the tab opens, holds the apply action meanwhile, and reads the queue again when it ends", async () => {
-    const server = serve([suspect(1), suspect(2, { status: "fixed", undo: { change_id: 4, refused: null } })]);
+    const server = serve([suspect(1), suspect(2, { status: "fixed", undo: { change_id: 4 } })]);
     const running: OrientationRun = {
       run_id: "3",
       journal_id: 3,
@@ -831,7 +825,7 @@ describe("OrientationPage", () => {
     expect((within(card(2)).getByRole("button", { name: "Undo fix" }) as HTMLButtonElement).disabled).toBe(true);
 
     const reads = server.gets.length;
-    server.queue = [suspect(1, { status: "fixed", undo: { change_id: 6, refused: null } }), server.queue[1]];
+    server.queue = [suspect(1, { status: "fixed", undo: { change_id: 6 } }), server.queue[1]];
     server.run = { ...running, state: "done", outcome: "completed", done: 1, items: [{ ...running.items[0], outcome: "verified", change_id: 6 }] };
     await waitFor(() => expect(screen.getByTestId("orientation-run").dataset.state).toBe("done"), { timeout: 3000 });
     await waitFor(() => expect(server.gets.length).toBeGreaterThan(reads));
@@ -867,7 +861,7 @@ describe("OrientationPage", () => {
       press(n, "Enter");
     }
     expect(screen.getByTestId("accepted-count").textContent).toBe("2 turns accepted");
-    server.queue = [suspect(1, { status: "fixed", undo: { change_id: 7, refused: null } }), server.queue[1]];
+    server.queue = [suspect(1, { status: "fixed", undo: { change_id: 7 } }), server.queue[1]];
     server.run = {
       ...running,
       state: "done",

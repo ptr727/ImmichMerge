@@ -172,7 +172,6 @@ export function describeSuspect(suspect: Suspect, entry: ReviewEntry | undefined
   parts.push(plural(suspect.face_count, "face", "faces"));
   if (suspect.edits.length > 0) parts.push(`edits: ${describeEdits(suspect.edits)}`);
   if (suspect.status !== "pending") parts.push(statusLabel(suspect.status).toLowerCase());
-  if (suspect.undo !== null && suspect.undo.refused !== null) parts.push("undo refused");
   return parts.join(", ");
 }
 
@@ -203,8 +202,6 @@ interface Props {
   onDismiss: (suspect: Suspect) => void;
   // Opens the undo confirmation for a fixed card.
   onUndo: (suspect: Suspect) => void;
-  // Says why a fixed card's undo is refused.
-  onExplainUndo: (suspect: Suspect) => void;
   onUnpair: (suspect: Suspect) => void;
   // While an apply or undo run is active, no undo can start.
   runActive: boolean;
@@ -319,7 +316,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
           </span>
         </div>
         <div className="mt-auto flex items-center gap-1.5">
-          {undo !== null && undo.refused === null ? (
+          {undo !== null ? (
             <button
               type="button"
               tabIndex={reachable}
@@ -329,16 +326,6 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
               className={`${small} bg-raised text-fg hover:bg-line`}
             >
               Undo fix
-            </button>
-          ) : undo !== null && undo.refused !== null ? (
-            <button
-              type="button"
-              tabIndex={reachable}
-              title="Show why this fix cannot be undone here"
-              onClick={() => props.onExplainUndo(suspect)}
-              className={`${small} bg-warn-bg text-warn-fg hover:opacity-90`}
-            >
-              Undo refused
             </button>
           ) : suspect.status === "partner fixed" ? (
             <button

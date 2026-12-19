@@ -4,7 +4,7 @@ import { TILE, TileSheet } from "./ContactSheet";
 import { WarnIcon } from "./icons";
 import { DRY_RUN_REASON, formatCount, grants, keyUnknown, listedWarning, plural, unknownKeyBlock, untestedReason, type ListedWarning } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
-import { editedSpaceStored, type EditModeInfo } from "./OrientationDialog";
+import type { EditModeInfo } from "./OrientationDialog";
 import { photoLabel } from "./SuspectCard";
 import type { FixedAsset, JobRequest, Status } from "./types";
 import { WarningList } from "./ui";
@@ -26,38 +26,19 @@ export function detectionMode(status: Status): EditModeInfo {
   return { dryRun: false, reason: null, blocked };
 }
 
-export type DetectionWarning = ListedWarning<"deleted" | "below-4" | "undo">;
+export type DetectionWarning = ListedWarning<"deleted">;
 
-export function detectionWarnings(assets: readonly FixedAsset[], version: string | null): DetectionWarning[] {
+export function detectionWarnings(assets: readonly FixedAsset[]): DetectionWarning[] {
   const named = assets.reduce((sum, asset) => sum + asset.named_face_count, 0);
   const atRisk = named === 0 ? "No face on these photos sits on a named person." : `Up to ${plural(named, "face", "faces")} on named people ${named === 1 ? "is" : "are"} at risk.`;
   const labels = assets.filter((asset) => asset.named_face_count > 0).map((asset) => `${photoLabel(asset)} (${formatCount(asset.named_face_count)} named)`);
-  const found: DetectionWarning[] = [
+  return [
     listedWarning(
       "deleted",
       `Immich keeps an existing face, and its person, only where a new box overlaps it. Every other machine-learning face on these photos is deleted with its person assignment. ${atRisk}`,
       labels,
     ),
   ];
-  const edited = assets.filter((asset) => asset.edited).length;
-  if (!editedSpaceStored(version)) {
-    const subject = version === null ? "The Immich version could not be read, so it is taken as below 4.0.0." : `Immich ${version} is below 4.0.0.`;
-    if (edited > 0) {
-      found.push(
-        listedWarning(
-          "below-4",
-          `${subject} On such a version a new box is stored in the edited space, so it rarely overlaps a face from before the fix, and most or all existing machine-learning faces on these photos are deleted. Immich's own views also draw the new boxes off their faces.${edited === assets.length ? "" : ` This holds for the ${edited} of ${assets.length} photos that still have an edit, and not for the others.`}`,
-        ),
-      );
-    }
-    found.push(
-      listedWarning(
-        "undo",
-        `${edited > 0 ? "" : `${subject} `}Afterwards, while Immich is below 4.0.0, a fix on a photo that keeps a crop, rotate, or mirror edit cannot be undone once Immich detects new faces on it, since they are in an edited space. A fix that leaves the photo with no edit, or edits that cancel out, can still be undone.`,
-      ),
-    );
-  }
-  return found;
 }
 
 export const detectionLabel = (count: number, mode: EditModeInfo): string =>
@@ -88,7 +69,7 @@ export default function DetectionConfirm({ assets, status, onDone, onCancel }: P
   const [upright, setUpright] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const mode = status === null ? null : detectionMode(status);
-  const warnings = status === null ? [] : detectionWarnings(assets, status.immich.version);
+  const warnings = status === null ? [] : detectionWarnings(assets);
   const ids = assets.map((asset) => asset.asset_id);
   const what = plural(ids.length, "photo", "photos");
   const send = () => {

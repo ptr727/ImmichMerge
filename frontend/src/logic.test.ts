@@ -361,8 +361,6 @@ describe("immichMarker", () => {
   });
   const document = (settings: FaceSetting[]): FaceSettingsDocument => ({
     settings,
-    sources_known: false,
-    config_file: null,
     queues: null,
     recognition_running: false,
     links: null,

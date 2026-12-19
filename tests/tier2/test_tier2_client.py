@@ -42,16 +42,9 @@ def test_admin_config_defaults_are_immichs_own(client: ImmichClient) -> None:
     assert recognition["minFaces"] == 3
 
 
-def test_setting_sources_come_from_the_route_or_the_feature_flag(client: ImmichClient, tier2: Tier2) -> None:
-    fields = client.admin_config_fields()
-    if int(tier2.version.split(".")[0]) >= 4:
-        assert fields is not None
-        by_key = {field["key"]: field for field in fields}
-        assert by_key["machineLearning.facialRecognition.maxDistance"]["isEditable"] is True
-        assert client.server_features().get("configFile") in (None, False)
-    else:
-        assert fields is None
-        assert client.server_features()["configFile"] is False
+def test_setting_sources_come_from_the_route(client: ImmichClient) -> None:
+    by_key = {field["key"]: field for field in client.admin_config_fields()}
+    assert by_key["machineLearning.facialRecognition.maxDistance"]["isEditable"] is True
 
 
 def test_queues_report_the_face_queues(client: ImmichClient) -> None:

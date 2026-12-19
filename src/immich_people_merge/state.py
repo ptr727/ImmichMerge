@@ -2,9 +2,8 @@
 
 import json
 import sqlite3
-import threading
-from collections.abc import Callable, Collection, Generator, Mapping
-from contextlib import closing, contextmanager
+from collections.abc import Callable, Collection, Mapping
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -267,24 +266,21 @@ def interrupt_open_merges(config_dir: Path, sweeps: Mapping[str, SweepHook] | No
     if not (config_dir / "state.db").exists():
         return 0
     hooks: Mapping[str, SweepHook] = {MERGE_KIND: sweep_merge} if sweeps is None else sweeps
-    try:
-        with closing(open_state(config_dir)) as conn, conn:
-            open_rows = conn.execute(
-                "SELECT id, kind, payload_json, results_json FROM merge_journal WHERE outcome IS NULL"
-            ).fetchall()
-            finished = now()
-            for journal_id, kind, payload_json, results_json in open_rows:
-                results: dict[str, Any] = json.loads(results_json)
-                hook = hooks.get(kind)
-                if hook is not None:
-                    results = hook(conn, journal_id, json.loads(payload_json), results)
-                conn.execute(
-                    "UPDATE merge_journal SET outcome = 'interrupted', finished_at = ?, results_json = ? WHERE id = ?",
-                    (finished, json.dumps(results), journal_id),
-                )
-            return len(open_rows)
-    finally:
-        _journal_changed(config_dir)
+    with closing(open_state(config_dir)) as conn, conn:
+        open_rows = conn.execute(
+            "SELECT id, kind, payload_json, results_json FROM merge_journal WHERE outcome IS NULL"
+        ).fetchall()
+        finished = now()
+        for journal_id, kind, payload_json, results_json in open_rows:
+            results: dict[str, Any] = json.loads(results_json)
+            hook = hooks.get(kind)
+            if hook is not None:
+                results = hook(conn, journal_id, json.loads(payload_json), results)
+            conn.execute(
+                "UPDATE merge_journal SET outcome = 'interrupted', finished_at = ?, results_json = ? WHERE id = ?",
+                (finished, json.dumps(results), journal_id),
+            )
+        return len(open_rows)
 
 
 _MERGE_COLUMNS = "id, created_at, finished_at, anchor_person_id, mode, outcome, results_json, kind"
@@ -695,7 +691,7 @@ def journal_change(config_dir: Path, change: NewChange, *, clear_proposal: bool)
     A live change clears the proposal, since a turn is relative to the edits it was proposed against.
     A dry run clears nothing.
     """
-    with closing(open_state(config_dir)) as conn, _noting_journal_change(config_dir):
+    with closing(open_state(config_dir)) as conn:
         _begin(conn)
         try:
             cursor = conn.execute(
@@ -736,7 +732,7 @@ def _clear_proposal(conn: sqlite3.Connection, asset_id: str) -> None:
 
 def set_change_outcome(config_dir: Path, change_id: int, outcome: str, detail: str | None) -> None:
     """Record a change's outcome in place, on the row step 5 journaled, which `change_mark`'s race guard relies on."""
-    with closing(open_state(config_dir)) as conn, _noting_journal_change(config_dir), conn:
+    with closing(open_state(config_dir)) as conn, conn:
         conn.execute("UPDATE asset_edit_changes SET outcome = ?, detail = ? WHERE id = ?", (outcome, detail, change_id))
 
 
@@ -747,7 +743,7 @@ def set_ready(config_dir: Path, change_id: int, *, expired: bool = False) -> tup
     An expired change also gains `REDRAW_EXPIRED` in its detail, after any detail its outcome recorded.
     """
     stamp = now()
-    with closing(open_state(config_dir)) as conn, _noting_journal_change(config_dir), conn:
+    with closing(open_state(config_dir)) as conn, conn:
         conn.execute(
             "UPDATE asset_edit_changes SET ready_at = ?, "
             "detail = CASE WHEN ? THEN coalesce(detail || '; ', '') || ? ELSE detail END "
@@ -784,59 +780,6 @@ def asset_changes(
     for row in rows:
         change = _change(row)
         found.setdefault(change.asset_id, []).append(change)
-    return found
-
-
-_generation_lock = threading.Lock()
-_generations: dict[Path, int] = {}
-_landed_cache: dict[Path, tuple[int, frozenset[str]]] = {}
-
-
-def _generation(config_dir: Path) -> int:
-    with _generation_lock:
-        return _generations.get(config_dir.resolve(), 0)
-
-
-def _journal_changed(config_dir: Path) -> None:
-    """Note that the journal's changes were written, so the kept landed assets are read again.
-
-    Every writer of `asset_edit_changes` calls it once its transaction has ended, whether it committed or not.
-    This process is the only writer of state.db, and a header read would drop SQLite's own file locks.
-    """
-    with _generation_lock:
-        key = config_dir.resolve()
-        _generations[key] = _generations.get(key, 0) + 1
-
-
-@contextmanager
-def _noting_journal_change(config_dir: Path) -> Generator[None]:
-    """Run a write of the journal's changes, and note it once its transaction has ended."""
-    try:
-        yield
-    finally:
-        _journal_changed(config_dir)
-
-
-def landed_asset_ids(config_dir: Path) -> frozenset[str]:
-    """The assets the journal holds a landed change for, without decoding any change.
-
-    The answer is kept until a writer notes a change, so a burst of reads queries the journal once.
-    The generation is read before the query, so a write racing the query only costs one more query.
-    """
-    generation = _generation(config_dir)
-    key = config_dir.resolve()
-    with _generation_lock:
-        cached = _landed_cache.get(key)
-    if cached is not None and cached[0] == generation:
-        return cached[1]
-    marks = ", ".join("?" for _ in LANDED_OUTCOMES)
-    with closing(open_state(config_dir)) as conn:
-        rows = conn.execute(
-            f"SELECT DISTINCT asset_id FROM asset_edit_changes WHERE outcome IN ({marks})", LANDED_OUTCOMES
-        ).fetchall()
-    found = frozenset(str(row[0]) for row in rows)
-    with _generation_lock:
-        _landed_cache[key] = (generation, found)
     return found
 
 

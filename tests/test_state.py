@@ -137,7 +137,7 @@ def test_interrupt_sweep_leaves_a_missing_database_uncreated(tmp_path: Path) -> 
 
 def test_the_job_request_sweep_sets_only_pending_requests_unknown_after_any_detail(tmp_path: Path) -> None:
     pending = state.journal_job_request(tmp_path, state.DETECTION_JOB, ["a"], "live", None, "pending")
-    simulated = state.journal_job_request(tmp_path, state.DETECTION_JOB, ["b"], "dry_run", "3.4.2", "simulated")
+    simulated = state.journal_job_request(tmp_path, state.DETECTION_JOB, ["b"], "dry_run", "4.0.0", "simulated")
     with closing(open_state(tmp_path)) as conn, conn:
         conn.execute("UPDATE immich_job_requests SET detail = 'earlier' WHERE id = ?", (pending,))
     assert state.unknown_pending_job_requests(tmp_path) == 1
@@ -510,19 +510,19 @@ def test_migration_five_adds_the_clip_tables(tmp_path: Path) -> None:
     assert checks == ["asset_id", "classifier_id", "best_turn", "confidence", "checked_at"]
 
 
-def store(config_dir: Path, version: str = "3.4.2", accuracy: float = 0.7) -> int:
+def store(config_dir: Path, version: str = "4.0.0", accuracy: float = 0.7) -> int:
     return store_clip_classifier(config_dir, "model-a", version, 4, b"w", "{}", 100, accuracy)
 
 
 def test_a_new_classifier_replaces_the_old_one_of_its_key_with_its_checks(tmp_path: Path) -> None:
-    assert clip_classifier(tmp_path, "model-a", "3.4.2") is None
+    assert clip_classifier(tmp_path, "model-a", "4.0.0") is None
     first = store(tmp_path)
-    other = store(tmp_path, "4.0.0")
+    other = store(tmp_path, "4.1.0")
     mark = change_mark(tmp_path)
     record_clip_check(tmp_path, first, ASSET_A, 0, None, None, set(), mark)
     record_clip_check(tmp_path, other, ASSET_A, 0, None, None, set(), mark)
     second = store(tmp_path, accuracy=0.8)
-    found = clip_classifier(tmp_path, "model-a", "3.4.2")
+    found = clip_classifier(tmp_path, "model-a", "4.0.0")
     assert found is not None
     assert (found.id, found.holdout_accuracy, found.weights) == (second, 0.8, b"w")
     assert clip_checked_ids(tmp_path, first) == set()

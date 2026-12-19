@@ -1,9 +1,9 @@
-"""A stub Immich answering the routes the tool calls, with 3.4.2 and 4.0 behavior where they differ.
+"""A stub Immich answering the routes the tool calls, with Immich 4.0 behavior.
 
-The shapes follow Immich's source at v3.4.2 and v4.0.0-rc.0. Admin config routes need an admin key with
-adminConfig.read or adminConfig.update, and PUT takes the full object. 4.0 adds /admin/config/fields and refuses a
-change to a locked field. 3.4.2 refuses every PUT while a config file is in use.
-The asset edit, asset job, and smart search routes follow v3.4.2 and v4.0.0-rc.1, which agree on them.
+The shapes follow Immich's source at v4.0.0-rc.0. Admin config routes need an admin key with
+adminConfig.read or adminConfig.update, and PUT takes the full object. /admin/config/fields lists each field's
+sources, and a change to a locked field is refused.
+The asset edit, asset job, and smart search routes follow v4.0.0-rc.1.
 `StubImmich.suspect_reads` answers the Orientation tab's owner-scoped database reads over the same assets.
 """
 
@@ -96,8 +96,6 @@ class StubAsset:
     """One asset behind the edit and asset job routes.
 
     `size` is its recorded width and height, or None where Immich has not recorded them.
-    `original_size` is the original image's size after its EXIF orientation.
-    Where unset, the stub undoes a quarter turn of the size.
     `refusal` is the reason Immich refuses an edit write to it, as for a video, a live photo, a panorama, a GIF, or
     an SVG.
     An asset that is not `owned` belongs to another user.
@@ -109,7 +107,7 @@ class StubAsset:
     While `StubImmich.hold_redraw` is set, a write leaves `drawn` holding the edits the images were last drawn with.
     `StubImmich.redraw` then runs the job.
     The fields after those are the database's view, which `StubImmich.suspect_reads` answers.
-    `face_sizes` maps each face that is not deleted to the image size its box was detected on.
+    `face_ids` holds each face that is not deleted.
     Where it holds any face, it also gives the face count in place of `faces`.
     `named_faces` holds those of its faces that sit on a person with a name.
     `created_at` is when Immich recorded it, which the newest-asset read and a smart search's `createdAfter` use.
@@ -118,7 +116,6 @@ class StubAsset:
 
     edits: list[dict[str, Any]] = field(default_factory=lambda: [])
     size: tuple[int, int] | None = (4000, 3000)
-    original_size: tuple[int, int] | None = None
     refusal: str | None = None
     owned: bool = True
     shared: bool = False
@@ -129,7 +126,7 @@ class StubAsset:
     file_name: str = "photo.jpg"
     duplicate_id: str | None = None
     faces: int = 0
-    face_sizes: dict[str, tuple[int, int]] = field(default_factory=lambda: {})
+    face_ids: set[str] = field(default_factory=lambda: set())
     named_faces: set[str] = field(default_factory=set[str])
     picture: Image.Image | None = None
     drawn: list[dict[str, Any]] | None = None
@@ -246,16 +243,6 @@ class _StubSuspectSession:
                     found[asset_id] = asset.size
             return found
 
-    def original_sizes(self, asset_ids: Sequence[str]) -> dict[str, tuple[int, int]]:
-        self._stub.read_calls.append(("original_sizes", list(asset_ids)))
-        with self._stub.lock:
-            found: dict[str, tuple[int, int]] = {}
-            for asset_id in asset_ids:
-                asset = self._stub.assets.get(asset_id)
-                if asset is not None and asset.admitted and asset.size is not None:
-                    found[asset_id] = asset.original_size or _unturned(asset)
-            return found
-
     def newest_created_at(self) -> datetime | None:
         self._stub.read_calls.append(("newest_created_at", []))
         with self._stub.lock:
@@ -288,7 +275,7 @@ class _StubSuspectSession:
         self._stub.read_calls.append(("face_counts", list(asset_ids)))
         with self._stub.lock:
             return {
-                asset_id: len(asset.face_sizes) or asset.faces
+                asset_id: len(asset.face_ids) or asset.faces
                 for asset_id in asset_ids
                 if (asset := self._stub.assets.get(asset_id)) is not None and asset.owned
             }
@@ -297,12 +284,9 @@ class _StubSuspectSession:
         self._stub.read_calls.append(("faces", list(asset_ids)))
         with self._stub.lock:
             return {
-                asset_id: [
-                    AssetFace(face_id, *size, named=face_id in asset.named_faces)
-                    for face_id, size in sorted(asset.face_sizes.items())
-                ]
+                asset_id: [AssetFace(face_id, named=face_id in asset.named_faces) for face_id in sorted(asset.face_ids)]
                 for asset_id in asset_ids
-                if (asset := self._stub.assets.get(asset_id)) is not None and asset.owned and asset.face_sizes
+                if (asset := self._stub.assets.get(asset_id)) is not None and asset.owned and asset.face_ids
             }
 
 
@@ -355,10 +339,9 @@ class HeldSource:
 class StubImmich:
     """In-memory Immich state behind an httpx transport."""
 
-    version: tuple[int, int, int] = (3, 4, 2)
+    version: tuple[int, int, int] = (4, 0, 0)
     keys: dict[str, KeyRecord] = field(default_factory=dict[str, KeyRecord])
     config: dict[str, Any] = field(default_factory=lambda: copy.deepcopy(DEFAULT_CONFIG))
-    config_file: bool = False
     locked: set[str] = field(default_factory=set[str])
     queues: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
     unreachable: bool = False
@@ -414,10 +397,6 @@ class StubImmich:
     lock: threading.Lock = field(default_factory=threading.Lock)
     requests: list[httpx.Request] = field(default_factory=list[httpx.Request])
 
-    @property
-    def is_v4(self) -> bool:
-        return self.version[0] >= 4
-
     def face_source(self) -> FaceSource:
         """A face source over the library; its assignments follow every merge the stub has applied."""
         if self.library is None:
@@ -453,7 +432,6 @@ class StubImmich:
             ("GET", "/api/server/version"): lambda: _ok(
                 dict(zip(("major", "minor", "patch"), self.version, strict=True))
             ),
-            ("GET", "/api/server/features"): lambda: _ok({"configFile": self.config_file, "facialRecognition": True}),
             ("GET", "/api/users/me"): lambda: _ok({"id": STUB_USER_ID, "isAdmin": record.admin}),
             ("GET", "/api/api-keys/me"): lambda: self._key_info(record),
             ("GET", "/api/admin/config"): lambda: self._admin(record, "adminConfig.read", lambda: _ok(self.config)),
@@ -468,11 +446,10 @@ class StubImmich:
                 record, "userPreference.update", lambda: self._put_preferences(record, request)
             ),
             ("GET", "/api/queues"): lambda: self._admin(record, "queue.read", lambda: _ok(self.queues)),
-        }
-        if self.is_v4:
-            handlers[("GET", "/api/admin/config/fields")] = lambda: self._admin(
+            ("GET", "/api/admin/config/fields"): lambda: self._admin(
                 record, "adminConfig.read", lambda: _ok(self._fields())
-            )
+            ),
+        }
         if request.url.path in self.fail_routes:
             return _error(self.fail_status, "Internal server error")
         asset_response = self._asset_route(request, record)
@@ -831,8 +808,6 @@ class StubImmich:
         return rows
 
     def _put(self, request: httpx.Request) -> httpx.Response:
-        if not self.is_v4 and self.config_file:
-            return _error(400, "Cannot update configuration while IMMICH_CONFIG_FILE is in use")
         body = json.loads(request.content)
         if not isinstance(body, dict) or set(_flatten(cast("dict[str, Any]", body))) != set(_flatten(self.config)):
             return _error(400, "Validation failed")
@@ -873,13 +848,6 @@ def edited_render(image: Image.Image, edit: AssetEdit) -> Image.Image:
         )
     transpose = orientation_transpose(edit)
     return image if transpose is None else image.transpose(transpose)
-
-
-def _unturned(asset: StubAsset) -> tuple[int, int]:
-    """The asset's size with a quarter turn of its rotate edit undone, the original size where it sets none."""
-    width, height = asset.size or (0, 0)
-    turned = any(edit["action"] == "rotate" and edit["parameters"]["angle"] in (90, 270) for edit in asset.edits)
-    return (height, width) if turned else (width, height)
 
 
 def _is_int(value: object) -> bool:

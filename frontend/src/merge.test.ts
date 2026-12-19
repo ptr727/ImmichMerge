@@ -71,9 +71,9 @@ function run(extra: Partial<MergeRun> = {}): MergeRun {
   };
 }
 
-const inRange = { tested_lowest: "3.4.2", tested_highest: "4.0.0", in_range: true, override: false, merge_allowed: true };
+const inRange = { tested_lowest: "4.0.0", tested_highest: "4.0.0", in_range: true, override: false, merge_allowed: true };
 
-function status(permissions: string[] | null, dryRun = false, versionCheck: Partial<typeof inRange> = {}, version = "3.4.2"): Status {
+function status(permissions: string[] | null, dryRun = false, versionCheck: Partial<typeof inRange> = {}, version = "4.0.0"): Status {
   return {
     settings: { dry_run: dryRun },
     key: { present: true, permissions, error: null },
@@ -146,7 +146,7 @@ describe("mergeMode", () => {
     const untested = { in_range: false, merge_allowed: false };
     const mode = mergeMode(status(["person.merge"], false, untested, "4.1.0"));
     expect(mode.blocked).toContain("Immich 4.1.0 is outside");
-    expect(mode.blocked).toContain("3.4.2 to 4.0.0");
+    expect(mode.blocked).toContain("4.0.0 to 4.0.0");
     expect(mode.blocked).toContain("PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true");
   });
 
@@ -159,10 +159,10 @@ describe("mergeMode", () => {
   it("words the untested-version reason once, with each caller's consequence and remedy", () => {
     const check = { ...inRange, in_range: false, merge_allowed: false };
     expect(untestedReason("4.1.0", check, "settings changes are refused", "Set the override.")).toBe(
-      "Immich 4.1.0 is outside the range this release was tested on (3.4.2 to 4.0.0), so settings changes are refused. Set the override.",
+      "Immich 4.1.0 is outside the range this release was tested on (4.0.0 to 4.0.0), so settings changes are refused. Set the override.",
     );
     expect(untestedReason(null, check, "merging is off", "Set the override.")).toBe(
-      "The Immich version could not be read, so it cannot be checked against the range this release was tested on (3.4.2 to 4.0.0), so merging is off. Set the override.",
+      "The Immich version could not be read, so it cannot be checked against the range this release was tested on (4.0.0 to 4.0.0), so merging is off. Set the override.",
     );
   });
 

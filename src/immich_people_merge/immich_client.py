@@ -268,10 +268,6 @@ class ImmichClient:
             return KeyInfo(None)
         return KeyInfo([str(item) for item in cast("list[object]", raw)])
 
-    def server_features(self) -> dict[str, Any]:
-        """Return the server feature flags; configFile reports a config file in use."""
-        return self._get("/api/server/features")
-
     def admin_config(self) -> dict[str, Any]:
         """Return the full admin config; needs adminConfig.read on an admin's key."""
         return self._get("/api/admin/config")
@@ -280,14 +276,9 @@ class ImmichClient:
         """Return the admin config defaults; needs adminConfig.read on an admin's key."""
         return self._get("/api/admin/config/defaults")
 
-    def admin_config_fields(self) -> list[dict[str, Any]] | None:
-        """Return each field's value sources and editability, or None where Immich has no such route (3.x)."""
-        try:
-            return self._list("/api/admin/config/fields")
-        except ImmichError as error:
-            if error.status == 404:
-                return None
-            raise
+    def admin_config_fields(self) -> list[dict[str, Any]]:
+        """Return each field's value sources and editability."""
+        return self._list("/api/admin/config/fields")
 
     def update_admin_config(self, config: dict[str, Any]) -> dict[str, Any]:
         """Replace the admin config; Immich takes only the full object."""
@@ -342,7 +333,6 @@ class ImmichClient:
         """Return the ids of the assets a smart search ranks first, best first, at most `size` of them.
 
         It sends only the body shape Immich has not deprecated, in one request with no paging.
-        That shape pages on 3.4.2 not at all.
         It needs asset.read, and Immich answers 400 where smart search or machine learning is off.
         The answer can hold a partner's assets, so a caller confirms each id it keeps.
         """

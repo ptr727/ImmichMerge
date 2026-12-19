@@ -27,7 +27,6 @@ from immich_people_merge.config import SettingsStore
 from immich_people_merge.immich_client import ImmichClient
 from immich_people_merge.orientation import TURNS
 from immich_people_merge.postgres_source import PostgresSource, exif_oriented_size
-from immich_people_merge.tested_versions import stores_pre_edit
 from immich_people_merge.workbench import Workbench
 
 CLIP_TOLERANCE = 2
@@ -253,13 +252,10 @@ def test_the_view_boxes_follow_a_crop_a_quarter_turn_and_a_mirror_and_detection_
         detect_again(client, db, asset_id)
         _, after = view_faces(app_over(tier2, tmp_path), asset_id)
         assert after, "detection found no face on the edited preview"
-        below_4 = stores_pre_edit(tier2.version) is False
-        for face_id, face in after.items():
-            assert face["box_edited"] is (below_4 and face_id not in before), (tier2.version, face)
+        for face in after.values():
+            assert face["box_edited"] is False, (tier2.version, face)
             assert face["view_box"] is not None, face
             assert max(overlap(view_fraction(face), box) for box in before.values()) > OVERLAP, face
-        if below_4:
-            assert set(after) - set(before), "detection after an edit adds a face in the edited space below 4.0.0"
     finally:
         if client.asset_edits(asset_id):
             client.delete_asset_edits(asset_id)

@@ -55,17 +55,10 @@ export function editMode(status: Status): EditModeInfo {
   return { dryRun, reason, blocked };
 }
 
-// Whether the Immich version is 4.0.0 or later, where faces detected on an edited photo are stored in its unedited space.
-// A version that cannot be read as major.minor.patch counts as earlier, the side that refuses, as the run takes it.
-export function editedSpaceStored(version: string | null): boolean {
-  const major = version === null ? null : /^\s*v?(\d+)\.\d+\.\d+\s*$/.exec(version);
-  return major !== null && Number(major[1]) >= 4;
-}
-
 export type EditWarning = ListedWarning<"edits" | "pair" | "detection" | "edited-faces">;
 
 // `detection` is whether Immich's queue status shows face detection running, and null where it cannot be read.
-export function editWarnings(request: EditRequest, mode: EditModeInfo, detection: boolean | null, version: string | null): EditWarning[] {
+export function editWarnings(request: EditRequest, mode: EditModeInfo, detection: boolean | null): EditWarning[] {
   const suspects = requestSuspects(request);
   const found: EditWarning[] = [];
   if (request.kind === "apply") {
@@ -108,17 +101,15 @@ export function editWarnings(request: EditRequest, mode: EditModeInfo, detection
       ),
     );
   }
-  if (editedSpaceStored(version)) {
-    const edited = suspects.filter((suspect) => suspect.edits.length > 0 && suspect.face_count > 0);
-    if (edited.length > 0) {
-      found.push(
-        listedWarning(
-          "edited-faces",
-          `${plural(edited.length, "photo holds", "photos hold")} a crop, rotate, or mirror edit and faces. Any face Immich detected after that edit was detected on the edited photo. On Immich 4.0 and later the change still goes ahead.`,
-          edited.map(photoLabel),
-        ),
-      );
-    }
+  const edited = suspects.filter((suspect) => suspect.edits.length > 0 && suspect.face_count > 0);
+  if (edited.length > 0) {
+    found.push(
+      listedWarning(
+        "edited-faces",
+        `${plural(edited.length, "photo holds", "photos hold")} a crop, rotate, or mirror edit and faces. On a library upgraded from Immich 3.x, a face 3.x detected after that edit keeps its box in the edited photo, so its crop can be wrong after this change. The change still goes ahead.`,
+        edited.map(photoLabel),
+      ),
+    );
   }
   return found;
 }
@@ -202,7 +193,7 @@ export function EditConfirm({ request, status, onStarted, onCancel }: ConfirmPro
   const count = requestIds(request).length;
   const apply = request.kind === "apply";
 
-  const warnings = mode === null ? [] : editWarnings(request, mode, detection, status?.immich.version ?? null);
+  const warnings = mode === null ? [] : editWarnings(request, mode, detection);
   const send = () => {
     setSending(true);
     setRefusal(null);
@@ -307,7 +298,6 @@ const OUTCOMES: Record<string, string> = {
   "pending redraw": "Waiting for Immich's redraw",
   "not a suspect": "Not a suspect",
   "no fix": "No fix to undo",
-  "edited-space faces": "Faces in an edited space",
   "partner fixed": "Partner fixed",
   "detection pending": "Face detection pending",
   changed: "Edits changed",

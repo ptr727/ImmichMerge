@@ -36,20 +36,16 @@ from immich_people_merge.immich_schema import (
     DUPLICATE_IMAGES_SQL,
     ORIENTATION_ASSETS_SQL,
     ORIENTATION_NEWEST_SQL,
-    ORIENTATION_ORIGINALS_SQL,
     connect_read_only,
 )
-from immich_people_merge.media import CLOCKWISE, plan_crop
+from immich_people_merge.media import CLOCKWISE
 from immich_people_merge.merge import EARLIER_FAILURE, Mode, Run, RunKind, RunManager, RunRefused
 from immich_people_merge.postgres_source import (
     OwnerLookupError,
-    asset_edits_from_rows,
-    exif_oriented_size,
     read_edit_lists,
 )
 from immich_people_merge.state import EditChange, NewChange, Proposal, Suspect
-from immich_people_merge.tested_versions import stores_pre_edit, write_refusal
-from immich_people_merge.workbench import journal_space, journaled_by, matching_change
+from immich_people_merge.tested_versions import write_refusal
 
 Source = Literal["duplicates", "clip", "import", "search", "flag"]
 Status = Literal["pending", "dismissed", "fixed", "partner fixed"]
@@ -95,7 +91,6 @@ REFUSALS_NAMED = 20
 PENDING_REDRAW = "pending redraw"
 NOT_A_SUSPECT = "not a suspect"
 NO_FIX = "no fix"
-EDITED_SPACE_FACES = "edited-space faces"
 PARTNER_FIXED = "partner fixed"
 DETECTION_PENDING = "detection pending"
 CHANGED = "changed"
@@ -107,17 +102,13 @@ REDRAW_EXPIRED = "redraw expired"
 
 @dataclass(frozen=True)
 class AssetFace:
-    """One face on an asset that is not deleted, with the size its box is stored against.
+    """One face on an asset that is not deleted.
 
-    `named` says whether it sits on a person with a name. `manual` says whether it was drawn by hand.
-    The size is the detected image's, or the original image's for a hand-drawn face.
+    `named` says whether it sits on a person with a name.
     """
 
     face_id: str
-    width: int
-    height: int
     named: bool = False
-    manual: bool = False
 
 
 @dataclass(frozen=True)
@@ -135,10 +126,6 @@ class SuspectSession(Protocol):
 
     def admitted(self, asset_ids: Sequence[str]) -> dict[str, tuple[int, int]]:
         """The images among the ids a source may queue, each with its width and height."""
-        ...
-
-    def original_sizes(self, asset_ids: Sequence[str]) -> dict[str, tuple[int, int]]:
-        """Each admitted image's original size after its EXIF orientation, (0, 0) where Immich has not recorded it."""
         ...
 
     def newest_created_at(self) -> datetime | None:
@@ -224,13 +211,6 @@ class _PostgresSession:
         rows = self._conn.execute(ORIENTATION_ASSETS_SQL, (self._owner, list(asset_ids))).fetchall()
         return {str(row[0]): (int(row[1]), int(row[2])) for row in rows}
 
-    def original_sizes(self, asset_ids: Sequence[str]) -> dict[str, tuple[int, int]]:
-        rows = self._conn.execute(ORIENTATION_ORIGINALS_SQL, (self._owner, list(asset_ids))).fetchall()
-        return {
-            str(asset): exif_oriented_size(int(width), int(height), None if orientation is None else str(orientation))
-            for asset, width, height, orientation in rows
-        }
-
     def newest_created_at(self) -> datetime | None:
         row = self._conn.execute(ORIENTATION_NEWEST_SQL, (self._owner,)).fetchone()
         return None if row is None or row[0] is None else cast("datetime", row[0])
@@ -248,12 +228,8 @@ class _PostgresSession:
 
     def faces(self, asset_ids: Sequence[str]) -> dict[str, list[AssetFace]]:
         found: dict[str, list[AssetFace]] = {}
-        for asset_id, face_id, width, height, named, manual in self._conn.execute(
-            ASSET_FACES_SQL, (self._owner, list(asset_ids))
-        ).fetchall():
-            found.setdefault(str(asset_id), []).append(
-                AssetFace(str(face_id), int(width or 0), int(height or 0), bool(named), bool(manual))
-            )
+        for asset_id, face_id, named in self._conn.execute(ASSET_FACES_SQL, (self._owner, list(asset_ids))).fetchall():
+            found.setdefault(str(asset_id), []).append(AssetFace(str(face_id), bool(named)))
         return found
 
 
@@ -346,45 +322,15 @@ def current_change(changes: Sequence[EditChange], live: Edits) -> EditChange | N
 
     `changes` is the asset's changes newest first, and an asset whose edits match none has no current change.
     """
-    return matching_change(changes, edits_fingerprint(live))
+    fingerprint = edits_fingerprint(live)
+    return next(
+        (change for change in changes if change.landed and edits_fingerprint(change.after) == fingerprint), None
+    )
 
 
 def fix_of(changes: Sequence[EditChange], live: Edits) -> EditChange | None:
     """The asset's fix: its newest landed apply whose after list equals its edits, or None where it is not fixed."""
     return current_change([change for change in changes if change.undo_of is None], live)
-
-
-def edited_space_version(version: str | None) -> bool:
-    """Whether a version stores a box detected after an edit in that edit's space: below 4.0.0, or unread."""
-    return not stores_pre_edit(version)
-
-
-def edited_space_faces(
-    version: str | None,
-    live: Edits,
-    size: tuple[int, int],
-    original: tuple[int, int],
-    faces: Sequence[AssetFace],
-    current: EditChange | None,
-) -> list[str]:
-    """The faces that refuse an apply or an undo of the asset as `edited-space faces` (section 14, Apply).
-
-    Only below 4.0.0, or where the version could not be read, and only while the live edits are not empty.
-    `size` is the asset's size after its edits, and `original` is the original image's size after its EXIF orientation.
-    The asset's whole edit list is built from them, the crop, rotate, and mirror edits in sequence.
-    On an asset with a current change, a face the change journaled or a hand-drawn one is pre-edit, any other is edited.
-    On one with none, section 5's size test decides.
-    """
-    if not edited_space_version(version) or not live:
-        return []
-    journaled = journaled_by(current)
-    rows = [("", edit["action"], edit["parameters"], *size, *original, None) for edit in live]
-    edit = asset_edits_from_rows(rows).get("")
-    return [
-        face.face_id
-        for face in faces
-        if plan_crop((face.width, face.height), edit, journal_space(face.face_id, journaled, manual=face.manual)).edited
-    ]
 
 
 def detection_running(queues: list[dict[str, Any]]) -> bool:
@@ -494,10 +440,9 @@ class RunEnvironment:
     """What the apply and undo runs need from the app.
 
     `dry_run` is the tool's setting, and `permissions` the key's as Immich reports them now, None where it does not.
-    `server_version` is read at the start of each run and of each listing, None where it cannot be read.
+    `server_version` is read at the start of each run, None where it cannot be read.
     `detection_running` says whether the queue status shows face detection running, None where the admin key cannot
     read queues.
-    `immich_external_url` is the address the browser reaches Immich at, for the editor link a refusal gives.
     `after_run` reads the store's assignments where the store is ready, after a live run.
     `require_store` raises the workbench's `NotReady` while the face store is not ready, which the fixed list needs.
     """
@@ -507,7 +452,6 @@ class RunEnvironment:
     permissions: Callable[[], list[str] | None]
     server_version: Callable[[], str | None]
     allow_untested_version: bool
-    immich_external_url: str | None = None
     detection_running: Callable[[], bool | None] = _unknown
     after_run: Callable[[], None] = _nothing
     require_store: Callable[[], None] = _nothing
@@ -523,12 +467,11 @@ class _Admitted:
 
 @dataclass
 class EditWork:
-    """What one apply or undo run holds while it takes its steps: its client, mode, and the version it read."""
+    """What one apply or undo run holds while it takes its steps: its client, mode, and whether it may read edits."""
 
     kind: str
     journal_id: int
     mode: Mode
-    version: str | None
     can_get: bool
     client: OrientationClient
     # The queue status, read once a run first needs it; empty until then.
@@ -604,9 +547,7 @@ class Orientation:
             edits = session.edits(ids) if ids else {}
             if faces == "any" and ids:
                 face_counts = session.face_counts(ids)
-            undo = self._undo_offers(
-                session, [asset_id for asset_id in ids if shown[asset_id] == "fixed"], edits, admitted
-            )
+            undo = self._undo_offers([asset_id for asset_id in ids if shown[asset_id] == "fixed"], edits)
         return {
             "total": len(chosen),
             "counts": counts,
@@ -620,22 +561,10 @@ class Orientation:
             ],
         }
 
-    def _undo_offers(
-        self,
-        session: SuspectSession,
-        fixed: list[str],
-        edits: Mapping[str, Edits],
-        sizes: Mapping[str, tuple[int, int]],
-    ) -> dict[str, dict[str, Any]]:
-        """Each fixed asset's fix, and the reason its undo would be refused as `edited-space faces`, or None.
-
-        The version is read once, and only where a fixed asset is listed, so the card offers undo by the run's own rule.
-        """
+    def _undo_offers(self, fixed: list[str], edits: Mapping[str, Edits]) -> dict[str, dict[str, Any]]:
+        """Each fixed asset's fix, which the card offers to undo."""
         if not fixed:
             return {}
-        version = self._version()
-        faces = session.faces(fixed)
-        originals = session.original_sizes(fixed)
         changes = state.asset_changes(self._config_dir, fixed)
         offers: dict[str, dict[str, Any]] = {}
         for asset_id in fixed:
@@ -643,28 +572,8 @@ class Orientation:
             fix = fix_of(mine, live)
             if fix is None:
                 continue
-            space = edited_space_faces(
-                version,
-                live,
-                sizes[asset_id],
-                originals.get(asset_id, (0, 0)),
-                faces.get(asset_id, []),
-                current_change(mine, live),
-            )
-            offers[asset_id] = {"change_id": fix.id, "refused": self._space_reason(asset_id, space) if space else None}
+            offers[asset_id] = {"change_id": fix.id}
         return offers
-
-    def _version(self) -> str | None:
-        return None if self._environment is None else self._environment.server_version()
-
-    def _space_reason(self, asset_id: str, faces: Sequence[str]) -> str:
-        """The `edited-space faces` refusal: the faces, and the asset's link to Immich, whose own editor still works."""
-        url = None if self._environment is None else self._environment.immich_external_url
-        where = f" at {url}/photos/{asset_id}" if url else ""
-        return (
-            f"Faces stored on the edited photo: {', '.join(faces)}. They are in a space no "
-            f"edit describes once the photo's edits change again. Change the photo in Immich's own editor{where}"
-        )
 
     def unpair(self, asset_ids: Sequence[str]) -> dict[str, Any]:
         """Clear the pair link on both rows of each asset's pair, so a partner-fixed copy shows pending again."""
@@ -818,7 +727,7 @@ class Orientation:
             mode=mode,
             config_dir=self._config_dir,
             orientation=self,
-            work=EditWork(kind, journal_id, mode, version, has_permission(permissions, "asset.edit.get"), client),
+            work=EditWork(kind, journal_id, mode, has_permission(permissions, "asset.edit.get"), client),
             items=items,
             dry_run_reason=reason,
             after_run=environment.after_run,
@@ -889,8 +798,6 @@ class Orientation:
             with self._reads.open() as session:
                 admitted = session.admitted([asset_id])
                 edits = session.edits([asset_id, *partners])
-                faces = session.faces([asset_id]).get(asset_id, [])
-                originals = session.original_sizes([asset_id])
         except ReadFailedError as error:
             return READ_FAILED, f"Reading the asset: {error}"
         live = edits.get(asset_id, [])
@@ -904,10 +811,6 @@ class Orientation:
         fix = fix_of(mine, live)
         if work.kind == UNDO_KIND and fix is None:
             return NO_FIX, "It has no fix to undo"
-        original = originals.get(asset_id, (0, 0))
-        space = edited_space_faces(work.version, live, admitted[asset_id], original, faces, current)
-        if space:
-            return EDITED_SPACE_FACES, self._space_reason(asset_id, space)
         if work.kind == APPLY_KIND:
             fixed = fixed_assets({partner: changes.get(partner, []) for partner in partners}, edits)
             if fixed:

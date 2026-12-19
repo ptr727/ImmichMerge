@@ -113,7 +113,7 @@ def test_smoke_run_serves_both_and_stops_on_a_signal(sent: signal.Signals, tmp_p
         refreshed = json.loads(post(f"http://127.0.0.1:{app_port}/api/refresh", "", {})[1])
         assert refreshed["assignment_generation"] == 1
         version = json.loads(fetch(f"http://127.0.0.1:{stub_port}/api/server/version", stub_server.MAIN_KEY)[1])
-        assert version["major"] == 3
+        assert version["major"] == 4
         assert fetch(f"http://127.0.0.1:{stub_port}/api/server/version")[0] == 401
         assert list(tmp_path.glob("stub-server-*"))
         process.send_signal(sent)

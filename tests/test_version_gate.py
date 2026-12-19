@@ -17,7 +17,6 @@ from immich_people_merge.tested_versions import (
     in_tested_range,
     judge,
     parse_version,
-    stores_pre_edit,
     write_refusal,
 )
 
@@ -36,11 +35,9 @@ def test_the_packaged_range_matches_the_tier2_matrix() -> None:
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("3.4.2", True),
-        ("3.9.0", True),
         ("4.0.0", True),
-        ("3.4.1", False),
-        ("3.3.9", False),
+        ("3.9.9", False),
+        ("3.4.2", False),
         ("4.0.1", False),
         ("4.1.0", False),
         ("10.0.0", False),
@@ -87,13 +84,13 @@ def gated(tmp_path: Path, corpus: Corpus, version: tuple[int, int, int], allow_u
     return Live(tmp_path, corpus, version=version, allow_untested_version=allow_untested_version)
 
 
-@pytest.mark.parametrize("version", [(3, 4, 2), (3, 9, 1), (4, 0, 0)])
+@pytest.mark.parametrize("version", [(4, 0, 0)])
 def test_a_version_in_range_merges_live(tmp_path: Path, corpus: Corpus, version: tuple[int, int, int]) -> None:
     live = gated(tmp_path, corpus, version)
     assert live.run(live.sources[:2])["mode"] == "live"
 
 
-@pytest.mark.parametrize("version", [(3, 4, 1), (4, 0, 1), (4, 1, 0)])
+@pytest.mark.parametrize("version", [(3, 4, 2), (4, 0, 1), (4, 1, 0)])
 def test_a_version_outside_the_range_is_refused_before_the_journal(
     tmp_path: Path, corpus: Corpus, version: tuple[int, int, int]
 ) -> None:
@@ -110,7 +107,7 @@ def test_a_version_outside_the_range_is_refused_before_the_journal(
 
 
 def test_an_unreadable_version_is_refused(tmp_path: Path, corpus: Corpus) -> None:
-    live = gated(tmp_path, corpus, (3, 4, 2))
+    live = gated(tmp_path, corpus, (4, 0, 0))
     live.stub.fail_routes = {"/api/server/version"}
     response = live.start(live.sources[:2])
     assert response.status_code == 403
@@ -126,7 +123,7 @@ def test_the_override_lifts_the_gate(tmp_path: Path, corpus: Corpus) -> None:
 
 
 def test_the_override_also_lifts_an_unreadable_version(tmp_path: Path, corpus: Corpus) -> None:
-    live = gated(tmp_path, corpus, (3, 4, 2), allow_untested_version=True)
+    live = gated(tmp_path, corpus, (4, 0, 0), allow_untested_version=True)
     live.stub.fail_routes = {"/api/server/version"}
     assert live.run(live.sources[:2])["mode"] == "live"
 
@@ -150,7 +147,7 @@ def test_status_exposes_the_verdict(tmp_path: Path, corpus: Corpus) -> None:
     live = gated(tmp_path, corpus, (4, 1, 0))
     body = live.client.get("/api/status").json()
     assert body["version_check"] == {
-        "tested_lowest": "3.4.2",
+        "tested_lowest": "4.0.0",
         "tested_highest": "4.0.0",
         "in_range": False,
         "override": False,
@@ -160,13 +157,3 @@ def test_status_exposes_the_verdict(tmp_path: Path, corpus: Corpus) -> None:
     overridden = gated(tmp_path / "other", corpus, (4, 1, 0), allow_untested_version=True)
     check = overridden.client.get("/api/status").json()["version_check"]
     assert (check["in_range"], check["override"], check["merge_allowed"]) == (False, True, True)
-
-
-@pytest.mark.parametrize(
-    ("version", "expected"),
-    [("3.4.2", False), ("v3.99.9", False), ("4.0.0", True), ("4.1.0", True), (None, None), ("garbled", None)],
-)
-def test_a_version_from_4_0_stores_a_box_detected_after_an_edit_pre_edit(
-    version: str | None, expected: bool | None
-) -> None:
-    assert stores_pre_edit(version) is expected

@@ -6,9 +6,8 @@ with numpy, never one Python float per value.
 """
 
 import struct
-import threading
 import time
-from collections.abc import Callable, Collection, Generator, Iterable, Sequence
+from collections.abc import Callable, Generator, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -21,14 +20,12 @@ from immich_people_merge.face_store import (
     CHECKPOINT_ROWS,
     AssetEdit,
     AssetRecord,
-    AssignmentPrefetch,
     AssignmentSnapshot,
     CropRect,
     EditStep,
     FaceSnapshot,
     PersonRecord,
 )
-from immich_people_merge.fingerprint import edits_fingerprint
 from immich_people_merge.immich_client import check_uuid
 from immich_people_merge.immich_schema import (
     ASSET_EDITS_SQL,
@@ -321,11 +318,8 @@ class PostgresSource:
     The owner is a UUID, or a resolver that returns it. A resolver runs at the start of the first read, retrying a
     retryable `OwnerLookupError` with backoff, and its answer is kept for every later read.
 
-    `journaled` names the assets the Orientation tab's journal holds a landed change for. Where it names any, an
-    assignments read also fingerprints their edit lists and reads the Immich version through `server_version`.
-    Both hooks can be slow, so `prefetch_assignments` runs them ahead of the read.
-    So does the owner lookup, which can retry for minutes before the first read has resolved it.
-    A caller that holds a lock runs it before taking the lock, and passes its answer to `load_assignments`.
+    The owner lookup can retry for minutes, so only the faces read runs it.
+    A read made under the workbench lock uses the owner the faces read resolved.
     """
 
     def __init__(
@@ -335,14 +329,8 @@ class PostgresSource:
         *,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
-        journaled: Callable[[], Collection[str]] = frozenset,
-        server_version: Callable[[], str | None] = lambda: None,
     ) -> None:
         self._url = url
-        self._journaled = journaled
-        self._server_version = server_version
-        self._sequence_lock = threading.Lock()
-        self._sequence = 0
         self._owner: str | None = None
         self._resolver: Callable[[], str] | None = None
         if callable(owner):
@@ -385,7 +373,7 @@ class PostgresSource:
     def _resolved_owner(self) -> str:
         """The owner a read that may run under a lock uses. It never looks the owner up, so it cannot retry."""
         if self._owner is None:
-            raise RuntimeError("The owner is resolved by the faces read or the prefetch, before a locked read")
+            raise RuntimeError("The owner is resolved by the faces read, before a locked read")
         return self._owner
 
     def _back_off(self, seconds: float, checkpoint: Callable[[], None]) -> None:
@@ -434,27 +422,12 @@ class PostgresSource:
                 faces[str(group)].append(str(face))
         return faces
 
-    def prefetch_assignments(self) -> AssignmentPrefetch:
-        """The owner, the journaled assets, and the Immich version where any is journaled. It reads no Postgres."""
-        owner = self._owner_id(lambda: None)
-        with self._sequence_lock:
-            journaled = sorted(self._journaled())
-            self._sequence += 1
-            sequence = self._sequence
-        return AssignmentPrefetch(journaled, self._server_version() if journaled else None, sequence, owner)
-
-    def load_assignments(self, prefetched: AssignmentPrefetch | None = None) -> AssignmentSnapshot:
+    def load_assignments(self) -> AssignmentSnapshot:
         """The owner's people, the person of every store face, None for a loose one, and the edited assets.
 
-        It also holds the edit fingerprint of each journaled asset, and the Immich version where any is journaled.
-        Where `prefetched` is given it supplies the owner and both, and the read looks nothing up outside Postgres.
+        It uses the owner the faces read resolved, and looks nothing up outside Postgres.
         """
-        if prefetched is None:
-            prefetched = self.prefetch_assignments()
-        owner = prefetched.owner
-        if owner is None:
-            raise ValueError("The assignments read needs the prefetch of a Postgres source, which names the owner")
-        journaled = list(prefetched.journaled)
+        owner = self._resolved_owner()
         with connect_read_only(self._url) as conn:
             people = [
                 PersonRecord(str(group), name or None, bool(hidden), None if feature is None else str(feature))
@@ -465,14 +438,7 @@ class PostgresSource:
                 for face, group in conn.execute(ASSIGNMENTS_SQL, (owner,)).fetchall()
             }
             asset_edits = asset_edits_from_rows(conn.execute(EDIT_LISTS_SQL, (owner,)).fetchall())
-            edits = read_edit_lists(conn, owner, journaled) if journaled else {}
-        return AssignmentSnapshot(
-            people=people,
-            face_person=face_person,
-            asset_edits=asset_edits,
-            edit_fingerprints={asset: edits_fingerprint(edits.get(asset, [])) for asset in journaled},
-            immich_version=prefetched.immich_version if journaled else None,
-        )
+        return AssignmentSnapshot(people=people, face_person=face_person, asset_edits=asset_edits)
 
 
 @dataclass(frozen=True)

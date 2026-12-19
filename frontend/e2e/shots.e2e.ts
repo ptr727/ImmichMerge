@@ -396,7 +396,7 @@ for (const size of sizes) {
 
       // The apply and undo shots serve their run documents, so the small stub's queue is left as it was.
       await page.route("**/api/face-settings", (route) =>
-        route.fulfill({ json: { settings: [], sources_known: true, config_file: false, queues: [{ name: "faceDetection", active: 1, waiting: 12, paused: false, running: true }], recognition_running: true, links: null, errors: [] } }),
+        route.fulfill({ json: { settings: [], queues: [{ name: "faceDetection", active: 1, waiting: 12, paused: false, running: true }], recognition_running: true, links: null, errors: [] } }),
       );
       await useTheme(page, theme, { live: true });
       // A reload drops the turns accepted above, and reads the status again in live mode.
@@ -445,10 +445,6 @@ for (const size of sizes) {
       await settle(page, problems);
       await take("37-orientation-undo-confirm");
       await page.keyboard.press("Escape");
-      await suspectCard(page, 16).getByRole("button", { name: "Undo refused" }).click();
-      await page.getByTestId("orientation-note").waitFor();
-      await settle(page, problems);
-      await take("38-orientation-undo-refused");
       await orientationFilter(page, "Status", /^Pending/);
       await page.unroute("**/api/face-settings");
 

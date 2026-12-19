@@ -44,7 +44,6 @@ from synthetic_images import UNDO_ORIENTATION
 ROOT = Path(__file__).resolve().parent.parent
 TIER2_DIR = ROOT / "tests" / "tier2"
 COMPOSE_FILE = TIER2_DIR / "compose.yml"
-COMPOSE_ML_FILE = TIER2_DIR / "compose.ml-revision.yml"
 VERSIONS_FILE = TIER2_DIR / "versions.json"
 PROJECT_PREFIX = "ipm-tier2-"
 ADMIN_EMAIL = "tier2-admin@example.invalid"
@@ -143,7 +142,6 @@ class VersionSpec:
     reported: str
     database_image: str
     redis_image: str
-    ml_model_revision: str | None
 
 
 def load_versions() -> dict[str, VersionSpec]:
@@ -156,7 +154,6 @@ def load_versions() -> dict[str, VersionSpec]:
             reported=str(item["reported"]),
             database_image=str(item["database_image"]),
             redis_image=str(item["redis_image"]),
-            ml_model_revision=cast("str | None", item["ml_model_revision"]),
         )
     return versions
 
@@ -194,11 +191,8 @@ class Stack:
             "TIER2_DB_IMAGE": spec.database_image,
             "TIER2_REDIS_IMAGE": spec.redis_image,
             "TIER2_DB_PASSWORD": self.password,
-            "TIER2_ML_MODEL_REVISION": spec.ml_model_revision or "",
         }
         self._files = ["-f", str(COMPOSE_FILE)]
-        if spec.ml_model_revision:
-            self._files += ["-f", str(COMPOSE_ML_FILE)]
         self.started = False
 
     def compose(
@@ -306,7 +300,7 @@ class Immich:
 def ml_ready(url: str, transport: httpx.BaseTransport | None = None) -> bool:
     """Hold once the machine-learning service answers its ping, or raise MachineLearningServiceError naming why not.
 
-    A face or smart search job that runs before it does ends at 3.x recorded as completed, with no row written.
+    A face or smart search job that runs before it does can end recorded as completed, with no row written.
     """
     choose_ml_url([url], transport=transport)
     return True
@@ -424,7 +418,7 @@ def queue_load(queues: list[dict[str, Any]]) -> int:
 class Drain:
     """The check that the queues are done: every queue idle and the face and embedding counts holding still.
 
-    Immich 3.x records a job that throws as completed, so no failed count names it.
+    Immich can record a job that throws as completed, so no failed count names it.
     Idle queues whose counts stay short of the assets for STALLED_POLLS polls therefore raise CheckFailed.
     """
 

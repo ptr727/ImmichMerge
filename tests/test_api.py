@@ -64,7 +64,7 @@ def test_healthz_makes_no_external_calls(tmp_path: Path) -> None:
 def test_status_shape(tmp_path: Path) -> None:
     body = make_client(tmp_path, ["person.merge"]).get("/api/status").json()
     assert body["immich"]["reachable"] is True
-    assert body["immich"]["version"] == "3.4.2"
+    assert body["immich"]["version"] == "4.0.0"
     assert body["key"] == {"present": True, "permissions": ["person.merge"], "error": None}
     assert body["database"]["counts"] == {"faces": 1200}
     assert body["database"]["smart_search"] == "not_granted"

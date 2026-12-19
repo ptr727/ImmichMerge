@@ -14,7 +14,6 @@ from psycopg import conninfo, sql
 
 from immich_people_merge import postgres_source
 from immich_people_merge.face_store import AssetEdit, AssignmentSnapshot, CropRect, EditStep, FaceStore
-from immich_people_merge.fingerprint import edits_fingerprint
 from immich_people_merge.immich_schema import check_database, connect_read_only
 from immich_people_merge.postgres_source import (
     BinaryCopyReader,
@@ -417,41 +416,6 @@ def test_edit_lists_are_read_with_the_assignments_for_the_owner_only(scratch: Sc
     }
     other = PostgresSource(scratch.options, OTHER).load_assignments().asset_edits
     assert other == {ASSET_B: AssetEdit(None, (EditStep("rotate", angle=270),), 0, 0, 480, 640)}
-
-
-@needs_database
-def test_an_assignments_read_fingerprints_journaled_assets_and_reads_the_version_only_for_them(
-    scratch: Scratch,
-) -> None:
-    unedited = face_id(702)
-    scratch.add_face(1, MINE, None, ASSET_A)
-    scratch.add_face(2, OTHER, None, ASSET_B)
-    scratch.add_face(3, MINE, None, unedited)
-    scratch.run(INSERT_EDIT, (ASSET_A, "mirror", '{"axis": "horizontal"}', 1))
-    scratch.run(INSERT_EDIT, (ASSET_A, "rotate", '{"angle": 90}', 0))
-    scratch.run(INSERT_EDIT, (ASSET_B, "rotate", '{"angle": 270}', 0))
-    journaled: list[str] = []
-    versions: list[str] = []
-
-    def version() -> str:
-        versions.append("3.4.2")
-        return "3.4.2"
-
-    source = PostgresSource(scratch.options, MINE, journaled=lambda: journaled, server_version=version)
-    untouched = source.load_assignments()
-    assert (untouched.edit_fingerprints, untouched.immich_version, versions) == ({}, None, [])
-    journaled.extend([ASSET_A, unedited, ASSET_B])
-    read = source.load_assignments()
-    expected = [
-        {"action": "rotate", "parameters": {"angle": 90}},
-        {"action": "mirror", "parameters": {"axis": "horizontal"}},
-    ]
-    assert read.edit_fingerprints == {
-        ASSET_A: edits_fingerprint(expected),
-        unedited: edits_fingerprint([]),
-        ASSET_B: edits_fingerprint([]),
-    }
-    assert (read.immich_version, versions) == ("3.4.2", ["3.4.2"])
 
 
 @needs_database
