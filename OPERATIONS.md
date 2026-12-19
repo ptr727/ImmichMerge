@@ -92,6 +92,7 @@ An entry in `tests/tier2/versions.json` is keyed by the version name without the
 A release candidate reports the version it leads to, so `4.0.0-rc.3` reports `4.0.0`.
 `TESTED_LOWEST` and `TESTED_HIGHEST` in `src/immich_people_merge/tested_versions.py` mirror the lowest and highest `reported` value in `tests/tier2/versions.json`.
 The version gate on writes reads them, and a test keeps them equal to the file.
+The `4.0.0-pg14` entry runs the newest 4.0.x on the PostgreSQL 14 image, so it moves with the `4.0.0` entry.
 Then run the whole Local Verification set, since tests pin the tested range, and run `scripts/tier2.py` against the new version.
 Update the tested versions in the README's Release Notes and Requirements sections and in `HISTORY.md`, and the range Requirements states.
 
