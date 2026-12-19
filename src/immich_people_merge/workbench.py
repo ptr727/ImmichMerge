@@ -135,6 +135,10 @@ class MergePerson:
     is_hidden: bool
     feature_face_id: str | None
     face_ids: tuple[str, ...]
+    birth_date: str | None = None
+    is_favorite: bool = False
+    color: str | None = None
+    feature_face_asset_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -492,7 +496,15 @@ class Workbench:
             for pid, row in rows.items():
                 record = store.people[row]
                 people[pid] = MergePerson(
-                    pid, record.name, record.is_hidden, record.feature_face_id, tuple(faces_of.get(pid, ()))
+                    pid,
+                    record.name,
+                    record.is_hidden,
+                    record.feature_face_id,
+                    tuple(faces_of.get(pid, ())),
+                    record.birth_date,
+                    record.is_favorite,
+                    record.color,
+                    record.feature_face_asset_id,
                 )
             faces: dict[str, MergeFace] = {}
             for face_id in face_ids:

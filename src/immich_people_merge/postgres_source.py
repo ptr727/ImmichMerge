@@ -430,8 +430,19 @@ class PostgresSource:
         owner = self._resolved_owner()
         with connect_read_only(self._url) as conn:
             people = [
-                PersonRecord(str(group), name or None, bool(hidden), None if feature is None else str(feature))
-                for group, name, hidden, feature in conn.execute(PEOPLE_SQL, (owner,)).fetchall()
+                PersonRecord(
+                    str(group),
+                    name or None,
+                    bool(hidden),
+                    None if feature is None else str(feature),
+                    None if birth is None else str(birth),
+                    bool(favorite),
+                    color or None,
+                    None if feature_asset is None else str(feature_asset),
+                )
+                for group, name, hidden, feature, birth, favorite, color, feature_asset in conn.execute(
+                    PEOPLE_SQL, (owner,)
+                ).fetchall()
             ]
             face_person = {
                 str(face): None if group is None else str(group)

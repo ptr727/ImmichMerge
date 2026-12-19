@@ -1073,7 +1073,12 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
 4. **The journal entry is written first** to `merge_journal`, before the first merge request.
    `payload_json` is the immutable record of the state before any write.
    It holds the time, the anchor id and name, the assignment generation, and the mode.
-   For each person it holds the id, name, hidden flag, feature face, and every face id.
+   It carries `payload_version`, which is 2.
+   An absent key means version 1, which lacks the fields below.
+   The `anchor` object holds the anchor's id, name, birth date, hidden flag, favorite flag, color, feature face id, and feature face asset id.
+   Each person holds the same fields, plus every face id.
+   The birth date is an ISO `YYYY-MM-DD` string or null.
+   The feature face asset id comes from the same person query.
    For each loose face it holds its id and asset id.
    It also holds the ids that were not attempted with their reasons.
    This is the recovery record and the basis for future undo.

@@ -23,6 +23,7 @@ from immich_people_merge.workbench import MergeFace, MergePerson, Workbench
 
 Mode = Literal["live", "dry_run"]
 FACE_GROUP = 50
+PAYLOAD_VERSION = 2
 # Reasons a requested id was not sent.
 GONE = "gone"
 ASSIGNED_SINCE = "assigned_since"
@@ -819,14 +820,29 @@ class MergeManager:
             "time": started,
             "anchor_id": anchor,
             "anchor_name": anchor_person.name,
+            "payload_version": PAYLOAD_VERSION,
+            "anchor": {
+                "id": anchor_person.id,
+                "name": anchor_person.name,
+                "birth_date": anchor_person.birth_date,
+                "is_hidden": anchor_person.is_hidden,
+                "is_favorite": anchor_person.is_favorite,
+                "color": anchor_person.color,
+                "feature_face_id": anchor_person.feature_face_id,
+                "feature_face_asset_id": anchor_person.feature_face_asset_id,
+            },
             "assignment_generation": view.assignment_generation,
             "mode": mode,
             "people": [
                 {
                     "id": person.id,
                     "name": person.name,
+                    "birth_date": person.birth_date,
                     "is_hidden": person.is_hidden,
+                    "is_favorite": person.is_favorite,
+                    "color": person.color,
                     "feature_face_id": person.feature_face_id,
+                    "feature_face_asset_id": person.feature_face_asset_id,
                     "face_ids": list(person.face_ids),
                 }
                 for person in eligible_people

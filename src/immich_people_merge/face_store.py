@@ -6,7 +6,7 @@ The face set itself changes slowly: a new face is appended into spare matrix row
 """
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Literal, Protocol
 
@@ -44,6 +44,10 @@ class PersonRecord:
     name: str | None
     is_hidden: bool
     feature_face_id: str | None = None
+    birth_date: str | None = None
+    is_favorite: bool = False
+    color: str | None = None
+    feature_face_asset_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -417,9 +421,7 @@ class FaceStore:
                 face_person[row] = person_index[person_id]
         if len(assignments.face_person) != len(self.face_ids):
             raise ValueError("the assignments omit faces the store holds")
-        self.people = [
-            PersonRecord(person.id, person.name or None, person.is_hidden, person.feature_face_id) for person in people
-        ]
+        self.people = [replace(person, name=person.name or None) for person in people]
         self.asset_edits = dict(assignments.asset_edits)
         self.person_index = person_index
         self.face_person = face_person
