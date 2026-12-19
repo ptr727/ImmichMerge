@@ -1,5 +1,5 @@
 {
-  "source": "Each entry copies the images and the machine learning model revision from docker/docker-compose.yml at the version's own tag in github.com/immich-app/immich.",
+  "source": "Each entry copies the images and the machine learning model revision from docker/docker-compose.yml at the version's own tag in github.com/immich-app/immich. The 4.0.0-pg14 entry is the one exception: it runs v4.0.0 on the PostgreSQL 14 database image its release candidates named.",
   "versions": {
     "3.4.2": {
       "tag": "v3.4.2",
@@ -15,8 +15,15 @@
       "redis_image": "docker.io/valkey/valkey:9@sha256:418652cfb58ef879d4978c33553735d7147016032d5aefaa14c828e611eb9dfd",
       "ml_model_revision": "v2"
     },
-    "4.0.0-rc.3": {
-      "tag": "v4.0.0-rc.3",
+    "4.0.0": {
+      "tag": "v4.0.0",
+      "reported": "4.0.0",
+      "database_image": "ghcr.io/immich-app/postgres:19-vectorchord1.5.0@sha256:863f1c5e9c787db7f8f3e3317eec2207d64d56e4798ef66b5cc7462f11e5cef4",
+      "redis_image": "docker.io/valkey/valkey:9@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7",
+      "ml_model_revision": null
+    },
+    "4.0.0-pg14": {
+      "tag": "v4.0.0",
       "reported": "4.0.0",
       "database_image": "ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0@sha256:bcf63357191b76a916ae5eb93464d65c07511da41e3bf7a8416db519b40b1c23",
       "redis_image": "docker.io/valkey/valkey:9@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7",

@@ -46,7 +46,7 @@ A release is published weekly on Monday, or on demand.
 - Turns them with a rotate edit through Immich's edit API, with dry run on by default, and can undo a fix.
 - Asks Immich to detect faces again on the photos it fixed, and only those.
 - Cuts face crops to follow the fix, with the known exceptions listed under The Orientation Tab.
-- Tested against Immich 3.4.2, 3.4.3, and the release candidate 4.0.0-rc.3.
+- Tested against Immich 3.4.2, 3.4.3, and 4.0.0.
 
 See [Release History][history] for complete release notes and older versions.
 
@@ -86,7 +86,7 @@ It never writes to the database.
 ### Requirements
 
 - Immich 3.4.2 to 4.0.0, the range the tool writes to Immich on.
-  It was tested on 3.4.2, 3.4.3, and the release candidate 4.0.0-rc.3.
+  It was tested on 3.4.2, 3.4.3, and 4.0.0.
   On another version you can browse and dry-run.
   A live merge, orientation change, face detection request, or settings change is refused until you set `PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true`.
 - Docker with Compose, on the host that runs Immich's own compose project.
@@ -417,9 +417,8 @@ On a photo with no current fix, the face's stored size must show it is in the ed
 Where the edits keep the photo's shape, such as a mirror alone or a half turn, the size cannot tell.
 The apply then goes ahead, and the face's crop is cut wrong.
 The refusal names the faces and links the photo in Immich, whose own editor can still make the change.
-A face drawn by hand in Immich is stored before the edits with the original size, so it is taken as unedited and never refuses.
+A face drawn by hand in Immich is stored before the edits, so it is taken as unedited and never refuses.
 On 4.0.0 and later the tool treats a detected face like that too, and the undo goes ahead.
-Where Immich 4.0.0 and later stores a hand-drawn face is not yet verified.
 
 ## How This Project Is Built
 

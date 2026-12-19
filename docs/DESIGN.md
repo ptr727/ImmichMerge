@@ -34,7 +34,7 @@ The design is sized against a large test library with these measured facts.
 
 | Fact | Value |
 | --- | --- |
-| Immich version | 3.4.3 is the latest release, `v4.0.0-rc.3` is tagged, and 4.0.0 is expected soon |
+| Immich version | 4.0.0 is the latest release, tagged on 2026-12-18, and 3.4.3 the latest of the 3.4 line |
 | Live faces / embeddings | 349,421 / 349,406 |
 | People | 147,691, one library owner |
 | Named people | 284 |
@@ -126,12 +126,11 @@ Large counts of small clusters are its normal case, not an edge case.
   `PUT /jobs/{name}` is the only endpoint that queues these runs, and it is deprecated in both versions.
   `GET /queues` (permission `queue.read`, on an admin's key) is the non-deprecated status read.
 
-### Immich 4.0 (read at tag `v4.0.0-rc.0` and the draft release and migration posts)
+### Immich 4.0 (read at tag `v4.0.0-rc.0` and the draft release and migration posts, then checked against `v4.0.0`)
 
-The 3.4 line, the current release, is the primary target.
+4.0.0 is the current release, and the 3.4 line is supported too.
 3.4.3 changes no API route and no table.
-The 4.0 release candidate is tested too.
-Verifying 4.0.0 final is a follow-up after the beta release rather than a step before it (section 12 "Still to Verify").
+4.0.0 final changes no API route or table the tool uses since the release candidate, and Tier 2 runs it (section 12).
 
 - **What this design touches is unchanged in the release candidate.**
   `asset-face.table.ts`, `face-search.table.ts`, `person.table.ts`, and `person-group.table.ts` are byte-identical to 3.4.2.
@@ -147,7 +146,7 @@ Verifying 4.0.0 final is a follow-up after the beta release rather than a step b
 - **List endpoints move to keyset cursor pagination** (#32458), and which endpoints is not stated.
 - **Face detection now runs on edited previews** (#33778), and person thumbnails follow editor rotation (#33270).
   A detection on 4.0 stores its box in the pre-edit space, so the crop rules in section 5 Images hold below 4.0.0 only.
-  Supporting 4.0 needs a compatibility check of them, tracked in #37.
+  Section 5 Images places such a box by version.
 - **Nothing in 4.0 improves merging.**
   There is no limit change, no bulk merge, no face review, and no supported integration path for third-party tools.
   The team says it will slow development after 4.0.
@@ -619,7 +618,7 @@ The slider and Immich's "Maximum recognition distance" setting then mean the sam
   On an asset with a current Orientation tab change, each face takes its space from that tab's journal instead (section 14, Then Faces).
   That holds only below 4.0.0, by the version the last assignments read recorded.
   Where that read recorded no version, a face keeps the size test.
-  A face drawn by hand in Immich is taken as unedited there whatever the journal holds, since Immich stores it with the original size.
+  A face drawn by hand in Immich is taken as unedited there whatever the journal holds, since Immich stores it before the edits.
   It has no embedding, so the store never holds it, and only the apply and undo checks decide its space (section 14, Apply).
   The square is cut whole from the unedited preview.
   So a box near the edge of a crop edit can show pixels the crop removed.
@@ -1232,7 +1231,7 @@ It is torn down after the run.
   That flow writes a real config and real user preferences.
   It also covers the Orientation tab's apply and undo, with the direction Immich draws each turn in and the stored size it leaves (section 14).
 - **Version matrix:** the same run against each supported Immich version, the ones `tests/tier2/versions.json` lists.
-  Each run uses the database image that version's Compose file names.
+  Each run uses the database image that version's Compose file names, except the `4.0.0-pg14` entry.
   This catches schema drift and removed endpoints, and it sets the tested range the version gate on writes enforces.
 
 **Running the harness:**
@@ -1253,6 +1252,7 @@ It is torn down after the run.
   The driver then lists the project's containers, networks, and volumes to prove none remain.
 - `tests/tier2/compose.yml` holds the four services, and `tests/tier2/versions.json` copies the images and the machine learning model revision from each version's own `docker-compose.yml` at its tag.
   Adding a version means adding its entry and its matrix line in `.github/workflows/test-immich-tier2.yml`.
+  The `4.0.0-pg14` entry runs 4.0.0 on the PostgreSQL 14 image its release candidates named, since 4.0.0 still runs on it.
 - The driver waits for the server, the schema, and the machine-learning service's ping, and creates the admin.
   A face or smart search job that ran before the service answered would end at 3.x recorded as completed, with no row.
   It sets recognition to a maximum distance of 0.3 with the minimum faces under test.
@@ -1370,7 +1370,7 @@ No other operating system is required.
 | P3 | Stub Immich, `immich_client` growth, media endpoints, HTTP API | Done. The API tests pass against the stub, which serves people, faces, merge, and images and runs over HTTP through `tests/stub_server.py`. |
 | P4 | Workbench frontend: anchor picker, grid, slider with histogram, inspector, lightbox, keyboard | Done. The section 9 screenshots are reviewed in both themes, and the Playwright assertions pass against the stub. The confirmation, progress, and partial-failure screenshots and the 120-person chunk assertion move to P5. |
 | P5 | Merge flow: both executors, journal, confirmation, progress, verification, report | Done. The 120-person stub merge in three chunks (`tests/test_merge.py`) and the injected-failure tests pass. The browser specs for the confirmation, a live merge, a dry run, Stop, a reload during a run, and a partial failure also pass. The confirmation, progress, partial-report, and banner screenshots are reviewed. |
-| P6 | `PostgresSource`, Tier 2 public-domain stack and corpus, and CI workflows. `PostgresSource` brings the refresh. A face the re-read no longer returns (trashed or deleted) is dropped from the store rather than treated as loose. A new face is loaded with its embedding before any assignment that names it is applied. Its load path reads the `COPY` output straight into the store's matrix. | Done. Tier 2 passes against every Immich version in its matrix (section 8) at minimum recognized faces 1 and 3. The tool runs on the test Immich reading its Postgres. 4.0.0 final joins the matrix as a follow-up once it is tagged, and does not hold up P7. |
+| P6 | `PostgresSource`, Tier 2 public-domain stack and corpus, and CI workflows. `PostgresSource` brings the refresh. A face the re-read no longer returns (trashed or deleted) is dropped from the store rather than treated as loose. A new face is loaded with its embedding before any assignment that names it is applied. Its load path reads the `COPY` output straight into the store's matrix. | Done. Tier 2 passes against every Immich version in its matrix (section 8) at minimum recognized faces 1 and 3. The tool runs on the test Immich reading its Postgres. 4.0.0 final replaced the release candidate in the matrix on 2026-12-18. |
 | P7 | Beta and first public release, with develop prereleases and develop-tagged images | A beta build is published and its image runs |
 | P8 | Trial on a real library in dry-run, using a disposable copy | The maintainer accepts the workflow on the real library |
 | P9 | Enable merges, first release, README with synthetic screenshots | First real merges verified in Immich |
@@ -1467,19 +1467,28 @@ No `v4.0.0` tag existed yet.
 - **`GET /admin/config/fields` (4.0 only)** needs `adminConfig.read` and returns an array.
   Each element holds the field's key, environment variable name, effective value, its sources lowest priority first, and `isEditable`.
 - **The `asset` read and the `asset_edit` and `system_metadata` tables** are identical at both tags (section 5).
+- **`v4.0.0` final changes no API route or table the tool uses since the release candidates.**
+  Compared with `v4.0.0-rc.3` on 2026-12-18.
+  The table definitions, the person and face controllers, and the permission enum are unchanged, and `PUT /faces/{id}` is still served.
+  Across the release candidates, the four schema files, the permission enum, and `docker/docker-compose.yml` did not change.
+  The person and API-key routes swapped their documented update verb, and the tool calls neither.
+  The admin config gained an `upload` section and a `removeStaleUploads` nightly task, which a settings write carries through.
+  The final release adds one migration, which takes `asset.replace` off every API key, a permission the tool never asks for.
+  The deprecated routes #33591 removed are on the asset media and partner controllers, and the tool calls none of those routes.
+  A manual face on an edited photo is still mapped back to the unedited space before it is stored.
+- **The `v4.0.0` database image is PostgreSQL 19 with VectorChord 1.5.0,** from 14 and 0.4.3 in the release candidates.
+  The tool reads that database directly.
+  Tier 2 runs on that image, and its `PostgresSource` load confirms the `vector` to `real[]` cast there (section 8).
+- **The readiness baseline's edited preview for an asset with no edits.**
+  Checked on Immich v3.4.2 and recorded on #6.
+  `GET /assets/{id}/thumbnail?size=preview&edited=true` for an asset with no edits answers the original preview, not a 404.
+  The answer is a 200 with identical bytes.
+  So a first apply is not skipped as `read failed`.
+  The Tier 2 apply makes the same fetch, and it passes on `v4.0.0-rc.1` and `v4.0.0` too.
+  #166 depended on it and was closed on 2026-12-13 as not needed.
 
 ### Still to Verify
 
-- **Immich 4.0 final against the release candidate.**
-  This is a follow-up once `v4.0.0` is tagged, and it does not hold up the beta release.
-  Re-diff the four schema files, the person and face controllers, and the permission enum at the `v4.0.0` tag, and read what #33591 removed.
-  Between `v4.0.0-rc.0` and `v4.0.0-rc.1` the four schema files, the permission enum, and `docker/docker-compose.yml` are unchanged.
-  The person and API-key controllers swap which verb is the documented update route (`PATCH` becomes the default and `PUT` is excluded from the schema).
-  The tool calls neither route.
-  Between `v4.0.0-rc.1` and `v4.0.0-rc.3` the four schema files, the person and face controllers, the permission enum, and `docker/docker-compose.yml` are unchanged.
-  The admin config gains an `upload` section and a `removeStaleUploads` nightly task.
-  A settings write carries both through, since it sends the whole document back.
-- **The `vector` to `real[]` cast on the 4.0 database image.** It is confirmed on the test database image, with the load time in section 5.
 - **The CLIP detector's accuracy** on a real library at the default models.
   The spike measured one model on one library (section 14, CLIP Detector, Spike Results).
   Public photos measured all three common models, and a classifier trained on them is untested on a library (section 14, Shipped Classifiers).
@@ -1492,14 +1501,6 @@ No `v4.0.0` tag existed yet.
 - **The Orientation tab's Immich behavior on a real asset**, in Tier 2.
   That covers `refresh-faces` on a rotate-edited asset at 3.4.2 and 4.0.
   Also that `POST /assets/jobs` needs no admin key, which the controller states and no test has confirmed.
-- **The readiness baseline's edited preview for an asset with no edits.**
-  Checked on Immich v3.4.2 and recorded on #6.
-  `GET /assets/{id}/thumbnail?size=preview&edited=true` for an asset with no edits answers the original preview, not a 404.
-  The answer is a 200 with identical bytes.
-  So a first apply is not skipped as `read failed` on 3.4.2.
-  The Tier 2 apply makes the same fetch, and it passes on `v4.0.0-rc.1` too.
-  The 4.0.0 half of the check is owned by #37.
-  #166 depended on it and was closed on 2026-12-13 as not needed.
 
 ## 13. README Requirements
 
@@ -2313,7 +2314,7 @@ It is also after any edit list that leaves the photo's aspect unchanged within l
 Such a list is a mirror alone, a half turn with or without mirrors, or a crop that keeps the photo's shape.
 So is a crop to the turned shape followed by a quarter turn.
 So its crop is cut wrong with no warning, the gap section 5 already names, and the README states it.
-A face a person drew by hand in Immich is stored before the edits, with the original size, so it is pre-edit.
+A face a person drew by hand in Immich is stored before the edits, so it is pre-edit.
 A detected face it did not journal was stored after it, in the space of the asset's live edits.
 The tool's request or Immich's own action may have run that detection.
 That fails after a round trip in Immich's own editor, where the rotate is removed, faces are detected, and the same rotate returns.
@@ -2332,7 +2333,7 @@ That happens in a dry run, or where `PEOPLEMERGE_ALLOW_UNTESTED_VERSION` lifts t
 On 4.0.0 and later a detected face goes ahead, and the confirmation warns that it was detected on an edited photo.
 That warning says nothing of a face added by hand.
 On 4.0.0 and later the tool treats a face added by hand like a detected one and goes ahead.
-Where Immich stores such a face there is unverified, and issue 37 tracks it.
+Immich stores such a face pre-edit there too (section 12, Confirmed From Source).
 A face detected before an Immich upgrade from below 4.0.0 is read at the newer version, since Immich stores no detection version.
 The tool's own detection requests journal the version in `immich_job_requests`, but no rule reads it, so it decides no face's space.
 The README names that case.
@@ -2418,7 +2419,7 @@ It reads the journal from `state.db`, so a crop makes no Immich call to decide t
 The space it decides is the preview the crop's cache key and ETag already name, so a 304 still answers with no Immich call.
 While that read recorded no version, a face keeps section 5's size test.
 On 4.0.0 and later the journal does not decide either.
-Such a face is pre-edit there, which the crop rules for 4.0 in #37 handle.
+Such a face is pre-edit there, which section 5's rules for a face detected after an edit handle.
 After this phase, the workbench works on correct crops, outside the editor round trip that Apply names.
 
 The asset proxy serves an asset whose current change is not yet ready with `Cache-Control: no-cache`.
