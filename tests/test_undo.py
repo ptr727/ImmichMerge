@@ -459,6 +459,14 @@ def test_unreadable_permissions_are_refused_before_the_journal(undoer: Undoer) -
     assert len(undoer.rows()) == 1
 
 
+def test_a_failed_permission_read_is_refused_with_502_before_the_journal(undoer: Undoer) -> None:
+    merge, _ = undoer.merged(1, 0)
+    undoer.stub.fail_routes = {"/api/api-keys/me"}
+    response = undoer.post_undo(merge)
+    assert response.status_code == 502
+    assert len(undoer.rows()) == 1
+
+
 def test_an_untested_version_is_refused_unless_allowed(tmp_path: Path, corpus: Corpus) -> None:
     undoer = Undoer(tmp_path, corpus)
     merge, _ = undoer.merged(1, 0)
