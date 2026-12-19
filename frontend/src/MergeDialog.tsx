@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, faceUrl, isAbort, messageOf, postJson, readCurrentRun, readDetection } from "./api";
+import { ApiError, faceUrl, getJson, isAbort, messageOf, postJson, readCurrentRun, readDetection } from "./api";
 import ContactSheet from "./ContactSheet";
 import { CheckIcon, WarnIcon } from "./icons";
 import { useCurrentRunPolling, useMergePolling, usePersonName } from "./hooks";
@@ -361,7 +361,7 @@ export default function MergeDialog({ confirm, initialRun, readOnly = false, loo
         onClose={(undoId) => {
           setUndoing(false);
           if (undoId === null) return;
-          setRun({ ...run, undo_run_id: undoId });
+          getJson<MergeRun>(`/api/merge/${encodeURIComponent(run.run_id)}`).then(setRun, () => null);
           onUndone?.();
         }}
       />

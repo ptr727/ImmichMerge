@@ -192,8 +192,16 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
   }));
   const failed = run.failed.map((item, index) => ({ key: `${item.id}-${index}`, id: item.id, label: item.kind, detail: item.error }));
   const notAttempted = run.not_attempted.map((item, index) => ({ key: `${item.id}-${index}`, id: item.id, label: item.kind, detail: reasonText(item.reason) }));
+  const inFlight = (run.in_flight ?? []).map((item, index) => ({
+    key: `${item.id}-${index}`,
+    id: item.id,
+    label: item.kind,
+    detail: item.name ? `a person named ${item.name} may have been created` : null,
+  }));
+  const unsent = (run.unsent ?? []).map((item, index) => ({ key: `${item.id}-${index}`, id: item.id, label: item.kind, detail: null }));
   const tone = good ? "bg-ok-bg text-ok-fg" : "bg-warn-bg text-warn-fg";
   const stranded = run.holding.id !== null && run.holding.deleted !== true;
+  const unknownDelete = run.holding.deleted === null && run.holding.delete_sent === true;
   return (
     <Modal
       title="Undo report"
@@ -219,13 +227,17 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
       )}
       {stranded && (
         <p role="alert" data-testid="undo-holding" className="rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
-          The holding person {run.holding.id} was not deleted in Immich, so its {plural(run.holding.faces, "face", "faces")} stay assigned to it. Delete that person in Immich to leave them unassigned.
+          {unknownDelete
+            ? `The request to delete the holding person ${run.holding.id} was sent, but whether it took effect could not be checked. Look for that person in Immich, and delete it if it is still there.`
+            : `The holding person ${run.holding.id} was not deleted in Immich, so its ${plural(run.holding.faces, "face", "faces")} stay assigned to it. Delete that person in Immich to leave them unassigned.`}
         </p>
       )}
       <ReportList title="Restored people" rows={restored} testId="undo-restored" />
       <ReportList title="Left as they are" rows={skipped} testId="undo-skipped" />
       <ReportList title="Failed" rows={failed} testId="undo-failed" />
-      <ReportList title="Not attempted" rows={notAttempted} testId="undo-not-attempted" />
+      {(run.outcome !== "interrupted" || notAttempted.length > 0) && <ReportList title="Not attempted" rows={notAttempted} testId="undo-not-attempted" />}
+      {inFlight.length > 0 && <ReportList title={run.mode === "dry_run" ? "In flight when interrupted" : "May already be done in Immich"} rows={inFlight} testId="undo-in-flight" />}
+      {unsent.length > 0 && <ReportList title="Not sent to Immich" rows={unsent} testId="undo-unsent" />}
       <section aria-label="Loose faces and the anchor" data-testid="undo-anchor" className="space-y-1 text-xs text-muted">
         <p>
           Loose faces returned to unassigned: {formatCount(run.done.loose_faces_released)} of {formatCount(run.totals.loose_faces)}.

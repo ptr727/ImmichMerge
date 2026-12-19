@@ -114,6 +114,7 @@ describe("the merge report", () => {
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
       if (init?.method === "POST") return answer({ ...done, state: "running", outcome: null }, 202);
       if (url === "/api/merge/5") return answer(done);
+      if (url === "/api/merge/4") return answer({ ...merge, undo_run_id: 5 });
       return new Promise(() => {});
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -124,8 +125,27 @@ describe("the merge report", () => {
     await waitFor(() => expect(screen.getByTestId("undo-headline").textContent).toContain("Undo completed"));
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(onUndone).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId("report-undone").textContent).toBe("This merge was undone by run 5.");
+    await waitFor(() => expect(screen.getByTestId("report-undone").textContent).toBe("This merge was undone by run 5."));
     expect(screen.queryByTestId("undo-open")).toBeNull();
+  });
+
+  it("does not call a merge undone where the server counts no live undo of it, as after a dry run", async () => {
+    const dry: UndoRun = { ...done, mode: "dry_run", outcome: "simulated" };
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "POST") return answer({ ...dry, state: "running", outcome: null }, 202);
+      if (url === "/api/merge/5") return answer(dry);
+      if (url === "/api/merge/4") return answer(merge);
+      return new Promise(() => {});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<MergeDialog confirm={null} initialRun={merge} readOnly lookup={new Map()} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("undo-open"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Undo merge" })));
+    await waitFor(() => expect(screen.getByTestId("undo-headline").textContent).toContain("Simulated undo completed"));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === "/api/merge/4")).toBe(true));
+    expect(screen.queryByTestId("report-undone")).toBeNull();
+    expect(screen.getByTestId("undo-open")).toBeTruthy();
   });
 
   it("shows the server's refusal and keeps the confirmation open", async () => {
@@ -210,6 +230,28 @@ describe("UndoDialog", () => {
     expect(screen.getByTestId("undo-not-attempted").textContent).toContain("an earlier merge failed");
     expect(screen.getByTestId("undo-report-limits").textContent).toContain("birth date, color");
     expect(screen.getAllByRole("alert").map((item) => item.textContent)).toContain("Immich refused");
+  });
+
+  it("lists what an interrupted undo may have sent and never sent, and hides an empty not attempted list", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const interrupted: UndoRun = {
+      ...done,
+      outcome: "interrupted",
+      in_flight: [{ id: "aaaaaaaa-1", kind: "person", name: "Ada Example" }],
+      unsent: [{ id: "bbbbbbbb-2", kind: "person" }],
+    };
+    render(<UndoDialog merge={null} initialRun={interrupted} onClose={vi.fn()} />);
+    expect(screen.getByTestId("undo-in-flight").textContent).toContain("May already be done in Immich");
+    expect(screen.getByTestId("undo-in-flight").textContent).toContain("a person named Ada Example may have been created");
+    expect(screen.getByTestId("undo-unsent").textContent).toContain("Not sent to Immich");
+    expect(screen.queryByTestId("undo-not-attempted")).toBeNull();
+  });
+
+  it("says a holding person's delete was sent but not checked", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const unknown: UndoRun = { ...done, outcome: "failed", holding: { id: "hhhhhhhh-1", faces: 2, deleted: null, delete_sent: true } };
+    render(<UndoDialog merge={null} initialRun={unknown} onClose={vi.fn()} />);
+    expect(screen.getByTestId("undo-holding").textContent).toContain("was sent, but whether it took effect could not be checked");
   });
 
   it("marks a dry run in its report", () => {

@@ -22,7 +22,7 @@ const modeText = (run: Listed): string => (run.mode === "dry_run" ? "Dry run" : 
 const toneText = (run: Listed): string => ((run.kind === "merge" ? toneOf(run) : undoTone(run)) === "good" ? "text-ok-fg" : "text-warn-fg");
 
 const newest = (merges: readonly Listed[], undos: readonly Listed[]): Listed[] =>
-  [...(Array.isArray(merges) ? merges : []), ...(Array.isArray(undos) ? undos : [])].sort((a, b) => b.journal_id - a.journal_id).slice(0, SHOWN);
+  [...merges, ...undos].sort((a, b) => b.journal_id - a.journal_id).slice(0, SHOWN);
 
 export default function RecentMerges() {
   const [runs, setRuns] = useState<Listed[] | null>(null);

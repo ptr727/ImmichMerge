@@ -275,6 +275,12 @@ export interface UndoRestored {
   feature_face: string;
 }
 
+export interface UndoFlight {
+  id: string;
+  kind: string;
+  name?: string;
+}
+
 export interface UndoSkipped {
   id: string;
   kind: MergeKind;
@@ -293,6 +299,7 @@ export interface UndoHolding {
   id: string | null;
   faces: number;
   deleted: boolean | null;
+  delete_sent?: boolean;
 }
 
 export interface UndoRun {
@@ -310,6 +317,8 @@ export interface UndoRun {
   skipped: UndoSkipped[];
   failed: { id: string; kind: string; error: string }[];
   not_attempted: { id: string; kind: string; reason: string }[];
+  in_flight?: UndoFlight[];
+  unsent?: { id: string; kind: string }[];
   anchor: UndoAnchor;
   holding: UndoHolding;
   limits: string[];

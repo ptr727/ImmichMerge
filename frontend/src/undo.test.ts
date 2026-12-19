@@ -87,7 +87,7 @@ describe("the confirmation text", () => {
   });
 
   it("lists what an older journal could not record", () => {
-    expect(limitsText(VERSION_ONE_LIMITS)).toBe("birth date, favorite flag, color, feature face, the anchor's own name, the anchor's own birth date");
+    expect(limitsText(VERSION_ONE_LIMITS)).toBe("birth date, favorite flag, color, feature face, the anchor's own birth date");
     expect(limitsText(["unknown_code"])).toBe("unknown_code");
   });
 });

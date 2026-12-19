@@ -24,7 +24,6 @@ const LIMIT_TEXT: Record<string, string> = {
   is_favorite: "favorite flag",
   color: "color",
   feature_face: "feature face",
-  anchor_name: "the anchor's own name",
   anchor_birth_date: "the anchor's own birth date",
 };
 
@@ -59,7 +58,7 @@ const ANCHOR_STATUS: Record<string, string> = {
   unchanged: "unchanged",
   kept: "kept, the anchor had its own before the merge",
   changed_since: "kept, it has changed since the merge",
-  moved_since: "not restored, the face moved since the merge",
+  not_restored: "left as Immich set it, no recorded cover is still on the anchor",
   not_recorded: "not restored, the merge's journal did not record it",
   failed: "could not be restored",
   pending: "not reached",
