@@ -361,7 +361,16 @@ class MergeRun(Run):
             "in_flight": in_flight,
             "unsent": unsent,
             "people": _people_summary(self._people),
+            "undo_run_id": self._undo_run_id(),
         }
+
+    def _undo_run_id(self) -> int | None:
+        """The live undo run of this merge, which only a finished merge can have."""
+        with self._lock:
+            finished = self._outcome is not None
+        if not finished:
+            return None
+        return state.undo_run_for_merge(self._config_dir, self.journal_id, state.MERGE_UNDO_KIND)
 
     def _save(self, flight: list[dict[str, str]] | None = None) -> None:
         """Write the results with the given in-flight ids, or the current ones."""
@@ -748,6 +757,7 @@ def _merge_document(config_dir: Path, row: dict[str, Any], detail: bool) -> dict
         "error": results.get("error"),
         "in_flight": results.get("in_flight", []),
         "unsent": results.get("unsent", []),
+        "undo_run_id": state.undo_run_for_merge(config_dir, row["journal_id"], state.MERGE_UNDO_KIND),
         **({"people": state.get_merge_people(config_dir, row["journal_id"])} if detail else {}),
     }
 

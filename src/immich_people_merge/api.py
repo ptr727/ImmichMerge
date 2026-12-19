@@ -63,6 +63,8 @@ from immich_people_merge.orientation_schedule import ScanSchedule
 from immich_people_merge.postgres_source import OwnerLookupError, PostgresSource
 from immich_people_merge.state import config_changes, record_settings_change
 from immich_people_merge.tested_versions import TESTED_HIGHEST, TESTED_LOWEST, format_version, judge, write_refusal
+from immich_people_merge.undo import UNDO as MERGE_UNDO
+from immich_people_merge.undo import UndoManager
 from immich_people_merge.workbench import (
     AssetFace,
     NamedFilter,
@@ -116,6 +118,18 @@ class ImmichApi(SettingsClient, Protocol):
 
     def reassign_face(self, person_id: str, face_id: str) -> dict[str, Any]:
         """Put one face on a person."""
+        ...
+
+    def create_person(self, fields: dict[str, Any]) -> str:
+        """Create a person and return its id."""
+        ...
+
+    def update_person(self, person_id: str, fields: dict[str, Any]) -> dict[str, Any]:
+        """Change fields of a person."""
+        ...
+
+    def delete_person(self, person_id: str) -> None:
+        """Delete a person, which leaves its faces unassigned."""
         ...
 
     def asset_image(self, asset_id: str, size: str, edited: bool = False) -> ImageBytes:
@@ -553,19 +567,17 @@ def create_app(deps: Dependencies) -> FastAPI:
         current = deps.settings.get()
         return current.dry_run, current.merge_chunk_size
 
-    runs = RunManager(deps.env.config_dir, [MERGE, APPLY, UNDO])
-    merges = MergeManager(
-        workbench,
-        MergeEnvironment(
-            deps.env.config_dir,
-            tool_settings,
-            key_permissions,
-            immich_client,
-            lambda: _server_version_or_none(deps.env, deps.client_factory),
-            deps.env.allow_untested_version,
-        ),
-        runs,
+    runs = RunManager(deps.env.config_dir, [MERGE, MERGE_UNDO, APPLY, UNDO])
+    merge_environment = MergeEnvironment(
+        deps.env.config_dir,
+        tool_settings,
+        key_permissions,
+        immich_client,
+        lambda: _server_version_or_none(deps.env, deps.client_factory),
+        deps.env.allow_untested_version,
     )
+    merges = MergeManager(workbench, merge_environment, runs)
+    undos = UndoManager(workbench, merge_environment, runs, immich_client)
 
     def queue_status() -> list[dict[str, Any]] | None:
         """Immich's queue status, None where the admin key is not set or cannot read queues."""
@@ -728,6 +740,13 @@ def create_app(deps: Dependencies) -> FastAPI:
     def start_merge(body: MergeBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         try:
             return merges.start(body.anchor_id, body.person_ids, body.face_ids)
+        except RunRefused as error:
+            raise HTTPException(status_code=error.status, detail=error.detail) from error
+
+    @app.post("/api/merge/{run_id}/undo", status_code=202)
+    def start_merge_undo(run_id: str, _body: EmptyBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        try:
+            return undos.start(run_id)
         except RunRefused as error:
             raise HTTPException(status_code=error.status, detail=error.detail) from error
 

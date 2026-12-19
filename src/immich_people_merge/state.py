@@ -7,7 +7,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 MIGRATIONS: list[str] = [
     """
@@ -185,6 +185,8 @@ def set_config_change_outcome(config_dir: Path, change_id: int, outcome: str) ->
 
 MERGE_KIND = "merge"
 """The kind of a merge run, which migration 3 gives every row written before it."""
+MERGE_UNDO_KIND = "merge_undo"
+"""The kind of a run that undoes a merge. The kind `undo` is the Orientation tab's own."""
 
 
 def start_merge(
@@ -314,6 +316,27 @@ def get_merge(config_dir: Path, journal_id: int) -> dict[str, Any] | None:
     with closing(open_state(config_dir)) as conn:
         row = conn.execute(f"SELECT {_MERGE_COLUMNS} FROM merge_journal WHERE id = ?", (journal_id,)).fetchone()
     return None if row is None else _merge_row(row)
+
+
+def get_merge_payload(config_dir: Path, journal_id: int) -> dict[str, Any] | None:
+    """Return a journal row's payload, which holds what the run was confirmed with, or None for an absent row."""
+    with closing(open_state(config_dir)) as conn:
+        row = conn.execute("SELECT payload_json FROM merge_journal WHERE id = ?", (journal_id,)).fetchone()
+    return None if row is None else cast("dict[str, Any]", json.loads(row[0]))
+
+
+def undo_run_for_merge(config_dir: Path, merge_id: int, undo_kind: str) -> int | None:
+    """The journal id of the oldest live undo run of the kind that names the merge in its payload, or None.
+
+    A dry run moved nothing, so it does not count as an undo.
+    """
+    with closing(open_state(config_dir)) as conn:
+        row = conn.execute(
+            "SELECT id FROM merge_journal WHERE kind = ? AND mode = 'live' "
+            "AND json_extract(payload_json, '$.merge_id') = ? ORDER BY id LIMIT 1",
+            (undo_kind, merge_id),
+        ).fetchone()
+    return None if row is None else int(row[0])
 
 
 def person_summary(person_id: str, name: str | None, feature_face_id: str | None) -> dict[str, Any]:
