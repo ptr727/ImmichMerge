@@ -110,7 +110,7 @@ PERSON_FACES_SQL: LiteralString = (
 )
 PEOPLE_SQL: LiteralString = (
     'SELECT person."personGroupId"::text, person.name, person."isHidden", person."faceAssetId"::text, '
-    'person."birthDate"::text, person."isFavorite", person.color, asset_face."assetId"::text '
+    'person."birthDate", person."isFavorite", person.color, asset_face."assetId"::text '
     'FROM person LEFT JOIN asset_face ON asset_face.id = person."faceAssetId" WHERE person."ownerId" = %s'
 )
 

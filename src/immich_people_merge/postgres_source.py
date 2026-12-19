@@ -435,7 +435,7 @@ class PostgresSource:
                     name or None,
                     bool(hidden),
                     None if feature is None else str(feature),
-                    None if birth is None else str(birth),
+                    None if birth is None else birth.isoformat(),
                     bool(favorite),
                     color or None,
                     None if feature_asset is None else str(feature_asset),
