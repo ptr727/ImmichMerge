@@ -236,7 +236,8 @@ def classify(
     """Classify what a merge did against a fresh re-read of Immich's assignments.
 
     Only the people and loose faces the merge's results record as merged are planned.
-    So are those in flight when it was interrupted, and those whose write failed unverified, which the re-read decides.
+    So are those in flight when it was interrupted, every failed person, and a face whose write failed unverified.
+    The re-read decides them: a failed person whose id still exists was never merged.
     A loose face not recorded as merged, and unassigned now, was never assigned by the merge, so it is `not_merged`.
     Everything else in the payload is skipped as `not_merged`.
     A planned person whose id still exists was never merged.
@@ -250,7 +251,11 @@ def classify(
     version = state.payload_version(payload)
     done = {entry["id"] for bucket in ("merged", "in_flight") for entry in results.get(bucket, [])}
     merged = {entry["id"] for entry in results.get("merged", [])}
-    done |= {entry["id"] for entry in results.get("failed", []) if state.is_unverified(entry)}
+    done |= {
+        entry["id"]
+        for entry in results.get("failed", [])
+        if entry.get("kind") == "person" or state.is_unverified(entry)
+    }
     person_ids = [person["id"] for person in recorded_people if person["id"] in done]
     face_ids = [face for person in recorded_people if person["id"] in done for face in person.get("face_ids", [])]
     face_ids += [face["id"] for face in recorded_faces if face["id"] in done]
@@ -567,6 +572,7 @@ class UndoRun(JournaledRun):
         """Still restore the anchor where people were recreated, so the run does not leave a name on two people.
 
         It runs only where a face landed, and it gives up where the anchor no longer exists.
+        After an unexpected exception it does not run, so the report shows the anchor as not reached.
         """
         with self._lock:
             landed = bool(self._moved)
@@ -640,11 +646,16 @@ class UndoRun(JournaledRun):
             return
         new_id = entry["new_id"]
         item = {"id": new_id, "kind": "person", "action": "delete", **({"name": person.name} if person.name else {})}
+        removed = True
         try:
             self._write_once(item, lambda: self._executor.delete_person(new_id))
         except ImmichError as error:
-            self._failed_with(new_id, "person", f"The person was created empty and not removed: {_failure_text(error)}")
-        else:
+            removed = error.status is None and new_id not in self._workbench.merge_view([new_id], []).people
+            if not removed:
+                self._failed_with(
+                    new_id, "person", f"The person was created empty and not removed: {_failure_text(error)}"
+                )
+        if removed:
             with self._lock:
                 self._restored.remove(entry)
                 self._done["people_restored"] -= 1
@@ -689,13 +700,17 @@ class UndoRun(JournaledRun):
         if self._mode == "dry_run":
             landed = set(outcome.sent)
         elif outcome.sent:
-            after = self._workbench.merge_view([target_id], outcome.sent, every_face_of=[target_id])
+            after = self._workbench.merge_view(
+                [target_id, self._anchor_id], outcome.sent, every_face_of=[target_id, self._anchor_id]
+            )
             target = after.people.get(target_id)
             held: set[str] = set(target.face_ids) if target is not None else set()
+            anchor = after.people.get(self._anchor_id)
+            kept: set[str] = set(anchor.face_ids) if anchor is not None else set()
             for face in outcome.sent:
                 if face in held:
                     landed.add(face)
-                elif face in after.faces:
+                elif face in after.faces or face in kept:
                     hard = True
                     send_error = send_error or "a face is not on the restored person after the call"
                     self._failed_with(face, "face", "verification failed: the face is not on the restored person")

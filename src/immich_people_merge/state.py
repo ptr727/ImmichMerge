@@ -351,21 +351,13 @@ def undo_wrote(results: dict[str, Any]) -> bool:
     """Whether an undo run's results record a write that may have reached Immich.
 
     That is a restored person, a holding person, a face moved, anything in flight, or a write that failed unverified.
-    An anchor write counts too, whether it was restored or failed.
     A run that wrote nothing, such as one stopped before its first write, left the merge as it was.
     """
     holding: dict[str, Any] = results.get("holding", {})
     done: dict[str, int] = results.get("done", {})
     unverified = any(is_unverified(entry) for entry in results.get("failed", []))
-    anchor: dict[str, str] = results.get("anchor", {})
-    anchored = any(status in ("restored", "failed") for status in anchor.values())
     return bool(
-        results.get("restored")
-        or results.get("in_flight")
-        or holding.get("id")
-        or any(done.values())
-        or unverified
-        or anchored
+        results.get("restored") or results.get("in_flight") or holding.get("id") or any(done.values()) or unverified
     )
 
 

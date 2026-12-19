@@ -1218,7 +1218,8 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    A face the re-read cannot place is never sent.
    A face moved after the classification is skipped at that group's re-read.
    A person with no face to restore is not recreated, with reason `nothing_to_restore`.
-   A merge write that failed as unverified is planned like one in flight, and the re-read decides it.
+   Every person the merge recorded as failed is planned like one in flight, as is a face whose write failed as unverified.
+   The re-read decides them, and a failed person whose id still exists was never merged.
    A loose face the merge assigned is restored when it is on the anchor now.
    One that is on another person or unassigned now is `moved_since`, and one the store no longer holds is `gone`.
    A loose face the merge did not assign is `not_merged`.
@@ -1251,9 +1252,10 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    A version 1 journal holds the name and the hidden flag alone, so only those are sent.
    The person's faces then move back with `PUT /faces/{newPersonId}` and `{"id": faceId}`, in groups of 50.
    A re-read after each group must show every sent face on the new person.
-   It reads the same full face list the faces were classified from.
-   A face that is on another person or unassigned after its call is a mismatch that stops the run.
-   A face the store no longer holds is recorded as failed, as a merge records it, and the run goes on.
+   It reads the full face lists of the new person and the anchor, which hold faces the store leaves out.
+   A face found on the anchor or on another person after its call is a mismatch that stops the run.
+   A face found on neither list, and absent from the store, no longer exists.
+   It is recorded as failed, as a merge records it, and the run goes on.
    A transport error on a face does not stop the run when that re-read shows the face landed, and the faces after it follow.
    Only an answer Immich refused, or a face the re-read shows elsewhere, stops it.
    The merge's face groups use the same sender, and both record a face that no longer exists as failed without stopping.
@@ -1263,7 +1265,9 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    A create or a face move that Immich refuses stops the run as `failed`, with the rest not attempted for `earlier_failure`.
    An unexpected failure first records the faces already sent as failed and unverified, so none is listed as not attempted.
    Stop is checked between people and between face groups.
-   After a stop, or a failure other than the anchor's disappearance, the anchor step still runs if a face landed.
+   After a stop, or a halt other than the anchor's disappearance, the anchor step still runs if a face landed.
+   After an unexpected exception it does not run, and the report shows the anchor as not reached.
+   The admin then checks the anchor's name and cover.
    So the anchor does not keep a name that now sits on two people.
    It is not checked before a person's first group.
    A person left empty anyway, because its faces left between the reads, is deleted with `DELETE /people/{id}`, journaled as its own write.
@@ -1290,7 +1294,8 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    Its cover is restored only where the undo moved the cover face away.
    Immich picks a random replacement when a cover face moves away.
    The status is `unchanged` where the starting cover face is not one the undo moved.
-   So a cover the user picked stays.
+   A cover the user picks during the run, when the starting cover was a face the undo moves back, is overwritten.
+   That cannot be told apart from Immich's own replacement.
    Otherwise the cover goes to the cover the merge recorded, if that face is still on the anchor.
    That uses `PATCH featureFaceAssetId` and a re-read, and the write is settled as soon as it is verified.
    With the recorded face not on the anchor the cover is left and the status is `not_restored`.

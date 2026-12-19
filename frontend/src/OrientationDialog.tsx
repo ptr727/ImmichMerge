@@ -4,7 +4,7 @@ import { ApiError, immichLink, messageOf, postJson, readCurrentRun, suspectImage
 import { TILE, TileBadge, TileSheet } from "./ContactSheet";
 import { useCurrentRunPolling, useMergePolling } from "./hooks";
 import { CheckIcon, WarnIcon } from "./icons";
-import { DRY_RUN_REASON, formatCount, grants, heldRunName, isHeldRun, keyUnknown, listedWarning, plural, reasonText, shortId, unknownKeyBlock, untestedReason, type ListedWarning } from "./merge";
+import { DRY_RUN_REASON, formatCount, grants, activeRunName, isHeldRun, keyUnknown, listedWarning, plural, reasonText, shortId, unknownKeyBlock, untestedReason, type ListedWarning } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import { describeEdits, photoLabel, rotation, type ReviewEntry } from "./SuspectCard";
 import { useFaceSettings } from "./useFaceSettings";
@@ -136,8 +136,8 @@ export interface SlotRefusal {
 export function slotRefusal(run: ActiveRun | null, onAttach: (run: OrientationRun) => void): SlotRefusal {
   if (run === null) return { text: "The run that held the slot has ended, so confirming again may start this one.", attach: null, held: false };
   if (isOrientationRun(run)) return { text: `An Orientation tab ${run.kind} run is active, so no other can start until it ends.`, attach: () => onAttach(run), held: false };
-  if (isHeldRun(run)) return { text: `${heldRunName(run)} is active, so no photo can be turned until it ends.`, attach: null, held: true };
-  return { text: "A workbench merge is running, so no photo can be turned until it ends.", attach: null, held: false };
+  if (isHeldRun(run)) return { text: `${activeRunName(run)} is active, so no photo can be turned until it ends.`, attach: null, held: true };
+  return { text: `${activeRunName(run)} is running, so no photo can be turned until it ends.`, attach: null, held: false };
 }
 
 // Names the run that holds the slot, from `GET /api/merge/current`, and hands an Orientation tab run to `onAttach`.

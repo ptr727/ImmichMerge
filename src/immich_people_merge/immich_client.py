@@ -129,8 +129,10 @@ class ImmichClient:
         _raise_for_status(response, path, expected=expected)
         return response
 
-    def _request(self, method: str, path: str, body: object = None, timeout: httpx.Timeout = READ_TIMEOUT) -> Any:
-        response = self._send(method, path, body, timeout)
+    def _request(
+        self, method: str, path: str, body: object = None, timeout: httpx.Timeout = READ_TIMEOUT, expected: int = 200
+    ) -> Any:
+        response = self._send(method, path, body, timeout, expected)
         try:
             return response.json()
         except ValueError as error:
@@ -231,12 +233,7 @@ class ImmichClient:
 
         The fields are any of name, birthDate, isHidden, isFavorite, and color. A feature face is set by update_person.
         """
-        response = self._send("POST", "/api/people", fields, WRITE_TIMEOUT, 201)
-        try:
-            body = response.json()
-        except ValueError as error:
-            raise ImmichError("Immich returned invalid JSON for /api/people") from error
-        person_id = cast("dict[str, Any]", body).get("id") if isinstance(body, dict) else None
+        person_id = self._object("POST", "/api/people", fields, WRITE_TIMEOUT, expected=201).get("id")
         if not isinstance(person_id, str):
             raise ImmichError("Immich returned an unexpected body for /api/people")
         return person_id
@@ -257,9 +254,9 @@ class ImmichClient:
         self._send("DELETE", f"/api/people/{check_uuid(person_id, 'person id')}", None, WRITE_TIMEOUT, 204)
 
     def _object(
-        self, method: str, path: str, body: object = None, timeout: httpx.Timeout = READ_TIMEOUT
+        self, method: str, path: str, body: object = None, timeout: httpx.Timeout = READ_TIMEOUT, expected: int = 200
     ) -> dict[str, Any]:
-        result = self._request(method, path, body, timeout)
+        result = self._request(method, path, body, timeout, expected)
         if not isinstance(result, dict):
             raise ImmichError(f"Immich returned an unexpected body for {path}")
         return cast("dict[str, Any]", result)

@@ -261,6 +261,32 @@ describe("UndoDialog", () => {
     expect(screen.queryByTestId("undo-holding")).toBeNull();
   });
 
+  it("does not say a holding person may exist when Immich refused its create", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const refused: UndoRun = {
+      ...done,
+      outcome: "failed",
+      failed: [{ id: "holding", kind: "holding", error: "Immich answered HTTP 400" }],
+      holding: { id: null, faces: 0, deleted: null },
+    };
+    render(<UndoDialog merge={null} initialRun={refused} onClose={vi.fn()} />);
+    expect(screen.queryByTestId("undo-holding-unknown")).toBeNull();
+  });
+
+  it("shows neither holding alert for a dry run", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const dry: UndoRun = {
+      ...done,
+      mode: "dry_run",
+      outcome: "interrupted",
+      failed: [{ id: "holding", kind: "holding", error: "unverified: Immich is unreachable" }],
+      holding: { id: "hhhhhhhh-1", faces: 2, deleted: false },
+    };
+    render(<UndoDialog merge={null} initialRun={dry} onClose={vi.fn()} />);
+    expect(screen.queryByTestId("undo-holding-unknown")).toBeNull();
+    expect(screen.queryByTestId("undo-holding")).toBeNull();
+  });
+
   it("says a holding person's delete was sent but not checked", () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
     const unknown: UndoRun = { ...done, outcome: "failed", holding: { id: "hhhhhhhh-1", faces: 2, deleted: null, delete_sent: true } };

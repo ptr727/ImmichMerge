@@ -228,6 +228,12 @@ export const isHeldRun = (run: ActiveRun): run is HeldRun => run.run_id === null
 
 export const heldRunName = (run: HeldRun): string => `${/^[aeiou]/i.test(run.work) ? "An" : "A"} ${run.work}`;
 
+export function activeRunName(run: ActiveRun): string {
+  if (isHeldRun(run)) return heldRunName(run);
+  if (run.kind === "merge") return "A workbench merge";
+  return run.kind === "merge_undo" ? "A merge undo run" : `An Orientation tab ${run.kind} run`;
+}
+
 const REASONS: Record<string, string> = {
   gone: "No longer exists",
   assigned_since: "Was given to a person since the search",

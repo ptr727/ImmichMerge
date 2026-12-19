@@ -1,10 +1,10 @@
-import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useRef, useState } from "react";
 import { ApiError, messageOf, postJson } from "./api";
 import { CheckIcon, WarnIcon } from "./icons";
-import { useMergePolling, usePersonName } from "./hooks";
+import { usePersonName } from "./hooks";
 import { formatCount, plural, shortId } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
+import { ROW_HEIGHT, RowList, RunProgress } from "./RunParts";
 import type { MergeRun, UndoRun } from "./types";
 import {
   VERSION_ONE_LIMITS,
@@ -22,8 +22,6 @@ import {
   undoScope,
   undoTone,
 } from "./undo";
-
-const ROW = 40;
 
 interface Props {
   merge: MergeRun | null;
@@ -84,47 +82,18 @@ function Confirm({ merge, onStarted, onCancel }: { merge: MergeRun; onStarted: (
 }
 
 function Progress({ run, onState }: { run: UndoRun; onState: (run: UndoRun) => void }) {
-  const [stopping, setStopping] = useState(false);
-  const [stopError, setStopError] = useState<string | null>(null);
-  const pollError = useMergePolling<UndoRun>(isUndoRunning(run) ? run.run_id : null, onState);
-  const percent = Math.round(undoFraction(run) * 100);
-  const stop = () => {
-    setStopping(true);
-    postJson<UndoRun>(`/api/merge/${encodeURIComponent(run.run_id)}/stop`, {}).then(onState, (error: unknown) => {
-      setStopping(false);
-      setStopError(messageOf(error));
-    });
-  };
   return (
-    <Modal
+    <RunProgress
+      run={run}
+      onState={onState}
       title={run.mode === "dry_run" ? "Simulating undo" : "Undoing merge"}
-      footer={
-        <button type="button" onClick={stop} disabled={stopping} className={buttonClass}>
-          {stopping ? "Stopping..." : "Stop after this step"}
-        </button>
-      }
-    >
-      <div role="status" aria-live="polite" data-testid="undo-progress-text">
-        {undoProgressText(run)}
-      </div>
-      <div
-        role="progressbar"
-        aria-label="Undo progress"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={percent}
-        data-testid="undo-progress-bar"
-        className="h-3 overflow-hidden rounded-full bg-raised ring-1 ring-line"
-      >
-        <div className="h-full bg-accent motion-safe:transition-[width]" style={{ width: `${percent}%` }} />
-      </div>
-      <p className="text-xs text-muted">The undo keeps running if this page is closed. Stopping ends it after the person or face group in progress. A stopped undo ends this merge's undo, and it cannot be undone again from this tool.</p>
-      {(stopError ?? pollError) !== null && (
-        <p role="alert" className="rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
-          {stopError ?? pollError}
-        </p>
-      )}
-    </Modal>
+      stopLabel="Stop after this step"
+      testPrefix="undo"
+      label="Undo progress"
+      text={undoProgressText(run)}
+      fraction={undoFraction(run)}
+      note="The undo keeps running if this page is closed. Stopping ends it after the person or face group in progress. A stopped undo ends this merge's undo, and it cannot be undone again from this tool."
+    />
   );
 }
 
@@ -136,41 +105,21 @@ interface Row {
 }
 
 function ReportList({ title, rows, testId }: { title: string; rows: Row[]; testId: string }) {
-  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
-  // eslint-disable-next-line react-hooks/incompatible-library
-  const virtualizer = useVirtualizer({ count: rows.length, getScrollElement: () => scroller, estimateSize: () => ROW, overscan: 6 });
-  const height = Math.min(rows.length, 5) * ROW;
   return (
-    <section aria-label={title} data-testid={testId} data-count={rows.length}>
-      <h3 className="mb-1 font-semibold">
-        {title} <span className="font-normal text-muted tabular-nums">({formatCount(rows.length)})</span>
-      </h3>
-      {rows.length === 0 ? (
-        <p className="text-xs text-muted">None</p>
-      ) : (
-        <div ref={setScroller} className="overflow-y-auto rounded border border-line bg-surface" style={{ height }}>
-          <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
-            {virtualizer.getVirtualItems().map((row) => {
-              const item = rows[row.index];
-              return (
-                <div key={row.key} className="absolute inset-x-0" style={{ top: row.start }}>
-                  <div className="flex items-center gap-3 px-2" style={{ height: ROW }} data-testid="undo-item" data-item-id={item.id}>
-                    <span className="min-w-0 flex-1 truncate">
-                      <span className="font-medium">{item.label}</span> <span className="text-xs text-muted">{shortId(item.id)}</span>
-                    </span>
-                    {item.detail !== null && (
-                      <span className="max-w-[55%] truncate text-xs text-muted" title={item.detail}>
-                        {item.detail}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+    <RowList title={title} items={rows} testId={testId}>
+      {(item) => (
+        <div className="flex items-center gap-3 px-2" style={{ height: ROW_HEIGHT }} data-testid="undo-item" data-item-id={item.id}>
+          <span className="min-w-0 flex-1 truncate">
+            <span className="font-medium">{item.label}</span> <span className="text-xs text-muted">{shortId(item.id)}</span>
+          </span>
+          {item.detail !== null && (
+            <span className="max-w-[55%] truncate text-xs text-muted" title={item.detail}>
+              {item.detail}
+            </span>
+          )}
         </div>
       )}
-    </section>
+    </RowList>
   );
 }
 
@@ -201,11 +150,14 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
   }));
   const unsent = (run.unsent ?? []).map((item, index) => ({ key: `${item.id}-${index}`, id: item.id, label: item.kind, detail: null }));
   const tone = good ? "bg-ok-bg text-ok-fg" : "bg-warn-bg text-warn-fg";
-  const stranded = run.holding.id !== null && run.holding.deleted !== true;
+  const live = run.mode !== "dry_run";
+  const stranded = live && run.holding.id !== null && run.holding.deleted !== true;
   const unknownDelete = run.holding.deleted === null && run.holding.delete_sent === true;
   const holdingMayExist =
+    live &&
     run.holding.id === null &&
-    [...run.failed, ...(run.in_flight ?? [])].some((item) => item.id === "holding" && item.kind === "holding");
+    (run.failed.some((item) => item.id === "holding" && item.kind === "holding" && item.error.startsWith("unverified")) ||
+      (run.in_flight ?? []).some((item) => item.id === "holding" && item.kind === "holding"));
   return (
     <Modal
       title="Undo report"
