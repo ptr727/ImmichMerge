@@ -894,6 +894,12 @@ class UndoRun(JournaledRun):
                 self._failed_with(
                     self._anchor_id, "anchor", f"unverified: the clear was sent and its check failed: {error}"
                 )
+                with self._lock:
+                    self._anchor = {
+                        **self._anchor,
+                        "name": "failed" if "name" in changes else name,
+                        "birth_date": "failed" if "birthDate" in changes else date,
+                    }
                 raise
             if "name" in changes and anchor.name:
                 name = "failed"

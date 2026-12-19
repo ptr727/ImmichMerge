@@ -1315,6 +1315,8 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    Clearing is one `PATCH` with an empty name and a null birth date, which Immich's update accepts at `v4.0.0` (`dtos/person.dto.ts`, `services/person.service.ts`).
    A re-read then checks that they are cleared, and a field that is not is reported as failed.
    An anchor that vanishes meanwhile ends the run as `failed`.
+   Where that re-read itself fails after the clear was sent, the report records the clear as unverified and the run ends as `failed`.
+   The report then shows each field the clear covered as `failed`, since its effect is unchecked.
    A version 1 journal holds the anchor's name but no birth date and no cover.
    Its name is cleared by the same rule, using the first merged source's name.
    Its birth date is `not_recorded`, and its cover is left.

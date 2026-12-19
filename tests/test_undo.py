@@ -1229,6 +1229,8 @@ def test_a_failed_cover_check_then_a_failed_clear_check_reports_the_clear_once(
     document = undoer.undo(merge)
     assert document["outcome"] == "failed"
     assert any(item["kind"] == "feature_face" for item in document["failed"])
+    assert document["anchor"]["name"] == "failed"
+    assert document["anchor"]["feature_face"] == "failed"
     assert len(unverified_clears(document)) == 1
     assert "the database is away" in unverified_clears(document)[0]
 
@@ -1244,6 +1246,8 @@ def test_a_failed_clear_check_alone_reports_the_clear_once(undoer: Undoer, monke
     assert document["outcome"] == "failed"
     assert len(unverified_clears(document)) == 1
     assert not [item for item in document["failed"] if item["kind"] == "feature_face"]
+    assert document["anchor"]["name"] == "failed"
+    assert document["anchor"]["birth_date"] != "pending"
 
 
 def test_a_feature_face_without_a_recorded_asset_is_not_restored(undoer: Undoer) -> None:
