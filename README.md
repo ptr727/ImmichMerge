@@ -36,8 +36,9 @@ A release is published weekly on Monday, or on demand.
 
 **Summary**:
 
-- Requires Immich 4.0.0 and later, and drops support for Immich 3.x.
+- Supports Immich 4.0.0 only, and drops support for Immich 3.x.
 - Tested against Immich 4.0.0, on the PostgreSQL 19 and 14 images.
+- A later Immich version is refused for live changes until it is tested, or until you set `PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true`.
 - A deployment on Immich 3.x stays on the last 0.1 release.
 
 **Version 0.1**:
@@ -54,7 +55,7 @@ A release is published weekly on Monday, or on demand.
 - Turns them with a rotate edit through Immich's edit API, with dry run on by default, and can undo a fix.
 - Asks Immich to detect faces again on the photos it fixed, and only those.
 - Cuts face crops to follow the fix, with the known exceptions listed under The Orientation Tab.
-- Tested against Immich 3.4.2, 3.4.3, and 4.0.0.
+- Tested against Immich 3.4.2, 3.4.3, and the release candidate 4.0.0-rc.3.
 
 See [Release History][history] for complete release notes and older versions.
 
