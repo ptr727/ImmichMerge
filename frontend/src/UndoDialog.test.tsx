@@ -166,6 +166,7 @@ describe("UndoDialog", () => {
     render(<UndoDialog merge={null} initialRun={running} onClose={onClose} />);
     expect(screen.getByTestId("undo-progress-text").textContent).toBe("Undoing: 1 of 2 people, 4 of 10 faces, 0 of 1 loose face");
     expect(screen.getByTestId("undo-progress-bar").getAttribute("aria-valuenow")).toBe("36");
+    expect(screen.getByText(/cannot be undone again from this tool/)).toBeTruthy();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).not.toHaveBeenCalled();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Stop after this step" })));
@@ -245,6 +246,19 @@ describe("UndoDialog", () => {
     expect(screen.getByTestId("undo-in-flight").textContent).toContain("a person named Ada Example may have been created");
     expect(screen.getByTestId("undo-unsent").textContent).toContain("Not sent to Immich");
     expect(screen.queryByTestId("undo-not-attempted")).toBeNull();
+  });
+
+  it("says a holding person may exist when its create may have been sent", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const lost: UndoRun = {
+      ...done,
+      outcome: "failed",
+      failed: [{ id: "holding", kind: "holding", error: "unverified: Immich is unreachable" }],
+      holding: { id: null, faces: 0, deleted: null },
+    };
+    render(<UndoDialog merge={null} initialRun={lost} onClose={vi.fn()} />);
+    expect(screen.getByTestId("undo-holding-unknown").textContent).toContain("may have been created in Immich");
+    expect(screen.queryByTestId("undo-holding")).toBeNull();
   });
 
   it("says a holding person's delete was sent but not checked", () => {

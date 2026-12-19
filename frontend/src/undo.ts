@@ -1,5 +1,5 @@
 import { formatCount, plural, reasonText as mergeReasonText, type Tone } from "./merge";
-import type { MergeRun, UndoRun } from "./types";
+import type { MergeKind, MergeRun, UndoRun } from "./types";
 
 export const UNDO_KIND = "merge_undo";
 
@@ -13,9 +13,13 @@ export interface UndoScope {
 }
 
 export function undoScope(run: MergeRun): UndoScope {
+  const unverified = run.failed.filter((item) => item.error.startsWith("unverified"));
+  const planned = new Map<string, MergeKind>();
+  for (const item of [...run.merged, ...(run.in_flight ?? []), ...unverified]) planned.set(item.id, item.kind);
+  const kinds = [...planned.values()];
   return {
-    people: run.merged.filter((item) => item.kind === "person").length,
-    faces: run.merged.filter((item) => item.kind === "face").length,
+    people: kinds.filter((kind) => kind === "person").length,
+    faces: kinds.filter((kind) => kind === "face").length,
   };
 }
 

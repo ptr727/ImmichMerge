@@ -14,14 +14,15 @@ from collections.abc import Callable, Collection, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, ClassVar, Literal, Protocol
+from typing import Any, ClassVar, Literal, Protocol, TypeVar
 
 from immich_people_merge import state
 from immich_people_merge.immich_client import BulkIdResult, ImmichError, check_uuid, has_permission
 from immich_people_merge.tested_versions import write_refusal
-from immich_people_merge.workbench import MergeFace, MergePerson, Workbench
+from immich_people_merge.workbench import MergeFace, MergePerson, MergeView, Workbench
 
 Mode = Literal["live", "dry_run"]
+_T = TypeVar("_T")
 FACE_GROUP = 50
 PAYLOAD_VERSION = 2
 # Reasons a requested id was not sent.
@@ -255,9 +256,19 @@ class JournaledRun(Run):
     """
 
     def __init__(
-        self, *, journal_id: int, started_at: str, mode: Mode, config_dir: Path, settled: Collection[str] = ()
+        self,
+        *,
+        journal_id: int,
+        started_at: str,
+        mode: Mode,
+        config_dir: Path,
+        anchor_id: str,
+        workbench: Workbench,
+        settled: Collection[str] = (),
     ) -> None:
         super().__init__(journal_id=journal_id, started_at=started_at, mode=mode, config_dir=config_dir)
+        self._anchor_id = anchor_id
+        self._workbench = workbench
         self._in_flight: list[dict[str, str]] = []
         self._unsent: set[str] = set()
         self._settled: set[str] = set(settled)
@@ -302,11 +313,37 @@ class JournaledRun(Run):
             self._unsent.discard(item_id)
 
     def _land(self) -> None:
-        """Clear the in-flight ids once each is settled, and journal that."""
+        """Clear the in-flight ids once each is settled, so the final results list none."""
         with self._lock:
             self._in_flight = []
             self._unsent = set()
+
+    def _land_saved(self) -> None:
+        """Clear the in-flight ids once each is settled, and journal that."""
+        self._land()
         self._save()
+
+    def _read_anchor(self, faces: Sequence[str] = (), *, every_face: bool = False) -> MergeView:
+        """Re-read the anchor and the given faces in one step; the run ends where the anchor no longer exists.
+
+        Immich makes the first id that passes its access check the target, so a missing anchor is never sent.
+        `every_face` reads each face of the anchor too, including those the store leaves out.
+        """
+        view = self._workbench.merge_view(
+            [self._anchor_id], faces, every_face_of=[self._anchor_id] if every_face else ()
+        )
+        if self._anchor_id not in view.people:
+            raise Halt("failed", ANCHOR_GONE, "The anchor person no longer exists in Immich")
+        return view
+
+    def _write_once(self, item: dict[str, str], send: Callable[[], _T]) -> _T:
+        """Journal one write as in flight, mark it sent, and send it.
+
+        The call's own error propagates for the caller to record.
+        """
+        self._begin_write([item])
+        self._mark_sent_all()
+        return send()
 
     def _settle_in_flight(self, error: Exception) -> None:
         """Fail the ids in flight that were sent and are not settled, as unverified, and clear the in-flight ids."""
@@ -443,14 +480,14 @@ class MergeRun(JournaledRun):
             started_at=started_at,
             mode=mode,
             config_dir=config_dir,
+            anchor_id=anchor_id,
+            workbench=workbench,
             settled={item["id"] for item in not_attempted},
         )
-        self._anchor_id = anchor_id
         self._people = list(people)
         self._faces = list(faces)
         self._chunk_size = chunk_size
         self._executor = executor
-        self._workbench = workbench
         self._done = {"people_merged": 0, "faces_assigned": 0}
         self._chunk = {"index": 0, "count": _chunk_count(len(self._people), chunk_size)}
         self._merged: list[dict[str, str]] = []
@@ -531,11 +568,7 @@ class MergeRun(JournaledRun):
                 self._record(self._not_attempted, face.id, "face", "reason", reason)
 
     def _require_anchor(self, faces: list[str] | None = None) -> dict[str, MergeFace]:
-        """Immich makes the first id that passes its access check the target, so a missing anchor is never sent."""
-        view = self._workbench.merge_view([self._anchor_id], faces or [])
-        if self._anchor_id not in view.people:
-            raise Halt("failed", ANCHOR_GONE, "The anchor person no longer exists in Immich")
-        return view.faces
+        return self._read_anchor(faces or []).faces
 
     def _execute(self) -> None:
         size = self._chunk_size
@@ -603,6 +636,7 @@ class MergeRun(JournaledRun):
                 hard = True
                 self._failed_with(person.id, "person", send_error or f"verification failed: {problem}")
         self._land()
+        self._save()
         with self._lock:
             failures = any(item["kind"] == "person" for item in self._failed)
         if failures:
@@ -641,6 +675,7 @@ class MergeRun(JournaledRun):
                 else:
                     self._merged_ok(face.id, "face")
         self._land()
+        self._save()
         if hard:
             raise Halt("failed", EARLIER_FAILURE, send_error)
         rest = loose[len(sent) :]

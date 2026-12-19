@@ -2,7 +2,7 @@
 
 An undo run is its own kind of `merge_journal` row, whose payload names the merge it undoes and the plan it classified.
 Every write is preceded by a journal row and followed by a re-read of Immich's assignments from the database.
-A face is sent only when the re-read shows it on the anchor at that moment, so a face moved since is never touched.
+A face is sent only if the re-read just before its group, of at most 50 faces, showed it on the anchor.
 Immich can move a face only to a person.
 So the merge's loose faces return to unassigned by way of a holding person that the run creates, moves them to, and
 deletes.
@@ -18,7 +18,6 @@ from typing import Any, ClassVar, Protocol
 from immich_people_merge import state
 from immich_people_merge.immich_client import ImmichError
 from immich_people_merge.merge import (
-    ANCHOR_GONE,
     EARLIER_FAILURE,
     FACE_GROUP,
     GONE,
@@ -234,7 +233,7 @@ def classify(
     """Classify what a merge did against a fresh re-read of Immich's assignments.
 
     Only the people and loose faces the merge's results record as merged are planned.
-    So are those in flight when it was interrupted, which the re-read then decides.
+    So are those in flight when it was interrupted, and those whose write failed unverified, which the re-read decides.
     Everything else in the payload is skipped as `not_merged`.
     A planned person whose id still exists was never merged.
     Of the faces of a person that is gone, a face is restored only when the re-read shows it on the anchor now.
@@ -246,6 +245,7 @@ def classify(
     recorded_faces: list[dict[str, Any]] = payload.get("faces", [])
     version = state.payload_version(payload)
     done = {entry["id"] for bucket in ("merged", "in_flight") for entry in results.get(bucket, [])}
+    done |= {entry["id"] for entry in results.get("failed", []) if state.is_unverified(entry)}
     person_ids = [person["id"] for person in recorded_people if person["id"] in done]
     face_ids = [face for person in recorded_people if person["id"] in done for face in person.get("face_ids", [])]
     face_ids += [face["id"] for face in recorded_faces if face["id"] in done]
@@ -413,6 +413,17 @@ def _initial_results(plan: UndoPlan) -> dict[str, Any]:
     return {**document, "in_flight": []}
 
 
+def _failure_text(error: ImmichError) -> str:
+    """How a failed write reads: Immich's own answer, or `unverified` where the call may still have landed."""
+    return str(error) if error.status else f"unverified: {error}"
+
+
+def _may_exist(error: ImmichError, label: str) -> str:
+    """The failure text of a create, which says where a transport error may have left a person Immich holds."""
+    text = _failure_text(error)
+    return text if error.status else f"{text}. {label} may have been created in Immich; delete it there if it exists"
+
+
 class UndoRun(JournaledRun):
     """One undo of a merge executing on a background thread."""
 
@@ -429,10 +440,16 @@ class UndoRun(JournaledRun):
         workbench: Workbench,
         config_dir: Path,
     ) -> None:
-        super().__init__(journal_id=journal_id, started_at=started_at, mode=mode, config_dir=config_dir)
+        super().__init__(
+            journal_id=journal_id,
+            started_at=started_at,
+            mode=mode,
+            config_dir=config_dir,
+            anchor_id=plan.anchor_id,
+            workbench=workbench,
+        )
         self._plan = plan
         self._executor = executor
-        self._workbench = workbench
         self._done = {"people_restored": 0, "faces_restored": 0, "loose_faces_released": 0}
         self._restored: list[dict[str, Any]] = []
         self._skipped = _skipped_entries(plan)
@@ -440,6 +457,7 @@ class UndoRun(JournaledRun):
         self._not_attempted: list[dict[str, str]] = []
         self._anchor = {"feature_face": "pending", "name": "pending", "birth_date": "pending"}
         self._holding: dict[str, Any] = _no_holding()
+        self._moved: set[str] = set()
 
     def results(self) -> dict[str, Any]:
         """The part of the state document that the journal also stores."""
@@ -477,9 +495,12 @@ class UndoRun(JournaledRun):
             self._skipped.append({"id": item_id, "kind": "face", "person_id": person_id, "reason": reason})
             self._settled.add(item_id)
 
-    def _skip_person(self, person: PersonPlan, reason: str) -> None:
+    def _skip_person(self, person: PersonPlan, reason: str, removed_id: str | None = None) -> None:
+        entry: dict[str, Any] = {"id": person.old_id, "kind": "person", "name": person.name, "reason": reason}
+        if removed_id is not None:
+            entry["removed_id"] = removed_id
         with self._lock:
-            self._skipped.append({"id": person.old_id, "kind": "person", "name": person.name, "reason": reason})
+            self._skipped.append(entry)
             self._settled.add(person.old_id)
 
     def _ended(self) -> str:
@@ -512,14 +533,6 @@ class UndoRun(JournaledRun):
             if unsettled:
                 self._not_sent(loose.id, "face", reason)
 
-    def _require_anchor(self, faces: Sequence[str]) -> tuple[set[str], dict[str, Any]]:
-        """Read the anchor's faces and the given faces in one step; the run ends where the anchor is gone."""
-        view = self._workbench.merge_view([self._plan.anchor_id], faces, every_face_of=[self._plan.anchor_id])
-        anchor = view.people.get(self._plan.anchor_id)
-        if anchor is None:
-            raise Halt("failed", ANCHOR_GONE, "The anchor person no longer exists in Immich")
-        return set(anchor.face_ids), dict(view.faces)
-
     def _execute(self) -> None:
         for person in self._plan.people:
             self.check_stop()
@@ -528,21 +541,21 @@ class UndoRun(JournaledRun):
         self._restore_anchor()
 
     def _restore_person(self, person: PersonPlan) -> None:
-        on_anchor, current = self._require_anchor(list(person.faces))
+        view = self._read_anchor(person.faces, every_face=True)
+        on_anchor = set(view.people[self._anchor_id].face_ids)
         if not any(face in on_anchor for face in person.faces):
             for face in person.faces:
-                self._skip(face, person.old_id, UNVERIFIABLE if current.get(face) is None else MOVED_SINCE)
+                self._skip(face, person.old_id, UNVERIFIABLE if view.faces.get(face) is None else MOVED_SINCE)
             self._skip_person(person, NOTHING_TO_RESTORE)
-            self._land()
+            self._land_saved()
             return
         flight = {"id": person.old_id, "kind": "person", **({"name": person.name} if person.name else {})}
-        self._begin_write([flight])
-        self._mark_sent_all()
+        label = f"A person named {person.name}" if person.name else "An unnamed person"
         try:
-            new_id = self._executor.create_person(person.create_fields())
+            new_id = self._write_once(flight, lambda: self._executor.create_person(person.create_fields()))
         except ImmichError as error:
-            self._failed_with(person.old_id, "person", str(error) if error.status else f"unverified: {error}")
-            self._land()
+            self._failed_with(person.old_id, "person", _may_exist(error, label))
+            self._land_saved()
             raise Halt("failed", EARLIER_FAILURE, str(error)) from error
         entry: dict[str, Any] = {
             "old_id": person.old_id,
@@ -556,9 +569,38 @@ class UndoRun(JournaledRun):
             self._restored.append(entry)
             self._settled.add(person.old_id)
             self._done["people_restored"] += 1
-        self._land()
-        landed = self._move_faces(new_id, list(person.faces), entry, person.old_id)
+        self._land_saved()
+        try:
+            landed = self._move_faces(new_id, list(person.faces), entry, person.old_id)
+        except Exception:
+            self._remove_if_empty(person, entry)
+            raise
+        if not landed:
+            self._remove_if_empty(person, entry)
+            return
         self._restore_feature_face(person, new_id, entry, landed)
+
+    def _remove_if_empty(self, person: PersonPlan, entry: dict[str, Any]) -> None:
+        """Delete a recreated person that no face landed on, where nothing is in flight that may have landed one.
+
+        The report names the person as created and removed, or, where the delete fails, names its new id.
+        """
+        with self._lock:
+            empty = not entry["face_ids"]
+        if not empty or self._flight():
+            return
+        new_id = entry["new_id"]
+        item = {"id": new_id, "kind": "person", **({"name": person.name} if person.name else {})}
+        try:
+            self._write_once(item, lambda: self._executor.delete_person(new_id))
+        except ImmichError as error:
+            self._failed_with(new_id, "person", f"The person was created empty and not removed: {_failure_text(error)}")
+        else:
+            with self._lock:
+                self._restored.remove(entry)
+                self._done["people_restored"] -= 1
+            self._skip_person(person, NOTHING_TO_RESTORE, removed_id=new_id)
+        self._land_saved()
 
     def _move_faces(
         self, target_id: str, faces: list[str], entry: dict[str, Any] | None, owner: str | None
@@ -578,16 +620,18 @@ class UndoRun(JournaledRun):
 
         A transport error on a face does not end the run when the re-read shows it landed.
         The faces after it then follow.
+        A face that is not on the person after its call is a mismatch that ends the run.
         """
-        on_anchor, current = self._require_anchor(group)
+        view = self._read_anchor(group, every_face=True)
+        on_anchor = set(view.people[self._anchor_id].face_ids)
         sendable: list[str] = []
         for face in group:
             if face in on_anchor:
                 sendable.append(face)
             else:
-                self._skip(face, owner, UNVERIFIABLE if current.get(face) is None else MOVED_SINCE)
+                self._skip(face, owner, UNVERIFIABLE if view.faces.get(face) is None else MOVED_SINCE)
         if not sendable:
-            self._land()
+            self._land_saved()
             return set()
         outcome = self._send_faces(target_id, sendable, self._executor.reassign_face)
         hard, send_error = outcome.hard, outcome.error
@@ -595,20 +639,19 @@ class UndoRun(JournaledRun):
         if self._mode == "dry_run":
             landed = set(outcome.sent)
         elif outcome.sent:
-            view = self._workbench.merge_view([target_id], outcome.sent, every_face_of=[target_id])
-            target = view.people.get(target_id)
+            after = self._workbench.merge_view([target_id], outcome.sent, every_face_of=[target_id])
+            target = after.people.get(target_id)
             held: set[str] = set(target.face_ids) if target is not None else set()
             for face in outcome.sent:
                 if face in held:
                     landed.add(face)
-                elif face not in view.faces:
-                    self._failed_with(face, "face", "verification failed: the face no longer exists")
                 else:
                     hard = True
                     send_error = send_error or "a face is not on the restored person after the call"
                     self._failed_with(face, "face", "verification failed: the face is not on the restored person")
         with self._lock:
             self._settled |= landed
+            self._moved |= landed
             if entry is not None:
                 entry["faces_restored"] += len(landed)
                 entry["face_ids"] += sorted(landed)
@@ -616,7 +659,7 @@ class UndoRun(JournaledRun):
             else:
                 self._holding["faces"] += len(landed)
                 self._holding["face_ids"] += sorted(landed)
-        self._land()
+        self._land_saved()
         if hard:
             raise Halt("failed", EARLIER_FAILURE, send_error)
         rest = sendable[len(outcome.sent) :]
@@ -626,55 +669,53 @@ class UndoRun(JournaledRun):
 
     def _restore_feature_face(self, person: PersonPlan, new_id: str, entry: dict[str, Any], landed: set[str]) -> None:
         if person.feature_face_id is None or person.feature_face_id not in landed:
-            with self._lock:
-                entry["feature_face"] = "not_restored"
-            self._land()
-            return
-        if person.feature_face_asset_id is None:
-            with self._lock:
-                entry["feature_face"] = "not_recorded"
-            self._land()
-            return
-        status = self._set_feature_face(new_id, person.feature_face_id, person.feature_face_asset_id)
+            status = "not_restored"
+        elif person.feature_face_asset_id is None:
+            status = "not_recorded"
+        else:
+            status = self._set_feature_face(new_id, person.feature_face_id, person.feature_face_asset_id)
         with self._lock:
             entry["feature_face"] = status
-        self._land()
+        self._land_saved()
 
     def _set_feature_face(self, person_id: str, face_id: str, asset_id: str) -> str:
-        """Set a person's feature face and verify it; the status is `restored` or `failed`, the failure recorded."""
-        self._begin_write([{"id": person_id, "kind": "feature_face"}])
-        self._mark_sent_all()
+        """Set a person's cover and verify it, and settle the write at once; the status is `restored` or `failed`."""
+        item = {"id": person_id, "kind": "feature_face"}
         try:
-            self._executor.update_person(person_id, {"featureFaceAssetId": asset_id})
+            self._write_once(item, lambda: self._executor.update_person(person_id, {"featureFaceAssetId": asset_id}))
         except ImmichError as error:
-            self._failed_with(person_id, "feature_face", str(error) if error.status else f"unverified: {error}")
-            return "failed"
-        if self._mode == "live":
-            view = self._workbench.merge_view([person_id], [])
-            person = view.people.get(person_id)
-            if person is None or person.feature_face_id != face_id:
-                self._failed_with(
-                    person_id, "feature_face", "verification failed: the feature face is not the recorded one"
-                )
-                return "failed"
-        return "restored"
+            self._failed_with(person_id, "feature_face", _failure_text(error))
+            status = "failed"
+        else:
+            status = "restored"
+            if self._mode == "live":
+                person = self._workbench.merge_view([person_id], []).people.get(person_id)
+                if person is None or person.feature_face_id != face_id:
+                    self._failed_with(
+                        person_id, "feature_face", "verification failed: the feature face is not the recorded one"
+                    )
+                    status = "failed"
+        self._land_saved()
+        return status
 
     def _release_loose(self) -> None:
         faces = [face.id for face in self._plan.loose]
         if not faces:
             return
         self.check_stop()
-        self._begin_write([{"id": "holding", "kind": "holding", "name": HOLDING_NAME}])
-        self._mark_sent_all()
+        item = {"id": "holding", "kind": "holding", "name": HOLDING_NAME}
+        label = f"A hidden person named '{HOLDING_NAME}'"
         try:
-            holding_id = self._executor.create_person({"name": HOLDING_NAME, "isHidden": True})
+            holding_id = self._write_once(
+                item, lambda: self._executor.create_person({"name": HOLDING_NAME, "isHidden": True})
+            )
         except ImmichError as error:
-            self._failed_with("holding", "holding", str(error) if error.status else f"unverified: {error}")
-            self._land()
+            self._failed_with("holding", "holding", _may_exist(error, label))
+            self._land_saved()
             raise Halt("failed", EARLIER_FAILURE, str(error)) from error
         with self._lock:
             self._holding["id"] = holding_id
-        self._land()
+        self._land_saved()
         try:
             self._move_faces(holding_id, faces, None, None)
         except Exception as error:
@@ -684,21 +725,21 @@ class UndoRun(JournaledRun):
         self._delete_holding(holding_id)
 
     def _delete_holding(self, holding_id: str) -> None:
-        """Delete the holding person and verify its faces are unassigned and still exist; a failure is recorded.
+        """Delete the holding person and verify its faces are unassigned; a failure is recorded.
 
         A transport error on the delete leaves the re-read to decide whether the person is gone.
         A re-read that fails after the delete was sent leaves `deleted` unknown, with `delete_sent` set.
+        A face the store leaves out cannot be checked, and counts as released.
         """
-        self._begin_write([{"id": holding_id, "kind": "holding", "name": HOLDING_NAME}])
-        self._mark_sent_all()
+        item = {"id": holding_id, "kind": "holding", "name": HOLDING_NAME}
         try:
-            self._executor.delete_person(holding_id)
+            self._write_once(item, lambda: self._executor.delete_person(holding_id))
         except ImmichError as error:
             if error.status is not None:
                 self._failed_with(holding_id, "holding", f"The holding person was not deleted: {error}")
                 with self._lock:
                     self._holding["deleted"] = False
-                self._land()
+                self._land_saved()
                 return
         with self._lock:
             self._holding["delete_sent"] = True
@@ -707,7 +748,7 @@ class UndoRun(JournaledRun):
             with self._lock:
                 self._holding["deleted"] = True
                 self._done["loose_faces_released"] += len(released)
-            self._land()
+            self._land_saved()
             return
         try:
             view = self._workbench.merge_view([holding_id], released)
@@ -721,24 +762,23 @@ class UndoRun(JournaledRun):
             self._failed_with(holding_id, "holding", "verification failed: the holding person still exists")
         for face in released:
             now = view.faces.get(face)
-            if now is None:
-                self._failed_with(
-                    face, "face", "verification failed: the face no longer exists after the holding person"
-                )
-            elif now.person_id is not None:
+            if now is not None and now.person_id is not None:
                 self._failed_with(
                     face, "face", "verification failed: the face is still assigned after the holding person"
                 )
             else:
                 with self._lock:
                     self._done["loose_faces_released"] += 1
-        self._land()
+        self._land_saved()
 
     def _restore_anchor(self) -> None:
         plan = self._plan.anchor
-        _, anchor = self._read_anchor()
+        anchor = self._read_anchor(every_face=True).people[self._anchor_id]
         feature = self._restore_cover(anchor)
-        _, fresh = self._read_anchor()
+        with self._lock:
+            self._anchor["feature_face"] = feature
+        self._land_saved()
+        fresh = self._read_anchor().people[self._anchor_id]
         name = _clear_status(plan.name, fresh.name, plan.copied_names) if plan.name_known else "not_recorded"
         date = (
             _clear_status(plan.birth_date, fresh.birth_date, plan.copied_birth_dates)
@@ -754,54 +794,43 @@ class UndoRun(JournaledRun):
             name, date = self._clear_fields(changes, name, date)
         with self._lock:
             self._anchor = {"feature_face": feature, "name": name, "birth_date": date}
-        self._land()
-
-    def _read_anchor(self) -> tuple[set[str], MergePerson]:
-        """The anchor as Immich holds it now, with every face; the run ends where the anchor is gone."""
-        view = self._workbench.merge_view([self._plan.anchor_id], [], every_face_of=[self._plan.anchor_id])
-        anchor = view.people.get(self._plan.anchor_id)
-        if anchor is None:
-            raise Halt("failed", ANCHOR_GONE, "The anchor person no longer exists in Immich")
-        return set(anchor.face_ids), anchor
+        self._land_saved()
 
     def _restore_cover(self, anchor: MergePerson) -> str:
-        """Put the anchor's cover back only where this undo changed it, and only onto a face still on the anchor.
+        """Put the anchor's cover back to the one the merge recorded, only where this undo moved the cover face away.
 
-        The cover the undo found goes first, then the cover the merge recorded.
+        Immich picks a random replacement when a cover face moves away.
+        A cover this undo did not move is left alone, as it is the user's.
+        The recorded cover is set only where its face is still on the anchor.
         """
         plan = self._plan.anchor
-        if anchor.feature_face_id == plan.start_feature_face_id:
+        with self._lock:
+            moved = plan.start_feature_face_id in self._moved
+        if self._mode == "dry_run" or not moved:
             return "unchanged"
-        on_anchor = set(anchor.face_ids)
-        for face, asset in (
-            (plan.start_feature_face_id, plan.start_feature_face_asset_id),
-            (plan.feature_face_id, plan.feature_face_asset_id),
-        ):
-            if face is not None and asset is not None and face in on_anchor:
-                if face == anchor.feature_face_id:
-                    return "unchanged"
-                return self._set_feature_face(self._plan.anchor_id, face, asset)
-        return "not_restored"
+        face, asset = plan.feature_face_id, plan.feature_face_asset_id
+        if face is None or asset is None or face not in set(anchor.face_ids):
+            return "not_restored"
+        if face == anchor.feature_face_id:
+            return "unchanged"
+        return self._set_feature_face(self._anchor_id, face, asset)
 
     def _clear_fields(self, changes: dict[str, Any], name: str, date: str) -> tuple[str, str]:
         """Clear the anchor's name or birth date that the merge copied, in one write, and verify it by a re-read."""
-        self._begin_write([{"id": self._plan.anchor_id, "kind": "anchor"}])
-        self._mark_sent_all()
+        item = {"id": self._anchor_id, "kind": "anchor"}
         try:
-            self._executor.update_person(self._plan.anchor_id, changes)
+            self._write_once(item, lambda: self._executor.update_person(self._anchor_id, changes))
         except ImmichError as error:
-            self._failed_with(self._plan.anchor_id, "anchor", str(error) if error.status else f"unverified: {error}")
+            self._failed_with(self._anchor_id, "anchor", _failure_text(error))
             return ("failed" if "name" in changes else name), ("failed" if "birthDate" in changes else date)
         if self._mode == "live":
-            anchor = self._workbench.merge_view([self._plan.anchor_id], []).people.get(self._plan.anchor_id)
-            if anchor is None:
-                raise Halt("failed", ANCHOR_GONE, "The anchor person no longer exists in Immich")
+            anchor = self._read_anchor().people[self._anchor_id]
             if "name" in changes and anchor.name:
                 name = "failed"
-                self._failed_with(self._plan.anchor_id, "anchor", "verification failed: the name was not cleared")
+                self._failed_with(self._anchor_id, "anchor", "verification failed: the name was not cleared")
             if "birthDate" in changes and anchor.birth_date:
                 date = "failed"
-                self._failed_with(self._plan.anchor_id, "anchor", "verification failed: the birth date was not cleared")
+                self._failed_with(self._anchor_id, "anchor", "verification failed: the birth date was not cleared")
         return name, date
 
 

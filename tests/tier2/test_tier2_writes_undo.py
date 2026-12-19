@@ -116,6 +116,12 @@ def test_undoing_a_real_merge_restores_each_person_its_faces_and_the_loose_faces
         assert person_rows(db, sources) == {}
         assert faces_of(db, anchor) >= set().union(*(faces_before[person] for person in (anchor, *sources)), loose)
         assert person_rows(db, [anchor])[anchor][:2] == (FIRST_NAME, FIRST_BIRTH)
+        borrowed = sorted(faces_before[first])[0]
+        with db.cursor() as cur:
+            cur.execute('SELECT "assetId"::text FROM asset_face WHERE id = %s::uuid', (borrowed,))
+            borrowed_asset = str(cur.fetchone()[0])  # pyright: ignore[reportOptionalSubscript]
+        client.update_person(anchor, {"featureFaceAssetId": borrowed_asset})
+        assert person_rows(db, [anchor])[anchor][5] != before[anchor][5]
         document = finished(manager.get, undo.start(str(merged["journal_id"]))["run_id"])
         assert document["kind"] == UNDO_KIND
         assert document["outcome"] == "completed", document
@@ -134,6 +140,7 @@ def test_undoing_a_real_merge_restores_each_person_its_faces_and_the_loose_faces
         after_anchor = person_rows(db, [anchor])[anchor]
         assert after_anchor[:2] == ("", None)
         assert after_anchor[5] == before[anchor][5]
+        assert document["anchor"]["feature_face"] == "restored"
         assert document["anchor"]["name"] == "restored" and document["anchor"]["birth_date"] == "restored"
         with db.cursor() as cur:
             cur.execute("SELECT count(*) FROM person WHERE name = %s", (HOLDING_NAME,))

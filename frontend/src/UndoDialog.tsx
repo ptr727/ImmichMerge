@@ -117,7 +117,7 @@ function Progress({ run, onState }: { run: UndoRun; onState: (run: UndoRun) => v
       >
         <div className="h-full bg-accent motion-safe:transition-[width]" style={{ width: `${percent}%` }} />
       </div>
-      <p className="text-xs text-muted">The undo keeps running if this page is closed. Stopping ends it after the person or face group in progress.</p>
+      <p className="text-xs text-muted">The undo keeps running if this page is closed. Stopping ends it after the person or face group in progress. A stopped undo ends this merge's undo, and it cannot be undone again from this tool.</p>
       {(stopError ?? pollError) !== null && (
         <p role="alert" className="rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
           {stopError ?? pollError}
@@ -202,6 +202,9 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
   const tone = good ? "bg-ok-bg text-ok-fg" : "bg-warn-bg text-warn-fg";
   const stranded = run.holding.id !== null && run.holding.deleted !== true;
   const unknownDelete = run.holding.deleted === null && run.holding.delete_sent === true;
+  const holdingMayExist =
+    run.holding.id === null &&
+    [...run.failed, ...(run.in_flight ?? [])].some((item) => item.id === "holding" && item.kind === "holding");
   return (
     <Modal
       title="Undo report"
@@ -230,6 +233,11 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
           {unknownDelete
             ? `The request to delete the holding person ${run.holding.id} was sent, but whether it took effect could not be checked. Look for that person in Immich, and delete it if it is still there.`
             : `The holding person ${run.holding.id} was not deleted in Immich, so its ${plural(run.holding.faces, "face", "faces")} stay assigned to it. Delete that person in Immich to leave them unassigned.`}
+        </p>
+      )}
+      {holdingMayExist && (
+        <p role="alert" data-testid="undo-holding-unknown" className="rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
+          A hidden person named &quot;ImmichPeopleMerge undo holding&quot; may have been created in Immich. Delete it there if it is present.
         </p>
       )}
       <ReportList title="Restored people" rows={restored} testId="undo-restored" />

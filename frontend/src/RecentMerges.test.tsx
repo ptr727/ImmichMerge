@@ -99,6 +99,23 @@ describe("RecentMerges", () => {
     expect(screen.getByTestId("report-undone").textContent).toBe("This merge was undone by run 5.");
   });
 
+  it("opens a running undo as its progress, never as a failure", async () => {
+    const mock = serve();
+    const running = { ...undo, state: "running", outcome: null } as UndoRun;
+    mock.mockImplementation((url: string) => {
+      if (url.startsWith("/api/merges") && url.includes("kind=merge_undo")) return answer([running]);
+      if (url.startsWith("/api/merges")) return answer([merge]);
+      if (url === "/api/merge/5") return answer(running);
+      return answer({ name: "Anchor Person" });
+    });
+    render(<RecentMerges />);
+    await waitFor(() => expect(screen.getAllByRole("button")).toHaveLength(2));
+    await act(async () => fireEvent.click(screen.getAllByRole("button")[0]));
+    await waitFor(() => expect(screen.getByTestId("undo-progress-text")).toBeTruthy());
+    expect(screen.queryByTestId("undo-headline")).toBeNull();
+    expect(screen.queryByText("Undo failed")).toBeNull();
+  });
+
   it("reloads the list after an undo started from a merge report", async () => {
     const mock = serve();
     const undoable = { ...merge, undo_run_id: null };

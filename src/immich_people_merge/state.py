@@ -330,9 +330,9 @@ def payload_version(payload: dict[str, Any] | None) -> int:
     return 1 if payload is None else int(payload.get("payload_version", 1))
 
 
-def get_merge_payload_version(config_dir: Path, journal_id: int) -> int:
-    """Return the version of a journal row's payload."""
-    return payload_version(get_merge_payload(config_dir, journal_id))
+def is_unverified(entry: dict[str, Any]) -> bool:
+    """Whether a failed entry's write may still have reached Immich, which its error says by starting `unverified`."""
+    return str(entry.get("error", "")).startswith("unverified")
 
 
 def undo_wrote(results: dict[str, Any]) -> bool:
@@ -343,7 +343,7 @@ def undo_wrote(results: dict[str, Any]) -> bool:
     """
     holding: dict[str, Any] = results.get("holding", {})
     done: dict[str, int] = results.get("done", {})
-    unverified = any(str(entry.get("error", "")).startswith("unverified") for entry in results.get("failed", []))
+    unverified = any(is_unverified(entry) for entry in results.get("failed", []))
     return bool(
         results.get("restored") or results.get("in_flight") or holding.get("id") or any(done.values()) or unverified
     )

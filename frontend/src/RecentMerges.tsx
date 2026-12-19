@@ -5,7 +5,7 @@ import MergeDialog from "./MergeDialog";
 import { outcomeLabel, runCounts, toneOf } from "./merge";
 import { Card } from "./ui";
 import type { Candidate, MergeRun, UndoRun } from "./types";
-import { UndoReport } from "./UndoDialog";
+import UndoDialog from "./UndoDialog";
 import { UNDO_KIND, undoCounts, undoTone } from "./undo";
 
 const NO_LOOKUP: ReadonlyMap<string, Candidate> = new Map();
@@ -102,7 +102,7 @@ export default function RecentMerges() {
           onUndone={() => setReload((count) => count + 1)}
         />
       )}
-      {open !== null && open.kind === "merge_undo" && <UndoReport run={open} onClose={() => setOpen(null)} />}
+      {open !== null && open.kind === "merge_undo" && <UndoDialog merge={null} initialRun={open} onClose={() => setOpen(null)} />}
     </div>
   );
 }

@@ -1172,6 +1172,7 @@ An undo replays a live merge's journal entry in reverse, as a run of its own kin
 Immich offers no call that undoes a merge.
 The run recreates each merged person and moves its recorded faces back, one call at a time.
 It is not atomic, and a partial undo is journaled and reported like a partial merge.
+A stopped, failed, or interrupted undo that wrote something ends this merge's undo, which the tool cannot run again (#304 files resuming it).
 The kind is named `merge_undo` because the Orientation tab already runs a kind named `undo`.
 
 1. **Starting.**
@@ -1212,10 +1213,12 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    - Not placed by the re-read, so it is skipped with `unverifiable`.
      The store leaves out some faces that Immich holds, such as hidden ones.
      A face that is neither on the anchor nor in the store may be deleted, or may be one of those.
-   The safety rule is that a face is sent only when a re-read shows it on the anchor at that moment.
+   The safety rule is that a face is sent only if a re-read showed it on the anchor.
+   That re-read is the one just before its group, of at most 50 faces.
    A face the re-read cannot place is never sent.
-   The re-read is repeated before each group of faces, so a face moved after the classification is skipped then.
-   A person with no face to restore is not recreated, with reason `nothing_to_restore`, so an undo never creates an empty person.
+   A face moved after the classification is skipped at that group's re-read.
+   A person with no face to restore is not recreated, with reason `nothing_to_restore`.
+   A merge write that failed as unverified is planned like one in flight, and the re-read decides it.
    A loose face the merge assigned is restored when it is on the anchor now.
    One that is on another person or unassigned now is `moved_since`, and one the store no longer holds is `gone`.
    A loose face the merge did not assign is `not_merged`.
@@ -1241,12 +1244,15 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    It is `partial` too when a face was skipped for a reason other than `not_merged`, or the holding person was not deleted.
 5. **People go first, one at a time.**
    A person's faces are read again just before its create.
-   If none is on the anchor now, the person is skipped as `nothing_to_restore` and never created, so an undo creates no empty person.
+   If none is on the anchor now, the person is skipped as `nothing_to_restore` and never created.
    If the anchor is gone, the run ends as `failed`.
    Otherwise `POST /people` sends the name, birth date, hidden flag, favorite flag, and color, and the new id is journaled.
    A version 1 journal holds the name and the hidden flag alone, so only those are sent.
    The person's faces then move back with `PUT /faces/{newPersonId}` and `{"id": faceId}`, in groups of 50.
-   A re-read after each group must show every sent face on the new person and off the anchor, and a mismatch stops the run.
+   A re-read after each group must show every sent face on the new person.
+   It reads the same full face list the faces were classified from.
+   A face absent from the store is never taken to be deleted.
+   A face that did not land is a mismatch that stops the run.
    A transport error on a face does not stop the run when that re-read shows the face landed, and the faces after it follow.
    Only an answer Immich refused, or a face the re-read does not show on the person, stops it.
    The merge's face groups use the same sender, so the two cannot differ.
@@ -1256,7 +1262,11 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    A create or a face move that Immich refuses stops the run as `failed`, with the rest not attempted for `earlier_failure`.
    An unexpected failure first records the faces already sent as failed and unverified, so none is listed as not attempted.
    Stop is checked between people and between face groups.
-   It is not checked before a person's first group, so a stop never leaves a person created and empty.
+   It is not checked before a person's first group.
+   A person left empty anyway, because its faces left between the reads, is deleted with `DELETE /people/{id}`, journaled as its own write.
+   The report then lists it as created and removed.
+   Where that delete fails or is unverified, the report names the new id so an admin can remove it.
+   A create that ends in a transport error may have left a person whose id is unknown, and the report says so, naming the person.
 6. **Loose faces return to unassigned through a holding person.**
    No Immich call returns one face to unassigned.
    Deleting a person leaves its faces unassigned, since the group's reference in each face is set to null on delete.
@@ -1270,14 +1280,15 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    Where the re-read itself fails after the delete was sent, the holding record has `delete_sent` and an unknown `deleted`.
    The report then says the request was sent and its effect is unchecked, and the run ends as `failed`.
    The report names the holding person's id and says that an admin can look for it in Immich.
+   A create that ended in a transport error may have left the holding person, and the report says it may exist.
 7. **The anchor comes last.**
-   Its cover is restored only where this undo changed it.
+   Its cover is restored only where the undo moved the cover face away.
    Immich picks a random replacement when a cover face moves away.
-   The status is `unchanged` where the cover is what the undo found at its start, so a cover the user picked after the merge stays.
-   Otherwise the cover goes back to the one found at the start if that face is still on the anchor.
-   Failing that it goes to the cover the merge recorded, if that face is still on the anchor.
-   Both use `PATCH featureFaceAssetId` and a re-read.
-   With neither on the anchor the cover is left and the status is `not_restored`.
+   The status is `unchanged` where the starting cover face is not one the undo moved.
+   So a cover the user picked stays.
+   Otherwise the cover goes to the cover the merge recorded, if that face is still on the anchor.
+   That uses `PATCH featureFaceAssetId` and a re-read, and the write is settled as soon as it is verified.
+   With the recorded face not on the anchor the cover is left and the status is `not_restored`.
    A merge copies only the first merged person's name, and the first birth date, onto an anchor that has none.
    The undo therefore clears the anchor's name or birth date only in one case.
    The anchor had none before the merge, and the current value equals the one Immich copied.
@@ -1289,7 +1300,7 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    An anchor that vanishes meanwhile ends the run as `failed`.
    A version 1 journal holds the anchor's name but no birth date and no cover.
    Its name is cleared by the same rule, using the first merged source's name.
-   Its birth date is `not_recorded`, and its cover goes back only to the one found at the start.
+   Its birth date is `not_recorded`, and its cover is left.
 8. **The report** is the run's state document, and `GET /api/merge/{run_id}` serves it from memory or the journal.
    It lists the restored people with the old id, the new id, the name, the faces restored, and the feature face's status.
    It lists the skipped people and faces with a plain-word reason, the failed writes, and the ids not attempted.

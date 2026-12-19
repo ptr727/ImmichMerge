@@ -76,6 +76,22 @@ describe("isUndoable", () => {
     expect(undoScope(merge)).toEqual({ people: 2, faces: 1 });
     expect(undoScope({ ...merge, merged: [] })).toEqual({ people: 0, faces: 0 });
   });
+
+  it("counts people and faces in flight or failed as unverified too, once each", () => {
+    const run: MergeRun = {
+      ...merge,
+      merged: [{ id: "p1", kind: "person" }],
+      in_flight: [
+        { id: "p1", kind: "person" },
+        { id: "f1", kind: "face" },
+      ],
+      failed: [
+        { id: "p2", kind: "person", error: "unverified: Immich is unreachable" },
+        { id: "f2", kind: "face", error: "Immich answered HTTP 400" },
+      ],
+    };
+    expect(undoScope(run)).toEqual({ people: 2, faces: 1 });
+  });
 });
 
 describe("the confirmation text", () => {
