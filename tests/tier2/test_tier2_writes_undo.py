@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
-from conftest import Tier2, finished, portrait_people
+from conftest import Tier2, finished
 
 from immich_people_merge import state
 from immich_people_merge.immich_client import ImmichClient
@@ -47,37 +47,48 @@ def unassigned(db: psycopg.Connection[Any], faces: list[str]) -> int:
         return int(cur.fetchone()[0])  # pyright: ignore[reportOptionalSubscript]
 
 
-def make_loose(db: psycopg.Connection[Any], client: ImmichClient, avoid: set[str], count: int) -> list[str]:
-    """Unassign faces of other people by the route the undo relies on: move them to a new person, then delete it."""
+def spare_faces(db: psycopg.Connection[Any], avoid: set[str], count: int) -> list[str]:
+    """Faces of people outside `avoid`, which a test may take, in a stable order."""
     with db.cursor() as cur:
         cur.execute(
             'SELECT "personGroupId"::text, id::text FROM asset_face WHERE "deletedAt" IS NULL '
             'AND "personGroupId" IS NOT NULL ORDER BY "personGroupId", id'
         )
-        rows = [(str(person), str(face)) for person, face in cur.fetchall() if str(person) not in avoid]
-    faces = [face for _, face in rows][:count]
-    assert len(faces) == count, "too few faces of other people to make loose faces from"
+        faces = [str(face) for person, face in cur.fetchall() if str(person) not in avoid][:count]
+    assert len(faces) == count, "too few faces of other people to build the scenario from"
+    return faces
+
+
+def make_loose(db: psycopg.Connection[Any], client: ImmichClient, faces: list[str]) -> None:
+    """Unassign faces by the route the undo relies on: move them to a new person, then delete it."""
     temporary = client.create_person({"name": "tier2 temporary", "isHidden": True})
     for face in faces:
         client.reassign_face(temporary, face)
     client.delete_person(temporary)
-    assert unassigned(db, faces) == count
-    return faces
+    assert unassigned(db, faces) == len(faces)
+
+
+def make_source(db: psycopg.Connection[Any], client: ImmichClient, faces: list[str]) -> str:
+    """A new person holding the given faces, with its feature face set to the first one."""
+    person = client.create_person({"name": ""})
+    for face in faces:
+        client.reassign_face(person, face)
+    with db.cursor() as cur:
+        cur.execute('SELECT "assetId"::text FROM asset_face WHERE id = %s::uuid', (faces[0],))
+        asset = str(cur.fetchone()[0])  # pyright: ignore[reportOptionalSubscript]
+    client.update_person(person, {"featureFaceAssetId": asset})
+    return person
 
 
 def test_undoing_a_real_merge_restores_each_person_its_faces_and_the_loose_faces(
     db: psycopg.Connection[Any], tier2: Tier2, tmp_path: Path, workbench: Workbench, client: ImmichClient
 ) -> None:
-    pure = portrait_people(db, tier2)
-    candidates = [
-        (identity["person_id"], sorted(p for p in pure.get(label, set()) if p != identity["person_id"]))
-        for label, identity in tier2.identities.items()
-        if identity["person_id"] is not None
-    ]
-    anchor, others = max(candidates, key=lambda item: len(item[1]))
-    assert others, "no named identity has a second person holding only its own portrait faces"
-    sources = others[:2]
-    loose = make_loose(db, client, {anchor, *sources}, 2)
+    anchor = next(identity["person_id"] for identity in tier2.identities.values() if identity["person_id"] is not None)
+    taken = spare_faces(db, {anchor}, 6)
+    loose = taken[:2]
+    make_loose(db, client, loose)
+    sources = [make_source(db, client, taken[2:4]), make_source(db, client, taken[4:6])]
+    workbench.refresh()
     first = sources[0]
     anchor_before = person_rows(db, [anchor])[anchor]
     client.update_person(

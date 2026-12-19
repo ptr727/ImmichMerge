@@ -998,6 +998,46 @@ def test_a_name_the_merge_did_not_copy_is_not_cleared(undoer: Undoer) -> None:
     assert document["anchor"]["name"] == "changed_since"
 
 
+def test_a_rename_during_the_feature_face_write_is_not_cleared(undoer: Undoer) -> None:
+    library = undoer.library
+    sources = undoer.rich_sources(1)
+    anchor = library.people[undoer.anchor]
+    anchor.name = None
+    library.people[sources[0]].name = "Copied"
+    merge = undoer.run(sources)
+    original = anchor.feature_face_id
+    assert original is not None
+    anchor.feature_face_id = next(face for face in undoer.faces[undoer.anchor] if face != original)
+
+    def rename(request: httpx.Request, _response: httpx.Response) -> None:
+        if request.method == "PATCH" and request.url.path == f"/api/people/{undoer.anchor}":
+            anchor.name = "Renamed By The User"
+
+    undoer.stub.after = rename
+    document = undoer.undo(merge)
+    assert anchor.name == "Renamed By The User"
+    assert document["anchor"]["name"] == "changed_since"
+
+
+def test_the_anchor_vanishing_during_the_feature_face_write_ends_the_run(undoer: Undoer) -> None:
+    library = undoer.library
+    merge, _ = undoer.merged(1, 0)
+    anchor = library.people[undoer.anchor]
+    original = anchor.feature_face_id
+    anchor.feature_face_id = next(face for face in undoer.faces[undoer.anchor] if face != original)
+
+    def vanish(request: httpx.Request, _response: httpx.Response) -> None:
+        if request.method == "PATCH" and request.url.path == f"/api/people/{undoer.anchor}":
+            for face in undoer.faces_of(undoer.anchor):
+                library.face_person[face] = None
+            library.people.pop(undoer.anchor)
+
+    undoer.stub.after = vanish
+    document = undoer.undo(merge)
+    assert document["outcome"] == "failed"
+    assert "anchor" in document["error"]
+
+
 def test_the_anchor_vanishing_during_the_clear_ends_the_run(undoer: Undoer) -> None:
     library = undoer.library
     sources = undoer.rich_sources(1)

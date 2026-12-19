@@ -721,9 +721,12 @@ class UndoRun(Run):
                 feature = "moved_since"
             else:
                 feature = self._set_feature_face(self._plan.anchor_id, plan.feature_face_id, plan.feature_face_asset_id)
+        fresh = self._workbench.merge_view([self._plan.anchor_id], []).people.get(self._plan.anchor_id)
+        if fresh is None:
+            raise Halt("failed", ANCHOR_GONE, "The anchor person no longer exists in Immich")
         changes: dict[str, Any] = {}
-        name = _clear_status(plan.name, anchor.name, plan.copied_names)
-        date = _clear_status(plan.birth_date, anchor.birth_date, plan.copied_birth_dates)
+        name = _clear_status(plan.name, fresh.name, plan.copied_names)
+        date = _clear_status(plan.birth_date, fresh.birth_date, plan.copied_birth_dates)
         if name == "restored":
             changes["name"] = ""
         if date == "restored":
