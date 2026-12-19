@@ -325,6 +325,12 @@ def get_merge_payload(config_dir: Path, journal_id: int) -> dict[str, Any] | Non
     return None if row is None else cast("dict[str, Any]", json.loads(row[0]))
 
 
+def get_merge_payload_version(config_dir: Path, journal_id: int) -> int:
+    """Return the version of a journal row's payload, which a payload from before versions were recorded lacks as 1."""
+    payload = get_merge_payload(config_dir, journal_id)
+    return 1 if payload is None else int(payload.get("payload_version", 1))
+
+
 def undo_run_for_merge(config_dir: Path, merge_id: int, undo_kind: str) -> int | None:
     """The journal id of the oldest live undo run of the kind that names the merge in its payload, or None.
 

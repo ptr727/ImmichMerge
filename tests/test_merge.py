@@ -686,7 +686,7 @@ def test_history_lists_newest_first_without_the_payload(live: Live) -> None:
     rows = live.client.get("/api/merges").json()
     assert [row["run_id"] for row in rows] == [second["run_id"], first["run_id"]]
     assert all("payload" not in row and "payload_json" not in row for row in rows)
-    assert rows[0] == {key: value for key, value in second.items() if key != "people"}
+    assert rows[0] == {key: value for key, value in second.items() if key not in ("people", "payload_version")}
     assert [row["run_id"] for row in live.client.get("/api/merges?limit=1").json()] == [second["run_id"]]
     assert live.client.get("/api/merges?limit=0").status_code == 422
 

@@ -156,6 +156,22 @@ def test_the_merge_document_names_its_undo_and_history_lists_the_kind(undoer: Un
     assert undoer.client.get(f"/api/merge/{undo['run_id']}").json()["merge_id"] == merge["journal_id"]
 
 
+def test_a_merge_document_states_its_payload_version(undoer: Undoer) -> None:
+    merge, _ = undoer.merged(1, 0)
+    assert merge["payload_version"] == 2
+    assert undoer.client.get(f"/api/merge/{merge['run_id']}").json()["payload_version"] == 2
+    config_dir = undoer.tmp_path / "cfg"
+    payload = state.get_merge_payload(config_dir, int(merge["journal_id"]))
+    assert payload is not None
+    payload.pop("payload_version")
+    with closing(sqlite3.connect(config_dir / "state.db")) as conn, conn:
+        conn.execute(
+            "UPDATE merge_journal SET payload_json = ? WHERE id = ?", (json.dumps(payload), merge["journal_id"])
+        )
+    assert state.get_merge_payload_version(config_dir, merge["journal_id"]) == 1
+    assert state.get_merge_payload_version(config_dir, 999) == 1
+
+
 def test_a_just_finished_merge_run_names_its_undo(undoer: Undoer) -> None:
     merge, _ = undoer.merged(1, 0)
     assert merge["undo_run_id"] is None

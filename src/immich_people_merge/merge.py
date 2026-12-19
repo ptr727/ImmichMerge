@@ -361,6 +361,7 @@ class MergeRun(Run):
             "in_flight": in_flight,
             "unsent": unsent,
             "people": _people_summary(self._people),
+            "payload_version": PAYLOAD_VERSION,
             "undo_run_id": self._undo_run_id(),
         }
 
@@ -758,7 +759,14 @@ def _merge_document(config_dir: Path, row: dict[str, Any], detail: bool) -> dict
         "in_flight": results.get("in_flight", []),
         "unsent": results.get("unsent", []),
         "undo_run_id": state.undo_run_for_merge(config_dir, row["journal_id"], state.MERGE_UNDO_KIND),
-        **({"people": state.get_merge_people(config_dir, row["journal_id"])} if detail else {}),
+        **(
+            {
+                "people": state.get_merge_people(config_dir, row["journal_id"]),
+                "payload_version": state.get_merge_payload_version(config_dir, row["journal_id"]),
+            }
+            if detail
+            else {}
+        ),
     }
 
 
