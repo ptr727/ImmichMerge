@@ -50,6 +50,11 @@ class PersonRecord:
     feature_face_asset_id: str | None = None
 
 
+def _identities(people: Sequence[PersonRecord]) -> list[tuple[str, str | None, bool, str | None]]:
+    """The fields of each person that the engine reads, so an edit to the rest never moves the generation."""
+    return [(person.id, person.name, person.is_hidden, person.feature_face_id) for person in people]
+
+
 @dataclass(frozen=True)
 class AssetRecord:
     """One photo, reduced to what the engine reports."""
@@ -406,9 +411,9 @@ class FaceStore:
 
         The mapping must list exactly the faces the store holds, so a face-set change is applied first.
         """
-        before = (self.people, self.face_person)
+        before = (_identities(self.people), self.face_person)
         self._set_assignments(assignments)
-        if self.people != before[0] or not np.array_equal(self.face_person, before[1]):
+        if _identities(self.people) != before[0] or not np.array_equal(self.face_person, before[1]):
             self.assignment_generation += 1
 
     def _set_assignments(self, assignments: AssignmentSnapshot) -> None:

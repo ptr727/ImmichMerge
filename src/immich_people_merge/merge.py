@@ -821,32 +821,10 @@ class MergeManager:
             "anchor_id": anchor,
             "anchor_name": anchor_person.name,
             "payload_version": PAYLOAD_VERSION,
-            "anchor": {
-                "id": anchor_person.id,
-                "name": anchor_person.name,
-                "birth_date": anchor_person.birth_date,
-                "is_hidden": anchor_person.is_hidden,
-                "is_favorite": anchor_person.is_favorite,
-                "color": anchor_person.color,
-                "feature_face_id": anchor_person.feature_face_id,
-                "feature_face_asset_id": anchor_person.feature_face_asset_id,
-            },
+            "anchor": _person_record(anchor_person),
             "assignment_generation": view.assignment_generation,
             "mode": mode,
-            "people": [
-                {
-                    "id": person.id,
-                    "name": person.name,
-                    "birth_date": person.birth_date,
-                    "is_hidden": person.is_hidden,
-                    "is_favorite": person.is_favorite,
-                    "color": person.color,
-                    "feature_face_id": person.feature_face_id,
-                    "feature_face_asset_id": person.feature_face_asset_id,
-                    "face_ids": list(person.face_ids),
-                }
-                for person in eligible_people
-            ],
+            "people": [{**_person_record(person), "face_ids": list(person.face_ids)} for person in eligible_people],
             "faces": [{"id": face.id, "asset_id": face.asset_id} for face in eligible_faces],
             "not_attempted": skipped,
         }
@@ -876,6 +854,20 @@ class MergeManager:
             workbench=self._workbench,
             config_dir=self._env.config_dir,
         )
+
+
+def _person_record(person: MergePerson) -> dict[str, Any]:
+    """The fields of a person that a journal records, which an undo needs to recreate the person."""
+    return {
+        "id": person.id,
+        "name": person.name,
+        "birth_date": person.birth_date,
+        "is_hidden": person.is_hidden,
+        "is_favorite": person.is_favorite,
+        "color": person.color,
+        "feature_face_id": person.feature_face_id,
+        "feature_face_asset_id": person.feature_face_asset_id,
+    }
 
 
 def _people_summary(people: Sequence[MergePerson]) -> list[dict[str, Any]]:

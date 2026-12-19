@@ -237,7 +237,8 @@ CREATE TABLE {schema}.asset_face (id uuid PRIMARY KEY, "assetId" uuid, "personGr
     "boundingBoxX2" integer, "boundingBoxY2" integer, "deletedAt" timestamptz, "isVisible" boolean,
     "sourceType" text NOT NULL DEFAULT 'machine-learning');
 CREATE TABLE {schema}.person ("ownerId" uuid, "personGroupId" uuid, name text, "faceAssetId" uuid,
-    "isHidden" boolean, PRIMARY KEY ("ownerId", "personGroupId"));
+    "isHidden" boolean, "birthDate" date, "isFavorite" boolean NOT NULL DEFAULT false, color text,
+    PRIMARY KEY ("ownerId", "personGroupId"));
 CREATE TABLE {schema}.face_search ("faceId" uuid PRIMARY KEY, embedding real[]);
 """
 )
@@ -322,6 +323,27 @@ def test_another_owners_faces_and_people_never_enter_the_store(scratch: Scratch)
     theirs = PostgresSource(scratch.options, OTHER)
     assert sorted(theirs.load_faces(lambda: None).face_ids) == [face_id(3), face_id(4)]
     assert [person.name for person in theirs.load_assignments().people] == ["Theirs"]
+
+
+@needs_database
+def test_a_person_is_read_with_every_field_an_undo_needs(scratch: Scratch) -> None:
+    plain_group = face_id(801)
+    scratch.add_face(1, MINE, SHARED_GROUP, ASSET_A)
+    scratch.add_face(2, MINE, plain_group, ASSET_B)
+    scratch.add_person(MINE, SHARED_GROUP, "Mine", face_id(1))
+    scratch.add_person(MINE, plain_group, "", None)
+    scratch.run(
+        sql.SQL(
+            'UPDATE {schema}.person SET "birthDate" = %s, "isFavorite" = true, color = %s WHERE "personGroupId" = %s'
+        ),
+        ("1985-06-07", "#123abc", SHARED_GROUP),
+    )
+    people = {person.id: person for person in PostgresSource(scratch.options, MINE).load_assignments().people}
+    full, plain = people[SHARED_GROUP], people[plain_group]
+    assert (full.birth_date, full.is_favorite, full.color) == ("1985-06-07", True, "#123abc")
+    assert (full.feature_face_id, full.feature_face_asset_id) == (face_id(1), ASSET_A)
+    assert (plain.birth_date, plain.is_favorite, plain.color) == (None, False, None)
+    assert (plain.feature_face_id, plain.feature_face_asset_id) == (None, None)
 
 
 @needs_database
