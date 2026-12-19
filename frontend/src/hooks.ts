@@ -387,9 +387,9 @@ export function usePeople(query: PeopleQuery, epoch = 0): PeopleListing {
 
 // Polls a run's state until the caller passes null, and stops with the component.
 // A failed poll is reported and retried.
-export function useMergePolling(runId: string | null, onState: (run: MergeRun) => void): string | null {
+export function useMergePolling<T extends { state: string } = MergeRun>(runId: string | null, onState: (run: T) => void): string | null {
   const onAnswer = useCallback(
-    (run: MergeRun) => {
+    (run: T) => {
       onState(run);
       return run.state === "running" ? MERGE_POLL_MS : null;
     },

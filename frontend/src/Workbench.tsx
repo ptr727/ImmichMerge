@@ -460,6 +460,14 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
     setBanner({ anchorId, run: null, note: keep ? `${note} The selection is kept.` : note });
     recheck();
   };
+  const afterUndo = () => {
+    onMerged();
+    void refresh().then(({ status: store }) => {
+      if (store !== null && store.state !== "ready") return;
+      clearJsonCache();
+      retry();
+    });
+  };
   const closeDialog = (finished: MergeRun | null) => {
     setDialog(null);
     if (finished === null) return;
@@ -846,6 +854,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
           lookup={dialog.kind === "confirm" ? confirmLookup : lookup}
           onClose={closeDialog}
           onNotReady={notReadyBeforeRun}
+          onUndone={afterUndo}
         />
       )}
     </div>
