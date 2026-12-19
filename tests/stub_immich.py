@@ -155,6 +155,9 @@ class StubPerson:
     name: str | None
     is_hidden: bool
     feature_face_id: str | None
+    birth_date: str | None = None
+    is_favorite: bool = False
+    color: str | None = None
 
 
 @dataclass
@@ -173,6 +176,7 @@ class Library:
     # The edited image is the unedited one turned clockwise by the edit's angle, as Immich turns it.
     asset_edits: dict[str, AssetEdit] = field(default_factory=lambda: {})
     outside_store: dict[str, str] = field(default_factory=lambda: {})
+    face_asset_ids: dict[str, str] = field(default_factory=lambda: {})
 
     @classmethod
     def from_corpus(cls, corpus: Corpus) -> Library:
@@ -184,7 +188,14 @@ class Library:
             if person_id is not None:
                 feature.setdefault(person_id, face_id)
         for person in corpus.assignments.people:
-            people[person.id] = StubPerson(person.name, person.is_hidden, feature.get(person.id))
+            people[person.id] = StubPerson(
+                person.name,
+                person.is_hidden,
+                feature.get(person.id),
+                person.birth_date,
+                person.is_favorite,
+                person.color,
+            )
         asset_rows = {asset.id: row for row, asset in enumerate(faces.assets)}
         _, first = np.unique(faces.face_asset, return_index=True)
         asset_sizes = {
@@ -194,7 +205,16 @@ class Library:
             )
             for row in first
         }
-        return cls(corpus, people, dict(corpus.assignments.face_person), asset_rows, asset_sizes)
+        library = cls(corpus, people, dict(corpus.assignments.face_person), asset_rows, asset_sizes)
+        library.face_asset_ids = {
+            face_id: faces.assets[int(asset)].id
+            for face_id, asset in zip(faces.face_ids, faces.face_asset, strict=True)
+        }
+        return library
+
+    def asset_of_face(self, face_id: str | None) -> str | None:
+        """The asset a store face sits on, or None for no face or a face the store never loads."""
+        return None if face_id is None else self.face_asset_ids.get(face_id)
 
 
 class _LibrarySource:
@@ -219,7 +239,16 @@ class _LibrarySource:
     def load_assignments(self) -> AssignmentSnapshot:
         with self._stub.lock:
             people = [
-                PersonRecord(person_id, person.name, person.is_hidden, person.feature_face_id)
+                PersonRecord(
+                    person_id,
+                    person.name,
+                    person.is_hidden,
+                    person.feature_face_id,
+                    person.birth_date,
+                    person.is_favorite,
+                    person.color,
+                    self._library.asset_of_face(person.feature_face_id),
+                )
                 for person_id, person in self._library.people.items()
             ]
             return AssignmentSnapshot(

@@ -6,7 +6,7 @@ The face set itself changes slowly: a new face is appended into spare matrix row
 """
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Literal, Protocol
 
@@ -44,6 +44,15 @@ class PersonRecord:
     name: str | None
     is_hidden: bool
     feature_face_id: str | None = None
+    birth_date: str | None = None
+    is_favorite: bool = False
+    color: str | None = None
+    feature_face_asset_id: str | None = None
+
+
+def _identities(people: Sequence[PersonRecord]) -> list[tuple[str, str | None, bool, str | None]]:
+    """The fields of each person that the engine reads, so an edit to the rest never moves the generation."""
+    return [(person.id, person.name, person.is_hidden, person.feature_face_id) for person in people]
 
 
 @dataclass(frozen=True)
@@ -402,9 +411,9 @@ class FaceStore:
 
         The mapping must list exactly the faces the store holds, so a face-set change is applied first.
         """
-        before = (self.people, self.face_person)
+        before = (_identities(self.people), self.face_person)
         self._set_assignments(assignments)
-        if self.people != before[0] or not np.array_equal(self.face_person, before[1]):
+        if _identities(self.people) != before[0] or not np.array_equal(self.face_person, before[1]):
             self.assignment_generation += 1
 
     def _set_assignments(self, assignments: AssignmentSnapshot) -> None:
@@ -417,9 +426,7 @@ class FaceStore:
                 face_person[row] = person_index[person_id]
         if len(assignments.face_person) != len(self.face_ids):
             raise ValueError("the assignments omit faces the store holds")
-        self.people = [
-            PersonRecord(person.id, person.name or None, person.is_hidden, person.feature_face_id) for person in people
-        ]
+        self.people = [replace(person, name=person.name or None) for person in people]
         self.asset_edits = dict(assignments.asset_edits)
         self.person_index = person_index
         self.face_person = face_person

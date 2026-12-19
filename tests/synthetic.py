@@ -202,6 +202,9 @@ def generate(config: SyntheticConfig) -> Corpus:
             id=_uuid(1, person),
             name=f"Person {named[person]}" if person in named else None,
             is_hidden=bool(hidden[person]) and person not in named,
+            birth_date=f"19{70 + person % 30}-0{1 + person % 9}-1{person % 10}" if person % 3 == 0 else None,
+            is_favorite=person % 4 == 1,
+            color=f"#{(person * 40503) % 0x1000000:06x}" if person % 2 == 0 else None,
         )
         for person in range(person_count)
     ]

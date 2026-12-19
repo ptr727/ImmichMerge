@@ -71,6 +71,12 @@ def test_unchanged_assignments_keep_the_generation() -> None:
     moved = AssignmentSnapshot(renamed.people, {"f0": "p0", "f1": "p0", "f2": None})
     store.apply_assignments(moved)
     assert store.assignment_generation == 2
+    recolored = AssignmentSnapshot(
+        [PersonRecord("p0", "", False, None, "1990-01-02", True, "#abcdef"), moved.people[1]], moved.face_person
+    )
+    store.apply_assignments(recolored)
+    assert store.assignment_generation == 2
+    assert store.people[0].color == "#abcdef"
 
 
 def test_rotate_edits_are_replaced_with_the_assignments_without_moving_the_generation() -> None:

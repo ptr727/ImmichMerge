@@ -431,7 +431,7 @@ The schema check opens its session through the same read-only helper as the face
 
 - `face_search("faceId", embedding)`
 - `asset_face(id, "assetId", "personGroupId", "boundingBoxX1/Y1/X2/Y2", "imageWidth", "imageHeight", "deletedAt", "isVisible", "ownerId")`
-- `person("ownerId", "personGroupId", name, "faceAssetId", "isHidden")`
+- `person("ownerId", "personGroupId", name, "faceAssetId", "isHidden", "birthDate", "isFavorite", color)`
 - `asset(id, "ownerId", "localDateTime", "deletedAt", visibility, width, height)`, and for the Orientation tab also `type`, `"livePhotoVideoId"`, `"originalFileName"`, and `"duplicateId"`
 - `asset_edit("assetId", action, parameters, sequence)`
 - `asset_exif("assetId", "exifImageWidth", "exifImageHeight", orientation)`, for the original size a crop is measured in
@@ -441,6 +441,7 @@ The schema check opens its session through the same read-only helper as the face
 Every table above except `smart_search` and `asset_exif` was compared column by column at `v4.0.0-rc.0`.
 `smart_search` was compared at `v4.0.0-rc.1` and `asset_exif` at `v4.0.0-rc.3`, on 2026-12-17.
 `asset_edit` was compared on 2026-12-10, `smart_search` on 2026-12-13, and the rest but `asset_exif` on 2026-12-06.
+The person columns `"birthDate"`, `"isFavorite"`, and `color` are the journal's undo fields, named from the `v4.0.0` server source in #294.
 The Orientation tab's added columns were compared at `v4.0.0-rc.1`, the 4.0 tag the tab was read at, on 2026-12-11.
 The recognition distance shown as a marker on the slider comes from `GET /admin/config` through `/api/face-settings`, not from the database.
 
@@ -1073,7 +1074,12 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
 4. **The journal entry is written first** to `merge_journal`, before the first merge request.
    `payload_json` is the immutable record of the state before any write.
    It holds the time, the anchor id and name, the assignment generation, and the mode.
-   For each person it holds the id, name, hidden flag, feature face, and every face id.
+   It carries `payload_version`, which is 2.
+   An absent key means version 1, which lacks the fields below.
+   The `anchor` object holds the anchor's id, name, birth date, hidden flag, favorite flag, color, feature face id, and feature face asset id.
+   Each person holds the same fields, plus every face id.
+   The birth date is an ISO `YYYY-MM-DD` string or null.
+   The feature face asset id comes from the same person query.
    For each loose face it holds its id and asset id.
    It also holds the ids that were not attempted with their reasons.
    This is the recovery record and the basis for future undo.

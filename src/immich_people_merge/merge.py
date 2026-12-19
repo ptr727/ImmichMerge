@@ -23,6 +23,7 @@ from immich_people_merge.workbench import MergeFace, MergePerson, Workbench
 
 Mode = Literal["live", "dry_run"]
 FACE_GROUP = 50
+PAYLOAD_VERSION = 2
 # Reasons a requested id was not sent.
 GONE = "gone"
 ASSIGNED_SINCE = "assigned_since"
@@ -819,18 +820,11 @@ class MergeManager:
             "time": started,
             "anchor_id": anchor,
             "anchor_name": anchor_person.name,
+            "payload_version": PAYLOAD_VERSION,
+            "anchor": _person_record(anchor_person),
             "assignment_generation": view.assignment_generation,
             "mode": mode,
-            "people": [
-                {
-                    "id": person.id,
-                    "name": person.name,
-                    "is_hidden": person.is_hidden,
-                    "feature_face_id": person.feature_face_id,
-                    "face_ids": list(person.face_ids),
-                }
-                for person in eligible_people
-            ],
+            "people": [{**_person_record(person), "face_ids": list(person.face_ids)} for person in eligible_people],
             "faces": [{"id": face.id, "asset_id": face.asset_id} for face in eligible_faces],
             "not_attempted": skipped,
         }
@@ -860,6 +854,20 @@ class MergeManager:
             workbench=self._workbench,
             config_dir=self._env.config_dir,
         )
+
+
+def _person_record(person: MergePerson) -> dict[str, Any]:
+    """The fields of a person that a journal records, which an undo needs to recreate the person."""
+    return {
+        "id": person.id,
+        "name": person.name,
+        "birth_date": person.birth_date,
+        "is_hidden": person.is_hidden,
+        "is_favorite": person.is_favorite,
+        "color": person.color,
+        "feature_face_id": person.feature_face_id,
+        "feature_face_asset_id": person.feature_face_asset_id,
+    }
 
 
 def _people_summary(people: Sequence[MergePerson]) -> list[dict[str, Any]]:
