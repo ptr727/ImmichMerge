@@ -1,6 +1,7 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import { fetchAnswering } from "./testStubs";
 import type { Status } from "./types";
 
 const status = {
@@ -22,7 +23,7 @@ afterEach(() => {
 
 async function showStatus(value: Status) {
   window.location.hash = "#/status";
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: () => Promise.resolve(value) }));
+  vi.stubGlobal("fetch", fetchAnswering(value));
   render(<App />);
   await waitFor(() => expect(screen.getByText("Merge refused")).toBeTruthy());
 }

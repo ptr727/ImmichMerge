@@ -6,6 +6,9 @@ Find and merge similar people in Immich using face-embedding distance.
 
 - Version 0.2:
   - Supports Immich 4.0.0 only, and drops support for Immich 3.x.
+  - Adds undo for a live merge: recreates each merged person with its fields and faces, and returns the merge's loose faces to unassigned.
+    It needs the `person.create`, `person.update`, `face.update`, and `person.delete` permissions.
+  - Records every person field an undo needs in the merge journal. A merge run by an earlier release can be undone only in part.
   - Tested against Immich 4.0.0, on the PostgreSQL 19 and 14 images.
   - A later Immich version is refused for live changes until it is tested, or until you set `PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true`.
   - A deployment on Immich 3.x stays on the last 0.1 release.

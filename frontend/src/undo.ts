@@ -1,0 +1,137 @@
+import { formatCount, plural, reasonText as mergeReasonText, type Tone } from "./merge";
+import type { MergeKind, MergeRun, UndoFlight, UndoRun } from "./types";
+
+export const UNDO_KIND = "merge_undo";
+
+export function isUndoable(run: MergeRun): boolean {
+  return run.kind === "merge" && run.mode === "live" && run.state === "done" && (run.undo_run_id ?? null) === null;
+}
+
+export interface UndoScope {
+  people: number;
+  faces: number;
+}
+
+export function undoScope(run: MergeRun): UndoScope {
+  const unverified = run.failed.filter((item) => item.error.startsWith("unverified"));
+  const planned = new Map<string, MergeKind>();
+  for (const item of [...run.merged, ...(run.in_flight ?? []), ...unverified]) planned.set(item.id, item.kind);
+  const kinds = [...planned.values()];
+  return {
+    people: kinds.filter((kind) => kind === "person").length,
+    faces: kinds.filter((kind) => kind === "face").length,
+  };
+}
+
+const LIMIT_TEXT: Record<string, string> = {
+  birth_date: "birth date",
+  is_favorite: "favorite flag",
+  color: "color",
+  feature_face: "feature face",
+  anchor_birth_date: "the anchor's own birth date",
+};
+
+export function limitsText(codes: readonly string[]): string {
+  return codes.map((code) => LIMIT_TEXT[code] ?? code).join(", ");
+}
+
+export const VERSION_ONE_LIMITS = Object.keys(LIMIT_TEXT);
+
+export function scopeText(scope: UndoScope): string {
+  const parts = [
+    scope.people > 0 ? `recreate up to ${plural(scope.people, "person", "people")} and move their faces back` : null,
+    scope.faces > 0 ? `return up to ${plural(scope.faces, "loose face", "loose faces")} to unassigned` : null,
+  ].filter((part) => part !== null);
+  return parts.length === 0 ? "change nothing the merge recorded" : parts.join(" and ");
+}
+
+const REASONS: Record<string, string> = {
+  not_merged: "Was never merged, so it is where it was",
+  moved_since: "Was moved to another person or unassigned since the merge, so it was left alone",
+  unverifiable: "Could not be placed in Immich, so it was left alone",
+  nothing_to_restore: "None of its faces are still on the anchor, so it was not recreated",
+  gone: "No longer exists",
+};
+
+export function reasonText(reason: string): string {
+  return REASONS[reason] ?? mergeReasonText(reason);
+}
+
+const ANCHOR_STATUS: Record<string, string> = {
+  restored: "restored",
+  unchanged: "unchanged",
+  kept: "kept, the anchor had its own before the merge",
+  changed_since: "kept, it has changed since the merge",
+  not_restored: "left as Immich set it, no recorded cover is still on the anchor",
+  not_recorded: "not restored, the merge's journal did not record it",
+  failed: "could not be restored",
+  pending: "not reached",
+};
+
+export const anchorStatusText = (status: string | undefined): string => (status === undefined ? "unknown" : (ANCHOR_STATUS[status] ?? status));
+
+const FEATURE_STATUS: Record<string, string> = {
+  restored: "feature face restored",
+  not_restored: "feature face left to Immich, its recorded face was not restored",
+  not_recorded: "feature face left to Immich, the journal did not record it",
+  failed: "feature face could not be restored",
+  pending: "feature face not reached",
+};
+
+export const featureStatusText = (status: string): string => FEATURE_STATUS[status] ?? status;
+
+export const isUndoRunning = (run: UndoRun): boolean => run.state === "running";
+
+const FLIGHT_VERB: Record<string, string> = { create: "created", delete: "deleted", update: "changed" };
+
+export function flightText(item: UndoFlight): string | null {
+  const verb = FLIGHT_VERB[item.action ?? (item.name ? "create" : "")];
+  if (verb === undefined) return null;
+  const subject = item.kind === "holding" ? "the holding person" : item.kind === "person" ? (item.name ? `a person named ${item.name}` : "a person") : "the person's cover or fields";
+  return `${subject} may have been ${verb}`;
+}
+
+export function undoProgressText(run: UndoRun): string {
+  const verb = run.mode === "dry_run" ? "Simulating undo" : "Undoing";
+  const { done, totals } = run;
+  const parts = [
+    `${formatCount(done.people_restored)} of ${plural(totals.people, "person", "people")}`,
+    `${formatCount(done.faces_restored)} of ${plural(totals.faces, "face", "faces")}`,
+  ];
+  if (totals.loose_faces > 0) parts.push(`${formatCount(done.loose_faces_released)} of ${plural(totals.loose_faces, "loose face", "loose faces")}`);
+  return `${verb}: ${parts.join(", ")}`;
+}
+
+export function undoFraction(run: UndoRun): number {
+  const total = run.totals.faces + run.totals.loose_faces;
+  if (total === 0) return run.state === "done" ? 1 : 0;
+  return Math.min(1, (run.done.faces_restored + run.done.loose_faces_released + run.failed.length) / total);
+}
+
+const HEADLINES: Record<string, string> = {
+  completed: "undo completed",
+  simulated: "undo completed",
+  partial: "undo finished, some people or faces were left as they are",
+  stopped: "undo was stopped before it finished",
+  failed: "undo failed",
+  interrupted: "undo was interrupted before it finished",
+};
+
+export function undoHeadline(run: UndoRun): string {
+  const text = HEADLINES[run.outcome ?? "failed"] ?? "undo ended";
+  return run.mode === "dry_run" ? `Simulated ${text}` : `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+}
+
+export function undoTone(run: UndoRun): Tone {
+  return run.outcome === "completed" || run.outcome === "simulated" ? "good" : "attention";
+}
+
+export function undoCounts(run: UndoRun): string {
+  const { done, totals } = run;
+  return [
+    `${formatCount(done.people_restored)} of ${plural(totals.people, "person", "people")}`,
+    totals.loose_faces > 0 ? `${formatCount(done.loose_faces_released)} of ${plural(totals.loose_faces, "loose face", "loose faces")}` : null,
+  ]
+    .filter((part) => part !== null)
+    .join(", ");
+}

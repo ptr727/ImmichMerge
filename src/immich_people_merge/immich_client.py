@@ -129,8 +129,10 @@ class ImmichClient:
         _raise_for_status(response, path, expected=expected)
         return response
 
-    def _request(self, method: str, path: str, body: object = None, timeout: httpx.Timeout = READ_TIMEOUT) -> Any:
-        response = self._send(method, path, body, timeout)
+    def _request(
+        self, method: str, path: str, body: object = None, timeout: httpx.Timeout = READ_TIMEOUT, expected: int = 200
+    ) -> Any:
+        response = self._send(method, path, body, timeout, expected)
         try:
             return response.json()
         except ValueError as error:
@@ -226,10 +228,35 @@ class ImmichClient:
         """Put one face on a person. The path names the person and the body names the face."""
         return self._object("PUT", f"/api/faces/{person_id}", {"id": face_id}, WRITE_TIMEOUT)
 
+    def create_person(self, fields: dict[str, Any]) -> str:
+        """Create a person from the given fields and return its new id; it needs person.create, and Immich answers 201.
+
+        The fields are any of name, birthDate, isHidden, isFavorite, and color. A feature face is set by update_person.
+        """
+        person_id = self._object("POST", "/api/people", fields, WRITE_TIMEOUT, expected=201).get("id")
+        if not isinstance(person_id, str):
+            raise ImmichError("Immich returned an unexpected body for /api/people")
+        return person_id
+
+    def update_person(self, person_id: str, fields: dict[str, Any]) -> dict[str, Any]:
+        """Change the given fields of a person; it needs person.update.
+
+        The fields are any of name, birthDate, isHidden, isFavorite, color, and featureFaceAssetId, an asset id.
+        An empty name and a null birthDate clear those fields.
+        """
+        return self._object("PATCH", f"/api/people/{check_uuid(person_id, 'person id')}", fields, WRITE_TIMEOUT)
+
+    def delete_person(self, person_id: str) -> None:
+        """Delete a person; it needs person.delete and Immich answers 204.
+
+        Its faces stay and become unassigned, which Immich does where no other user holds the person.
+        """
+        self._send("DELETE", f"/api/people/{check_uuid(person_id, 'person id')}", None, WRITE_TIMEOUT, 204)
+
     def _object(
-        self, method: str, path: str, body: object = None, timeout: httpx.Timeout = READ_TIMEOUT
+        self, method: str, path: str, body: object = None, timeout: httpx.Timeout = READ_TIMEOUT, expected: int = 200
     ) -> dict[str, Any]:
-        result = self._request(method, path, body, timeout)
+        result = self._request(method, path, body, timeout, expected)
         if not isinstance(result, dict):
             raise ImmichError(f"Immich returned an unexpected body for {path}")
         return cast("dict[str, Any]", result)

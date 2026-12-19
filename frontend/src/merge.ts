@@ -1,5 +1,5 @@
 import { isNamed } from "./logic";
-import type { ActiveRun, Candidate, DetectionState, HeldRun, MergeRequest, MergeRun, RunPerson, ScanResult, SearchResult, Status } from "./types";
+import type { ActiveRun, Candidate, DetectionState, HeldRun, MergeOutcome, MergeRequest, MergeRun, RunPerson, ScanResult, SearchResult, Status } from "./types";
 
 const number = new Intl.NumberFormat("en-US");
 const SHOWN_ITEMS = 5;
@@ -228,6 +228,12 @@ export const isHeldRun = (run: ActiveRun): run is HeldRun => run.run_id === null
 
 export const heldRunName = (run: HeldRun): string => `${/^[aeiou]/i.test(run.work) ? "An" : "A"} ${run.work}`;
 
+export function activeRunName(run: ActiveRun): string {
+  if (isHeldRun(run)) return heldRunName(run);
+  if (run.kind === "merge") return "A workbench merge";
+  return run.kind === "merge_undo" ? "A merge undo run" : `An Orientation tab ${run.kind} run`;
+}
+
 const REASONS: Record<string, string> = {
   gone: "No longer exists",
   assigned_since: "Was given to a person since the search",
@@ -322,6 +328,6 @@ const OUTCOMES: Record<string, string> = {
 };
 
 // The outcome word alone, for a list of runs.
-export function outcomeLabel(run: MergeRun): string {
+export function outcomeLabel(run: { outcome: MergeOutcome | null }): string {
   return run.outcome === null ? "Running" : (OUTCOMES[run.outcome] ?? run.outcome);
 }

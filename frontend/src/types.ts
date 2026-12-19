@@ -261,6 +261,69 @@ export interface MergeRun {
   unsent?: { id: string; kind: MergeKind }[];
   // Absent from the history listing, which leaves the journal payload unread.
   people?: RunPerson[];
+  payload_version?: number;
+  undo_run_id?: number | null;
+  started_at: string;
+  finished_at: string | null;
+}
+
+export interface UndoRestored {
+  old_id: string;
+  new_id: string;
+  name: string | null;
+  faces_restored: number;
+  feature_face: string;
+}
+
+export interface UndoFlight {
+  id: string;
+  kind: string;
+  action?: string;
+  name?: string;
+}
+
+export interface UndoSkipped {
+  id: string;
+  kind: MergeKind;
+  reason: string;
+  person_id?: string | null;
+  name?: string | null;
+}
+
+export interface UndoAnchor {
+  feature_face?: string;
+  name?: string;
+  birth_date?: string;
+}
+
+export interface UndoHolding {
+  id: string | null;
+  faces: number;
+  deleted: boolean | null;
+  delete_sent?: boolean;
+}
+
+export interface UndoRun {
+  run_id: string;
+  journal_id: number;
+  kind: "merge_undo";
+  state: "running" | "done";
+  mode: MergeMode | null;
+  outcome: MergeOutcome | null;
+  merge_id: number | null;
+  anchor_id: string;
+  totals: { people: number; faces: number; loose_faces: number };
+  done: { people_restored: number; faces_restored: number; loose_faces_released: number };
+  restored: UndoRestored[];
+  skipped: UndoSkipped[];
+  failed: { id: string; kind: string; error: string }[];
+  not_attempted: { id: string; kind: string; reason: string }[];
+  in_flight?: UndoFlight[];
+  unsent?: { id: string; kind: string }[];
+  anchor: UndoAnchor;
+  holding: UndoHolding;
+  limits: string[];
+  error: string | null;
   started_at: string;
   finished_at: string | null;
 }
@@ -305,7 +368,7 @@ export interface HeldRun {
 }
 
 // What `GET /api/merge/current` answers: the active run, whatever its kind.
-export type ActiveRun = MergeRun | OrientationRun | HeldRun;
+export type ActiveRun = MergeRun | UndoRun | OrientationRun | HeldRun;
 
 export type OtherRun = Exclude<ActiveRun, MergeRun>;
 

@@ -46,6 +46,7 @@ THUMBNAIL_EDGES = {"thumbnail": 250, "preview": 1440}
 IMAGE_TYPE = "image/jpeg"
 _ASSET_ROUTE = re.compile(r"/api/assets/([^/]+)/(thumbnail|original)")
 _FACE_ROUTE = re.compile(r"/api/faces/([^/]+)")
+_PERSON_ROUTE = re.compile(r"/api/people/([^/]+)")
 _EDITS_ROUTE = re.compile(r"/api/assets/([^/]+)/edits")
 _THUMBNAIL_ROUTE = re.compile(r"/api/assets/([^/]+)/thumbnail")
 _EDIT_PARAMETERS: dict[str, dict[str, Callable[[object], bool]]] = {
@@ -400,6 +401,14 @@ class StubImmich:
     merge_noop: bool = False
     # "missing" drops the target's entry from a merge answer and "failed" reports it as failed, with the merge applied.
     merge_anchor_result: str | None = None
+    before: Callable[[httpx.Request], httpx.Response | None] | None = None
+    """Called with each request before it is handled; an answer it returns replaces the stub's own."""
+    after: Callable[[httpx.Request, httpx.Response], None] | None = None
+    """Called with each request and the stub's answer to it."""
+    person_fail_methods: set[str] = field(default_factory=set[str])
+    """Methods (POST, PATCH, DELETE) whose person writes answer HTTP 400."""
+    delete_noop_ids: set[str] = field(default_factory=set[str])
+    """Person ids whose delete answers success and leaves the person and its faces as they are."""
     # Answer every face reassignment with success and move nothing.
     reassign_noop: bool = False
     # Face ids whose reassignment answers HTTP 400 and stays unassigned.
@@ -450,6 +459,18 @@ class StubImmich:
         return httpx.MockTransport(self.handle)
 
     def handle(self, request: httpx.Request) -> httpx.Response:
+        """Answer a request, after `before` may answer it instead and before `after` sees the answer."""
+        if self.before is not None:
+            override = self.before(request)
+            if override is not None:
+                self.requests.append(request)
+                return override
+        response = self._handle(request)
+        if self.after is not None:
+            self.after(request, response)
+        return response
+
+    def _handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         if self.unreachable:
             raise httpx.ConnectError("stub is unreachable", request=request)
@@ -668,6 +689,13 @@ class StubImmich:
         path, method = request.url.path, request.method
         if (method, path) == ("POST", "/api/people/merge"):
             return self._perm(record, "person.merge", lambda: self._merge(request))
+        if (method, path) == ("POST", "/api/people"):
+            return self._perm(record, "person.create", lambda: self._create_person(request))
+        person_route = _PERSON_ROUTE.fullmatch(path)
+        if method == "PATCH" and person_route:
+            return self._perm(record, "person.update", lambda: self._update_person(person_route[1], request))
+        if method == "DELETE" and person_route:
+            return self._perm(record, "person.delete", lambda: self._delete_person(person_route[1]))
         face_route = _FACE_ROUTE.fullmatch(path)
         if method == "PUT" and face_route:
             return self._perm(record, "face.update", lambda: self._reassign(face_route[1], request))
@@ -736,6 +764,8 @@ class StubImmich:
                     # The target keeps its own name, and its feature face is never touched.
                     if not target.name and source.name:
                         target.name = source.name
+                    if not target.birth_date and source.birth_date:
+                        target.birth_date = source.birth_date
                     del library.people[source_id]
                     results[source_id] = {"id": source_id, "success": True}
             if self.merge_anchor_result == "missing":
@@ -743,6 +773,82 @@ class StubImmich:
             elif self.merge_anchor_result == "failed":
                 results[wanted[0]] = {"id": wanted[0], "success": False, "error": "unknown"}
             return _ok(list(results.values()))
+
+    def _create_person(self, request: httpx.Request) -> httpx.Response:
+        assert self.library is not None
+        if "POST" in self.person_fail_methods:
+            return _error(400, "Validation failed")
+        body = json.loads(request.content)
+        if not isinstance(body, dict):
+            return _error(400, "Validation failed")
+        fields = cast("dict[str, Any]", body)
+        person_id = str(uuid.uuid4())
+        with self.lock:
+            self.library.people[person_id] = StubPerson(
+                fields.get("name") or None,
+                bool(fields.get("isHidden", False)),
+                None,
+                fields.get("birthDate"),
+                bool(fields.get("isFavorite", False)),
+                fields.get("color"),
+            )
+        return httpx.Response(201, json={"id": person_id, "name": fields.get("name") or "", "isHidden": False})
+
+    def _update_person(self, person_id: str, request: httpx.Request) -> httpx.Response:
+        assert self.library is not None
+        if "PATCH" in self.person_fail_methods:
+            return _error(400, "Validation failed")
+        body = json.loads(request.content)
+        if not isinstance(body, dict) or not body:
+            return _error(400, "At least one field is required")
+        fields = cast("dict[str, Any]", body)
+        with self.lock:
+            library = self.library
+            person = library.people.get(person_id)
+            if person is None:
+                return _error(400, "Not found or no person.update access")
+            asset_id = fields.get("featureFaceAssetId")
+            if asset_id is not None:
+                face_id = next(
+                    (
+                        face
+                        for face, owner in library.face_person.items()
+                        if owner == person_id and library.asset_of_face(face) == asset_id
+                    ),
+                    None,
+                )
+                if face_id is None:
+                    return _error(400, "Invalid assetId for feature face or asset is offline")
+                person.feature_face_id = face_id
+            if "name" in fields:
+                person.name = fields["name"] or None
+            if "birthDate" in fields:
+                person.birth_date = fields["birthDate"]
+            if "isHidden" in fields:
+                person.is_hidden = bool(fields["isHidden"])
+            if "isFavorite" in fields:
+                person.is_favorite = bool(fields["isFavorite"])
+            if "color" in fields:
+                person.color = fields["color"]
+            return _ok({"id": person_id, "name": person.name or "", "isHidden": person.is_hidden})
+
+    def _delete_person(self, person_id: str) -> httpx.Response:
+        assert self.library is not None
+        if "DELETE" in self.person_fail_methods:
+            return _error(400, "Not found or no person.delete access")
+        with self.lock:
+            library = self.library
+            if person_id not in library.people:
+                return _error(400, "Not found or no person.delete access")
+            if person_id not in self.delete_noop_ids:
+                del library.people[person_id]
+                for face_id, owner in list(library.face_person.items()):
+                    if owner == person_id:
+                        library.face_person[face_id] = None
+                for face_id, owner in list(library.outside_store.items()):
+                    if owner == person_id:
+                        del library.outside_store[face_id]
+        return httpx.Response(204)
 
     def _reassign(self, person_id: str, request: httpx.Request) -> httpx.Response:
         assert self.library is not None

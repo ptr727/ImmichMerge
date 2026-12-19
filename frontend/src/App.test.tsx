@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App, { pageFromHash } from "./App";
-import { IdleObserver, sizedObserver } from "./testStubs";
+import { IdleObserver, fetchAnswering, sizedObserver } from "./testStubs";
 import type { Status, Suspect } from "./types";
 
 const status: Status = {
@@ -44,7 +44,7 @@ afterEach(() => {
 describe("Status page", () => {
   it("renders cards from the status endpoint", async () => {
     window.location.hash = "#/status";
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: () => Promise.resolve(status) }));
+    vi.stubGlobal("fetch", fetchAnswering(status));
     render(<App />);
     await waitFor(() => expect(screen.getByText("4.0.0")).toBeTruthy());
     expect(screen.getByText("person.merge")).toBeTruthy();
@@ -62,7 +62,7 @@ describe("Status page", () => {
       immich: { ...status.immich, version: "9.9.9" },
       version_check: { ...status.version_check, in_range: false, merge_allowed: false },
     };
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: () => Promise.resolve(gated) }));
+    vi.stubGlobal("fetch", fetchAnswering(gated));
     render(<App />);
     await waitFor(() => expect(screen.getByText("Merge refused")).toBeTruthy());
     expect(screen.queryByText(/only simulated/)).toBeNull();
@@ -79,7 +79,7 @@ describe("Status page", () => {
       immich: { ...status.immich, version: "9.9.9" },
       version_check: { ...status.version_check, in_range: false, merge_allowed: false },
     };
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: () => Promise.resolve(gated) }));
+    vi.stubGlobal("fetch", fetchAnswering(gated));
     render(<App />);
     await waitFor(() => expect(screen.getByText(/Immich 9\.9\.9 is outside the range this release was tested on/)).toBeTruthy());
     expect(screen.getByText(/so live merging is refused\. Set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true/)).toBeTruthy();
@@ -96,7 +96,7 @@ describe("Status page", () => {
       immich: { ...status.immich, version: null },
       version_check: { ...status.version_check, in_range: false, merge_allowed: false },
     };
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: () => Promise.resolve(gated) }));
+    vi.stubGlobal("fetch", fetchAnswering(gated));
     render(<App />);
     await waitFor(() => expect(screen.getByText("Merge refused")).toBeTruthy());
     expect(screen.getByText(/version could not be read/)).toBeTruthy();
@@ -114,7 +114,7 @@ describe("Status page", () => {
   it("names the version gate as the reason readable settings cannot be changed", async () => {
     window.location.hash = "#/status";
     const gated = settingsGated(true, ["adminConfig.read", "adminConfig.update"]);
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: () => Promise.resolve(gated) }));
+    vi.stubGlobal("fetch", fetchAnswering(gated));
     render(<App />);
     await waitFor(() => expect(screen.getByText("Settings read-only")).toBeTruthy());
     expect(screen.getByText("Immich settings can be read, but changes are refused on this Immich version.")).toBeTruthy();
@@ -128,13 +128,13 @@ describe("Status page", () => {
   it("puts the writes toggle and the missing permission ahead of the version gate", async () => {
     window.location.hash = "#/status";
     const toggledOff = settingsGated(false, ["adminConfig.read", "adminConfig.update"]);
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: () => Promise.resolve(toggledOff) }));
+    vi.stubGlobal("fetch", fetchAnswering(toggledOff));
     render(<App />);
     await waitFor(() => expect(screen.getByText(/changes are turned off in this tool's settings/)).toBeTruthy());
     expect(screen.queryByText(/settings changes are refused/)).toBeNull();
     cleanup();
     const readOnlyKey = settingsGated(true, ["adminConfig.read"]);
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: () => Promise.resolve(readOnlyKey) }));
+    vi.stubGlobal("fetch", fetchAnswering(readOnlyKey));
     render(<App />);
     await waitFor(() => expect(screen.getByText("Immich settings can be read but not changed.")).toBeTruthy());
     expect(screen.queryByText(/settings changes are refused/)).toBeNull();
@@ -232,6 +232,7 @@ describe("Routing", () => {
         }
         if (url.startsWith("/api/orientation/suspects")) return reply(200, { total: 1, counts, suspects: [pending] });
         if (url === "/api/orientation/schedule") return reply(200, { interval_hours: 6, next_run_at: null, running: false, last: null });
+        if (url.startsWith("/api/merges")) return reply(200, []);
         if (url.startsWith("/api/merge/")) return reply(404, { detail: "No run is active" });
         if (url === "/api/face-settings") return reply(200, { queues: null });
         return reply(200, status);

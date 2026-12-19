@@ -1,0 +1,311 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import MergeDialog from "./MergeDialog";
+import { IdleObserver } from "./testStubs";
+import type { MergeRun, UndoRun } from "./types";
+import UndoDialog from "./UndoDialog";
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", IdleObserver);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(220);
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(400);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const merge: MergeRun = {
+  run_id: "4",
+  journal_id: 4,
+  kind: "merge",
+  state: "done",
+  mode: "live",
+  outcome: "completed",
+  anchor_id: "anchor",
+  totals: { people: 2, faces: 1 },
+  done: { people_merged: 2, faces_assigned: 1 },
+  chunk: { index: 1, count: 1 },
+  merged: [
+    { id: "aaaaaaaa-1", kind: "person" },
+    { id: "bbbbbbbb-2", kind: "person" },
+    { id: "ffffffff-3", kind: "face" },
+  ],
+  failed: [],
+  not_attempted: [],
+  error: null,
+  undo_run_id: null,
+  payload_version: 2,
+  started_at: "2026-01-01T00:00:00+00:00",
+  finished_at: "2026-01-01T00:01:00+00:00",
+};
+
+const done: UndoRun = {
+  run_id: "5",
+  journal_id: 5,
+  kind: "merge_undo",
+  state: "done",
+  mode: "live",
+  outcome: "completed",
+  merge_id: 4,
+  anchor_id: "anchor",
+  totals: { people: 2, faces: 10, loose_faces: 1 },
+  done: { people_restored: 2, faces_restored: 10, loose_faces_released: 1 },
+  restored: [
+    { old_id: "aaaaaaaa-1", new_id: "nnnnnnnn-1", name: "Ada Example", faces_restored: 6, feature_face: "restored" },
+    { old_id: "bbbbbbbb-2", new_id: "nnnnnnnn-2", name: null, faces_restored: 4, feature_face: "not_recorded" },
+  ],
+  skipped: [],
+  failed: [],
+  not_attempted: [],
+  anchor: { feature_face: "restored", name: "restored", birth_date: "unchanged" },
+  holding: { id: "hhhhhhhh-1", faces: 1, deleted: true },
+  limits: [],
+  error: null,
+  started_at: "2026-01-01T00:02:00+00:00",
+  finished_at: "2026-01-01T00:03:00+00:00",
+};
+
+const answer = (body: unknown, status = 200) => Promise.resolve({ ok: status < 300, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+
+describe("the merge report", () => {
+  it("offers the undo for a finished live merge, and opens its confirmation with the counts and the new-id warning", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    render(<MergeDialog confirm={null} initialRun={merge} readOnly lookup={new Map()} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("undo-open"));
+    expect(screen.getByTestId("undo-summary").textContent).toContain("recreate up to 2 people and move their faces back and return up to 1 loose face to unassigned");
+    expect(screen.getByTestId("undo-new-ids").textContent).toContain("Restored people get new ids");
+    expect(screen.getByTestId("undo-new-ids").textContent).toContain("links or people shared with another user");
+    expect(screen.queryByTestId("undo-limits")).toBeNull();
+  });
+
+  it("names what a version 1 journal cannot restore", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    render(<MergeDialog confirm={null} initialRun={{ ...merge, payload_version: 1 }} readOnly lookup={new Map()} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("undo-open"));
+    expect(screen.getByTestId("undo-limits").textContent).toContain("birth date, favorite flag, color, feature face");
+  });
+
+  it("offers no undo for a dry run, an undone merge, or a run in progress, and says which run undid it", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const { unmount } = render(<MergeDialog confirm={null} initialRun={{ ...merge, mode: "dry_run" }} readOnly lookup={new Map()} onClose={vi.fn()} />);
+    expect(screen.queryByTestId("undo-open")).toBeNull();
+    unmount();
+    render(<MergeDialog confirm={null} initialRun={{ ...merge, undo_run_id: 7 }} readOnly lookup={new Map()} onClose={vi.fn()} />);
+    expect(screen.queryByTestId("undo-open")).toBeNull();
+    expect(screen.getByTestId("report-undone").textContent).toBe("This merge was undone by run 7.");
+  });
+
+  it("cancels without a request", () => {
+    const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<unknown>>(() => new Promise(() => {}));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<MergeDialog confirm={null} initialRun={merge} readOnly lookup={new Map()} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("undo-open"));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByTestId("report-journal")).toBeTruthy();
+    expect(screen.queryByTestId("undo-open")).toBeTruthy();
+    expect(fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "POST")).toEqual([]);
+  });
+
+  it("posts the undo, follows it to its report, and returns to a merge report that names the undo", async () => {
+    const onUndone = vi.fn();
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "POST") return answer({ ...done, state: "running", outcome: null }, 202);
+      if (url === "/api/merge/5") return answer(done);
+      if (url === "/api/merge/4") return answer({ ...merge, undo_run_id: 5 });
+      return new Promise(() => {});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<MergeDialog confirm={null} initialRun={merge} readOnly lookup={new Map()} onClose={vi.fn()} onUndone={onUndone} />);
+    fireEvent.click(screen.getByTestId("undo-open"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Undo merge" })));
+    expect(fetchMock.mock.calls.some(([url, init]) => url === "/api/merge/4/undo" && (init as RequestInit).method === "POST")).toBe(true);
+    await waitFor(() => expect(screen.getByTestId("undo-headline").textContent).toContain("Undo completed"));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onUndone).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.getByTestId("report-undone").textContent).toBe("This merge was undone by run 5."));
+    expect(screen.queryByTestId("undo-open")).toBeNull();
+  });
+
+  it("does not call a merge undone where the server counts no live undo of it, as after a dry run", async () => {
+    const dry: UndoRun = { ...done, mode: "dry_run", outcome: "simulated" };
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "POST") return answer({ ...dry, state: "running", outcome: null }, 202);
+      if (url === "/api/merge/5") return answer(dry);
+      if (url === "/api/merge/4") return answer(merge);
+      return new Promise(() => {});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<MergeDialog confirm={null} initialRun={merge} readOnly lookup={new Map()} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("undo-open"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Undo merge" })));
+    await waitFor(() => expect(screen.getByTestId("undo-headline").textContent).toContain("Simulated undo completed"));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === "/api/merge/4")).toBe(true));
+    expect(screen.queryByTestId("report-undone")).toBeNull();
+    expect(screen.getByTestId("undo-open")).toBeTruthy();
+  });
+
+  it("shows the server's refusal and keeps the confirmation open", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => answer({ detail: "The API key lacks person.delete, which undoing a merge needs" }, 403)));
+    render(<MergeDialog confirm={null} initialRun={merge} readOnly lookup={new Map()} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("undo-open"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Undo merge" })));
+    await waitFor(() => expect(screen.getByTestId("undo-refusal").textContent).toContain("person.delete"));
+    expect((screen.getByRole("button", { name: "Undo merge" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+describe("UndoDialog", () => {
+  it("shows progress while the run is going, stops it, and cannot be dismissed with Esc", async () => {
+    const running: UndoRun = { ...done, state: "running", outcome: null, done: { people_restored: 1, faces_restored: 4, loose_faces_released: 0 } };
+    vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) => (init?.method === "POST" ? answer(running) : answer(running))));
+    const onClose = vi.fn();
+    render(<UndoDialog merge={null} initialRun={running} onClose={onClose} />);
+    expect(screen.getByTestId("undo-progress-text").textContent).toBe("Undoing: 1 of 2 people, 4 of 10 faces, 0 of 1 loose face");
+    expect(screen.getByTestId("undo-progress-bar").getAttribute("aria-valuenow")).toBe("36");
+    expect(screen.getByText(/cannot be undone again from this tool/)).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Stop after this step" })));
+    await waitFor(() => expect((screen.getByRole("button", { name: "Stopping..." }) as HTMLButtonElement).disabled).toBe(true));
+  });
+
+  it("reports a failed stop", async () => {
+    const running: UndoRun = { ...done, state: "running", outcome: null };
+    vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) => (init?.method === "POST" ? answer({ detail: "no" }, 500) : new Promise(() => {}))));
+    render(<UndoDialog merge={null} initialRun={running} onClose={vi.fn()} />);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Stop after this step" })));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("no"));
+  });
+
+  it("renders nothing without a merge or a run", () => {
+    const { container } = render(<UndoDialog merge={null} initialRun={null} onClose={vi.fn()} />);
+    expect(container.textContent).toBe("");
+  });
+
+  it("lists each restored person with its old id, faces, and feature face, and the anchor's outcomes", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    render(<UndoDialog merge={null} initialRun={done} onClose={vi.fn()} />);
+    const rows = screen.getAllByTestId("undo-item");
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain("Ada Example");
+    expect(rows[0].textContent).toContain("was aaaa-1");
+    expect(rows[0].textContent).toContain("6 faces");
+    expect(rows[1].textContent).toContain("Unnamed person");
+    expect(rows[1].textContent).toContain("the journal did not record it");
+    expect(screen.getByTestId("undo-anchor").textContent).toContain("feature face restored, name restored, birth date unchanged");
+    expect(screen.getByTestId("undo-anchor").textContent).toContain("Loose faces returned to unassigned: 1 of 1");
+    expect(screen.queryByTestId("undo-holding")).toBeNull();
+    expect(screen.queryByTestId("undo-report-limits")).toBeNull();
+  });
+
+  it("explains each skipped and failed item, and names a holding person that was not deleted", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const partial: UndoRun = {
+      ...done,
+      outcome: "partial",
+      error: "Immich refused",
+      skipped: [
+        { id: "face-1", kind: "face", reason: "moved_since", person_id: "aaaaaaaa-1" },
+        { id: "bbbbbbbb-2", kind: "person", reason: "nothing_to_restore", name: "Grace Example" },
+        { id: "face-2", kind: "face", reason: "not_merged", person_id: null },
+      ],
+      failed: [{ id: "hhhhhhhh-1", kind: "holding", error: "The holding person was not deleted: Immich answered HTTP 400" }],
+      not_attempted: [{ id: "face-3", kind: "face", reason: "earlier_failure" }],
+      holding: { id: "hhhhhhhh-1", faces: 3, deleted: false },
+      limits: ["birth_date", "color"],
+    };
+    render(<UndoDialog merge={null} initialRun={partial} onClose={vi.fn()} />);
+    expect(screen.getByTestId("undo-headline").getAttribute("data-tone")).toBe("attention");
+    expect(screen.getByTestId("undo-holding").textContent).toContain("hhhhhhhh-1");
+    expect(screen.getByTestId("undo-holding").textContent).toContain("3 faces");
+    const skipped = screen.getByTestId("undo-skipped").textContent ?? "";
+    expect(skipped).toContain("moved to another person or unassigned since the merge");
+    expect(skipped).toContain("of aaaa-1");
+    expect(skipped).toContain("Grace Example");
+    expect(skipped).toContain("not recreated");
+    expect(screen.getByTestId("undo-failed").textContent).toContain("The holding person was not deleted");
+    expect(screen.getByTestId("undo-not-attempted").textContent).toContain("an earlier merge failed");
+    expect(screen.getByTestId("undo-report-limits").textContent).toContain("birth date, color");
+    expect(screen.getAllByRole("alert").map((item) => item.textContent)).toContain("Immich refused");
+  });
+
+  it("lists what an interrupted undo may have sent and never sent, and hides an empty not attempted list", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const interrupted: UndoRun = {
+      ...done,
+      outcome: "interrupted",
+      in_flight: [{ id: "aaaaaaaa-1", kind: "person", name: "Ada Example" }],
+      unsent: [{ id: "bbbbbbbb-2", kind: "person" }],
+    };
+    render(<UndoDialog merge={null} initialRun={interrupted} onClose={vi.fn()} />);
+    expect(screen.getByTestId("undo-in-flight").textContent).toContain("May already be done in Immich");
+    expect(screen.getByTestId("undo-in-flight").textContent).toContain("a person named Ada Example may have been created");
+    expect(screen.getByTestId("undo-unsent").textContent).toContain("Not sent to Immich");
+    expect(screen.queryByTestId("undo-not-attempted")).toBeNull();
+  });
+
+  it("says a holding person may exist when its create may have been sent", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const lost: UndoRun = {
+      ...done,
+      outcome: "failed",
+      failed: [{ id: "holding", kind: "holding", error: "unverified: Immich is unreachable" }],
+      holding: { id: null, faces: 0, deleted: null },
+    };
+    render(<UndoDialog merge={null} initialRun={lost} onClose={vi.fn()} />);
+    expect(screen.getByTestId("undo-holding-unknown").textContent).toContain("may have been created in Immich");
+    expect(screen.queryByTestId("undo-holding")).toBeNull();
+  });
+
+  it("does not say a holding person may exist when Immich refused its create", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const refused: UndoRun = {
+      ...done,
+      outcome: "failed",
+      failed: [{ id: "holding", kind: "holding", error: "Immich answered HTTP 400" }],
+      holding: { id: null, faces: 0, deleted: null },
+    };
+    render(<UndoDialog merge={null} initialRun={refused} onClose={vi.fn()} />);
+    expect(screen.queryByTestId("undo-holding-unknown")).toBeNull();
+  });
+
+  it("shows neither holding alert for a dry run", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const dry: UndoRun = {
+      ...done,
+      mode: "dry_run",
+      outcome: "interrupted",
+      failed: [{ id: "holding", kind: "holding", error: "unverified: Immich is unreachable" }],
+      holding: { id: "hhhhhhhh-1", faces: 2, deleted: false },
+    };
+    render(<UndoDialog merge={null} initialRun={dry} onClose={vi.fn()} />);
+    expect(screen.queryByTestId("undo-holding-unknown")).toBeNull();
+    expect(screen.queryByTestId("undo-holding")).toBeNull();
+  });
+
+  it("says a holding person's delete was sent but not checked", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const unknown: UndoRun = { ...done, outcome: "failed", holding: { id: "hhhhhhhh-1", faces: 2, deleted: null, delete_sent: true } };
+    render(<UndoDialog merge={null} initialRun={unknown} onClose={vi.fn()} />);
+    expect(screen.getByTestId("undo-holding").textContent).toContain("was sent, but whether it took effect could not be checked");
+  });
+
+  it("marks a dry run in its report", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    render(<UndoDialog merge={null} initialRun={{ ...done, mode: "dry_run", outcome: "simulated" }} onClose={vi.fn()} />);
+    expect(screen.getByTestId("undo-headline").textContent).toBe("Simulated undo completed");
+    expect(document.body.textContent).toContain("dry run, nothing was sent to Immich");
+  });
+
+  it("closes a report with no undo started by this dialog as null", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const onClose = vi.fn();
+    render(<UndoDialog merge={null} initialRun={done} onClose={onClose} />);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledWith(null);
+  });
+});

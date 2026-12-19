@@ -10,18 +10,19 @@ Its every write is preceded by a journal row and followed by a re-read of Immich
 
 import threading
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Collection, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, ClassVar, Literal, Protocol
+from typing import Any, ClassVar, Literal, Protocol, TypeVar
 
 from immich_people_merge import state
 from immich_people_merge.immich_client import BulkIdResult, ImmichError, check_uuid, has_permission
 from immich_people_merge.tested_versions import write_refusal
-from immich_people_merge.workbench import MergeFace, MergePerson, Workbench
+from immich_people_merge.workbench import MergeFace, MergePerson, MergeView, Workbench
 
 Mode = Literal["live", "dry_run"]
+_T = TypeVar("_T")
 FACE_GROUP = 50
 PAYLOAD_VERSION = 2
 # Reasons a requested id was not sent.
@@ -230,6 +231,166 @@ class Run(ABC):
             self._error = text if self._error is None else f"{self._error}; then {text}"
 
 
+class Closable(Protocol):
+    """What a run's executor gives the journal start."""
+
+    def close(self) -> None:
+        """Release resources."""
+        ...
+
+
+@dataclass(frozen=True)
+class FaceSend:
+    """What sending a group of faces left: the faces whose write was sent, the failure that ended it, and its kind."""
+
+    sent: list[str]
+    error: str | None
+    hard: bool
+
+
+class JournaledRun(Run):
+    """A run whose every write is journaled as in flight before it is sent, which a crash then reads back.
+
+    It holds the ids being sent, those of them not yet sent, and every id the run has settled.
+    A kind gives the failure record and the remainder of an interrupted run in `_failed_with` and `_skip_rest`.
+    """
+
+    def __init__(
+        self,
+        *,
+        journal_id: int,
+        started_at: str,
+        mode: Mode,
+        config_dir: Path,
+        anchor_id: str,
+        workbench: Workbench,
+        settled: Collection[str] = (),
+    ) -> None:
+        super().__init__(journal_id=journal_id, started_at=started_at, mode=mode, config_dir=config_dir)
+        self._anchor_id = anchor_id
+        self._workbench = workbench
+        self._in_flight: list[dict[str, str]] = []
+        self._unsent: set[str] = set()
+        self._settled: set[str] = set(settled)
+
+    @abstractmethod
+    def _failed_with(self, item_id: str, kind: str, error: str) -> None:
+        """Record a failure for an item and settle it."""
+
+    @abstractmethod
+    def _skip_rest(self, reason: str) -> None:
+        """Record every item not yet settled as not attempted, with the reason."""
+
+    def _flight(self) -> list[dict[str, str]]:
+        """The ids whose write may have reached Immich: those in flight that were sent."""
+        with self._lock:
+            return [item for item in self._in_flight if item["id"] not in self._unsent]
+
+    def _save(self, flight: list[dict[str, str]] | None = None) -> None:
+        """Write the results with the given in-flight ids, or the current ones."""
+        with self._lock:
+            flight = list(self._in_flight) if flight is None else flight
+        state.save_merge_results(self._config_dir, self.journal_id, {**self.results(), "in_flight": flight})
+
+    def _begin_write(self, items: list[dict[str, str]]) -> None:
+        """Journal the ids about to be sent as in flight, and only then hold them in memory as in flight and unsent.
+
+        A face group journals its faces before its first request, so it costs one write, not one per face.
+        A crash may then list a face never sent as in flight, but never lists a face that was sent as unsent.
+        """
+        self._save(items)
+        with self._lock:
+            self._in_flight = items
+            self._unsent = {item["id"] for item in items}
+
+    def _mark_sent_all(self) -> None:
+        with self._lock:
+            self._unsent = set()
+
+    def _mark_sent(self, item_id: str) -> None:
+        """Count one id as sent; the journal already lists it as in flight."""
+        with self._lock:
+            self._unsent.discard(item_id)
+
+    def _land(self) -> None:
+        """Clear the in-flight ids once each is settled, so the final results list none."""
+        with self._lock:
+            self._in_flight = []
+            self._unsent = set()
+
+    def _land_saved(self) -> None:
+        """Clear the in-flight ids once each is settled, and journal that."""
+        self._land()
+        self._save()
+
+    def _read_anchor(self, faces: Sequence[str] = (), *, every_face: bool = False) -> MergeView:
+        """Re-read the anchor and the given faces in one step; the run ends where the anchor no longer exists.
+
+        Immich makes the first id that passes its access check the target, so a missing anchor is never sent.
+        `every_face` reads each face of the anchor too, including those the store leaves out.
+        """
+        view = self._workbench.merge_view(
+            [self._anchor_id], faces, every_face_of=[self._anchor_id] if every_face else ()
+        )
+        if self._anchor_id not in view.people:
+            raise Halt("failed", ANCHOR_GONE, "The anchor person no longer exists in Immich")
+        return view
+
+    def _write_once(self, item: dict[str, str], send: Callable[[], _T]) -> _T:
+        """Journal one write as in flight, mark it sent, and send it.
+
+        The call's own error propagates for the caller to record.
+        """
+        self._begin_write([item])
+        self._mark_sent_all()
+        return send()
+
+    def _settle_in_flight(self, error: Exception) -> None:
+        """Fail the ids in flight that were sent and are not settled, as unverified, and clear the in-flight ids."""
+        with self._lock:
+            flight, self._in_flight = self._in_flight, []
+            unsent = self._unsent
+        for item in flight:
+            with self._lock:
+                skip = item["id"] in self._settled or item["id"] in unsent
+            if not skip:
+                self._failed_with(item["id"], item["kind"], f"unverified: {error}")
+
+    def _halted(self, reason: str) -> None:
+        self._skip_rest(reason)
+        self._land()
+
+    def _crashed(self, error: Exception) -> None:
+        self._settle_in_flight(error)
+        self._skip_rest(EARLIER_FAILURE)
+        self._land()
+
+    def _send_faces(self, target_id: str, faces: list[str], reassign: Callable[[str, str], object]) -> FaceSend:
+        """Journal a group of faces as in flight and put each on the person, one at a time, in order.
+
+        A failure Immich answered ends the group as a hard one and records the face as failed.
+        A transport error may still have reached Immich, so that face counts as sent and the caller's re-read decides.
+        """
+        self._begin_write([{"id": face, "kind": "face"} for face in faces])
+        sent: list[str] = []
+        send_error: str | None = None
+        hard = False
+        for face in faces:
+            self._mark_sent(face)
+            try:
+                reassign(target_id, face)
+            except ImmichError as error:
+                send_error = str(error)
+                if error.status is None:
+                    sent.append(face)
+                else:
+                    hard = True
+                    self._failed_with(face, "face", send_error)
+                break
+            sent.append(face)
+        return FaceSend(sent, send_error, hard)
+
+
 def held_document(kind: str, work: str, mode: Mode, started_at: str) -> dict[str, Any]:
     """What `RunManager.current` answers while work that is not a journaled run holds the slot.
 
@@ -294,7 +455,7 @@ def _initial_results(people: int, faces: int, chunk_size: int, not_attempted: li
     return {**document, "in_flight": []}
 
 
-class MergeRun(Run):
+class MergeRun(JournaledRun):
     """One merge request executing on a background thread."""
 
     kind: ClassVar[str] = state.MERGE_KIND
@@ -314,23 +475,24 @@ class MergeRun(Run):
         workbench: Workbench,
         config_dir: Path,
     ) -> None:
-        super().__init__(journal_id=journal_id, started_at=started_at, mode=mode, config_dir=config_dir)
-        self._anchor_id = anchor_id
+        super().__init__(
+            journal_id=journal_id,
+            started_at=started_at,
+            mode=mode,
+            config_dir=config_dir,
+            anchor_id=anchor_id,
+            workbench=workbench,
+            settled={item["id"] for item in not_attempted},
+        )
         self._people = list(people)
         self._faces = list(faces)
         self._chunk_size = chunk_size
         self._executor = executor
-        self._workbench = workbench
         self._done = {"people_merged": 0, "faces_assigned": 0}
         self._chunk = {"index": 0, "count": _chunk_count(len(self._people), chunk_size)}
         self._merged: list[dict[str, str]] = []
         self._failed: list[dict[str, str]] = []
         self._not_attempted: list[dict[str, str]] = list(not_attempted)
-        # The ids of the write being sent, saved so a crash leaves a record of what may have reached Immich.
-        self._in_flight: list[dict[str, str]] = []
-        # The in-flight ids whose write has not been sent, which a failure leaves untouched in Immich.
-        self._unsent: set[str] = set()
-        self._settled: set[str] = {item["id"] for item in not_attempted}
 
     def results(self) -> dict[str, Any]:
         """The part of the state document that the journal also stores."""
@@ -346,8 +508,8 @@ class MergeRun(Run):
             )
 
     def _fields(self) -> dict[str, Any]:
+        in_flight = self._flight()
         with self._lock:
-            in_flight = [item for item in self._in_flight if item["id"] not in self._unsent]
             held = {item["id"] for item in in_flight} | self._settled
             unsent = [
                 {"id": item.id, "kind": kind}
@@ -361,13 +523,17 @@ class MergeRun(Run):
             "in_flight": in_flight,
             "unsent": unsent,
             "people": _people_summary(self._people),
+            "payload_version": PAYLOAD_VERSION,
+            "undo_run_id": self._undo_run_id(),
         }
 
-    def _save(self, flight: list[dict[str, str]] | None = None) -> None:
-        """Write the results with the given in-flight ids, or the current ones."""
+    def _undo_run_id(self) -> int | None:
+        """The live undo run of this merge, which only a finished merge can have."""
         with self._lock:
-            flight = list(self._in_flight) if flight is None else flight
-        state.save_merge_results(self._config_dir, self.journal_id, {**self.results(), "in_flight": flight})
+            finished = self._outcome is not None
+        if not finished:
+            return None
+        return state.undo_run_for_merge(self._config_dir, self.journal_id, state.MERGE_UNDO_KIND)
 
     def _record(self, bucket: list[dict[str, str]], item_id: str, kind: str, key: str, value: str | None) -> None:
         entry = {"id": item_id, "kind": kind}
@@ -390,29 +556,8 @@ class MergeRun(Run):
             partial = bool(self._failed or self._not_attempted)
         return "partial" if partial else ("simulated" if self._mode == "dry_run" else "completed")
 
-    def _halted(self, reason: str) -> None:
-        self._skip_rest(reason)
-        self._land()
-
-    def _crashed(self, error: Exception) -> None:
-        with self._lock:
-            flight, self._in_flight = self._in_flight, []
-        for item in flight:
-            with self._lock:
-                skip = item["id"] in self._settled or item["id"] in self._unsent
-            if not skip:
-                self._failed_with(item["id"], item["kind"], f"unverified: {error}")
-        self._skip_rest(EARLIER_FAILURE)
-        self._land()
-
     def _close(self) -> None:
         self._executor.close()
-
-    def _land(self) -> None:
-        """Clear the in-flight ids once each is settled, so the final results list none."""
-        with self._lock:
-            self._in_flight = []
-            self._unsent = set()
 
     def _skip_rest(self, reason: str) -> None:
         for person in self._people:
@@ -423,31 +568,7 @@ class MergeRun(Run):
                 self._record(self._not_attempted, face.id, "face", "reason", reason)
 
     def _require_anchor(self, faces: list[str] | None = None) -> dict[str, MergeFace]:
-        """Immich makes the first id that passes its access check the target, so a missing anchor is never sent."""
-        view = self._workbench.merge_view([self._anchor_id], faces or [])
-        if self._anchor_id not in view.people:
-            raise Halt("failed", ANCHOR_GONE, "The anchor person no longer exists in Immich")
-        return view.faces
-
-    def _begin_write(self, items: list[dict[str, str]]) -> None:
-        """Journal the ids about to be sent as in flight, and only then hold them in memory as in flight and unsent.
-
-        A face group journals its loose faces before its first request, so it costs one write, not one per face.
-        A crash may then list a face never sent as in flight, but never lists a face that was sent as unsent.
-        """
-        self._save(items)
-        with self._lock:
-            self._in_flight = items
-            self._unsent = {item["id"] for item in items}
-
-    def _mark_sent_all(self) -> None:
-        with self._lock:
-            self._unsent = set()
-
-    def _mark_sent(self, item_id: str) -> None:
-        """Count one id as sent; the journal already lists it as in flight."""
-        with self._lock:
-            self._unsent.discard(item_id)
+        return self._read_anchor(faces or []).faces
 
     def _execute(self) -> None:
         size = self._chunk_size
@@ -514,8 +635,7 @@ class MergeRun(Run):
             else:
                 hard = True
                 self._failed_with(person.id, "person", send_error or f"verification failed: {problem}")
-        with self._lock:
-            self._in_flight = []
+        self._land()
         self._save()
         with self._lock:
             failures = any(item["kind"] == "person" for item in self._failed)
@@ -531,24 +651,9 @@ class MergeRun(Run):
                 self._record(self._not_attempted, face.id, "face", "reason", ASSIGNED_SINCE)
             else:
                 loose.append(face)
-        self._begin_write([{"id": face.id, "kind": "face"} for face in loose])
-        sent: list[MergeFace] = []
-        send_error: str | None = None
-        hard = False
-        for face in loose:
-            self._mark_sent(face.id)
-            try:
-                self._executor.reassign_face(self._anchor_id, face.id)
-            except ImmichError as error:
-                send_error = str(error)
-                if error.status is None:
-                    # A transport error may still have reached Immich, so the re-read decides.
-                    sent.append(face)
-                else:
-                    hard = True
-                    self._failed_with(face.id, "face", send_error)
-                break
-            sent.append(face)
+        outcome = self._send_faces(self._anchor_id, [face.id for face in loose], self._executor.reassign_face)
+        sent = loose[: len(outcome.sent)]
+        send_error, hard = outcome.error, outcome.hard
         if self._mode == "dry_run":
             for face in sent:
                 self._merged_ok(face.id, "face")
@@ -569,8 +674,7 @@ class MergeRun(Run):
                     self._failed_with(face.id, "face", "verification failed: the face is not on the anchor")
                 else:
                     self._merged_ok(face.id, "face")
-        with self._lock:
-            self._in_flight = []
+        self._land()
         self._save()
         if hard:
             raise Halt("failed", EARLIER_FAILURE, send_error)
@@ -609,6 +713,49 @@ class MergeEnvironment:
     live_executor: Callable[[], MergeExecutor]
     server_version: Callable[[], str | None]
     allow_untested_version: bool
+
+    def gate(
+        self, *, dry_run: bool, needs: Sequence[str], downgrades: Sequence[str], subject: str, purpose: str
+    ) -> Mode:
+        """Decide whether a request runs live, or raise `RunRefused` before anything is journaled.
+
+        The `dry_run` setting makes it a dry run.
+        Otherwise unreadable permissions refuse with 403, as does a key lacking a permission of `needs`.
+        A key lacking one of `downgrades` makes it a dry run instead, which no version refuses.
+        A live run is then refused on a version outside the tested range, unless that is allowed.
+        `subject` and `purpose` word the refusals.
+        """
+        if dry_run:
+            return "dry_run"
+        permissions = self.permissions()
+        if permissions is None:
+            raise RunRefused(403, f"The API key's permissions could not be read, so whether it {subject} is unknown")
+        if any(not has_permission(permissions, name) for name in downgrades):
+            return "dry_run"
+        missing = [name for name in needs if not has_permission(permissions, name)]
+        if missing:
+            raise RunRefused(403, f"The API key lacks {', '.join(missing)}, which {purpose} needs")
+        refusal = write_refusal(self.server_version, self.allow_untested_version)
+        if refusal is not None:
+            raise RunRefused(403, refusal)
+        return "live"
+
+
+def start_journal(
+    config_dir: Path,
+    executor: Closable,
+    anchor_id: str,
+    payload: dict[str, Any],
+    mode: Mode,
+    results: dict[str, Any],
+    kind: str,
+) -> tuple[int, str]:
+    """Journal a run before it starts, and close its executor where the journal cannot be written."""
+    try:
+        return state.start_merge(config_dir, anchor_id, payload, mode, results, kind)
+    except BaseException:
+        executor.close()
+        raise
 
 
 @dataclass(frozen=True)
@@ -748,8 +895,17 @@ def _merge_document(config_dir: Path, row: dict[str, Any], detail: bool) -> dict
         "error": results.get("error"),
         "in_flight": results.get("in_flight", []),
         "unsent": results.get("unsent", []),
-        **({"people": state.get_merge_people(config_dir, row["journal_id"])} if detail else {}),
+        "undo_run_id": state.undo_run_for_merge(config_dir, row["journal_id"], state.MERGE_UNDO_KIND),
+        **_payload_fields(config_dir, row["journal_id"], detail=detail),
     }
+
+
+def _payload_fields(config_dir: Path, journal_id: int, *, detail: bool) -> dict[str, Any]:
+    """The fields only a journal payload holds, which a history listing leaves out."""
+    if not detail:
+        return {}
+    payload = state.get_merge_payload(config_dir, journal_id)
+    return {"people": state.payload_people(payload), "payload_version": state.payload_version(payload)}
 
 
 MERGE = RunKind(MergeRun.kind, _merge_document, state.sweep_merge)
@@ -782,22 +938,13 @@ class MergeManager:
         A live run reads the version at its start, never cached, so a restart of the stack costs nothing.
         """
         dry_run, chunk_size = self._env.settings()
-        mode: Mode = "dry_run" if dry_run else "live"
-        if mode == "live":
-            permissions = self._env.permissions()
-            if permissions is None:
-                raise RunRefused(
-                    403,
-                    "The API key's permissions could not be read, so whether it holds person.merge is unknown",
-                )
-            if not has_permission(permissions, "person.merge"):
-                mode = "dry_run"
-            elif faces and not has_permission(permissions, "face.update"):
-                raise RunRefused(403, "The API key lacks face.update, which assigning faces needs")
-        if mode == "live":
-            refusal = write_refusal(self._env.server_version, self._env.allow_untested_version)
-            if refusal is not None:
-                raise RunRefused(403, refusal)
+        mode = self._env.gate(
+            dry_run=dry_run,
+            needs=["face.update"] if faces else [],
+            downgrades=["person.merge"],
+            subject="holds person.merge",
+            purpose="assigning faces",
+        )
         view = self._workbench.merge_view([anchor, *people], faces, every_face_of=people)
         if anchor not in view.people:
             raise RunRefused(404, f"{anchor} is not in the face store")
@@ -829,18 +976,15 @@ class MergeManager:
             "not_attempted": skipped,
         }
         executor: MergeExecutor = self._env.live_executor() if mode == "live" else DryRunExecutor()
-        try:
-            journal_id, created = state.start_merge(
-                self._env.config_dir,
-                anchor,
-                payload,
-                mode,
-                _initial_results(len(eligible_people), len(eligible_faces), chunk_size, skipped),
-                MergeRun.kind,
-            )
-        except BaseException:
-            executor.close()
-            raise
+        journal_id, created = start_journal(
+            self._env.config_dir,
+            executor,
+            anchor,
+            payload,
+            mode,
+            _initial_results(len(eligible_people), len(eligible_faces), chunk_size, skipped),
+            MergeRun.kind,
+        )
         return MergeRun(
             journal_id=journal_id,
             started_at=created,
