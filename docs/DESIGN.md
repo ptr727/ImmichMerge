@@ -282,12 +282,13 @@ One container, one process.
 | `state` | exists | SQLite `state.db` creation and schema-versioned migrations |
 | `fingerprint` | exists | The stable hash a write's confirmation compares: the settings write's over the config read, and the Orientation tab's over an asset's edit list (section 14) |
 | `immich_schema` | exists | The only module containing SQL. Names every table and column read, checks on request that each exists, and reports counts. It also holds the face, count, assignment, people, and person-faces queries that `postgres_source` runs, all scoped to one owner. The Orientation tab's image, edit, and face count reads live there too, scoped the same way. The CLIP detector's `smart_search` count, training sample, model-check sample, and stage-1 reads live there as well (section 14). The schema check and `postgres_source` both read through the read-only session it opens. |
-| `immich_client` | exists | REST client: server version, current user, key permissions, admin config, user preferences, and queues, plus `merge_people`, `reassign_face`, and `asset_image` with a streaming variant. It also holds the Orientation tab's calls: an asset's edits read, replaced, and cleared, the face detection request, and smart search. A second client there calls Immich's machine-learning service for the CLIP detector, with no key (section 14, CLIP Detector). Each id it puts in a path is checked where it enters. `merge` checks a merge's ids as UUIDs, and an asset route serves only a face store asset or an asset in the orientation queue. |
+| `immich_client` | exists | REST client: server version, current user, key permissions, admin config, user preferences, and queues. It also makes the writes of a merge and an undo, `merge_people`, `reassign_face`, `create_person`, `update_person`, and `delete_person`, and reads `asset_image` with a streaming variant. It also holds the Orientation tab's calls: an asset's edits read, replaced, and cleared, the face detection request, and smart search. A second client there calls Immich's machine-learning service for the CLIP detector, with no key (section 14, CLIP Detector). Each id it puts in a path is checked where it enters. `merge` checks a merge's ids as UUIDs, and an asset route serves only a face store asset or an asset in the orientation queue. |
 | `api` | exists | FastAPI routes: `/healthz`, `/api/status`, `/api/settings`, the `/api/face-settings` routes, the workbench routes, the merge routes, and the `/img` routes (HTTP API below), then the built frontend |
 | `face_settings` | exists | The Face Settings explorer (section 6): the covered settings and their text, the document the page shows, and the gated one-field write |
 | `face_store` | exists | Embeddings in memory as one L2-normalized float32 matrix (N x D, with D taken from the data and 512 in Immich today). The matrix is indexed by face id, with per-face asset id, person id, and box alongside. A `FaceSource` protocol has a `FixtureSource` for tests and the Postgres source below, so most tests need no database. The store adopts a float32 C-contiguous matrix as it is, with spare rows after the used ones. New faces are appended into the spare rows, and vanished faces are swap-removed. The last used row moves into the gap across every per-row array. |
 | `postgres_source` | exists | `PostgresSource(url, owner)`, where the owner is a UUID or a resolver that runs inside the load, the production `FaceSource`. It holds the binary `COPY` reader and the preallocated matrix the faces land in, and it runs the queries in `immich_schema` over a read-only session. |
 | `candidates` | exists | The candidate engine (below) |
+| `undo` | exists | The undo of a live merge (Undo Flow). `classify` reads a merge's journal entry against Immich as it is now. `UndoRun` is the journal-first run that recreates each person and moves its faces back. It also releases loose faces through a holding person and restores the anchor. `UndoManager` checks and journals one. `UndoExecutor` is satisfied by `ImmichClient` for a live run and by `DryRunUndoExecutor` for a dry one |
 | `merge` | exists | The run machinery every run kind shares (section 14, Apply). `Run` is a run on a background thread with Stop and its state document. `RunKind` says how a kind's journal rows read and how the startup sweep closes them. `RunManager` holds one run of any kind at a time, the run reads, and the startup sweep. Work that is not a run, such as the face detection request, can hold its slot too. The merge flow is built on it. Its `MergeExecutor` protocol is satisfied by `ImmichClient` for a live run and by `DryRunExecutor` for a dry one. `MergeManager` validates and classifies a merge, and `MergeRun` is the journal-first merge run, with chunking and verification |
 | `workbench` | exists | The face store, its source, and the candidate engine behind one lock. It holds the load state and the reads the API serializes: people, a person's faces, an asset's faces, and candidate search. Every re-read of assignments also brings the face set up to date. |
 | `media` | exists | Face crops cut from Immich previews and the disk cache that holds them |
@@ -674,10 +675,11 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `GET /api/candidates?anchor=&cap=` | The engine's result for the anchor. `cap` defaults to `default_distance_cap` and an explicit one outside 0 to 1 answers 422. The document holds `anchor_id`, `cap`, `method`, `anchor_faces`, `candidate_faces`, `survivors`, `seconds`, `assignment_generation`, and `candidates`. Each is as in the candidate engine's output with ISO 8601 dates, including `in_cap_distances` and `known_companions`. |
 | `GET /api/assets/{id}/faces` | `{asset_id, photo_date, edited, edits_key, faces}`. `edited` says the verify views show the edited preview, which they do for any asset with an edit. `edits_key` is a fingerprint of the asset's edit list, empty for none. Each face has its box, image size, person id, name, and hidden flag. It has `box_edited` too, true for a box in the edited preview's space. And it has `view_box`, the box on the shown preview. That box is clipped to it and null where nothing is left. `view_width` and `view_height` give that preview's size (Images) |
 | `POST /api/merge` | Starts a merge run (Merge Flow). The body is the JSON model `{anchor_id, person_ids, face_ids}`, and the answer is 202 with the run's state document. 422 for an invalid request and 404 when the anchor is gone. 403 when a live request meets a key whose permissions Immich does not report, or an untested Immich version (Compatibility Rules item 6). 403 too when one with faces meets a key lacking `face.update`. 409 while a run of any kind is active, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails. |
+| `POST /api/merge/{run_id}/undo` | Body `{}`. Starts an undo of the live merge with that journal id (Undo Flow), and answers 202 with the undo run's state document, of kind `merge_undo`. 404 for an id that is not a merge, and 422 for a dry-run merge. 403 when a live undo meets an untested Immich version or a key whose permissions Immich does not report. 403 too for a key lacking `person.create`, `person.update`, `face.update`, or `person.delete`. 409 for an anchor that no longer exists or a merge that already has an undo. 409 too for an active run of any kind, and 503 until the store is ready. |
 | `GET /api/merge/current` | The active run's state document, whatever its kind, or the held document while the face detection request holds the slot (section 14), else 404 |
 | `GET /api/merge/{run_id}` | A run's state document, of any kind, from memory for a run started since the process began and else from the journal. 404 for an unknown id. |
 | `POST /api/merge/{run_id}/stop` | Body `{}`. Asks the run to stop after its current chunk or face group, or a run of another kind after its current item. It answers the state document, which a finished run answers unchanged. 404 for an unknown id. |
-| `GET /api/merges?limit=&kind=` | Journal rows of one kind newest first as state documents, `limit` 1 to 500 with a default of 50, with no payload. `kind` defaults to `merge`, and a kind the tool does not run answers 422 |
+| `GET /api/merges?limit=&kind=` | Journal rows of one kind newest first as state documents, `limit` 1 to 500 with a default of 50, with no payload. `kind` defaults to `merge`, and a kind the tool does not run answers 422. `merge_undo` lists the undo runs of merges |
 | `GET /img/face/{faceId}?s=` | The face crop. `s` is 160 or 320 and any other value answers 422. |
 | `GET /img/asset/{assetId}?size=&edited=` | The asset proxy. `size` is `preview` or `fullsize`, and `edited` is a bool that defaults to false. |
 | `/api/orientation/...` | The Orientation tab's routes (section 14, State and Routes) |
@@ -725,6 +727,10 @@ Production wiring uses `PostgresSource` once a database URL, an Immich URL, and 
   `userPreference.read` shows the key owner's People preferences, and `userPreference.update` changes them.
   `asset.download` is needed only for original-resolution zoom, because `size=fullsize` may redirect to the `original` route.
   A key with `person.merge` but not `face.update` can merge people while loose faces stay view-only, and the UI says so.
+- **Main key permissions for undoing a merge:**
+  `person.create` recreates a person, `person.update` sets its fields and feature face, and `face.update` moves its faces back.
+  `person.delete` deletes the holding person that returns loose faces to unassigned.
+  A key lacking any of the four is refused with 403 naming it, before anything is journaled.
 - **Main key permissions for the Orientation tab:**
   `asset.edit.get` reads an asset's edits, and `asset.edit.create` writes them.
   `asset.edit.delete` removes an asset's only edit, which a turn back to 0 or an undo can need.
@@ -1082,7 +1088,7 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
    The feature face asset id comes from the same person query.
    For each loose face it holds its id and asset id.
    It also holds the ids that were not attempted with their reasons.
-   This is the recovery record and the basis for future undo.
+   This is the recovery record and the basis for undo (Undo Flow below).
    `results_json` holds what the run has done so far.
    It is rewritten before and after every chunk, listing the ids about to be sent as in flight.
    A face group is rewritten before its first face request, listing its loose faces as in flight, and again after its re-read.
@@ -1145,7 +1151,9 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
    A banner above the grid then states the result ("Merged 37 people and 12 faces into the anchor", "Simulated: ...", or "Merge stopped: 50 of 120 people merged"), with "View report" and a dismiss button.
    A completed or simulated result names the anchor the run recorded, even when a reattached run ends while another anchor is open.
    A partial, failed, stopped, or interrupted outcome uses the attention style, and the banner stays until it is dismissed or the anchor changes.
-   The Status page lists the ten newest runs from `GET /api/merges?limit=10` with time, anchor, mode, outcome, and counts, and a click opens that report read-only.
+   The Status page lists the ten newest runs, merges and undo runs together, with time, anchor, mode, outcome, and counts.
+   It reads `GET /api/merges?limit=10` and the same with `kind=merge_undo`, and a click opens that report read-only.
+   A merge's report offers its undo (Undo Flow).
    The journal records the outcome, which is the first rule that applies:
 
    | Outcome | When |
@@ -1156,6 +1164,111 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
    | `partial` | One of two causes. Immich reported an id as failed and the re-read agrees with the rest, which stops the run. Or some requested ids were not attempted because they were gone or assigned |
    | `simulated` | A dry run with nothing failed or not attempted |
    | `completed` | A live run with nothing failed or not attempted |
+
+### Undo Flow
+
+An undo replays a live merge's journal entry in reverse, as a run of its own kind, `merge_undo`, with its own row in `merge_journal`.
+Immich offers no call that undoes a merge.
+The run recreates each merged person and moves its recorded faces back, one call at a time.
+It is not atomic, and a partial undo is journaled and reported like a partial merge.
+The kind is named `merge_undo` because the Orientation tab already runs a kind named `undo`.
+
+1. **Starting.**
+   The report of a live merge shows "Undo this merge", both for a run that just finished and for one opened from the Status page's history.
+   The button is absent for a dry run, for a run still going, and for a merge that already has an undo.
+   The merge's state document says so with `undo_run_id`, the journal id of its live undo run or null, and `payload_version`.
+   The button opens a confirmation that states the counts the merge moved and that each restored person gets a new id.
+   It also states what a version 1 journal cannot restore.
+   Confirming posts `POST /api/merge/{run_id}/undo`, and the dialog follows the run as a merge's does, with Stop, a progress view, and a report.
+2. **Refusals come before anything is journaled.**
+   A request for an id that is not a merge row answers 404, and one for a dry-run merge answers 422, since it moved nothing.
+   A merge that has a live undo answers 409 naming that run, and one still running answers 409.
+   A run of any kind that is active answers 409, the same as for a merge.
+   With `dry_run` off, the key's permissions are read.
+   Unreadable permissions answer 403.
+   A key lacking any of `person.create`, `person.update`, `face.update`, and `person.delete` answers 403 naming the missing ones.
+   An undo has no counterpart to a merge key that lacks `person.merge`, so a missing permission never downgrades it to a dry run.
+   The version gate is then the live merge's.
+   A version outside the tested range, or one that cannot be read, answers 403 unless `PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true`.
+   With `dry_run` set the run is a dry run.
+   It writes nothing to Immich, answers success for every write, and gives each created person a synthetic id.
+   Its outcome is `simulated`, and it is not refused on any version.
+   A dry-run undo moved nothing, so it does not count as the merge's undo, and a live one can follow it.
+3. **The merge's journal entry is classified before any write.**
+   Assignments are re-read, and each person the merge recorded is checked first.
+   A person whose old id still exists in Immich was never merged, and is skipped with reason `not_merged`.
+   Each face of a person that is gone is then one of these:
+   - On the anchor now, so it is restored.
+   - On another person or unassigned now, so it is skipped with `moved_since`.
+   - Not placed by the re-read, so it is skipped with `unverifiable`.
+     The store leaves out some faces that Immich holds, such as hidden ones.
+     A face that is neither on the anchor nor in the store may be deleted, or may be one of those.
+   The safety rule is that a face is sent only when a re-read shows it on the anchor at that moment.
+   A face the re-read cannot place is never sent.
+   The re-read is repeated before each group of faces, so a face moved after the classification is skipped then.
+   A person with no face to restore is not recreated, with reason `nothing_to_restore`, so an undo never creates an empty person.
+   A loose face of the merge is restored when it is on the anchor now.
+   One that is unassigned now was never assigned, and is skipped as `not_merged`.
+   One on another person is `moved_since`, and one the store no longer holds is `gone`.
+   An anchor that no longer exists answers 409.
+4. **The journal entry is written first.**
+   The row's `payload_json` holds `payload_version`, which is 1 for an undo, and the merge's id and payload version.
+   It holds the anchor id and the classified plan.
+   The plan lists each person to restore with its old id and the fields to restore.
+   It lists the person's faces to restore, and its skipped faces with their reasons.
+   It lists the people skipped, the loose faces to restore and those skipped, and what the anchor's own restore may do.
+   `results_json` is rewritten before and after every write, so a crash never names a sent write as unsent.
+   Each created person's new id is recorded the moment its create returns.
+   A face group is journaled as in flight before its first request, as a merge's is.
+   The holding person's id is recorded as soon as it exists, and whether it was deleted.
+   The startup sweep sets an unfinished undo row to `interrupted` and keeps its results.
+   The outcomes are the merge's: `completed`, `partial`, `failed`, `stopped`, `simulated`, and `interrupted`.
+   A run is `partial` when a write failed or an id was not attempted.
+   It is `partial` too when a face was skipped for a reason other than `not_merged`, or the holding person was not deleted.
+5. **People go first, one at a time.**
+   For each person, `POST /people` sends the name, birth date, hidden flag, favorite flag, and color, and the new id is journaled.
+   A version 1 journal holds the name and the hidden flag alone, so only those are sent.
+   The person's faces then move back with `PUT /faces/{newPersonId}` and `{"id": faceId}`, in groups of 50.
+   A re-read after each group must show every sent face on the new person and off the anchor, and a mismatch stops the run.
+   Then `PATCH /people/{newId}` sets `featureFaceAssetId` from the recorded asset id, only when the recorded feature face is among the faces restored.
+   A re-read checks that the person's feature face is the recorded one.
+   A feature face that fails to restore is recorded and does not stop the run.
+   A create or a face move that Immich refuses stops the run as `failed`, with the rest not attempted for `earlier_failure`.
+   Stop is checked between people and between face groups.
+   It is not checked before a person's first group, so a stop never leaves a person created and empty.
+6. **Loose faces return to unassigned through a holding person.**
+   No Immich call returns one face to unassigned.
+   Deleting a person leaves its faces unassigned, since the group's reference in each face is set to null on delete.
+   The run creates one hidden person named "ImmichPeopleMerge undo holding" and journals its id.
+   It moves the loose faces to it in groups of 50 with the same verification.
+   It then calls `DELETE /people/{id}`, which needs `person.delete`, and re-reads.
+   Each face must now be unassigned and still exist, and the holding person must be gone.
+   A stop or a failure during the moves still deletes the holding person, so the faces moved so far are released.
+   A delete that fails, or that a re-read does not confirm, makes the outcome `partial`.
+   The report then names the holding person's id and says that an admin can delete it in Immich.
+7. **The anchor comes last.**
+   Its feature face is restored with `PATCH featureFaceAssetId` from the recorded asset id.
+   That happens when it differs now and the recorded face is still on the anchor.
+   Immich picks a random replacement when a feature face moves away.
+   Otherwise the status is `unchanged`, or `moved_since` when the face left.
+   A merge copies a source's name and birth date only where the anchor has none.
+   The undo therefore clears the anchor's name or birth date only in one case.
+   The journal's anchor had none, and the current value equals one a merged person had.
+   The status is `kept` where the anchor had its own, and `changed_since` where the value is no merged person's.
+   Clearing is one `PATCH` with an empty name and a null birth date, which Immich's update accepts at `v4.0.0` (`dtos/person.dto.ts`, `services/person.service.ts`).
+   A re-read then checks that they are cleared, and a field that is not is reported as failed.
+   A version 1 journal holds no anchor object, so none of the anchor's restores run, and the report says so.
+8. **The report** is the run's state document, and `GET /api/merge/{run_id}` serves it from memory or the journal.
+   It lists the restored people with the old id, the new id, the name, the faces restored, and the feature face's status.
+   It lists the skipped people and faces with a plain-word reason, the failed writes, and the ids not attempted.
+   It gives the anchor's three statuses, the holding person's id and whether it was deleted, and the loose faces released.
+   For a version 1 merge it lists what could not be restored.
+   That is the birth date, favorite flag, color, feature face, and the anchor's name and birth date.
+   The reasons are `not_merged`, `moved_since`, `unverifiable`, `nothing_to_restore`, `gone`, `stopped`, `anchor_gone`, and `earlier_failure`.
+   The Status page's history lists undo runs with the merges, newest first, each marked "Undo of merge N".
+   The merge's report then says which run undid it.
+   A new person has a new id, so anything outside the tool that pointed at the old id does not follow.
+   Immich's sharing rows on the deleted person are not restored.
 
 ### Quality Bar
 
@@ -1220,6 +1333,9 @@ It is torn down after the run.
 - **Covers:** the schema check and SQL against a real Immich schema, and ranking quality against the labels.
   It also covers the CLIP detector's `/ping` and `/predict` calls and its `smart_search` read (section 14, CLIP Detector).
   It also covers real merges through the real API, key-permission handling, the journal, and the settings write flow.
+  It also covers a merge of people and loose faces followed by its undo.
+  The check reads Immich's database for each recreated person's fields and faces and the anchor's faces.
+  It also reads the deleted holding person, and the loose faces left unassigned and still present.
   That flow writes a real config and real user preferences.
   It also covers the Orientation tab's apply and undo, with the direction Immich draws each turn in and the stored size it leaves (section 14).
 - **Version matrix:** the same run against each supported Immich version, the ones `tests/tier2/versions.json` lists.
@@ -1340,18 +1456,18 @@ No other operating system is required.
 
 ## 10. Future Features (Planned, Not in Version 1)
 
-- **Undo for merges.**
-  Replay a journal entry: create a person, restore its name, and move its recorded faces back.
-- **Persistent "not this person".**
+- **Undo for merges** ([#294](https://github.com/ptr727/ImmichPeopleMerge/issues/294)).
+  Built: see Undo Flow in section 7.
+- **Persistent "not this person"** ([#295](https://github.com/ptr727/ImmichPeopleMerge/issues/295)).
   Store rejected anchor and candidate pairs in `state.db` so they stay hidden across sessions.
-- **Unnamed duplicate groups.**
+- **Unnamed duplicate groups** ([#296](https://github.com/ptr727/ImmichPeopleMerge/issues/296)).
   A mode with no anchor that groups unnamed people resembling each other.
   A stranger split into many clusters is then merged or hidden in one action.
-- **Remove wrong faces.**
+- **Remove wrong faces** ([#297](https://github.com/ptr727/ImmichPeopleMerge/issues/297)).
   Review a person's outlier faces and move them out.
-- **"Also close to" warning.**
+- **"Also close to" warning** ([#298](https://github.com/ptr727/ImmichPeopleMerge/issues/298)).
   Show when a candidate is nearly as close to another named person.
-- **Login through Immich** and multi-user support.
+- **Login through Immich** and multi-user support ([#299](https://github.com/ptr727/ImmichPeopleMerge/issues/299)).
 
 ## 11. Implementation Phases
 

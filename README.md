@@ -139,6 +139,7 @@ The key belongs to your account, and the tool reads and merges that account's pe
 | `asset.read`, `asset.view` | Show the face crops and photos |
 | `person.merge` | Merges people. Without it every merge is a dry run |
 | `face.update` | Puts a loose face on a person. Without it loose faces are view-only |
+| `person.create`, `person.update`, `person.delete` | Undo a merge, together with `face.update`. Undo recreates each merged person, sets its fields, and deletes a temporary person that returns loose faces to unassigned. A key lacking any of the four is refused before anything changes |
 | `asset.download` | Zooms to the original resolution |
 | `asset.edit.get`, `asset.edit.create`, `asset.edit.delete` | Read, add, and remove the rotate edit of the Orientation tab. Without all three every fix and undo is a dry run |
 | `job.create` | Asks Immich to detect faces again on a photo the tool fixed. Without it that request is off |
@@ -197,6 +198,15 @@ Then set `"dry_run": false` in `config/settings.json`, which the tool creates th
 The file belongs to uid 1000, so edit it with `sudo` if that is not your user.
 A merge in Immich cannot be undone.
 The tool keeps a journal of every run, listed under Recent merges on the Status page.
+It can undo a live merge from that journal: open the merge's report and choose Undo this merge.
+Undo recreates each merged person with its name, birth date, favorite flag, color, and feature face, and moves its faces back.
+It returns the merge's loose faces to unassigned.
+Each restored person gets a new id.
+Anything outside the tool that pointed at the old one, such as a link or a person shared with another user, does not follow.
+A face that was moved or deleted since the merge is left where it is, and the report says why.
+A merge run by an earlier release did not record the birth date, favorite flag, color, or feature face.
+It did not record the anchor's own name and birth date either, so an undo of it cannot restore those.
+Undo needs `person.create`, `person.update`, `face.update`, and `person.delete`, and is refused on an Immich version outside the tested range, like a merge.
 
 ### Configuration
 
