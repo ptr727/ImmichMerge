@@ -19,7 +19,7 @@ interface ProgressProps<T extends { state: string; run_id: string }> {
   note: string;
 }
 
-// Polls a run while it runs and posts its stop; every run's progress view shares this, whatever the kind.
+// Polls a run while it runs and posts its stop. Every run's progress view shares this, whatever the kind.
 export function useStoppableRun<T extends { state: string }>(run: { state: string; run_id: string }, onState: (run: T) => void) {
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState<string | null>(null);
