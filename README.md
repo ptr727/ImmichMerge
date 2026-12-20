@@ -153,6 +153,10 @@ Add `adminConfig.update` only if you want the tool to change those settings.
 
 The tool changes no Immich setting, your People preferences included, until you tick "Allow this tool to change Immich settings" on its Settings page.
 A server setting that Immich's own config file manages stays read-only.
+The Settings page is one searchable column of folded sections: Immich server, your account, this tool, and recent changes.
+The write switch sits at the top, with what still blocks edits listed beside it.
+An edit is held as pending until you press Apply.
+Apply previews every pending change as `path: before -> after`, asks you to confirm, and then writes them together.
 
 ### 3. Prepare the Files
 
@@ -232,13 +236,15 @@ It also needs the admin API key, and machine learning and CLIP turned on in Immi
 Stop the tool while you upgrade Immich across a major version, and check the Status page once it is back.
 
 `settings.json` holds the tool's own settings.
-The tool applies a hand edit without a restart, and keeps the last good settings while the file cannot be read.
+Settings, This tool edits every field below, and the tool applies a hand edit without a restart too.
+It keeps the last good settings while the file cannot be read.
+A run that is already going keeps the dry run and chunk size it started with.
 
 | Field | Meaning | Default |
 | --- | --- | --- |
 | `dry_run` | Simulates merges, photo turns, and detection requests instead of sending them | `true` |
 | `default_distance_cap` | Initial distance cap for a candidate search, above 0 and at most 1 | `0.6` |
-| `merge_chunk_size` | People per merge call | `50` |
+| `merge_chunk_size` | People per merge call, from 1 to 500 | `50` |
 | `theme` | `dark` or `light` | `dark` |
 | `allow_immich_config_writes` | Lets the tool change Immich settings, set by the Settings page checkbox | `false` |
 

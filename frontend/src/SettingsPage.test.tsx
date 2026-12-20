@@ -26,6 +26,7 @@ const locked: FaceSetting = {
   ...base,
   key: "machineLearning.facialRecognition.maxDistance",
   title: "Maximum face distance",
+  meaning: "How far apart faces may be.",
   kind: "float",
   value: 0.5,
   default: 0.5,
@@ -39,6 +40,7 @@ const destructive: FaceSetting = {
   key: "user.faces.reset",
   scope: "user",
   title: "Reset people",
+  meaning: "Clears every person.",
   follow_up: "Reset all people.",
   destructive_follow_up: true,
   value: true,
@@ -50,7 +52,7 @@ const destructive: FaceSetting = {
 
 function document_(overrides: Partial<FaceSettingsDocument> = {}): FaceSettingsDocument {
   return {
-    settings: [base, locked, destructive],
+    settings: [base, second, locked, destructive],
     queues: [
       { name: "faceDetection", active: 1, waiting: 2, paused: false, running: false },
       { name: "facialRecognition", active: 0, waiting: 4, paused: false, running: false },
@@ -64,8 +66,23 @@ function document_(overrides: Partial<FaceSettingsDocument> = {}): FaceSettingsD
 
 const status = {
   tool: { settings_error: null },
-  settings: { allow_immich_config_writes: false },
+  settings: { allow_immich_config_writes: false, dry_run: true, merge_chunk_size: 50, default_distance_cap: 0.6, theme: "dark" },
 } as unknown as Status;
+
+const second: FaceSetting = {
+  ...base,
+  key: "machineLearning.facialRecognition.minScore",
+  title: "Minimum face score",
+  kind: "float",
+  minimum: 0.1,
+  maximum: 1,
+  value: 0.7,
+  default: 0.7,
+  meaning: "How sure a detection must be.",
+  follow_up: "Run face detection on all photos.",
+};
+
+const FACES = "machineLearning.facialRecognition.minFaces";
 
 type Handler = (body: unknown) => { status?: number; body: unknown };
 
@@ -99,17 +116,50 @@ afterEach(() => {
   window.location.hash = "";
 });
 
+const cardOf = (title: string) => screen.getByRole("heading", { name: title }).closest("section") as HTMLElement;
+
+const edit = (title: string, value: string) => fireEvent.change(within(cardOf(title)).getByLabelText("New value"), { target: { value } });
+
+const previewOf = (changes: { key: string; before: unknown; after: unknown; destructive?: boolean }[]) => () => ({
+  body: {
+    changes: changes.map((change) => ({
+      key: change.key,
+      path: change.key,
+      before: change.before,
+      after: change.after,
+      follow_up: "Run it again.",
+      destructive_follow_up: change.destructive === true,
+    })),
+    fingerprints: { admin: "fp1" },
+  },
+});
+
+const resultOf = (key: string, before: unknown, after: unknown, status = "verified", error: string | null = null) => ({
+  key,
+  path: key,
+  before,
+  after,
+  change_id: 1,
+  status,
+  error,
+  follow_up: "Run facial recognition on all faces now.",
+  destructive_follow_up: false,
+});
+
 describe("Settings page", () => {
-  it("renders value, default, source badge and the write block reason", async () => {
+  it("renders value, default, source badge and the write block reason as a visible notice", async () => {
     stub(document_());
     openSettings();
     const card = (await screen.findByRole("heading", { name: "Maximum face distance" })).closest("section") as HTMLElement;
     expect(within(card).getAllByText("0.5")).toHaveLength(2);
     expect(within(card).getByText("env")).toBeTruthy();
-    expect(within(card).getByText("Set by an environment variable, so it cannot be changed here.")).toBeTruthy();
-    expect(within(card).queryByRole("button", { name: "Preview change" })).toBeNull();
+    const notice = within(card).getByRole("note");
+    expect(notice.textContent).toContain("Set by an environment variable, so it cannot be changed here.");
+    expect(within(card).queryByLabelText("New value")).toBeNull();
     expect(screen.getByRole("heading", { name: "Immich server (all users)" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Your account" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "This tool" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Recent changes" })).toBeTruthy();
     expect(screen.getAllByText("On").length).toBeGreaterThan(0);
   });
 
@@ -118,56 +168,91 @@ describe("Settings page", () => {
     openSettings();
     await screen.findByRole("heading", { name: "Reset people" });
     expect(screen.getAllByText("Destructive")).toHaveLength(1);
-    const card = screen.getByRole("heading", { name: "Reset people" }).closest("section") as HTMLElement;
-    expect(within(card).getByText("Destructive")).toBeTruthy();
+    expect(within(cardOf("Reset people")).getByText("Destructive")).toBeTruthy();
   });
 
-  it("previews, then applies with the fingerprint and shows the follow-up", async () => {
+  it("holds an edit as pending, then previews, confirms and applies the batch", async () => {
     const changes: ChangeRecord[] = [];
     const calls = stub(document_(), {
-      "POST /api/face-settings/preview": () => ({
-        body: { key: base.key, value: 5, changes: [{ path: "machineLearning.facialRecognition.minFaces", before: 3, after: 5 }], fingerprint: "fp1" },
-      }),
+      "POST /api/face-settings/preview": previewOf([{ key: FACES, before: 3, after: 5 }, { key: second.key, before: 0.7, after: 0.8, destructive: true }]),
       "POST /api/face-settings/apply": () => ({
-        body: { key: base.key, before: 3, after: 5, change_id: 1, follow_up: "Run facial recognition on all faces now." },
+        body: { results: [resultOf(FACES, 3, 5), resultOf(second.key, 0.7, 0.8)] },
       }),
     }, changes);
     openSettings();
-    const input = await screen.findByLabelText("New value");
+    await screen.findByRole("heading", { name: "Minimum recognized faces" });
     expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
-    fireEvent.change(input, { target: { value: "5" } });
-    fireEvent.click(screen.getByRole("button", { name: "Preview change" }));
-    await screen.findByText(/machineLearning\.facialRecognition\.minFaces: 3 -> 5/);
-    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
-    await screen.findByText(/Run facial recognition on all faces now\./);
-    const apply = calls.find((c) => c.key === "POST /api/face-settings/apply");
-    expect(apply?.body).toEqual({ key: base.key, value: 5, fingerprint: "fp1" });
+    edit("Minimum recognized faces", "5");
+    edit("Minimum face score", "0.8");
+    const bar = screen.getByRole("region", { name: "Pending changes" });
+    expect(within(bar).getByText(/machineLearning\.facialRecognition\.minFaces: 3 -> 5/)).toBeTruthy();
+    expect(within(bar).getByText(/machineLearning\.facialRecognition\.minScore: 0\.7 -> 0\.8/)).toBeTruthy();
+    expect(calls.some((c) => c.key.startsWith("POST"))).toBe(false);
+    fireEvent.click(within(bar).getByRole("button", { name: "Apply" }));
+    await within(bar).findByRole("button", { name: "Confirm and apply" });
+    expect(calls.find((c) => c.key === "POST /api/face-settings/preview")?.body).toEqual({
+      changes: [{ key: FACES, value: 5 }, { key: second.key, value: 0.8 }],
+    });
+    expect(within(bar).getByText("Destructive")).toBeTruthy();
+    expect(calls.some((c) => c.key === "POST /api/face-settings/apply")).toBe(false);
+    fireEvent.click(within(bar).getByRole("button", { name: "Confirm and apply" }));
+    await screen.findAllByText(/Run facial recognition on all faces now\./);
+    expect(calls.find((c) => c.key === "POST /api/face-settings/apply")?.body).toEqual({
+      changes: [{ key: FACES, value: 5 }, { key: second.key, value: 0.8 }],
+      fingerprints: { admin: "fp1" },
+    });
+    expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();
     await waitFor(() => expect(calls.filter((c) => c.key === "GET /api/face-settings").length).toBeGreaterThan(1));
     expect(calls.filter((c) => c.key === "GET /api/face-settings/changes").length).toBeGreaterThan(1);
+  });
+
+  it("keeps a failed change pending with its error and clears the verified one", async () => {
+    stub(document_(), {
+      "POST /api/face-settings/preview": previewOf([{ key: FACES, before: 3, after: 5 }, { key: second.key, before: 0.7, after: 0.8 }]),
+      "POST /api/face-settings/apply": () => ({
+        body: { results: [resultOf(FACES, 3, 5), resultOf(second.key, 0.7, 0.8, "failed", "Immich refused the change: Validation failed")] },
+      }),
+    });
+    openSettings();
+    await screen.findByRole("heading", { name: "Minimum recognized faces" });
+    edit("Minimum recognized faces", "5");
+    edit("Minimum face score", "0.8");
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm and apply" }));
+    await screen.findAllByText(/Validation failed/);
+    const bar = screen.getByRole("region", { name: "Pending changes" });
+    expect(within(bar).getByText(/minScore: 0\.7 -> 0\.8/)).toBeTruthy();
+    expect(within(bar).queryByText(/minFaces: 3 -> 5\s*$/)).toBeNull();
+    expect(within(cardOf("Minimum face score")).getByRole("alert").textContent).toContain("Validation failed");
   });
 
   it("labels a bool setting with the value the checkbox holds", async () => {
     const toggle: FaceSetting = { ...base, key: "user.faces.enabled", scope: "user", title: "Face toggle", kind: "bool", value: true, default: true };
     stub(document_({ settings: [toggle] }));
     openSettings();
-    const box = await screen.findByLabelText("New value: On");
+    const card = cardOf(await screen.findByRole("heading", { name: "Face toggle" }).then((h) => h.textContent ?? ""));
+    const box = within(card).getByLabelText("New value: On");
     fireEvent.click(box);
-    expect(await screen.findByLabelText("New value: Off")).toBe(box);
-    expect(screen.queryByLabelText("New value: On")).toBeNull();
+    expect(await within(card).findByLabelText("New value: Off")).toBe(box);
+    expect(within(card).queryByLabelText("New value: On")).toBeNull();
+    expect(screen.getByText(/user\.faces\.enabled: On -> Off/)).toBeTruthy();
   });
 
-  it("shows the detail of a 409 from apply", async () => {
+  it("drops the preview and says so on a 409 from apply, leaving the edits pending", async () => {
     stub(document_(), {
-      "POST /api/face-settings/preview": () => ({ body: { key: base.key, value: 4, changes: [], fingerprint: "fp2" } }),
-      "POST /api/face-settings/apply": () => ({ status: 409, body: { detail: "Setting changed since preview." } }),
+      "POST /api/face-settings/preview": previewOf([{ key: FACES, before: 3, after: 4 }]),
+      "POST /api/face-settings/apply": () => ({ status: 409, body: { detail: "Immich's settings changed since the preview." } }),
     });
     openSettings();
-    fireEvent.change(await screen.findByLabelText("New value"), { target: { value: "4" } });
-    fireEvent.click(screen.getByRole("button", { name: "Preview change" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Apply" }));
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("Setting changed since preview.");
-    expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+    await screen.findByRole("heading", { name: "Minimum recognized faces" });
+    edit("Minimum recognized faces", "4");
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm and apply" }));
+    const alert = await screen.findByText(/changed since the preview/);
+    expect(alert.textContent).toContain("Review the changes again.");
+    expect(screen.queryByRole("button", { name: "Confirm and apply" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Apply" })).toBeTruthy();
+    expect(screen.getByText(/minFaces: 3 -> 4/)).toBeTruthy();
   });
 
   it("shows the field messages of a 422 from preview", async () => {
@@ -178,20 +263,174 @@ describe("Settings page", () => {
       }),
     });
     openSettings();
-    fireEvent.change(await screen.findByLabelText("New value"), { target: { value: "99" } });
-    fireEvent.click(screen.getByRole("button", { name: "Preview change" }));
+    await screen.findByRole("heading", { name: "Minimum recognized faces" });
+    edit("Minimum recognized faces", "99");
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Input should be less than or equal to 20; Value is not a valid integer");
   });
 
-  it("shows the detail of a failed tool settings toggle", async () => {
-    stub(document_(), {
+  it("will not preview text that is not a number", async () => {
+    stub(document_());
+    openSettings();
+    await screen.findByRole("heading", { name: "Minimum recognized faces" });
+    edit("Minimum recognized faces", "");
+    const apply = screen.getByRole("button", { name: "Apply" }) as HTMLButtonElement;
+    expect(apply.disabled).toBe(true);
+    expect(screen.getAllByText("Enter a number.").length).toBeGreaterThan(0);
+  });
+
+  it("discards every pending edit", async () => {
+    const calls = stub(document_());
+    openSettings();
+    await screen.findByRole("heading", { name: "Minimum recognized faces" });
+    edit("Minimum recognized faces", "9");
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(screen.queryByRole("region", { name: "Pending changes" })).toBeNull();
+    expect((within(cardOf("Minimum recognized faces")).getByLabelText("New value") as HTMLInputElement).value).toBe("3");
+    expect(calls.some((c) => c.key.startsWith("POST"))).toBe(false);
+  });
+
+  it("sets an edit back to the current value without leaving a pending change", async () => {
+    stub(document_());
+    openSettings();
+    await screen.findByRole("heading", { name: "Minimum recognized faces" });
+    edit("Minimum recognized faces", "9");
+    edit("Minimum recognized faces", "3");
+    expect(screen.queryByRole("region", { name: "Pending changes" })).toBeNull();
+  });
+
+  it("saves the write switch at once and shows the detail of a failure", async () => {
+    const calls = stub(document_(), {
       "PUT /api/settings": () => ({ status: 409, body: { detail: "Immich settings changes are unavailable." } }),
     });
     openSettings();
     fireEvent.click(await screen.findByLabelText("Allow this tool to change Immich settings"));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Immich settings changes are unavailable.");
+    expect(calls.find((c) => c.key === "PUT /api/settings")?.body).toEqual({ allow_immich_config_writes: true });
+    expect(screen.queryByRole("region", { name: "Pending changes" })).toBeNull();
+  });
+
+  it("lists each distinct reason that still blocks edits once", async () => {
+    const other: FaceSetting = { ...locked, key: "machineLearning.enabled", title: "Machine learning" };
+    stub(document_({ settings: [base, locked, other, destructive] }));
+    openSettings();
+    const panel = (await screen.findByRole("heading", { name: "Changing Immich settings" })).closest("section") as HTMLElement;
+    expect(within(panel).getByText(/Set by an environment variable, so it cannot be changed here\. \(2 settings\)/)).toBeTruthy();
+    expect(within(panel).getByText(/Read-only here\. \(1 setting\)/)).toBeTruthy();
+  });
+
+  it("says nothing blocks editing when every setting is writable", async () => {
+    stub(document_({ settings: [base, second] }));
+    openSettings();
+    await screen.findByText(/Nothing blocks editing/);
+  });
+
+  it("filters by title, key and meaning, and opens a folded section that has a match", async () => {
+    stub(document_());
+    openSettings();
+    await screen.findByRole("heading", { name: "Minimum recognized faces" });
+    fireEvent.click(screen.getByRole("button", { name: /Immich server/ }));
+    expect(screen.queryByRole("heading", { name: "Minimum recognized faces" })).toBeNull();
+    const search = screen.getByLabelText("Search settings");
+    fireEvent.change(search, { target: { value: "make a person" } });
+    expect(screen.getByRole("heading", { name: "Minimum recognized faces" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Maximum face distance" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Your account" })).toBeNull();
+    fireEvent.change(search, { target: { value: "maxdistance" } });
+    expect(screen.getByRole("heading", { name: "Maximum face distance" })).toBeTruthy();
+    fireEvent.change(search, { target: { value: "merge chunk" } });
+    expect(screen.getByRole("heading", { name: "Merge chunk size" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Immich server (all users)" })).toBeNull();
+    fireEvent.change(search, { target: { value: "zzzz" } });
+    expect(screen.getByText(/No setting matches "zzzz"/)).toBeTruthy();
+  });
+
+  it("explains each of the tool's own settings", async () => {
+    stub(document_());
+    openSettings();
+    const chunk = cardOf(await screen.findByRole("heading", { name: "Merge chunk size" }).then((h) => h.textContent ?? ""));
+    expect(within(chunk).getByText("A whole number from 1 to 500")).toBeTruthy();
+    expect(within(cardOf("Dry run")).getByText(/an orientation apply or undo is simulated/)).toBeTruthy();
+    expect(within(cardOf("Default distance cap")).getByText("More than 0, at most 1")).toBeTruthy();
+    expect(within(cardOf("Theme")).getByRole("option", { name: "light" })).toBeTruthy();
+  });
+
+  it("saves pending tool edits in one request without a preview", async () => {
+    const calls = stub(document_(), {
+      "PUT /api/settings": () => ({ body: { dry_run: false, merge_chunk_size: 100 } }),
+    });
+    openSettings();
+    await screen.findByRole("heading", { name: "Dry run" });
+    fireEvent.click(within(cardOf("Dry run")).getByLabelText("New value: On"));
+    edit("Merge chunk size", "100");
+    const bar = screen.getByRole("region", { name: "Pending changes" });
+    expect(within(bar).getByText(/dry_run: On -> Off/)).toBeTruthy();
+    expect(within(bar).getByText(/merge_chunk_size: 50 -> 100/)).toBeTruthy();
+    fireEvent.click(within(bar).getByRole("button", { name: "Apply" }));
+    await screen.findByText(/This tool's settings were saved/);
+    expect(calls.find((c) => c.key === "PUT /api/settings")?.body).toEqual({ dry_run: false, merge_chunk_size: 100 });
+    expect(calls.some((c) => c.key === "POST /api/face-settings/preview")).toBe(false);
+    await waitFor(() => expect(calls.filter((c) => c.key === "GET /api/status").length).toBeGreaterThan(1));
+  });
+
+  it("shows the server's message when it refuses a tool setting and keeps the edit pending", async () => {
+    stub(document_(), {
+      "PUT /api/settings": () => ({ status: 422, body: { detail: "merge_chunk_size: Input should be less than or equal to 500" } }),
+    });
+    openSettings();
+    await screen.findByRole("heading", { name: "Merge chunk size" });
+    edit("Merge chunk size", "900");
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    const alert = await screen.findByText(/Input should be less than or equal to 500/);
+    expect(alert.textContent).toContain("were not saved");
+    expect(screen.getByText(/merge_chunk_size: 50 -> 900/)).toBeTruthy();
+  });
+
+  it("sends Immich changes and tool changes in the same apply", async () => {
+    const calls = stub(document_(), {
+      "POST /api/face-settings/preview": previewOf([{ key: FACES, before: 3, after: 5 }]),
+      "POST /api/face-settings/apply": () => ({ body: { results: [resultOf(FACES, 3, 5)] } }),
+      "PUT /api/settings": () => ({ body: {} }),
+    });
+    openSettings();
+    await screen.findByRole("heading", { name: "Minimum recognized faces" });
+    edit("Minimum recognized faces", "5");
+    fireEvent.change(within(cardOf("Theme")).getByLabelText("New value"), { target: { value: "light" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    const bar = screen.getByRole("region", { name: "Pending changes" });
+    await within(bar).findByRole("button", { name: "Confirm and apply" });
+    expect(within(bar).getByText(/theme: dark -> light/)).toBeTruthy();
+    expect(calls.some((c) => c.key === "PUT /api/settings")).toBe(false);
+    fireEvent.click(within(bar).getByRole("button", { name: "Confirm and apply" }));
+    await screen.findByText(/This tool's settings were saved/);
+    expect(calls.find((c) => c.key === "PUT /api/settings")?.body).toEqual({ theme: "light" });
+    expect(calls.some((c) => c.key === "POST /api/face-settings/apply")).toBe(true);
+  });
+
+  it("gives every option and action button hover text", async () => {
+    stub(document_(), { "POST /api/face-settings/preview": previewOf([{ key: FACES, before: 3, after: 5 }]) });
+    openSettings();
+    await screen.findByRole("heading", { name: "Minimum recognized faces" });
+    expect(screen.getByLabelText("Allow this tool to change Immich settings").getAttribute("title")).toContain("Saved at once");
+    expect(screen.getByLabelText("Search settings").getAttribute("title")).toContain("name, key, or meaning");
+    expect(screen.getByRole("button", { name: /Immich server/ }).getAttribute("title")).toContain("Fold");
+    const faces = within(cardOf("Minimum recognized faces")).getByLabelText("New value");
+    expect(faces.getAttribute("title")).toContain("How many faces make a person.");
+    expect(faces.getAttribute("aria-describedby")).toBe(`meaning-${FACES}`);
+    expect(document.getElementById(`meaning-${FACES}`)?.textContent).toBe("How many faces make a person.");
+    expect(within(cardOf("Theme")).getByLabelText("New value").getAttribute("title")).toContain("colors");
+    expect(within(cardOf("Merge chunk size")).getByLabelText("New value").getAttribute("title")).toContain("merge request");
+    edit("Minimum recognized faces", "5");
+    expect(screen.getByRole("button", { name: "Discard" }).getAttribute("title")).toContain("Throw away");
+    const apply = screen.getByRole("button", { name: "Apply" });
+    expect(apply.getAttribute("title")).toBe("Preview every pending change against Immich, then confirm to write them");
+    fireEvent.click(apply);
+    const confirm = await screen.findByRole("button", { name: "Confirm and apply" });
+    expect(confirm.getAttribute("title")).toContain("Write exactly the changes");
+    expect(screen.getByRole("button", { name: "Back" }).getAttribute("title")).toContain("without writing");
+    expect(screen.getByText("Open Immich settings").getAttribute("title")).toContain("new tab");
   });
 
   it("warns about a running queue only when recognition_running is true", async () => {
@@ -206,7 +445,7 @@ describe("Settings page", () => {
     expect(screen.queryByText(/Merging now can race with it/)).toBeNull();
   });
 
-  it("shows an unreadable settings file in the tool settings", async () => {
+  it("shows an unreadable settings file in the writes panel", async () => {
     const broken = { ...status, tool: { settings_error: "settings.json could not be read" } } as unknown as Status;
     stub(document_(), { "GET /api/status": () => ({ body: broken }) });
     openSettings();
@@ -218,6 +457,14 @@ describe("Settings page", () => {
     openSettings();
     await screen.findByText("The queue status could not be read.");
     expect(screen.queryByText("Open Immich settings")).toBeNull();
+  });
+
+  it("lists recent changes and filters them by search", async () => {
+    stub(document_(), {}, [{ id: 1, created_at: "2026-01-01T00:00:00Z", path: FACES, before: 3, after: 4, outcome: "verified" }]);
+    openSettings();
+    await screen.findByText(/\(verified\)/);
+    fireEvent.change(screen.getByLabelText("Search settings"), { target: { value: "minfaces" } });
+    expect(screen.getByText(/\(verified\)/)).toBeTruthy();
   });
 });
 

@@ -333,15 +333,17 @@ The file form is the documented one.
 
 `settings.json` holds the tool's own settings, validated by pydantic.
 It is created with defaults when absent and written atomically.
-The UI edits only `allow_immich_config_writes`. Every other field, `dry_run` and `default_distance_cap` included, is set by a hand edit, and no environment variable sets any of them.
+The Settings page edits every field except `schema_version`, through `PUT /api/settings`, which validates, writes atomically, and audits the change. No environment variable sets any of them.
 It is applied live, with no restart, whether changed from the UI or by a hand edit detected through the file's mtime.
+A run reads `dry_run` and `merge_chunk_size` once, when it starts.
+A change affects only runs that start after it, so none is refused while a run is active.
 An unreadable file keeps the last good settings.
 
 | Field | Type and default | Meaning |
 | --- | --- | --- |
 | `schema_version` | integer, `1` | Version of the settings file layout |
 | `default_distance_cap` | float above 0 and at most 1, `0.6` | Initial distance cap for a candidate search |
-| `merge_chunk_size` | integer, `50` | People per merge call |
+| `merge_chunk_size` | integer from 1 to 500, `50` | People per merge call |
 | `dry_run` | boolean, `true` | Simulates merges instead of sending them |
 | `theme` | `dark` or `light`, `dark` | UI theme |
 | `allow_immich_config_writes` | boolean, `false` | The in-app toggle that gates Immich settings writes |
@@ -812,15 +814,20 @@ A write is possible only when all four gates hold.
 
 Every gate is checked again on the server at preview and at apply, not only by the page.
 Applies run one at a time, since two built from the same config would each PUT the full object. The later one would undo the earlier one.
-The flow for one change is:
+The page holds edits as pending and sends them as one batch, to `POST /api/face-settings/preview` and then `/apply`, each taking a list of changes.
+A batch is refused whole, naming the key, when any change is blocked, repeated, or equal to the current value.
+The preview's fingerprint covers a scope's whole document, so one fingerprint is returned per scope present, admin and user.
+The flow for a batch is:
 
-1. GET the full config.
-2. Change exactly one field and show the diff, with a fingerprint of the config read.
-3. On confirmation, GET again and abort if its fingerprint differs from the preview's.
-4. Journal the change in `immich_config_changes` with before and after values and outcome `sent`.
-5. PUT the full config, which `PUT /admin/config` requires.
-6. GET again and verify that exactly one field changed, and that it has the new value.
-7. Record the outcome:
+1. GET the full config, and the preferences when the batch has user changes.
+2. Change exactly the requested fields and show every diff, with one fingerprint per scope.
+3. On confirmation, GET each scope again and abort, writing nothing, if any fingerprint differs from the preview's.
+4. Journal each change in `immich_config_changes` with before and after values and outcome `sent`.
+5. PUT the full config once, which `PUT /admin/config` requires, holding every admin change.
+   Then, only if that verified, PUT the user preferences once, holding every user change.
+   A failed admin write leaves the user changes not attempted, and unjournaled.
+6. GET again and verify that exactly the requested fields changed, each with its new value.
+7. Record each change's outcome:
    - `verified`.
    - `refused`, with Immich's reason.
    - `not applied`, when Immich did not answer the PUT and the re-read shows no change.
@@ -831,7 +838,9 @@ The flow for one change is:
    A PUT that got no answer is judged by the re-read, since Immich may have applied it.
 8. Show the required follow-up from the table above.
 
-User preferences go through `PUT /users/me/preferences` with the same steps, sending only the changed field, since every field of that body is optional.
+User preferences go through `PUT /users/me/preferences` with the same steps, sending only the changed fields, since every field of that body is optional.
+The apply answers one result per change: `verified`, `failed` with its reason, or `not_attempted`.
+A change that did not verify stays pending on the page.
 
 ### Queue Status
 

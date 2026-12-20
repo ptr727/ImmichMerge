@@ -726,7 +726,11 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
                 <div className="max-w-md space-y-2">
                   <h2 className="text-lg font-semibold">No candidates within {data.cap.toFixed(2)}</h2>
                   <p className="text-sm text-muted">
-                    Raise <code className="rounded bg-raised px-1">default_distance_cap</code> in config/settings.json to search further out.
+                    Raise the default distance cap in{" "}
+                    <a href="#/settings" className="text-accent underline">
+                      Settings, This tool
+                    </a>{" "}
+                    to search further out.
                   </p>
                 </div>
               </div>

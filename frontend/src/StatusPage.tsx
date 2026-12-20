@@ -129,7 +129,7 @@ export default function StatusPage({ data, error }: StatusState) {
       {data === null ? (
         error === null && <p>Loading...</p>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="space-y-4">
           <ImmichCard status={data} />
           <KeyCard status={data} />
           <DatabaseCard status={data} />
