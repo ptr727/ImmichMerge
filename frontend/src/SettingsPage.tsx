@@ -369,9 +369,11 @@ function PendingBar({ batch }: { batch: SettingsBatch }) {
                 className={buttonClass}
                 disabled={busy || batch.blocked}
                 title={
-                  batch.blockedReason === null
-                    ? "Preview every pending change against Immich, then confirm to write them"
-                    : `Apply is off while a pending change is blocked: ${batch.blockedReason}`
+                  batch.blockedReason !== null
+                    ? `Apply is off while a pending change is blocked: ${batch.blockedReason}`
+                    : pending.some((change) => change.source === "immich")
+                      ? "Preview every pending change against Immich, then confirm to write them"
+                      : "Save the pending changes to this tool's own settings"
                 }
                 onClick={() => void batch.start()}
               >

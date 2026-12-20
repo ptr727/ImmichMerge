@@ -413,6 +413,18 @@ describe("Settings page", () => {
     expect(screen.getByText(/merge_chunk_size: 50 -> 0/)).toBeTruthy();
   });
 
+  it("titles Apply as a save when only the tool's own settings are pending", async () => {
+    stub(document_());
+    openSettings();
+    await screen.findByRole("heading", { name: "Merge chunk size" });
+    edit("Merge chunk size", "60");
+    expect(screen.getByRole("button", { name: "Apply" }).getAttribute("title")).toBe("Save the pending changes to this tool's own settings");
+    edit("Minimum recognized faces", "5");
+    expect(screen.getByRole("button", { name: "Apply" }).getAttribute("title")).toBe(
+      "Preview every pending change against Immich, then confirm to write them",
+    );
+  });
+
   it("sends Immich changes and tool changes in the same apply", async () => {
     const calls = stub(document_(), {
       "POST /api/face-settings/preview": previewOf([{ key: FACES, before: 3, after: 5 }]),

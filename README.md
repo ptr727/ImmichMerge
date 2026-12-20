@@ -237,7 +237,7 @@ It also needs the admin API key, and machine learning and CLIP turned on in Immi
 Stop the tool while you upgrade Immich across a major version, and check the Status page once it is back.
 
 `settings.json` holds the tool's own settings.
-Settings, This tool edits every field below, and the tool applies a hand edit without a restart too.
+The Settings page's This tool section edits every field below, and the tool also applies a hand edit without a restart.
 It keeps the last good settings while the file cannot be read.
 A run that is already going keeps the dry run and chunk size it started with.
 
