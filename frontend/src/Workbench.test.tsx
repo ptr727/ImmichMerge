@@ -163,6 +163,8 @@ interface Server {
   stores?: StoreStatus[];
   // The answer to a dismissal request, held until its promise settles when one is given.
   dismissAnswer?: { code: number; body: unknown; after?: Promise<void> };
+  // A person read waits for its promise to settle.
+  peopleLater?: Record<string, Promise<void>>;
   // Decides each dismissal request on its own, given the request and how many came before it.
   dismissReply?: (posted: Posted, before: number) => { code: number; body: unknown; after?: Promise<void> };
 }
@@ -194,7 +196,8 @@ function serve(server: Server): { merges: unknown[]; dismissals: Posted[] } {
       if (path.startsWith("/api/merge/") && server.polled) return answer(200, server.polled);
       if (path.startsWith("/api/people/")) {
         const person = server.people[decodeURIComponent(path.slice("/api/people/".length))];
-        return person ? answer(200, person) : answer(404, { detail: "Unknown person" });
+        const held = server.peopleLater?.[decodeURIComponent(path.slice("/api/people/".length))] ?? Promise.resolve();
+        return held.then(() => (person ? answer(200, person) : answer(404, { detail: "Unknown person" })));
       }
       if (path === "/api/candidates") {
         const anchor = new URLSearchParams(url.split("?")[1]).get("anchor") ?? "";
@@ -757,7 +760,7 @@ describe("Stored dismissals", () => {
     await waitFor(() => expect(dismissals.map((posted) => posted.path)).toEqual(["/api/dismissals", "/api/dismissals/clear"]));
   });
 
-  it("leaves the card dismissed when an earlier add fails after a later press succeeded", async () => {
+  it("leaves the card dismissed when the first of three chained presses fails, as the later two settle in order", async () => {
     const first = deferred<void>();
     const { dismissals } = await open({
       people,
@@ -802,5 +805,51 @@ describe("Stored dismissals", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear all dismissals" }));
     await waitFor(() => expect(dismissals).toHaveLength(1));
     expect(dismissals[0]).toEqual({ path: "/api/dismissals/clear-all", body: { anchor_id: "anchor-a" } });
+  });
+
+  it("takes not dismissed as the baseline for a card after a clear-all succeeded", async () => {
+    const { dismissals } = await open({
+      people,
+      candidates: { "anchor-a": result("anchor-a", ["c0", "c1"], ["c0"]) },
+      dismissReply: (posted) => (posted.path === "/api/dismissals" ? { code: 500, body: { detail: "nope" } } : { code: 200, body: {} }),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear all dismissals" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    counted("2 candidates");
+    press("ArrowRight");
+    press("x");
+    await screen.findByTestId("dismiss-note");
+    expect(dismissals.map((posted) => posted.path)).toEqual(["/api/dismissals/clear-all", "/api/dismissals"]);
+    expect(chipLabel()).toBe("0 dismissed");
+    counted("2 candidates");
+  });
+
+  it("posts the clear-all only after a pending add settles", async () => {
+    const add = deferred<void>();
+    const { dismissals } = await open({
+      people,
+      candidates: { "anchor-a": result("anchor-a", ["c0", "c1"]) },
+      dismissReply: (posted) => ({ code: 200, body: {}, after: posted.path === "/api/dismissals" ? add.promise : undefined }),
+    });
+    press("ArrowRight");
+    press("x");
+    await waitFor(() => expect(dismissals).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear all dismissals" }));
+    await act(async () => new Promise((settle) => setTimeout(settle, 20)));
+    expect(dismissals.map((posted) => posted.path)).toEqual(["/api/dismissals"]);
+    await act(async () => add.resolve());
+    await waitFor(() => expect(dismissals.map((posted) => posted.path)).toEqual(["/api/dismissals", "/api/dismissals/clear-all"]));
+  });
+
+  it("fills in the dialog's name when the person read arrives after it opened", async () => {
+    const read = deferred<void>();
+    await open({ people, candidates: { "anchor-a": result("anchor-a", ["c0", "c1"], ["c0"]) }, peopleLater: { "anchor-a": read.promise } });
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    const dialog = screen.getByRole("dialog", { name: "Clear all dismissals" });
+    expect(dialog.textContent).not.toContain("Person A");
+    await act(async () => read.resolve());
+    await waitFor(() => expect(dialog.textContent).toContain("Person A"));
   });
 });

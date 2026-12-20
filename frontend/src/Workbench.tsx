@@ -82,6 +82,13 @@ interface Carry {
   view: View;
 }
 
+interface OwnerRequests {
+  cards: Map<string, { generation: number; confirmed: boolean; tail: Promise<void> }>;
+  // Set once a clear-all succeeded, after which no card is confirmed dismissed whatever the result listed.
+  cleared: boolean;
+  tail: Promise<void>;
+}
+
 interface View {
   slider: number;
   kind: KindFilter;
@@ -181,7 +188,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
   const [lightbox, setLightbox] = useState<{ zoomed: boolean } | null>(null);
   const [help, setHelp] = useState(false);
   const [showDismissed, setShowDismissed] = useState(false);
-  const [clearAsk, setClearAsk] = useState<{ owner: CandidatesResponse; name: string; busy: boolean } | null>(null);
+  const [clearAsk, setClearAsk] = useState<{ owner: CandidatesResponse; busy: boolean } | null>(null);
   const [dismissError, setDismissError] = useState<{ anchorId: string; text: string } | null>(null);
   const [reveal, setReveal] = useState<Reveal | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -313,7 +320,15 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
 
   // X stores the dismissal, or clears a stored one, and the card changes at once.
   // A refused request puts the card back, but only while the result it was made on is still on screen.
-  const requests = useRef(new WeakMap<CandidatesResponse, Map<string, { generation: number; confirmed: boolean; tail: Promise<void> }>>());
+  const requests = useRef(new WeakMap<CandidatesResponse, OwnerRequests>());
+  const requestsOf = useCallback((owner: CandidatesResponse): OwnerRequests => {
+    let held = requests.current.get(owner);
+    if (held === undefined) {
+      held = { cards: new Map(), cleared: false, tail: Promise.resolve() };
+      requests.current.set(owner, held);
+    }
+    return held;
+  }, []);
   const dismiss = useCallback(
     (index: number) => {
       const candidate = visible[index];
@@ -334,22 +349,18 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
         return showDismissed || neighbor === undefined ? { ...next, dismissed } : { ...next, dismissed, focusId: neighbor.id, last: neighbor, rangeId: neighbor.id };
       });
       const pair = { anchor_id: owner.anchor_id, kind: candidate.kind, id: candidate.id };
-      let cards = requests.current.get(owner);
-      if (cards === undefined) {
-        cards = new Map();
-        requests.current.set(owner, cards);
-      }
+      const { cards, cleared, tail: clearing } = requestsOf(owner);
       const key = `${candidate.kind}|${candidate.id}`;
       let card = cards.get(key);
       if (card === undefined) {
-        card = { generation: 0, confirmed: owner.dismissed.some((entry) => entry.id === candidate.id), tail: Promise.resolve() };
+        card = { generation: 0, confirmed: !cleared && owner.dismissed.some((entry) => entry.id === candidate.id), tail: Promise.resolve() };
         cards.set(key, card);
       }
       const entry = card;
       entry.generation += 1;
       const generation = entry.generation;
       const wanted = !restoring;
-      entry.tail = entry.tail.then(async () => {
+      entry.tail = Promise.all([entry.tail, clearing]).then(async () => {
         try {
           await (wanted ? dismissCandidate(pair) : restoreCandidate(pair));
           entry.confirmed = wanted;
@@ -367,7 +378,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
         }
       });
     },
-    [visible, data, scoped.dismissed, showDismissed, update],
+    [visible, data, scoped.dismissed, showDismissed, update, requestsOf],
   );
 
   const stepLightbox = useCallback(
@@ -394,21 +405,25 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
     const owner = clearAsk.owner;
     setClearAsk({ ...clearAsk, busy: true });
     setDismissError(null);
-    clearDismissals(owner.anchor_id).then(
-      () => {
+    const held = requestsOf(owner);
+    const pending = [held.tail, ...[...held.cards.values()].map((card) => card.tail)];
+    held.tail = Promise.all(pending).then(async () => {
+      try {
+        await clearDismissals(owner.anchor_id);
+        held.cleared = true;
+        for (const card of held.cards.values()) card.confirmed = false;
         setClearAsk(null);
         // A result that arrived behind the question carries the server's own set, so only the result asked about is emptied.
         setSel((previous) => {
           if (previous.owner === owner) return { ...previous, dismissed: new Set() };
           return latest.current.data === owner ? { ...latest.current.seeded, dismissed: new Set() } : previous;
         });
-      },
-      (failure: unknown) => {
+      } catch (failure) {
         setClearAsk(null);
         setDismissError({ anchorId: owner.anchor_id, text: `The dismissals could not be cleared: ${messageOf(failure)}` });
-      },
-    );
-  }, [clearAsk]);
+      }
+    });
+  }, [clearAsk, requestsOf]);
   const onCardClick = useCallback((index: number, shift: boolean) => {
     latest.current.focusCard(index, shift ? { range: true } : { toggle: true });
   }, []);
@@ -487,6 +502,8 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
     () => (dialog?.kind === "confirm" ? new Map([...dialog.target.chosen, ...dialog.target.hiddenSelected].map((candidate) => [candidate.id, candidate])) : NO_LOOKUP),
     [dialog],
   );
+  const clearId = clearAsk?.owner.anchor_id ?? null;
+  const clearName = personLabel(usePerson(clearId), clearId ?? "");
   const confirmTarget = dialog?.kind === "confirm" ? dialog.target : null;
   const confirmAnchor = usePerson(confirmTarget?.anchorId ?? null);
   const confirmInfo: ConfirmInfo | null =
@@ -690,7 +707,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
               type="button"
               disabled={dismissedCount === 0 || data === null || clearAsk !== null}
               title={dismissedCount === 0 ? "No candidate in this result is dismissed" : "Clear every stored dismissal for this person, after a confirmation"}
-              onClick={() => data !== null && setClearAsk({ owner: data, name: anchorName, busy: false })}
+              onClick={() => data !== null && setClearAsk({ owner: data, busy: false })}
               className={`${chip} border-line text-fg hover:bg-raised disabled:cursor-not-allowed disabled:opacity-45`}
             >
               Clear all
@@ -972,7 +989,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
           }
         >
           <p>
-            Clear every stored dismissal for <strong>{clearAsk.name}</strong>?
+            Clear every stored dismissal for <strong>{clearName}</strong>?
           </p>
           <p className="text-muted">
             The dismissed candidates show in the grid again, in this and every later session. A person dismissed from the other side shows again too.
