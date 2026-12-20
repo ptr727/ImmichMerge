@@ -12,6 +12,7 @@ interface ProgressProps<T extends { state: string; run_id: string }> {
   onState: (run: T) => void;
   title: string;
   stopLabel: string;
+  stopTitle: string;
   testPrefix: string;
   label: string;
   text: string;
@@ -34,14 +35,14 @@ export function useStoppableRun<T extends { state: string }>(run: { state: strin
   return { stopping, stop, error: stopError ?? pollError };
 }
 
-export function RunProgress<T extends { state: string; run_id: string }>({ run, onState, title, stopLabel, testPrefix, label, text, fraction, note }: ProgressProps<T>) {
+export function RunProgress<T extends { state: string; run_id: string }>({ run, onState, title, stopLabel, stopTitle, testPrefix, label, text, fraction, note }: ProgressProps<T>) {
   const { stopping, stop, error } = useStoppableRun(run, onState);
   const percent = Math.round(fraction * 100);
   return (
     <Modal
       title={title}
       footer={
-        <button type="button" onClick={stop} disabled={stopping} className={buttonClass}>
+        <button type="button" onClick={stop} disabled={stopping} title={stopping ? "The stop was requested and the run is finishing its current step" : stopTitle} className={buttonClass}>
           {stopping ? "Stopping..." : stopLabel}
         </button>
       }

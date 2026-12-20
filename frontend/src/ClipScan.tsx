@@ -64,10 +64,22 @@ export default function ClipScan({ onChanged }: Props) {
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="clip-scan">
       <span className="text-sm text-muted">CLIP scan</span>
-      <button type="button" className={buttonClass} disabled={running || starting} onClick={start}>
+      <button
+        type="button"
+        className={buttonClass}
+        disabled={running || starting}
+        title={starting ? "The CLIP scan is being started" : running ? "A CLIP scan is already running" : "Run the CLIP scan, which adds the photos it finds turned to the suspects with a proposed turn. It changes nothing in Immich, so dry run does not apply."}
+        onClick={start}
+      >
         Start CLIP scan
       </button>
-      <button type="button" className={buttonClass} disabled={!running || stopping} onClick={stop}>
+      <button
+        type="button"
+        className={buttonClass}
+        disabled={!running || stopping}
+        title={stopping ? "The stop was requested and the CLIP scan is finishing its current step" : running ? "Stop the running CLIP scan. What it found so far stays in the suspects." : "No CLIP scan is running"}
+        onClick={stop}
+      >
         Stop CLIP scan
       </button>
       <span role="status" className="text-sm text-muted" data-testid="clip-state">

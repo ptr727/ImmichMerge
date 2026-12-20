@@ -122,6 +122,21 @@ export function confirmLabel(request: EditRequest, mode: EditModeInfo): string {
   return `${mode.dryRun ? "Simulate undoing" : "Undo"} ${plural(count, "fix", "fixes")}`;
 }
 
+// The hover text of the confirm button: what the click does, or why it cannot be clicked.
+export function confirmTitle(request: EditRequest, mode: EditModeInfo | null, sending: boolean, queueRead: boolean, compact: boolean): string {
+  if (sending) return "The run is being started";
+  if (mode === null) return "Waiting to read whether this run is live or a dry run";
+  if (mode.blocked !== null) return mode.blocked;
+  if (!queueRead) return "Waiting to read the queue before the run can start";
+  const enter = compact ? " (Enter)" : "";
+  if (mode.dryRun) {
+    const what = request.kind === "apply" ? "turns" : "undoing the fixes";
+    return `Simulate ${what}. Nothing is sent to Immich, and the run is only recorded.${enter}`;
+  }
+  if (request.kind === "apply") return `Send each turn to Immich as a rotate edit. Dry run is off. The original files are never changed.${enter}`;
+  return `Send each photo's earlier edits back to Immich. Dry run is off.${enter}`;
+}
+
 export function requestBody(request: EditRequest): unknown {
   if (request.kind === "undo") return { asset_ids: requestIds(request) };
   return { items: request.entries.map((entry) => ({ asset_id: entry.suspect.asset_id, turn: entry.turn, edits_fingerprint: entry.suspect.edits_fingerprint })) };
@@ -242,10 +257,16 @@ export function EditConfirm({ request, status, onStarted, onCancel }: ConfirmPro
       onEscape={sending ? undefined : onCancel}
       footer={
         <>
-          <button type="button" onClick={onCancel} disabled={sending} className={buttonClass}>
+          <button type="button" onClick={onCancel} disabled={sending} title={sending ? "The run is being started, so this dialog cannot be closed" : "Close this dialog and change nothing (Esc)"} className={buttonClass}>
             Cancel
           </button>
-          <button type="button" onClick={send} disabled={sending || mode === null || mode.blocked !== null || !queueRead} className={primaryClass}>
+          <button
+            type="button"
+            onClick={send}
+            disabled={sending || mode === null || mode.blocked !== null || !queueRead}
+            title={confirmTitle(request, mode, sending, queueRead, compact)}
+            className={primaryClass}
+          >
             {sending ? "Starting..." : mode === null ? "Reading the mode..." : !queueRead ? "Reading the queue..." : confirmLabel(request, mode)}
           </button>
         </>
@@ -311,7 +332,7 @@ export function EditConfirm({ request, status, onStarted, onCancel }: ConfirmPro
             {refusal.held && slotError !== null && ` Whether it has ended could not be read: ${slotError}`}
           </p>
           {refusal.attach !== null && (
-            <button type="button" onClick={refusal.attach} className={buttonClass}>
+            <button type="button" onClick={refusal.attach} title="Open the progress of the run that is already active" className={buttonClass}>
               Show its progress
             </button>
           )}
@@ -466,11 +487,17 @@ export function RunPanel({ run, externalUrl, onState, onClose }: PanelProps) {
         )}
         <div className="ml-auto flex items-center gap-2">
           {running ? (
-            <button type="button" onClick={stop} disabled={stopping} className={buttonClass}>
+            <button
+              type="button"
+              onClick={stop}
+              disabled={stopping}
+              title={stopping ? "The stop was requested and the run is finishing its current photo" : "Stop this run after the photo in progress. Photos already done stay done."}
+              className={buttonClass}
+            >
               {stopping ? "Stopping..." : "Stop after this photo"}
             </button>
           ) : (
-            <button type="button" onClick={onClose} className={buttonClass}>
+            <button type="button" onClick={onClose} title="Close the report of this run" className={buttonClass}>
               Close
             </button>
           )}
@@ -523,6 +550,7 @@ export function RunPanel({ run, externalUrl, onState, onClose }: PanelProps) {
                     href={link}
                     target="_blank"
                     rel="noreferrer"
+                    title="Open this photo in Immich, in a new tab"
                     className="shrink-0 rounded px-1 text-xs font-medium text-accent hover:underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
                   >
                     Open in Immich

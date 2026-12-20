@@ -6,6 +6,7 @@ import { useCurrentRunPolling, usePersonName } from "./hooks";
 import {
   buildRequest,
   confirmLabel,
+  confirmTitle,
   detectionWarning,
   formatCount,
   activeRunName,
@@ -111,10 +112,16 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
       onEscape={sending ? undefined : onCancel}
       footer={
         <>
-          <button type="button" onClick={onCancel} disabled={sending} className={buttonClass}>
+          <button type="button" onClick={onCancel} disabled={sending} title={sending ? "The merge is being started, so this dialog cannot be closed" : "Close this dialog without merging anything (Esc)"} className={buttonClass}>
             Cancel
           </button>
-          <button type="button" onClick={send} disabled={sending || mode.blocked !== null || !detection.read} className={primaryClass}>
+          <button
+            type="button"
+            onClick={send}
+            disabled={sending || mode.blocked !== null || !detection.read}
+            title={confirmTitle(mode.blocked, mode.dryRun, sending, detection.read)}
+            className={primaryClass}
+          >
             {sending ? "Starting..." : mode.blocked === null && !detection.read ? "Reading the queue..." : confirmLabel(mode, chosen)}
           </button>
         </>
@@ -167,7 +174,7 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
             {held && slotError !== null && ` Whether it has ended could not be read: ${slotError}`}
           </p>
           {refusal.status === 409 && (
-            <button type="button" onClick={showRunning} className={buttonClass}>
+            <button type="button" onClick={showRunning} title="Open the progress of the merge that is already running" className={buttonClass}>
               Show the running merge
             </button>
           )}
@@ -184,6 +191,7 @@ function Progress({ run, onState }: { run: MergeRun; onState: (run: MergeRun) =>
       onState={onState}
       title={run.mode === "dry_run" ? "Simulating merge" : "Merging"}
       stopLabel="Stop after this chunk"
+      stopTitle="Stop this merge after the chunk in progress. What was already merged stays merged."
       testPrefix="merge"
       label="Merge progress"
       text={progressText(run)}
@@ -243,11 +251,17 @@ function Report({ run, lookup, onClose, onUndo }: { run: MergeRun; lookup: Reado
       footer={
         <>
           {onUndo !== null && (
-            <button type="button" onClick={onUndo} className={buttonClass} data-testid="undo-open">
+            <button
+              type="button"
+              onClick={onUndo}
+              title="Open the undo dialog for this merge, which asks you to confirm before anything is sent to Immich"
+              className={buttonClass}
+              data-testid="undo-open"
+            >
               Undo this merge
             </button>
           )}
-          <button type="button" onClick={onClose} className={primaryClass}>
+          <button type="button" onClick={onClose} title="Close this report (Esc)" className={primaryClass}>
             Close
           </button>
         </>

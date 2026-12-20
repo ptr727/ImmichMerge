@@ -307,3 +307,45 @@ describe("MergeDialog", () => {
     });
   });
 });
+
+describe("MergeDialog hover text", () => {
+  const titleOf = (name: string | RegExp) => screen.getByRole("button", { name }).getAttribute("title");
+
+  it("says a live merge is sent to Immich and a dry run is only recorded, and gives Cancel and Stop their meaning", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    const { unmount } = render(<MergeDialog confirm={info} initialRun={null} lookup={new Map()} onClose={vi.fn()} />);
+    const send = await screen.findByRole("button", { name: "Merge 1 person" });
+    expect(send.getAttribute("title")).toBe("Send this merge to Immich. Dry run is off.");
+    expect(titleOf("Cancel")).toBe("Close this dialog without merging anything (Esc)");
+    unmount();
+
+    const simulated = { ...info, mode: { dryRun: true, reason: "Dry run is on in Settings, This tool.", canAssignFaces: true, blocked: null } };
+    const { unmount: again } = render(<MergeDialog confirm={simulated} initialRun={null} lookup={new Map()} onClose={vi.fn()} />);
+    expect((await screen.findByRole("button", { name: "Simulate merge" })).getAttribute("title")).toBe("Simulate this merge. Nothing is sent to Immich, and the run is only recorded.");
+    again();
+
+    const blocked = { ...info, mode: { dryRun: false, reason: null, canAssignFaces: true, blocked: "The API key lacks person.merge." } };
+    render(<MergeDialog confirm={blocked} initialRun={null} lookup={new Map()} onClose={vi.fn()} />);
+    expect((await screen.findByRole("button", { name: "Merge" })).getAttribute("title")).toBe("The API key lacks person.merge.");
+  });
+
+  it("says why Cancel is disabled while the merge is being started", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    render(<MergeDialog confirm={info} initialRun={null} lookup={new Map()} onClose={vi.fn()} />);
+    const send = await screen.findByRole("button", { name: "Merge 1 person" });
+    fetchMock.mockImplementation(() => new Promise(() => {}));
+    fireEvent.click(send);
+    expect(titleOf("Cancel")).toBe("The merge is being started, so this dialog cannot be closed");
+  });
+
+  it("titles the merge progress Stop and the report buttons", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const { unmount } = render(<MergeDialog confirm={null} initialRun={running} lookup={new Map()} onClose={vi.fn()} />);
+    expect(titleOf("Stop after this chunk")).toBe("Stop this merge after the chunk in progress. What was already merged stays merged.");
+    unmount();
+    render(<MergeDialog confirm={null} initialRun={{ ...running, state: "done", outcome: "completed", undo_run_id: null, payload_version: 2 }} lookup={new Map()} onClose={vi.fn()} />);
+    expect(titleOf("Close")).toBe("Close this report (Esc)");
+    expect(titleOf("Undo this merge")).toContain("before anything is sent to Immich");
+  });
+});

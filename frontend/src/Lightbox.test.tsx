@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cloneElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearJsonCache } from "./hooks";
 import Lightbox from "./Lightbox";
@@ -46,6 +47,7 @@ const lightbox = (assetId: string) => (
     total={1}
     zoomed={false}
     selected={false}
+    dismissed={false}
     anchorId="anchor"
     onToggleZoom={vi.fn()}
     onToggleSelect={vi.fn()}
@@ -198,5 +200,28 @@ describe("Lightbox flag", () => {
     served.release();
     await screen.findByRole("status");
     expect(flagButton().textContent).toBe("Photo is sideways");
+  });
+});
+
+describe("Lightbox hover text", () => {
+  it("says a dismissed candidate cannot be selected, and keeps the button's text and state", () => {
+    serve(null);
+    render(cloneElement(lightbox("a1"), { dismissed: true }));
+    const select = screen.getByRole("button", { name: /^Select/ }) as HTMLButtonElement;
+    expect(select.getAttribute("title")).toBe("Dismissed, so it cannot be selected. Close the viewer and press X to clear its dismissal.");
+    expect(select.textContent).toBe("Select (Space)");
+    expect(select.disabled).toBe(false);
+  });
+
+  it("says what each button does, keeps the shortcut keys in view, and says why a step is unavailable", () => {
+    serve(null);
+    show("a1");
+    const title = (name: string | RegExp) => screen.getByRole("button", { name }).getAttribute("title");
+    expect(title("Photo is sideways")).toBe("Add this photo to the Orientation tab's queue to be turned. Nothing is changed in Immich, so dry run does not apply.");
+    expect(title(/^Select/)).toBe("Add this candidate to the merge selection (Space)");
+    expect(title(/^Zoom to face/)).toBe("Zoom in on the face of this candidate (Z)");
+    expect(title(/^Close/)).toBe("Close the photo viewer and go back to the grid (Esc)");
+    expect(title("Previous candidate (Left arrow)")).toBe("This is the first candidate");
+    expect(title("Next candidate (Right arrow)")).toBe("This is the last candidate");
   });
 });

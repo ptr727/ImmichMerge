@@ -6,6 +6,7 @@ import {
   shownNote,
   RunPanel,
   confirmLabel,
+  confirmTitle,
   editMode,
   editWarnings,
   outcomeCounts,
@@ -405,5 +406,31 @@ describe("RunPanel", () => {
     expect(within(rows[0]).getByRole("link", { name: "Open in Immich" }).getAttribute("href")).toBe(`http://immich.example.invalid/photos/${id(2)}`);
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("says what Stop and Close do as hover text", () => {
+    const started = run({ state: "running", outcome: null, done: 0, items: [item(1, null), item(2, null)] });
+    const { rerender } = render(<RunPanel run={started} externalUrl={null} onState={vi.fn()} onClose={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Stop after this photo" }).getAttribute("title")).toBe("Stop this run after the photo in progress. Photos already done stay done.");
+    rerender(<RunPanel run={run()} externalUrl={null} onState={vi.fn()} onClose={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Close" }).getAttribute("title")).toBe("Close the report of this run");
+  });
+});
+
+describe("confirmTitle", () => {
+  const live = { dryRun: false, reason: null, blocked: null };
+  const dry = { dryRun: true, reason: "r", blocked: null };
+
+  it("says a live apply writes to Immich and a dry run sends nothing, and puts a refusal or a wait first", () => {
+    const apply = applying(suspect(1));
+    expect(confirmTitle(apply, live, false, true, false)).toBe("Send each turn to Immich as a rotate edit. Dry run is off. The original files are never changed.");
+    expect(confirmTitle(apply, dry, false, true, false)).toBe("Simulate turns. Nothing is sent to Immich, and the run is only recorded.");
+    expect(confirmTitle({ kind: "undo", suspects: [suspect(1)] }, live, false, true, false)).toBe("Send each photo's earlier edits back to Immich. Dry run is off.");
+    expect(confirmTitle({ kind: "undo", suspects: [suspect(1)] }, dry, false, true, false)).toBe("Simulate undoing the fixes. Nothing is sent to Immich, and the run is only recorded.");
+    expect(confirmTitle(apply, live, false, true, true)).toMatch(/\(Enter\)$/);
+    expect(confirmTitle(apply, { dryRun: false, reason: null, blocked: "Turning photos is off." }, false, true, false)).toBe("Turning photos is off.");
+    expect(confirmTitle(apply, null, false, true, false)).toBe("Waiting to read whether this run is live or a dry run");
+    expect(confirmTitle(apply, live, false, false, false)).toBe("Waiting to read the queue before the run can start");
+    expect(confirmTitle(apply, live, true, true, false)).toBe("The run is being started");
   });
 });

@@ -169,3 +169,14 @@ describe("Inspector flag", () => {
     expect(flagButton().textContent).toBe("Photo is sideways");
   });
 });
+
+describe("Inspector hover text", () => {
+  it("says the sideways flag only queues the photo in this tool, and what Open photo does", () => {
+    serve(null);
+    show("a1");
+    expect(screen.getByRole("button", { name: "Photo is sideways" }).getAttribute("title")).toBe(
+      "Add this photo to the Orientation tab's queue to be turned. Nothing is changed in Immich, so dry run does not apply.",
+    );
+    expect(screen.getByRole("button", { name: "Open photo (Enter)" }).getAttribute("title")).toBe("Open this photo in the photo viewer, zoomed to the face (Enter)");
+  });
+});

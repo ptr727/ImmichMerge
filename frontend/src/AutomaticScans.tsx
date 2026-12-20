@@ -63,7 +63,17 @@ export default function AutomaticScans({ onChanged }: Props) {
           {schedule.next_run_at !== null && !schedule.running && <span className="text-sm text-muted">next {new Date(schedule.next_run_at).toLocaleString()}</span>}
         </>
       )}
-      <button type="button" className={buttonClass} disabled={schedule?.running === true || acting} onClick={scanNow}>
+      <button
+        type="button"
+        className={buttonClass}
+        disabled={schedule?.running === true || acting}
+        title={
+          schedule?.running === true || acting
+            ? "A scan is already running"
+            : "Run the scheduled scans now: the duplicate scan, the two smart searches, and the CLIP scan. They add suspects and change nothing in Immich, so dry run does not apply."
+        }
+        onClick={scanNow}
+      >
         Scan now
       </button>
       {schedule !== null && (
