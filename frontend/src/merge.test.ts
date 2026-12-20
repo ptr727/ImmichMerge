@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  activeRunName,
   bannerText,
   buildRequest,
   candidateLabel,
@@ -25,7 +26,7 @@ import {
   runCounts,
   toneOf,
 } from "./merge";
-import type { Candidate, HeldRun, MergeRun, Status } from "./types";
+import type { ActiveRun, Candidate, HeldRun, MergeRun, Status } from "./types";
 
 function candidate(id: string, extra: Partial<Candidate> = {}): Candidate {
   return {
@@ -100,7 +101,7 @@ describe("mergeMode", () => {
   });
 
   it("names the setting when dry run is on", () => {
-    expect(mergeMode(status(["person.merge"], true)).reason).toBe("dry_run is true in config/settings.json.");
+    expect(mergeMode(status(["person.merge"], true)).reason).toBe("Dry run is on in Settings, This tool.");
   });
 
   it("names the missing permission when the key cannot merge", () => {
@@ -138,7 +139,7 @@ describe("mergeMode", () => {
 
   it("still simulates when dry run is on and the permissions cannot be read", () => {
     const mode = mergeMode(status(null, true));
-    expect(mode).toMatchObject({ dryRun: true, reason: "dry_run is true in config/settings.json.", blocked: null });
+    expect(mode).toMatchObject({ dryRun: true, reason: "Dry run is on in Settings, This tool.", blocked: null });
     expect(confirmLabel(mode, [])).toBe("Simulate merge");
   });
 
@@ -400,5 +401,15 @@ describe("the face detection warning and the held run slot", () => {
     expect(isHeldRun(run())).toBe(false);
     expect(heldRunName(held)).toBe("A face detection request");
     expect(heldRunName({ ...held, work: "asset job request" })).toBe("An asset job request");
+  });
+});
+
+describe("activeRunName", () => {
+  it("names a workbench merge, a merge undo, an Orientation run, and a held run", () => {
+    const run = (fields: object) => fields as ActiveRun;
+    expect(activeRunName(run({ run_id: "1", kind: "merge" }))).toBe("A workbench merge");
+    expect(activeRunName(run({ run_id: "2", kind: "merge_undo" }))).toBe("A merge undo run");
+    expect(activeRunName(run({ run_id: "3", kind: "apply" }))).toBe("An Orientation tab apply run");
+    expect(activeRunName(run({ run_id: null, kind: "detection", work: "face detection request" }))).toBe("A face detection request");
   });
 });

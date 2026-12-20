@@ -52,6 +52,9 @@ ADMIN_NAME = "Tier 2 Admin"
 TOOL_KEY_PERMISSIONS = [
     "person.read",
     "person.merge",
+    "person.create",
+    "person.update",
+    "person.delete",
     "face.read",
     "face.update",
     "asset.read",

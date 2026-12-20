@@ -53,3 +53,7 @@ export function serveFlag(asset: unknown, answer: { status: number; body: unknow
   );
   return { posts, release: (count) => held.splice(0, count ?? held.length).forEach((resolve) => resolve()) };
 }
+
+export function fetchAnswering(body: unknown) {
+  return vi.fn((url: string) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(url.startsWith("/api/merges") ? [] : body) }));
+}

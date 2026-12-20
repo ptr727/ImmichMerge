@@ -1,5 +1,5 @@
 import { isNamed } from "./logic";
-import type { ActiveRun, Candidate, DetectionState, HeldRun, MergeRequest, MergeRun, RunPerson, ScanResult, SearchResult, Status } from "./types";
+import type { ActiveRun, Candidate, DetectionState, HeldRun, MergeOutcome, MergeRequest, MergeRun, RunPerson, ScanResult, SearchResult, Status } from "./types";
 
 const number = new Intl.NumberFormat("en-US");
 const SHOWN_ITEMS = 5;
@@ -77,13 +77,13 @@ export function untestedReason(version: string | null, check: Status["version_ch
 
 export const keyUnknown = (status: Status): boolean => !status.key.present || status.key.permissions === null;
 
-export const DRY_RUN_REASON = "dry_run is true in config/settings.json.";
+export const DRY_RUN_REASON = "Dry run is on in Settings, This tool.";
 
 export function unknownKeyBlock(status: Status, permissions: string, consequence: string): string {
   const cause = status.key.present
     ? `The API key's permissions could not be read, so whether it holds ${permissions} is unknown`
     : "No API key is set (set IMMICH_API_KEY or IMMICH_API_KEY_FILE)";
-  return `${cause}, so ${consequence} until that is resolved. Set dry_run to true in config/settings.json to simulate meanwhile.`;
+  return `${cause}, so ${consequence} until that is resolved. Turn dry run on in Settings, This tool, to simulate meanwhile.`;
 }
 
 // The server decides the mode at the start of a run, so this only announces it in advance.
@@ -97,7 +97,7 @@ export function mergeMode(status: Status): MergeModeInfo {
   if (settingsDryRun) reason = DRY_RUN_REASON;
   else if (dryRun) reason = "The API key lacks person.merge.";
   const check = status.version_check;
-  const remedy = "Set dry_run to true in config/settings.json to simulate, or set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true to merge anyway.";
+  const remedy = "Turn dry run on in Settings, This tool, to simulate, or set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true to merge anyway.";
   let blocked: string | null = null;
   if (unknown) {
     blocked = unknownKeyBlock(status, "person.merge", "merging is off");
@@ -228,6 +228,12 @@ export const isHeldRun = (run: ActiveRun): run is HeldRun => run.run_id === null
 
 export const heldRunName = (run: HeldRun): string => `${/^[aeiou]/i.test(run.work) ? "An" : "A"} ${run.work}`;
 
+export function activeRunName(run: ActiveRun): string {
+  if (isHeldRun(run)) return heldRunName(run);
+  if (run.kind === "merge") return "A workbench merge";
+  return run.kind === "merge_undo" ? "A merge undo run" : `An Orientation tab ${run.kind} run`;
+}
+
 const REASONS: Record<string, string> = {
   gone: "No longer exists",
   assigned_since: "Was given to a person since the search",
@@ -322,6 +328,6 @@ const OUTCOMES: Record<string, string> = {
 };
 
 // The outcome word alone, for a list of runs.
-export function outcomeLabel(run: MergeRun): string {
+export function outcomeLabel(run: { outcome: MergeOutcome | null }): string {
   return run.outcome === null ? "Running" : (OUTCOMES[run.outcome] ?? run.outcome);
 }

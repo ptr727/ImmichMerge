@@ -460,6 +460,14 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
     setBanner({ anchorId, run: null, note: keep ? `${note} The selection is kept.` : note });
     recheck();
   };
+  const afterUndo = () => {
+    onMerged();
+    void refresh().then(({ status: store }) => {
+      if (store !== null && store.state !== "ready") return;
+      clearJsonCache();
+      retry();
+    });
+  };
   const closeDialog = (finished: MergeRun | null) => {
     setDialog(null);
     if (finished === null) return;
@@ -718,7 +726,11 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
                 <div className="max-w-md space-y-2">
                   <h2 className="text-lg font-semibold">No candidates within {data.cap.toFixed(2)}</h2>
                   <p className="text-sm text-muted">
-                    Raise <code className="rounded bg-raised px-1">default_distance_cap</code> in config/settings.json to search further out.
+                    Raise the default distance cap in{" "}
+                    <a href="#/settings" className="text-accent underline">
+                      Settings, This tool
+                    </a>{" "}
+                    to search further out.
                   </p>
                 </div>
               </div>
@@ -846,6 +858,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
           lookup={dialog.kind === "confirm" ? confirmLookup : lookup}
           onClose={closeDialog}
           onNotReady={notReadyBeforeRun}
+          onUndone={afterUndo}
         />
       )}
     </div>

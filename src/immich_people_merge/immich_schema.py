@@ -24,7 +24,7 @@ REQUIRED: dict[str, list[str]] = {
         "isVisible",
         "ownerId",
     ],
-    "person": ["ownerId", "personGroupId", "name", "faceAssetId", "isHidden"],
+    "person": ["ownerId", "personGroupId", "name", "faceAssetId", "isHidden", "birthDate", "isFavorite", "color"],
     "asset": [
         "id",
         "ownerId",
@@ -109,7 +109,9 @@ PERSON_FACES_SQL: LiteralString = (
     'ORDER BY "personGroupId", id'
 )
 PEOPLE_SQL: LiteralString = (
-    'SELECT "personGroupId"::text, name, "isHidden", "faceAssetId"::text FROM person WHERE "ownerId" = %s'
+    'SELECT person."personGroupId"::text, person.name, person."isHidden", person."faceAssetId"::text, '
+    'person."birthDate", person."isFavorite", person.color, asset_face."assetId"::text '
+    'FROM person LEFT JOIN asset_face ON asset_face.id = person."faceAssetId" WHERE person."ownerId" = %s'
 )
 
 EDIT_LISTS_SQL: LiteralString = (

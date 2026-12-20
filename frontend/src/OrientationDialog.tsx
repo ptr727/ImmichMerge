@@ -2,10 +2,11 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { ApiError, immichLink, messageOf, postJson, readCurrentRun, suspectImageUrl } from "./api";
 import { TILE, TileBadge, TileSheet } from "./ContactSheet";
-import { useCurrentRunPolling, useMergePolling } from "./hooks";
+import { useCurrentRunPolling } from "./hooks";
 import { CheckIcon, WarnIcon } from "./icons";
-import { DRY_RUN_REASON, formatCount, grants, heldRunName, isHeldRun, keyUnknown, listedWarning, plural, reasonText, shortId, unknownKeyBlock, untestedReason, type ListedWarning } from "./merge";
+import { DRY_RUN_REASON, formatCount, grants, activeRunName, isHeldRun, keyUnknown, listedWarning, plural, reasonText, shortId, unknownKeyBlock, untestedReason, type ListedWarning } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
+import { useStoppableRun } from "./RunParts";
 import { describeEdits, photoLabel, rotation, type ReviewEntry } from "./SuspectCard";
 import { useFaceSettings } from "./useFaceSettings";
 import type { ActiveRun, OrientationRun, OrientationRunItem, Status, Suspect, Turn } from "./types";
@@ -49,7 +50,7 @@ export function editMode(status: Status): EditModeInfo {
   if (unknown) {
     blocked = unknownKeyBlock(status, listOf(EDIT_PERMISSIONS), "turning photos is off");
   } else if (!dryRun && !status.version_check.merge_allowed) {
-    const remedy = "Set dry_run to true in config/settings.json to simulate, or set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true to turn photos anyway.";
+    const remedy = "Turn dry run on in Settings, This tool, to simulate, or set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true to turn photos anyway.";
     blocked = untestedReason(status.immich.version, status.version_check, "turning photos is off", remedy);
   }
   return { dryRun, reason, blocked };
@@ -136,8 +137,8 @@ export interface SlotRefusal {
 export function slotRefusal(run: ActiveRun | null, onAttach: (run: OrientationRun) => void): SlotRefusal {
   if (run === null) return { text: "The run that held the slot has ended, so confirming again may start this one.", attach: null, held: false };
   if (isOrientationRun(run)) return { text: `An Orientation tab ${run.kind} run is active, so no other can start until it ends.`, attach: () => onAttach(run), held: false };
-  if (isHeldRun(run)) return { text: `${heldRunName(run)} is active, so no photo can be turned until it ends.`, attach: null, held: true };
-  return { text: "A workbench merge is running, so no photo can be turned until it ends.", attach: null, held: false };
+  if (isHeldRun(run)) return { text: `${activeRunName(run)} is active, so no photo can be turned until it ends.`, attach: null, held: true };
+  return { text: `${activeRunName(run)} is running, so no photo can be turned until it ends.`, attach: null, held: false };
 }
 
 // Names the run that holds the slot, from `GET /api/merge/current`, and hands an Orientation tab run to `onAttach`.
@@ -396,8 +397,6 @@ interface PanelProps {
 
 // The tab's view of its apply or undo run: progress and Stop while it runs, then each photo's outcome.
 export function RunPanel({ run, externalUrl, onState, onClose }: PanelProps) {
-  const [stopping, setStopping] = useState(false);
-  const [stopError, setStopError] = useState<string | null>(null);
   const running = run.state === "running";
   const onPolled = useCallback(
     (next: ActiveRun) => {
@@ -405,16 +404,9 @@ export function RunPanel({ run, externalUrl, onState, onClose }: PanelProps) {
     },
     [onState],
   );
-  const pollError = useMergePolling(running ? run.run_id : null, onPolled);
+  const { stopping, stop, error: stopOrPollError } = useStoppableRun<ActiveRun>(run, onPolled);
   const percent = run.totals.assets === 0 ? 100 : Math.round((Math.min(run.done, run.totals.assets) / run.totals.assets) * 100);
   const good = !running && (run.outcome === "completed" || run.outcome === "simulated");
-  const stop = () => {
-    setStopping(true);
-    postJson<ActiveRun>(`/api/merge/${encodeURIComponent(run.run_id)}/stop`, {}).then(onPolled, (error: unknown) => {
-      setStopping(false);
-      setStopError(messageOf(error));
-    });
-  };
   const items = shownItems(run);
   const note = shownNote(run);
   const summary = outcomeCounts(run);
@@ -469,9 +461,9 @@ export function RunPanel({ run, externalUrl, onState, onClose }: PanelProps) {
         </p>
       )}
       {running && <p className="text-xs text-muted">The run keeps going if this page is closed. Stopping ends it after the photo in progress.</p>}
-      {(run.error ?? stopError ?? pollError) !== null && (
+      {(run.error ?? stopOrPollError) !== null && (
         <p role="alert" className="rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
-          {run.error ?? stopError ?? pollError}
+          {run.error ?? stopOrPollError}
         </p>
       )}
       {items.length > 0 && (

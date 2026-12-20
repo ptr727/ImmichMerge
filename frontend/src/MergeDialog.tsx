@@ -1,15 +1,14 @@
-import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, faceUrl, isAbort, messageOf, postJson, readCurrentRun, readDetection } from "./api";
+import { ApiError, faceUrl, getJson, isAbort, messageOf, postJson, readCurrentRun, readDetection } from "./api";
 import ContactSheet from "./ContactSheet";
 import { CheckIcon, WarnIcon } from "./icons";
-import { useCurrentRunPolling, useMergePolling, usePersonName } from "./hooks";
+import { useCurrentRunPolling, usePersonName } from "./hooks";
 import {
   buildRequest,
   confirmLabel,
   detectionWarning,
   formatCount,
-  heldRunName,
+  activeRunName,
   headline,
   isHeldRun,
   isRunning,
@@ -26,13 +25,13 @@ import {
 } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import type { ActiveRun, Candidate, DetectionState, MergeRun, OtherRun, RunPerson } from "./types";
+import UndoDialog from "./UndoDialog";
+import { isUndoable } from "./undo";
+import { ROW_HEIGHT, RowList, RunProgress } from "./RunParts";
 import { WarningList } from "./ui";
 
-const ROW = 44;
-
 // The merge views attach only to a merge run, so a run of another kind is named and holds off every merge.
-export const otherRunText = (run: OtherRun): string =>
-  `${isHeldRun(run) ? heldRunName(run) : `An Orientation tab ${run.kind} run`} is active, so no merge can start until it ends.`;
+export const otherRunText = (run: OtherRun): string => `${activeRunName(run)} is active, so no merge can start until it ends.`;
 
 export interface ConfirmInfo {
   anchorId: string;
@@ -54,6 +53,7 @@ interface Props {
   // The run that finished inside this dialog, else null.
   onClose: (finished: MergeRun | null) => void;
   onNotReady?: () => void;
+  onUndone?: () => void;
 }
 
 function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo; onStarted: (run: MergeRun) => void; onCancel: () => void; onNotReady?: () => void }) {
@@ -178,47 +178,18 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
 }
 
 function Progress({ run, onState }: { run: MergeRun; onState: (run: MergeRun) => void }) {
-  const [stopping, setStopping] = useState(false);
-  const [stopError, setStopError] = useState<string | null>(null);
-  const pollError = useMergePolling(isRunning(run) ? run.run_id : null, onState);
-  const percent = Math.round(progressFraction(run) * 100);
-  const stop = () => {
-    setStopping(true);
-    postJson<MergeRun>(`/api/merge/${encodeURIComponent(run.run_id)}/stop`, {}).then(onState, (error: unknown) => {
-      setStopping(false);
-      setStopError(messageOf(error));
-    });
-  };
   return (
-    <Modal
+    <RunProgress
+      run={run}
+      onState={onState}
       title={run.mode === "dry_run" ? "Simulating merge" : "Merging"}
-      footer={
-        <button type="button" onClick={stop} disabled={stopping} className={buttonClass}>
-          {stopping ? "Stopping..." : "Stop after this chunk"}
-        </button>
-      }
-    >
-      <div role="status" aria-live="polite" data-testid="merge-progress-text">
-        {progressText(run)}
-      </div>
-      <div
-        role="progressbar"
-        aria-label="Merge progress"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={percent}
-        data-testid="merge-progress-bar"
-        className="h-3 overflow-hidden rounded-full bg-raised ring-1 ring-line"
-      >
-        <div className="h-full bg-accent motion-safe:transition-[width]" style={{ width: `${percent}%` }} />
-      </div>
-      <p className="text-xs text-muted">The merge keeps running if this page is closed. Stopping ends it after the chunk or face group in progress.</p>
-      {(stopError ?? pollError) !== null && (
-        <p role="alert" className="rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
-          {stopError ?? pollError}
-        </p>
-      )}
-    </Modal>
+      stopLabel="Stop after this chunk"
+      testPrefix="merge"
+      label="Merge progress"
+      text={progressText(run)}
+      fraction={progressFraction(run)}
+      note="The merge keeps running if this page is closed. Stopping ends it after the chunk or face group in progress."
+    />
   );
 }
 
@@ -238,7 +209,7 @@ function Thumbnail({ face }: { face: string | null }) {
 function ItemRow({ item, lookup, recorded }: { item: Item; lookup: ReadonlyMap<string, Candidate>; recorded: readonly RunPerson[] | undefined }) {
   const { label, face } = reportEntry(item.id, item.kind, lookup, recorded);
   return (
-    <div className="flex items-center gap-3 px-2" style={{ height: ROW }} data-testid="report-item" data-item-id={item.id}>
+    <div className="flex items-center gap-3 px-2" style={{ height: ROW_HEIGHT }} data-testid="report-item" data-item-id={item.id}>
       <Thumbnail face={face} />
       <span className="min-w-0 flex-1 truncate">
         <span className="font-medium">{label}</span> <span className="text-xs text-muted">{shortId(item.id)}</span>
@@ -249,33 +220,14 @@ function ItemRow({ item, lookup, recorded }: { item: Item; lookup: ReadonlyMap<s
 }
 
 function ItemList({ title, items, lookup, recorded, testId }: { title: string; items: Item[]; lookup: ReadonlyMap<string, Candidate>; recorded: readonly RunPerson[] | undefined; testId: string }) {
-  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
-  // eslint-disable-next-line react-hooks/incompatible-library
-  const virtualizer = useVirtualizer({ count: items.length, getScrollElement: () => scroller, estimateSize: () => ROW, overscan: 6 });
-  const height = Math.min(items.length, 5) * ROW;
   return (
-    <section aria-label={title} data-testid={testId} data-count={items.length}>
-      <h3 className="mb-1 font-semibold">
-        {title} <span className="font-normal text-muted tabular-nums">({formatCount(items.length)})</span>
-      </h3>
-      {items.length === 0 ? (
-        <p className="text-xs text-muted">None</p>
-      ) : (
-        <div ref={setScroller} className="overflow-y-auto rounded border border-line bg-surface" style={{ height }}>
-          <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
-            {virtualizer.getVirtualItems().map((row) => (
-              <div key={row.key} className="absolute inset-x-0" style={{ top: row.start }}>
-                <ItemRow item={items[row.index]} lookup={lookup} recorded={recorded} />
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-    </section>
+    <RowList title={title} items={items} testId={testId}>
+      {(item) => <ItemRow item={item} lookup={lookup} recorded={recorded} />}
+    </RowList>
   );
 }
 
-function Report({ run, lookup, onClose }: { run: MergeRun; lookup: ReadonlyMap<string, Candidate>; onClose: () => void }) {
+function Report({ run, lookup, onClose, onUndo }: { run: MergeRun; lookup: ReadonlyMap<string, Candidate>; onClose: () => void; onUndo: (() => void) | null }) {
   const anchorName = usePersonName(run.anchor_id);
   const good = toneOf(run) === "good";
   const merged = run.merged.map((item) => ({ ...item, detail: null }));
@@ -289,9 +241,16 @@ function Report({ run, lookup, onClose }: { run: MergeRun; lookup: ReadonlyMap<s
       title="Merge report"
       onEscape={onClose}
       footer={
-        <button type="button" onClick={onClose} className={primaryClass}>
-          Close
-        </button>
+        <>
+          {onUndo !== null && (
+            <button type="button" onClick={onUndo} className={buttonClass} data-testid="undo-open">
+              Undo this merge
+            </button>
+          )}
+          <button type="button" onClick={onClose} className={primaryClass}>
+            Close
+          </button>
+        </>
       }
     >
       <p role="status" data-testid="merge-headline" data-tone={good ? "good" : "attention"} className={`flex items-center gap-2 rounded px-3 py-2 font-semibold ${tone}`}>
@@ -315,12 +274,18 @@ function Report({ run, lookup, onClose }: { run: MergeRun; lookup: ReadonlyMap<s
       <p className="text-xs text-muted" data-testid="report-journal">
         Journal entry {run.journal_id}
       </p>
+      {(run.undo_run_id ?? null) !== null && (
+        <p className="text-xs text-muted" data-testid="report-undone">
+          This merge was undone by run {run.undo_run_id}.
+        </p>
+      )}
     </Modal>
   );
 }
 
-export default function MergeDialog({ confirm, initialRun, readOnly = false, lookup, onClose, onNotReady }: Props) {
+export default function MergeDialog({ confirm, initialRun, readOnly = false, lookup, onClose, onNotReady, onUndone }: Props) {
   const [run, setRun] = useState<MergeRun | null>(initialRun);
+  const [undoing, setUndoing] = useState(false);
   const closed = useRef(false);
   const onState = useCallback((next: MergeRun) => setRun(next), []);
   const finish = () => {
@@ -333,5 +298,19 @@ export default function MergeDialog({ confirm, initialRun, readOnly = false, loo
     return <Confirm info={confirm} onStarted={setRun} onCancel={finish} onNotReady={onNotReady} />;
   }
   if (isRunning(run)) return <Progress run={run} onState={onState} />;
-  return <Report run={run} lookup={lookup} onClose={finish} />;
+  if (undoing) {
+    return (
+      <UndoDialog
+        merge={run}
+        initialRun={null}
+        onClose={(undoId) => {
+          setUndoing(false);
+          if (undoId === null) return;
+          getJson<MergeRun>(`/api/merge/${encodeURIComponent(run.run_id)}`).then(setRun, () => null);
+          onUndone?.();
+        }}
+      />
+    );
+  }
+  return <Report run={run} lookup={lookup} onClose={finish} onUndo={isUndoable(run) ? () => setUndoing(true) : null} />;
 }

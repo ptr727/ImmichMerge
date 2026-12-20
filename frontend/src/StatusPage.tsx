@@ -58,7 +58,7 @@ function KeyCard({ status }: { status: Status }) {
   const remedy =
     mode.dryRun
       ? "Set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true to lift this."
-      : "Set dry_run to true in config/settings.json to simulate merges, or set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true to lift this.";
+      : "Turn dry run on in Settings, This tool, to simulate merges, or set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true to lift this.";
   return (
     <Card title="API key">
       <Row label="Present">
@@ -129,7 +129,7 @@ export default function StatusPage({ data, error }: StatusState) {
       {data === null ? (
         error === null && <p>Loading...</p>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="space-y-4">
           <ImmichCard status={data} />
           <KeyCard status={data} />
           <DatabaseCard status={data} />

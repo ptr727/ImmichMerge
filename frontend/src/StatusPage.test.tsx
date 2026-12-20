@@ -1,6 +1,7 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import { fetchAnswering } from "./testStubs";
 import type { Status } from "./types";
 
 const status = {
@@ -22,7 +23,7 @@ afterEach(() => {
 
 async function showStatus(value: Status) {
   window.location.hash = "#/status";
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: () => Promise.resolve(value) }));
+  vi.stubGlobal("fetch", fetchAnswering(value));
   render(<App />);
   await waitFor(() => expect(screen.getByText("Merge refused")).toBeTruthy());
 }
@@ -59,6 +60,6 @@ describe("Status page merge mode", () => {
     expect(screen.getByText(/permissions could not be read.*whether it holds person\.merge is unknown/)).toBeTruthy();
     expect(screen.queryByText("Live merges are refused on this Immich version.")).toBeNull();
     const note = screen.getByText(/is outside the range this release was tested on/);
-    expect(note.textContent).toContain("Set dry_run to true in config/settings.json to simulate merges");
+    expect(note.textContent).toContain("Turn dry run on in Settings, This tool, to simulate merges");
   });
 });

@@ -364,7 +364,18 @@ def test_the_journal_row_exists_before_the_first_merge_request(live: Live) -> No
     before = json.loads(str(payload))
     assert [person["id"] for person in before["people"]] == sources
     assert before["anchor_id"] == live.anchor
-    assert set(before["people"][0]) == {"id", "name", "is_hidden", "feature_face_id", "face_ids"}
+    assert set(before["people"][0]) == {
+        "id",
+        "name",
+        "birth_date",
+        "is_hidden",
+        "is_favorite",
+        "color",
+        "feature_face_id",
+        "feature_face_asset_id",
+        "face_ids",
+    }
+    assert before["payload_version"] == 2
     assert before["mode"] == "live"
     # The chunk about to be sent is recorded as in flight.
     assert [item["id"] for item in json.loads(str(results))["in_flight"]] == sources
@@ -383,6 +394,33 @@ def test_the_journal_payload_records_the_state_before_any_write(live: Live) -> N
     assert all(face["asset_id"] for face in before["faces"])
     assert before["assignment_generation"] == 0
     assert before["not_attempted"] == []
+
+
+def test_the_journal_payload_records_every_field_an_undo_needs(live: Live) -> None:
+    library = live.stub.library
+    assert library is not None
+    anchor = library.people[live.anchor]
+    anchor.birth_date, anchor.is_favorite, anchor.color = "1984-03-07", True, "#a1b2c3"
+    source = library.people[live.sources[0]]
+    source.birth_date, source.is_favorite, source.color = "1991-12-25", True, "#0f0e0d"
+    live.run([live.sources[0]])
+    ((_, _, _, payload, _),) = journal_rows(live.tmp_path / "cfg")
+    before = json.loads(str(payload))
+    person = before["people"][0]
+    assert (person["birth_date"], person["is_favorite"], person["color"]) == ("1991-12-25", True, "#0f0e0d")
+    assert person["feature_face_asset_id"] == library.asset_of_face(source.feature_face_id)
+    assert person["feature_face_asset_id"] is not None
+    assert before["anchor"] == {
+        "id": live.anchor,
+        "name": anchor.name,
+        "birth_date": "1984-03-07",
+        "is_hidden": anchor.is_hidden,
+        "is_favorite": True,
+        "color": "#a1b2c3",
+        "feature_face_id": anchor.feature_face_id,
+        "feature_face_asset_id": library.asset_of_face(anchor.feature_face_id),
+    }
+    assert (before["anchor_id"], before["anchor_name"]) == (live.anchor, anchor.name)
 
 
 def test_the_journal_records_every_face_of_a_person_not_only_the_store_faces(live: Live) -> None:
@@ -648,7 +686,7 @@ def test_history_lists_newest_first_without_the_payload(live: Live) -> None:
     rows = live.client.get("/api/merges").json()
     assert [row["run_id"] for row in rows] == [second["run_id"], first["run_id"]]
     assert all("payload" not in row and "payload_json" not in row for row in rows)
-    assert rows[0] == {key: value for key, value in second.items() if key != "people"}
+    assert rows[0] == {key: value for key, value in second.items() if key not in ("people", "payload_version")}
     assert [row["run_id"] for row in live.client.get("/api/merges?limit=1").json()] == [second["run_id"]]
     assert live.client.get("/api/merges?limit=0").status_code == 422
 

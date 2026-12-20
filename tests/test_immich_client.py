@@ -451,3 +451,68 @@ def test_a_smart_search_answer_of_the_wrong_shape_is_refused(body: object) -> No
     client = client_for(httpx.MockTransport(lambda _r: httpx.Response(200, json=body)))
     with pytest.raises(ImmichError, match="unexpected body"):
         client.smart_search("a sideways photo", 10)
+
+
+PERSON = "00000000-0000-4000-8000-000000000001"
+
+
+def test_create_person_sends_the_fields_and_answers_the_new_id() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(201, json={"id": PERSON})
+
+    client = client_for(httpx.MockTransport(handler))
+    assert client.create_person({"name": "Ada", "isHidden": True}) == PERSON
+    assert (seen[0].method, seen[0].url.path) == ("POST", "/api/people")
+    assert json.loads(seen[0].content) == {"name": "Ada", "isHidden": True}
+    assert seen[0].extensions["timeout"]["read"] == 300.0
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(200, json={"id": PERSON}),
+        httpx.Response(201, content=b"not json"),
+        httpx.Response(201, json=[PERSON]),
+        httpx.Response(201, json={"id": 3}),
+    ],
+)
+def test_create_person_refuses_an_unexpected_answer(response: httpx.Response) -> None:
+    client = client_for(httpx.MockTransport(lambda _r: response))
+    with pytest.raises(ImmichError):
+        client.create_person({})
+
+
+def test_update_person_patches_the_given_fields_and_clears_with_empty_and_null() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"id": PERSON})
+
+    client = client_for(httpx.MockTransport(handler))
+    assert client.update_person(PERSON, {"name": "", "birthDate": None}) == {"id": PERSON}
+    assert (seen[0].method, seen[0].url.path) == ("PATCH", f"/api/people/{PERSON}")
+    assert json.loads(seen[0].content) == {"name": "", "birthDate": None}
+    with pytest.raises(ValueError, match="person id"):
+        client.update_person("not-a-uuid", {"name": "x"})
+
+
+def test_delete_person_expects_204() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(204)
+
+    client = client_for(httpx.MockTransport(handler))
+    client.delete_person(PERSON)
+    assert (seen[0].method, seen[0].url.path) == ("DELETE", f"/api/people/{PERSON}")
+    refused = client_for(httpx.MockTransport(lambda _r: httpx.Response(400, json={"message": "no"})))
+    with pytest.raises(ImmichError) as error:
+        refused.delete_person(PERSON)
+    assert error.value.status == 400
+    with pytest.raises(ValueError, match="person id"):
+        client.delete_person("nope")

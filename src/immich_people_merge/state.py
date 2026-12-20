@@ -2,12 +2,12 @@
 
 import json
 import sqlite3
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 MIGRATIONS: list[str] = [
     """
@@ -185,6 +185,8 @@ def set_config_change_outcome(config_dir: Path, change_id: int, outcome: str) ->
 
 MERGE_KIND = "merge"
 """The kind of a merge run, which migration 3 gives every row written before it."""
+MERGE_UNDO_KIND = "merge_undo"
+"""The kind of a run that undoes a merge. The kind `undo` is the Orientation tab's own."""
 
 
 def start_merge(
@@ -226,16 +228,27 @@ def finish_merge(config_dir: Path, journal_id: int, outcome: str, results: dict[
     return finished
 
 
-def _unsent_ids(payload: dict[str, Any], results: dict[str, Any]) -> list[dict[str, str]]:
-    """The people and faces the journal payload lists that no results bucket accounts for, in payload order."""
-    buckets = ("merged", "failed", "not_attempted", "in_flight")
-    accounted = {entry["id"] for bucket in buckets for entry in results.get(bucket, [])}
-    return [
-        {"id": entry["id"], "kind": kind}
-        for key, kind in (("people", "person"), ("faces", "face"))
-        for entry in payload.get(key, [])
-        if entry["id"] not in accounted
-    ]
+def unsent_ids(
+    payload: dict[str, Any],
+    results: dict[str, Any],
+    buckets: Sequence[str],
+    extra: Collection[str] = (),
+    *,
+    person_faces: str | None = None,
+    faces_key: str = "faces",
+) -> list[dict[str, str]]:
+    """The people and faces a journal payload lists that no results bucket and no extra id accounts for, in order.
+
+    `person_faces` names the key of each person's own face ids, where the payload nests them.
+    `faces_key` names the list of loose faces.
+    """
+    accounted = {entry["id"] for bucket in buckets for entry in results.get(bucket, [])} | set(extra)
+    people: list[dict[str, Any]] = payload.get("people", [])
+    items = [(person["id"], "person") for person in people]
+    if person_faces is not None:
+        items += [(face, "face") for person in people for face in person.get(person_faces, [])]
+    items += [(face["id"], "face") for face in payload.get(faces_key, [])]
+    return [{"id": item, "kind": kind} for item, kind in items if item not in accounted]
 
 
 SweepHook = Callable[[sqlite3.Connection, int, dict[str, Any], dict[str, Any]], dict[str, Any]]
@@ -253,7 +266,8 @@ def sweep_merge(
 
     It gains an `unsent` list of the payload's people and faces that were neither sent nor settled.
     """
-    return {**results, "unsent": _unsent_ids(payload, results)}
+    buckets = ("merged", "failed", "not_attempted", "in_flight")
+    return {**results, "unsent": unsent_ids(payload, results, buckets)}
 
 
 def interrupt_open_merges(config_dir: Path, sweeps: Mapping[str, SweepHook] | None = None) -> int:
@@ -316,21 +330,65 @@ def get_merge(config_dir: Path, journal_id: int) -> dict[str, Any] | None:
     return None if row is None else _merge_row(row)
 
 
+def get_merge_payload(config_dir: Path, journal_id: int) -> dict[str, Any] | None:
+    """Return a journal row's payload, which holds what the run was confirmed with, or None for an absent row."""
+    with closing(open_state(config_dir)) as conn:
+        row = conn.execute("SELECT payload_json FROM merge_journal WHERE id = ?", (journal_id,)).fetchone()
+    return None if row is None else cast("dict[str, Any]", json.loads(row[0]))
+
+
+def payload_version(payload: dict[str, Any] | None) -> int:
+    """The version of a journal payload, which one from before versions were recorded lacks as 1."""
+    return 1 if payload is None else int(payload.get("payload_version", 1))
+
+
+def is_unverified(entry: dict[str, Any]) -> bool:
+    """Whether a failed entry's write may still have reached Immich, which its error says by starting `unverified`."""
+    return str(entry.get("error", "")).startswith("unverified")
+
+
+def undo_wrote(results: dict[str, Any]) -> bool:
+    """Whether an undo run's results record a write that may have reached Immich.
+
+    That is a restored person, a holding person, a face moved, anything in flight, or a write that failed unverified.
+    A run that wrote nothing, such as one stopped before its first write, left the merge as it was.
+    """
+    holding: dict[str, Any] = results.get("holding", {})
+    done: dict[str, int] = results.get("done", {})
+    unverified = any(is_unverified(entry) for entry in results.get("failed", []))
+    return bool(
+        results.get("restored") or results.get("in_flight") or holding.get("id") or any(done.values()) or unverified
+    )
+
+
+def undo_run_for_merge(config_dir: Path, merge_id: int, undo_kind: str) -> int | None:
+    """The journal id of the oldest live undo run of the kind that names the merge and wrote something, or None.
+
+    A dry run moved nothing, and a live run that wrote nothing left the merge undoable again, so neither counts.
+    """
+    with closing(open_state(config_dir)) as conn:
+        rows = conn.execute(
+            "SELECT id, results_json FROM merge_journal WHERE kind = ? AND mode = 'live' "
+            "AND json_extract(payload_json, '$.merge_id') = ? ORDER BY id",
+            (undo_kind, merge_id),
+        ).fetchall()
+    for journal_id, results_json in rows:
+        if undo_wrote(json.loads(results_json)):
+            return int(journal_id)
+    return None
+
+
 def person_summary(person_id: str, name: str | None, feature_face_id: str | None) -> dict[str, Any]:
     """The name and feature face of one person in a run; a blank name is None."""
     return {"id": person_id, "name": name or None, "feature_face_id": feature_face_id}
 
 
-def get_merge_people(config_dir: Path, journal_id: int) -> list[dict[str, Any]]:
-    """Return the name and feature face id each person had when the run was confirmed, from the journal payload.
+def payload_people(payload: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The name and feature face id each person had when the run was confirmed, from a journal payload.
 
-    An absent row, or a payload with no people list, answers an empty list.
+    An absent payload, or one with no people list, answers an empty list.
     """
-    with closing(open_state(config_dir)) as conn:
-        row = conn.execute("SELECT payload_json FROM merge_journal WHERE id = ?", (journal_id,)).fetchone()
-    if row is None:
-        return []
-    people: list[dict[str, Any]] = json.loads(row[0]).get("people", [])
+    people: list[dict[str, Any]] = [] if payload is None else payload.get("people", [])
     return [person_summary(person["id"], person["name"], person["feature_face_id"]) for person in people]
 
 

@@ -63,6 +63,8 @@ from immich_people_merge.orientation_schedule import ScanSchedule
 from immich_people_merge.postgres_source import OwnerLookupError, PostgresSource
 from immich_people_merge.state import config_changes, record_settings_change
 from immich_people_merge.tested_versions import TESTED_HIGHEST, TESTED_LOWEST, format_version, judge, write_refusal
+from immich_people_merge.undo import UNDO as MERGE_UNDO
+from immich_people_merge.undo import UndoManager
 from immich_people_merge.workbench import (
     AssetFace,
     NamedFilter,
@@ -116,6 +118,18 @@ class ImmichApi(SettingsClient, Protocol):
 
     def reassign_face(self, person_id: str, face_id: str) -> dict[str, Any]:
         """Put one face on a person."""
+        ...
+
+    def create_person(self, fields: dict[str, Any]) -> str:
+        """Create a person and return its id."""
+        ...
+
+    def update_person(self, person_id: str, fields: dict[str, Any]) -> dict[str, Any]:
+        """Change fields of a person."""
+        ...
+
+    def delete_person(self, person_id: str) -> None:
+        """Delete a person, which leaves its faces unassigned."""
         ...
 
     def asset_image(self, asset_id: str, size: str, edited: bool = False) -> ImageBytes:
@@ -267,12 +281,18 @@ class EmptyBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class SettingChange(BaseModel):
-    """A requested value for one explorer setting; fingerprint is required to apply it."""
+class SettingValue(BaseModel):
+    """A requested value for one explorer setting."""
 
     key: str
     value: bool | int | float | str
-    fingerprint: str | None = None
+
+
+class SettingsChange(BaseModel):
+    """A batch of explorer changes; the fingerprints, one per scope, are required to apply it."""
+
+    changes: list[SettingValue]
+    fingerprints: dict[str, str] | None = None
 
 
 def _permissions(deps: Dependencies, key: str | None, name: str) -> tuple[list[str] | None, str | None]:
@@ -343,33 +363,45 @@ def build_face_settings(deps: Dependencies) -> dict[str, Any]:
                 client.close()
 
 
-def change_setting(deps: Dependencies, change: SettingChange, *, confirm: bool) -> dict[str, Any]:
-    """Preview or apply one setting change after re-checking every write gate."""
-    spec = face_settings.SPEC_BY_KEY.get(change.key)
-    if spec is None:
-        raise WriteRefused(f"{change.key} is not a setting this tool covers", 404)
-    if confirm and change.fingerprint is None:
-        raise WriteRefused("Applying a change needs the fingerprint from its preview", 422)
+def change_settings(deps: Dependencies, batch: SettingsChange, *, confirm: bool) -> dict[str, Any]:
+    """Preview or apply a batch of setting changes after re-checking every write gate for every change."""
+    requests: list[face_settings.Request] = []
+    for change in batch.changes:
+        spec = face_settings.SPEC_BY_KEY.get(change.key)
+        if spec is None:
+            raise WriteRefused(f"{change.key} is not a setting this tool covers", 404)
+        requests.append((spec, change.value))
+    requests = face_settings.checked_requests(requests)
+    if confirm and batch.fingerprints is None:
+        raise WriteRefused("Applying a change needs the fingerprints from its preview", 422)
     env = deps.env
-    key = env.admin_api_key if spec.scope == "admin" else env.api_key
-    if env.immich_url is None or key is None:
-        raise WriteRefused("Immich or the key this setting needs is not configured", 409)
-    client = deps.client_factory(env.immich_url, key)
+    keys = {"admin": env.admin_api_key, "user": env.api_key}
+    for spec, _value in requests:
+        if env.immich_url is None or keys[spec.scope] is None:
+            raise WriteRefused(f"{spec.key}: Immich or the key this setting needs is not configured", 409)
+    assert env.immich_url is not None
+    clients: dict[face_settings.Scope, ImmichApi] = {}
     try:
-        lock = None
-        if spec.scope == "admin":
-            lock = face_settings.admin_lock(face_settings.read_lock_state(client), spec.key)
-        block = face_settings.write_block(spec, _gates(deps), lock)
-        if block is not None:
-            raise WriteRefused(block, 409)
+        for scope in face_settings.scopes_of(requests):
+            clients[scope] = deps.client_factory(env.immich_url, keys[scope])
+        lock_state = face_settings.read_lock_state(clients["admin"]) if "admin" in clients else None
+        gates = _gates(deps)
+        for spec, _value in requests:
+            lock = (
+                None if lock_state is None or spec.scope != "admin" else face_settings.admin_lock(lock_state, spec.key)
+            )
+            block = face_settings.write_block(spec, gates, lock)
+            if block is not None:
+                raise WriteRefused(f"{spec.key}: {block}", 409)
         if not confirm:
-            return face_settings.preview(spec, client, change.value)
-        assert change.fingerprint is not None
-        return face_settings.apply(spec, client, change.value, change.fingerprint, env.config_dir)
+            return face_settings.preview(clients, requests)
+        assert batch.fingerprints is not None
+        return face_settings.apply(clients, requests, batch.fingerprints, env.config_dir)
     except ImmichError as error:
         raise WriteRefused(f"Reading Immich failed: {error}", 502) from error
     finally:
-        client.close()
+        for client in clients.values():
+            client.close()
 
 
 def update_tool_settings(deps: Dependencies, changes: dict[str, Any]) -> dict[str, Any]:
@@ -553,19 +585,17 @@ def create_app(deps: Dependencies) -> FastAPI:
         current = deps.settings.get()
         return current.dry_run, current.merge_chunk_size
 
-    runs = RunManager(deps.env.config_dir, [MERGE, APPLY, UNDO])
-    merges = MergeManager(
-        workbench,
-        MergeEnvironment(
-            deps.env.config_dir,
-            tool_settings,
-            key_permissions,
-            immich_client,
-            lambda: _server_version_or_none(deps.env, deps.client_factory),
-            deps.env.allow_untested_version,
-        ),
-        runs,
+    runs = RunManager(deps.env.config_dir, [MERGE, MERGE_UNDO, APPLY, UNDO])
+    merge_environment = MergeEnvironment(
+        deps.env.config_dir,
+        tool_settings,
+        key_permissions,
+        immich_client,
+        lambda: _server_version_or_none(deps.env, deps.client_factory),
+        deps.env.allow_untested_version,
     )
+    merges = MergeManager(workbench, merge_environment, runs)
+    undos = UndoManager(workbench, merge_environment, runs)
 
     def queue_status() -> list[dict[str, Any]] | None:
         """Immich's queue status, None where the admin key is not set or cannot read queues."""
@@ -688,16 +718,16 @@ def create_app(deps: Dependencies) -> FastAPI:
         return build_face_settings(deps)
 
     @app.post("/api/face-settings/preview")
-    def preview_face_setting(change: SettingChange) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def preview_face_settings(batch: SettingsChange) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         try:
-            return change_setting(deps, change, confirm=False)
+            return change_settings(deps, batch, confirm=False)
         except WriteRefused as error:
             raise HTTPException(status_code=error.status, detail=str(error)) from error
 
     @app.post("/api/face-settings/apply")
-    def apply_face_setting(change: SettingChange) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def apply_face_settings(batch: SettingsChange) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         try:
-            return change_setting(deps, change, confirm=True)
+            return change_settings(deps, batch, confirm=True)
         except WriteRefused as error:
             raise HTTPException(status_code=error.status, detail=str(error)) from error
 
@@ -728,6 +758,13 @@ def create_app(deps: Dependencies) -> FastAPI:
     def start_merge(body: MergeBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         try:
             return merges.start(body.anchor_id, body.person_ids, body.face_ids)
+        except RunRefused as error:
+            raise HTTPException(status_code=error.status, detail=error.detail) from error
+
+    @app.post("/api/merge/{run_id}/undo", status_code=202)
+    def start_merge_undo(run_id: str, _body: EmptyBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        try:
+            return undos.start(run_id)
         except RunRefused as error:
             raise HTTPException(status_code=error.status, detail=error.detail) from error
 

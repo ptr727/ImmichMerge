@@ -1,0 +1,151 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import RecentMerges from "./RecentMerges";
+import { IdleObserver } from "./testStubs";
+import type { MergeRun, UndoRun } from "./types";
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", IdleObserver);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(220);
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(400);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const merge: MergeRun = {
+  run_id: "4",
+  journal_id: 4,
+  kind: "merge",
+  state: "done",
+  mode: "live",
+  outcome: "completed",
+  anchor_id: "anchor",
+  totals: { people: 1, faces: 0 },
+  done: { people_merged: 1, faces_assigned: 0 },
+  chunk: { index: 1, count: 1 },
+  merged: [{ id: "aaaaaaaa-1", kind: "person" }],
+  failed: [],
+  not_attempted: [],
+  error: null,
+  undo_run_id: 5,
+  payload_version: 2,
+  started_at: "2026-01-01T00:00:00+00:00",
+  finished_at: "2026-01-01T00:01:00+00:00",
+};
+
+const undo: UndoRun = {
+  run_id: "5",
+  journal_id: 5,
+  kind: "merge_undo",
+  state: "done",
+  mode: "live",
+  outcome: "partial",
+  merge_id: 4,
+  anchor_id: "anchor",
+  totals: { people: 1, faces: 3, loose_faces: 0 },
+  done: { people_restored: 1, faces_restored: 2, loose_faces_released: 0 },
+  restored: [],
+  skipped: [],
+  failed: [],
+  not_attempted: [],
+  anchor: {},
+  holding: { id: null, faces: 0, deleted: null },
+  limits: [],
+  error: null,
+  started_at: "2026-01-01T00:02:00+00:00",
+  finished_at: "2026-01-01T00:03:00+00:00",
+};
+
+const answer = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+
+function serve(): ReturnType<typeof vi.fn> {
+  const mock = vi.fn((url: string) => {
+    if (url.startsWith("/api/merges") && url.includes("kind=merge_undo")) return answer([undo]);
+    if (url.startsWith("/api/merges")) return answer([merge]);
+    if (url === "/api/merge/5") return answer(undo);
+    if (url === "/api/merge/4") return answer(merge);
+    return answer({ name: "Anchor Person" });
+  });
+  vi.stubGlobal("fetch", mock);
+  return mock;
+}
+
+describe("RecentMerges", () => {
+  it("lists merges and undo runs newest first with the kind visible", async () => {
+    serve();
+    render(<RecentMerges />);
+    await waitFor(() => expect(screen.getAllByRole("button")).toHaveLength(2));
+    const rows = screen.getAllByRole("button");
+    expect(rows.map((row) => row.getAttribute("data-kind"))).toEqual(["merge_undo", "merge"]);
+    expect(rows[0].textContent).toContain("Undo of merge 4");
+    expect(rows[0].textContent).toContain("Partial");
+    expect(rows[0].textContent).toContain("1 of 1 person");
+    expect(rows[1].textContent).toContain("Completed");
+  });
+
+  it("opens an undo run as its report, and a merge as its report", async () => {
+    serve();
+    render(<RecentMerges />);
+    await waitFor(() => expect(screen.getAllByRole("button")).toHaveLength(2));
+    await act(async () => fireEvent.click(screen.getAllByRole("button")[0]));
+    await waitFor(() => expect(screen.getByTestId("undo-headline")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await act(async () => fireEvent.click(screen.getAllByRole("button")[1]));
+    await waitFor(() => expect(screen.getByTestId("merge-headline")).toBeTruthy());
+    expect(screen.getByTestId("report-undone").textContent).toBe("This merge was undone by run 5.");
+  });
+
+  it("opens a running undo as its progress, never as a failure", async () => {
+    const mock = serve();
+    const running = { ...undo, state: "running", outcome: null } as UndoRun;
+    mock.mockImplementation((url: string) => {
+      if (url.startsWith("/api/merges") && url.includes("kind=merge_undo")) return answer([running]);
+      if (url.startsWith("/api/merges")) return answer([merge]);
+      if (url === "/api/merge/5") return answer(running);
+      return answer({ name: "Anchor Person" });
+    });
+    render(<RecentMerges />);
+    await waitFor(() => expect(screen.getAllByRole("button")).toHaveLength(2));
+    await act(async () => fireEvent.click(screen.getAllByRole("button")[0]));
+    await waitFor(() => expect(screen.getByTestId("undo-progress-text")).toBeTruthy());
+    expect(screen.queryByTestId("undo-headline")).toBeNull();
+    expect(screen.queryByText("Undo failed")).toBeNull();
+  });
+
+  it("reloads the list after an undo started from a merge report", async () => {
+    const mock = serve();
+    const undoable = { ...merge, undo_run_id: null };
+    mock.mockImplementation((url: string, init?: RequestInit) => {
+      if (init?.method === "POST") return answer({ ...undo, state: "running", outcome: null });
+      if (url === "/api/merge/5") return answer(undo);
+      if (url === "/api/merge/4") return answer(undoable);
+      if (url.includes("kind=merge_undo")) return answer([]);
+      if (url.startsWith("/api/merges")) return answer([undoable]);
+      return answer({ name: "Anchor Person" });
+    });
+    render(<RecentMerges />);
+    await waitFor(() => expect(screen.getAllByRole("button")).toHaveLength(1));
+    await act(async () => fireEvent.click(screen.getAllByRole("button")[0]));
+    await waitFor(() => expect(screen.getByTestId("undo-open")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("undo-open"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Undo merge" })));
+    await waitFor(() => expect(screen.getByTestId("undo-headline")).toBeTruthy());
+    const before = mock.mock.calls.filter(([url]) => String(url).startsWith("/api/merges")).length;
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(mock.mock.calls.filter(([url]) => String(url).startsWith("/api/merges")).length).toBeGreaterThan(before));
+  });
+
+  it("says no merge has run yet, and reports a failed read", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => answer([])));
+    const { unmount } = render(<RecentMerges />);
+    await waitFor(() => expect(screen.getByText("No merge has run yet.")).toBeTruthy());
+    unmount();
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve(JSON.stringify({ detail: "Immich is down" })) })));
+    render(<RecentMerges />);
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Immich is down"));
+  });
+});
