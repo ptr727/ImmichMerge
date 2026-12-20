@@ -967,6 +967,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
           total={visible.length}
           zoomed={lightbox?.zoomed ?? true}
           selected={scoped.selected.has(lightboxCandidate.id)}
+          dismissed={scoped.dismissed.has(lightboxCandidate.id)}
           anchorId={resultAnchor}
           onToggleZoom={() => setLightbox((previous) => (previous === null ? null : { zoomed: !previous.zoomed }))}
           onToggleSelect={() => focusCard(focusIndex, { toggle: true })}

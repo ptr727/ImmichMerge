@@ -50,9 +50,9 @@ interface CardProps {
 }
 
 export const cardTitle = (dismissed: boolean): string =>
-  `Select or unselect this candidate for the merge (Space), or select a range with Shift. ${
-    dismissed ? "X clears its dismissal." : "X dismisses it."
-  } Nothing is sent to Immich until you merge.`;
+  dismissed
+    ? "Dismissed, so it cannot be selected. X clears its dismissal. Nothing is sent to Immich until you merge."
+    : "Select or unselect this candidate for the merge (Space), or select a range with Shift. X dismisses it. Nothing is sent to Immich until you merge.";
 
 const Card = memo(function Card(props: CardProps) {
   const { candidate, index, size, image, compact, sort, footerBound, selected, dismissed, focused } = props;

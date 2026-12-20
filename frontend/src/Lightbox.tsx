@@ -13,6 +13,7 @@ interface Props {
   total: number;
   zoomed: boolean;
   selected: boolean;
+  dismissed: boolean;
   anchorId: string;
   onToggleZoom: () => void;
   onToggleSelect: () => void;
@@ -20,7 +21,7 @@ interface Props {
   onClose: () => void;
 }
 
-export default function Lightbox({ candidate, position, total, zoomed, selected, anchorId, onToggleZoom, onToggleSelect, onStep, onClose }: Props) {
+export default function Lightbox({ candidate, position, total, zoomed, selected, dismissed, anchorId, onToggleZoom, onToggleSelect, onStep, onClose }: Props) {
   const [stage, setStage] = useState<HTMLDivElement | null>(null);
   const dialog = useRef<HTMLDivElement>(null);
   const size = useSize(stage);
@@ -64,7 +65,13 @@ export default function Lightbox({ candidate, position, total, zoomed, selected,
           type="button"
           onClick={onToggleSelect}
           aria-pressed={selected}
-          title={selected ? "Take this candidate out of the merge selection (Space)" : "Add this candidate to the merge selection (Space)"}
+          title={
+            dismissed
+              ? "Dismissed, so it cannot be selected. X clears its dismissal."
+              : selected
+                ? "Take this candidate out of the merge selection (Space)"
+                : "Add this candidate to the merge selection (Space)"
+          }
           className={`${button} flex items-center gap-1.5`}
         >
           {selected && <CheckIcon />}

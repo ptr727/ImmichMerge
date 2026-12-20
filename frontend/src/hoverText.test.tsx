@@ -83,11 +83,11 @@ describe("BulkAccept", () => {
 });
 
 describe("cardTitle", () => {
-  it("says X dismisses a candidate, and X clears the dismissal of a dismissed one", () => {
-    expect(cardTitle(false)).toContain("X dismisses it.");
-    expect(cardTitle(false)).not.toContain("clears");
-    expect(cardTitle(true)).toContain("X clears its dismissal.");
-    expect(cardTitle(true)).not.toContain("dismisses");
+  it("says X dismisses a candidate, and a dismissed one cannot be selected and X clears its dismissal", () => {
+    expect(cardTitle(false)).toBe(
+      "Select or unselect this candidate for the merge (Space), or select a range with Shift. X dismisses it. Nothing is sent to Immich until you merge.",
+    );
+    expect(cardTitle(true)).toBe("Dismissed, so it cannot be selected. X clears its dismissal. Nothing is sent to Immich until you merge.");
   });
 });
 

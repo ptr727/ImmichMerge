@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cloneElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearJsonCache } from "./hooks";
 import Lightbox from "./Lightbox";
@@ -46,6 +47,7 @@ const lightbox = (assetId: string) => (
     total={1}
     zoomed={false}
     selected={false}
+    dismissed={false}
     anchorId="anchor"
     onToggleZoom={vi.fn()}
     onToggleSelect={vi.fn()}
@@ -202,6 +204,15 @@ describe("Lightbox flag", () => {
 });
 
 describe("Lightbox hover text", () => {
+  it("says a dismissed candidate cannot be selected, and keeps the button's text and state", () => {
+    serve(null);
+    render(cloneElement(lightbox("a1"), { dismissed: true }));
+    const select = screen.getByRole("button", { name: /^Select/ }) as HTMLButtonElement;
+    expect(select.getAttribute("title")).toBe("Dismissed, so it cannot be selected. X clears its dismissal.");
+    expect(select.textContent).toBe("Select (Space)");
+    expect(select.disabled).toBe(false);
+  });
+
   it("says what each button does, keeps the shortcut keys in view, and says why a step is unavailable", () => {
     serve(null);
     show("a1");
