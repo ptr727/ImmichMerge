@@ -412,6 +412,8 @@ describe("RunPanel", () => {
     const started = run({ state: "running", outcome: null, done: 0, items: [item(1, null), item(2, null)] });
     const { rerender } = render(<RunPanel run={started} externalUrl={null} onState={vi.fn()} onClose={vi.fn()} />);
     expect(screen.getByRole("button", { name: "Stop after this photo" }).getAttribute("title")).toBe("Stop this run after the photo in progress. Photos already done stay done.");
+    rerender(<RunPanel run={{ ...started, mode: "dry_run" }} externalUrl={null} onState={vi.fn()} onClose={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Stop after this photo" }).getAttribute("title")).toBe("Stop this simulated run after the photo in progress. Nothing is sent to Immich, so stopping changes nothing.");
     rerender(<RunPanel run={run()} externalUrl={null} onState={vi.fn()} onClose={vi.fn()} />);
     expect(screen.getByRole("button", { name: "Close" }).getAttribute("title")).toBe("Close the report of this run");
   });

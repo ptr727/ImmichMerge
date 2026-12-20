@@ -342,8 +342,11 @@ describe("MergeDialog hover text", () => {
   it("titles the merge progress Stop and the report buttons", () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
     const { unmount } = render(<MergeDialog confirm={null} initialRun={running} lookup={new Map()} onClose={vi.fn()} />);
-    expect(titleOf("Stop after this chunk")).toBe("Stop this merge after the chunk in progress. What was already merged stays merged.");
+    expect(titleOf("Stop after this chunk")).toBe("Stop this merge after the chunk or face group in progress. What was already merged stays merged.");
     unmount();
+    const dry = render(<MergeDialog confirm={null} initialRun={{ ...running, mode: "dry_run" }} lookup={new Map()} onClose={vi.fn()} />);
+    expect(titleOf("Stop after this chunk")).toBe("Stop this simulated merge after the chunk or face group in progress. Nothing is sent to Immich, so stopping changes nothing.");
+    dry.unmount();
     render(<MergeDialog confirm={null} initialRun={{ ...running, state: "done", outcome: "completed", undo_run_id: null, payload_version: 2 }} lookup={new Map()} onClose={vi.fn()} />);
     expect(titleOf("Close")).toBe("Close this report (Esc)");
     expect(titleOf("Undo this merge")).toContain("before anything is sent to Immich");
