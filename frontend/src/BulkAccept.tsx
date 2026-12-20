@@ -96,7 +96,13 @@ export default function BulkAccept({ faces, threshold, onThreshold, review, onRe
             type="button"
             className={primaryClass}
             disabled={reading || minimum === null}
-            title="Add these turns to the accepted ones. Nothing is sent to Immich until you apply them."
+            title={
+              reading
+                ? "The proposals are being read"
+                : minimum === null
+                  ? "Set a confidence from 0 to 1 first"
+                  : "Add these turns to the accepted ones. Nothing is sent to Immich until you apply them."
+            }
             onClick={() => minimum !== null && void accept(minimum)}
           >
             {minimum === null ? "Accept all proposed turns at or above a confidence" : `Accept all proposed turns at or above ${formatPercent(minimum)}`}

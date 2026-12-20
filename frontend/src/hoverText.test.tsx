@@ -80,6 +80,11 @@ describe("BulkAccept", () => {
       "Add these turns to the accepted ones. Nothing is sent to Immich until you apply them.",
     );
   });
+
+  it("says why the accept button waits when no confidence is set", () => {
+    render(<BulkAccept faces="any" threshold="" onThreshold={() => {}} review={() => EMPTY_REVIEW} onResult={() => {}} onClose={() => {}} />);
+    expect(screen.getByRole("button", { name: /^Accept all proposed turns at or above a confidence$/ }).getAttribute("title")).toBe("Set a confidence from 0 to 1 first");
+  });
 });
 
 describe("cardTitle", () => {

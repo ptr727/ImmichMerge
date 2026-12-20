@@ -245,6 +245,8 @@ const acceptTitles: Record<AcceptPlan["kind"], string> = {
 
 const acceptTitle = (plan: AcceptPlan): string => acceptTitles[plan.kind];
 
+const PENDING_ONLY_TITLE = "Only a pending suspect can be turned";
+
 const SETTLING_TITLE = "A dismiss, restore, or unpair is still settling on this card";
 
 // Moves focus back to the card after a click on one of its controls, so its keys keep working.
@@ -314,7 +316,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
               disabled={busy || !turnable}
               aria-pressed={current}
               aria-label={angle === 0 ? "Current picture (key 1)" : `Turn ${angle}° clockwise (key ${keyForAngle(angle)})`}
-              title={busy ? SETTLING_TITLE : angle === 0 ? "1: the current picture" : `${keyForAngle(angle)}: turn ${angle}° clockwise`}
+              title={busy ? SETTLING_TITLE : !turnable ? PENDING_ONLY_TITLE : angle === 0 ? "1: the current picture" : `${keyForAngle(angle)}: turn ${angle}° clockwise`}
               onClick={(event) => {
                 props.onPick(suspect, angle);
                 refocus(event);
@@ -401,7 +403,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
               tabIndex={-1}
               aria-pressed={plan.kind === "restore" ? undefined : accepted}
               disabled={plan.kind === "restore" ? busy : !turnable || entry === undefined}
-              title={busy ? SETTLING_TITLE : acceptTitle(plan)}
+              title={busy ? SETTLING_TITLE : plan.kind !== "restore" && !turnable ? PENDING_ONLY_TITLE : acceptTitle(plan)}
               onClick={(event) => {
                 props.onAccept(suspect);
                 refocus(event);

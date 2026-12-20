@@ -1262,6 +1262,18 @@ describe("OrientationPage hover text", () => {
     expect(within(card(1)).getByRole("button", { name: "Apply this turn" }).getAttribute("title")).toContain("The confirmation says whether dry run applies.");
   });
 
+  it("says only a pending suspect can be turned on the tiles and the accept button of a fixed card, and names the empty bulk buttons", async () => {
+    serve([suspect(1, { status: "fixed" })]);
+    render(<Harness />);
+    expect(titleOf("Select visible")).toBe("The current filter shows no suspect");
+    expect(titleOf("Clear selection")).toBe("No card is selected");
+    expect(titleOf("Clear")).toBe("No turn has been accepted yet");
+    fireEvent.click(within(await screen.findByRole("radiogroup", { name: "Status" })).getByRole("radio", { name: /^All/ }));
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    expect(within(card(1)).getByRole("button", { name: /^Turn 90° clockwise/ }).getAttribute("title")).toBe("Only a pending suspect can be turned");
+    expect(titleOf("Select visible")).toContain("Select every suspect");
+  });
+
   it("gives the apply buttons the run-active reason while a run holds the slot", async () => {
     const server = serve([suspect(1), suspect(2, { status: "fixed", undo: { change_id: 4 } })]);
     server.run = {

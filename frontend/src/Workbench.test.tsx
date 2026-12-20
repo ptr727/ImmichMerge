@@ -825,6 +825,29 @@ describe("Stored dismissals", () => {
     counted("2 candidates");
   });
 
+  it("says why Cancel and Clear all dismissals are disabled while the dismissals are being cleared", async () => {
+    const pending = deferred<void>();
+    await open({
+      people,
+      candidates: { "anchor-a": result("anchor-a", ["c0", "c1"], ["c0"]) },
+      dismissReply: () => ({ code: 200, body: {}, after: pending.promise }),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear all dismissals" }));
+    const dialog = screen.getByRole("dialog", { name: "Clear all dismissals" });
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Clearing..." }).getAttribute("title")).toBe("The dismissals are being cleared"));
+    expect(within(dialog).getByRole("button", { name: "Cancel" }).getAttribute("title")).toBe("The dismissals are being cleared");
+    await act(async () => pending.resolve());
+  });
+
+  it("says the merge waits on the tool status before it can start", async () => {
+    serve({ people: { "anchor-a": personOf("anchor-a", "Person A") }, candidates: { "anchor-a": result("anchor-a", ["c0", "c1"]) } });
+    window.history.replaceState(null, "", workbenchHash("anchor-a", "unknown"));
+    render(<Workbench status={null} />);
+    await waitFor(() => expect(screen.getByTestId("candidate-count").textContent).toBe("2 candidates"));
+    expect(screen.getByRole("button", { name: /^Merge/ }).getAttribute("title")).toBe("Waiting to read the tool's status before a merge can start");
+  });
+
   it("posts the clear-all only after a pending add settles", async () => {
     const add = deferred<void>();
     const { dismissals } = await open({

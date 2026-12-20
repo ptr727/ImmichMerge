@@ -777,7 +777,15 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
             type="button"
             onClick={openConfirm}
             disabled={!canMerge}
-            title={canMerge ? "Open the merge confirmation for the selected candidates (M). Nothing is sent to Immich until you confirm, and the confirmation says whether dry run applies." : otherRun !== null ? otherRunText(otherRun) : "Select candidates to merge"}
+            title={
+              canMerge
+                ? "Open the merge confirmation for the selected candidates (M). Nothing is sent to Immich until you confirm, and the confirmation says whether dry run applies."
+                : otherRun !== null
+                  ? otherRunText(otherRun)
+                  : mergeInfo === null
+                    ? "Waiting to read the tool's status before a merge can start"
+                    : "Select candidates to merge"
+            }
             className="h-9 rounded-md bg-accent px-4 text-sm font-semibold text-on-accent focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-panel focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-45"
           >
             {merge}
@@ -982,10 +990,10 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
           onEscape={clearAsk.busy ? undefined : () => setClearAsk(null)}
           footer={
             <>
-              <button type="button" title="Keep the dismissals" disabled={clearAsk.busy} onClick={() => setClearAsk(null)} className={buttonClass}>
+              <button type="button" title={clearAsk.busy ? "The dismissals are being cleared" : "Keep the dismissals"} disabled={clearAsk.busy} onClick={() => setClearAsk(null)} className={buttonClass}>
                 Cancel
               </button>
-              <button type="button" title="Clear every stored dismissal for this person" disabled={clearAsk.busy} onClick={clearAll} className={primaryClass}>
+              <button type="button" title={clearAsk.busy ? "The dismissals are being cleared" : "Clear every stored dismissal for this person"} disabled={clearAsk.busy} onClick={clearAll} className={primaryClass}>
                 {clearAsk.busy ? "Clearing..." : "Clear all dismissals"}
               </button>
             </>
