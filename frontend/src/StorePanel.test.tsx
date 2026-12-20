@@ -71,3 +71,16 @@ describe("StorePanel after a cancel", () => {
     expect(stop).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("StorePanel hover text", () => {
+  it("says what Retry, Load, and Cancel do in each state", () => {
+    const { rerender } = render(<StorePanel store={null} fetchError="offline" onRetry={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Retry" }).getAttribute("title")).toBe("Ask the server for the face store's state again");
+    rerender(<StorePanel store={failed} fetchError={null} onRetry={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Retry" }).getAttribute("title")).toBe("Start the load again, which reads every face from the source");
+    rerender(<StorePanel store={cancelled} fetchError={null} onRetry={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Load" }).getAttribute("title")).toBe("Start the load, which reads every face from the source");
+    rerender(<StorePanel store={loading} fetchError={null} onRetry={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Cancel" }).getAttribute("title")).toBe("Cancel the load. No faces are loaded, and the load can be started again.");
+  });
+});

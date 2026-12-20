@@ -252,6 +252,7 @@ export default function PeopleBrowser({ session, onOpen }: Props) {
               type="search"
               value={controls.search}
               placeholder="Name or id"
+              title="Find people by name or id. Press Esc to leave the field."
               onChange={(event) => change({ search: event.target.value })}
               onKeyDown={(event) => {
                 if (event.key === "Escape") event.currentTarget.blur();
@@ -264,12 +265,12 @@ export default function PeopleBrowser({ session, onOpen }: Props) {
             value={controls.named}
             onChange={(named) => change({ named })}
             options={[
-              { value: "named", label: "Named" },
-              { value: "unnamed", label: "Unnamed" },
-              { value: "all", label: "Both" },
+              { value: "named", label: "Named", title: "Show only the people that have a name" },
+              { value: "unnamed", label: "Unnamed", title: "Show only the people that have no name" },
+              { value: "all", label: "Both", title: "Show named and unnamed people" },
             ]}
           />
-          <Chip pressed={controls.hidden} onClick={() => change({ hidden: !controls.hidden })}>
+          <Chip pressed={controls.hidden} onClick={() => change({ hidden: !controls.hidden })} title="Include the people hidden in Immich in the list">
             Hidden
           </Chip>
           <label className="flex items-center gap-2 text-sm">
@@ -277,6 +278,7 @@ export default function PeopleBrowser({ session, onOpen }: Props) {
             <input
               type="number"
               min={1}
+              title="Hide the people that have fewer faces than this"
               value={controls.minFaces}
               onChange={(event) => change({ minFaces: Math.max(1, Math.floor(Number(event.target.value)) || 1) })}
               className="h-8 w-16 rounded border border-line bg-surface px-2 text-sm tabular-nums focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
@@ -285,6 +287,7 @@ export default function PeopleBrowser({ session, onOpen }: Props) {
           <label className="flex items-center gap-2 text-sm">
             <span className="text-muted">Sort</span>
             <select
+              title="Order the people by their face count or by name"
               value={controls.sort}
               onChange={(event) => change({ sort: event.target.value as PeopleSort })}
               className="h-8 rounded border border-line bg-surface px-2 text-sm focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
@@ -300,7 +303,8 @@ export default function PeopleBrowser({ session, onOpen }: Props) {
             options={(Object.keys(DENSITIES) as Density[]).map((value) => ({
               value,
               label: DENSITIES[value].label.charAt(0),
-              title: `${DENSITIES[value].label} cards`,
+              name: `${DENSITIES[value].label} cards`,
+              title: `Show ${DENSITIES[value].label.toLowerCase()} person cards`,
             }))}
           />
           <p className="ml-auto text-sm tabular-nums" aria-live="polite">

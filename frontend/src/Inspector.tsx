@@ -64,6 +64,8 @@ export function useFlagSideways(assetId: string): { state: FlagState; flag: () =
   return { state, flag };
 }
 
+export const SIDEWAYS_TITLE = "Add this photo to the Orientation tab's queue to be turned. Nothing is changed in Immich, so dry run does not apply.";
+
 export const flagResult = (state: FlagState): string | null =>
   state.kind === "done" ? (state.added ? "Flagged. It is on the Orientation tab." : "Already queued. Its proposed turn is cleared.") : null;
 
@@ -75,6 +77,7 @@ function FlagSideways({ assetId }: { assetId: string }) {
       <button
         type="button"
         onClick={flag}
+        title={SIDEWAYS_TITLE}
         aria-disabled={state.kind === "busy"}
         className="rounded bg-raised px-2 py-1 font-medium text-fg hover:bg-line focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none aria-disabled:cursor-wait aria-disabled:opacity-60"
       >
@@ -121,6 +124,7 @@ function SourcePhoto({ candidate, anchorId, faces, failed, onOpen }: PhotoProps)
         <button
           type="button"
           onClick={onOpen}
+          title="Open this photo in the photo viewer, zoomed to the face (Enter)"
           className="absolute right-2 bottom-2 rounded bg-black/75 px-2 py-1 text-xs font-medium text-white hover:bg-black focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
         >
           Open photo (Enter)
@@ -201,17 +205,17 @@ export default function Inspector({ candidate, anchor, anchorId, externalUrl, ma
       {(personLink || photoLink || anchorLink) && (
         <nav aria-label="Open in Immich" className="flex flex-wrap gap-x-4 gap-y-1 border-t border-line pt-3 text-sm">
           {personLink && (
-            <a href={personLink} target="_blank" rel="noreferrer" className="text-accent underline">
+            <a href={personLink} target="_blank" rel="noreferrer" title="Open this candidate in Immich, in a new tab" className="text-accent underline">
               Open candidate in Immich
             </a>
           )}
           {photoLink && (
-            <a href={photoLink} target="_blank" rel="noreferrer" className="text-accent underline">
+            <a href={photoLink} target="_blank" rel="noreferrer" title="Open this photo in Immich, in a new tab" className="text-accent underline">
               Open photo in Immich
             </a>
           )}
           {anchorLink && (
-            <a href={anchorLink} target="_blank" rel="noreferrer" className="text-accent underline">
+            <a href={anchorLink} target="_blank" rel="noreferrer" title="Open the anchor person in Immich, in a new tab" className="text-accent underline">
               Open anchor in Immich
             </a>
           )}

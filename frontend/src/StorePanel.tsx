@@ -55,6 +55,7 @@ export default function StorePanel({
     <button
       type="button"
       onClick={onRetry}
+      title={store === null ? "Ask the server for the face store's state again" : "Start the load again, which reads every face from the source"}
       className="rounded bg-accent px-3 py-1.5 text-sm font-medium text-on-accent hover:opacity-90 focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-panel focus-visible:outline-none"
     >
       Retry
@@ -82,7 +83,7 @@ export default function StorePanel({
   if (refreshing) {
     return (
       <Panel title="Restarting the load" busy>
-        <Busy label="Asking the server to start loading" onCancel={onCancelRefresh} />
+        <Busy label="Asking the server to start loading" onCancel={onCancelRefresh} cancelTitle="Stop waiting for the server to start the load" />
       </Panel>
     );
   }
@@ -94,7 +95,7 @@ export default function StorePanel({
         <p>{store.error ?? "No reason was reported."}</p>
         <p>
           The Database card on the{" "}
-          <a href="#/status" className="text-accent underline">
+          <a href="#/status" title="Open the Status page" className="text-accent underline">
             Status page
           </a>{" "}
           shows what is configured.
@@ -115,6 +116,7 @@ export default function StorePanel({
         <button
           type="button"
           onClick={onRetry}
+          title="Start the load, which reads every face from the source"
           className="rounded bg-accent px-3 py-1.5 text-sm font-medium text-on-accent hover:opacity-90 focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-panel focus-visible:outline-none"
         >
           Load
@@ -147,7 +149,7 @@ export default function StorePanel({
         Reading {expectedFaces === null ? "every face" : `about ${number.format(expectedFaces)} faces`} into memory. The server reports no progress until
         the index is complete.
       </p>
-      <Busy label="Indexing faces" onCancel={onCancelLoad} cancelling={cancelling} />
+      <Busy label="Indexing faces" onCancel={onCancelLoad} cancelTitle="Cancel the load. No faces are loaded, and the load can be started again." cancelling={cancelling} />
       <p>
         Elapsed <Elapsed />
       </p>

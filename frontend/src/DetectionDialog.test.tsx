@@ -149,4 +149,26 @@ describe("DetectionConfirm", () => {
     fireEvent.click(send);
     expect(posts).toEqual([]);
   });
+
+  it("gives the buttons and the checkbox hover text that follows the mode and the checkbox", () => {
+    const { unmount } = render(<DetectionConfirm assets={[fixedAsset(1)]} status={status()} onDone={vi.fn()} onCancel={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Cancel" }).getAttribute("title")).toBe("Close this dialog without requesting face detection (Esc)");
+    expect(screen.getByRole("checkbox", { name: "Each photo above is upright" }).getAttribute("title")).toContain("every photo shown is the right way up");
+    const send = screen.getByRole("button", { name: "Detect faces on 1 photo" });
+    expect(send.getAttribute("title")).toBe("Tick that each photo is upright first");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Each photo above is upright" }));
+    expect(send.getAttribute("title")).toBe("Ask Immich to detect faces on these photos again. Dry run is off.");
+    unmount();
+
+    render(<DetectionConfirm assets={[fixedAsset(1)]} status={status({ dryRun: true })} onDone={vi.fn()} onCancel={vi.fn()} />);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Each photo above is upright" }));
+    expect(screen.getByRole("button", { name: "Simulate detecting faces on 1 photo" }).getAttribute("title")).toBe(
+      "Simulate the request. Nothing is sent to Immich, and the request is only recorded.",
+    );
+  });
+
+  it("gives the blocked reason as the hover text of a send that cannot go", () => {
+    render(<DetectionConfirm assets={[fixedAsset(1)]} status={status({ permissions: ["asset.read"] })} onDone={vi.fn()} onCancel={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Detect faces on 1 photo" }).getAttribute("title")).toContain("The API key lacks job.create");
+  });
 });

@@ -91,10 +91,28 @@ export default function DetectionConfirm({ assets, status, onDone, onCancel }: P
       onEscape={sending ? undefined : onCancel}
       footer={
         <>
-          <button type="button" onClick={onCancel} disabled={sending} className={buttonClass}>
+          <button type="button" onClick={onCancel} disabled={sending} title="Close this dialog without requesting face detection (Esc)" className={buttonClass}>
             Cancel
           </button>
-          <button type="button" onClick={send} disabled={sending || !ready || !upright} className={primaryClass}>
+          <button
+            type="button"
+            onClick={send}
+            disabled={sending || !ready || !upright}
+            title={
+              sending
+                ? "The request is being sent"
+                : mode === null
+                  ? "Waiting to read whether this request is live or a dry run"
+                  : mode.blocked !== null
+                    ? mode.blocked
+                    : !upright
+                      ? "Tick that each photo is upright first"
+                      : mode.dryRun
+                        ? "Simulate the request. Nothing is sent to Immich, and the request is only recorded."
+                        : "Ask Immich to detect faces on these photos again. Dry run is off."
+            }
+            className={primaryClass}
+          >
             {sending ? "Sending..." : mode === null ? "Reading the mode..." : detectionLabel(ids.length, mode)}
           </button>
         </>
@@ -140,6 +158,7 @@ export default function DetectionConfirm({ assets, status, onDone, onCancel }: P
       <label className="flex items-center gap-2 font-medium">
         <input
           type="checkbox"
+          title="Confirm that every photo shown is the right way up, which the request needs before it can be sent"
           data-testid="detection-upright"
           checked={upright}
           disabled={sending}

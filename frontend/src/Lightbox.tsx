@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { CheckIcon } from "./icons";
 import { useFocusTrap, useJson, useSize } from "./hooks";
 import FaceOverlay from "./FaceOverlay";
-import { flagResult, useFlagSideways } from "./Inspector";
+import { SIDEWAYS_TITLE, flagResult, useFlagSideways } from "./Inspector";
 import { boxRect, fitRect, verifyPhoto, zoomTransform } from "./logic";
 import { candidateLabel } from "./merge";
 import type { AssetFaces, Candidate } from "./types";
@@ -55,18 +55,31 @@ export default function Lightbox({ candidate, position, total, zoomed, selected,
           type="button"
           onClick={sideways.flag}
           aria-disabled={sideways.state.kind === "busy"}
+          title={SIDEWAYS_TITLE}
           className={`${button} aria-disabled:cursor-wait aria-disabled:opacity-60`}
         >
           {sideways.state.kind === "busy" ? "Flagging..." : "Photo is sideways"}
         </button>
-        <button type="button" onClick={onToggleSelect} aria-pressed={selected} className={`${button} flex items-center gap-1.5`}>
+        <button
+          type="button"
+          onClick={onToggleSelect}
+          aria-pressed={selected}
+          title={selected ? "Take this candidate out of the merge selection (Space)" : "Add this candidate to the merge selection (Space)"}
+          className={`${button} flex items-center gap-1.5`}
+        >
           {selected && <CheckIcon />}
           {selected ? "Selected" : "Select"} (Space)
         </button>
-        <button type="button" onClick={onToggleZoom} aria-pressed={zoomed} className={button}>
+        <button
+          type="button"
+          onClick={onToggleZoom}
+          aria-pressed={zoomed}
+          title={zoomed ? "Fit the whole photo in the view (Z)" : "Zoom in on the face of this candidate (Z)"}
+          className={button}
+        >
           {zoomed ? "Show whole photo" : "Zoom to face"} (Z)
         </button>
-        <button type="button" onClick={onClose} className={button}>
+        <button type="button" onClick={onClose} title="Close the photo viewer and go back to the grid (Esc)" className={button}>
           Close (Esc)
         </button>
       </div>
@@ -121,6 +134,7 @@ export default function Lightbox({ candidate, position, total, zoomed, selected,
           aria-label="Previous candidate (Left arrow)"
           onClick={() => onStep(-1)}
           disabled={position <= 1}
+          title={position <= 1 ? "This is the first candidate" : "Show the previous candidate (Left arrow)"}
           className={`${button} absolute top-1/2 left-3 -translate-y-1/2 disabled:opacity-30`}
         >
           Prev
@@ -130,6 +144,7 @@ export default function Lightbox({ candidate, position, total, zoomed, selected,
           aria-label="Next candidate (Right arrow)"
           onClick={() => onStep(1)}
           disabled={position >= total}
+          title={position >= total ? "This is the last candidate" : "Show the next candidate (Right arrow)"}
           className={`${button} absolute top-1/2 right-3 -translate-y-1/2 disabled:opacity-30`}
         >
           Next

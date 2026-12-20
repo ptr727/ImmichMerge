@@ -16,14 +16,16 @@ export const STATUSES: readonly SuspectStatus[] = ["pending", "dismissed", "fixe
 
 const sourceLabels: Record<SuspectSource, string> = { duplicates: "Duplicates", clip: "CLIP", import: "Imported", search: "Search", flag: "Flagged" };
 const statusLabels: Record<SuspectStatus, string> = { pending: "Pending", dismissed: "Dismissed", fixed: "Fixed", "partner fixed": "Partner fixed" };
-export const FACE_FILTERS: { value: FaceFilter; label: string }[] = [
-  { value: "any", label: "Any" },
-  { value: "at-most-one", label: "At most one" },
-  { value: "none", label: "None" },
+export const FACE_FILTERS: { value: FaceFilter; label: string; title: string }[] = [
+  { value: "any", label: "Any", title: "Show suspects whatever the number of faces on the photo" },
+  { value: "at-most-one", label: "At most one", title: "Show only the suspects whose photo has one face or none" },
+  { value: "none", label: "None", title: "Show only the suspects whose photo has no face" },
 ];
 
 export const sourceLabel = (source: SuspectSource): string => sourceLabels[source];
 export const statusLabel = (status: SuspectStatus): string => statusLabels[status];
+export const sourceTitle = (source: SuspectSource): string => `Show only the suspects the ${sourceLabels[source].toLowerCase()} source found. This filters the view only.`;
+export const statusTitle = (status: SuspectStatus): string => `Show only the ${statusLabels[status].toLowerCase()} suspects. This filters the view only.`;
 
 // The key that picks an angle: 1 is the current picture, and 2 to 4 the turns.
 export function angleForKey(key: string): 0 | Turn | null {
@@ -236,7 +238,7 @@ interface Props {
 const acceptTitles: Record<AcceptPlan["kind"], string> = {
   none: "Pick the upright option first, with 1, 2, 3, or 4",
   keep: "Enter: keep this photo as is, which dismisses the suspect (D does too)",
-  queue: "Enter: queue this turn for apply",
+  queue: "Enter: queue this turn for apply. Nothing is sent to Immich until you apply.",
   queued: "Enter: take this turn out of the queue",
   restore: "Enter or D: return this suspect to pending",
 };
@@ -371,7 +373,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
               type="button"
               tabIndex={reachable}
               disabled={busy || props.runActive}
-              title={props.runActive ? "An apply or undo run is active" : "Undo this fix, writing back the edits the photo had before it"}
+              title={props.runActive ? "An apply or undo run is active" : "Undo this fix in Immich, writing back the edits the photo had before it. The confirmation says whether dry run applies."}
               onClick={() => props.onUndo(suspect)}
               className={`${small} bg-raised text-fg hover:bg-line`}
             >
@@ -414,7 +416,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
               tabIndex={reachable}
               disabled={busy || props.runActive}
               aria-label="Apply this turn"
-              title={props.runActive ? "An apply or undo run is active" : `Apply this ${entry?.turn}° turn to this photo alone, after a short confirmation`}
+              title={props.runActive ? "An apply or undo run is active" : `Apply this ${entry?.turn}° turn to this photo alone in Immich, after a short confirmation. The confirmation says whether dry run applies.`}
               onClick={(event) => {
                 props.onApplyCard(suspect);
                 refocus(event);
@@ -430,6 +432,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
               target="_blank"
               rel="noreferrer"
               tabIndex={-1}
+              title="Open this photo in Immich, in a new tab"
               className="ml-auto rounded px-1 text-xs font-medium whitespace-nowrap text-accent hover:underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
             >
               Open in Immich

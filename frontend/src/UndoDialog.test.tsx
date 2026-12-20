@@ -312,4 +312,20 @@ describe("UndoDialog", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).toHaveBeenCalledWith(null);
   });
+
+  it("says the undo is sent to Immich unless dry run is on, and what Cancel, Stop, and Close do", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const { unmount } = render(<UndoDialog merge={merge} initialRun={null} onClose={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Undo merge" }).getAttribute("title")).toBe(
+      "Restore the people this merge absorbed, in Immich. When dry run is on in Settings, the undo is only simulated and nothing is sent to Immich.",
+    );
+    expect(screen.getByRole("button", { name: "Cancel" }).getAttribute("title")).toBe("Close this dialog without undoing anything (Esc)");
+    unmount();
+    const running: UndoRun = { ...done, state: "running", outcome: null };
+    const { unmount: again } = render(<UndoDialog merge={null} initialRun={running} onClose={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Stop after this step" }).getAttribute("title")).toContain("cannot be undone again from this tool");
+    again();
+    render(<UndoDialog merge={null} initialRun={done} onClose={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Close" }).getAttribute("title")).toBe("Close this report (Esc)");
+  });
 });

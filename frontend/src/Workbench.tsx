@@ -673,7 +673,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
               {nameOf(pending)}
             </span>
             {pending !== null && <span className="text-xs text-muted tabular-nums">{formatCount(pending.face_count)} faces</span>}
-            <button type="button" onClick={onChangePerson} className={`${chip} border-line text-fg hover:bg-raised`}>
+            <button type="button" onClick={onChangePerson} title="Go back to the people browser to choose another person (Esc, when nothing is selected)" className={`${chip} border-line text-fg hover:bg-raised`}>
               Change person
             </button>
           </div>
@@ -682,15 +682,15 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
             value={kind}
             onChange={setKind}
             options={[
-              { value: "person", label: "People" },
-              { value: "face", label: "Loose", title: "Loose faces" },
-              { value: "both", label: "Both" },
+              { value: "person", label: "People", title: "Show only the candidates that are people" },
+              { value: "face", label: "Loose", name: "Loose faces", title: "Show only the loose faces, which no person owns" },
+              { value: "both", label: "Both", title: "Show people and loose faces together" },
             ]}
           />
-          <Chip pressed={unnamedOnly} onClick={() => setUnnamedOnly((previous) => !previous)}>
+          <Chip pressed={unnamedOnly} onClick={() => setUnnamedOnly((previous) => !previous)} title="Show only the candidates that have no name. This filters the view only.">
             Unnamed only
           </Chip>
-          <Chip pressed={includeHidden} onClick={() => setIncludeHidden((previous) => !previous)}>
+          <Chip pressed={includeHidden} onClick={() => setIncludeHidden((previous) => !previous)} title="Include the candidates hidden in Immich. This filters the view only.">
             Hidden
           </Chip>
           <span className="inline-flex items-center gap-1" role="group" aria-label="Dismissed candidates">
@@ -716,6 +716,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
             <input
               type="number"
               min={1}
+              title="Hide the candidates that have fewer faces than this. This filters the view only."
               value={minFaces}
               onChange={(event) => setMinFaces(Math.max(1, Math.floor(Number(event.target.value)) || 1))}
               className="h-8 w-16 rounded border border-line bg-surface px-2 text-sm tabular-nums focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
@@ -724,6 +725,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
           <label className="flex items-center gap-2 text-sm">
             <span className="text-muted">Sort</span>
             <select
+              title="Choose what the candidates are ordered by. This changes the view only."
               value={sort}
               onChange={(event) => setSort(event.target.value as SortKey)}
               className="h-8 rounded border border-line bg-surface px-2 text-sm focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
@@ -742,7 +744,8 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
             options={(Object.keys(DENSITIES) as Density[]).map((value) => ({
               value,
               label: DENSITIES[value].label.charAt(0),
-              title: `${DENSITIES[value].label} cards`,
+              name: `${DENSITIES[value].label} cards`,
+              title: `Show ${DENSITIES[value].label.toLowerCase()} candidate cards`,
             }))}
           />
           <button
@@ -774,7 +777,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
             type="button"
             onClick={openConfirm}
             disabled={!canMerge}
-            title={canMerge ? "Merge the selected candidates (M)" : otherRun !== null ? otherRunText(otherRun) : "Select candidates to merge"}
+            title={canMerge ? "Open the merge confirmation for the selected candidates (M). Nothing is sent to Immich until you confirm, and the confirmation says whether dry run applies." : otherRun !== null ? otherRunText(otherRun) : "Select candidates to merge"}
             className="h-9 rounded-md bg-accent px-4 text-sm font-semibold text-on-accent focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-panel focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-45"
           >
             {merge}
@@ -813,7 +816,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
             <p role="alert" className="flex items-center gap-3 border-b border-line bg-bad-bg px-3 py-1.5 text-sm text-bad-fg" data-testid="merge-note">
               <span className="flex-1">{banner.note}</span>
               {banner.run === null && (
-                <button type="button" onClick={() => setBanner(null)} className="rounded bg-raised px-2.5 py-1 font-medium text-fg hover:bg-line focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none">
+                <button type="button" onClick={() => setBanner(null)} title="Hide this message" className="rounded bg-raised px-2.5 py-1 font-medium text-fg hover:bg-line focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none">
                   Dismiss
                 </button>
               )}
@@ -827,7 +830,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
           <div className="absolute inset-0">
             {!dataReady && !error && (
               <div className="flex h-full items-center justify-center p-6" data-testid="candidates-busy">
-                <Busy label={`Finding candidates for ${nameOf(pending)}`} onCancel={onChangePerson} />
+                <Busy label={`Finding candidates for ${nameOf(pending)}`} onCancel={onChangePerson} cancelTitle="Stop finding candidates and go back to choosing a person" />
               </div>
             )}
             {!dataReady && error && (
@@ -835,7 +838,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
                 <div role="alert" className="max-w-md space-y-3 rounded-lg border border-bad-fg bg-bad-bg p-4 text-sm text-bad-fg" data-testid="candidates-error">
                   <p className="font-semibold">Candidates could not be loaded</p>
                   <p>{error}</p>
-                  <button type="button" onClick={retry} className="rounded bg-raised px-3 py-1.5 font-medium text-fg hover:bg-line focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none">
+                  <button type="button" onClick={retry} title="Find the candidates again" className="rounded bg-raised px-3 py-1.5 font-medium text-fg hover:bg-line focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none">
                     Retry
                   </button>
                 </div>
@@ -847,7 +850,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
                   <h2 className="text-lg font-semibold">No candidates within {data.cap.toFixed(2)}</h2>
                   <p className="text-sm text-muted">
                     Raise the default distance cap in{" "}
-                    <a href="#/settings" className="text-accent underline">
+                    <a href="#/settings" title="Open the Settings page" className="text-accent underline">
                       Settings, This tool
                     </a>{" "}
                     to search further out.
@@ -892,7 +895,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
             {dataReady && loading && (
               <div className="pointer-events-none absolute inset-x-0 top-0 z-10" data-testid="anchor-notice">
                 <div className="pointer-events-auto m-3 inline-block rounded border border-line bg-panel px-3 py-2 shadow">
-                  <Busy label={`Finding candidates for ${nameOf(pending)}`} onCancel={onChangePerson} />
+                  <Busy label={`Finding candidates for ${nameOf(pending)}`} onCancel={onChangePerson} cancelTitle="Stop finding candidates and go back to choosing a person" />
                 </div>
                 {mismatch && (
                   <p className="mx-3 inline-block rounded border border-line bg-panel px-3 py-1 text-sm shadow">
@@ -915,7 +918,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
                   ) : null}
                   {error}
                 </span>
-                <button type="button" onClick={retry} className="rounded bg-raised px-2.5 py-1 font-medium text-fg hover:bg-line focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none">
+                <button type="button" onClick={retry} title="Find the candidates again" className="rounded bg-raised px-2.5 py-1 font-medium text-fg hover:bg-line focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none">
                   Retry
                 </button>
               </div>
@@ -932,6 +935,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
               aria-valuemax={60}
               aria-valuenow={Math.round(fraction * 100)}
               tabIndex={0}
+              title="Drag, or press the left and right arrow keys, to resize the inspector"
               onPointerDown={startDrag}
               onPointerMove={drag}
               onKeyDown={(event) => {

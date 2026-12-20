@@ -336,4 +336,17 @@ describe("FixedList", () => {
     render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runActive={false} />);
     expect((await screen.findByTestId("fixed-empty")).textContent).toContain("No fixed photos");
   });
+
+  it("says what each button does, and that a face detection request waits on a confirmation and on the run slot", async () => {
+    serve(() => answer(200, page));
+    const { rerender } = render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runActive={false} />);
+    await screen.findByTestId("fixed-count");
+    const title = (name: string) => screen.getByRole("button", { name }).getAttribute("title");
+    expect(title("Refresh")).toBe("Reload the face store and read the fixed photos again. Nothing is changed in Immich.");
+    expect(title("Select ready")).toBe("Select every photo on this page whose upright preview is ready");
+    expect(title("Detect faces again")).toContain("the confirmation says whether dry run applies");
+    expect(screen.getByRole("checkbox", { name: "Select Photo 000002" }).getAttribute("title")).toBe("This photo cannot be selected until its upright preview is ready");
+    rerender(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runActive />);
+    expect(title("Detect faces again")).toBe("An apply or undo run is active");
+  });
 });

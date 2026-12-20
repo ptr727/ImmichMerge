@@ -200,3 +200,17 @@ describe("Lightbox flag", () => {
     expect(flagButton().textContent).toBe("Photo is sideways");
   });
 });
+
+describe("Lightbox hover text", () => {
+  it("says what each button does, keeps the shortcut keys in view, and says why a step is unavailable", () => {
+    serve(null);
+    show("a1");
+    const title = (name: string | RegExp) => screen.getByRole("button", { name }).getAttribute("title");
+    expect(title("Photo is sideways")).toBe("Add this photo to the Orientation tab's queue to be turned. Nothing is changed in Immich, so dry run does not apply.");
+    expect(title(/^Select/)).toBe("Add this candidate to the merge selection (Space)");
+    expect(title(/^Zoom to face/)).toBe("Zoom in on the face of this candidate (Z)");
+    expect(title(/^Close/)).toBe("Close the photo viewer and go back to the grid (Esc)");
+    expect(title("Previous candidate (Left arrow)")).toBe("This is the first candidate");
+    expect(title("Next candidate (Right arrow)")).toBe("This is the last candidate");
+  });
+});

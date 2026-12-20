@@ -63,6 +63,7 @@ const Card = memo(function Card(props: CardProps) {
       data-selected={selected}
       aria-selected={selected}
       aria-label={describeCandidate(candidate)}
+      title={`Select or unselect this candidate for the merge (Space), or select a range with Shift. X dismisses it. Nothing is sent to Immich until you merge.`}
       tabIndex={focused ? 0 : -1}
       style={{ width: size, height: size }}
       onClick={(event) => props.onClick(index, event.shiftKey)}
@@ -229,6 +230,7 @@ export default function CandidateGrid(props: GridProps) {
                   <button
                     type="button"
                     onClick={() => props.onBandToggle(row)}
+                    title={props.bandAllSelected(row) ? "Take every candidate in this band out of the merge selection" : "Add every candidate in this band to the merge selection (A)"}
                     className="rounded px-2 py-0.5 text-xs font-medium text-accent hover:bg-raised focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
                   >
                     {props.bandAllSelected(row) ? "Clear band" : "Select band"}

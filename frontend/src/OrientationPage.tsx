@@ -33,7 +33,9 @@ import SuspectCard, {
   queryKey,
   reconcile,
   sourceLabel,
+  sourceTitle,
   statusLabel,
+  statusTitle,
   toggleAccept,
   type BulkResult,
   type Review,
@@ -323,13 +325,27 @@ export function OrientationSources({ onChanged }: SourcesProps) {
   return (
     <div className="flex flex-wrap items-center gap-2">
       <span className="text-sm text-muted">Find suspects</span>
-      <button type="button" className={buttonClass} disabled={busy} onClick={scan}>
+      <button
+        type="button"
+        className={buttonClass}
+        disabled={busy}
+        title={busy ? "A source is running" : "Look through Immich's duplicate photos for ones turned differently, and add them to the suspects. It changes nothing in Immich, so dry run does not apply."}
+        onClick={scan}
+      >
         Scan duplicates
       </button>
-      <button type="button" className={buttonClass} disabled={busy} onClick={() => openDialog("search")}>
+      <button
+        type="button"
+        className={buttonClass}
+        disabled={busy}
+        title={busy ? "A source is running" : "Open a dialog to queue the photos Immich's smart search ranks first for a prompt. It changes nothing in Immich, so dry run does not apply."}
+        onClick={() => openDialog("search")}
+      >
         Smart search
       </button>
-      {running !== null && dialog === null && <Busy label={`${running.label} is running`} onCancel={() => running.controller.abort()} />}
+      {running !== null && dialog === null && (
+        <Busy label={`${running.label} is running`} onCancel={() => running.controller.abort()} cancelTitle="Stop waiting for it. It may still finish on the server." />
+      )}
       {note !== null && running === null && (
         <p role="status" data-testid="source-note" className={`text-sm ${note.failed ? "text-bad-fg" : "text-muted"}`}>
           {note.text}
@@ -342,10 +358,24 @@ export function OrientationSources({ onChanged }: SourcesProps) {
           onEscape={closeDialog}
           footer={
             <>
-              <button type="button" className={buttonClass} onClick={closeDialog}>
+              <button type="button" className={buttonClass} title="Close this dialog without searching (Esc)" onClick={closeDialog}>
                 Cancel
               </button>
-              <button type="button" className={primaryClass} disabled={busy || prompt.trim() === "" || !limitValid} onClick={() => void search()}>
+              <button
+                type="button"
+                className={primaryClass}
+                disabled={busy || prompt.trim() === "" || !limitValid}
+                title={
+                  busy
+                    ? "A source is running"
+                    : prompt.trim() === ""
+                      ? "Write a prompt first"
+                      : !limitValid
+                        ? `Set a result limit from 1 to ${SEARCH_LIMIT_MAX}`
+                        : "Ask Immich's smart search for this prompt and add the photos it ranks first to the suspects. It changes nothing in Immich, so dry run does not apply."
+                }
+                onClick={() => void search()}
+              >
                 Search
               </button>
             </>
@@ -361,6 +391,7 @@ export function OrientationSources({ onChanged }: SourcesProps) {
                 key={preset}
                 type="button"
                 aria-pressed={prompt === preset}
+                title="Fill the prompt with this text. Nothing is searched until you press Search."
                 className={`${buttonClass} ${prompt === preset ? "ring-2 ring-accent" : ""}`}
                 onClick={() => setPrompt(preset)}
               >
@@ -370,14 +401,25 @@ export function OrientationSources({ onChanged }: SourcesProps) {
           </div>
           <label className="flex flex-col gap-1">
             <span className="text-muted">Prompt</span>
-            <input type="text" value={prompt} maxLength={1000} onChange={(event) => setPrompt(event.target.value)} className={`${field} w-full`} />
+            <input type="text" value={prompt} maxLength={1000} title="The text Immich's smart search ranks the photos by" onChange={(event) => setPrompt(event.target.value)} className={`${field} w-full`} />
           </label>
           <label className="flex items-center gap-2">
             <span className="text-muted">Result limit</span>
-            <input type="number" min={1} max={SEARCH_LIMIT_MAX} value={limitText} onChange={(event) => setLimitText(event.target.value)} className={`${field} w-24 tabular-nums`} />
-            <span className="text-xs text-muted">1 to {SEARCH_LIMIT_MAX}</span>
+            <input
+              type="number"
+              min={1}
+              max={SEARCH_LIMIT_MAX}
+              value={limitText}
+              title="How many of the top-ranked photos to add"
+              aria-describedby="search-limit-range"
+              onChange={(event) => setLimitText(event.target.value)}
+              className={`${field} w-24 tabular-nums`}
+            />
+            <span id="search-limit-range" className="text-xs text-muted">
+              1 to {SEARCH_LIMIT_MAX}
+            </span>
           </label>
-          {running !== null && <Busy label={`${running.label} is running`} onCancel={() => running.controller.abort()} />}
+          {running !== null && <Busy label={`${running.label} is running`} onCancel={() => running.controller.abort()} cancelTitle="Stop waiting for the search. It may still finish on the server." />}
           {dialogError !== null && (
             <p role="alert" className="text-bad-fg">
               {dialogError}
@@ -909,8 +951,8 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       value={view}
       onChange={setView}
       options={[
-        { value: "suspects", label: "Suspects" },
-        { value: "fixed", label: "Fixed photos" },
+        { value: "suspects", label: "Suspects", title: "Show the photos that may be turned, with their proposed turns" },
+        { value: "fixed", label: "Fixed photos", title: "Show the photos already fixed, to detect their faces again" },
       ]}
     />
   );
@@ -934,10 +976,11 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
             value={query.source ?? "all"}
             onChange={(value) => setQuery({ source: value === "all" ? null : value })}
             options={[
-              { value: "all", label: withCount("All", sourceTotal ?? undefined) },
+              { value: "all", label: withCount("All", sourceTotal ?? undefined), title: "Show the suspects of every source. This filters the view only." },
               ...SOURCES.filter((source) => source !== "import" || (counts?.source.import ?? 0) > 0 || query.source === "import").map((source) => ({
                 value: source,
                 label: withCount(sourceLabel(source), counts?.source[source]),
+                title: sourceTitle(source),
               })),
             ]}
           />
@@ -946,15 +989,15 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
             value={query.status ?? "all"}
             onChange={(value) => setQuery({ status: value === "all" ? null : value })}
             options={[
-              ...STATUSES.map((status) => ({ value: status, label: withCount(statusLabel(status), counts?.status[status]) })),
-              { value: "all", label: withCount("All", sourceTotal ?? undefined) },
+              ...STATUSES.map((status) => ({ value: status, label: withCount(statusLabel(status), counts?.status[status]), title: statusTitle(status) })),
+              { value: "all", label: withCount("All", sourceTotal ?? undefined), title: "Show the suspects of every status. This filters the view only." },
             ]}
           />
           <span className="flex items-center gap-2 text-sm">
             <span className="text-muted">Faces</span>
             <Segmented<FaceFilter> label="Faces" value={query.faces} onChange={(faces) => setQuery({ faces })} options={FACE_FILTERS} />
           </span>
-          <button type="button" className={buttonClass} onClick={refresh}>
+          <button type="button" className={buttonClass} title="Read the suspects again, to show what the scans and other sources added. Nothing is changed in Immich." onClick={refresh}>
             Refresh
           </button>
           <p className="ml-auto text-sm tabular-nums" aria-live="polite">
@@ -983,7 +1026,13 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
                 type="button"
                 className={buttonClass}
                 disabled={runActive || busyIds.size > 0}
-                title="Accept the proposed turn of every pending CLIP suspect at or above a confidence you set. Nothing is sent until you apply."
+                title={
+                  runActive
+                    ? "An apply or undo run is active"
+                    : busyIds.size > 0
+                      ? "A card is still settling a dismiss or restore"
+                      : "Accept the proposed turn of every pending CLIP suspect at or above a confidence you set. Nothing is sent until you apply."
+                }
                 onClick={() => setBulk(true)}
               >
                 Accept all proposed turns at or above...
@@ -1006,7 +1055,11 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
               className={buttonClass}
               disabled={selectedAccepted.length === 0 || runActive}
               aria-describedby={runActive ? "apply-unavailable" : undefined}
-              title="Apply the accepted turns on the selected cards, after a confirmation. Selected cards with no accepted turn are left alone."
+              title={
+                runActive
+                  ? "An apply or undo run is active"
+                  : "Apply the accepted turns on the selected cards in Immich, after a confirmation that says whether dry run applies. Selected cards with no accepted turn are left alone."
+              }
               onClick={() => onApply(selectedAccepted)}
             >
               Apply {selectedAccepted.length} selected
@@ -1016,7 +1069,9 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
               className={primaryClass}
               disabled={accepted.length === 0 || runActive}
               aria-describedby={runActive ? "apply-unavailable" : undefined}
-              title="Apply every accepted turn from every filter, after a confirmation"
+              title={
+                runActive ? "An apply or undo run is active" : "Apply every accepted turn from every filter in Immich, after a confirmation that says whether dry run applies"
+              }
               onClick={() => onApply(accepted)}
             >
               Apply {accepted.length} accepted

@@ -73,6 +73,7 @@ export default function DistanceSlider({ bounds, value, bins, marker, onChange }
           step={0.01}
           value={value}
           onChange={(event) => onChange(Number(event.target.value))}
+          title="Show the candidates up to this distance. A lower distance means a closer match. This filters the view only."
           aria-valuetext={`${value.toFixed(2)} cosine distance`}
           className="distance-range block w-full"
         />

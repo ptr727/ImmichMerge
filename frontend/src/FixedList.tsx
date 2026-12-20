@@ -121,6 +121,7 @@ function FixedCard({ asset, selected, externalUrl, generation, onToggle }: CardP
               href={link}
               target="_blank"
               rel="noreferrer"
+              title="Open this photo in Immich, in a new tab"
               className="inline-block rounded px-0.5 text-xs font-medium text-accent hover:underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
             >
               Open in Immich
@@ -142,6 +143,7 @@ function FixedCard({ asset, selected, externalUrl, generation, onToggle }: CardP
           checked={selected}
           disabled={!asset.ready}
           onChange={() => onToggle(asset)}
+          title={asset.ready ? "Select this photo to detect its faces again" : "This photo cannot be selected until its upright preview is ready"}
           className="h-4 w-4 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
         />
         Select {label}
@@ -283,18 +285,24 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
       <div className="space-y-2 border-b border-line bg-panel px-3 py-2">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           {lead}
-          <button type="button" className={buttonClass} disabled={store.refreshing} onClick={refresh}>
+          <button
+            type="button"
+            className={buttonClass}
+            disabled={store.refreshing}
+            title="Reload the face store and read the fixed photos again. Nothing is changed in Immich."
+            onClick={refresh}
+          >
             {store.refreshing ? "Refreshing..." : "Refresh"}
           </button>
           {total !== null && total > FIXED_PAGE && (
             <span className="flex items-center gap-2 text-sm">
-              <button type="button" className={buttonClass} disabled={offset === 0} onClick={() => goTo(Math.max(0, offset - FIXED_PAGE))}>
+              <button type="button" className={buttonClass} disabled={offset === 0} title="Show the previous page of fixed photos" onClick={() => goTo(Math.max(0, offset - FIXED_PAGE))}>
                 Previous
               </button>
               <span className="text-muted tabular-nums">
                 {formatCount(offset + 1)} to {formatCount(last)} of {formatCount(total)}
               </span>
-              <button type="button" className={buttonClass} disabled={last >= total} onClick={() => goTo(offset + FIXED_PAGE)}>
+              <button type="button" className={buttonClass} disabled={last >= total} title="Show the next page of fixed photos" onClick={() => goTo(offset + FIXED_PAGE)}>
                 Next
               </button>
             </span>
@@ -311,10 +319,16 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
             <span data-testid="selected-fixed" className="font-semibold tabular-nums">
               {plural(selected.size, "photo", "photos")} selected
             </span>
-            <button type="button" className={buttonClass} disabled={readyHere.length === 0} onClick={selectReady}>
+            <button
+              type="button"
+              className={buttonClass}
+              disabled={readyHere.length === 0}
+              title="Select every photo on this page whose upright preview is ready"
+              onClick={selectReady}
+            >
               Select ready
             </button>
-            <button type="button" className={buttonClass} disabled={selected.size === 0} onClick={() => setSelected(new Map())}>
+            <button type="button" className={buttonClass} disabled={selected.size === 0} title="Clear the selection of fixed photos" onClick={() => setSelected(new Map())}>
               Clear
             </button>
             <button
@@ -322,6 +336,11 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
               className={primaryClass}
               disabled={selected.size === 0 || runActive}
               aria-describedby={runActive ? "detection-unavailable" : undefined}
+              title={
+                runActive
+                  ? "An apply or undo run is active"
+                  : "Open the confirmation to ask Immich to detect faces again on the selected photos. Nothing is sent until you confirm there, and the confirmation says whether dry run applies."
+              }
               onClick={() => {
                 setNote(null);
                 setConfirming(true);
