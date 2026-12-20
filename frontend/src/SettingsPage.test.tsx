@@ -226,6 +226,31 @@ describe("Settings page", () => {
     expect(within(cardOf("Minimum face score")).getByRole("alert").textContent).toContain("Validation failed");
   });
 
+  it("keeps a change Immich silently kept pending, and drops the one that may be in Immich", async () => {
+    stub(document_(), {
+      "POST /api/face-settings/preview": previewOf([{ key: FACES, before: 3, after: 5 }, { key: second.key, before: 0.7, after: 0.8 }]),
+      "POST /api/face-settings/apply": () => ({
+        body: {
+          results: [
+            resultOf(FACES, 3, 5, "unverified", "Check Immich's current value."),
+            resultOf(second.key, 0.7, 0.8, "failed", "Immich kept the old value, so the change is not applied."),
+          ],
+        },
+      }),
+    });
+    openSettings();
+    await screen.findByRole("heading", { name: "Minimum recognized faces" });
+    edit("Minimum recognized faces", "5");
+    edit("Minimum face score", "0.8");
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm and apply" }));
+    await screen.findAllByText(/Immich kept the old value/);
+    const bar = screen.getByRole("region", { name: "Pending changes" });
+    expect(within(bar).getByText(/minScore: 0\.7 -> 0\.8/)).toBeTruthy();
+    expect(within(bar).queryByText(/minFaces: 3 -> 5/)).toBeNull();
+    expect(within(bar).getAllByText(/Sent but not confirmed/).length).toBeGreaterThan(0);
+  });
+
   it("labels a bool setting with the value the checkbox holds", async () => {
     const toggle: FaceSetting = { ...base, key: "user.faces.enabled", scope: "user", title: "Face toggle", kind: "bool", value: true, default: true };
     stub(document_({ settings: [toggle] }));
@@ -442,27 +467,69 @@ describe("Settings page", () => {
     await waitFor(() => expect(calls.filter((c) => c.key === "GET /api/face-settings").length).toBeGreaterThan(1));
   });
 
-  it("keeps a pending edit visible and blocked when the write switch goes off", async () => {
-    let off = false;
+  // The write switch is on at first. Turning it off makes every setting read-only and the page reads again.
+  function switchFixture(extra: Record<string, Handler> = {}) {
+    let writes = true;
     const writable = document_();
-    stub(document_(), {
-      "PUT /api/settings": () => ({ body: {} }),
+    const calls = stub(document_(), {
+      "PUT /api/settings": (body) => {
+        writes = (body as { allow_immich_config_writes: boolean }).allow_immich_config_writes;
+        return { body: {} };
+      },
+      "GET /api/status": () => ({ body: { ...status, settings: { ...status.settings, allow_immich_config_writes: writes } } }),
       "GET /api/face-settings": () => ({
-        body: off ? { ...writable, settings: writable.settings.map((x) => ({ ...x, writable: false, write_block: "Immich settings writes are turned off in this tool's settings." })) } : writable,
+        body: writes
+          ? writable
+          : { ...writable, settings: writable.settings.map((x) => ({ ...x, writable: false, write_block: "Immich settings writes are turned off in this tool's settings." })) },
       }),
+      ...extra,
     });
+    return calls;
+  }
+
+  it("keeps a pending edit visible and blocked when the write switch goes off, and Remove brings Apply back", async () => {
+    const calls = switchFixture();
     openSettings();
     await screen.findByRole("heading", { name: "Minimum recognized faces" });
     edit("Minimum recognized faces", "5");
-    off = true;
-    fireEvent.click(await screen.findByLabelText("Allow this tool to change Immich settings"));
+    edit("Merge chunk size", "60");
+    const before = calls.filter((c) => c.key === "GET /api/face-settings").length;
+    const box = (await screen.findByLabelText("Allow this tool to change Immich settings")) as HTMLInputElement;
+    await waitFor(() => expect(box.checked).toBe(true));
+    fireEvent.click(box);
     const bar = screen.getByRole("region", { name: "Pending changes" });
     await within(bar).findAllByText(/Blocked: Immich settings writes are turned off/);
+    expect(calls.find((c) => c.key === "PUT /api/settings")?.body).toEqual({ allow_immich_config_writes: false });
+    await waitFor(() => expect(calls.filter((c) => c.key === "GET /api/face-settings").length).toBeGreaterThan(before));
     expect(within(bar).getByText(/minFaces: 3 -> 5/)).toBeTruthy();
-    expect((within(bar).getByRole("button", { name: "Apply" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(within(bar).getByRole("button", { name: "Apply" }).getAttribute("title")).toContain("turned off");
+    const apply = within(bar).getByRole("button", { name: "Apply" }) as HTMLButtonElement;
+    expect(apply.disabled).toBe(true);
+    expect(apply.getAttribute("title")).toContain("turned off");
+    expect(within(bar).getByRole("status").textContent).toContain("Remove the blocked change or lift the block");
+    const removeBlocked = within(bar).getByRole("button", { name: `Remove pending change ${FACES}` });
+    expect(removeBlocked.getAttribute("title")).toBe("Drop this pending change");
+    fireEvent.click(removeBlocked);
+    expect((within(cardOf("Minimum recognized faces")).queryByLabelText(/^New value for/))).toBeNull();
+    expect((within(bar).getByRole("button", { name: "Apply" }) as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(within(bar).getByRole("button", { name: "Discard" }));
     expect(screen.queryByRole("region", { name: "Pending changes" })).toBeNull();
+  });
+
+  it("marks a change blocked in the review step and disables Confirm", async () => {
+    switchFixture({ "POST /api/face-settings/preview": previewOf([{ key: FACES, before: 3, after: 5 }]) });
+    openSettings();
+    await screen.findByRole("heading", { name: "Minimum recognized faces" });
+    edit("Minimum recognized faces", "5");
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    const confirm = (await screen.findByRole("button", { name: "Confirm and apply" })) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(false);
+    const box = (await screen.findByLabelText("Allow this tool to change Immich settings")) as HTMLInputElement;
+    await waitFor(() => expect(box.checked).toBe(true));
+    fireEvent.click(box);
+    const bar = screen.getByRole("region", { name: "Pending changes" });
+    await within(bar).findByText(/Blocked: Immich settings writes are turned off/);
+    expect((within(bar).getByRole("button", { name: "Confirm and apply" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(bar).getByRole("status").textContent).toContain("Confirm and apply is off");
   });
 
   it("disables folding while a search decides which sections are open", async () => {

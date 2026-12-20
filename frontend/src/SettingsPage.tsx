@@ -282,10 +282,26 @@ function ChangeLine({ path, before, after }: { path: string; before: unknown; af
   );
 }
 
-function PendingLine({ change }: { change: PendingChange }) {
+function RemoveButton({ batch, change }: { batch: SettingsBatch; change: { key: string; path: string } }) {
+  return (
+    <button
+      type="button"
+      className={`ml-2 ${buttonClass}`}
+      disabled={batch.busy}
+      title="Drop this pending change"
+      aria-label={`Remove pending change ${change.path}`}
+      onClick={() => batch.remove(change.key)}
+    >
+      Remove
+    </button>
+  );
+}
+
+function PendingLine({ change, batch }: { change: PendingChange; batch: SettingsBatch }) {
   return (
     <li className="break-all">
       <ChangeLine path={change.path} before={change.before} after={change.after} />
+      <RemoveButton batch={batch} change={change} />
       {change.invalid !== null && <span className="ml-2 text-bad-fg">{change.invalid}</span>}
       {change.blockedBy !== null && <span className="ml-2 text-bad-fg">Blocked: {change.blockedBy}</span>}
       {change.follow_up !== null && (
@@ -315,7 +331,7 @@ function PendingBar({ batch }: { batch: SettingsBatch }) {
           {review === null ? (
             <ul className="space-y-1">
               {pending.map((change) => (
-                <PendingLine key={change.key} change={change} />
+                <PendingLine key={change.key} change={change} batch={batch} />
               ))}
             </ul>
           ) : (
@@ -325,6 +341,10 @@ function PendingBar({ batch }: { batch: SettingsBatch }) {
                 {review.preview.changes.map((change) => (
                   <li key={change.key} className="break-all">
                     <ChangeLine path={change.path} before={change.before} after={change.after} />
+                    <RemoveButton batch={batch} change={change} />
+                    {pending.find((entry) => entry.key === change.key)?.blockedBy != null && (
+                      <span className="ml-2 text-bad-fg">Blocked: {pending.find((entry) => entry.key === change.key)?.blockedBy}</span>
+                    )}
                     <span className="block pl-4 text-xs text-muted">
                       {change.destructive_follow_up && <DestructiveMark />}
                       After: {change.follow_up}
@@ -332,13 +352,15 @@ function PendingBar({ batch }: { batch: SettingsBatch }) {
                   </li>
                 ))}
                 {toolPending.map((change) => (
-                  <PendingLine key={change.key} change={change} />
+                  <PendingLine key={change.key} change={change} batch={batch} />
                 ))}
               </ul>
             </>
           )}
-          {review === null && batch.blockedReason !== null && (
-            <Alert>Apply is off until this is fixed or discarded: {batch.blockedReason}</Alert>
+          {batch.blockedReason !== null && (
+            <p role="status" className="rounded border border-bad-fg bg-bad-bg p-3 text-bad-fg">
+              {review === null ? "Apply" : "Confirm and apply"} is off. Remove the blocked change or lift the block: {batch.blockedReason}
+            </p>
           )}
           <div className="flex gap-2">
             {review === null ? (
@@ -360,8 +382,12 @@ function PendingBar({ batch }: { batch: SettingsBatch }) {
                 <button
                   type="button"
                   className={buttonClass}
-                  disabled={busy}
-                  title="Write exactly the changes listed above, and nothing else"
+                  disabled={busy || batch.blocked}
+                  title={
+                    batch.blockedReason === null
+                      ? "Write exactly the changes listed above, and nothing else"
+                      : `Confirm is off while a pending change is blocked: ${batch.blockedReason}`
+                  }
                   onClick={() => void batch.confirm()}
                 >
                   Confirm and apply

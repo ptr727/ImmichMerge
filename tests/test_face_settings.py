@@ -664,3 +664,27 @@ def test_a_reread_with_an_extra_changed_path_fails_every_change_in_the_scope(tmp
         f"mismatch: {MIN_SCORE} reads 0.8; also changed: machineLearning.clip.modelName",
     ]
     assert "secret-value" not in str(response.json())
+
+
+def test_a_change_immich_silently_kept_is_failed_while_the_applied_one_is_unverified(tmp_path: Path) -> None:
+    stub = make_stub()
+    stub.drift_on_put = (MIN_SCORE, 0.7)
+    client, config_dir = make_app(tmp_path, stub)
+    response = apply_of(client, (MAX_DISTANCE, 0.35), (MIN_SCORE, 0.8))
+    applied, kept = response.json()["results"]
+    assert (applied["status"], kept["status"]) == ("unverified", "failed")
+    assert "kept the old value" in kept["error"]
+    assert journal(config_dir) == [
+        (MAX_DISTANCE, f"mismatch: {MAX_DISTANCE} reads 0.35; also changed: none"),
+        (MIN_SCORE, f"not applied: {MIN_SCORE} still reads 0.7; also changed: none"),
+    ]
+
+
+def test_user_changes_say_they_were_not_attempted_when_the_admin_ones_were_not_verified(tmp_path: Path) -> None:
+    stub = make_stub()
+    stub.refuse_put = "Validation failed"
+    client, _config_dir = make_app(tmp_path, stub)
+    response = apply_of(client, (MAX_DISTANCE, 0.35), (USER_KEY, 1))
+    user = response.json()["results"][1]
+    assert user["status"] == "not_attempted"
+    assert "not all verified" in user["error"]

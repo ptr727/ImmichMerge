@@ -604,19 +604,23 @@ def _write_scope(
     results: list[dict[str, Any]] = []
     for spec, value, old, change_id in rows:
         path = ".".join(spec.path)
-        seen = json.dumps(lookup(reread, spec.path))
-        outcome = f"mismatch: {path} reads {seen}; also changed: {', '.join(others) or 'none'}"
-        set_config_change_outcome(config_dir, change_id, outcome[:500])
-        results.append(
-            _result(
-                spec,
-                old,
-                value,
-                change_id,
-                "Immich's settings after the write do not show exactly these changes. The journal holds what it read.",
-                "unverified",
+        now = lookup(reread, spec.path)
+        seen = json.dumps(now)
+        also = f"also changed: {', '.join(others) or 'none'}"
+        if now == old:
+            # Immich silently kept the old value, so this change is not in Immich and may be tried again.
+            outcome = f"not applied: {path} still reads {seen}; {also}"
+            problem = "Immich kept the old value, so the change is not applied."
+            status = "failed"
+        else:
+            outcome = f"mismatch: {path} reads {seen}; {also}"
+            problem = (
+                "Immich's settings after the write do not show exactly these changes. "
+                "The journal holds what it read. Check Immich's current value."
             )
-        )
+            status = "unverified"
+        set_config_change_outcome(config_dir, change_id, outcome[:500])
+        results.append(_result(spec, old, value, change_id, problem, status))
     return results
 
 
@@ -651,7 +655,9 @@ def apply(
             if failed:
                 for spec, value in items:
                     unattempted = _result(spec, lookup(before[scope], spec.path), value, None, None)
-                    unattempted.update(status="not_attempted", error="Not attempted, since the admin changes failed.")
+                    unattempted.update(
+                        status="not_attempted", error="Not attempted, since the admin changes were not all verified."
+                    )
                     by_key[spec.key] = unattempted
                 continue
             for result in _write_scope(scope, clients[scope], before[scope], items, config_dir):

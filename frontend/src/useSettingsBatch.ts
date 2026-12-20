@@ -100,6 +100,17 @@ export function useSettingsBatch(
     setError(null);
   };
 
+  const remove = (key: string) => {
+    setDrafts((previous) => {
+      const next = { ...previous };
+      delete next[key];
+      return next;
+    });
+    setReview(null);
+    setOutcome(null);
+    setError(null);
+  };
+
   const discard = () => {
     setDrafts({});
     setReview(null);
@@ -185,6 +196,7 @@ export function useSettingsBatch(
     error,
     outcome,
     edit,
+    remove,
     discard,
     start,
     confirm: () => (review === null ? Promise.resolve() : commit(review)),
