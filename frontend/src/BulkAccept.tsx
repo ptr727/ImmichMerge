@@ -126,7 +126,7 @@ export default function BulkAccept({ faces, threshold, onThreshold, review, onRe
           step={0.01}
           value={threshold}
           disabled={reading}
-          title="The lowest CLIP confidence, from 0 to 1, whose proposed turn is accepted"
+          title={reading ? "The proposals are being read, so the confidence cannot be changed yet" : "The lowest CLIP confidence, from 0 to 1, whose proposed turn is accepted"}
           aria-describedby="bulk-threshold-range"
           onChange={(event) => onThreshold(event.target.value)}
           className="h-8 w-24 rounded border border-line bg-surface px-2 text-sm tabular-nums focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"

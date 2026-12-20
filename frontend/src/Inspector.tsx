@@ -77,7 +77,7 @@ function FlagSideways({ assetId }: { assetId: string }) {
       <button
         type="button"
         onClick={flag}
-        title={SIDEWAYS_TITLE}
+        title={state.kind === "busy" ? "The photo is being flagged" : SIDEWAYS_TITLE}
         aria-disabled={state.kind === "busy"}
         className="rounded bg-raised px-2 py-1 font-medium text-fg hover:bg-line focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none aria-disabled:cursor-wait aria-disabled:opacity-60"
       >

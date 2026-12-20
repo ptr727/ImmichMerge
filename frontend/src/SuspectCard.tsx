@@ -245,6 +245,8 @@ const acceptTitles: Record<AcceptPlan["kind"], string> = {
 
 const acceptTitle = (plan: AcceptPlan): string => acceptTitles[plan.kind];
 
+const SETTLING_TITLE = "A dismiss, restore, or unpair is still settling on this card";
+
 // Moves focus back to the card after a click on one of its controls, so its keys keep working.
 function refocus(event: React.MouseEvent<HTMLElement>): void {
   event.currentTarget.closest<HTMLElement>("[data-asset-id]")?.focus({ preventScroll: true });
@@ -312,7 +314,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
               disabled={busy || !turnable}
               aria-pressed={current}
               aria-label={angle === 0 ? "Current picture (key 1)" : `Turn ${angle}° clockwise (key ${keyForAngle(angle)})`}
-              title={angle === 0 ? "1: the current picture" : `${keyForAngle(angle)}: turn ${angle}° clockwise`}
+              title={busy ? SETTLING_TITLE : angle === 0 ? "1: the current picture" : `${keyForAngle(angle)}: turn ${angle}° clockwise`}
               onClick={(event) => {
                 props.onPick(suspect, angle);
                 refocus(event);
@@ -373,7 +375,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
               type="button"
               tabIndex={reachable}
               disabled={busy || props.runActive}
-              title={props.runActive ? "An apply or undo run is active" : "Undo this fix in Immich, writing back the edits the photo had before it. The confirmation says whether dry run applies."}
+              title={busy ? SETTLING_TITLE : props.runActive ? "An apply or undo run is active" : "Undo this fix in Immich, writing back the edits the photo had before it. The confirmation says whether dry run applies."}
               onClick={() => props.onUndo(suspect)}
               className={`${small} bg-raised text-fg hover:bg-line`}
             >
@@ -384,7 +386,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
               type="button"
               tabIndex={reachable}
               disabled={busy}
-              title="Clear the pair link, so this copy can be turned too"
+              title={busy ? SETTLING_TITLE : "Clear the pair link, so this copy can be turned too"}
               onClick={(event) => {
                 refocus(event);
                 props.onUnpair(suspect);
@@ -399,7 +401,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
               tabIndex={-1}
               aria-pressed={plan.kind === "restore" ? undefined : accepted}
               disabled={plan.kind === "restore" ? busy : !turnable || entry === undefined}
-              title={acceptTitle(plan)}
+              title={busy ? SETTLING_TITLE : acceptTitle(plan)}
               onClick={(event) => {
                 props.onAccept(suspect);
                 refocus(event);
@@ -416,7 +418,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
               tabIndex={reachable}
               disabled={busy || props.runActive}
               aria-label="Apply this turn"
-              title={props.runActive ? "An apply or undo run is active" : `Apply this ${entry?.turn}° turn to this photo alone in Immich, after a short confirmation. The confirmation says whether dry run applies.`}
+              title={busy ? SETTLING_TITLE : props.runActive ? "An apply or undo run is active" : `Apply this ${entry?.turn}° turn to this photo alone in Immich, after a short confirmation. The confirmation says whether dry run applies.`}
               onClick={(event) => {
                 props.onApplyCard(suspect);
                 refocus(event);

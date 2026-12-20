@@ -91,7 +91,7 @@ export default function DetectionConfirm({ assets, status, onDone, onCancel }: P
       onEscape={sending ? undefined : onCancel}
       footer={
         <>
-          <button type="button" onClick={onCancel} disabled={sending} title="Close this dialog without requesting face detection (Esc)" className={buttonClass}>
+          <button type="button" onClick={onCancel} disabled={sending} title={sending ? "The detection request is being sent, so this dialog cannot be closed" : "Close this dialog without requesting face detection (Esc)"} className={buttonClass}>
             Cancel
           </button>
           <button
@@ -158,7 +158,7 @@ export default function DetectionConfirm({ assets, status, onDone, onCancel }: P
       <label className="flex items-center gap-2 font-medium">
         <input
           type="checkbox"
-          title="Confirm that every photo shown is the right way up, which the request needs before it can be sent"
+          title={sending ? "The detection request is being sent, so this cannot be changed" : "Confirm that every photo shown is the right way up, which the request needs before it can be sent"}
           data-testid="detection-upright"
           checked={upright}
           disabled={sending}

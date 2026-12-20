@@ -257,7 +257,7 @@ export function EditConfirm({ request, status, onStarted, onCancel }: ConfirmPro
       onEscape={sending ? undefined : onCancel}
       footer={
         <>
-          <button type="button" onClick={onCancel} disabled={sending} title="Close this dialog and change nothing (Esc)" className={buttonClass}>
+          <button type="button" onClick={onCancel} disabled={sending} title={sending ? "The run is being started, so this dialog cannot be closed" : "Close this dialog and change nothing (Esc)"} className={buttonClass}>
             Cancel
           </button>
           <button

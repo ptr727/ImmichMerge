@@ -167,6 +167,15 @@ describe("DetectionConfirm", () => {
     );
   });
 
+  it("says why Cancel and the checkbox are disabled while the request is being sent", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    render(<DetectionConfirm assets={[fixedAsset(1)]} status={status()} onDone={vi.fn()} onCancel={vi.fn()} />);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Each photo above is upright" }));
+    fireEvent.click(screen.getByRole("button", { name: "Detect faces on 1 photo" }));
+    expect((screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement).getAttribute("title")).toBe("The detection request is being sent, so this dialog cannot be closed");
+    expect(screen.getByRole("checkbox", { name: "Each photo above is upright" }).getAttribute("title")).toBe("The detection request is being sent, so this cannot be changed");
+  });
+
   it("gives the blocked reason as the hover text of a send that cannot go", () => {
     render(<DetectionConfirm assets={[fixedAsset(1)]} status={status({ permissions: ["asset.read"] })} onDone={vi.fn()} onCancel={vi.fn()} />);
     expect(screen.getByRole("button", { name: "Detect faces on 1 photo" }).getAttribute("title")).toContain("The API key lacks job.create");

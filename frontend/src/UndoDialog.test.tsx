@@ -337,4 +337,13 @@ describe("UndoDialog", () => {
     render(<UndoDialog merge={null} initialRun={done} onClose={vi.fn()} />);
     expect(screen.getByRole("button", { name: "Close" }).getAttribute("title")).toBe("Close this report (Esc)");
   });
+
+  it("says why Cancel is disabled while the undo is being started", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    render(<UndoDialog merge={merge} initialRun={null} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Undo merge" }));
+    const cancel = screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement;
+    expect(cancel.disabled).toBe(true);
+    expect(cancel.getAttribute("title")).toBe("The undo is being started, so this dialog cannot be closed");
+  });
 });

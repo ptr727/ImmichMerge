@@ -289,20 +289,20 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
             type="button"
             className={buttonClass}
             disabled={store.refreshing}
-            title="Reload the face store and read the fixed photos again. Nothing is changed in Immich."
+            title={store.refreshing ? "The face store is already being reloaded" : "Reload the face store and read the fixed photos again. Nothing is changed in Immich."}
             onClick={refresh}
           >
             {store.refreshing ? "Refreshing..." : "Refresh"}
           </button>
           {total !== null && total > FIXED_PAGE && (
             <span className="flex items-center gap-2 text-sm">
-              <button type="button" className={buttonClass} disabled={offset === 0} title="Show the previous page of fixed photos" onClick={() => goTo(Math.max(0, offset - FIXED_PAGE))}>
+              <button type="button" className={buttonClass} disabled={offset === 0} title={offset === 0 ? "This is the first page of fixed photos" : "Show the previous page of fixed photos"} onClick={() => goTo(Math.max(0, offset - FIXED_PAGE))}>
                 Previous
               </button>
               <span className="text-muted tabular-nums">
                 {formatCount(offset + 1)} to {formatCount(last)} of {formatCount(total)}
               </span>
-              <button type="button" className={buttonClass} disabled={last >= total} title="Show the next page of fixed photos" onClick={() => goTo(offset + FIXED_PAGE)}>
+              <button type="button" className={buttonClass} disabled={last >= total} title={last >= total ? "This is the last page of fixed photos" : "Show the next page of fixed photos"} onClick={() => goTo(offset + FIXED_PAGE)}>
                 Next
               </button>
             </span>
@@ -323,12 +323,12 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
               type="button"
               className={buttonClass}
               disabled={readyHere.length === 0}
-              title="Select every photo on this page whose upright preview is ready"
+              title={readyHere.length === 0 ? "No photo on this page has its upright preview ready, so none can be selected" : "Select every photo on this page whose upright preview is ready"}
               onClick={selectReady}
             >
               Select ready
             </button>
-            <button type="button" className={buttonClass} disabled={selected.size === 0} title="Clear the selection of fixed photos" onClick={() => setSelected(new Map())}>
+            <button type="button" className={buttonClass} disabled={selected.size === 0} title={selected.size === 0 ? "No fixed photo is selected" : "Clear the selection of fixed photos"} onClick={() => setSelected(new Map())}>
               Clear
             </button>
             <button
@@ -339,7 +339,9 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
               title={
                 runActive
                   ? "An apply or undo run is active"
-                  : "Open the confirmation to ask Immich to detect faces again on the selected photos. Nothing is sent until you confirm there, and the confirmation says whether dry run applies."
+                  : selected.size === 0
+                    ? "No fixed photo is selected"
+                    : "Open the confirmation to ask Immich to detect faces again on the selected photos. Nothing is sent until you confirm there, and the confirmation says whether dry run applies."
               }
               onClick={() => {
                 setNote(null);

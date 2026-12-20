@@ -68,7 +68,7 @@ export default function ClipScan({ onChanged }: Props) {
         type="button"
         className={buttonClass}
         disabled={running || starting}
-        title={running ? "A CLIP scan is already running" : "Run the CLIP scan, which adds the photos it finds turned to the suspects with a proposed turn. It changes nothing in Immich, so dry run does not apply."}
+        title={starting ? "The CLIP scan is being started" : running ? "A CLIP scan is already running" : "Run the CLIP scan, which adds the photos it finds turned to the suspects with a proposed turn. It changes nothing in Immich, so dry run does not apply."}
         onClick={start}
       >
         Start CLIP scan
@@ -77,7 +77,7 @@ export default function ClipScan({ onChanged }: Props) {
         type="button"
         className={buttonClass}
         disabled={!running || stopping}
-        title={running ? "Stop the running CLIP scan. What it found so far stays in the suspects." : "No CLIP scan is running"}
+        title={stopping ? "The stop was requested and the CLIP scan is finishing its current step" : running ? "Stop the running CLIP scan. What it found so far stays in the suspects." : "No CLIP scan is running"}
         onClick={stop}
       >
         Stop CLIP scan

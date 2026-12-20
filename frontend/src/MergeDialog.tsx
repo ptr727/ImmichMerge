@@ -112,7 +112,7 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
       onEscape={sending ? undefined : onCancel}
       footer={
         <>
-          <button type="button" onClick={onCancel} disabled={sending} title="Close this dialog without merging anything (Esc)" className={buttonClass}>
+          <button type="button" onClick={onCancel} disabled={sending} title={sending ? "The merge is being started, so this dialog cannot be closed" : "Close this dialog without merging anything (Esc)"} className={buttonClass}>
             Cancel
           </button>
           <button

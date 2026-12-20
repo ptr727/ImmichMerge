@@ -1255,6 +1255,8 @@ describe("OrientationPage hover text", () => {
     press(1, "2");
     press(1, "Enter");
     expect(titleOf(/^Apply \d+ accepted$/)).toBe("Apply every accepted turn from every filter in Immich, after a confirmation that says whether dry run applies");
+    expect(titleOf(/^Apply \d+ selected$/)).toBe("No selected card has an accepted turn");
+    press(1, " ");
     expect(titleOf(/^Apply \d+ selected$/)).toContain("whether dry run applies");
     expect(titleOf("Refresh")).toContain("Nothing is changed in Immich");
     expect(within(card(1)).getByRole("button", { name: "Apply this turn" }).getAttribute("title")).toContain("The confirmation says whether dry run applies.");

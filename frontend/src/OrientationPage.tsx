@@ -1063,7 +1063,9 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
               title={
                 runActive
                   ? "An apply or undo run is active"
-                  : "Apply the accepted turns on the selected cards in Immich, after a confirmation that says whether dry run applies. Selected cards with no accepted turn are left alone."
+                  : selectedAccepted.length === 0
+                    ? "No selected card has an accepted turn"
+                    : "Apply the accepted turns on the selected cards in Immich, after a confirmation that says whether dry run applies. Selected cards with no accepted turn are left alone."
               }
               onClick={() => onApply(selectedAccepted)}
             >
@@ -1075,7 +1077,11 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
               disabled={accepted.length === 0 || runActive}
               aria-describedby={runActive ? "apply-unavailable" : undefined}
               title={
-                runActive ? "An apply or undo run is active" : "Apply every accepted turn from every filter in Immich, after a confirmation that says whether dry run applies"
+                runActive
+                  ? "An apply or undo run is active"
+                  : accepted.length === 0
+                    ? "No turn has been accepted yet"
+                    : "Apply every accepted turn from every filter in Immich, after a confirmation that says whether dry run applies"
               }
               onClick={() => onApply(accepted)}
             >

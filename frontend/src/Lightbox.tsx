@@ -56,7 +56,7 @@ export default function Lightbox({ candidate, position, total, zoomed, selected,
           type="button"
           onClick={sideways.flag}
           aria-disabled={sideways.state.kind === "busy"}
-          title={SIDEWAYS_TITLE}
+          title={sideways.state.kind === "busy" ? "The photo is being flagged" : SIDEWAYS_TITLE}
           className={`${button} aria-disabled:cursor-wait aria-disabled:opacity-60`}
         >
           {sideways.state.kind === "busy" ? "Flagging..." : "Photo is sideways"}

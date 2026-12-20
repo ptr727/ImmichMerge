@@ -50,7 +50,7 @@ function Confirm({ merge, onStarted, onCancel }: { merge: MergeRun; onStarted: (
       onEscape={sending ? undefined : onCancel}
       footer={
         <>
-          <button type="button" onClick={onCancel} disabled={sending} title="Close this dialog without undoing anything (Esc)" className={buttonClass}>
+          <button type="button" onClick={onCancel} disabled={sending} title={sending ? "The undo is being started, so this dialog cannot be closed" : "Close this dialog without undoing anything (Esc)"} className={buttonClass}>
             Cancel
           </button>
           <button

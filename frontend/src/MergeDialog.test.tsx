@@ -329,6 +329,16 @@ describe("MergeDialog hover text", () => {
     expect((await screen.findByRole("button", { name: "Merge" })).getAttribute("title")).toBe("The API key lacks person.merge.");
   });
 
+  it("says why Cancel is disabled while the merge is being started", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    render(<MergeDialog confirm={info} initialRun={null} lookup={new Map()} onClose={vi.fn()} />);
+    const send = await screen.findByRole("button", { name: "Merge 1 person" });
+    fetchMock.mockImplementation(() => new Promise(() => {}));
+    fireEvent.click(send);
+    expect(titleOf("Cancel")).toBe("The merge is being started, so this dialog cannot be closed");
+  });
+
   it("titles the merge progress Stop and the report buttons", () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
     const { unmount } = render(<MergeDialog confirm={null} initialRun={running} lookup={new Map()} onClose={vi.fn()} />);
