@@ -213,8 +213,14 @@ interface Props {
   // The turns accepted on every card, for the status line.
   queued: number;
   focused: boolean;
+  // Selected for "Apply N selected", the same way the workbench selects a candidate.
+  selected: boolean;
   busy: boolean;
   externalUrl: string | null;
+  // A click on the card's body toggles it, or with Shift selects a range to it.
+  onSelect: (index: number, shift: boolean) => void;
+  // Opens the compact confirmation for this card's accepted turn.
+  onApplyCard: (suspect: Suspect) => void;
   onPick: (suspect: Suspect, angle: 0 | Turn) => void;
   // Accept does what the card's pick calls for: keeps it as is, queues the turn, un-accepts it, or restores a dismissed card.
   onAccept: (suspect: Suspect) => void;
@@ -243,7 +249,7 @@ function refocus(event: React.MouseEvent<HTMLElement>): void {
 }
 
 const SuspectCard = memo(function SuspectCard(props: Props) {
-  const { suspect, index, width, entry, focused, busy, externalUrl } = props;
+  const { suspect, index, width, entry, focused, selected, busy, externalUrl } = props;
   const tile = tileSize(width);
   const shown = shownAngle(entry);
   // A card whose dismiss or restore is still settling takes no turn.
@@ -265,21 +271,33 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
       data-status={suspect.status}
       data-shown-turn={shown}
       data-accepted={accepted}
+      data-selected={selected}
+      aria-selected={selected}
       aria-label={describeSuspect(suspect, entry)}
-      aria-keyshortcuts="1 2 3 4 Enter D"
+      aria-keyshortcuts="1 2 3 4 Enter D Space"
       onFocus={(event) => {
         if (event.target === event.currentTarget) props.onFocus(index);
+      }}
+      onClick={(event) => {
+        // A tile or a button inside the card does its own work.
+        if (event.target instanceof Element && event.target.closest("button, a") !== null) return;
+        props.onSelect(index, event.shiftKey);
       }}
       onKeyDown={(event) => {
         // Enter or Space on a button inside the card presses that button rather than accepting the card.
         if (event.target !== event.currentTarget && (event.key === "Enter" || event.key === " ")) return;
         props.onKey(event, index, suspect);
       }}
-      className={`shrink-0 rounded-lg bg-panel outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface ${
-        accepted ? "ring-[3px] ring-accent" : "ring-1 ring-line"
-      }`}
+      className={`relative shrink-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface ${
+        selected ? "bg-raised" : "bg-panel"
+      } ${accepted || selected ? "ring-[3px] ring-accent" : "ring-1 ring-line"}`}
       style={{ width, height: cardHeight(width), padding: CARD_PAD }}
     >
+      {selected && (
+        <span data-testid="selected-mark" className="pointer-events-none absolute -top-1.5 -right-1.5 z-10 rounded-full bg-accent p-1 text-on-accent">
+          <CheckIcon />
+        </span>
+      )}
       <div className="grid grid-cols-2" style={{ gap: TILE_GAP }}>
         {ANGLES.map((angle) => {
           const current = entry !== undefined && angle === shown;
@@ -347,7 +365,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
             {plan.status}
           </div>
         )}
-        <div className="mt-auto flex items-center gap-1.5">
+        <div data-testid="card-actions" className="mt-auto flex items-center gap-1.5">
           {undo !== null ? (
             <button
               type="button"
@@ -388,6 +406,22 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
             >
               {accepted && <CheckIcon />}
               {plan.label}
+            </button>
+          )}
+          {accepted && undo === null && (
+            <button
+              type="button"
+              tabIndex={reachable}
+              disabled={busy || props.runActive}
+              aria-label="Apply this turn"
+              title={props.runActive ? "An apply or undo run is active" : `Apply this ${entry?.turn}° turn to this photo alone, after a short confirmation`}
+              onClick={(event) => {
+                props.onApplyCard(suspect);
+                refocus(event);
+              }}
+              className={`${small} bg-raised text-fg hover:bg-line`}
+            >
+              Apply
             </button>
           )}
           {link !== null && (

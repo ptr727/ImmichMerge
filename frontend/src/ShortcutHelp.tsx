@@ -29,6 +29,9 @@ const orientationKeys: [string, string][] = [
   ["1", "Pick the current picture, which says the photo is upright, dropping any acceptance"],
   ["Enter", "Accept the pick: keep the current picture as is, which dismisses the suspect, or queue the picked turn, or un-accept a queued one, or restore a dismissed suspect"],
   ["D", "Keep as is, dismissing the suspect whatever the pick, or restore a dismissed one"],
+  ["Space", "Toggle the focused card's selection, for Apply N selected"],
+  ["Shift + arrows or click", "Select a range of cards. A click on a card's body toggles it, and Shift click selects a range"],
+  ["Esc", "Close this help or a dialog, else clear the selection"],
   ["?", "Show this help"],
 ];
 
@@ -85,7 +88,7 @@ export default function ShortcutHelp({ onClose, browser = false, orientation = f
           </button>
         </div>
         <KeyTable title={title} rows={rows} />
-        {orientation && <p className="mt-3 text-xs text-muted">Enter accepts one card, and Accept in bulk takes many CLIP turns. The confirmation shows each preview before its turn is sent.</p>}
+        {orientation && <p className="mt-3 text-xs text-muted">Enter accepts one card, and Accept all proposed turns takes many CLIP turns. Nothing is sent until you apply, and the confirmation shows each preview first.</p>}
         {browser && !orientation && <p className="mt-3 text-xs text-muted">Change person in the workbench header comes back here, to the same place.</p>}
       </div>
     </div>

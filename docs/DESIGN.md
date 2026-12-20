@@ -2401,12 +2401,35 @@ Those photos, left as read failed, pending redraw, detection pending, not attemp
 A dry run keeps every turn.
 A turn is relative to the edits it was picked against.
 The tab counts the accepted turns and offers to clear them.
-An apply run starts only from the apply confirmation, which the tab's apply action and bulk accept open.
-The apply action opens it (Apply below) with the accepted turns as its items, in the order they were accepted, from every filter.
+An apply run starts only from the apply confirmation, which the controls below open.
+"Apply N accepted" opens it (Apply below) with every accepted turn as its items, in the order they were accepted, from every filter.
 An accepted turn the current filter hides is still among them.
+"Apply N selected" opens the same confirmation over the accepted turns on the selected cards only, in acceptance order.
+Selected cards with no accepted turn are left untouched, and the control is disabled while N is 0.
+Each accepted card also offers "Apply" (apply this turn), which opens a compact form of the confirmation for that one asset.
+The compact form shows the photo before and after the turn and the mode, which is live or a dry run, and why.
+It gives the same warnings the full one gives for that asset.
+Enter confirms it and Esc cancels it, and a cancel sends nothing and keeps the turn accepted.
+Confirming starts an apply run of that one item through the same route and run machinery, so every refusal and the journaling are unchanged.
+Bulk accept only queues, and opens no confirmation.
 The grid sorts by confidence within a source, and a suspect with no confidence sorts last.
 
+The selection follows the workbench's.
+Space toggles the focused card, and Shift with the arrows extends a range from where the last toggle or move began.
+A range's start follows its suspect, so a read that moves cards keeps it.
+It falls back to the focused card after a filter change, or once that suspect has left the listing.
+A click on a card's body, not on a tile or a button, toggles it, and a Shift click selects a range.
+"Select visible" selects the cards the current filter shows that the grid has read so far, and the tab says how many remain unread.
+Esc clears the selection, after a dialog or the shortcut help has taken its own Esc.
+A selected card shows a ring and a check mark, and carries `aria-selected`.
+The selection is held in the browser with the picks.
+A dismiss or a restore drops the card from it.
+A fresh read that drops a card's pick drops its selection too.
+A live apply drops the cards it spent from it.
+The bar counts selected cards the filter hides apart from the shown ones, once the filtered listing is fully read.
+
 **Bulk accept** accepts the CLIP scan's proposed turns at or above a confidence the user sets, since a detector can propose thousands.
+Its control reads "Accept all proposed turns at or above...", sits beside the apply controls, and its confirm button names the typed threshold, for example "Accept all proposed turns at or above 85%".
 
 - **The CLIP source only.**
   Sources score confidence on different scales, so one threshold never spans two, and `clip` is the one source whose turns can be taken in bulk.
@@ -2427,9 +2450,10 @@ The grid sorts by confidence within a source, and a suspect with no confidence s
   The tab names how many it skipped for a pair, for changed edits, and for a pick.
 - **Selection in the browser.**
   It pages the suspects route, 500 at a time, until a suspect falls below the threshold, which the route's sort makes the last one needed.
-  It adds the turns to the accepted ones and opens the apply confirmation over all of them, so no route applies in bulk.
-  So the contact sheet shows every photo the run will turn, and the apply checks each fingerprint again at its step 2.
-  A cancel there sends nothing and keeps the turns accepted.
+  It adds the turns to the accepted ones and closes, so no route applies in bulk.
+  It reports what it took and skipped in the tab's note.
+  Nothing is sent until the user applies the accepted turns, all at once, by selection, or one card at a time.
+  The confirmation's contact sheet then shows every photo the run will turn, and the apply checks each fingerprint again at its step 2.
 - **Running it again.**
   It first drops the turns an earlier bulk accept took, so a higher threshold narrows what is accepted.
   A card the user accepted, un-accepted, or picked again since counts as the user's own, and stays.
@@ -2474,6 +2498,9 @@ Without `asset.edit.delete`, a fix to an asset with no edits could never be undo
 A key whose permissions Immich does not report forces nothing.
 A live apply or undo is then refused until that is resolved, as a live merge is (section 5, Security).
 The confirmation shows the number of photos, the mode, and a contact sheet, and it warns about assets with other edits.
+It opens from the apply action over every accepted turn.
+It opens from "Apply N selected" over the selected cards' accepted turns.
+It opens in its compact form from a card's "Apply" (apply this turn).
 Each asset is applied in order:
 
 1. Refuse it as `pending redraw` where its current change is not yet ready (Then Faces below).

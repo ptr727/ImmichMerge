@@ -699,7 +699,7 @@ describe("OrientationPage", () => {
     const onApply = vi.fn();
     render(<Harness onApply={onApply} />);
     await waitFor(() => expect(card(2)).toBeTruthy());
-    const apply = () => screen.getByRole("button", { name: /^Apply/ });
+    const apply = () => screen.getByRole("button", { name: /^Apply \d+ accepted$/ });
     expect((apply() as HTMLButtonElement).disabled).toBe(true);
     press(2, "4");
     press(2, "Enter");
@@ -713,28 +713,203 @@ describe("OrientationPage", () => {
     ]);
   });
 
+  describe("applying one card or the selected cards", () => {
+    const accept = (n: number, key: string) => {
+      press(n, key);
+      press(n, "Enter");
+    };
+    const selected = () => [1, 2, 3, 4].filter((n) => card(n)?.getAttribute("aria-selected") === "true");
+
+    it("offers Apply this turn on an accepted card only, and opens the compact confirmation for that card alone", async () => {
+      serve([suspect(1), suspect(2)]);
+      const onApply = vi.fn();
+      render(<Harness onApply={onApply} />);
+      await waitFor(() => expect(card(2)).toBeTruthy());
+      expect(screen.queryByRole("button", { name: "Apply this turn" })).toBeNull();
+      accept(1, "3");
+      accept(2, "4");
+      expect(within(card(1)).getByRole("button", { name: "Apply this turn" }).getAttribute("title")).toContain("180°");
+      fireEvent.click(within(card(2)).getByRole("button", { name: "Apply this turn" }));
+      expect(onApply).toHaveBeenCalledTimes(1);
+      const [entries, compact] = onApply.mock.calls[0] as [ReviewEntry[], boolean];
+      expect(entries.map((entry) => [entry.suspect.asset_id, entry.turn])).toEqual([[suspect(2).asset_id, 270]]);
+      expect(compact).toBe(true);
+      // The turn stays accepted, so cancelling the confirmation loses nothing.
+      expect(screen.getByTestId("accepted-count").textContent).toBe("2 turns accepted");
+    });
+
+    it("toggles a card with Space or a click on its body, and leaves the tiles and buttons to do their own work", async () => {
+      serve([suspect(1), suspect(2)]);
+      render(<Harness />);
+      await waitFor(() => expect(card(2)).toBeTruthy());
+      press(1, " ");
+      expect(selected()).toEqual([1]);
+      expect(card(1).getAttribute("aria-selected")).toBe("true");
+      expect(within(card(1)).getByTestId("selected-mark")).toBeTruthy();
+      press(1, " ");
+      expect(selected()).toEqual([]);
+      fireEvent.click(within(card(2)).getByText("Imported"));
+      expect(selected()).toEqual([2]);
+      fireEvent.click(within(card(1)).getByRole("button", { name: "Turn 90° clockwise (key 2)" }));
+      expect(selected()).toEqual([2]);
+      expect(card(1).dataset.shownTurn).toBe("90");
+    });
+
+    it("selects a range with Shift and the arrows or a Shift click, and shrinks it when the focus moves back", async () => {
+      serve([1, 2, 3, 4].map((n) => suspect(n)));
+      render(<Harness />);
+      await waitFor(() => expect(card(4)).toBeTruthy());
+      press(1, " ");
+      fireEvent.keyDown(card(1), { key: "ArrowRight", shiftKey: true });
+      fireEvent.keyDown(card(2), { key: "ArrowRight", shiftKey: true });
+      expect(selected()).toEqual([1, 2, 3]);
+      fireEvent.keyDown(card(3), { key: "ArrowLeft", shiftKey: true });
+      expect(selected()).toEqual([1, 2]);
+      press(4, " ");
+      fireEvent.click(within(card(2)).getByText("Imported"), { shiftKey: true });
+      expect(selected()).toEqual([1, 2, 3, 4]);
+    });
+
+    it("clears the selection with Esc, but lets the help take the Esc first", async () => {
+      serve([suspect(1), suspect(2)]);
+      render(<Harness />);
+      await waitFor(() => expect(card(2)).toBeTruthy());
+      press(1, " ");
+      press(2, " ");
+      fireEvent.keyDown(document.body, { key: "?" });
+      expect(screen.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeTruthy();
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(selected()).toEqual([1, 2]);
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      expect(selected()).toEqual([]);
+      expect(screen.getByTestId("selected-count").textContent).toBe("0 selected");
+    });
+
+    it("drops a card from the selection when keeping it as is dismisses it, and when D restores it", async () => {
+      serve([suspect(1), suspect(2, { status: "dismissed" })]);
+      render(<Harness />);
+      await waitFor(() => expect(card(1)).toBeTruthy());
+      press(1, " ");
+      press(1, "1");
+      press(1, "Enter");
+      await waitFor(() => expect(screen.getByTestId("selected-count").textContent).toBe("0 selected"));
+      fireEvent.click(within(await screen.findByRole("radiogroup", { name: "Status" })).getByRole("radio", { name: /^Dismissed/ }));
+      await waitFor(() => expect(card(2)).toBeTruthy());
+      press(2, " ");
+      expect(screen.getByTestId("selected-count").textContent).toBe("1 selected");
+      press(2, "d");
+      await waitFor(() => expect(screen.getByTestId("selected-count").textContent).toBe("0 selected"));
+    });
+
+    it("drops a card from the selection when a fresh read changes its edits", async () => {
+      const server = serve([suspect(1), suspect(2)]);
+      render(<Harness />);
+      await waitFor(() => expect(card(2)).toBeTruthy());
+      press(1, "2");
+      press(1, " ");
+      press(2, " ");
+      expect(screen.getByTestId("selected-count").textContent).toBe("2 selected");
+      server.queue = [suspect(1, { edits_fingerprint: "other" }), suspect(2)];
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+      await waitFor(() => expect(screen.getByTestId("selected-count").textContent).toBe("1 selected"));
+      expect(card(2).getAttribute("aria-selected")).toBe("true");
+    });
+
+    it("counts selected cards the filter hides apart from the shown ones", async () => {
+      serve([suspect(1, { source: "clip" }), suspect(2, { source: "duplicates" })]);
+      render(<Harness />);
+      await waitFor(() => expect(card(2)).toBeTruthy());
+      press(1, " ");
+      press(2, " ");
+      expect(screen.getByTestId("selected-count").textContent).toBe("2 selected");
+      fireEvent.click(screen.getByRole("radio", { name: /^CLIP/ }));
+      await waitFor(() => expect(screen.getByTestId("selected-count").textContent).toBe("2 selected, 1 hidden by the filter"));
+    });
+
+    it("starts a Shift click's range at the focused card after the filter changed", async () => {
+      serve([suspect(1), suspect(2, { source: "clip" }), suspect(3, { source: "clip" }), suspect(4, { source: "clip" })]);
+      render(<Harness />);
+      await waitFor(() => expect(card(4)).toBeTruthy());
+      press(3, " ");
+      fireEvent.click(screen.getByRole("radio", { name: /^CLIP/ }));
+      await waitFor(() => expect(card(1)).toBeNull());
+      fireEvent.click(within(card(3)).getByText("CLIP"), { shiftKey: true });
+      expect(selected()).toEqual([2, 3]);
+    });
+
+    it("selects what the filter shows, and clears it with the button", async () => {
+      serve([suspect(1), suspect(2), suspect(3, { status: "dismissed" })]);
+      render(<Harness />);
+      await waitFor(() => expect(card(2)).toBeTruthy());
+      fireEvent.click(screen.getByRole("button", { name: "Select visible" }));
+      expect(selected()).toEqual([1, 2]);
+      expect(screen.getByTestId("selected-count").textContent).toBe("2 selected");
+      fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+      expect(selected()).toEqual([]);
+    });
+
+    it("applies the accepted turns on the selected cards only, in acceptance order, and disables the action at zero", async () => {
+      serve([1, 2, 3, 4].map((n) => suspect(n)));
+      const onApply = vi.fn();
+      render(<Harness onApply={onApply} />);
+      await waitFor(() => expect(card(4)).toBeTruthy());
+      const some = () => screen.getByRole<HTMLButtonElement>("button", { name: /^Apply \d+ selected$/ });
+      expect(some().textContent).toBe("Apply 0 selected");
+      expect(some().disabled).toBe(true);
+      accept(3, "2");
+      accept(1, "4");
+      accept(4, "3");
+      press(2, " ");
+      expect(some().disabled).toBe(true);
+      press(1, " ");
+      press(3, " ");
+      press(2, "2");
+      expect(some().textContent).toBe("Apply 2 selected");
+      fireEvent.click(some());
+      expect(onApply).toHaveBeenCalledTimes(1);
+      const [entries, compact] = onApply.mock.calls[0] as [ReviewEntry[], boolean | undefined];
+      expect(entries.map((entry) => [entry.suspect.asset_id, entry.turn])).toEqual([
+        [suspect(3).asset_id, 90],
+        [suspect(1).asset_id, 270],
+      ]);
+      expect(compact).toBeUndefined();
+      // Apply N accepted still takes every accepted turn from every card.
+      fireEvent.click(screen.getByRole("button", { name: "Apply 3 accepted" }));
+      expect((onApply.mock.calls[1][0] as ReviewEntry[]).map((entry) => entry.suspect.asset_id)).toEqual([suspect(3).asset_id, suspect(1).asset_id, suspect(4).asset_id]);
+    });
+  });
+
   describe("accepting in bulk", () => {
     const openBulk = async (threshold: string) => {
       fireEvent.click(await screen.findByRole("radio", { name: /^CLIP/ }));
-      fireEvent.click(await screen.findByRole("button", { name: "Accept in bulk" }));
-      const dialog = screen.getByRole("dialog", { name: "Accept CLIP proposals in bulk" });
+      fireEvent.click(await screen.findByRole("button", { name: /^Accept all proposed turns at or above/ }));
+      const dialog = screen.getByRole("dialog", { name: "Accept all proposed turns at or above a confidence" });
       fireEvent.change(within(dialog).getByRole("spinbutton", { name: /Lowest confidence/ }), { target: { value: threshold } });
       return dialog;
     };
-    const accept = (dialog: HTMLElement) => within(dialog).getByRole<HTMLButtonElement>("button", { name: "Accept and review" });
+    const accept = (dialog: HTMLElement) => within(dialog).getByRole<HTMLButtonElement>("button", { name: /^Accept all proposed turns at or above/ });
+    // Bulk accept only queues, so its turns reach the confirmation through the apply action.
+    const applied = async (onApply: ReturnType<typeof vi.fn>, count: number) => {
+      const apply = await screen.findByRole("button", { name: `Apply ${count} accepted` });
+      await waitFor(() => expect((apply as HTMLButtonElement).disabled).toBe(false));
+      expect(onApply).not.toHaveBeenCalled();
+      fireEvent.click(apply);
+      return onApply.mock.calls[0][0] as ReviewEntry[];
+    };
 
     it("offers the action only while the CLIP source is chosen", async () => {
       serve([suspect(1, { source: "clip" }), suspect(2, { source: "duplicates" })]);
       render(<Harness />);
       await waitFor(() => expect(card(1)).toBeTruthy());
-      expect(screen.queryByRole("button", { name: "Accept in bulk" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Accept all proposed turns at or above/ })).toBeNull();
       fireEvent.click(screen.getByRole("radio", { name: /^Duplicates/ }));
-      expect(screen.queryByRole("button", { name: "Accept in bulk" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Accept all proposed turns at or above/ })).toBeNull();
       fireEvent.click(screen.getByRole("radio", { name: /^CLIP/ }));
-      expect(screen.getByRole("button", { name: "Accept in bulk" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: /^Accept all proposed turns at or above/ })).toBeTruthy();
     });
 
-    it("takes the source's proposals down to the threshold and opens the confirmation over every accepted turn", async () => {
+    it("takes the source's proposals down to the threshold and only queues them, leaving the apply to the apply action", async () => {
       const server = serve([
         suspect(5, { source: "import", confidence: 0.99 }),
         suspect(1, { source: "clip", confidence: 0.95, proposed_turn: 180 }),
@@ -748,15 +923,16 @@ describe("OrientationPage", () => {
       press(5, "4");
       press(5, "Enter");
       const dialog = await openBulk("0.9");
+      expect(accept(dialog).textContent).toBe("Accept all proposed turns at or above 90%");
       fireEvent.click(accept(dialog));
-      await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
-      const entries = onApply.mock.calls[0][0] as ReviewEntry[];
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(onApply).not.toHaveBeenCalled();
+      const entries = await applied(onApply, 3);
       expect(entries.map((entry) => [entry.suspect.asset_id, entry.turn])).toEqual([
         [suspect(5).asset_id, 270],
         [suspect(1).asset_id, 180],
         [suspect(3).asset_id, 90],
       ]);
-      expect(screen.queryByRole("dialog")).toBeNull();
       expect(screen.getByTestId("accepted-count").textContent).toBe("3 turns accepted");
       expect(screen.getByTestId("orientation-note").textContent).toBe("Accepted 2 turns in bulk. Skipped 1 in a duplicate pair.");
       const read = server.gets.filter((url) => url.searchParams.get("limit") === "500");
@@ -773,8 +949,7 @@ describe("OrientationPage", () => {
       press(1, "1");
       const dialog = await openBulk("0.9");
       fireEvent.click(accept(dialog));
-      await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
-      expect((onApply.mock.calls[0][0] as ReviewEntry[]).map((entry) => entry.suspect.asset_id)).toEqual([suspect(3).asset_id]);
+      expect((await applied(onApply, 1)).map((entry) => entry.suspect.asset_id)).toEqual([suspect(3).asset_id]);
       expect(card(1).dataset.shownTurn).toBe("0");
       expect(card(1).dataset.accepted).toBe("false");
     });
@@ -786,8 +961,7 @@ describe("OrientationPage", () => {
       render(<Harness onApply={onApply} />);
       const dialog = await openBulk("0.7");
       fireEvent.click(accept(dialog));
-      await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
-      expect((onApply.mock.calls[0][0] as ReviewEntry[]).length).toBe(611);
+      expect((await applied(onApply, 611)).length).toBe(611);
       expect(server.gets.filter((url) => url.searchParams.get("limit") === "500").map((url) => url.searchParams.get("offset"))).toEqual(["0", "500"]);
     });
 
@@ -802,7 +976,7 @@ describe("OrientationPage", () => {
       fireEvent.change(field, { target: { value: "0.8" } });
       expect(accept(dialog).disabled).toBe(false);
       fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-      fireEvent.click(screen.getByRole("button", { name: "Accept in bulk" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Accept all proposed turns at or above/ }));
       expect(screen.getByRole<HTMLInputElement>("spinbutton").value).toBe("0.8");
     });
 
@@ -818,8 +992,7 @@ describe("OrientationPage", () => {
       const onApply = vi.fn();
       render(<Harness onApply={onApply} />);
       fireEvent.click(accept(await openBulk("0.94")));
-      await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
-      expect((onApply.mock.calls[0][0] as ReviewEntry[]).map((entry) => entry.suspect.asset_id)).toEqual([suspect(1).asset_id]);
+      expect((await applied(onApply, 1)).map((entry) => entry.suspect.asset_id)).toEqual([suspect(1).asset_id]);
     });
 
     it("counts a suspect once when a scan shifts it onto the next page between two reads", async () => {
@@ -834,7 +1007,8 @@ describe("OrientationPage", () => {
         return real(url, init);
       });
       fireEvent.click(accept(dialog));
-      await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(screen.getByTestId("accepted-count").textContent).toBe("599 turns accepted"));
+      expect(onApply).not.toHaveBeenCalled();
       expect(screen.getByTestId("orientation-note").textContent).toBe("Accepted 599 turns in bulk. Skipped 1 in a duplicate pair.");
     });
 
@@ -854,8 +1028,7 @@ describe("OrientationPage", () => {
         open();
         await server.gate;
       });
-      await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
-      expect((onApply.mock.calls[0][0] as ReviewEntry[]).map((entry) => entry.suspect.asset_id)).toEqual([suspect(2).asset_id]);
+      expect((await applied(onApply, 1)).map((entry) => entry.suspect.asset_id)).toEqual([suspect(2).asset_id]);
     });
 
     it("stays open and says why when nothing was accepted or the read failed", async () => {
@@ -943,7 +1116,7 @@ describe("OrientationPage", () => {
     await waitFor(() => expect(screen.getByTestId("orientation-run").dataset.state).toBe("running"));
     press(1, "2");
     press(1, "Enter");
-    expect((screen.getByRole("button", { name: "Apply 1 turn" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Apply 1 accepted" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("Wait until the run ends.")).toBeTruthy();
     expect((within(card(2)).getByRole("button", { name: "Undo fix" }) as HTMLButtonElement).disabled).toBe(true);
 

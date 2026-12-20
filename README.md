@@ -344,13 +344,21 @@ With the current picture picked, Keep as is dismisses the suspect at once, and D
 With a turn picked, it queues the turn for apply.
 Enter is Accept.
 Queued turns are sent only when you apply.
-The apply action opens a confirmation with the number of photos, the mode, and a contact sheet.
+**Apply N accepted** opens a confirmation over every accepted turn, with the number of photos, the mode, and a contact sheet.
 It warns about photos that have other edits and about face detection running in Immich.
+An accepted card also has **Apply** (apply this turn), which opens a compact confirmation for that one photo.
+It shows the photo before and after the turn, the mode, and the same warnings.
+Enter confirms it, and Esc cancels it and keeps the turn accepted.
 Accepted turns live in the browser, so a reload drops them.
 
-To accept many of the CLIP detector's turns at once, filter by the CLIP source and choose **Accept in bulk**.
-Set the lowest confidence to accept, and the confirmation then shows every photo before anything is sent.
-There is no default, so start high, and look over the contact sheet before you confirm.
+Space toggles the focused card's selection, so a second press deselects it.
+Shift with the arrows or a click selects a range, and a click on a card's body toggles it.
+**Select visible** selects the cards the filter shows that the grid has read so far, and Esc clears the selection.
+**Apply N selected** opens the confirmation over the accepted turns on the selected cards only, and leaves selected cards with no accepted turn alone.
+
+To accept many of the CLIP detector's turns at once, filter by the CLIP source and choose **Accept all proposed turns at or above...**.
+Set the lowest confidence to accept, and the turns join the accepted ones, with nothing sent to Immich.
+There is no default, so start high, and look over the contact sheet when you apply.
 Running it again replaces the turns it accepted before, so a higher confidence narrows them.
 Keep a photo as is to keep it out of every later run.
 Bulk accept skips these, which stay on the grid for you to review one by one:

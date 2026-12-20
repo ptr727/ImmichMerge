@@ -38,7 +38,31 @@ const tileTransform = (page: Page, n: number, key: number) =>
     .locator("img")
     .evaluate((image) => getComputedStyle(image).transform);
 
+const SUSPECT_CARD_WIDTH_MINIMUM = 296;
+
 test.describe("Orientation tab", () => {
+  test("keeps an accepted card's button row inside the card at its minimum width, with the longest queued label", async ({ page }) => {
+    await openOrientation(page, SMALL);
+    await acceptTurn(page, 2, "4");
+    const card = suspectCard(page, 2);
+    await expect(card).toHaveAttribute("data-accepted", "true");
+    await expect(card.getByRole("link", { name: "Open in Immich" })).toBeVisible();
+    const overflow = await card.evaluate((element, width) => {
+      const original = (element as HTMLElement).style.width;
+      (element as HTMLElement).style.width = `${width}px`;
+      try {
+        const row = element.querySelector<HTMLElement>('[data-testid="card-actions"]')!;
+        const box = row.getBoundingClientRect();
+        return { scrolls: row.scrollWidth > row.clientWidth, outside: [...row.children].filter((child) => child.getBoundingClientRect().right > box.right + 0.5).length };
+      } finally {
+        (element as HTMLElement).style.width = original;
+      }
+    }, SUSPECT_CARD_WIDTH_MINIMUM);
+    expect(overflow).toEqual({ scrolls: false, outside: 0 });
+    await page.getByRole("button", { name: "Clear", exact: true }).click();
+    await expect(page.getByTestId("accepted-count")).toHaveText("0 turns accepted");
+  });
+
   test("shows the pending suspects in the route's order, with the counts and each proposed turn marked", async ({ page }) => {
     const expected = await suspectsOf(SMALL, { status: "pending" });
     await openOrientation(page, SMALL);
@@ -157,8 +181,8 @@ test.describe("Orientation tab", () => {
     await page.getByRole("link", { name: "Status" }).click();
     await page.getByRole("link", { name: "Orientation" }).click();
     await expect(suspectCard(page, 2)).toHaveAttribute("data-accepted", "true");
-    await expect(page.getByRole("button", { name: "Apply 1 turn" })).toBeEnabled();
-    await page.getByRole("button", { name: "Clear" }).click();
+    await expect(page.getByRole("button", { name: "Apply 1 accepted" })).toBeEnabled();
+    await page.getByRole("button", { name: "Clear", exact: true }).click();
     await expect(page.getByTestId("accepted-count")).toHaveText("0 turns accepted");
 
     // Arrows move between cards.
@@ -230,7 +254,7 @@ test.describe("Orientation tab", () => {
     await acceptTurn(page, 1, "2");
     // Photo 3 has a crop edit, which the turn is added to.
     await acceptTurn(page, 3, "4");
-    const apply = page.getByRole("button", { name: "Apply 2 turns" });
+    const apply = page.getByRole("button", { name: "Apply 2 accepted" });
 
     // Escape cancels, keeps the accepted turns, and gives the focus back to the button that opened the dialog.
     await apply.click();
@@ -270,33 +294,75 @@ test.describe("Orientation tab", () => {
     await expect(run).toHaveCount(0);
   });
 
-  test("accepts CLIP proposals in bulk down to a threshold, confirms over a contact sheet, and narrows with a higher one", async ({ page }) => {
+  test("accepts CLIP proposals in bulk down to a threshold without opening the confirmation, and narrows with a higher one", async ({ page }) => {
     await openOrientation(page, SMALL);
     await orientationFilter(page, "Source", /^CLIP/);
-    await page.getByRole("button", { name: "Accept in bulk" }).click();
-    const bulk = page.getByRole("dialog", { name: "Accept CLIP proposals in bulk" });
-    const accept = bulk.getByRole("button", { name: "Accept and review" });
+    await page.getByRole("button", { name: /^Accept all proposed turns at or above/ }).click();
+    const bulk = page.getByRole("dialog", { name: "Accept all proposed turns at or above a confidence" });
+    const accept = bulk.getByRole("button", { name: /^Accept all proposed turns at or above/ });
     await expect(accept).toBeDisabled();
     await bulk.getByRole("spinbutton", { name: /Lowest confidence/ }).fill("0.7");
+    await expect(accept).toHaveText("Accept all proposed turns at or above 70%");
     await accept.click();
 
-    const confirm = page.getByRole("dialog", { name: "Confirm turns" });
     await expect(bulk).toHaveCount(0);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByTestId("accepted-count")).toHaveText("2 turns accepted");
+    await expect(page.getByTestId("orientation-note")).toHaveText("Accepted 2 turns in bulk.");
+    const confirm = page.getByRole("dialog", { name: "Confirm turns" });
+    await page.getByRole("button", { name: "Apply 2 accepted" }).click();
     await expect(confirm.getByTestId("edit-summary")).toHaveText("2 photos will be simulated as turned by the turn each card shows.");
     await expect(confirm.getByTestId("contact-sheet")).toHaveAttribute("data-count", "2");
     await expect(confirm.getByRole("img", { name: /turned 90° clockwise$/ })).toBeVisible();
     await expect(confirm.getByRole("img", { name: /turned 180° clockwise$/ })).toBeVisible();
-
     await page.keyboard.press("Escape");
     await expect(confirm).toHaveCount(0);
     await expect(page.getByTestId("accepted-count")).toHaveText("2 turns accepted");
-    await expect(page.getByTestId("orientation-note")).toHaveText("Accepted 2 turns in bulk.");
 
-    await page.getByRole("button", { name: "Accept in bulk" }).click();
+    await page.getByRole("button", { name: /^Accept all proposed turns at or above/ }).click();
     await bulk.getByRole("spinbutton", { name: /Lowest confidence/ }).fill("0.9");
     await accept.click();
+    await expect(page.getByTestId("accepted-count")).toHaveText("1 turn accepted");
+    await page.getByRole("button", { name: "Apply 1 accepted" }).click();
     await expect(confirm.getByTestId("contact-sheet")).toHaveAttribute("data-count", "1");
     await expect(confirm.getByRole("img", { name: /turned 90° clockwise$/ })).toBeVisible();
+  });
+
+  test("applies one card's turn from its own button, and selects cards to apply only the accepted turns on them", async ({ page }) => {
+    await openOrientation(page, SMALL);
+    await acceptTurn(page, 1, "2");
+    await acceptTurn(page, 3, "4");
+    await expect(suspectCard(page, 2).getByRole("button", { name: "Apply this turn" })).toHaveCount(0);
+
+    await suspectCard(page, 2).focus();
+    await page.keyboard.press("Space");
+    await expect(suspectCard(page, 2)).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("button", { name: "Apply 0 selected" })).toBeDisabled();
+    await suspectCard(page, 3).getByTestId("accept-status").click();
+    await expect(suspectCard(page, 3)).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("button", { name: "Apply 1 selected" })).toBeEnabled();
+    await page.keyboard.press("Escape");
+    await expect(suspectCard(page, 2)).toHaveAttribute("aria-selected", "false");
+    await expect(suspectCard(page, 3)).toHaveAttribute("aria-selected", "false");
+
+    await suspectCard(page, 3).getByRole("button", { name: "Apply this turn" }).click();
+    const dialog = page.getByRole("dialog", { name: "Confirm this turn" });
+    await expect(dialog.getByTestId("edit-mode")).toHaveAttribute("data-mode", "dry_run");
+    await expect(dialog.getByTestId("before-after").getByTestId("sheet-tile")).toHaveCount(2);
+    await expect(dialog.locator('[data-warning="edits"]')).toContainText("crop");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByTestId("accepted-count")).toHaveText("2 turns accepted");
+    await suspectCard(page, 3).getByRole("button", { name: "Apply this turn" }).click();
+    await expect(dialog.getByRole("button", { name: "Simulate 1 turn" })).toBeEnabled();
+    await page.keyboard.press("Enter");
+    await expect(dialog).toHaveCount(0);
+    const run = orientationRun(page);
+    await expect(run).toHaveAttribute("data-state", "done", { timeout: 20_000 });
+    await expect(run.getByTestId("run-headline")).toHaveText("Simulated turning the photo, nothing was sent to Immich");
+    await expect(runItem(page, 3)).toHaveAttribute("data-outcome", "simulated");
+    await expect(page.getByTestId("accepted-count")).toHaveText("2 turns accepted");
+    await run.getByRole("button", { name: "Close" }).click();
   });
 
   test("simulates the undo of a fix", async ({ page }) => {
@@ -326,7 +392,7 @@ test.describe("Orientation tab", () => {
     await acceptTurn(page, 3, "4");
     await acceptTurn(page, 4, "2");
     await acceptTurn(page, 5, "3");
-    await page.getByRole("button", { name: "Apply 5 turns" }).click();
+    await page.getByRole("button", { name: "Apply 5 accepted" }).click();
     const dialog = page.getByRole("dialog", { name: "Confirm turns" });
     await expect(dialog.getByTestId("edit-mode")).toHaveAttribute("data-mode", "live");
     await dialog.getByRole("button", { name: "Apply 5 turns" }).click();
@@ -403,7 +469,7 @@ test.describe("Orientation tab", () => {
     // Photo 11 is the sideways copy, and photo 10 is accepted too, so the run meets both copies.
     await acceptTurn(page, 11, "2");
     await acceptTurn(page, 10, "4");
-    await page.getByRole("button", { name: "Apply 2 turns" }).click();
+    await page.getByRole("button", { name: "Apply 2 accepted" }).click();
     const dialog = page.getByRole("dialog", { name: "Confirm turns" });
     await expect(dialog.locator('[data-warning="pair"]')).toContainText("Both copies are accepted for 1 duplicate pair.");
     await dialog.getByRole("button", { name: "Apply 2 turns" }).click();

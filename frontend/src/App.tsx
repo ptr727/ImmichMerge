@@ -40,7 +40,7 @@ export default function App() {
   // The tab's filters and its picked and accepted turns outlive a visit to another page.
   const orientation = useOrientationSession();
   const { setRun } = orientation;
-  const onApply = useCallback((accepted: AcceptedEntry[]) => setEdit({ kind: "apply", entries: accepted }), []);
+  const onApply = useCallback((accepted: AcceptedEntry[], compact = false) => setEdit({ kind: "apply", entries: accepted, compact }), []);
   const onUndo = useCallback((suspect: Suspect) => setEdit({ kind: "undo", suspects: [suspect] }), []);
   const closeEdit = useCallback(() => setEdit(null), []);
   const onAttach = useCallback(
