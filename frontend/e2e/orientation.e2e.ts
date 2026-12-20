@@ -59,7 +59,7 @@ test.describe("Orientation tab", () => {
       }
     }, SUSPECT_CARD_WIDTH_MINIMUM);
     expect(overflow).toEqual({ scrolls: false, outside: 0 });
-    await page.getByRole("button", { name: "Clear" }).click();
+    await page.getByRole("button", { name: "Clear", exact: true }).click();
     await expect(page.getByTestId("accepted-count")).toHaveText("0 turns accepted");
   });
 
@@ -182,7 +182,7 @@ test.describe("Orientation tab", () => {
     await page.getByRole("link", { name: "Orientation" }).click();
     await expect(suspectCard(page, 2)).toHaveAttribute("data-accepted", "true");
     await expect(page.getByRole("button", { name: "Apply 1 accepted" })).toBeEnabled();
-    await page.getByRole("button", { name: "Clear" }).click();
+    await page.getByRole("button", { name: "Clear", exact: true }).click();
     await expect(page.getByTestId("accepted-count")).toHaveText("0 turns accepted");
 
     // Arrows move between cards.
