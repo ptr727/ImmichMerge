@@ -515,6 +515,22 @@ describe("Settings page", () => {
     expect(screen.queryByRole("region", { name: "Pending changes" })).toBeNull();
   });
 
+  it("removes one edit from a writable field and puts its current value back", async () => {
+    stub(document_());
+    openSettings();
+    await screen.findByRole("heading", { name: "Minimum recognized faces" });
+    const input = within(cardOf("Minimum recognized faces")).getByLabelText(/^New value for/) as HTMLInputElement;
+    edit("Minimum recognized faces", "8");
+    edit("Minimum face score", "0.9");
+    expect(input.value).toBe("8");
+    const bar = screen.getByRole("region", { name: "Pending changes" });
+    expect(within(bar).getByText(/minFaces: 3 -> 8/)).toBeTruthy();
+    fireEvent.click(within(bar).getByRole("button", { name: `Remove pending change ${FACES}` }));
+    expect(input.value).toBe("3");
+    expect(within(bar).queryByText(/minFaces/)).toBeNull();
+    expect(within(bar).getByText(/minScore: 0\.7 -> 0\.9/)).toBeTruthy();
+  });
+
   it("marks a change blocked in the review step and disables Confirm", async () => {
     switchFixture({ "POST /api/face-settings/preview": previewOf([{ key: FACES, before: 3, after: 5 }]) });
     openSettings();

@@ -831,8 +831,12 @@ The flow for a batch is:
    - `verified`.
    - `refused`, with Immich's reason.
    - `not applied`, when Immich did not answer the PUT and the re-read shows no change.
+     It is also the outcome of a change in a batch that did not verify, when the re-read shows its field at the old value.
+     That row holds the field's re-read value and the names of any other fields that changed.
    - `unknown`, when the re-read after the PUT failed.
-   - `mismatch`, with the field's re-read value and only the names of any other fields that changed.
+   - `mismatch`, when the batch did not verify and the change's own field does not read its old value.
+     That is a field that reads its new value while another field also changed, or one that reads some other value.
+     The row holds the field's re-read value and only the names of any other fields that changed.
      That is because the config also holds secrets such as the SMTP password.
 
    A PUT that got no answer is judged by the re-read, since Immich may have applied it.
