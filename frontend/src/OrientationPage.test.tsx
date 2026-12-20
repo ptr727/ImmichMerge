@@ -786,6 +786,58 @@ describe("OrientationPage", () => {
       expect(screen.getByTestId("selected-count").textContent).toBe("0 selected");
     });
 
+    it("drops a card from the selection when keeping it as is dismisses it, and when D restores it", async () => {
+      serve([suspect(1), suspect(2, { status: "dismissed" })]);
+      render(<Harness />);
+      await waitFor(() => expect(card(1)).toBeTruthy());
+      press(1, " ");
+      press(1, "1");
+      press(1, "Enter");
+      await waitFor(() => expect(screen.getByTestId("selected-count").textContent).toBe("0 selected"));
+      fireEvent.click(within(await screen.findByRole("radiogroup", { name: "Status" })).getByRole("radio", { name: /^Dismissed/ }));
+      await waitFor(() => expect(card(2)).toBeTruthy());
+      press(2, " ");
+      expect(screen.getByTestId("selected-count").textContent).toBe("1 selected");
+      press(2, "d");
+      await waitFor(() => expect(screen.getByTestId("selected-count").textContent).toBe("0 selected"));
+    });
+
+    it("drops a card from the selection when a fresh read changes its edits", async () => {
+      const server = serve([suspect(1), suspect(2)]);
+      render(<Harness />);
+      await waitFor(() => expect(card(2)).toBeTruthy());
+      press(1, "2");
+      press(1, " ");
+      press(2, " ");
+      expect(screen.getByTestId("selected-count").textContent).toBe("2 selected");
+      server.queue = [suspect(1, { edits_fingerprint: "other" }), suspect(2)];
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+      await waitFor(() => expect(screen.getByTestId("selected-count").textContent).toBe("1 selected"));
+      expect(card(2).getAttribute("aria-selected")).toBe("true");
+    });
+
+    it("counts selected cards the filter hides apart from the shown ones", async () => {
+      serve([suspect(1, { source: "clip" }), suspect(2, { source: "duplicates" })]);
+      render(<Harness />);
+      await waitFor(() => expect(card(2)).toBeTruthy());
+      press(1, " ");
+      press(2, " ");
+      expect(screen.getByTestId("selected-count").textContent).toBe("2 selected");
+      fireEvent.click(screen.getByRole("radio", { name: /^CLIP/ }));
+      await waitFor(() => expect(screen.getByTestId("selected-count").textContent).toBe("2 selected, 1 hidden by the filter"));
+    });
+
+    it("starts a Shift click's range at the focused card after the filter changed", async () => {
+      serve([suspect(1), suspect(2, { source: "clip" }), suspect(3, { source: "clip" }), suspect(4, { source: "clip" })]);
+      render(<Harness />);
+      await waitFor(() => expect(card(4)).toBeTruthy());
+      press(3, " ");
+      fireEvent.click(screen.getByRole("radio", { name: /^CLIP/ }));
+      await waitFor(() => expect(card(1)).toBeNull());
+      fireEvent.click(within(card(3)).getByText("CLIP"), { shiftKey: true });
+      expect(selected()).toEqual([2, 3]);
+    });
+
     it("selects what the filter shows, and clears it with the button", async () => {
       serve([suspect(1), suspect(2), suspect(3, { status: "dismissed" })]);
       render(<Harness />);

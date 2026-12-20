@@ -413,6 +413,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
               type="button"
               tabIndex={reachable}
               disabled={busy || props.runActive}
+              aria-label="Apply this turn"
               title={props.runActive ? "An apply or undo run is active" : `Apply this ${entry?.turn}° turn to this photo alone, after a short confirmation`}
               onClick={(event) => {
                 props.onApplyCard(suspect);
@@ -420,7 +421,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
               }}
               className={`${small} bg-raised text-fg hover:bg-line`}
             >
-              Apply this turn
+              Apply
             </button>
           )}
           {link !== null && (
@@ -429,7 +430,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
               target="_blank"
               rel="noreferrer"
               tabIndex={-1}
-              className="ml-auto min-w-0 truncate rounded px-1 text-xs font-medium whitespace-nowrap text-accent hover:underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+              className="ml-auto rounded px-1 text-xs font-medium whitespace-nowrap text-accent hover:underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
             >
               Open in Immich
             </a>

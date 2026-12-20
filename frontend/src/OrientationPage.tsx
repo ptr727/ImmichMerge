@@ -448,10 +448,17 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   });
 
   // A fresh read drops the picks of suspects that no longer show pending or whose edits changed.
+  // The cards whose picks it drops leave the selection too.
   useEffect(() => {
     const read = [...pages.values()].flat();
-    if (read.length > 0) setReview((previous) => reconcile(previous, read));
-  }, [pages, setReview]);
+    if (read.length === 0) return;
+    const before = reviewRef.current;
+    const after = reconcile(before, read);
+    if (after === before) return;
+    setReview((previous) => reconcile(previous, read));
+    const gone = [...before.keys()].filter((id) => !after.has(id));
+    if (gone.length > 0) setSelected((previous) => (gone.some((id) => previous.has(id)) ? withoutIds(previous, gone) : previous));
+  }, [pages, setReview, setSelected]);
 
   // A run started before this visit, or before a reload, is followed here too.
   const runRef = useRef(run);
@@ -689,6 +696,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         if (result.changed.includes(id)) {
           patch(id, restoring ? "pending" : "dismissed");
           setReview((previous) => drop(previous, [id]));
+          setSelected((previous) => (previous.has(id) ? withoutIds(previous, [id]) : previous));
           setNote(restoring ? "Restored to pending." : "Dismissed. The dismissed filter can restore it.");
           return;
         }
@@ -702,7 +710,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         );
       });
     },
-    [setReview, patch, refusedWhileBusy, sendForCard],
+    [setReview, setSelected, patch, refusedWhileBusy, sendForCard],
   );
 
   // Accept does what the card's pick calls for.
@@ -759,13 +767,30 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
 
   // The selection follows the workbench's: a toggle starts a new range at its card, and Shift extends a range from there.
   // A range is the selection as it was before the range began, plus every loaded card from its start to its end.
-  const range = useRef<{ from: number; base: ReadonlySet<string> | null } | null>(null);
+  // The range's start is a suspect, held with the filter it was made under, since an index moves with a read or a filter.
+  const range = useRef<{ id: string; key: string; base: ReadonlySet<string> | null } | null>(null);
   const selectedRef = useRef(selected);
   const pagesRef = useRef(pages);
-  useEffect(() => {
+  const keyRef = useRef(queryKey(query));
+  useLayoutEffect(() => {
     selectedRef.current = selected;
     pagesRef.current = pages;
+    keyRef.current = queryKey(query);
   });
+  const anchorAt = useCallback((index: number, base: ReadonlySet<string> | null) => {
+    const suspect = suspectAt(pagesRef.current, index);
+    return suspect === null ? null : { id: suspect.asset_id, key: keyRef.current, base };
+  }, []);
+  // Where the held range starts now, or -1 where its card left the listing or the filter changed.
+  const anchorIndex = useCallback(() => {
+    const held = range.current;
+    if (held === null || held.key !== keyRef.current) return -1;
+    for (const [page, suspects] of pagesRef.current) {
+      const at = suspects.findIndex((suspect) => suspect.asset_id === held.id);
+      if (at >= 0) return page * SUSPECTS_PAGE + at;
+    }
+    return -1;
+  }, []);
   const changeSelection = useCallback(
     (next: ReadonlySet<string>) => {
       selectedRef.current = next;
@@ -777,28 +802,29 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     (index: number) => {
       const suspect = suspectAt(pagesRef.current, index);
       if (suspect === null) return;
-      range.current = { from: index, base: null };
+      range.current = anchorAt(index, null);
       changeSelection(toggled(selectedRef.current, suspect.asset_id));
     },
-    [changeSelection],
+    [changeSelection, anchorAt],
   );
   // `start` is where the range begins when none is under way, which is the card the focus was on.
   const extendTo = useCallback(
     (index: number, start: number) => {
-      const from = range.current?.from ?? start;
-      const base = range.current?.base ?? selectedRef.current;
+      const held = anchorIndex();
+      const from = held >= 0 ? held : start;
+      const base = (held >= 0 ? range.current?.base : null) ?? selectedRef.current;
       const ids: string[] = [];
       for (let at = Math.min(from, index); at <= Math.max(from, index); at += 1) {
         const suspect = suspectAt(pagesRef.current, at);
         if (suspect !== null) ids.push(suspect.asset_id);
       }
-      range.current = { from, base };
+      range.current = anchorAt(from, base);
       changeSelection(withIds(base, ids));
     },
-    [changeSelection],
+    [changeSelection, anchorAt, anchorIndex],
   );
   const focusRef = useRef(focusIndex);
-  useEffect(() => {
+  useLayoutEffect(() => {
     focusRef.current = focusIndex;
   });
   const onSelect = useCallback((index: number, shift: boolean) => (shift ? extendTo(index, focusRef.current) : toggleCard(index)), [extendTo, toggleCard]);
@@ -836,22 +862,25 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         moveTo(next);
         if (event.shiftKey) extendTo(next, index);
         // A move without Shift starts the next range where the focus lands.
-        else range.current = { from: next, base: null };
+        else range.current = anchorAt(next, null);
       }
     },
-    [onPick, onAccept, onDismiss, moveTo, rows, count, toggleCard, extendTo],
+    [onPick, onAccept, onDismiss, moveTo, rows, count, toggleCard, extendTo, anchorAt],
   );
   const onFocus = useCallback(
     (index: number) => {
       // With no range under way, the card the focus leaves is where a Shift click's range begins.
-      range.current ??= { from: focusRef.current, base: null };
+      if (range.current === null || range.current.key !== keyRef.current) range.current = anchorAt(focusRef.current, null);
       setFocusIndex(index);
     },
-    [setFocusIndex],
+    [setFocusIndex, anchorAt],
   );
 
   const accepted = acceptedEntries(review);
   const selectedAccepted = selectedEntries(accepted, selected);
+  // Selected cards the filter does not list stay selected and are counted apart, once the whole listing is read to tell.
+  const listed = [...pages.values()].flat();
+  const hiddenSelected = total !== null && listed.length === total ? selected.size - listed.filter((item) => selected.has(item.asset_id)).length : 0;
   // Bulk accept only queues, so the turns it takes join the accepted ones and the apply controls send them.
   const onBulkResult = (result: BulkResult) => {
     setReview(result.review);
@@ -943,7 +972,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
               Select visible
             </button>
             <span data-testid="selected-count" className="tabular-nums text-muted">
-              {selected.size} selected
+              {selected.size} selected{hiddenSelected > 0 ? `, ${hiddenSelected} hidden by the filter` : ""}
             </span>
             <button type="button" className={buttonClass} disabled={selected.size === 0} title="Clear the selection (Esc)" onClick={clearSelection}>
               Clear selection
