@@ -1,4 +1,4 @@
-"""Face Settings explorer: Immich's face options, what they mean, and the gated single-field write."""
+"""Face Settings explorer: Immich's face options, what they mean, and the gated batch write."""
 
 import copy
 import json
