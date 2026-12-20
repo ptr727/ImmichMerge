@@ -333,13 +333,17 @@ Scan now runs one at once, also while the schedule is off.
 
 The grid filters by source, by face count, and by status.
 A sideways photo often has no detected faces, so the face count filter helps find them.
-Dismiss hides a suspect, and Restore brings it back.
+Keeping a photo as is hides its suspect, and Restore brings it back.
 
 ### Turning Photos
 
-Pick a turn on a card with the keys 2, 3, and 4 for 90, 180, and 270 degrees, and 1 for the current picture.
-Enter accepts the picked turn, and D dismisses the photo.
-Nothing is sent until you apply.
+Pick the upright option on a card with the keys 2, 3, and 4 for a turn of 90, 180, and 270 degrees.
+Key 1 picks the current picture.
+Accept then acts on the pick.
+With the current picture picked, Keep as is dismisses the suspect at once, and D does the same.
+With a turn picked, it queues the turn for apply.
+Enter is Accept.
+Queued turns are sent only when you apply.
 The apply action opens a confirmation with the number of photos, the mode, and a contact sheet.
 It warns about photos that have other edits and about face detection running in Immich.
 Accepted turns live in the browser, so a reload drops them.

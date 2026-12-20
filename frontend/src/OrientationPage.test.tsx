@@ -313,18 +313,37 @@ describe("OrientationPage", () => {
     expect(within(card(1)).getByRole("link", { name: "Open in Immich" }).getAttribute("href")).toBe(`http://immich.example.invalid/photos/${suspect(1).asset_id}`);
   });
 
-  it("picks a turn with 2 to 4, resets with 1, and accepts and un-accepts with Enter", async () => {
-    serve([suspect(1)]);
+  it("picks a turn with 2 to 4, picks the current picture with 1, and accepts and un-accepts with Enter", async () => {
+    const server = serve([suspect(1)]);
     render(<Harness />);
     await waitFor(() => expect(card(1)).toBeTruthy());
+    const accept = () => within(card(1)).getByRole("button", { name: /^(Accept|Keep as is|Turn \d+°( queued)?)$/ }) as HTMLButtonElement;
+    expect(accept().textContent).toBe("Accept");
+    expect(accept().disabled).toBe(true);
+    expect(within(card(1)).getByTestId("accept-status").textContent).toBe("Pick the upright option");
     press(1, "Enter");
-    expect(screen.getByTestId("orientation-note").textContent).toBe("Pick a turn first, with 2, 3, or 4.");
+    expect(screen.getByTestId("orientation-note").textContent).toBe("Pick the upright option first, with 1, 2, 3, or 4.");
     expect(card(1).dataset.accepted).toBe("false");
+    expect(server.posts).toEqual([]);
+
+    press(1, "2");
+    expect(accept().disabled).toBe(false);
+    expect(accept().textContent).toBe("Turn 90°");
+    expect(accept().title).not.toBe("");
+    expect(within(card(1)).getByTestId("accept-status").textContent).toBe("Turn 90° clockwise: queued for apply (1 queued)");
+    press(1, "1");
+    expect(card(1).dataset.shownTurn).toBe("0");
+    expect(card(1).dataset.accepted).toBe("false");
+    expect(accept().textContent).toBe("Keep as is");
+    expect(within(card(1)).getByTestId("accept-status").textContent).toBe("Keep as is: dismisses this suspect");
+    expect(server.posts).toEqual([]);
 
     press(1, "3");
     expect(card(1).dataset.shownTurn).toBe("180");
     press(1, "Enter");
     expect(card(1).dataset.accepted).toBe("true");
+    expect(accept().textContent).toBe("Turn 180° queued");
+    expect(within(card(1)).getByTestId("accept-status").textContent).toBe("Turn 180° clockwise: queued for apply (1 queued)");
     expect(screen.getByTestId("accepted-count").textContent).toBe("1 turn accepted");
     press(1, "Enter");
     expect(card(1).dataset.accepted).toBe("false");
@@ -332,9 +351,65 @@ describe("OrientationPage", () => {
     press(1, "4");
     expect(card(1).dataset.shownTurn).toBe("270");
     expect(card(1).dataset.accepted).toBe("false");
+    // Picking the current picture drops the queued turn.
+    press(1, "Enter");
     press(1, "1");
     expect(card(1).dataset.shownTurn).toBe("0");
+    expect(card(1).dataset.accepted).toBe("false");
     expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted");
+    expect(server.posts).toEqual([]);
+  });
+
+  it("keeps the photo as is on Enter or the button with the current picture picked, dismissing it through the route", async () => {
+    const server = serve([suspect(1), suspect(2)]);
+    render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    press(1, "1");
+    press(1, "Enter");
+    await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("1 suspect"));
+    expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { asset_ids: [suspect(1).asset_id] } }]);
+    expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted");
+    expect(screen.getByTestId("orientation-note").textContent).toBe("Dismissed. The dismissed filter can restore it.");
+
+    press(2, "1");
+    fireEvent.click(within(card(2)).getByRole("button", { name: "Keep as is" }));
+    await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("0 suspects"));
+    expect(server.posts[1]).toEqual({ url: "/api/orientation/dismiss", body: { asset_ids: [suspect(2).asset_id] } });
+  });
+
+  it("has no Dismiss button, and a dismissed card offers Restore in place of Accept, naming Kept as is", async () => {
+    const server = serve([suspect(1, { status: "dismissed" }), suspect(2)]);
+    render(<Harness />);
+    await waitFor(() => expect(card(2)).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Dismissed 1" }));
+    await waitFor(() => expect(card(1)?.dataset.status).toBe("dismissed"));
+    expect(within(card(1)).getByTestId("accept-status").textContent).toBe("Kept as is");
+    expect(within(card(1)).queryByRole("button", { name: "Accept" })).toBeNull();
+    const restore = within(card(1)).getByRole("button", { name: "Restore" }) as HTMLButtonElement;
+    expect(restore.disabled).toBe(false);
+    expect(restore.title).not.toBe("");
+    fireEvent.click(restore);
+    await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("0 suspects"));
+    expect(server.posts).toEqual([{ url: "/api/orientation/restore", body: { asset_ids: [suspect(1).asset_id] } }]);
+  });
+
+  it("restores a dismissed card with Enter", async () => {
+    const server = serve([suspect(1, { status: "dismissed" })]);
+    render(<Harness />);
+    fireEvent.click(await screen.findByRole("radio", { name: "Dismissed 1" }));
+    await waitFor(() => expect(card(1)?.dataset.status).toBe("dismissed"));
+    press(1, "Enter");
+    await waitFor(() => expect(server.posts).toEqual([{ url: "/api/orientation/restore", body: { asset_ids: [suspect(1).asset_id] } }]));
+  });
+
+  it("dismisses with D whatever the pick, as a shortcut for Keep as is", async () => {
+    const server = serve([suspect(1), suspect(2)]);
+    render(<Harness />);
+    await waitFor(() => expect(card(2)).toBeTruthy());
+    press(2, "d");
+    await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("1 suspect"));
+    expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { asset_ids: [suspect(2).asset_id] } }]);
   });
 
   it("dismisses with D, dropping the card's acceptance, and restores from the dismissed filter", async () => {
@@ -654,6 +729,21 @@ describe("OrientationPage", () => {
       const read = server.gets.filter((url) => url.searchParams.get("limit") === "500");
       expect(read.map((url) => [url.searchParams.get("source"), url.searchParams.get("status"), url.searchParams.get("offset")])).toEqual([["clip", "pending", "0"]]);
       expect(server.posts).toEqual([]);
+    });
+
+    it("leaves a card whose current picture the user picked", async () => {
+      serve([suspect(1, { source: "clip", confidence: 0.95 }), suspect(3, { source: "clip", confidence: 0.9 })]);
+      const onApply = vi.fn();
+      render(<Harness onApply={onApply} />);
+      fireEvent.click(await screen.findByRole("radio", { name: /^CLIP/ }));
+      await waitFor(() => expect(card(1)).toBeTruthy());
+      press(1, "1");
+      const dialog = await openBulk("0.9");
+      fireEvent.click(accept(dialog));
+      await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
+      expect((onApply.mock.calls[0][0] as ReviewEntry[]).map((entry) => entry.suspect.asset_id)).toEqual([suspect(3).asset_id]);
+      expect(card(1).dataset.shownTurn).toBe("0");
+      expect(card(1).dataset.accepted).toBe("false");
     });
 
     it("reads page after page until a suspect falls below the threshold", async () => {

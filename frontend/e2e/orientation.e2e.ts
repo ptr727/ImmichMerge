@@ -26,6 +26,11 @@ import {
 
 const shownIds = (page: Page) => suspectCards(page).evaluateAll((cards) => cards.map((card) => card.getAttribute("data-asset-id")));
 
+async function restoreSuspect(page: Page, n: number): Promise<void> {
+  const response = await page.request.post(`${SMALL}/api/orientation/restore`, { data: { asset_ids: [orientationAsset(n)] } });
+  expect(response.ok()).toBe(true);
+}
+
 // The rotation an image of the card is drawn with, as the matrix the browser computed.
 const tileTransform = (page: Page, n: number, key: number) =>
   suspectCard(page, n)
@@ -101,18 +106,21 @@ test.describe("Orientation tab", () => {
     const partner = suspectCard(page, 9);
     await expect(partner.getByTestId("suspect-status")).toHaveText("Partner fixed");
     await expect(partner.getByRole("button", { name: "Turn 90° clockwise (key 2)" })).toBeDisabled();
-    await expect(partner.getByRole("button", { name: "Dismiss" })).toBeDisabled();
+    await expect(partner.getByRole("button", { name: "Dismiss" })).toHaveCount(0);
+    await expect(partner.getByRole("button", { name: "Unpair" })).toBeEnabled();
     await partner.focus();
     await page.keyboard.press("2");
     await expect(partner).toHaveAttribute("data-shown-turn", "0");
   });
 
-  test("picks a turn with 2 to 4, resets with 1, and accepts or un-accepts with Enter", async ({ page }) => {
+  test("picks a turn with 2 to 4, picks the current picture with 1, and accepts or un-accepts with Enter", async ({ page }) => {
     await openOrientation(page, SMALL);
     const card = suspectCard(page, 2);
     await card.focus();
+    await expect(card.getByRole("button", { name: "Accept", exact: true })).toBeDisabled();
+    await expect(card.getByTestId("accept-status")).toHaveText("Pick the upright option");
     await page.keyboard.press("Enter");
-    await expect(page.getByTestId("orientation-note")).toHaveText("Pick a turn first, with 2, 3, or 4.");
+    await expect(page.getByTestId("orientation-note")).toHaveText("Pick the upright option first, with 1, 2, 3, or 4.");
     await expect(card).toHaveAttribute("data-accepted", "false");
 
     await page.keyboard.press("3");
@@ -120,7 +128,8 @@ test.describe("Orientation tab", () => {
     await expect(card.getByRole("button", { name: "Turn 180° clockwise (key 3)" })).toHaveAttribute("aria-pressed", "true");
     await page.keyboard.press("Enter");
     await expect(card).toHaveAttribute("data-accepted", "true");
-    await expect(card.getByRole("button", { name: "Accepted 180°" })).toHaveAttribute("aria-pressed", "true");
+    await expect(card.getByRole("button", { name: "Turn 180° queued" })).toHaveAttribute("aria-pressed", "true");
+    await expect(card.getByTestId("accept-status")).toHaveText("Turn 180° clockwise: queued for apply (1 queued)");
     await expect(page.getByTestId("accepted-count")).toHaveText("1 turn accepted");
     await page.keyboard.press("Enter");
     await expect(card).toHaveAttribute("data-accepted", "false");
@@ -133,6 +142,10 @@ test.describe("Orientation tab", () => {
     await expect(card).toHaveAttribute("data-accepted", "false");
     await page.keyboard.press("1");
     await expect(card).toHaveAttribute("data-shown-turn", "0");
+    await expect(card).toHaveAttribute("data-accepted", "false");
+    await expect(card.getByRole("button", { name: "Keep as is" })).toBeEnabled();
+    await expect(card.getByTestId("accept-status")).toHaveText("Keep as is: dismisses this suspect");
+    await expect(card).toHaveAttribute("data-status", "pending");
 
     // A click on a tile picks it too, and the card keeps the keyboard.
     await card.getByRole("button", { name: "Turn 90° clockwise (key 2)" }).click();
@@ -154,7 +167,7 @@ test.describe("Orientation tab", () => {
     await expect(suspectCard(page, 1)).toBeFocused();
 
     await page.keyboard.press("?");
-    await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toContainText("Accept the picked turn, or un-accept an accepted one");
+    await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toContainText("Accept the pick: keep the current picture as is");
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);
   });
@@ -163,23 +176,53 @@ test.describe("Orientation tab", () => {
     await openOrientation(page, SMALL);
     const before = (await suspectsOf(SMALL, { status: "pending" })).total;
     const card = suspectCard(page, 5);
-    await card.focus();
-    await page.keyboard.press("3");
-    await page.keyboard.press("Enter");
-    await page.keyboard.press("d");
-    await expect(page.getByTestId("orientation-note")).toHaveText("Dismissed. The dismissed filter can restore it.");
-    await expect(card).toHaveCount(0);
-    await expect(page.getByTestId("suspect-count")).toHaveText(`${before - 1} suspects`);
-    await expect(page.getByTestId("accepted-count")).toHaveText("0 turns accepted");
+    try {
+      await card.focus();
+      await page.keyboard.press("3");
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("d");
+      await expect(page.getByTestId("orientation-note")).toHaveText("Dismissed. The dismissed filter can restore it.");
+      await expect(card).toHaveCount(0);
+      await expect(page.getByTestId("suspect-count")).toHaveText(`${before - 1} suspects`);
+      await expect(page.getByTestId("accepted-count")).toHaveText("0 turns accepted");
 
-    await orientationFilter(page, "Status", /^Dismissed/);
-    await suspectCard(page, 5).focus();
-    await page.keyboard.press("D");
-    await expect(page.getByTestId("orientation-note")).toHaveText("Restored to pending.");
-    await expect(suspectCard(page, 5)).toHaveCount(0);
-    await orientationFilter(page, "Status", /^Pending/);
-    await expect(page.getByTestId("suspect-count")).toHaveText(`${before} suspects`);
-    await expect(suspectCard(page, 5)).toHaveAttribute("data-status", "pending");
+      await orientationFilter(page, "Status", /^Dismissed/);
+      await suspectCard(page, 5).focus();
+      await page.keyboard.press("D");
+      await expect(page.getByTestId("orientation-note")).toHaveText("Restored to pending.");
+      await expect(suspectCard(page, 5)).toHaveCount(0);
+      await orientationFilter(page, "Status", /^Pending/);
+      await expect(page.getByTestId("suspect-count")).toHaveText(`${before} suspects`);
+      await expect(suspectCard(page, 5)).toHaveAttribute("data-status", "pending");
+    } finally {
+      await restoreSuspect(page, 5);
+    }
+  });
+
+  test("keeps a photo as is with 1 and Enter, and restores it with the card's Restore button", async ({ page }) => {
+    await openOrientation(page, SMALL);
+    const before = (await suspectsOf(SMALL, { status: "pending" })).total;
+    try {
+      await suspectCard(page, 5).focus();
+      await page.keyboard.press("1");
+      await expect(suspectCard(page, 5)).toHaveAttribute("data-status", "pending");
+      await page.keyboard.press("Enter");
+      await expect(page.getByTestId("orientation-note")).toHaveText("Dismissed. The dismissed filter can restore it.");
+      await expect(suspectCard(page, 5)).toHaveCount(0);
+      await expect(page.getByTestId("suspect-count")).toHaveText(`${before - 1} suspects`);
+
+      await orientationFilter(page, "Status", /^Dismissed/);
+      const dismissed = suspectCard(page, 5);
+      await expect(dismissed.getByTestId("accept-status")).toHaveText("Kept as is");
+      await expect(dismissed.getByRole("button", { name: "Dismiss" })).toHaveCount(0);
+      await dismissed.getByRole("button", { name: "Restore" }).click();
+      await expect(page.getByTestId("orientation-note")).toHaveText("Restored to pending.");
+      await expect(suspectCard(page, 5)).toHaveCount(0);
+      await orientationFilter(page, "Status", /^Pending/);
+      await expect(page.getByTestId("suspect-count")).toHaveText(`${before} suspects`);
+    } finally {
+      await restoreSuspect(page, 5);
+    }
   });
 
   test("simulates the accepted turns on a dry run, with the mode, the warnings, and a contact sheet", async ({ page }) => {

@@ -26,9 +26,9 @@ const keys: [string, string][] = [
 const orientationKeys: [string, string][] = [
   ["Arrows", "Move focus between cards"],
   ["2, 3, 4", "Pick a turn of 90°, 180°, or 270° clockwise"],
-  ["1", "Return the card to its current picture, dropping its pick and any acceptance"],
-  ["Enter", "Accept the picked turn, or un-accept an accepted one"],
-  ["D", "Dismiss the suspect, or restore a dismissed one"],
+  ["1", "Pick the current picture, which says the photo is upright, dropping any acceptance"],
+  ["Enter", "Accept the pick: keep the current picture as is, which dismisses the suspect, or queue the picked turn, or un-accept a queued one, or restore a dismissed suspect"],
+  ["D", "Keep as is, dismissing the suspect whatever the pick, or restore a dismissed one"],
   ["?", "Show this help"],
 ];
 

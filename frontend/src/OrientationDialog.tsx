@@ -7,7 +7,7 @@ import { CheckIcon, WarnIcon } from "./icons";
 import { DRY_RUN_REASON, formatCount, grants, activeRunName, isHeldRun, keyUnknown, listedWarning, plural, reasonText, shortId, unknownKeyBlock, untestedReason, type ListedWarning } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import { useStoppableRun } from "./RunParts";
-import { describeEdits, photoLabel, rotation, type ReviewEntry } from "./SuspectCard";
+import { describeEdits, photoLabel, rotation, type AcceptedEntry } from "./SuspectCard";
 import { useFaceSettings } from "./useFaceSettings";
 import type { ActiveRun, OrientationRun, OrientationRunItem, Status, Suspect, Turn } from "./types";
 import { WarningList } from "./ui";
@@ -17,7 +17,7 @@ export const EDIT_PERMISSIONS = ["asset.edit.get", "asset.edit.create", "asset.e
 export const RESULTS_SHOWN = 500;
 
 // What a confirmation is asked for: the accepted turns, or the fixes to undo.
-export type EditRequest = { kind: "apply"; entries: readonly ReviewEntry[] } | { kind: "undo"; suspects: readonly Suspect[] };
+export type EditRequest = { kind: "apply"; entries: readonly AcceptedEntry[] } | { kind: "undo"; suspects: readonly Suspect[] };
 
 const requestSuspects = (request: EditRequest): Suspect[] => (request.kind === "apply" ? request.entries.map((entry) => entry.suspect) : [...request.suspects]);
 
