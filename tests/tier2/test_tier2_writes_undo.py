@@ -109,7 +109,7 @@ def test_undoing_a_real_merge_restores_each_person_its_faces_and_the_loose_faces
         allow_untested_version=False,
     )
     manager = MergeManager(workbench, environment)
-    undo = UndoManager(workbench, environment, manager.runs, lambda: ImmichClient(tier2.url, tier2.api_key))
+    undo = UndoManager(workbench, environment, manager.runs)
     try:
         merged = finished(manager.get, manager.start(anchor, sources, loose)["run_id"])
         assert merged["outcome"] == "completed", merged

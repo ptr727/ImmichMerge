@@ -58,6 +58,34 @@ class MergeExecutor(Protocol):
         ...
 
 
+class UndoExecutor(Protocol):
+    """The writes an undo makes; `ImmichClient` is the live one."""
+
+    def create_person(self, fields: dict[str, Any]) -> str:
+        """Create a person and answer its id."""
+        ...
+
+    def update_person(self, person_id: str, fields: dict[str, Any]) -> object:
+        """Change fields of a person; the answer is not read."""
+        ...
+
+    def reassign_face(self, person_id: str, face_id: str) -> object:
+        """Put one face on a person; the answer is not read."""
+        ...
+
+    def delete_person(self, person_id: str) -> None:
+        """Delete a person, which leaves its faces unassigned."""
+        ...
+
+    def close(self) -> None:
+        """Release resources."""
+        ...
+
+
+class LiveExecutor(MergeExecutor, UndoExecutor, Protocol):
+    """The writes of a merge and of its undo, so that one factory serves both."""
+
+
 class DryRunExecutor:
     """Answers success for every id and face and calls nothing."""
 
@@ -74,11 +102,12 @@ class DryRunExecutor:
 class Halt(Exception):  # noqa: N818 - control flow inside a run, which `Run` catches
     """Ends a run early with an outcome and the reason the remaining items were not attempted."""
 
-    def __init__(self, outcome: str, reason: str, error: str | None = None) -> None:
+    def __init__(self, outcome: str, reason: str, error: str | None = None, *, after: str | None = None) -> None:
         super().__init__(error or reason)
         self.outcome = outcome
         self.reason = reason
         self.error = error
+        self.after = after
 
 
 def _state_document(
@@ -217,6 +246,8 @@ class Run(ABC):
         except Halt as halt:
             if halt.error is not None:
                 self._add_error(halt.error)
+            if halt.after is not None:
+                self._add_error(halt.after)
             self._halted(halt.reason)
             return halt.outcome
         except Exception as error:  # any other failure ends the run with the cause recorded
@@ -710,7 +741,7 @@ class MergeEnvironment:
     config_dir: Path
     settings: Callable[[], tuple[bool, int]]
     permissions: Callable[[], list[str] | None]
-    live_executor: Callable[[], MergeExecutor]
+    live_executor: Callable[[], LiveExecutor]
     server_version: Callable[[], str | None]
     allow_untested_version: bool
 

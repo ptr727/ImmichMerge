@@ -288,6 +288,7 @@ export interface UndoSkipped {
   reason: string;
   person_id?: string | null;
   name?: string | null;
+  removed_id?: string | null;
 }
 
 export interface UndoAnchor {

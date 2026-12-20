@@ -10,7 +10,7 @@ deletes.
 
 import sqlite3
 import uuid
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar, Protocol
@@ -30,6 +30,7 @@ from immich_people_merge.merge import (
     RunKind,
     RunManager,
     RunRefused,
+    UndoExecutor,
     start_journal,
 )
 from immich_people_merge.workbench import MergeFace, MergePerson, MergeView, Workbench
@@ -42,31 +43,8 @@ NOT_MERGED = "not_merged"
 MOVED_SINCE = "moved_since"
 UNVERIFIABLE = "unverifiable"
 NOTHING_TO_RESTORE = "nothing_to_restore"
+RUN_ENDED = "run_ended"
 V1_LIMITS = ("birth_date", "is_favorite", "color", "feature_face", "anchor_birth_date")
-
-
-class UndoExecutor(Protocol):
-    """The writes an undo makes; `ImmichClient` is the live one."""
-
-    def create_person(self, fields: dict[str, Any]) -> str:
-        """Create a person and answer its id."""
-        ...
-
-    def update_person(self, person_id: str, fields: dict[str, Any]) -> object:
-        """Change fields of a person; the answer is not read."""
-        ...
-
-    def reassign_face(self, person_id: str, face_id: str) -> object:
-        """Put one face on a person; the answer is not read."""
-        ...
-
-    def delete_person(self, person_id: str) -> None:
-        """Delete a person, which leaves its faces unassigned."""
-        ...
-
-    def close(self) -> None:
-        """Release resources."""
-        ...
 
 
 class DryRunUndoExecutor(DryRunExecutor):
@@ -133,8 +111,9 @@ class AnchorPlan:
     A version 1 journal records the anchor's name but not its other fields, so `recorded` is False for it.
     `name_known` says the name was recorded.
     `start_feature_face_id` and its asset are the anchor's cover as the undo found it, before any face moved.
-    `copied_names` and `copied_birth_dates` hold what Immich copied onto an anchor that had none.
-    That is the first merged person's, and it counts only where this undo recreates that person.
+    `copied_name` and `copied_birth_date` hold what Immich copied onto an anchor that had none.
+    That is the first merged person's, and `_from` names that person's old id.
+    The copy counts only where this undo restores a face of that person.
     """
 
     recorded: bool
@@ -145,8 +124,10 @@ class AnchorPlan:
     feature_face_asset_id: str | None
     start_feature_face_id: str | None
     start_feature_face_asset_id: str | None
-    copied_names: tuple[str, ...]
-    copied_birth_dates: tuple[str, ...]
+    copied_name: str | None
+    copied_name_from: str | None
+    copied_birth_date: str | None
+    copied_birth_date_from: str | None
 
     def as_json(self) -> dict[str, Any]:
         return {
@@ -158,8 +139,10 @@ class AnchorPlan:
             "feature_face_asset_id": self.feature_face_asset_id,
             "start_feature_face_id": self.start_feature_face_id,
             "start_feature_face_asset_id": self.start_feature_face_asset_id,
-            "copied_names": list(self.copied_names),
-            "copied_birth_dates": list(self.copied_birth_dates),
+            "copied_name": self.copied_name,
+            "copied_name_from": self.copied_name_from,
+            "copied_birth_date": self.copied_birth_date,
+            "copied_birth_date_from": self.copied_birth_date_from,
         }
 
 
@@ -312,7 +295,6 @@ def classify(
         for face in recorded_faces
         if face["id"] not in done or face["id"] not in on_anchor
     )
-    recreated = {person.old_id for person in people}
     return UndoPlan(
         merge_id,
         version,
@@ -322,7 +304,7 @@ def classify(
         tuple(skipped_faces),
         loose,
         loose_skipped,
-        _anchor_plan(payload, anchor, first_name, first_date, recreated),
+        _anchor_plan(payload, anchor, first_name, first_date),
     )
 
 
@@ -331,7 +313,6 @@ def _anchor_plan(
     anchor: MergePerson,
     first_name: tuple[str, str] | None,
     first_date: tuple[str, str] | None,
-    recreated: set[str],
 ) -> AnchorPlan:
     recorded: dict[str, Any] | None = payload.get("anchor")
     known = recorded is not None
@@ -344,8 +325,10 @@ def _anchor_plan(
         None if recorded is None else recorded.get("feature_face_asset_id"),
         anchor.feature_face_id,
         anchor.feature_face_asset_id,
-        (first_name[1],) if first_name is not None and first_name[0] in recreated else (),
-        (first_date[1],) if first_date is not None and first_date[0] in recreated else (),
+        None if first_name is None else first_name[1],
+        None if first_name is None else first_name[0],
+        None if first_date is None else first_date[1],
+        None if first_date is None else first_date[0],
     )
 
 
@@ -564,15 +547,17 @@ class UndoRun(JournaledRun):
             self._release_loose()
         except Halt as halt:
             if halt.reason != ANCHOR_GONE:
-                self._restore_anchor_after_halt()
+                self._restore_anchor_after_halt(halt)
             raise
         self._restore_anchor()
 
-    def _restore_anchor_after_halt(self) -> None:
+    def _restore_anchor_after_halt(self, halt: Halt) -> None:
         """Still restore the anchor where people were recreated, so the run does not leave a name on two people.
 
         It runs only where a face landed, and it gives up where the anchor no longer exists.
         After an unexpected exception it does not run, so the report shows the anchor as not reached.
+        The halt that ended the run stays what propagates, with its outcome and reason.
+        A failure of this step is carried beside its error, so a stopped run still ends stopped.
         """
         with self._lock:
             landed = bool(self._moved)
@@ -580,15 +565,18 @@ class UndoRun(JournaledRun):
             return
         try:
             self._restore_anchor()
-        except Halt:
-            return
+        except Exception as error:
+            if not isinstance(error, Halt):
+                self._settle_in_flight(error)
+            text = str(error.error or error.reason) if isinstance(error, Halt) else f"{type(error).__name__}: {error}"
+            after = f"The anchor restore after the halt failed: {text}"
+            raise Halt(halt.outcome, halt.reason, halt.error, after=after) from error
 
-    def _copied(self, field: str, values: Sequence[str]) -> Sequence[str]:
-        """The values the merge copied, only where the person they came from has a face this run restored."""
+    def _copied(self, value: str | None, source_id: str | None) -> str | None:
+        """The value the merge copied, only where the person it came from has a face this run restored."""
         with self._lock:
             landed = {entry["old_id"] for entry in self._restored if entry["face_ids"]}
-        owner = next((person.old_id for person in self._plan.people if getattr(person, field) in values), None)
-        return values if owner in landed else ()
+        return value if source_id in landed else None
 
     def _restore_person(self, person: PersonPlan) -> None:
         view = self._read_anchor(person.faces, every_face=True)
@@ -628,17 +616,17 @@ class UndoRun(JournaledRun):
         try:
             landed = self._move_faces(new_id, list(person.faces), entry, person.old_id)
         except Exception:
-            self._remove_if_empty(person, entry)
+            self._remove_if_empty(person, entry, RUN_ENDED)
             raise
         if not landed:
-            self._remove_if_empty(person, entry)
+            self._remove_if_empty(person, entry, NOTHING_TO_RESTORE)
             return
         self._restore_feature_face(person, new_id, entry, landed)
 
-    def _remove_if_empty(self, person: PersonPlan, entry: dict[str, Any]) -> None:
+    def _remove_if_empty(self, person: PersonPlan, entry: dict[str, Any], reason: str) -> None:
         """Delete a recreated person that no face landed on, where nothing is in flight that may have landed one.
 
-        The report names the person as created and removed, or, where the delete fails, names its new id.
+        The report names the person as created and removed with `reason`, or, where the delete fails, names its new id.
         """
         with self._lock:
             empty = not entry["face_ids"]
@@ -659,7 +647,7 @@ class UndoRun(JournaledRun):
             with self._lock:
                 self._restored.remove(entry)
                 self._done["people_restored"] -= 1
-            self._skip_person(person, NOTHING_TO_RESTORE, removed_id=new_id)
+            self._skip_person(person, reason, removed_id=new_id)
         self._land_saved()
 
     def _move_faces(
@@ -796,7 +784,8 @@ class UndoRun(JournaledRun):
 
         A transport error on the delete leaves the re-read to decide whether the person is gone.
         A re-read that fails after the delete was sent leaves `deleted` unknown, with `delete_sent` set.
-        A face the store leaves out cannot be checked, and counts as released.
+        A face the store leaves out cannot be checked, and counts as released only once the person is confirmed gone.
+        While the person still exists its faces still sit on it, so none counts.
         """
         item = {"id": holding_id, "kind": "holding", "action": "delete", "name": HOLDING_NAME}
         with self._lock:
@@ -835,7 +824,7 @@ class UndoRun(JournaledRun):
                 self._failed_with(
                     face, "face", "verification failed: the face is still assigned after the holding person"
                 )
-            else:
+            elif gone:
                 with self._lock:
                     self._done["loose_faces_released"] += 1
         self._land_saved()
@@ -849,12 +838,14 @@ class UndoRun(JournaledRun):
         self._land_saved()
         fresh = self._read_anchor().people[self._anchor_id]
         name = (
-            _clear_status(plan.name, fresh.name, self._copied("name", plan.copied_names))
+            _clear_status(plan.name, fresh.name, self._copied(plan.copied_name, plan.copied_name_from))
             if plan.name_known
             else "not_recorded"
         )
         date = (
-            _clear_status(plan.birth_date, fresh.birth_date, self._copied("birth_date", plan.copied_birth_dates))
+            _clear_status(
+                plan.birth_date, fresh.birth_date, self._copied(plan.copied_birth_date, plan.copied_birth_date_from)
+            )
             if plan.recorded
             else "not_recorded"
         )
@@ -897,7 +888,19 @@ class UndoRun(JournaledRun):
             self._failed_with(self._anchor_id, "anchor", _failure_text(error))
             return ("failed" if "name" in changes else name), ("failed" if "birthDate" in changes else date)
         if self._mode == "live":
-            anchor = self._read_anchor().people[self._anchor_id]
+            try:
+                anchor = self._read_anchor().people[self._anchor_id]
+            except Exception as error:
+                self._failed_with(
+                    self._anchor_id, "anchor", f"unverified: the clear was sent and its check failed: {error}"
+                )
+                with self._lock:
+                    self._anchor = {
+                        **self._anchor,
+                        "name": "failed" if "name" in changes else name,
+                        "birth_date": "failed" if "birthDate" in changes else date,
+                    }
+                raise
             if "name" in changes and anchor.name:
                 name = "failed"
                 self._failed_with(self._anchor_id, "anchor", "verification failed: the name was not cleared")
@@ -907,7 +910,7 @@ class UndoRun(JournaledRun):
         return name, date
 
 
-def _clear_status(recorded: str | None, current: str | None, copied: Sequence[str]) -> str:
+def _clear_status(recorded: str | None, current: str | None, copied: str | None) -> str:
     """Whether a name or birth date on the anchor is one the merge copied, so that undoing the merge clears it.
 
     The status is `restored` where the anchor had none before and holds the value Immich copied now.
@@ -918,7 +921,7 @@ def _clear_status(recorded: str | None, current: str | None, copied: Sequence[st
         return "kept"
     if not current:
         return "unchanged"
-    return "restored" if current in copied else "changed_since"
+    return "restored" if current == copied else "changed_since"
 
 
 def _no_holding() -> dict[str, Any]:
@@ -968,17 +971,10 @@ UNDO = RunKind(UndoRun.kind, _undo_document, sweep_undo)
 class UndoManager:
     """Validates, classifies, and journals the undo of a merge, and starts it as a run of the given `RunManager`."""
 
-    def __init__(
-        self,
-        workbench: Workbench,
-        environment: MergeEnvironment,
-        runs: RunManager,
-        live_executor: Callable[[], UndoExecutor],
-    ) -> None:
+    def __init__(self, workbench: Workbench, environment: MergeEnvironment, runs: RunManager) -> None:
         self._workbench = workbench
         self._env = environment
         self._runs = runs
-        self._live_executor = live_executor
 
     def start(self, merge_id: str) -> dict[str, Any]:
         """Check the merge, the key, and the version, classify, journal, and start a run; or raise RunRefused."""
@@ -1011,7 +1007,7 @@ class UndoManager:
         assert payload is not None
         plan = classify(merge_id, payload, row["results"], self._workbench, row["anchor_id"])
         started = state.now()
-        executor: UndoExecutor = self._live_executor() if mode == "live" else DryRunUndoExecutor()
+        executor: UndoExecutor = self._env.live_executor() if mode == "live" else DryRunUndoExecutor()
         journal_id, created = start_journal(
             config_dir, executor, plan.anchor_id, plan.payload(mode, started), mode, _initial_results(plan), UNDO_KIND
         )

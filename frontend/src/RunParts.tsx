@@ -19,11 +19,11 @@ interface ProgressProps<T extends { state: string; run_id: string }> {
   note: string;
 }
 
-export function RunProgress<T extends { state: string; run_id: string }>({ run, onState, title, stopLabel, testPrefix, label, text, fraction, note }: ProgressProps<T>) {
+// Polls a run while it runs and posts its stop. Every run's progress view shares this, whatever the kind.
+export function useStoppableRun<T extends { state: string }>(run: { state: string; run_id: string }, onState: (run: T) => void) {
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState<string | null>(null);
   const pollError = useMergePolling<T>(run.state === "running" ? run.run_id : null, onState);
-  const percent = Math.round(fraction * 100);
   const stop = () => {
     setStopping(true);
     postJson<T>(`/api/merge/${encodeURIComponent(run.run_id)}/stop`, {}).then(onState, (error: unknown) => {
@@ -31,6 +31,12 @@ export function RunProgress<T extends { state: string; run_id: string }>({ run, 
       setStopError(messageOf(error));
     });
   };
+  return { stopping, stop, error: stopError ?? pollError };
+}
+
+export function RunProgress<T extends { state: string; run_id: string }>({ run, onState, title, stopLabel, testPrefix, label, text, fraction, note }: ProgressProps<T>) {
+  const { stopping, stop, error } = useStoppableRun(run, onState);
+  const percent = Math.round(fraction * 100);
   return (
     <Modal
       title={title}
@@ -55,9 +61,9 @@ export function RunProgress<T extends { state: string; run_id: string }>({ run, 
         <div className="h-full bg-accent motion-safe:transition-[width]" style={{ width: `${percent}%` }} />
       </div>
       <p className="text-xs text-muted">{note}</p>
-      {(stopError ?? pollError) !== null && (
+      {error !== null && (
         <p role="alert" className="rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
-          {stopError ?? pollError}
+          {error}
         </p>
       )}
     </Modal>
