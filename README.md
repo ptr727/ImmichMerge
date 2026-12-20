@@ -346,7 +346,7 @@ Enter is Accept.
 Queued turns are sent only when you apply.
 **Apply N accepted** opens a confirmation over every accepted turn, with the number of photos, the mode, and a contact sheet.
 It warns about photos that have other edits and about face detection running in Immich.
-An accepted card also has **Apply this turn**, which opens a compact confirmation for that one photo.
+An accepted card also has **Apply** (apply this turn), which opens a compact confirmation for that one photo.
 It shows the photo before and after the turn, the mode, and the same warnings.
 Enter confirms it, and Esc cancels it and keeps the turn accepted.
 Accepted turns live in the browser, so a reload drops them.

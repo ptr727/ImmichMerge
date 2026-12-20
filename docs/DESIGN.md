@@ -2406,7 +2406,7 @@ An apply run starts only from the apply confirmation, which three controls open.
 An accepted turn the current filter hides is still among them.
 "Apply N selected" opens the same confirmation over the accepted turns on the selected cards only, in acceptance order.
 Selected cards with no accepted turn are left untouched, and the control is disabled while N is 0.
-Each accepted card also offers "Apply this turn", which opens a compact form of the confirmation for that one asset.
+Each accepted card also offers "Apply" (apply this turn), which opens a compact form of the confirmation for that one asset.
 The compact form shows the photo before and after the turn and the mode, which is live or a dry run, and why.
 It gives the same warnings the full one gives for that asset.
 Enter confirms it and Esc cancels it, and a cancel sends nothing and keeps the turn accepted.
@@ -2416,11 +2416,17 @@ The grid sorts by confidence within a source, and a suspect with no confidence s
 
 The selection follows the workbench's.
 Space toggles the focused card, and Shift with the arrows extends a range from where the last toggle or move began.
+A range's start follows its suspect, so a read that moves cards keeps it.
+It falls back to the focused card after a filter change, or once that suspect has left the listing.
 A click on a card's body, not on a tile or a button, toggles it, and a Shift click selects a range.
 "Select visible" selects the cards the current filter shows that the grid has read so far, and the tab says how many remain unread.
 Esc clears the selection, after a dialog or the shortcut help has taken its own Esc.
 A selected card shows a ring and a check mark, and carries `aria-selected`.
-The selection is held in the browser with the picks, and a live apply drops the cards it spent from it.
+The selection is held in the browser with the picks.
+A dismiss or a restore drops the card from it.
+A fresh read that drops a card's pick drops its selection too.
+A live apply drops the cards it spent from it.
+The bar counts selected cards the filter hides apart from the shown ones, once the filtered listing is fully read.
 
 **Bulk accept** accepts the CLIP scan's proposed turns at or above a confidence the user sets, since a detector can propose thousands.
 Its control reads "Accept all proposed turns at or above...", sits beside the apply controls, and its confirm button names the typed threshold, for example "Accept all proposed turns at or above 85%".
@@ -2494,7 +2500,7 @@ A live apply or undo is then refused until that is resolved, as a live merge is 
 The confirmation shows the number of photos, the mode, and a contact sheet, and it warns about assets with other edits.
 It opens from the apply action over every accepted turn.
 It opens from "Apply N selected" over the selected cards' accepted turns.
-It opens in its compact form from a card's "Apply this turn".
+It opens in its compact form from a card's "Apply" (apply this turn).
 Each asset is applied in order:
 
 1. Refuse it as `pending redraw` where its current change is not yet ready (Then Faces below).
