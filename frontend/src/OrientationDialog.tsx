@@ -1,5 +1,5 @@
 // The Orientation tab's apply and undo confirmations, and the panel that follows their run (docs/DESIGN.md section 14, Apply).
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, immichLink, messageOf, postJson, readCurrentRun, suspectImageUrl } from "./api";
 import { TILE, TileBadge, TileSheet } from "./ContactSheet";
 import { useCurrentRunPolling } from "./hooks";
@@ -7,7 +7,7 @@ import { CheckIcon, WarnIcon } from "./icons";
 import { DRY_RUN_REASON, formatCount, grants, activeRunName, isHeldRun, keyUnknown, listedWarning, plural, reasonText, shortId, unknownKeyBlock, untestedReason, type ListedWarning } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import { useStoppableRun } from "./RunParts";
-import { describeEdits, photoLabel, rotation, type ReviewEntry } from "./SuspectCard";
+import { describeEdits, photoLabel, rotation, type AcceptedEntry } from "./SuspectCard";
 import { useFaceSettings } from "./useFaceSettings";
 import type { ActiveRun, OrientationRun, OrientationRunItem, Status, Suspect, Turn } from "./types";
 import { WarningList } from "./ui";
@@ -17,7 +17,8 @@ export const EDIT_PERMISSIONS = ["asset.edit.get", "asset.edit.create", "asset.e
 export const RESULTS_SHOWN = 500;
 
 // What a confirmation is asked for: the accepted turns, or the fixes to undo.
-export type EditRequest = { kind: "apply"; entries: readonly ReviewEntry[] } | { kind: "undo"; suspects: readonly Suspect[] };
+// A `compact` apply is one card's own, shown as the photo before and after the turn rather than as a contact sheet.
+export type EditRequest = { kind: "apply"; entries: readonly AcceptedEntry[]; compact?: boolean } | { kind: "undo"; suspects: readonly Suspect[] };
 
 const requestSuspects = (request: EditRequest): Suspect[] => (request.kind === "apply" ? request.entries.map((entry) => entry.suspect) : [...request.suspects]);
 
@@ -214,10 +215,30 @@ export function EditConfirm({ request, status, onStarted, onCancel }: ConfirmPro
     ? request.entries.map((entry) => ({ suspect: entry.suspect, turn: entry.turn }))
     : request.suspects.map((suspect) => ({ suspect, turn: 0 }));
   const what = plural(count, "photo", "photos");
+  const compact = request.kind === "apply" && request.compact === true && request.entries.length === 1;
+  const confirmable = !sending && mode !== null && mode.blocked === null && queueRead;
+  const sendRef = useRef(send);
+  const confirmableRef = useRef(confirmable);
+  useEffect(() => {
+    sendRef.current = send;
+    confirmableRef.current = confirmable;
+  });
+  // A compact confirmation takes Enter as its confirm, unless a button holds the focus, which Enter presses itself.
+  useEffect(() => {
+    if (!compact) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Enter" || event.repeat || event.defaultPrevented) return;
+      if (event.target instanceof HTMLElement && event.target.closest("button, a, input, select, textarea")) return;
+      event.preventDefault();
+      if (confirmableRef.current) sendRef.current();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [compact]);
 
   return (
     <Modal
-      title={apply ? "Confirm turns" : "Confirm undo"}
+      title={compact ? "Confirm this turn" : apply ? "Confirm turns" : "Confirm undo"}
       onEscape={sending ? undefined : onCancel}
       footer={
         <>
@@ -269,7 +290,20 @@ export function EditConfirm({ request, status, onStarted, onCancel }: ConfirmPro
         </p>
       )}
       <WarningList warnings={warnings} testId="edit-warnings" />
-      <TileSheet items={sheet} keyOf={sheetKey} tile={sheetTile} />
+      {compact ? (
+        <div data-testid="before-after" className="flex gap-3">
+          {(["Before", "After"] as const).map((label, position) => (
+            <figure key={label} className="m-0 space-y-1">
+              <div data-testid="sheet-tile" className="relative overflow-hidden rounded bg-raised ring-1 ring-line" style={{ width: TILE * 2, height: TILE * 2 }}>
+                <SheetTile suspect={sheet[0].suspect} turn={position === 0 ? 0 : sheet[0].turn} />
+              </div>
+              <figcaption className="text-xs text-muted">{label}</figcaption>
+            </figure>
+          ))}
+        </div>
+      ) : (
+        <TileSheet items={sheet} keyOf={sheetKey} tile={sheetTile} />
+      )}
       {refusal !== null && (
         <div role="alert" data-testid="edit-refusal" className="space-y-2 rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
           <p>

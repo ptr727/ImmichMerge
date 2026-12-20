@@ -6,7 +6,7 @@ import Busy from "./Busy";
 import { GAP, PAD } from "./CandidateGrid";
 import { Segmented } from "./controls";
 import { useSize } from "./hooks";
-import { cardRows, columnsFor, moveFocus, rowIndexOf, stretchedSize, type MoveKey } from "./logic";
+import { cardRows, columnsFor, moveFocus, rowIndexOf, stretchedSize, toggled, withIds, withoutIds, type MoveKey } from "./logic";
 import { plural, scanNote, searchNote } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import FixedList from "./FixedList";
@@ -37,7 +37,7 @@ import SuspectCard, {
   toggleAccept,
   type BulkResult,
   type Review,
-  type ReviewEntry,
+  type AcceptedEntry,
 } from "./SuspectCard";
 import { missingPages, pagesForRange } from "./people";
 import type {
@@ -65,6 +65,11 @@ export const SEARCH_LIMIT_DEFAULT = 100;
 
 export type OrientationView = "suspects" | "fixed";
 
+const NO_SELECTION: ReadonlySet<string> = new Set();
+
+// The accepted turns on the selected cards, in the order they were accepted.
+export const selectedEntries = (accepted: readonly AcceptedEntry[], selected: ReadonlySet<string>): AcceptedEntry[] => accepted.filter((entry) => selected.has(entry.suspect.asset_id));
+
 // What the tab keeps across a visit to another tab lives in the app: its filters, its place in the grid, and its turns.
 // The picked and accepted turns are held here and nowhere else, so a reload of the page drops them, and nothing was sent.
 export interface OrientationSession {
@@ -84,6 +89,9 @@ export interface OrientationSession {
   // The bulk accept threshold the user typed, empty until then.
   threshold: string;
   setThreshold: (text: string) => void;
+  // The cards selected for "Apply N selected", by asset, kept like the review so a visit to another tab does not lose them.
+  selected: ReadonlySet<string>;
+  setSelected: Dispatch<SetStateAction<ReadonlySet<string>>>;
 }
 
 export function useOrientationSession(): OrientationSession {
@@ -93,6 +101,7 @@ export function useOrientationSession(): OrientationSession {
   const [run, setRun] = useState<OrientationRun | null>(null);
   const [view, setView] = useState<OrientationView>("suspects");
   const [threshold, setThreshold] = useState("");
+  const [selected, setSelected] = useState<ReadonlySet<string>>(NO_SELECTION);
   const scroll = useRef(0);
   const queryRef = useRef(query);
   const setQuery = useCallback((patch: Partial<SuspectQuery>) => {
@@ -105,7 +114,7 @@ export function useOrientationSession(): OrientationSession {
     setFocusIndex(0);
     setQueryState(next);
   }, []);
-  return { query, setQuery, review, setReview, focusIndex, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold };
+  return { query, setQuery, review, setReview, focusIndex, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected };
 }
 
 interface Listing {
@@ -386,13 +395,14 @@ interface Props {
   externalUrl: string | null;
   status: Status | null;
   // Opens the apply confirmation with the accepted turns, in the order they were accepted.
-  onApply: (accepted: ReviewEntry[]) => void;
+  // `compact` is one card's own apply, which shows the photo before and after rather than a contact sheet.
+  onApply: (accepted: AcceptedEntry[], compact?: boolean) => void;
   // Opens the undo confirmation for a fixed suspect.
   onUndo: (suspect: Suspect) => void;
 }
 
 export default function OrientationPage({ session, externalUrl, status, onApply, onUndo }: Props) {
-  const { query, setQuery, review, setReview, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold } = session;
+  const { query, setQuery, review, setReview, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected } = session;
   const runActive = runningRun(run);
   const [version, setVersion] = useState(0);
   const refreshedAt = useRef(0);
@@ -438,10 +448,17 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   });
 
   // A fresh read drops the picks of suspects that no longer show pending or whose edits changed.
+  // The cards whose picks it drops leave the selection too.
   useEffect(() => {
     const read = [...pages.values()].flat();
-    if (read.length > 0) setReview((previous) => reconcile(previous, read));
-  }, [pages, setReview]);
+    if (read.length === 0) return;
+    const before = reviewRef.current;
+    const after = reconcile(before, read);
+    if (after === before) return;
+    setReview((previous) => reconcile(previous, read));
+    const gone = [...before.keys()].filter((id) => !after.has(id));
+    if (gone.length > 0) setSelected((previous) => (gone.some((id) => previous.has(id)) ? withoutIds(previous, gone) : previous));
+  }, [pages, setReview, setSelected]);
 
   // A run started before this visit, or before a reload, is followed here too.
   const runRef = useRef(run);
@@ -472,10 +489,13 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     const ended = runRef.current;
     if (ended !== null) {
       const spent = spentTurns(ended);
-      if (spent.length > 0) setReview((previous) => drop(previous, spent));
+      if (spent.length > 0) {
+        setReview((previous) => drop(previous, spent));
+        setSelected((previous) => (spent.some((id) => previous.has(id)) ? withoutIds(previous, spent) : previous));
+      }
     }
     refresh();
-  }, [runState, refresh, setReview]);
+  }, [runState, refresh, setReview, setSelected]);
 
   const { width } = useSize(scrollEl);
   const columns = width > 0 ? columnsFor(width - PAD * 2, CARD_WIDTH, GAP) : 4;
@@ -596,11 +616,17 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       if (event.key === "?" && view === "suspects") {
         event.preventDefault();
         setHelp(true);
+      } else if (event.key === "Escape" && view === "suspects" && selectedRef.current.size > 0) {
+        // A dialog or the help closes first, since each takes its own Esc before this listener sees it.
+        event.preventDefault();
+        range.current = null;
+        selectedRef.current = NO_SELECTION;
+        setSelected(NO_SELECTION);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [help, view]);
+  }, [help, view, setSelected]);
 
   // A card whose dismiss, restore, or unpair is still settling takes no turn, accept, or dismiss key, and the note says why.
   const refusedWhileBusy = useCallback((suspect: Suspect) => {
@@ -612,29 +638,14 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   const onPick = useCallback(
     (suspect: Suspect, angle: 0 | Turn) => {
       if (refusedWhileBusy(suspect)) return;
-      if (angle !== 0 && !canTurn(suspect)) {
-        setNote(`A suspect showing ${statusLabel(suspect.status).toLowerCase()} cannot be turned.`);
+      if (!canTurn(suspect)) {
+        const shown = statusLabel(suspect.status).toLowerCase();
+        if (angle !== 0) setNote(`A suspect showing ${shown} cannot be turned.`);
+        else setNote(`A suspect showing ${shown} cannot be picked.${suspect.status === "dismissed" ? " Enter restores it." : ""}`);
         return;
       }
       setNote(null);
       setReview((previous) => pick(previous, suspect, angle));
-    },
-    [setReview, refusedWhileBusy],
-  );
-
-  const onAccept = useCallback(
-    (suspect: Suspect) => {
-      if (refusedWhileBusy(suspect)) return;
-      if (!canTurn(suspect)) {
-        setNote(`A suspect showing ${statusLabel(suspect.status).toLowerCase()} cannot be accepted.`);
-        return;
-      }
-      if (!reviewRef.current.has(suspect.asset_id)) {
-        setNote("Pick a turn first, with 2, 3, or 4.");
-        return;
-      }
-      setNote(null);
-      setReview((previous) => toggleAccept(previous, suspect));
     },
     [setReview, refusedWhileBusy],
   );
@@ -685,6 +696,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         if (result.changed.includes(id)) {
           patch(id, restoring ? "pending" : "dismissed");
           setReview((previous) => drop(previous, [id]));
+          setSelected((previous) => (previous.has(id) ? withoutIds(previous, [id]) : previous));
           setNote(restoring ? "Restored to pending." : "Dismissed. The dismissed filter can restore it.");
           return;
         }
@@ -698,7 +710,37 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         );
       });
     },
-    [setReview, patch, refusedWhileBusy, sendForCard],
+    [setReview, setSelected, patch, refusedWhileBusy, sendForCard],
+  );
+
+  // Accept does what the card's pick calls for.
+  // The current picture keeps the photo as is, which dismisses the suspect at once.
+  // A picked turn is queued, or taken out of the queue when it is already queued.
+  // A dismissed suspect is restored.
+  const onAccept = useCallback(
+    (suspect: Suspect) => {
+      if (refusedWhileBusy(suspect)) return;
+      if (suspect.status === "dismissed") {
+        onDismiss(suspect);
+        return;
+      }
+      if (!canTurn(suspect)) {
+        setNote(`A suspect showing ${statusLabel(suspect.status).toLowerCase()} cannot be accepted.`);
+        return;
+      }
+      const entry = reviewRef.current.get(suspect.asset_id);
+      if (entry === undefined) {
+        setNote("Pick the upright option first, with 1, 2, 3, or 4.");
+        return;
+      }
+      if (entry.turn === 0) {
+        onDismiss(suspect);
+        return;
+      }
+      setNote(null);
+      setReview((previous) => toggleAccept(previous, suspect));
+    },
+    [setReview, refusedWhileBusy, onDismiss],
   );
 
   const onUnpair = useCallback(
@@ -723,11 +765,89 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     [rows, setFocusIndex, virtualizer, ensure],
   );
 
+  // The selection follows the workbench's: a toggle starts a new range at its card, and Shift extends a range from there.
+  // A range is the selection as it was before the range began, plus every loaded card from its start to its end.
+  // The range's start is a suspect, held with the filter it was made under, since an index moves with a read or a filter.
+  const range = useRef<{ id: string; key: string; base: ReadonlySet<string> | null } | null>(null);
+  const selectedRef = useRef(selected);
+  const pagesRef = useRef(pages);
+  const keyRef = useRef(queryKey(query));
+  useLayoutEffect(() => {
+    selectedRef.current = selected;
+    pagesRef.current = pages;
+    keyRef.current = queryKey(query);
+  });
+  const anchorAt = useCallback((index: number, base: ReadonlySet<string> | null) => {
+    const suspect = suspectAt(pagesRef.current, index);
+    return suspect === null ? null : { id: suspect.asset_id, key: keyRef.current, base };
+  }, []);
+  // Where the held range starts now, or -1 where its card left the listing or the filter changed.
+  const anchorIndex = useCallback(() => {
+    const held = range.current;
+    if (held === null || held.key !== keyRef.current) return -1;
+    for (const [page, suspects] of pagesRef.current) {
+      const at = suspects.findIndex((suspect) => suspect.asset_id === held.id);
+      if (at >= 0) return page * SUSPECTS_PAGE + at;
+    }
+    return -1;
+  }, []);
+  const changeSelection = useCallback(
+    (next: ReadonlySet<string>) => {
+      selectedRef.current = next;
+      setSelected(next);
+    },
+    [setSelected],
+  );
+  const toggleCard = useCallback(
+    (index: number) => {
+      const suspect = suspectAt(pagesRef.current, index);
+      if (suspect === null) return;
+      range.current = anchorAt(index, null);
+      changeSelection(toggled(selectedRef.current, suspect.asset_id));
+    },
+    [changeSelection, anchorAt],
+  );
+  // `start` is where the range begins when none is under way, which is the card the focus was on.
+  const extendTo = useCallback(
+    (index: number, start: number) => {
+      const held = anchorIndex();
+      const from = held >= 0 ? held : start;
+      const base = (held >= 0 ? range.current?.base : null) ?? selectedRef.current;
+      const ids: string[] = [];
+      for (let at = Math.min(from, index); at <= Math.max(from, index); at += 1) {
+        const suspect = suspectAt(pagesRef.current, at);
+        if (suspect !== null) ids.push(suspect.asset_id);
+      }
+      range.current = anchorAt(from, base);
+      changeSelection(withIds(base, ids));
+    },
+    [changeSelection, anchorAt, anchorIndex],
+  );
+  const focusRef = useRef(focusIndex);
+  useLayoutEffect(() => {
+    focusRef.current = focusIndex;
+  });
+  const onSelect = useCallback((index: number, shift: boolean) => (shift ? extendTo(index, focusRef.current) : toggleCard(index)), [extendTo, toggleCard]);
+  const clearSelection = useCallback(() => {
+    range.current = null;
+    changeSelection(NO_SELECTION);
+  }, [changeSelection]);
+  // Selects the loaded cards of the current filter, which is every card a scroll has read.
+  const selectVisible = () => {
+    const shown = [...pages.keys()].sort((a, b) => a - b).flatMap((page) => (pages.get(page) ?? []).map((suspect) => suspect.asset_id));
+    range.current = null;
+    changeSelection(withIds(selected, shown));
+    setNote(shown.length < count ? `Selected the ${plural(shown.length, "suspect", "suspects")} read so far, of ${count}. Scroll to read more, then select again.` : null);
+  };
+
   const onKey = useCallback(
     (event: React.KeyboardEvent, index: number, suspect: Suspect) => {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       const angle = angleForKey(event.key);
-      if (angle !== null) {
+      if (event.key === " ") {
+        event.preventDefault();
+        toggleCard(index);
+      } else if (angle !== null) {
         event.preventDefault();
         onPick(suspect, angle);
       } else if (event.key === "Enter") {
@@ -738,22 +858,46 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         onDismiss(suspect);
       } else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
         event.preventDefault();
-        moveTo(moveFocus(rows, count, index, event.key as MoveKey));
+        const next = moveFocus(rows, count, index, event.key as MoveKey);
+        moveTo(next);
+        if (event.shiftKey) extendTo(next, index);
+        // A move without Shift starts the next range where the focus lands.
+        else range.current = anchorAt(next, null);
       }
     },
-    [onPick, onAccept, onDismiss, moveTo, rows, count],
+    [onPick, onAccept, onDismiss, moveTo, rows, count, toggleCard, extendTo, anchorAt],
   );
-  const onFocus = useCallback((index: number) => setFocusIndex(index), [setFocusIndex]);
+  const onFocus = useCallback(
+    (index: number) => {
+      // With no range under way, the card the focus leaves is where a Shift click's range begins.
+      if (range.current === null || range.current.key !== keyRef.current) range.current = anchorAt(focusRef.current, null);
+      setFocusIndex(index);
+    },
+    [setFocusIndex, anchorAt],
+  );
 
   const accepted = acceptedEntries(review);
-  // The confirmation opens over every accepted turn, those accepted one by one included, as the apply action does.
+  const selectedAccepted = selectedEntries(accepted, selected);
+  // Selected cards the filter does not list stay selected and are counted apart, once the whole listing is read to tell.
+  const listed = [...pages.values()].flat();
+  const hiddenSelected = total !== null && listed.length === total ? selected.size - listed.filter((item) => selected.has(item.asset_id)).length : 0;
+  // Bulk accept only queues, so the turns it takes join the accepted ones and the apply controls send them.
   const onBulkResult = (result: BulkResult) => {
     setReview(result.review);
     if (result.accepted === 0) return;
     setBulk(false);
     setNote(`Accepted ${plural(result.accepted, "turn", "turns")} in bulk.${skipNote(result.skipped)}`);
-    onApply(acceptedEntries(result.review));
   };
+  // One card's own apply, from its button, over the turn the card has accepted.
+  const onApplyCard = useCallback(
+    (suspect: Suspect) => {
+      if (refusedWhileBusy(suspect)) return;
+      const entry = reviewRef.current.get(suspect.asset_id);
+      if (entry === undefined || !entry.accepted || entry.turn === 0) return;
+      onApply([{ ...entry, turn: entry.turn, accepted: true }], true);
+    },
+    [onApply, refusedWhileBusy],
+  );
   const sourceTotal = counts === null ? null : SOURCES.reduce((sum, source) => sum + counts.source[source], 0);
   const withCount = (label: string, value: number | undefined) => (value === undefined ? label : `${label} ${value}`);
   const focusRendered = items.some((item) => item.index === focusRow);
@@ -823,27 +967,59 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
           <OrientationSources onChanged={refresh} />
           <ClipScan onChanged={refreshForScan} />
           <AutomaticScans onChanged={refreshForScan} />
-          <div className="ml-auto flex items-center gap-2 text-sm" data-testid="accepted-bar">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2 text-sm" data-testid="accepted-bar">
+            <button type="button" className={buttonClass} disabled={count === 0} title="Select every suspect the current filter shows, to apply the accepted turns on them" onClick={selectVisible}>
+              Select visible
+            </button>
+            <span data-testid="selected-count" className="tabular-nums text-muted">
+              {selected.size} selected{hiddenSelected > 0 ? `, ${hiddenSelected} hidden by the filter` : ""}
+            </span>
+            <button type="button" className={buttonClass} disabled={selected.size === 0} title="Clear the selection (Esc)" onClick={clearSelection}>
+              Clear selection
+            </button>
             {query.source === BULK_SOURCE && (
               // A card still settling a dismiss or restore could be read as pending, so the action waits for it.
-              <button type="button" className={buttonClass} disabled={runActive || busyIds.size > 0} onClick={() => setBulk(true)}>
-                Accept in bulk
+              <button
+                type="button"
+                className={buttonClass}
+                disabled={runActive || busyIds.size > 0}
+                title="Accept the proposed turn of every pending CLIP suspect at or above a confidence you set. Nothing is sent until you apply."
+                onClick={() => setBulk(true)}
+              >
+                Accept all proposed turns at or above...
               </button>
             )}
             <span data-testid="accepted-count" className="font-semibold tabular-nums">
               {plural(accepted.length, "turn", "turns")} accepted
             </span>
-            <button type="button" className={buttonClass} disabled={accepted.length === 0} onClick={() => setReview((previous) => clearAccepted(previous))}>
+            <button
+              type="button"
+              className={buttonClass}
+              disabled={accepted.length === 0}
+              title="Take every accepted turn out of the queue"
+              onClick={() => setReview((previous) => clearAccepted(previous))}
+            >
               Clear
+            </button>
+            <button
+              type="button"
+              className={buttonClass}
+              disabled={selectedAccepted.length === 0 || runActive}
+              aria-describedby={runActive ? "apply-unavailable" : undefined}
+              title="Apply the accepted turns on the selected cards, after a confirmation. Selected cards with no accepted turn are left alone."
+              onClick={() => onApply(selectedAccepted)}
+            >
+              Apply {selectedAccepted.length} selected
             </button>
             <button
               type="button"
               className={primaryClass}
               disabled={accepted.length === 0 || runActive}
               aria-describedby={runActive ? "apply-unavailable" : undefined}
+              title="Apply every accepted turn from every filter, after a confirmation"
               onClick={() => onApply(accepted)}
             >
-              Apply {plural(accepted.length, "turn", "turns")}
+              Apply {accepted.length} accepted
             </button>
             {runActive && (
               <span id="apply-unavailable" className="text-xs text-muted">
@@ -931,12 +1107,15 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
                         index={index}
                         width={cardWidth}
                         entry={review.get(suspect.asset_id)}
+                        queued={accepted.length}
                         focused={index === focusIndex}
+                        selected={selected.has(suspect.asset_id)}
+                        onSelect={onSelect}
+                        onApplyCard={onApplyCard}
                         busy={busyIds.has(suspect.asset_id)}
                         externalUrl={externalUrl}
                         onPick={onPick}
                         onAccept={onAccept}
-                        onDismiss={onDismiss}
                         onUndo={onUndo}
                         onUnpair={onUnpair}
                         runActive={runActive}

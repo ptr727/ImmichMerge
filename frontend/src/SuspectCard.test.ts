@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   EMPTY_REVIEW,
   SOURCES,
+  acceptPlan,
   acceptProposals,
   acceptedEntries,
   angleForKey,
@@ -51,11 +52,28 @@ describe("keys", () => {
 });
 
 describe("the review", () => {
-  it("picks a turn, and 1 returns the card to its current picture", () => {
+  it("picks a turn, and 1 picks the current picture", () => {
     const picked = pick(EMPTY_REVIEW, a, 180);
     expect(shownAngle(picked.get("a"))).toBe(180);
-    expect(shownAngle(pick(picked, a, 0).get("a"))).toBe(0);
-    expect(pick(EMPTY_REVIEW, a, 0)).toBe(EMPTY_REVIEW);
+    const current = pick(picked, a, 0);
+    expect(current.get("a")).toMatchObject({ turn: 0, accepted: false });
+    expect(pick(current, a, 0)).toBe(current);
+    expect(pick(EMPTY_REVIEW, a, 0).get("a")).toMatchObject({ turn: 0, accepted: false });
+  });
+
+  it("never accepts the current picture, and lists no accepted turn for it", () => {
+    const current = pick(EMPTY_REVIEW, a, 0);
+    expect(toggleAccept(current, a)).toBe(current);
+    expect(acceptedEntries(current)).toEqual([]);
+  });
+
+  it("says what Accept does for each pick", () => {
+    const plain = (entry: ReturnType<typeof pick>) => acceptPlan(a, entry.get("a"), 2);
+    expect(acceptPlan(a, undefined, 2)).toEqual({ label: "Accept", status: "Pick the upright option", kind: "none" });
+    expect(plain(pick(EMPTY_REVIEW, a, 0))).toEqual({ label: "Keep as is", status: "Keep as is: dismisses this suspect", kind: "keep" });
+    expect(plain(pick(EMPTY_REVIEW, a, 90))).toEqual({ label: "Turn 90°", status: "Turn 90° clockwise: queued for apply (3 queued)", kind: "queue" });
+    expect(plain(toggleAccept(pick(EMPTY_REVIEW, a, 180), a))).toEqual({ label: "Turn 180° queued", status: "Turn 180° clockwise: queued for apply (2 queued)", kind: "queued" });
+    expect(acceptPlan(suspect("a", { status: "dismissed" }), undefined, 0)).toEqual({ label: "Restore", status: "Kept as is", kind: "restore" });
   });
 
   it("cannot accept a card with no turn picked", () => {
@@ -70,11 +88,12 @@ describe("the review", () => {
     expect(shownAngle(undone.get("a"))).toBe(270);
   });
 
-  it("drops an acceptance when another turn is picked or the card is reset", () => {
+  it("drops an acceptance when another turn or the current picture is picked", () => {
     const accepted = toggleAccept(pick(EMPTY_REVIEW, a, 90), a);
     expect(pick(accepted, a, 90)).toBe(accepted);
     expect(acceptedEntries(pick(accepted, a, 180))).toEqual([]);
-    expect(pick(accepted, a, 0).has("a")).toBe(false);
+    expect(acceptedEntries(pick(accepted, a, 0))).toEqual([]);
+    expect(shownAngle(pick(accepted, a, 0).get("a"))).toBe(0);
   });
 
   it("keeps the accepted turns in the order they were accepted", () => {
@@ -148,12 +167,17 @@ describe("a bulk accept", () => {
     expect(result).toMatchObject({ accepted: 1, skipped: { picked: 1 } });
   });
 
-  it("keeps a bulk turn the user picked again, and may take one the user reset", () => {
+  it("keeps a bulk turn the user picked again, and leaves a card the user picked the current picture on", () => {
     const low = acceptProposals(EMPTY_REVIEW, [a, b]).review;
     const touched = pick(pick(low, a, 90), b, 0);
     expect(touched.get("a")).toMatchObject({ turn: 90, accepted: true });
     expect(acceptedEntries(acceptProposals(touched, []).review).map((entry) => entry.suspect.asset_id)).toEqual(["a"]);
-    expect(acceptedEntries(acceptProposals(touched, [a, b]).review).map((entry) => entry.suspect.asset_id)).toEqual(["a", "b"]);
+    const again = acceptProposals(touched, [a, b]);
+    expect(acceptedEntries(again.review).map((entry) => entry.suspect.asset_id)).toEqual(["a"]);
+    expect(again.review.get("b")).toMatchObject({ turn: 0, accepted: false });
+    expect(again.skipped.picked).toBe(2);
+    const fresh = acceptProposals(pick(EMPTY_REVIEW, b, 0), [a, b]);
+    expect(fresh).toMatchObject({ accepted: 1, skipped: { picked: 1 } });
   });
 
   it("drops a pick made against edits that changed, then takes the proposal", () => {

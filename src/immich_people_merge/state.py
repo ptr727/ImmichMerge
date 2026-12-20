@@ -116,6 +116,16 @@ MIGRATIONS: list[str] = [
     SET proposal_fingerprint = '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'
     WHERE source = 'clip' AND proposed_turn IS NOT NULL;
     """,
+    """
+    CREATE TABLE dismissals (
+        id INTEGER PRIMARY KEY,
+        created_at TEXT NOT NULL,
+        anchor_person_id TEXT NOT NULL,
+        candidate_kind TEXT NOT NULL CHECK (candidate_kind IN ('person', 'face')),
+        candidate_id TEXT NOT NULL,
+        UNIQUE (anchor_person_id, candidate_kind, candidate_id)
+    );
+    """,
 ]
 
 
@@ -973,6 +983,58 @@ def last_detection_request(config_dir: Path) -> str | None:
             (DETECTION_JOB, *DETECTION_OPEN_OUTCOMES),
         ).fetchone()
     return None if row is None or row[0] is None else str(row[0])
+
+
+def add_dismissal(config_dir: Path, anchor_id: str, kind: str, candidate_id: str) -> None:
+    """Store one dismissed candidate for an anchor; a pair already stored stays as it is."""
+    with closing(open_state(config_dir)) as conn, conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO dismissals (created_at, anchor_person_id, candidate_kind, candidate_id) "
+            "VALUES (?, ?, ?, ?)",
+            (now(), anchor_id, kind, candidate_id),
+        )
+
+
+def clear_dismissal(config_dir: Path, anchor_id: str, kind: str, candidate_id: str) -> int:
+    """Delete one stored pair and return how many rows went.
+
+    A person pair holds both ways, so it is deleted in both orientations.
+    """
+    with closing(open_state(config_dir)) as conn, conn:
+        cursor = conn.execute(
+            "DELETE FROM dismissals WHERE candidate_kind = ? AND "
+            "((anchor_person_id = ? AND candidate_id = ?) OR "
+            "(? = 'person' AND anchor_person_id = ? AND candidate_id = ?))",
+            (kind, anchor_id, candidate_id, kind, candidate_id, anchor_id),
+        )
+        return cursor.rowcount
+
+
+def clear_dismissals(config_dir: Path, anchor_id: str) -> int:
+    """Delete every pair that hides something under an anchor, the person pairs stored the other way round included."""
+    with closing(open_state(config_dir)) as conn, conn:
+        cursor = conn.execute(
+            "DELETE FROM dismissals WHERE anchor_person_id = ? OR (candidate_kind = 'person' AND candidate_id = ?)",
+            (anchor_id, anchor_id),
+        )
+        return cursor.rowcount
+
+
+def dismissed_for(config_dir: Path, anchor_id: str) -> list[tuple[str, str]]:
+    """Return the (kind, id) of every candidate hidden under an anchor, people before faces, each in id order.
+
+    A person pair stored under another anchor hides that anchor here too.
+    A pair whose person or face no longer exists is returned like any other, and a read never deletes one.
+    """
+    with closing(open_state(config_dir)) as conn:
+        rows = conn.execute(
+            "SELECT candidate_kind, candidate_id FROM dismissals WHERE anchor_person_id = ? "
+            "UNION SELECT 'person', anchor_person_id FROM dismissals "
+            "WHERE candidate_kind = 'person' AND candidate_id = ? "
+            "ORDER BY 1 DESC, 2",
+            (anchor_id, anchor_id),
+        ).fetchall()
+    return [(str(kind), str(candidate_id)) for kind, candidate_id in rows]
 
 
 def unpair(config_dir: Path, asset_ids: list[str]) -> list[str]:

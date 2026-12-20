@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { BASE } from "./env";
 
 export interface PersonSummary {
@@ -31,6 +31,11 @@ export async function pickAnchors(count: number, base: string = BASE, minimum = 
 
 export async function pickAnchor(base: string = BASE, minimum = 8, maxFaces = 5000): Promise<string> {
   return (await pickAnchors(1, base, minimum, maxFaces))[0].id;
+}
+
+export async function clearDismissals(page: Page, base: string, anchor: string): Promise<void> {
+  const response = await page.request.post(`${base}/api/dismissals/clear-all`, { data: { anchor_id: anchor } });
+  expect(response.ok()).toBe(true);
 }
 
 export async function openWorkbench(page: Page, base: string, anchor: string): Promise<void> {

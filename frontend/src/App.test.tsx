@@ -246,9 +246,9 @@ describe("Routing", () => {
     });
     fireEvent.keyDown(card, { key: "2" });
     fireEvent.keyDown(card, { key: "Enter" });
-    await waitFor(() => expect((screen.getByRole("button", { name: "Apply 1 turn" }) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect((screen.getByRole("button", { name: "Apply 1 accepted" }) as HTMLButtonElement).disabled).toBe(false));
     // A confirmation left open by going back in the browser's history is gone on return.
-    fireEvent.click(screen.getByRole("button", { name: "Apply 1 turn" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply 1 accepted" }));
     expect(screen.getByRole("dialog", { name: "Confirm turns" })).toBeTruthy();
     act(() => {
       window.location.hash = "#/status";
@@ -259,10 +259,10 @@ describe("Routing", () => {
       window.location.hash = "#/orientation";
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Apply 1 turn" })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Apply 1 accepted" })).toBeTruthy());
     expect(screen.queryByRole("dialog")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Apply 1 turn" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply 1 accepted" }));
     const dialog = screen.getByRole("dialog", { name: "Confirm turns" });
     expect(within(dialog).getByTestId("edit-mode").dataset.mode).toBe("dry_run");
     fireEvent.click(await within(dialog).findByRole("button", { name: "Simulate 1 turn" }));
@@ -271,6 +271,23 @@ describe("Routing", () => {
     expect(screen.getByTestId("run-headline").textContent).toBe("Simulated turning the photo, nothing was sent to Immich");
     // A dry run sent nothing, so the accepted turn stays for a live apply.
     expect(screen.getByTestId("accepted-count").textContent).toBe("1 turn accepted");
+
+    // The card's own apply opens the compact confirmation, which Esc cancels without sending or losing the accepted turn.
+    posts.length = 0;
+    const current = () => document.querySelector<HTMLElement>(`[data-asset-id="${pending.asset_id}"]`) as HTMLElement;
+    fireEvent.click(within(current()).getByRole("button", { name: "Apply this turn" }));
+    expect(screen.getByRole("dialog", { name: "Confirm this turn" })).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(posts).toEqual([]);
+    expect(screen.getByTestId("accepted-count").textContent).toBe("1 turn accepted");
+    // Enter confirms it, and starts the one-item run through the same route.
+    fireEvent.click(within(current()).getByRole("button", { name: "Apply this turn" }));
+    const compact = screen.getByRole("dialog", { name: "Confirm this turn" });
+    await waitFor(() => expect((within(compact).getByRole("button", { name: "Simulate 1 turn" }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.keyDown(compact, { key: "Enter" });
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toEqual({ url: "/api/orientation/apply", body: { items: [{ asset_id: pending.asset_id, turn: 90, edits_fingerprint: "fp-1" }] } });
   });
 
   it("shows the workbench at the root and applies the theme from the settings", async () => {

@@ -34,11 +34,14 @@ export async function readProposals(faces: FaceFilter, threshold: number, signal
   }
 }
 
+// A confidence as the percentage the confirm button names, such as 85% for 0.85.
+export const formatPercent = (confidence: number): string => `${Math.round(confidence * 10000) / 100}%`;
+
 export function skipNote(skipped: BulkSkips): string {
   const parts = [
     skipped.paired > 0 ? `${skipped.paired} in a duplicate pair` : null,
     skipped.changed > 0 ? `${skipped.changed} not known to match the photo's current edits` : null,
-    skipped.picked > 0 ? `${skipped.picked} with a turn you already picked` : null,
+    skipped.picked > 0 ? `${skipped.picked} you already picked an option on` : null,
   ].filter((part) => part !== null);
   return parts.length === 0 ? "" : ` Skipped ${parts.join(", ")}.`;
 }
@@ -82,22 +85,28 @@ export default function BulkAccept({ faces, threshold, onThreshold, review, onRe
 
   return (
     <Modal
-      title="Accept CLIP proposals in bulk"
+      title="Accept all proposed turns at or above a confidence"
       onEscape={onClose}
       footer={
         <>
           <button type="button" className={buttonClass} onClick={onClose}>
             Cancel
           </button>
-          <button type="button" className={primaryClass} disabled={reading || minimum === null} onClick={() => minimum !== null && void accept(minimum)}>
-            Accept and review
+          <button
+            type="button"
+            className={primaryClass}
+            disabled={reading || minimum === null}
+            title="Add these turns to the accepted ones. Nothing is sent to Immich until you apply them."
+            onClick={() => minimum !== null && void accept(minimum)}
+          >
+            {minimum === null ? "Accept all proposed turns at or above a confidence" : `Accept all proposed turns at or above ${formatPercent(minimum)}`}
           </button>
         </>
       }
     >
       <p>
-        Accepts the proposed turn of every pending CLIP suspect at or above the confidence you set, then opens the confirmation, which shows every photo. Nothing is sent to Immich
-        until you confirm there.
+        Accepts the proposed turn of every pending CLIP suspect at or above the confidence you set. The turns join the accepted ones, and nothing is sent to Immich until you apply
+        them from the Orientation tab, all at once or a card at a time.
       </p>
       {faces !== "any" && (
         <p data-testid="bulk-faces">
@@ -105,8 +114,8 @@ export default function BulkAccept({ faces, threshold, onThreshold, review, onRe
         </p>
       )}
       <p className="text-muted">
-        It skips a photo in a duplicate pair, a proposal with no confidence, a proposal not known to match the photo's current edits, and a card whose turn you already picked. Those stay
-        for you to review one by one. Running it again replaces the turns it accepted before. To keep a photo out, dismiss it.
+        It skips a photo in a duplicate pair, a proposal with no confidence, a proposal not known to match the photo's current edits, and a card you already picked an option on. Those stay
+        for you to review one by one. Running it again replaces the turns it accepted before. To keep a photo out, pick its current picture with 1 or keep it as is.
       </p>
       <label className="flex flex-wrap items-center gap-2">
         <span className="text-muted">Lowest confidence</span>

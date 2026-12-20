@@ -4,6 +4,7 @@ import {
   acceptTurn,
   candidatesOf,
   cards,
+  clearDismissals,
   openBrowser,
   openOrientation,
   orientationAsset,
@@ -184,9 +185,16 @@ for (const size of sizes) {
 
       await page.locator('[data-index="4"]').click({ modifiers: ["Shift"] });
       await page.keyboard.press("a");
-      await page.keyboard.press("x");
-      await page.waitForTimeout(300);
-      await take("11-selection-and-band");
+      try {
+        await page.keyboard.press("x");
+        await page.getByRole("button", { name: /dismissed$/ }).click();
+        await page.waitForTimeout(300);
+        await take("11-selection-and-band");
+      } finally {
+        await clearDismissals(page, BASE, anchor);
+      }
+      await page.reload();
+      await cards(page).first().waitFor();
 
       await page.keyboard.press("?");
       await page.getByRole("dialog", { name: "Keyboard shortcuts" }).waitFor();
@@ -406,7 +414,7 @@ for (const size of sizes) {
       await acceptTurn(page, 2, "3");
       await acceptTurn(page, 3, "4");
       await acceptTurn(page, 6, "2");
-      await page.getByRole("button", { name: "Apply 4 turns" }).click();
+      await page.getByRole("button", { name: "Apply 4 accepted" }).click();
       await page.getByRole("dialog", { name: "Confirm turns" }).getByTestId("edit-warnings").waitFor();
       await settle(page, problems);
       await take("34-orientation-apply-confirm");

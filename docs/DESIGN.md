@@ -206,8 +206,9 @@ Ideas worth borrowing are the audit log and backup discipline of Face Workbench,
   The image cache is a separate disposable volume.
 - **Secrets stay file-based.**
 - **Version 1 is the merge core.**
-  Persistent "not this person", unnamed duplicate groups, and removing wrong faces are future features (section 10).
+  Unnamed duplicate groups and removing wrong faces are future features (section 10).
   Undo of a merge came later (Undo Flow).
+  Persistent "not this person" came later too (section 7, Behavior Rules).
 - **Loose-face assignment is in version 1**, so the tool works the same at any minimum faces setting.
 - **Version 1 has no login of its own.**
   Login through Immich stays a future feature.
@@ -352,14 +353,26 @@ An unreadable file keeps the last good settings.
 Each migration runs in one transaction with its version row.
 Migration 1 creates three tables, and migration 2 adds `mode`, `finished_at`, and `results_json` to `merge_journal`.
 Migration 3 adds `kind` to `merge_journal` and the Orientation tab's three tables (section 14, State and Routes).
+Migrations 4 to 6 belong to the Orientation tab too (section 14, State and Routes).
+Migration 7 adds the `dismissals` table.
 
 | Table | Columns |
 | --- | --- |
 | `merge_journal` | `id`, `created_at`, `anchor_person_id`, `payload_json`, `outcome`, `mode`, `finished_at`, `results_json`, `kind` |
 | `immich_config_changes` | `id`, `created_at`, `path`, `before_json`, `after_json`, `outcome` |
 | `settings_audit` | `id`, `created_at`, `before_json`, `after_json` |
+| `dismissals` | `id`, `created_at`, `anchor_person_id`, `candidate_kind`, `candidate_id` |
 
-Future dismissals and undo data are added here as later migrations.
+A dismissal is a pair of Immich ids, kept as they were when the user dismissed the card.
+`candidate_kind` is `person` or `face`, and the anchor, kind, and candidate are unique together.
+A merge deletes its source people, and an undo recreates each with a new id.
+Neither changes a stored pair.
+A pair whose person or face no longer exists matches nothing and is kept.
+A read never deletes a pair.
+A person pair holds both ways, so it hides the second person under the first, and the first under the second.
+A face pair is one-way, since a loose face is never an anchor.
+Clearing a person pair deletes it in both orientations.
+A dismissal is local state, so `dry_run`, the untested-version gate, and an active run do not apply to it.
 
 ### Compatibility Rules
 
@@ -675,7 +688,10 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `GET /api/people?q=&limit=&offset=&named=&hidden=&min_faces=&sort=` | `{total, people}` for people with at least one face, where `total` counts the filtered set and `people` is the page. `q` matches a name substring or an id prefix. `limit` is 1 to 500 with a default of 50, and `offset` is 0 or more. `named` is `named`, `unnamed`, or `all` (default). `hidden` is a bool that defaults to true and means hidden people are included. `min_faces` is 1 or more. `sort=name` (the default) puts named people first by name and then unnamed by face count. `sort=faces` is face count descending with ties by name. Any other value answers 422. Each person has `id`, `name`, `is_hidden`, `face_count`, and `thumbnail_face_id`, which is the feature face when Immich has one, else the first face. |
 | `GET /api/people/{id}` | One person of the same shape |
 | `GET /api/people/{id}/faces?near=&limit=` | `{person_id, total, faces}`, each face with `id`, `asset_id`, `box`, `image_width`, `image_height`, and `photo_date`. Faces are ordered by distance in time from `near`, else by date ascending. |
-| `GET /api/candidates?anchor=&cap=` | The engine's result for the anchor. `cap` defaults to `default_distance_cap` and an explicit one outside 0 to 1 answers 422. The document holds `anchor_id`, `cap`, `method`, `anchor_faces`, `candidate_faces`, `survivors`, `seconds`, `assignment_generation`, and `candidates`. Each is as in the candidate engine's output with ISO 8601 dates, including `in_cap_distances` and `known_companions`. |
+| `GET /api/candidates?anchor=&cap=` | The engine's result for the anchor. `cap` defaults to `default_distance_cap` and an explicit one outside 0 to 1 answers 422. The document holds `anchor_id`, `cap`, `method`, `anchor_faces`, `candidate_faces`, `survivors`, `seconds`, `assignment_generation`, `dismissed`, and `candidates`. `dismissed` lists `{kind, id}` for every stored dismissal of the anchor, people before faces. It is read from `state.db` on each request and never held with the cached result. A pair that matches no candidate is listed too. Each candidate is as in the candidate engine's output with ISO 8601 dates, including `in_cap_distances` and `known_companions`. |
+| `POST /api/dismissals` | Body `{anchor_id, kind, id}`, with `kind` `person` or `face`. Stores the dismissal, which is idempotent, and answers the entry. 422 for an empty id, an unknown kind, or an extra field. It never answers 404, since a stored pair may name a person that is gone. |
+| `POST /api/dismissals/clear` | The same body. Clears one dismissal, both orientations for a person, and answers the entry with `cleared`, the number of rows deleted. It is a POST rather than a DELETE with a body because the browser client sends JSON bodies on POST and PUT only. |
+| `POST /api/dismissals/clear-all` | Body `{anchor_id}`. Clears every pair that hides something under the anchor, which includes the person pairs stored the other way round, and answers `{cleared}`. |
 | `GET /api/assets/{id}/faces` | `{asset_id, photo_date, edited, edits_key, faces}`. `edited` says the verify views show the edited preview, which they do for any asset with an edit. `edits_key` is a fingerprint of the asset's edit list, empty for none. Each face has its box, image size, person id, name, and hidden flag. It has `box_edited` too, true for a box in the edited preview's space. And it has `view_box`, the box on the shown preview. That box is clipped to it and null where nothing is left. `view_width` and `view_height` give that preview's size (Images) |
 | `POST /api/merge` | Starts a merge run (Merge Flow). The body is the JSON model `{anchor_id, person_ids, face_ids}`, and the answer is 202 with the run's state document. 422 for an invalid request and 404 when the anchor is gone. 403 when a live request meets a key whose permissions Immich does not report, or an untested Immich version (Compatibility Rules item 6). 403 too when one with faces meets a key lacking `face.update`. 409 while a run of any kind is active, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails. |
 | `POST /api/merge/{run_id}/undo` | Body `{}`. Starts an undo of the live merge with that journal id (Undo Flow), and answers 202 with the undo run's state document, of kind `merge_undo`. 404 for an id that is not a merge, and 422 for a dry-run merge. 403 when a live undo meets an untested Immich version or a key whose permissions Immich does not report. 403 too for a key lacking `person.create`, `person.update`, `face.update`, or `person.delete`. 409 for an anchor that no longer exists or a merge that already has an undo. 409 too for an active run of any kind, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails, as for a merge. |
@@ -913,7 +929,8 @@ It starts no job, since every follow-up in the table above is a library-wide run
 4. **Clicking a card toggles its selection and focuses it.**
    Hovering previews it in the inspector after a short dwell.
    Moving the pointer from a card to the inspector must not change what the inspector shows.
-5. **Dismiss ("not this person") lasts for the session only** in version 1 and dims the card.
+5. **Dismiss ("not this person") is stored** in `state.db` for the anchor and the candidate, and hides the card in later sessions too.
+   A dismissed card is hidden by default, and a chip with the count shows them dimmed.
 6. **After a merge the grid removes the merged cards.**
    Closing the report refreshes the store and searches again for the anchor, since the anchor now has more faces and new candidates may exist.
    The merged ids leave the selection, and failed and not-attempted ones stay selected.
@@ -929,7 +946,7 @@ It starts no job, since every follow-up in the table above is a library-wide run
 | Space | Toggle selection |
 | Shift + arrows or click | Range select |
 | A | Select the focused band |
-| X | Dismiss |
+| X | Dismiss the candidate for this anchor, stored across sessions, or clear a shown dismissal |
 | Enter | Open the lightbox |
 | Z | Toggle zoom between face and whole photo |
 | M | Open the merge confirmation |
@@ -996,9 +1013,17 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
 - **A focused card that the slider hides** keeps the inspector on its last card and makes Space, X, A, and Enter do nothing.
   The next arrow key moves focus to the nearest visible card.
 - **The hover dwell** starts only on a pointer that moved, so scrolling under a resting pointer does not swap the inspector.
-- **Dismissed cards** are dimmed, cannot be selected, and drop out of the selection.
-  X on a dismissed card restores it.
-  Dismissals and selections belong to one result and are dropped when a new result arrives, including a return to an earlier anchor.
+- **Dismissed cards** are hidden by default and drop out of the selection.
+  The "N dismissed" chip in the filter row counts the candidates of the held result that are dismissed, and shows them dimmed and unselectable.
+  The stored pairs that match no candidate of the result are left out of the count.
+  X stores the dismissal for the anchor, and X on a shown dismissed card clears it.
+  The card changes at once, and a refused request puts it back and shows the error above the grid.
+  A dismissal that answers after another result is on screen changes nothing there.
+  Hiding a card moves the focus to its neighbor.
+  "Clear all" sits beside the chip and is enabled while the count is above 0.
+  It asks first, and then clears every stored dismissal of the anchor, the unmatched ones too.
+  Dismissals arrive with each result.
+  Selections belong to one result and are dropped when a new result arrives, including a return to an earlier anchor.
 - **The inspector** shows the hovered card after a 300 ms dwell, else the focused card.
   Leaving a card cancels a pending dwell and keeps what is shown, so moving to the inspector changes nothing.
   Focus changes clear the preview.
@@ -1538,12 +1563,13 @@ No other operating system is required.
 ## 10. Future Features
 
 Each entry links its issue.
-Undo is built, and the others are planned.
+Undo and persistent dismissals are built, and the others are planned.
 
 - **Undo for merges** ([#294](https://github.com/ptr727/ImmichPeopleMerge/issues/294)).
   Built in version 0.2, and described under Undo Flow in section 7.
 - **Persistent "not this person"** ([#295](https://github.com/ptr727/ImmichPeopleMerge/issues/295)).
-  Store rejected anchor and candidate pairs in `state.db` so they stay hidden across sessions.
+  Built, and described under Behavior Rules and Workbench Behavior Decisions in section 7.
+  The pairs are stored in `state.db` by Immich id and hold both ways between two people.
 - **Unnamed duplicate groups** ([#296](https://github.com/ptr727/ImmichPeopleMerge/issues/296)).
   A mode with no anchor that groups unnamed people resembling each other.
   A stranger split into many clusters is then merged or hidden in one action.
@@ -2348,15 +2374,26 @@ The same 298 photos were encoded with each on a CPU, and the unturned encodes co
 The tab is `#/orientation`, a top-level page beside the workbench.
 It shows the suspects as a virtualized grid, filtered by source, face count, and status.
 Each card shows the asset's edited preview in the four quarter turns, drawn client-side with CSS transforms of one image, with the proposed turn marked.
-The keys 2 to 4 pick a turn (90, 180, 270), and 1 returns the card to its current picture.
-Enter accepts the picked turn, and D dismisses the suspect, or restores a dismissed one, as X does in the workbench.
-A card with no turn picked cannot be accepted, and the apply route takes only 90, 180, or 270.
+The keys 2 to 4 pick a turn (90, 180, 270), and 1 picks the current picture, which says the photo is already upright.
+A card starts with nothing picked.
+Accept, which is Enter or the card's button, does what the pick calls for.
+With the current picture picked it keeps the photo as is.
+That dismisses the suspect at once through the dismiss route, drops the pick, and adds no queue entry.
+With a turn picked it queues that turn in the browser.
+With nothing picked, the button is disabled, and Enter says to pick the upright option first.
+There is no separate Dismiss button.
+D is a shortcut for keeping the photo as is, which dismisses the suspect whatever the pick.
+On a dismissed suspect D restores it, as X does in the workbench.
+A dismissed card offers Restore in place of Accept, and Enter restores it too.
+A status line beside Accept says what it will do for the current pick, and the button's label follows the pick.
+A queued card reads, for example, "Turn 180° queued", and a dismissed one reads "Kept as is".
+The apply route takes only 90, 180, or 270.
 Turns are accepted one card at a time, or in bulk as below, and the user sees each preview before its turn is sent.
 The picked and accepted turns are held in the browser, in the tab's state, which the app keeps while the user visits another tab.
 A reload of the page drops them, since nothing has been sent.
 Each holds the asset, the turn, and the suspect as its card showed it, edit fingerprint included.
 Enter on an accepted card un-accepts it.
-Picking another turn, or pressing 1, drops the card's acceptance, so an accepted turn is always the one its card shows.
+Picking another angle, the current picture included, drops the card's acceptance, so an accepted turn is always the one its card shows.
 Dismissing a card drops its pick.
 So does a fresh read of the queue that shows the suspect no longer pending, or with another edit fingerprint.
 So does the end of a live apply, for each of its photos except one where nothing was written and the card is still current.
@@ -2364,12 +2401,35 @@ Those photos, left as read failed, pending redraw, detection pending, not attemp
 A dry run keeps every turn.
 A turn is relative to the edits it was picked against.
 The tab counts the accepted turns and offers to clear them.
-An apply run starts only from the apply confirmation, which the tab's apply action and bulk accept open.
-The apply action opens it (Apply below) with the accepted turns as its items, in the order they were accepted, from every filter.
+An apply run starts only from the apply confirmation, which the controls below open.
+"Apply N accepted" opens it (Apply below) with every accepted turn as its items, in the order they were accepted, from every filter.
 An accepted turn the current filter hides is still among them.
+"Apply N selected" opens the same confirmation over the accepted turns on the selected cards only, in acceptance order.
+Selected cards with no accepted turn are left untouched, and the control is disabled while N is 0.
+Each accepted card also offers "Apply" (apply this turn), which opens a compact form of the confirmation for that one asset.
+The compact form shows the photo before and after the turn and the mode, which is live or a dry run, and why.
+It gives the same warnings the full one gives for that asset.
+Enter confirms it and Esc cancels it, and a cancel sends nothing and keeps the turn accepted.
+Confirming starts an apply run of that one item through the same route and run machinery, so every refusal and the journaling are unchanged.
+Bulk accept only queues, and opens no confirmation.
 The grid sorts by confidence within a source, and a suspect with no confidence sorts last.
 
+The selection follows the workbench's.
+Space toggles the focused card, and Shift with the arrows extends a range from where the last toggle or move began.
+A range's start follows its suspect, so a read that moves cards keeps it.
+It falls back to the focused card after a filter change, or once that suspect has left the listing.
+A click on a card's body, not on a tile or a button, toggles it, and a Shift click selects a range.
+"Select visible" selects the cards the current filter shows that the grid has read so far, and the tab says how many remain unread.
+Esc clears the selection, after a dialog or the shortcut help has taken its own Esc.
+A selected card shows a ring and a check mark, and carries `aria-selected`.
+The selection is held in the browser with the picks.
+A dismiss or a restore drops the card from it.
+A fresh read that drops a card's pick drops its selection too.
+A live apply drops the cards it spent from it.
+The bar counts selected cards the filter hides apart from the shown ones, once the filtered listing is fully read.
+
 **Bulk accept** accepts the CLIP scan's proposed turns at or above a confidence the user sets, since a detector can propose thousands.
+Its control reads "Accept all proposed turns at or above...", sits beside the apply controls, and its confirm button names the typed threshold, for example "Accept all proposed turns at or above 85%".
 
 - **The CLIP source only.**
   Sources score confidence on different scales, so one threshold never spans two, and `clip` is the one source whose turns can be taken in bulk.
@@ -2386,18 +2446,20 @@ The grid sorts by confidence within a source, and a suspect with no confidence s
   Either row's link makes a pair, so the suspects route answers `paired` for both copies.
   It takes no proposal with no confidence.
   It takes no proposal whose stored edit fingerprint is missing or differs from the live edits, which the route answers as `proposal_current`.
-  It leaves a card whose turn the user already picked, accepted or not.
+  It leaves a card the user already picked an option on, the current picture included, accepted or not.
   The tab names how many it skipped for a pair, for changed edits, and for a pick.
 - **Selection in the browser.**
   It pages the suspects route, 500 at a time, until a suspect falls below the threshold, which the route's sort makes the last one needed.
-  It adds the turns to the accepted ones and opens the apply confirmation over all of them, so no route applies in bulk.
-  So the contact sheet shows every photo the run will turn, and the apply checks each fingerprint again at its step 2.
-  A cancel there sends nothing and keeps the turns accepted.
+  It adds the turns to the accepted ones and closes, so no route applies in bulk.
+  It reports what it took and skipped in the tab's note.
+  Nothing is sent until the user applies the accepted turns, all at once, by selection, or one card at a time.
+  The confirmation's contact sheet then shows every photo the run will turn, and the apply checks each fingerprint again at its step 2.
 - **Running it again.**
   It first drops the turns an earlier bulk accept took, so a higher threshold narrows what is accepted.
   A card the user accepted, un-accepted, or picked again since counts as the user's own, and stays.
-  A card returned to its current picture with 1 holds no pick, so the next bulk accept may take it again.
-  Dismissing the suspect is what keeps it out.
+  A card on which the user picked the current picture with 1 holds that pick.
+  So the next bulk accept leaves it, as it leaves a picked turn.
+  Keeping the photo as is dismisses the suspect, which keeps it out for good.
 - **Waiting.**
   It is off while a run is active, and while a dismiss, restore, or unpair is still settling.
 
@@ -2436,6 +2498,9 @@ Without `asset.edit.delete`, a fix to an asset with no edits could never be undo
 A key whose permissions Immich does not report forces nothing.
 A live apply or undo is then refused until that is resolved, as a live merge is (section 5, Security).
 The confirmation shows the number of photos, the mode, and a contact sheet, and it warns about assets with other edits.
+It opens from the apply action over every accepted turn.
+It opens from "Apply N selected" over the selected cards' accepted turns.
+It opens in its compact form from a card's "Apply" (apply this turn).
 Each asset is applied in order:
 
 1. Refuse it as `pending redraw` where its current change is not yet ready (Then Faces below).

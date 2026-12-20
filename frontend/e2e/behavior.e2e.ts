@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { BASE, LARGE, OUT } from "./env";
-import { candidatesOf, cards, openWorkbench, people, pickAnchor, pickAnchors, setSlider } from "./helpers";
+import { candidatesOf, cards, clearDismissals, openWorkbench, people, pickAnchor, pickAnchors, setSlider } from "./helpers";
 
 const THUMB = 16;
 
@@ -147,7 +147,8 @@ test("a delayed response for an earlier anchor never overwrites a later anchor",
 });
 
 test("keyboard navigation, range selection, and band selection work without a pointer", async ({ page }) => {
-  await openWorkbench(page, BASE, await pickAnchor());
+  const anchor = await pickAnchor();
+  await openWorkbench(page, BASE, anchor);
   const selected = page.getByTestId("selected-count");
   const focusedIndex = () => page.evaluate(() => document.activeElement?.getAttribute("data-index") ?? null);
 
@@ -182,23 +183,39 @@ test("keyboard navigation, range selection, and band selection work without a po
   const count = Number(/\((\d+)\)/.exec(band ?? "")?.[1]);
   await expect(selected).toHaveText(`${count} selected`);
 
-  await page.keyboard.press("x");
-  await expect(cards(page).first()).toHaveAttribute("aria-selected", "false");
-  await page.keyboard.press("Space");
-  await expect(cards(page).first()).toHaveAttribute("aria-selected", "false");
-  await page.keyboard.press("x");
+  const dismissedId = await cards(page).first().getAttribute("data-candidate-id");
+  const dismissedCard = page.locator(`[data-candidate-id="${dismissedId}"]`);
+  const dismissedChip = page.getByRole("button", { name: /dismissed$/ });
+  try {
+    await page.keyboard.press("x");
+    await expect(dismissedCard).toHaveCount(0);
+    await expect(dismissedChip).toHaveText("1 dismissed");
+    await dismissedChip.focus();
+    await page.keyboard.press("Enter");
+    await expect(dismissedChip).toHaveAttribute("aria-pressed", "true");
+    await expect(dismissedCard).toHaveAttribute("aria-selected", "false");
+    await dismissedCard.focus();
+    await page.keyboard.press("Space");
+    await expect(dismissedCard).toHaveAttribute("aria-selected", "false");
+    const cleared = page.waitForResponse((response) => response.url().endsWith("/api/dismissals/clear") && response.request().method() === "POST");
+    await page.keyboard.press("x");
+    expect((await cleared).ok()).toBe(true);
+    await expect(dismissedChip).toHaveText("0 dismissed");
 
-  await page.keyboard.press("Enter");
-  await expect(page.getByTestId("lightbox")).toBeVisible();
-  await page.keyboard.press("ArrowRight");
-  await page.keyboard.press("z");
-  await expect(page.getByTestId("lightbox-photo")).toHaveAttribute("data-zoomed", "false");
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("lightbox")).toBeHidden();
-  await page.keyboard.press("?");
-  await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog")).toBeHidden();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("lightbox")).toBeVisible();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("z");
+    await expect(page.getByTestId("lightbox-photo")).toHaveAttribute("data-zoomed", "false");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("lightbox")).toBeHidden();
+    await page.keyboard.press("?");
+    await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toBeHidden();
+  } finally {
+    await clearDismissals(page, BASE, anchor);
+  }
 
   // With nothing open, Esc clears what is still selected and then, with nothing selected, returns to the people browser.
   await page.keyboard.press("Escape");
