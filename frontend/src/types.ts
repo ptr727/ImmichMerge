@@ -82,25 +82,30 @@ export interface FaceSettingsDocument {
   errors: string[];
 }
 
-export interface Change {
+// One change of a batch, as the server's preview and apply answers both list it.
+export interface BatchChange {
+  key: string;
   path: string;
   before: unknown;
   after: unknown;
-}
-
-export interface Preview {
-  key: string;
-  value: unknown;
-  changes: Change[];
-  fingerprint: string;
-}
-
-export interface ApplyResult {
-  key: string;
-  before: unknown;
-  after: unknown;
-  change_id: number | string;
   follow_up: string;
+  destructive_follow_up: boolean;
+}
+
+// One fingerprint per scope the batch touches; the apply must send them back unchanged.
+export interface BatchPreview {
+  changes: BatchChange[];
+  fingerprints: Record<string, string>;
+}
+
+export interface BatchResult extends BatchChange {
+  change_id: number | null;
+  status: "verified" | "failed" | "unverified" | "not_attempted";
+  error: string | null;
+}
+
+export interface BatchApplied {
+  results: BatchResult[];
 }
 
 export interface ChangeRecord {

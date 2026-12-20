@@ -156,7 +156,7 @@ test.describe("merge flow on the dry-run stub", () => {
     await expect(mergeButton(page)).toBeEnabled();
     await page.keyboard.press("m");
     await expect(dialog(page)).toBeVisible();
-    await expect(dialog(page).getByTestId("merge-mode")).toContainText("dry_run is true in config/settings.json");
+    await expect(dialog(page).getByTestId("merge-mode")).toContainText("Dry run is on in Settings, This tool");
     await expect(dialog(page).getByRole("button", { name: "Simulate merge" })).toBeVisible();
     await expect(dialog(page).getByTestId("contact-sheet")).toHaveAttribute("data-count", "2");
 

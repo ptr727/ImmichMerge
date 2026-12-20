@@ -4,7 +4,7 @@ import copy
 import json
 import math
 import threading
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol, cast
@@ -468,25 +468,63 @@ def build_document(
     }
 
 
-def _read(spec: SettingSpec, client: SettingsClient) -> dict[str, Any]:
-    return client.admin_config() if spec.scope == "admin" else client.my_preferences()
+def _read_scope(scope: Scope, client: SettingsClient) -> dict[str, Any]:
+    return client.admin_config() if scope == "admin" else client.my_preferences()
 
 
-def preview(spec: SettingSpec, client: SettingsClient, value: object) -> dict[str, Any]:
-    """Show the one-field change a write would make, with the fingerprint its confirmation must match."""
-    wanted = coerce(spec, value)
-    current = _read(spec, client)
-    changed = with_value(current, spec.path, wanted)
-    changes = diff(current, changed)
-    if not changes:
-        raise WriteRefused(f"{spec.key} already has that value", 409)
-    return {"key": spec.key, "value": wanted, "changes": changes, "fingerprint": fingerprint(current)}
+Request = tuple[SettingSpec, object]
+SCOPES: tuple[Scope, ...] = ("admin", "user")
 
 
-def _partial(path: tuple[str, ...], value: object) -> dict[str, Any]:
-    body: dict[str, Any] = {path[-1]: value}
-    for part in reversed(path[:-1]):
-        body = {part: body}
+def checked_requests(requests: Sequence[Request]) -> list[Request]:
+    """Validate a batch: not empty, no key twice, every value inside its bounds; answers the coerced values."""
+    if not requests:
+        raise WriteRefused("A change needs at least one setting", 422)
+    seen: set[str] = set()
+    checked: list[Request] = []
+    for spec, value in requests:
+        if spec.key in seen:
+            raise WriteRefused(f"{spec.key} appears more than once in the change", 422)
+        seen.add(spec.key)
+        checked.append((spec, coerce(spec, value)))
+    return checked
+
+
+def scopes_of(requests: Sequence[Request]) -> list[Scope]:
+    """The scopes a batch touches, admin first, since the admin write goes first."""
+    return [scope for scope in SCOPES if any(spec.scope == scope for spec, _ in requests)]
+
+
+def preview(clients: Mapping[Scope, SettingsClient], requests: Sequence[Request]) -> dict[str, Any]:
+    """Show every field change a batch would make, with one fingerprint per scope its confirmation must match."""
+    wanted = checked_requests(requests)
+    documents = {scope: _read_scope(scope, clients[scope]) for scope in scopes_of(wanted)}
+    rows: list[dict[str, Any]] = []
+    for spec, value in wanted:
+        current = documents[spec.scope]
+        if not diff(current, with_value(current, spec.path, value)):
+            raise WriteRefused(f"{spec.key} already has that value", 409)
+        rows.append(
+            {
+                "key": spec.key,
+                "path": ".".join(spec.path),
+                "before": lookup(current, spec.path),
+                "after": value,
+                "follow_up": spec.follow_up,
+                "destructive_follow_up": spec.destructive_follow_up,
+            }
+        )
+    return {"changes": rows, "fingerprints": {scope: fingerprint(document) for scope, document in documents.items()}}
+
+
+def _partial(items: Sequence[Request]) -> dict[str, Any]:
+    """One partial body holding every change, so a scope is written once."""
+    body: dict[str, Any] = {}
+    for spec, value in items:
+        node = body
+        for part in spec.path[:-1]:
+            node = node.setdefault(part, {})
+        node[spec.path[-1]] = value
     return body
 
 
@@ -495,60 +533,134 @@ def _partial(path: tuple[str, ...], value: object) -> dict[str, Any]:
 _WRITE_LOCK = threading.Lock()
 
 
-def apply(spec: SettingSpec, client: SettingsClient, value: object, expected: str, config_dir: Path) -> dict[str, Any]:
-    """Write one field: re-read, refuse on any change since the preview, journal, write, and verify by re-reading."""
-    wanted = coerce(spec, value)
-    with _WRITE_LOCK:
-        before = _read(spec, client)
-        if fingerprint(before) != expected:
-            raise WriteRefused("Immich's settings changed since the preview. Review the change again.", 409)
-        after = with_value(before, spec.path, wanted)
+def _result(
+    spec: SettingSpec, old: object, value: object, change_id: int | None, error: str | None, status: str = "failed"
+) -> dict[str, Any]:
+    """One change's result: `failed` was refused or not applied, `unverified` was sent and may be in Immich."""
+    return {
+        "key": spec.key,
+        "path": ".".join(spec.path),
+        "before": old,
+        "after": value,
+        "change_id": change_id,
+        "status": "verified" if error is None else status,
+        "error": error,
+        "follow_up": spec.follow_up,
+        "destructive_follow_up": spec.destructive_follow_up,
+    }
+
+
+def _write_scope(
+    scope: Scope, client: SettingsClient, before: dict[str, Any], items: Sequence[Request], config_dir: Path
+) -> list[dict[str, Any]]:
+    """Journal, write once, and verify one scope; every change in it gets the same outcome unless it verified."""
+    after = before
+    rows: list[tuple[SettingSpec, object, object, int]] = []
+    for spec, value in items:
         old = lookup(before, spec.path)
-        if old == wanted:
-            raise WriteRefused(f"{spec.key} already has that value", 409)
+        after = with_value(after, spec.path, value)
         # The journal row is written before the write, so a crash mid-write still leaves the attempt recorded.
-        change_id = record_config_change(config_dir, spec.key, old, wanted, "sent")
-        unanswered: str | None = None
-        try:
-            if spec.scope == "admin":
-                client.update_admin_config(after)
-            else:
-                client.update_my_preferences(_partial(spec.path, wanted))
-        except ImmichError as error:
-            if error.status is not None:
-                set_config_change_outcome(config_dir, change_id, f"refused: {error}")
-                raise WriteRefused(f"Immich refused the change: {error}", 502) from error
-            # No answer arrived, so Immich may still have applied the write; the re-read below decides.
-            unanswered = str(error)
-        try:
-            reread = _read(spec, client)
-        except ImmichError as error:
-            set_config_change_outcome(config_dir, change_id, f"unknown: the re-read failed: {error}")
-            raise WriteRefused(
-                f"The change was sent, but Immich could not be read back to check it ({error}). "
-                "Reload the page to see Immich's current value.",
-                502,
-            ) from error
-        changes = diff(before, reread)
-        path = ".".join(spec.path)
-        if changes == [{"path": path, "before": old, "after": wanted}]:
-            set_config_change_outcome(config_dir, change_id, "verified")
-            return {
-                "key": spec.key,
-                "before": old,
-                "after": wanted,
-                "change_id": change_id,
-                "follow_up": spec.follow_up,
-            }
-        if unanswered is not None and not changes:
-            set_config_change_outcome(config_dir, change_id, f"not applied: {unanswered}")
-            raise WriteRefused(f"Immich did not answer, and the change is not applied: {unanswered}", 502)
-        # Only paths are kept for other fields, since Immich's config also holds secrets such as the SMTP password.
-        others = sorted(str(change["path"]) for change in changes if change["path"] != path)
-        seen = json.dumps(lookup(reread, spec.path))
-        outcome = f"mismatch: {path} reads {seen}; also changed: {', '.join(others) or 'none'}"
-        set_config_change_outcome(config_dir, change_id, outcome[:500])
-        raise WriteRefused(
-            "Immich's settings after the write do not show exactly this one change. The journal holds what it read.",
-            502,
+        rows.append((spec, value, old, record_config_change(config_dir, spec.key, old, value, "sent")))
+
+    def settle(outcome: str, error: str | None, status: str = "failed") -> list[dict[str, Any]]:
+        for _spec, _value, _old, change_id in rows:
+            set_config_change_outcome(config_dir, change_id, outcome[:500])
+        return [_result(spec, old, value, change_id, error, status) for spec, value, old, change_id in rows]
+
+    unanswered: str | None = None
+    try:
+        if scope == "admin":
+            client.update_admin_config(after)
+        else:
+            client.update_my_preferences(_partial(items))
+    except ImmichError as error:
+        if error.status is not None:
+            return settle(f"refused: {error}", f"Immich refused the change: {error}")
+        # No answer arrived, so Immich may still have applied the write; the re-read below decides.
+        unanswered = str(error)
+    try:
+        reread = _read_scope(scope, client)
+    except ImmichError as error:
+        return settle(
+            f"unknown: the re-read failed: {error}",
+            f"The change was sent, but Immich could not be read back to check it ({error}). "
+            "Reload the page to see Immich's current value.",
+            "unverified",
         )
+    changes = diff(before, reread)
+    expected = sorted(
+        ({"path": ".".join(spec.path), "before": old, "after": value} for spec, value, old, _ in rows),
+        key=lambda change: str(change["path"]),
+    )
+    if sorted(changes, key=lambda change: str(change["path"])) == expected:
+        return settle("verified", None)
+    if unanswered is not None and not changes:
+        return settle(
+            f"not applied: {unanswered}", f"Immich did not answer, and the change is not applied: {unanswered}"
+        )
+    # Only paths are kept for other fields, since Immich's config also holds secrets such as the SMTP password.
+    own = {str(change["path"]) for change in expected}
+    others = sorted(str(change["path"]) for change in changes if change["path"] not in own)
+    results: list[dict[str, Any]] = []
+    for spec, value, old, change_id in rows:
+        path = ".".join(spec.path)
+        now = lookup(reread, spec.path)
+        seen = json.dumps(now)
+        also = f"also changed: {', '.join(others) or 'none'}"
+        if now == old:
+            # Immich silently kept the old value, so this change is not in Immich and may be tried again.
+            outcome = f"not applied: {path} still reads {seen}; {also}"
+            problem = "Immich kept the old value, so the change is not applied."
+            status = "failed"
+        else:
+            outcome = f"mismatch: {path} reads {seen}; {also}"
+            problem = (
+                "Immich's settings after the write do not show exactly these changes. "
+                "The journal holds what it read. Check Immich's current value."
+            )
+            status = "unverified"
+        set_config_change_outcome(config_dir, change_id, outcome[:500])
+        results.append(_result(spec, old, value, change_id, problem, status))
+    return results
+
+
+def apply(
+    clients: Mapping[Scope, SettingsClient],
+    requests: Sequence[Request],
+    expected: Mapping[str, str],
+    config_dir: Path,
+) -> dict[str, Any]:
+    """Write a batch: re-read each scope, refuse on any change since the preview, then one write per scope.
+
+    The admin scope goes first, and a failure there leaves the user scope unattempted.
+    """
+    wanted = checked_requests(requests)
+    scopes = scopes_of(wanted)
+    for scope in scopes:
+        if scope not in expected:
+            raise WriteRefused(f"Applying a change needs the {scope} fingerprint from its preview", 422)
+    with _WRITE_LOCK:
+        before = {scope: _read_scope(scope, clients[scope]) for scope in scopes}
+        # Every scope is checked before any is written, so a stale one writes nothing at all.
+        for scope in scopes:
+            if fingerprint(before[scope]) != expected[scope]:
+                raise WriteRefused("Immich's settings changed since the preview. Review the change again.", 409)
+        for spec, value in wanted:
+            if lookup(before[spec.scope], spec.path) == value:
+                raise WriteRefused(f"{spec.key} already has that value", 409)
+        by_key: dict[str, dict[str, Any]] = {}
+        failed = False
+        for scope in scopes:
+            items = [item for item in wanted if item[0].scope == scope]
+            if failed:
+                for spec, value in items:
+                    unattempted = _result(spec, lookup(before[scope], spec.path), value, None, None)
+                    unattempted.update(
+                        status="not_attempted", error="Not attempted, since the admin changes were not all verified."
+                    )
+                    by_key[spec.key] = unattempted
+                continue
+            for result in _write_scope(scope, clients[scope], before[scope], items, config_dir):
+                by_key[result["key"]] = result
+            failed = any(by_key[spec.key]["status"] != "verified" for spec, _ in items)
+    return {"results": [by_key[spec.key] for spec, _ in wanted]}

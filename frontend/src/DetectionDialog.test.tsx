@@ -57,7 +57,7 @@ describe("detectionMode", () => {
     expect(detectionMode(status())).toEqual({ dryRun: false, reason: null, blocked: null });
     expect(detectionMode(status({ dryRun: true, permissions: [], allowed: false }))).toEqual({
       dryRun: true,
-      reason: "dry_run is true in config/settings.json.",
+      reason: "Dry run is on in Settings, This tool.",
       blocked: null,
     });
   });

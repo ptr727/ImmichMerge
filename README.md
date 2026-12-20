@@ -153,6 +153,10 @@ Add `adminConfig.update` only if you want the tool to change those settings.
 
 The tool changes no Immich setting, your People preferences included, until you tick "Allow this tool to change Immich settings" on its Settings page.
 A server setting that Immich's own config file manages stays read-only.
+The Settings page is one searchable column of sections you can fold: Immich server, your account, this tool, and recent changes.
+The write switch sits at the top, with what still blocks edits listed beside it.
+An edit is held as pending until you press Apply.
+Apply previews every pending change as `path: before -> after`, asks you to confirm, and then writes them together.
 
 ### 3. Prepare the Files
 
@@ -194,7 +198,8 @@ The Status page shows whether the tool reached Immich and the database, which pe
 
 The tool starts in dry run, so a merge only simulates and sends nothing to Immich.
 Try a few merges that way first.
-Then set `"dry_run": false` in `config/settings.json`, which the tool creates the first time the page loads and applies without a restart.
+Then turn dry run off in the Settings page, under This tool.
+You can instead set `"dry_run": false` in `config/settings.json`, which the tool creates the first time the page loads and applies without a restart.
 The file belongs to uid 1000, so edit it with `sudo` if that is not your user.
 Immich has no call that undoes a merge.
 The tool keeps a journal of every run, listed under Recent merges on the Status page.
@@ -232,13 +237,15 @@ It also needs the admin API key, and machine learning and CLIP turned on in Immi
 Stop the tool while you upgrade Immich across a major version, and check the Status page once it is back.
 
 `settings.json` holds the tool's own settings.
-The tool applies a hand edit without a restart, and keeps the last good settings while the file cannot be read.
+The Settings page's This tool section edits every field below, and the tool also applies a hand edit without a restart.
+It keeps the last good settings while the file cannot be read.
+A run that is already going keeps the dry run and chunk size it started with.
 
 | Field | Meaning | Default |
 | --- | --- | --- |
 | `dry_run` | Simulates merges, photo turns, and detection requests instead of sending them | `true` |
 | `default_distance_cap` | Initial distance cap for a candidate search, above 0 and at most 1 | `0.6` |
-| `merge_chunk_size` | People per merge call | `50` |
+| `merge_chunk_size` | People per merge call, 1 or more | `50` |
 | `theme` | `dark` or `light` | `dark` |
 | `allow_immich_config_writes` | Lets the tool change Immich settings, set by the Settings page checkbox | `false` |
 

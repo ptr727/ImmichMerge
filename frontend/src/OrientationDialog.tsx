@@ -50,7 +50,7 @@ export function editMode(status: Status): EditModeInfo {
   if (unknown) {
     blocked = unknownKeyBlock(status, listOf(EDIT_PERMISSIONS), "turning photos is off");
   } else if (!dryRun && !status.version_check.merge_allowed) {
-    const remedy = "Set dry_run to true in config/settings.json to simulate, or set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true to turn photos anyway.";
+    const remedy = "Turn dry run on in Settings, This tool, to simulate, or set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true to turn photos anyway.";
     blocked = untestedReason(status.immich.version, status.version_check, "turning photos is off", remedy);
   }
   return { dryRun, reason, blocked };

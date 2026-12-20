@@ -2,10 +2,11 @@ import type { ReactNode } from "react";
 import { WarnIcon } from "./icons";
 import { formatCount, type ListedWarning } from "./merge";
 
-export function Card({ title, children }: { title: string; children: ReactNode }) {
+export function Card({ title, children, level = 2 }: { title: string; children: ReactNode; level?: 2 | 3 }) {
+  const Heading = level === 2 ? "h2" : "h3";
   return (
     <section className="rounded-lg border border-line bg-panel p-4">
-      <h2 className="mb-3 text-lg font-semibold">{title}</h2>
+      <Heading className="mb-3 text-lg font-semibold">{title}</Heading>
       <div className="space-y-2 text-sm">{children}</div>
     </section>
   );

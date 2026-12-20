@@ -77,13 +77,13 @@ export function untestedReason(version: string | null, check: Status["version_ch
 
 export const keyUnknown = (status: Status): boolean => !status.key.present || status.key.permissions === null;
 
-export const DRY_RUN_REASON = "dry_run is true in config/settings.json.";
+export const DRY_RUN_REASON = "Dry run is on in Settings, This tool.";
 
 export function unknownKeyBlock(status: Status, permissions: string, consequence: string): string {
   const cause = status.key.present
     ? `The API key's permissions could not be read, so whether it holds ${permissions} is unknown`
     : "No API key is set (set IMMICH_API_KEY or IMMICH_API_KEY_FILE)";
-  return `${cause}, so ${consequence} until that is resolved. Set dry_run to true in config/settings.json to simulate meanwhile.`;
+  return `${cause}, so ${consequence} until that is resolved. Turn dry run on in Settings, This tool, to simulate meanwhile.`;
 }
 
 // The server decides the mode at the start of a run, so this only announces it in advance.
@@ -97,7 +97,7 @@ export function mergeMode(status: Status): MergeModeInfo {
   if (settingsDryRun) reason = DRY_RUN_REASON;
   else if (dryRun) reason = "The API key lacks person.merge.";
   const check = status.version_check;
-  const remedy = "Set dry_run to true in config/settings.json to simulate, or set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true to merge anyway.";
+  const remedy = "Turn dry run on in Settings, This tool, to simulate, or set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true to merge anyway.";
   let blocked: string | null = null;
   if (unknown) {
     blocked = unknownKeyBlock(status, "person.merge", "merging is off");

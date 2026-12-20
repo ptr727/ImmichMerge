@@ -44,22 +44,23 @@ def test_a_write_is_previewed_applied_verified_journaled_and_put_back(
 ) -> None:
     original = tier2.min_faces
     changed = original + 1
-    preview = face_settings.preview(spec(), client, changed)
+    clients: dict[face_settings.Scope, face_settings.SettingsClient] = {"admin": client, "user": client}
+    preview = face_settings.preview(clients, [(spec(), changed)])
     assert [(c["path"], c["before"], c["after"]) for c in preview["changes"]] == [(KEY, original, changed)]
     try:
-        result = face_settings.apply(spec(), client, changed, preview["fingerprint"], tmp_path)
-        assert (result["before"], result["after"]) == (original, changed)
+        [result] = face_settings.apply(clients, [(spec(), changed)], preview["fingerprints"], tmp_path)["results"]
+        assert (result["status"], result["before"], result["after"]) == ("verified", original, changed)
         assert client.admin_config()["machineLearning"]["facialRecognition"]["minFaces"] == changed
         rows = state.config_changes(tmp_path)
         assert [(row["path"], row["before"], row["after"], row["outcome"]) for row in rows] == [
             (KEY, original, changed, "verified")
         ]
         with pytest.raises(face_settings.WriteRefused) as stale:
-            face_settings.apply(spec(), client, original, preview["fingerprint"], tmp_path)
+            face_settings.apply(clients, [(spec(), original)], preview["fingerprints"], tmp_path)
         assert stale.value.status == 409
     finally:
-        current = face_settings.preview(spec(), client, original)
-        face_settings.apply(spec(), client, original, current["fingerprint"], tmp_path)
+        current = face_settings.preview(clients, [(spec(), original)])
+        face_settings.apply(clients, [(spec(), original)], current["fingerprints"], tmp_path)
     assert client.admin_config()["machineLearning"]["facialRecognition"]["minFaces"] == original
     assert state.config_changes(tmp_path)[0]["outcome"] == "verified"
 
@@ -74,8 +75,9 @@ def test_a_partial_preferences_write_changes_no_other_preference(client: ImmichC
     original = face_settings.lookup(before, user_spec.path)
     changed = 7
     assert original != changed
-    preview = face_settings.preview(user_spec, client, changed)
-    result = face_settings.apply(user_spec, client, changed, preview["fingerprint"], tmp_path)
+    clients: dict[face_settings.Scope, face_settings.SettingsClient] = {"admin": client, "user": client}
+    preview = face_settings.preview(clients, [(user_spec, changed)])
+    [result] = face_settings.apply(clients, [(user_spec, changed)], preview["fingerprints"], tmp_path)["results"]
     assert (result["before"], result["after"]) == (original, changed)
     after = client.my_preferences()
     assert after == face_settings.with_value(before, user_spec.path, changed), "the write changed another preference"

@@ -106,7 +106,7 @@ describe("editMode", () => {
   });
 
   it("names the setting before the key, and the key's missing permissions after it", () => {
-    expect(editMode(status({ dryRun: true, permissions: [] }))).toEqual({ dryRun: true, reason: "dry_run is true in config/settings.json.", blocked: null });
+    expect(editMode(status({ dryRun: true, permissions: [] }))).toEqual({ dryRun: true, reason: "Dry run is on in Settings, This tool.", blocked: null });
     const missing = editMode(status({ permissions: ["asset.edit.get", "asset.edit.create"] }));
     expect(missing.dryRun).toBe(true);
     expect(missing.reason).toBe("The API key lacks asset.edit.delete. Without it a fix to a photo with no edits could never be undone, so no fix is made live.");

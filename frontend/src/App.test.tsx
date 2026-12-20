@@ -69,7 +69,7 @@ describe("Status page", () => {
     expect(screen.getByText("Live merges are refused on this Immich version.")).toBeTruthy();
     const notes = screen.getAllByText(/Immich 9\.9\.9 is outside the range this release was tested on/);
     expect(notes.length).toBe(1);
-    expect(notes[0].textContent).toContain("Set dry_run to true in config/settings.json to simulate merges");
+    expect(notes[0].textContent).toContain("Turn dry run on in Settings, This tool, to simulate merges");
   });
 
   it("keeps the dry-run badge and the version note when dry run is on and the version is untested", async () => {
@@ -84,7 +84,7 @@ describe("Status page", () => {
     await waitFor(() => expect(screen.getByText(/Immich 9\.9\.9 is outside the range this release was tested on/)).toBeTruthy());
     expect(screen.getByText(/so live merging is refused\. Set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true/)).toBeTruthy();
     expect(screen.queryByText("Merge refused")).toBeNull();
-    expect(screen.getByText(/dry_run is true in config\/settings\.json/)).toBeTruthy();
+    expect(screen.getByText(/Dry run is on in Settings, This tool/)).toBeTruthy();
   });
 
   it("names a refused full-access key and an unreadable version", async () => {
