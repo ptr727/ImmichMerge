@@ -297,7 +297,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
                 props.onPick(suspect, angle);
                 refocus(event);
               }}
-              className={`relative block overflow-hidden rounded bg-raised focus-visible:outline-none disabled:cursor-default disabled:opacity-50 ${
+              className={`relative block overflow-hidden rounded bg-raised focus-visible:outline-none disabled:cursor-default ${angle === 0 ? "" : "disabled:opacity-50"} ${
                 current ? "ring-[3px] ring-accent ring-inset" : turnable ? "hover:ring-2 hover:ring-line hover:ring-inset" : ""
               }`}
               style={{ width: tile, height: tile }}

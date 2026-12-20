@@ -675,6 +675,9 @@ describe("OrientationPage", () => {
       expect(screen.getByTestId("orientation-note").textContent).toBe(`A suspect showing ${shown} cannot be picked.${extra}`);
       expect((within(card(n)).getByRole("button", { name: "Current picture (key 1)" }) as HTMLButtonElement).disabled).toBe(true);
       expect(card(n).dataset.accepted).toBe("false");
+      // The current picture stays at full strength, so the photo as it is stays visible, while the turns are dimmed.
+      expect(within(card(n)).getByRole("button", { name: "Current picture (key 1)" }).className).not.toContain("disabled:opacity-50");
+      expect(within(card(n)).getByRole("button", { name: "Turn 90° clockwise (key 2)" }).className).toContain("disabled:opacity-50");
     }
     expect(server.posts).toEqual([]);
   });
