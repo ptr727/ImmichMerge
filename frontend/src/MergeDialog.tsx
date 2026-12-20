@@ -193,8 +193,8 @@ function Progress({ run, onState }: { run: MergeRun; onState: (run: MergeRun) =>
       stopLabel="Stop after this chunk"
       stopTitle={
         run.mode === "dry_run"
-          ? "Stop this simulated merge after the chunk in progress. Nothing is sent to Immich, so stopping changes nothing."
-          : "Stop this merge after the chunk in progress. What was already merged stays merged."
+          ? "Stop this simulated merge after the chunk or face group in progress. Nothing is sent to Immich, so stopping changes nothing."
+          : "Stop this merge after the chunk or face group in progress. What was already merged stays merged."
       }
       testPrefix="merge"
       label="Merge progress"
