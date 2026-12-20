@@ -491,7 +491,13 @@ export function RunPanel({ run, externalUrl, onState, onClose }: PanelProps) {
               type="button"
               onClick={stop}
               disabled={stopping}
-              title={stopping ? "The stop was requested and the run is finishing its current photo" : "Stop this run after the photo in progress. Photos already done stay done."}
+              title={
+                stopping
+                  ? "The stop was requested and the run is finishing its current photo"
+                  : run.mode === "dry_run"
+                    ? "Stop this simulated run after the photo in progress. Nothing is sent to Immich, so stopping changes nothing."
+                    : "Stop this run after the photo in progress. Photos already done stay done."
+              }
               className={buttonClass}
             >
               {stopping ? "Stopping..." : "Stop after this photo"}
