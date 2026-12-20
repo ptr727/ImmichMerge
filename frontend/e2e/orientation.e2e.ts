@@ -38,7 +38,31 @@ const tileTransform = (page: Page, n: number, key: number) =>
     .locator("img")
     .evaluate((image) => getComputedStyle(image).transform);
 
+const SUSPECT_CARD_WIDTH_MINIMUM = 296;
+
 test.describe("Orientation tab", () => {
+  test("keeps an accepted card's button row inside the card at its minimum width, with the longest queued label", async ({ page }) => {
+    await openOrientation(page, SMALL);
+    await acceptTurn(page, 2, "4");
+    const card = suspectCard(page, 2);
+    await expect(card).toHaveAttribute("data-accepted", "true");
+    await expect(card.getByRole("link", { name: "Open in Immich" })).toBeVisible();
+    const overflow = await card.evaluate((element, width) => {
+      const original = (element as HTMLElement).style.width;
+      (element as HTMLElement).style.width = `${width}px`;
+      try {
+        const row = element.querySelector<HTMLElement>('[data-testid="card-actions"]')!;
+        const box = row.getBoundingClientRect();
+        return { scrolls: row.scrollWidth > row.clientWidth, outside: [...row.children].filter((child) => child.getBoundingClientRect().right > box.right + 0.5).length };
+      } finally {
+        (element as HTMLElement).style.width = original;
+      }
+    }, SUSPECT_CARD_WIDTH_MINIMUM);
+    expect(overflow).toEqual({ scrolls: false, outside: 0 });
+    await page.getByRole("button", { name: "Clear" }).click();
+    await expect(page.getByTestId("accepted-count")).toHaveText("0 turns accepted");
+  });
+
   test("shows the pending suspects in the route's order, with the counts and each proposed turn marked", async ({ page }) => {
     const expected = await suspectsOf(SMALL, { status: "pending" });
     await openOrientation(page, SMALL);
@@ -152,12 +176,6 @@ test.describe("Orientation tab", () => {
     await expect(card).toHaveAttribute("data-shown-turn", "90");
     await page.keyboard.press("Enter");
     await expect(card).toHaveAttribute("data-accepted", "true");
-    await expect(card.getByRole("link", { name: "Open in Immich" })).toBeVisible();
-    const overflow = await card.getByTestId("card-actions").evaluate((row) => {
-      const box = row.getBoundingClientRect();
-      return { scrolls: row.scrollWidth > row.clientWidth, outside: [...row.children].filter((child) => child.getBoundingClientRect().right > box.right + 0.5).length };
-    });
-    expect(overflow).toEqual({ scrolls: false, outside: 0 });
 
     // The accepted turns survive a visit to another tab.
     await page.getByRole("link", { name: "Status" }).click();
