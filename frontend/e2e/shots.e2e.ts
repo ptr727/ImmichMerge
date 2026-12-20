@@ -414,7 +414,7 @@ for (const size of sizes) {
       await acceptTurn(page, 2, "3");
       await acceptTurn(page, 3, "4");
       await acceptTurn(page, 6, "2");
-      await page.getByRole("button", { name: "Apply 4 turns" }).click();
+      await page.getByRole("button", { name: "Apply 4 accepted" }).click();
       await page.getByRole("dialog", { name: "Confirm turns" }).getByTestId("edit-warnings").waitFor();
       await settle(page, problems);
       await take("34-orientation-apply-confirm");
