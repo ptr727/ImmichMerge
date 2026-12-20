@@ -258,6 +258,39 @@ describe("EditConfirm", () => {
     });
   });
 
+  describe("compact", () => {
+    const compactly = (...suspects: Suspect[]): EditRequest => ({ ...(applying(...suspects) as Extract<EditRequest, { kind: "apply" }>), compact: true });
+
+    it("shows the photo before and after the turn with the mode and warnings, and starts the run on Enter", async () => {
+      const calls = serve((url) => (url === "/api/orientation/apply" ? answer(202, run({ state: "running", outcome: null })) : null));
+      const onStarted = vi.fn();
+      render(<EditConfirm request={compactly(suspect(1, { edits: [{ action: "crop", parameters: {} }], face_count: 2 }))} status={status({ dryRun: true })} onStarted={onStarted} onCancel={vi.fn()} />);
+      const dialog = screen.getByRole("dialog", { name: "Confirm this turn" });
+      expect(within(dialog).getByTestId("edit-mode").dataset.mode).toBe("dry_run");
+      const tiles = within(dialog).getByTestId("before-after").querySelectorAll<HTMLElement>('[data-testid="sheet-tile"] img');
+      expect([...tiles].map((image) => image.style.transform)).toEqual(["rotate(0deg)", "rotate(90deg)"]);
+      expect(within(dialog).queryByTestId("contact-sheet")).toBeNull();
+      await waitFor(() => expect(dialog.querySelector('[data-warning="detection"]')).not.toBeNull());
+      expect(dialog.querySelector('[data-warning="edits"]')).not.toBeNull();
+      expect(dialog.querySelector('[data-warning="edited-faces"]')).not.toBeNull();
+      fireEvent.keyDown(dialog, { key: "Enter" });
+      await waitFor(() => expect(onStarted).toHaveBeenCalledTimes(1));
+      expect(calls.find((call) => call.url === "/api/orientation/apply")?.body).toEqual({ items: [{ asset_id: id(1), turn: 90, edits_fingerprint: "fp-1" }] });
+    });
+
+    it("sends nothing on Esc, and Enter waits for the mode and the queue read", async () => {
+      const calls = serve(() => null);
+      const onCancel = vi.fn();
+      render(<EditConfirm request={compactly(suspect(1))} status={null} onStarted={vi.fn()} onCancel={onCancel} />);
+      const dialog = screen.getByRole("dialog", { name: "Confirm this turn" });
+      fireEvent.keyDown(dialog, { key: "Enter" });
+      expect(calls.filter((call) => call.url === "/api/orientation/apply")).toEqual([]);
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(onCancel).toHaveBeenCalledTimes(1);
+      expect(calls.filter((call) => call.url === "/api/orientation/apply")).toEqual([]);
+    });
+  });
+
   it("holds the confirmation back while the mode is unknown or a live run is refused", async () => {
     serve(() => null);
     const { rerender } = render(<EditConfirm request={applying(suspect(1))} status={null} onStarted={vi.fn()} onCancel={vi.fn()} />);
