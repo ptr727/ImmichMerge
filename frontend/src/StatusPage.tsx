@@ -58,7 +58,7 @@ function KeyCard({ status }: { status: Status }) {
   const remedy =
     mode.dryRun
       ? "Set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true to lift this."
-      : "Set dry_run to true in config/settings.json to simulate merges, or set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true to lift this.";
+      : "Turn dry run on in Settings, This tool, to simulate merges, or set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true to lift this.";
   return (
     <Card title="API key">
       <Row label="Present">

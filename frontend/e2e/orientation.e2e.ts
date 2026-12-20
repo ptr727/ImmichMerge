@@ -201,7 +201,7 @@ test.describe("Orientation tab", () => {
     await apply.click();
     await expect(dialog.getByTestId("edit-summary")).toHaveText("2 photos will be simulated as turned by the turn each card shows.");
     await expect(dialog.getByTestId("edit-mode")).toHaveAttribute("data-mode", "dry_run");
-    await expect(dialog.getByTestId("edit-mode")).toContainText("dry_run is true in config/settings.json.");
+    await expect(dialog.getByTestId("edit-mode")).toContainText("Dry run is on in Settings, This tool.");
     const edits = dialog.locator('[data-warning="edits"]');
     await expect(edits).toContainText("1 photo has other edits in Immich.");
     await expect(edits).toContainText("crop");

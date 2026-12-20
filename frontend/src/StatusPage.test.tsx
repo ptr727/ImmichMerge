@@ -60,6 +60,6 @@ describe("Status page merge mode", () => {
     expect(screen.getByText(/permissions could not be read.*whether it holds person\.merge is unknown/)).toBeTruthy();
     expect(screen.queryByText("Live merges are refused on this Immich version.")).toBeNull();
     const note = screen.getByText(/is outside the range this release was tested on/);
-    expect(note.textContent).toContain("Set dry_run to true in config/settings.json to simulate merges");
+    expect(note.textContent).toContain("Turn dry run on in Settings, This tool, to simulate merges");
   });
 });

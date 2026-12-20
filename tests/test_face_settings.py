@@ -403,9 +403,6 @@ def test_tool_settings_update_is_audited(tmp_path: Path) -> None:
     assert response.json()["allow_immich_config_writes"] is True
     assert response.json()["schema_version"] == 1
     assert client.put("/api/settings", json={"merge_chunk_size": 0}).status_code == 422
-    too_big = client.put("/api/settings", json={"merge_chunk_size": 501})
-    assert too_big.status_code == 422
-    assert "merge_chunk_size" in too_big.json()["detail"]
     assert client.put("/api/settings", json={"unknown": 1}).status_code == 409
     assert client.put("/api/settings", json={"allow_immich_config_writes": True}).status_code == 200
     conn = sqlite3.connect(config_dir / "state.db")
@@ -579,10 +576,10 @@ def test_older_settings_file_with_extra_keys_still_loads(tmp_path: Path) -> None
     client, config_dir = make_app(tmp_path, make_stub())
     path = config_dir / "settings.json"
     # The store has not read the file yet, so its first read is this content.
-    path.write_text('{"merge_chunk_size": 400, "retired": 1}', encoding="utf-8")
+    path.write_text('{"merge_chunk_size": 1000, "retired": 1}', encoding="utf-8")
     status = client.get("/api/status").json()
     assert status["tool"]["settings_error"] is None
-    assert status["settings"]["merge_chunk_size"] == 400
+    assert status["settings"]["merge_chunk_size"] == 1000
 
 
 MIN_SCORE = "machineLearning.facialRecognition.minScore"

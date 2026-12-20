@@ -14,9 +14,6 @@ from pydantic import BaseModel, Field
 
 # The largest distance cap a search accepts, for the setting and for the API query alike.
 MAX_DISTANCE_CAP = 1.0
-# Immich's merge endpoint documents no maximum people per call.
-# This keeps one request and its verification re-read a sane size.
-MAX_MERGE_CHUNK_SIZE = 500
 DEFAULT_SCAN_INTERVAL_HOURS = 6
 MAX_SCAN_INTERVAL_HOURS = 168
 
@@ -113,7 +110,7 @@ class Settings(BaseModel):
 
     schema_version: int = 1
     default_distance_cap: float = Field(default=0.6, gt=0, le=MAX_DISTANCE_CAP)
-    merge_chunk_size: int = Field(default=50, ge=1, le=MAX_MERGE_CHUNK_SIZE)
+    merge_chunk_size: int = Field(default=50, ge=1)
     dry_run: bool = True
     theme: Literal["dark", "light"] = "dark"
     allow_immich_config_writes: bool = False

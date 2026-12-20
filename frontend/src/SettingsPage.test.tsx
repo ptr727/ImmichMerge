@@ -351,7 +351,7 @@ describe("Settings page", () => {
     stub(document_());
     openSettings();
     const chunk = cardOf(await screen.findByRole("heading", { name: "Merge chunk size" }).then((h) => h.textContent ?? ""));
-    expect(within(chunk).getByText("A whole number from 1 to 500")).toBeTruthy();
+    expect(within(chunk).getByText("A whole number, 1 or more")).toBeTruthy();
     expect(within(cardOf("Dry run")).getByText(/an orientation apply or undo is simulated/)).toBeTruthy();
     expect(within(cardOf("Default distance cap")).getByText("More than 0, at most 1")).toBeTruthy();
     expect(within(cardOf("Theme")).getByRole("option", { name: "light" })).toBeTruthy();
@@ -377,15 +377,15 @@ describe("Settings page", () => {
 
   it("shows the server's message when it refuses a tool setting and keeps the edit pending", async () => {
     stub(document_(), {
-      "PUT /api/settings": () => ({ status: 422, body: { detail: "merge_chunk_size: Input should be less than or equal to 500" } }),
+      "PUT /api/settings": () => ({ status: 422, body: { detail: "merge_chunk_size: Input should be greater than or equal to 1" } }),
     });
     openSettings();
     await screen.findByRole("heading", { name: "Merge chunk size" });
-    edit("Merge chunk size", "900");
+    edit("Merge chunk size", "0");
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
-    const alert = await screen.findByText(/Input should be less than or equal to 500/);
+    const alert = await screen.findByText(/Input should be greater than or equal to 1/);
     expect(alert.textContent).toContain("were not saved");
-    expect(screen.getByText(/merge_chunk_size: 50 -> 900/)).toBeTruthy();
+    expect(screen.getByText(/merge_chunk_size: 50 -> 0/)).toBeTruthy();
   });
 
   it("sends Immich changes and tool changes in the same apply", async () => {

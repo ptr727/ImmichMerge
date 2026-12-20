@@ -343,7 +343,7 @@ An unreadable file keeps the last good settings.
 | --- | --- | --- |
 | `schema_version` | integer, `1` | Version of the settings file layout |
 | `default_distance_cap` | float above 0 and at most 1, `0.6` | Initial distance cap for a candidate search |
-| `merge_chunk_size` | integer from 1 to 500, `50` | People per merge call |
+| `merge_chunk_size` | integer, 1 or more, `50` | People per merge call |
 | `dry_run` | boolean, `true` | Simulates merges instead of sending them |
 | `theme` | `dark` or `light`, `dark` | UI theme |
 | `allow_immich_config_writes` | boolean, `false` | The in-app toggle that gates Immich settings writes |
@@ -1049,7 +1049,7 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
    - the anchor's thumbnail, name, and face count.
    - what will be sent, as "N people (F faces) and L loose faces", counting only the selected cards in view.
    - the mode, announced from `/api/status` before the run exists, since the server decides it at the start.
-     In dry run it says why ("dry_run is true in config/settings.json" or "The API key lacks person.merge") and the button reads "Simulate merge".
+     In dry run it says why ("Dry run is on in Settings, This tool" or "The API key lacks person.merge") and the button reads "Simulate merge".
      Live, the button reads "Merge N people and L faces".
      With dry run off and the key's permissions unreadable or no key set, no mode is announced, since the permissions are unknown.
      The dialog shows "Merging is off" with how to proceed, and the disabled button reads "Merge".

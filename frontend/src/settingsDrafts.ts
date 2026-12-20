@@ -23,10 +23,6 @@ export interface ToolField {
 // The largest distance cap a search accepts.
 // The server's MAX_DISTANCE_CAP is the authority.
 export const MAX_DISTANCE_CAP = 1;
-// The largest merge chunk the server accepts.
-// The server's MAX_MERGE_CHUNK_SIZE is the authority.
-export const MAX_MERGE_CHUNK_SIZE = 500;
-
 const START_NOTE = "A run in progress keeps the value it started with, so a change affects only runs that start after it.";
 
 export const TOOL_FIELDS: readonly ToolField[] = [
@@ -49,8 +45,8 @@ export const TOOL_FIELDS: readonly ToolField[] = [
     title: "Merge chunk size",
     kind: "int",
     minimum: 1,
-    maximum: MAX_MERGE_CHUNK_SIZE,
-    range: `A whole number from 1 to ${MAX_MERGE_CHUNK_SIZE}`,
+    maximum: null,
+    range: "A whole number, 1 or more",
     default: 50,
     meaning: "How many people one merge request to Immich carries.",
     effect: `A merge of many people is sent in chunks of this size, each verified before the next. Smaller chunks give finer progress and a smaller loss if one fails. ${START_NOTE}`,
