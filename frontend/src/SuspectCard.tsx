@@ -365,7 +365,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
             {plan.status}
           </div>
         )}
-        <div className="mt-auto flex items-center gap-1.5">
+        <div data-testid="card-actions" className="mt-auto flex items-center gap-1.5">
           {undo !== null ? (
             <button
               type="button"

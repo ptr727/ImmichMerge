@@ -152,6 +152,12 @@ test.describe("Orientation tab", () => {
     await expect(card).toHaveAttribute("data-shown-turn", "90");
     await page.keyboard.press("Enter");
     await expect(card).toHaveAttribute("data-accepted", "true");
+    await expect(card.getByRole("link", { name: "Open in Immich" })).toBeVisible();
+    const overflow = await card.getByTestId("card-actions").evaluate((row) => {
+      const box = row.getBoundingClientRect();
+      return { scrolls: row.scrollWidth > row.clientWidth, outside: [...row.children].filter((child) => child.getBoundingClientRect().right > box.right + 0.5).length };
+    });
+    expect(overflow).toEqual({ scrolls: false, outside: 0 });
 
     // The accepted turns survive a visit to another tab.
     await page.getByRole("link", { name: "Status" }).click();
