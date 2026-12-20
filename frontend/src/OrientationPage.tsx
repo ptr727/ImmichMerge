@@ -1016,7 +1016,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
           <ClipScan onChanged={refreshForScan} />
           <AutomaticScans onChanged={refreshForScan} />
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2 text-sm" data-testid="accepted-bar">
-            <button type="button" className={buttonClass} disabled={count === 0} title={count === 0 ? "The current filter shows no suspect" : "Select every suspect the current filter shows, to apply the accepted turns on them"} onClick={selectVisible}>
+            <button type="button" className={buttonClass} disabled={count === 0} title={total === null ? "The suspects have not been read" : count === 0 ? "The current filter shows no suspect" : "Select every suspect the current filter shows, to apply the accepted turns on them"} onClick={selectVisible}>
               Select visible
             </button>
             <span data-testid="selected-count" className="tabular-nums text-muted">

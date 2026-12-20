@@ -625,6 +625,14 @@ describe("OrientationPage", () => {
     expect(document.activeElement).toBe(refreshButton);
   });
 
+  it("says the suspects have not been read, not that the filter is empty, when the first read failed", async () => {
+    const server = serve([suspect(1)]);
+    server.failReads = "Immich did not answer";
+    render(<Harness />);
+    await screen.findByText("Suspects unavailable");
+    expect(screen.getByRole("button", { name: "Select visible" }).getAttribute("title")).toBe("The suspects have not been read");
+  });
+
   it("says a failed read again over the grid it keeps showing", async () => {
     const server = serve([suspect(1)]);
     render(<Harness />);
@@ -1265,7 +1273,7 @@ describe("OrientationPage hover text", () => {
   it("says only a pending suspect can be turned on the tiles and the accept button of a fixed card, and names the empty bulk buttons", async () => {
     serve([suspect(1, { status: "fixed" })]);
     render(<Harness />);
-    expect(titleOf("Select visible")).toBe("The current filter shows no suspect");
+    await waitFor(() => expect(titleOf("Select visible")).toBe("The current filter shows no suspect"));
     expect(titleOf("Clear selection")).toBe("No card is selected");
     expect(titleOf("Clear")).toBe("No turn has been accepted yet");
     fireEvent.click(within(await screen.findByRole("radiogroup", { name: "Status" })).getByRole("radio", { name: /^All/ }));
