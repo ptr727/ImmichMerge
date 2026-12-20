@@ -912,22 +912,15 @@ def create_app(deps: Dependencies) -> FastAPI:
             ],
         }
 
-    def _checked(body: DismissalBody) -> DismissalBody:
-        if body.kind == "person" and body.id == body.anchor_id:
-            raise HTTPException(status_code=422, detail="A person cannot be dismissed as a candidate of itself")
-        return body
-
     @app.post("/api/dismissals")
     def add_dismissals(body: DismissalBody) -> dict[str, str]:  # pyright: ignore[reportUnusedFunction]
-        checked = _checked(body)
-        add_dismissal(deps.env.config_dir, checked.anchor_id, checked.kind, checked.id)
-        return {"anchor_id": checked.anchor_id, "kind": checked.kind, "id": checked.id}
+        add_dismissal(deps.env.config_dir, body.anchor_id, body.kind, body.id)
+        return {"anchor_id": body.anchor_id, "kind": body.kind, "id": body.id}
 
     @app.post("/api/dismissals/clear")
     def clear_one_dismissal(body: DismissalBody) -> dict[str, str | int]:  # pyright: ignore[reportUnusedFunction]
-        checked = _checked(body)
-        cleared = clear_dismissal(deps.env.config_dir, checked.anchor_id, checked.kind, checked.id)
-        return {"anchor_id": checked.anchor_id, "kind": checked.kind, "id": checked.id, "cleared": cleared}
+        cleared = clear_dismissal(deps.env.config_dir, body.anchor_id, body.kind, body.id)
+        return {"anchor_id": body.anchor_id, "kind": body.kind, "id": body.id, "cleared": cleared}
 
     @app.post("/api/dismissals/clear-all")
     def clear_all_dismissals(body: DismissalsBody) -> dict[str, int]:  # pyright: ignore[reportUnusedFunction]

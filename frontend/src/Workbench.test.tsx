@@ -163,6 +163,8 @@ interface Server {
   stores?: StoreStatus[];
   // The answer to a dismissal request, held until its promise settles when one is given.
   dismissAnswer?: { code: number; body: unknown; after?: Promise<void> };
+  // Decides each dismissal request on its own, given the request and how many came before it.
+  dismissReply?: (posted: Posted, before: number) => { code: number; body: unknown; after?: Promise<void> };
 }
 
 interface Posted {
@@ -203,7 +205,8 @@ function serve(server: Server): { merges: unknown[]; dismissals: Posted[] } {
       }
       if (path.startsWith("/api/dismissals") && init?.method === "POST") {
         dismissals.push({ path, body: JSON.parse(String(init.body)) });
-        const reply = server.dismissAnswer ?? { code: 200, body: {} };
+        const posted = dismissals[dismissals.length - 1];
+        const reply = server.dismissReply?.(posted, dismissals.length - 1) ?? server.dismissAnswer ?? { code: 200, body: {} };
         return (reply.after ?? Promise.resolve()).then(() => answer(reply.code, reply.body));
       }
       return answer(404, { detail: "Not stubbed" });
@@ -630,6 +633,7 @@ describe("Stored dismissals", () => {
     press("ArrowRight", true);
     expect(screen.getByTestId("selected-count").textContent).toBe("1 selected");
     press("x");
+    await waitFor(() => expect(dismissals).toHaveLength(1));
     expect(dismissals).toEqual([{ path: "/api/dismissals", body: { anchor_id: "anchor-a", kind: "person", id: "c0" } }]);
     counted("1 candidate");
     expect(screen.getByTestId("selected-count").textContent).toBe("0 selected");
@@ -651,6 +655,7 @@ describe("Stored dismissals", () => {
     showChip();
     press("ArrowRight");
     press("x");
+    await waitFor(() => expect(dismissals).toHaveLength(1));
     expect(dismissals).toEqual([{ path: "/api/dismissals/clear", body: { anchor_id: "anchor-a", kind: "person", id: "c0" } }]);
     expect(chipLabel()).toBe("0 dismissed");
     expect(document.querySelectorAll(".opacity-35")).toHaveLength(0);
@@ -714,5 +719,88 @@ describe("Stored dismissals", () => {
     counted("1 candidate");
     expect(chipLabel()).toBe("1 dismissed");
     expect(screen.queryByTestId("dismiss-note")).toBeNull();
+  });
+
+  it("keeps a card out of the selection when its refused clear puts the dismissal back", async () => {
+    const clear = deferred<void>();
+    const { dismissals } = await open({
+      people,
+      candidates: { "anchor-a": result("anchor-a", ["c0", "c1"], ["c0"]) },
+      dismissReply: () => ({ code: 500, body: { detail: "nope" }, after: clear.promise }),
+    });
+    showChip();
+    press("ArrowRight");
+    press("x");
+    await waitFor(() => expect(dismissals).toHaveLength(1));
+    press(" ");
+    expect(screen.getByTestId("selected-count").textContent).toBe("1 selected");
+    await act(async () => clear.resolve());
+    await screen.findByTestId("dismiss-note");
+    expect(chipLabel()).toBe("1 dismissed");
+    expect(screen.getByTestId("selected-count").textContent).toBe("0 selected");
+  });
+
+  it("sends the requests for one card in order, the clear after the add settles", async () => {
+    const add = deferred<void>();
+    const { dismissals } = await open({
+      people,
+      candidates: { "anchor-a": result("anchor-a", ["c0", "c1"]) },
+      dismissReply: (_posted, before) => ({ code: 200, body: {}, after: before === 0 ? add.promise : undefined }),
+    });
+    showChip();
+    press("ArrowRight");
+    press("x");
+    press("x");
+    await act(async () => new Promise((settle) => setTimeout(settle, 20)));
+    expect(dismissals.map((posted) => posted.path)).toEqual(["/api/dismissals"]);
+    await act(async () => add.resolve());
+    await waitFor(() => expect(dismissals.map((posted) => posted.path)).toEqual(["/api/dismissals", "/api/dismissals/clear"]));
+  });
+
+  it("leaves the card dismissed when an earlier add fails after a later press succeeded", async () => {
+    const first = deferred<void>();
+    const { dismissals } = await open({
+      people,
+      candidates: { "anchor-a": result("anchor-a", ["c0", "c1"]) },
+      dismissReply: (_posted, before) => (before === 0 ? { code: 500, body: { detail: "late" }, after: first.promise } : { code: 200, body: {} }),
+    });
+    showChip();
+    press("ArrowRight");
+    press("x");
+    press("x");
+    press("x");
+    await act(async () => first.resolve());
+    await waitFor(() => expect(dismissals).toHaveLength(3));
+    await act(async () => new Promise((settle) => setTimeout(settle, 20)));
+    expect(dismissals.map((posted) => posted.path)).toEqual(["/api/dismissals", "/api/dismissals/clear", "/api/dismissals"]);
+    expect(chipLabel()).toBe("1 dismissed");
+    expect(screen.queryByTestId("dismiss-note")).toBeNull();
+  });
+
+  it("ignores a repeated X keydown", async () => {
+    const { dismissals } = await open({ people, candidates: { "anchor-a": result("anchor-a", ["c0", "c1"]) } });
+    press("ArrowRight");
+    fireEvent.keyDown(document.body, { key: "x", repeat: true });
+    expect(dismissals).toEqual([]);
+    expect(chipLabel()).toBe("0 dismissed");
+  });
+
+  it("keeps the person and anchor a clear-all question opened with when another result arrives", async () => {
+    const later = deferred<CandidatesResponse>();
+    const { dismissals } = await open({
+      people,
+      candidates: { "anchor-a": result("anchor-a", ["c0", "c1"], ["c0"]) },
+      later: { "anchor-b": later.promise },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    showAnchor("anchor-b");
+    await act(async () => later.resolve(result("anchor-b", ["d0", "d1"])));
+    await waitFor(() => expect(shownAnchor("anchor-b")).not.toBeNull());
+    const dialog = screen.getByRole("dialog", { name: "Clear all dismissals" });
+    expect(dialog.textContent).toContain("Person A");
+    expect(dialog.textContent).not.toContain("Person B");
+    fireEvent.click(screen.getByRole("button", { name: "Clear all dismissals" }));
+    await waitFor(() => expect(dismissals).toHaveLength(1));
+    expect(dismissals[0]).toEqual({ path: "/api/dismissals/clear-all", body: { anchor_id: "anchor-a" } });
   });
 });

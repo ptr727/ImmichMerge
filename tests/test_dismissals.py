@@ -181,15 +181,6 @@ def test_a_stale_pair_is_ignored_by_the_search_and_kept(tmp_path: Path, corpus: 
         assert conn.execute("SELECT COUNT(*) FROM dismissals").fetchone()[0] == 1
 
 
-def test_a_person_cannot_be_dismissed_as_its_own_candidate(tmp_path: Path, corpus: Corpus) -> None:
-    client, _ = make_app(tmp_path, library_stub(corpus))
-    anchor = corpus.largest_person[0]
-    for route in ("/api/dismissals", "/api/dismissals/clear"):
-        response = client.post(route, json={"anchor_id": anchor, "kind": "person", "id": anchor})
-        assert response.status_code == 422
-    assert client.post("/api/dismissals", json={"anchor_id": anchor, "kind": "face", "id": anchor}).status_code == 200
-
-
 @pytest.mark.parametrize(
     "body",
     [
