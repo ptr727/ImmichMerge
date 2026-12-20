@@ -852,4 +852,30 @@ describe("Stored dismissals", () => {
     await act(async () => read.resolve());
     await waitFor(() => expect(dialog.textContent).toContain("Person A"));
   });
+
+  it("resets the confirmed state of a card dismissed earlier in the session when a clear-all succeeds", async () => {
+    const { dismissals } = await open({
+      people,
+      candidates: { "anchor-a": result("anchor-a", ["c0", "c1"]) },
+      dismissReply: (posted, before) => (posted.path === "/api/dismissals" && before > 0 ? { code: 500, body: { detail: "nope" } } : { code: 200, body: {} }),
+    });
+    press("ArrowRight");
+    press("ArrowRight");
+    press("x");
+    await waitFor(() => expect(dismissals).toHaveLength(1));
+    expect(dismissals[0].body).toEqual({ anchor_id: "anchor-a", kind: "person", id: "c1" });
+    counted("1 candidate");
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear all dismissals" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    counted("2 candidates");
+
+    press("ArrowRight");
+    press("x");
+    await screen.findByTestId("dismiss-note");
+    expect(dismissals[2].body).toEqual({ anchor_id: "anchor-a", kind: "person", id: "c1" });
+    expect(chipLabel()).toBe("0 dismissed");
+    counted("2 candidates");
+  });
 });

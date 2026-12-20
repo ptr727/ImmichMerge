@@ -86,7 +86,6 @@ interface OwnerRequests {
   cards: Map<string, { generation: number; confirmed: boolean; tail: Promise<void> }>;
   // Set once a clear-all succeeded, after which no card is confirmed dismissed whatever the result listed.
   cleared: boolean;
-  tail: Promise<void>;
 }
 
 interface View {
@@ -324,7 +323,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
   const requestsOf = useCallback((owner: CandidatesResponse): OwnerRequests => {
     let held = requests.current.get(owner);
     if (held === undefined) {
-      held = { cards: new Map(), cleared: false, tail: Promise.resolve() };
+      held = { cards: new Map(), cleared: false };
       requests.current.set(owner, held);
     }
     return held;
@@ -349,7 +348,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
         return showDismissed || neighbor === undefined ? { ...next, dismissed } : { ...next, dismissed, focusId: neighbor.id, last: neighbor, rangeId: neighbor.id };
       });
       const pair = { anchor_id: owner.anchor_id, kind: candidate.kind, id: candidate.id };
-      const { cards, cleared, tail: clearing } = requestsOf(owner);
+      const { cards, cleared } = requestsOf(owner);
       const key = `${candidate.kind}|${candidate.id}`;
       let card = cards.get(key);
       if (card === undefined) {
@@ -360,7 +359,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
       entry.generation += 1;
       const generation = entry.generation;
       const wanted = !restoring;
-      entry.tail = Promise.all([entry.tail, clearing]).then(async () => {
+      entry.tail = entry.tail.then(async () => {
         try {
           await (wanted ? dismissCandidate(pair) : restoreCandidate(pair));
           entry.confirmed = wanted;
@@ -406,8 +405,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
     setClearAsk({ ...clearAsk, busy: true });
     setDismissError(null);
     const held = requestsOf(owner);
-    const pending = [held.tail, ...[...held.cards.values()].map((card) => card.tail)];
-    held.tail = Promise.all(pending).then(async () => {
+    void Promise.all([...held.cards.values()].map((card) => card.tail)).then(async () => {
       try {
         await clearDismissals(owner.anchor_id);
         held.cleared = true;

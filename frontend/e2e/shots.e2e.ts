@@ -185,6 +185,7 @@ for (const size of sizes) {
       await page.locator('[data-index="4"]').click({ modifiers: ["Shift"] });
       await page.keyboard.press("a");
       await page.keyboard.press("x");
+      await page.getByRole("button", { name: /dismissed$/ }).click();
       await page.waitForTimeout(300);
       await take("11-selection-and-band");
 

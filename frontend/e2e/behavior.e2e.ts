@@ -182,11 +182,22 @@ test("keyboard navigation, range selection, and band selection work without a po
   const count = Number(/\((\d+)\)/.exec(band ?? "")?.[1]);
   await expect(selected).toHaveText(`${count} selected`);
 
+  const dismissedId = await cards(page).first().getAttribute("data-candidate-id");
+  const dismissedCard = page.locator(`[data-candidate-id="${dismissedId}"]`);
+  const dismissedChip = page.getByRole("button", { name: /dismissed$/ });
   await page.keyboard.press("x");
-  await expect(cards(page).first()).toHaveAttribute("aria-selected", "false");
+  await expect(dismissedCard).toHaveCount(0);
+  await expect(dismissedChip).toHaveText("1 dismissed");
+  await dismissedChip.focus();
+  await page.keyboard.press("Enter");
+  await expect(dismissedChip).toHaveAttribute("aria-pressed", "true");
+  await expect(dismissedCard).toHaveAttribute("aria-selected", "false");
+  await dismissedCard.focus();
   await page.keyboard.press("Space");
-  await expect(cards(page).first()).toHaveAttribute("aria-selected", "false");
+  await expect(dismissedCard).toHaveAttribute("aria-selected", "false");
   await page.keyboard.press("x");
+  await expect(dismissedChip).toHaveText("0 dismissed");
+  await page.waitForLoadState("networkidle");
 
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("lightbox")).toBeVisible();
