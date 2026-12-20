@@ -15,6 +15,7 @@ export interface Filters {
   includeHidden: boolean;
   minFaces: number;
   maxDistance: number;
+  hide?: ReadonlySet<string>;
 }
 
 export type Row =
@@ -40,6 +41,7 @@ export function filterCandidates(candidates: readonly Candidate[], filters: Filt
   return candidates.filter(
     (candidate) =>
       candidate.best_distance <= filters.maxDistance + 1e-9 &&
+      !(filters.hide?.has(candidate.id) ?? false) &&
       (filters.kind === "both" || candidate.kind === filters.kind) &&
       (!filters.unnamedOnly || !isNamed(candidate)) &&
       (filters.includeHidden || !candidate.is_hidden) &&

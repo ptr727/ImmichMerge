@@ -180,6 +180,11 @@ export interface Candidate {
   known_companions: number;
 }
 
+export interface DismissedEntry {
+  kind: "person" | "face";
+  id: string;
+}
+
 export interface CandidatesResponse {
   anchor_id: string;
   cap: number;
@@ -189,6 +194,7 @@ export interface CandidatesResponse {
   survivors: number;
   seconds: number;
   assignment_generation: number;
+  dismissed: DismissedEntry[];
   candidates: Candidate[];
 }
 

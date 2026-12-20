@@ -84,6 +84,19 @@ export const postJson = <T>(url: string, body: unknown, signal?: AbortSignal): P
 
 export const putJson = <T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> => sendJson<T>("PUT", url, body, signal);
 
+export interface DismissalPair {
+  anchor_id: string;
+  kind: "person" | "face";
+  id: string;
+}
+
+export const dismissCandidate = (pair: DismissalPair, signal?: AbortSignal): Promise<DismissalPair> => postJson<DismissalPair>("/api/dismissals", pair, signal);
+
+export const restoreCandidate = (pair: DismissalPair, signal?: AbortSignal): Promise<unknown> => postJson<unknown>("/api/dismissals/clear", pair, signal);
+
+export const clearDismissals = (anchorId: string, signal?: AbortSignal): Promise<{ cleared: number }> =>
+  postJson<{ cleared: number }>("/api/dismissals/clear-all", { anchor_id: anchorId }, signal);
+
 // The flags route's answer: `added` is false for an asset already queued, which the flag returns to pending.
 export interface FlagAnswer {
   asset_id: string;

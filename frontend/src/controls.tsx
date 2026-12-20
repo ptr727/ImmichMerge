@@ -3,10 +3,11 @@ import { CheckIcon } from "./icons";
 export const chip =
   "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm font-medium focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none";
 
-export function Chip({ pressed, onClick, children }: { pressed: boolean; onClick: () => void; children: string }) {
+export function Chip({ pressed, onClick, title, children }: { pressed: boolean; onClick: () => void; title?: string; children: string }) {
   return (
     <button
       type="button"
+      title={title}
       aria-pressed={pressed}
       onClick={onClick}
       className={`${chip} ${pressed ? "border-accent bg-raised text-fg" : "border-line text-muted hover:bg-raised"}`}
