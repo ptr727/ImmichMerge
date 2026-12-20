@@ -12,6 +12,8 @@ export interface PendingChange {
   after: unknown;
   // Why the edit cannot be sent yet, such as text that is not a number.
   invalid: string | null;
+  // Why Immich cannot take this edit now, such as the write switch being off.
+  blockedBy: string | null;
   follow_up: string | null;
   destructive: boolean;
 }
@@ -33,7 +35,7 @@ function pendingChanges(drafts: Record<string, Draft>, immich: readonly FaceSett
   const found: PendingChange[] = [];
   for (const setting of immich) {
     const draft = drafts[setting.key];
-    if (draft === undefined || !setting.writable || !isChanged(setting.kind, draft, setting.value)) continue;
+    if (draft === undefined || !isChanged(setting.kind, draft, setting.value)) continue;
     const parsed = parseDraft(setting.kind, draft);
     found.push({
       key: setting.key,
@@ -43,6 +45,7 @@ function pendingChanges(drafts: Record<string, Draft>, immich: readonly FaceSett
       before: setting.value,
       after: parsed.ok ? parsed.value : draft,
       invalid: parsed.ok ? null : parsed.error,
+      blockedBy: setting.writable ? null : (setting.write_block ?? "This setting cannot be changed from here."),
       follow_up: setting.follow_up,
       destructive: setting.destructive_follow_up,
     });
@@ -61,6 +64,7 @@ function pendingChanges(drafts: Record<string, Draft>, immich: readonly FaceSett
       before: current,
       after: parsed.ok ? parsed.value : draft,
       invalid: parsed.ok ? null : parsed.error,
+      blockedBy: null,
       follow_up: null,
       destructive: false,
     });
@@ -84,7 +88,9 @@ export function useSettingsBatch(
   const pending = pendingChanges(drafts, immich, tool);
   const immichPending = pending.filter((change) => change.source === "immich");
   const toolPending = pending.filter((change) => change.source === "tool");
-  const blocked = pending.some((change) => change.invalid !== null);
+  const blocked = pending.some((change) => change.invalid !== null || change.blockedBy !== null);
+  const blockedReason =
+    pending.find((change) => change.blockedBy !== null)?.blockedBy ?? pending.find((change) => change.invalid !== null)?.invalid ?? null;
 
   const edit = (key: string, draft: Draft) => {
     setDrafts((previous) => ({ ...previous, [key]: draft }));
@@ -116,6 +122,8 @@ export function useSettingsBatch(
         } catch (e) {
           setReview(null);
           setError(e instanceof ApiError && e.status === 409 ? `${e.message} Nothing was written. Review the changes again.` : messageOf(e));
+          // A lost answer may still have written, so the page reads Immich again before the next Apply.
+          onWritten();
           return;
         }
       }
@@ -132,10 +140,11 @@ export function useSettingsBatch(
         }
       }
       // A change that verified is done.
+      // An unverified one may be in Immich, so it leaves the list rather than risk a second write.
       // One that failed or was not attempted stays pending, with its reason.
       setDrafts((previous) => {
         const next = { ...previous };
-        for (const result of written) if (result.status === "verified") delete next[result.key];
+        for (const result of written) if (result.status === "verified" || result.status === "unverified") delete next[result.key];
         if (toolApplied) for (const key of Object.keys(next)) if (TOOL_KEYS.has(key)) delete next[key];
         return next;
       });
@@ -170,6 +179,7 @@ export function useSettingsBatch(
     drafts,
     pending,
     blocked,
+    blockedReason,
     review,
     busy,
     error,

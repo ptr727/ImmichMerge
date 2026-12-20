@@ -118,7 +118,7 @@ afterEach(() => {
 
 const cardOf = (title: string) => screen.getByRole("heading", { name: title }).closest("section") as HTMLElement;
 
-const edit = (title: string, value: string) => fireEvent.change(within(cardOf(title)).getByLabelText("New value"), { target: { value } });
+const edit = (title: string, value: string) => fireEvent.change(within(cardOf(title)).getByLabelText(/^New value for/), { target: { value } });
 
 const previewOf = (changes: { key: string; before: unknown; after: unknown; destructive?: boolean }[]) => () => ({
   body: {
@@ -155,7 +155,7 @@ describe("Settings page", () => {
     expect(within(card).getByText("env")).toBeTruthy();
     const notice = within(card).getByRole("note");
     expect(notice.textContent).toContain("Set by an environment variable, so it cannot be changed here.");
-    expect(within(card).queryByLabelText("New value")).toBeNull();
+    expect(within(card).queryByLabelText(/^New value for/)).toBeNull();
     expect(screen.getByRole("heading", { name: "Immich server (all users)" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Your account" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "This tool" })).toBeTruthy();
@@ -231,10 +231,10 @@ describe("Settings page", () => {
     stub(document_({ settings: [toggle] }));
     openSettings();
     const card = cardOf(await screen.findByRole("heading", { name: "Face toggle" }).then((h) => h.textContent ?? ""));
-    const box = within(card).getByLabelText("New value: On");
+    const box = within(card).getByLabelText(/New value for .*: On/);
     fireEvent.click(box);
-    expect(await within(card).findByLabelText("New value: Off")).toBe(box);
-    expect(within(card).queryByLabelText("New value: On")).toBeNull();
+    expect(await within(card).findByLabelText(/New value for .*: Off/)).toBe(box);
+    expect(within(card).queryByLabelText(/New value for .*: On/)).toBeNull();
     expect(screen.getByText(/user\.faces\.enabled: On -> Off/)).toBeTruthy();
   });
 
@@ -287,7 +287,7 @@ describe("Settings page", () => {
     edit("Minimum recognized faces", "9");
     fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     expect(screen.queryByRole("region", { name: "Pending changes" })).toBeNull();
-    expect((within(cardOf("Minimum recognized faces")).getByLabelText("New value") as HTMLInputElement).value).toBe("3");
+    expect((within(cardOf("Minimum recognized faces")).getByLabelText(/^New value for/) as HTMLInputElement).value).toBe("3");
     expect(calls.some((c) => c.key.startsWith("POST"))).toBe(false);
   });
 
@@ -363,7 +363,7 @@ describe("Settings page", () => {
     });
     openSettings();
     await screen.findByRole("heading", { name: "Dry run" });
-    fireEvent.click(within(cardOf("Dry run")).getByLabelText("New value: On"));
+    fireEvent.click(within(cardOf("Dry run")).getByLabelText(/New value for .*: On/));
     edit("Merge chunk size", "100");
     const bar = screen.getByRole("region", { name: "Pending changes" });
     expect(within(bar).getByText(/dry_run: On -> Off/)).toBeTruthy();
@@ -397,7 +397,7 @@ describe("Settings page", () => {
     openSettings();
     await screen.findByRole("heading", { name: "Minimum recognized faces" });
     edit("Minimum recognized faces", "5");
-    fireEvent.change(within(cardOf("Theme")).getByLabelText("New value"), { target: { value: "light" } });
+    fireEvent.change(within(cardOf("Theme")).getByLabelText(/^New value for/), { target: { value: "light" } });
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     const bar = screen.getByRole("region", { name: "Pending changes" });
     await within(bar).findByRole("button", { name: "Confirm and apply" });
@@ -409,6 +409,95 @@ describe("Settings page", () => {
     expect(calls.some((c) => c.key === "POST /api/face-settings/apply")).toBe(true);
   });
 
+  it("shows a sent but unconfirmed change as such and does not keep it pending", async () => {
+    const calls = stub(document_(), {
+      "POST /api/face-settings/preview": previewOf([{ key: FACES, before: 3, after: 5 }]),
+      "POST /api/face-settings/apply": () => ({
+        body: { results: [resultOf(FACES, 3, 5, "unverified", "The change was sent, but Immich could not be read back to check it.")] },
+      }),
+    });
+    openSettings();
+    await screen.findByRole("heading", { name: "Minimum recognized faces" });
+    edit("Minimum recognized faces", "5");
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm and apply" }));
+    const alert = (await screen.findAllByText(/Sent but not confirmed/))[0];
+    expect(alert.textContent).toContain("Check Immich's current value");
+    expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+    expect((within(cardOf("Minimum recognized faces")).getByLabelText(/^New value for/) as HTMLInputElement).value).toBe("3");
+    await waitFor(() => expect(calls.filter((c) => c.key === "GET /api/face-settings").length).toBeGreaterThan(1));
+  });
+
+  it("reads Immich again after an apply whose answer was lost", async () => {
+    const calls = stub(document_(), {
+      "POST /api/face-settings/preview": previewOf([{ key: FACES, before: 3, after: 5 }]),
+      "POST /api/face-settings/apply": () => ({ status: 502, body: { detail: "Immich is unreachable" } }),
+    });
+    openSettings();
+    await screen.findByRole("heading", { name: "Minimum recognized faces" });
+    edit("Minimum recognized faces", "5");
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm and apply" }));
+    await screen.findByText(/Immich is unreachable/);
+    await waitFor(() => expect(calls.filter((c) => c.key === "GET /api/face-settings").length).toBeGreaterThan(1));
+  });
+
+  it("keeps a pending edit visible and blocked when the write switch goes off", async () => {
+    let off = false;
+    const writable = document_();
+    stub(document_(), {
+      "PUT /api/settings": () => ({ body: {} }),
+      "GET /api/face-settings": () => ({
+        body: off ? { ...writable, settings: writable.settings.map((x) => ({ ...x, writable: false, write_block: "Immich settings writes are turned off in this tool's settings." })) } : writable,
+      }),
+    });
+    openSettings();
+    await screen.findByRole("heading", { name: "Minimum recognized faces" });
+    edit("Minimum recognized faces", "5");
+    off = true;
+    fireEvent.click(await screen.findByLabelText("Allow this tool to change Immich settings"));
+    const bar = screen.getByRole("region", { name: "Pending changes" });
+    await within(bar).findAllByText(/Blocked: Immich settings writes are turned off/);
+    expect(within(bar).getByText(/minFaces: 3 -> 5/)).toBeTruthy();
+    expect((within(bar).getByRole("button", { name: "Apply" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(bar).getByRole("button", { name: "Apply" }).getAttribute("title")).toContain("turned off");
+    fireEvent.click(within(bar).getByRole("button", { name: "Discard" }));
+    expect(screen.queryByRole("region", { name: "Pending changes" })).toBeNull();
+  });
+
+  it("disables folding while a search decides which sections are open", async () => {
+    stub(document_());
+    openSettings();
+    const toggle = await screen.findByRole("button", { name: /Immich server/ });
+    expect(toggle.getAttribute("aria-controls")).toBe("section-immich-server");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.getAttribute("aria-controls")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Search settings"), { target: { value: "minfaces" } });
+    const searching = screen.getByRole("button", { name: /Immich server/ }) as HTMLButtonElement;
+    expect(searching.disabled).toBe(true);
+    expect(searching.getAttribute("title")).toContain("search decides which sections are open");
+    expect(searching.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("gives every option a name that includes its setting", async () => {
+    stub(document_());
+    openSettings();
+    await screen.findByRole("heading", { name: "Minimum recognized faces" });
+    expect(screen.getByLabelText("New value for Minimum recognized faces")).toBeTruthy();
+    expect(screen.getByLabelText("New value for Theme")).toBeTruthy();
+    expect(screen.getByLabelText("New value for Dry run: On")).toBeTruthy();
+  });
+
+  it("shows why an edit is invalid on its card", async () => {
+    stub(document_());
+    openSettings();
+    await screen.findByRole("heading", { name: "Minimum recognized faces" });
+    edit("Minimum recognized faces", "");
+    expect(within(cardOf("Minimum recognized faces")).getByText("Enter a number.")).toBeTruthy();
+    expect(within(cardOf("Minimum recognized faces")).queryByText(/this is written when/)).toBeNull();
+  });
+
   it("gives every option and action button hover text", async () => {
     stub(document_(), { "POST /api/face-settings/preview": previewOf([{ key: FACES, before: 3, after: 5 }]) });
     openSettings();
@@ -416,12 +505,12 @@ describe("Settings page", () => {
     expect(screen.getByLabelText("Allow this tool to change Immich settings").getAttribute("title")).toContain("Saved at once");
     expect(screen.getByLabelText("Search settings").getAttribute("title")).toContain("name, key, or meaning");
     expect(screen.getByRole("button", { name: /Immich server/ }).getAttribute("title")).toContain("Fold");
-    const faces = within(cardOf("Minimum recognized faces")).getByLabelText("New value");
+    const faces = within(cardOf("Minimum recognized faces")).getByLabelText(/^New value for/);
     expect(faces.getAttribute("title")).toContain("How many faces make a person.");
     expect(faces.getAttribute("aria-describedby")).toBe(`meaning-${FACES}`);
     expect(document.getElementById(`meaning-${FACES}`)?.textContent).toBe("How many faces make a person.");
-    expect(within(cardOf("Theme")).getByLabelText("New value").getAttribute("title")).toContain("colors");
-    expect(within(cardOf("Merge chunk size")).getByLabelText("New value").getAttribute("title")).toContain("merge request");
+    expect(within(cardOf("Theme")).getByLabelText(/^New value for/).getAttribute("title")).toContain("colors");
+    expect(within(cardOf("Merge chunk size")).getByLabelText(/^New value for/).getAttribute("title")).toContain("merge request");
     edit("Minimum recognized faces", "5");
     expect(screen.getByRole("button", { name: "Discard" }).getAttribute("title")).toContain("Throw away");
     const apply = screen.getByRole("button", { name: "Apply" });

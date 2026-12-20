@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
-import type { ChangeRecord, FaceSetting, FaceSettingsDocument, Settings } from "./types";
+import type { BatchResult, ChangeRecord, FaceSetting, FaceSettingsDocument, Settings } from "./types";
 import { messageOf, putJson } from "./api";
 import {
   blockers,
@@ -51,6 +51,7 @@ function Section({
   description,
   open,
   onToggle,
+  searching,
   children,
 }: {
   id: string;
@@ -58,6 +59,7 @@ function Section({
   description: string;
   open: boolean;
   onToggle: () => void;
+  searching: boolean;
   children: ReactNode;
 }) {
   const bodyId = `section-${id}`;
@@ -67,8 +69,15 @@ function Section({
         <button
           type="button"
           aria-expanded={open}
-          aria-controls={bodyId}
-          title={open ? `Fold ${title} away. Searching opens it again when it has a match.` : `Unfold ${title} to show its settings.`}
+          aria-controls={open ? bodyId : undefined}
+          disabled={searching}
+          title={
+            searching
+              ? "While a search is active, the search decides which sections are open. Clear it to fold or unfold sections."
+              : open
+                ? `Fold ${title} away.`
+                : `Unfold ${title} to show its settings.`
+          }
           onClick={onToggle}
           className={`flex w-full items-center gap-2 rounded text-left ${focus}`}
         >
@@ -95,6 +104,7 @@ function Editor({
   integer,
   hint,
   describedBy,
+  name,
   onChange,
 }: {
   id: string;
@@ -105,6 +115,7 @@ function Editor({
   integer?: { minimum: number | null; maximum: number | null };
   hint: string;
   describedBy: string;
+  name: string;
   onChange: (draft: Draft) => void;
 }) {
   if (kind === "bool") {
@@ -116,6 +127,7 @@ function Editor({
           checked={draft === true}
           disabled={disabled}
           title={hint}
+          aria-label={`New value for ${name}: ${formatValue(draft === true)}`}
           aria-describedby={describedBy}
           onChange={(e) => onChange(e.target.checked)}
           className={focus}
@@ -133,6 +145,7 @@ function Editor({
           value={String(draft)}
           disabled={disabled}
           title={hint}
+          aria-label={`New value for ${name}`}
           aria-describedby={describedBy}
           onChange={(e) => onChange(e.target.value)}
           className={`w-40 ${inputClass}`}
@@ -153,6 +166,7 @@ function Editor({
           value={String(draft)}
           disabled={disabled}
           title={hint}
+          aria-label={`New value for ${name}`}
           aria-describedby={describedBy}
           onChange={(e) => onChange(e.target.value)}
           className={`w-40 ${inputClass}`}
@@ -171,11 +185,19 @@ function BlockNotice({ reason }: { reason: string }) {
   );
 }
 
+function resultText(result: BatchResult): string {
+  if (result.status === "not_attempted") return `Not attempted. ${result.error ?? ""}`;
+  if (result.status === "unverified") {
+    return `Sent but not confirmed. ${result.error ?? ""} Check Immich's current value before changing it again.`;
+  }
+  return `Not applied. ${result.error ?? ""}`;
+}
+
 function SettingCard({ setting, batch }: { setting: FaceSetting; batch: SettingsBatch }) {
   const inputId = `edit-${setting.key}`;
   const source = SOURCES.includes(setting.source) ? setting.source : "unknown";
   const result = batch.resultFor(setting.key);
-  const pending = batch.pending.some((change) => change.key === setting.key);
+  const pendingChange = batch.pending.find((change) => change.key === setting.key);
   return (
     <Card title={setting.title} level={3}>
       <Row label="Current value">{setting.readable ? formatValue(setting.value) : "could not be read"}</Row>
@@ -205,11 +227,14 @@ function SettingCard({ setting, batch }: { setting: FaceSetting; batch: Settings
               integer={{ minimum: setting.minimum, maximum: setting.maximum }}
               hint={`${setting.meaning} Changing it holds a pending change until you apply.`}
               describedBy={`meaning-${setting.key}`}
+              name={setting.title}
               onChange={(draft) => batch.edit(setting.key, draft)}
             />
-            {pending && <Note>Pending: this is written when you apply the pending changes.</Note>}
+            {pendingChange !== undefined && (
+              <Note>{pendingChange.invalid ?? "Pending: this is written when you apply the pending changes."}</Note>
+            )}
             {result !== undefined && result.status !== "verified" && (
-              <Alert>{result.status === "not_attempted" ? `Not attempted: ${result.error ?? ""}` : (result.error ?? "Not applied.")}</Alert>
+              <Alert>{resultText(result)}</Alert>
             )}
           </>
         )}
@@ -238,6 +263,7 @@ function ToolFieldCard({ field, settings, batch }: { field: ToolField; settings:
           integer={field.kind === "int" ? { minimum: field.minimum, maximum: field.maximum } : undefined}
           hint={`${field.meaning} Changing it holds a pending change until you apply.`}
           describedBy={`meaning-${field.key}`}
+          name={field.title}
           onChange={(draft) => batch.edit(field.key, draft)}
         />
         {pending !== undefined && (
@@ -261,6 +287,7 @@ function PendingLine({ change }: { change: PendingChange }) {
     <li className="break-all">
       <ChangeLine path={change.path} before={change.before} after={change.after} />
       {change.invalid !== null && <span className="ml-2 text-bad-fg">{change.invalid}</span>}
+      {change.blockedBy !== null && <span className="ml-2 text-bad-fg">Blocked: {change.blockedBy}</span>}
       {change.follow_up !== null && (
         <span className="block pl-4 text-xs text-muted">
           {change.destructive && <DestructiveMark />}
@@ -310,13 +337,20 @@ function PendingBar({ batch }: { batch: SettingsBatch }) {
               </ul>
             </>
           )}
+          {review === null && batch.blockedReason !== null && (
+            <Alert>Apply is off until this is fixed or discarded: {batch.blockedReason}</Alert>
+          )}
           <div className="flex gap-2">
             {review === null ? (
               <button
                 type="button"
                 className={buttonClass}
                 disabled={busy || batch.blocked}
-                title="Preview every pending change against Immich, then confirm to write them"
+                title={
+                  batch.blockedReason === null
+                    ? "Preview every pending change against Immich, then confirm to write them"
+                    : `Apply is off while a pending change is blocked: ${batch.blockedReason}`
+                }
                 onClick={() => void batch.start()}
               >
                 Apply
@@ -372,7 +406,7 @@ function PendingBar({ batch }: { batch: SettingsBatch }) {
       )}
       {failed.map((result) => (
         <Alert key={result.key}>
-          {result.path}: {result.status === "not_attempted" ? "not attempted." : "not applied."} {result.error}
+          {result.path}: {resultText(result)}
         </Alert>
       ))}
       {outcome?.toolError != null && <Alert>This tool&apos;s settings were not saved: {outcome.toolError}</Alert>}
@@ -583,6 +617,7 @@ export default function SettingsPage({ status }: { status: StatusState }) {
           title="Immich server (all users)"
           description="Face detection and recognition options held by the Immich server. A change applies to every user."
           open={open("immich-server", admin.length)}
+          searching={searching}
           onToggle={fold("immich-server")}
         >
           {admin.map((s) => (
@@ -596,6 +631,7 @@ export default function SettingsPage({ status }: { status: StatusState }) {
           title="Your account"
           description="Preferences of the account behind this tool's API key. A change applies to that account only."
           open={open("your-account", user.length)}
+          searching={searching}
           onToggle={fold("your-account")}
         >
           {user.map((s) => (
@@ -609,6 +645,7 @@ export default function SettingsPage({ status }: { status: StatusState }) {
           title="This tool"
           description="How this tool itself behaves, saved in its own settings file. It never touches Immich's settings."
           open={open("this-tool", tool.length)}
+          searching={searching}
           onToggle={fold("this-tool")}
         >
           {tool.map((field) => (
@@ -622,6 +659,7 @@ export default function SettingsPage({ status }: { status: StatusState }) {
           title="Recent changes"
           description="The newest changes this tool wrote to Immich, with whether each was verified."
           open={open("recent-changes", recent.length)}
+          searching={searching}
           onToggle={fold("recent-changes")}
         >
           <RecentChanges data={changes.data} error={changes.error} query={query} />

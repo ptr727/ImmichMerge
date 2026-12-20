@@ -533,14 +533,17 @@ def _partial(items: Sequence[Request]) -> dict[str, Any]:
 _WRITE_LOCK = threading.Lock()
 
 
-def _result(spec: SettingSpec, old: object, value: object, change_id: int | None, error: str | None) -> dict[str, Any]:
+def _result(
+    spec: SettingSpec, old: object, value: object, change_id: int | None, error: str | None, status: str = "failed"
+) -> dict[str, Any]:
+    """One change's result: `failed` was refused or not applied, `unverified` was sent and may be in Immich."""
     return {
         "key": spec.key,
         "path": ".".join(spec.path),
         "before": old,
         "after": value,
         "change_id": change_id,
-        "status": "verified" if error is None else "failed",
+        "status": "verified" if error is None else status,
         "error": error,
         "follow_up": spec.follow_up,
         "destructive_follow_up": spec.destructive_follow_up,
@@ -559,10 +562,10 @@ def _write_scope(
         # The journal row is written before the write, so a crash mid-write still leaves the attempt recorded.
         rows.append((spec, value, old, record_config_change(config_dir, spec.key, old, value, "sent")))
 
-    def settle(outcome: str, error: str | None) -> list[dict[str, Any]]:
+    def settle(outcome: str, error: str | None, status: str = "failed") -> list[dict[str, Any]]:
         for _spec, _value, _old, change_id in rows:
             set_config_change_outcome(config_dir, change_id, outcome[:500])
-        return [_result(spec, old, value, change_id, error) for spec, value, old, change_id in rows]
+        return [_result(spec, old, value, change_id, error, status) for spec, value, old, change_id in rows]
 
     unanswered: str | None = None
     try:
@@ -582,6 +585,7 @@ def _write_scope(
             f"unknown: the re-read failed: {error}",
             f"The change was sent, but Immich could not be read back to check it ({error}). "
             "Reload the page to see Immich's current value.",
+            "unverified",
         )
     changes = diff(before, reread)
     expected = sorted(
@@ -610,6 +614,7 @@ def _write_scope(
                 value,
                 change_id,
                 "Immich's settings after the write do not show exactly these changes. The journal holds what it read.",
+                "unverified",
             )
         )
     return results

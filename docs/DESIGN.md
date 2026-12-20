@@ -219,7 +219,7 @@ Ideas worth borrowing are the audit log and backup discipline of Face Workbench,
   It is read-write but gated.
   A write needs an admin key with `adminConfig.update`, an in-app toggle that is on, and a config that is not file-managed.
   It also needs an Immich version in the tested range, as every write does.
-  Each write is diffed, re-read before the write, verified after (exactly one field changed), and journaled.
+  Each write is diffed, re-read before the write, verified after (the re-read shows exactly the changes asked for), and journaled.
 - **A job or a setting Immich lets an API call start or set is offered where it makes sense, and deep-linked otherwise.**
   This replaced the earlier rule that the tool explains and deep-links jobs but never starts one (decided 2026-12-11, #123).
   Each such call is a write and is gated like every other write.
@@ -826,7 +826,7 @@ The flow for a batch is:
 5. PUT the full config once, which `PUT /admin/config` requires, holding every admin change.
    Then, only if that verified, PUT the user preferences once, holding every user change.
    A failed admin write leaves the user changes not attempted, and unjournaled.
-6. GET again and verify that exactly the requested fields changed, each with its new value.
+6. GET again and verify that the re-read differs from the first read in exactly the set of expected changes, each with its new value.
 7. Record each change's outcome:
    - `verified`.
    - `refused`, with Immich's reason.
@@ -839,8 +839,12 @@ The flow for a batch is:
 8. Show the required follow-up from the table above.
 
 User preferences go through `PUT /users/me/preferences` with the same steps, sending only the changed fields, since every field of that body is optional.
-The apply answers one result per change: `verified`, `failed` with its reason, or `not_attempted`.
-A change that did not verify stays pending on the page.
+The apply answers one result per change.
+`verified` is confirmed by the re-read.
+`failed` was refused by Immich or is not applied, so it stays pending on the page.
+`unverified` was sent but the re-read failed or did not match, so Immich may hold it.
+An unverified change leaves the pending list, since sending it again could write twice, and the page asks the user to check the current value.
+`not_attempted` is a user change after a failed or unverified admin write, and stays pending.
 
 ### Queue Status
 

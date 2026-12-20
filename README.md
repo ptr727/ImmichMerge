@@ -153,7 +153,7 @@ Add `adminConfig.update` only if you want the tool to change those settings.
 
 The tool changes no Immich setting, your People preferences included, until you tick "Allow this tool to change Immich settings" on its Settings page.
 A server setting that Immich's own config file manages stays read-only.
-The Settings page is one searchable column of folded sections: Immich server, your account, this tool, and recent changes.
+The Settings page is one searchable column of sections you can fold: Immich server, your account, this tool, and recent changes.
 The write switch sits at the top, with what still blocks edits listed beside it.
 An edit is held as pending until you press Apply.
 Apply previews every pending change as `path: before -> after`, asks you to confirm, and then writes them together.
@@ -198,7 +198,8 @@ The Status page shows whether the tool reached Immich and the database, which pe
 
 The tool starts in dry run, so a merge only simulates and sends nothing to Immich.
 Try a few merges that way first.
-Then set `"dry_run": false` in `config/settings.json`, which the tool creates the first time the page loads and applies without a restart.
+Then turn dry run off in the Settings page, under This tool.
+You can instead set `"dry_run": false` in `config/settings.json`, which the tool creates the first time the page loads and applies without a restart.
 The file belongs to uid 1000, so edit it with `sudo` if that is not your user.
 Immich has no call that undoes a merge.
 The tool keeps a journal of every run, listed under Recent merges on the Status page.

@@ -278,7 +278,7 @@ def test_apply_reports_an_unexpected_reread(tmp_path: Path) -> None:
     stub.drift_on_put = ("machineLearning.facialRecognition.minFaces", 9)
     client, config_dir = make_app(tmp_path, stub)
     result = only(apply_of(client, (MAX_DISTANCE, 0.35)))
-    assert result["status"] == "failed"
+    assert result["status"] == "unverified"
     [(path, outcome)] = journal(config_dir)
     assert path == MAX_DISTANCE
     assert outcome.startswith("mismatch:")
@@ -489,7 +489,7 @@ def test_failed_reread_after_a_write_is_recorded_as_unknown(tmp_path: Path) -> N
     stub.unreachable_after_put = True
     client, config_dir = make_app(tmp_path, stub)
     result = apply_once(client, MAX_DISTANCE, 0.35)
-    assert result["status"] == "failed"
+    assert result["status"] == "unverified"
     assert "was sent" in result["error"]
     [(_path, outcome)] = journal(config_dir)
     assert outcome.startswith("unknown: the re-read failed")
@@ -500,7 +500,7 @@ def test_mismatch_records_other_paths_without_their_values(tmp_path: Path) -> No
     stub = make_stub()
     stub.drift_on_put = ("machineLearning.clip.modelName", "secret-value")
     client, config_dir = make_app(tmp_path, stub)
-    assert apply_once(client, MAX_DISTANCE, 0.35)["status"] == "failed"
+    assert apply_once(client, MAX_DISTANCE, 0.35)["status"] == "unverified"
     [(_path, outcome)] = journal(config_dir)
     assert outcome == f"mismatch: {MAX_DISTANCE} reads 0.35; also changed: machineLearning.clip.modelName"
     assert "secret-value" not in str(client.get("/api/face-settings/changes").json())
@@ -657,7 +657,7 @@ def test_a_reread_with_an_extra_changed_path_fails_every_change_in_the_scope(tmp
     stub.drift_on_put = ("machineLearning.clip.modelName", "secret-value")
     client, config_dir = make_app(tmp_path, stub)
     response = apply_of(client, (MAX_DISTANCE, 0.35), (MIN_SCORE, 0.8))
-    assert [r["status"] for r in response.json()["results"]] == ["failed", "failed"]
+    assert [r["status"] for r in response.json()["results"]] == ["unverified", "unverified"]
     outcomes = [outcome for _path, outcome in journal(config_dir)]
     assert outcomes == [
         f"mismatch: {MAX_DISTANCE} reads 0.35; also changed: machineLearning.clip.modelName",

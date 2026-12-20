@@ -100,7 +100,7 @@ export interface BatchPreview {
 
 export interface BatchResult extends BatchChange {
   change_id: number | null;
-  status: "verified" | "failed" | "not_attempted";
+  status: "verified" | "failed" | "unverified" | "not_attempted";
   error: string | null;
 }
 

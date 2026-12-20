@@ -37,7 +37,7 @@ export const TOOL_FIELDS: readonly ToolField[] = [
     meaning: "Whether this tool only simulates its writes to Immich or sends them.",
     effect:
       "On: a merge is checked and journaled but nothing is sent to Immich, an undo of a merge is simulated the same way, " +
-      "and an orientation apply or undo is simulated with nothing sent. Off: those runs write to Immich, provided the key's " +
+      "and an orientation apply or undo is simulated with nothing sent, and so is a request to Immich to detect faces again. Off: those runs write to Immich, provided the key's " +
       `permissions and the Immich version allow it. ${START_NOTE}`,
   },
   {
