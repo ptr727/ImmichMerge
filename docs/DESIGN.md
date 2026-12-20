@@ -2423,7 +2423,7 @@ The grid sorts by confidence within a source, and a suspect with no confidence s
   Either row's link makes a pair, so the suspects route answers `paired` for both copies.
   It takes no proposal with no confidence.
   It takes no proposal whose stored edit fingerprint is missing or differs from the live edits, which the route answers as `proposal_current`.
-  It leaves a card whose turn the user already picked, accepted or not.
+  It leaves a card the user already picked an option on, the current picture included, accepted or not.
   The tab names how many it skipped for a pair, for changed edits, and for a pick.
 - **Selection in the browser.**
   It pages the suspects route, 500 at a time, until a suspect falls below the threshold, which the route's sort makes the last one needed.

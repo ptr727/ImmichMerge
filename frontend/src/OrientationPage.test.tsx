@@ -661,6 +661,36 @@ describe("OrientationPage", () => {
     expect(within(card(1)).getByTestId("suspect-status").textContent).toBe("Fixed");
   });
 
+  it("refuses key 1 on a dismissed, fixed, or partner-fixed card, and disables its tiles", async () => {
+    const server = serve([suspect(1, { status: "dismissed" }), suspect(2, { status: "fixed" }), suspect(3, { status: "partner fixed" })]);
+    render(<Harness />);
+    fireEvent.click(within(await screen.findByRole("radiogroup", { name: "Status" })).getByRole("radio", { name: /^All/ }));
+    await waitFor(() => expect(card(3)).toBeTruthy());
+    for (const [n, shown, extra] of [
+      [1, "dismissed", " Enter restores it."],
+      [2, "fixed", ""],
+      [3, "partner fixed", ""],
+    ] as const) {
+      press(n, "1");
+      expect(screen.getByTestId("orientation-note").textContent).toBe(`A suspect showing ${shown} cannot be picked.${extra}`);
+      expect((within(card(n)).getByRole("button", { name: "Current picture (key 1)" }) as HTMLButtonElement).disabled).toBe(true);
+      expect(card(n).dataset.accepted).toBe("false");
+    }
+    expect(server.posts).toEqual([]);
+  });
+
+  it("marks a tile pressed only once it is picked, so a fresh card shows none", async () => {
+    serve([suspect(1)]);
+    render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    const tile = () => within(card(1)).getByRole("button", { name: "Current picture (key 1)" });
+    expect(tile().getAttribute("aria-pressed")).toBe("false");
+    press(1, "1");
+    expect(tile().getAttribute("aria-pressed")).toBe("true");
+    press(1, "2");
+    expect(tile().getAttribute("aria-pressed")).toBe("false");
+  });
+
   it("keeps the apply action disabled until a turn is accepted, then hands it the accepted turns", async () => {
     serve([suspect(1), suspect(2)]);
     const onApply = vi.fn();

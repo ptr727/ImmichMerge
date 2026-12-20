@@ -282,14 +282,14 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
     >
       <div className="grid grid-cols-2" style={{ gap: TILE_GAP }}>
         {ANGLES.map((angle) => {
-          const current = angle === shown;
+          const current = entry !== undefined && angle === shown;
           const proposed = angle !== 0 && angle === suspect.proposed_turn;
           return (
             <button
               key={angle}
               type="button"
               tabIndex={-1}
-              disabled={busy || (!turnable && angle !== 0)}
+              disabled={busy || !turnable}
               aria-pressed={current}
               aria-label={angle === 0 ? "Current picture (key 1)" : `Turn ${angle}° clockwise (key ${keyForAngle(angle)})`}
               title={angle === 0 ? "1: the current picture" : `${keyForAngle(angle)}: turn ${angle}° clockwise`}

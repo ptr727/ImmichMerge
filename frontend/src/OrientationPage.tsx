@@ -612,8 +612,10 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   const onPick = useCallback(
     (suspect: Suspect, angle: 0 | Turn) => {
       if (refusedWhileBusy(suspect)) return;
-      if (angle !== 0 && !canTurn(suspect)) {
-        setNote(`A suspect showing ${statusLabel(suspect.status).toLowerCase()} cannot be turned.`);
+      if (!canTurn(suspect)) {
+        const shown = statusLabel(suspect.status).toLowerCase();
+        if (angle !== 0) setNote(`A suspect showing ${shown} cannot be turned.`);
+        else setNote(`A suspect showing ${shown} cannot be picked.${suspect.status === "dismissed" ? " Enter restores it." : ""}`);
         return;
       }
       setNote(null);

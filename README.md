@@ -352,13 +352,13 @@ To accept many of the CLIP detector's turns at once, filter by the CLIP source a
 Set the lowest confidence to accept, and the confirmation then shows every photo before anything is sent.
 There is no default, so start high, and look over the contact sheet before you confirm.
 Running it again replaces the turns it accepted before, so a higher confidence narrows them.
-Dismiss a photo to keep it out of every later run.
+Keep a photo as is to keep it out of every later run.
 Bulk accept skips these, which stay on the grid for you to review one by one:
 
 - A photo in a duplicate pair.
 - A proposal with no confidence.
 - A proposal not known to match the photo's current edits.
-- A card whose turn you already picked.
+- A card you already picked an option on.
 
 An apply or undo is a dry run, which sends nothing to Immich, in either of these cases:
 
