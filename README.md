@@ -351,8 +351,9 @@ It shows the photo before and after the turn, the mode, and the same warnings.
 Enter confirms it, and Esc cancels it and keeps the turn accepted.
 Accepted turns live in the browser, so a reload drops them.
 
-Space selects the focused card, Shift with the arrows or a click selects a range, and a click on a card's body toggles it.
-**Select visible** selects the cards the filter shows, and Esc clears the selection.
+Space toggles the focused card's selection, so a second press deselects it.
+Shift with the arrows or a click selects a range, and a click on a card's body toggles it.
+**Select visible** selects the cards the filter shows that the grid has read so far, and Esc clears the selection.
 **Apply N selected** opens the confirmation over the accepted turns on the selected cards only, and leaves selected cards with no accepted turn alone.
 
 To accept many of the CLIP detector's turns at once, filter by the CLIP source and choose **Accept all proposed turns at or above...**.

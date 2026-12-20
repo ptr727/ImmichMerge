@@ -2401,7 +2401,7 @@ Those photos, left as read failed, pending redraw, detection pending, not attemp
 A dry run keeps every turn.
 A turn is relative to the edits it was picked against.
 The tab counts the accepted turns and offers to clear them.
-An apply run starts only from the apply confirmation, which three controls open.
+An apply run starts only from the apply confirmation, which the controls below open.
 "Apply N accepted" opens it (Apply below) with every accepted turn as its items, in the order they were accepted, from every filter.
 An accepted turn the current filter hides is still among them.
 "Apply N selected" opens the same confirmation over the accepted turns on the selected cards only, in acceptance order.
