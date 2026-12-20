@@ -2374,15 +2374,26 @@ The same 298 photos were encoded with each on a CPU, and the unturned encodes co
 The tab is `#/orientation`, a top-level page beside the workbench.
 It shows the suspects as a virtualized grid, filtered by source, face count, and status.
 Each card shows the asset's edited preview in the four quarter turns, drawn client-side with CSS transforms of one image, with the proposed turn marked.
-The keys 2 to 4 pick a turn (90, 180, 270), and 1 returns the card to its current picture.
-Enter accepts the picked turn, and D dismisses the suspect, or restores a dismissed one, as X does in the workbench.
-A card with no turn picked cannot be accepted, and the apply route takes only 90, 180, or 270.
+The keys 2 to 4 pick a turn (90, 180, 270), and 1 picks the current picture, which says the photo is already upright.
+A card starts with nothing picked.
+Accept, which is Enter or the card's button, does what the pick calls for.
+With the current picture picked it keeps the photo as is.
+That dismisses the suspect at once through the dismiss route, drops the pick, and adds no queue entry.
+With a turn picked it queues that turn in the browser.
+With nothing picked, the button is disabled, and Enter says to pick the upright option first.
+There is no separate Dismiss button.
+D is a shortcut for keeping the photo as is, which dismisses the suspect whatever the pick.
+On a dismissed suspect D restores it, as X does in the workbench.
+A dismissed card offers Restore in place of Accept, and Enter restores it too.
+A status line beside Accept says what it will do for the current pick, and the button's label follows the pick.
+A queued card reads, for example, "Turn 180° queued", and a dismissed one reads "Kept as is".
+The apply route takes only 90, 180, or 270.
 Turns are accepted one card at a time, or in bulk as below, and the user sees each preview before its turn is sent.
 The picked and accepted turns are held in the browser, in the tab's state, which the app keeps while the user visits another tab.
 A reload of the page drops them, since nothing has been sent.
 Each holds the asset, the turn, and the suspect as its card showed it, edit fingerprint included.
 Enter on an accepted card un-accepts it.
-Picking another turn, or pressing 1, drops the card's acceptance, so an accepted turn is always the one its card shows.
+Picking another angle, the current picture included, drops the card's acceptance, so an accepted turn is always the one its card shows.
 Dismissing a card drops its pick.
 So does a fresh read of the queue that shows the suspect no longer pending, or with another edit fingerprint.
 So does the end of a live apply, for each of its photos except one where nothing was written and the card is still current.
@@ -2412,7 +2423,7 @@ The grid sorts by confidence within a source, and a suspect with no confidence s
   Either row's link makes a pair, so the suspects route answers `paired` for both copies.
   It takes no proposal with no confidence.
   It takes no proposal whose stored edit fingerprint is missing or differs from the live edits, which the route answers as `proposal_current`.
-  It leaves a card whose turn the user already picked, accepted or not.
+  It leaves a card the user already picked an option on, the current picture included, accepted or not.
   The tab names how many it skipped for a pair, for changed edits, and for a pick.
 - **Selection in the browser.**
   It pages the suspects route, 500 at a time, until a suspect falls below the threshold, which the route's sort makes the last one needed.
@@ -2422,8 +2433,9 @@ The grid sorts by confidence within a source, and a suspect with no confidence s
 - **Running it again.**
   It first drops the turns an earlier bulk accept took, so a higher threshold narrows what is accepted.
   A card the user accepted, un-accepted, or picked again since counts as the user's own, and stays.
-  A card returned to its current picture with 1 holds no pick, so the next bulk accept may take it again.
-  Dismissing the suspect is what keeps it out.
+  A card on which the user picked the current picture with 1 holds that pick.
+  So the next bulk accept leaves it, as it leaves a picked turn.
+  Keeping the photo as is dismisses the suspect, which keeps it out for good.
 - **Waiting.**
   It is off while a run is active, and while a dismiss, restore, or unpair is still settling.
 

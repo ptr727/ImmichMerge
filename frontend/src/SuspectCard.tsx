@@ -54,13 +54,17 @@ export const canTurn = (suspect: Suspect): boolean => suspect.status === "pendin
 
 // One card's picked turn, and whether it is accepted, with the suspect as the card showed it.
 // An accepted turn is always the one the card shows, since a new pick or a reset drops the acceptance.
+// A turn of 0 is the pick of the current picture, which is never accepted, since accepting it dismisses the suspect.
 export interface ReviewEntry {
   suspect: Suspect;
-  turn: Turn;
+  turn: 0 | Turn;
   accepted: boolean;
   // Accepted by a bulk accept and not touched since, so the next bulk accept may drop it.
   bulk?: boolean;
 }
+
+// An entry holding a turn to apply, which is the only kind that is ever accepted.
+export type AcceptedEntry = ReviewEntry & { turn: Turn; accepted: true };
 
 // The picked turns by asset, with the newest acceptance last.
 export type Review = ReadonlyMap<string, ReviewEntry>;
@@ -70,26 +74,20 @@ export const EMPTY_REVIEW: Review = new Map();
 // The angle a card shows: its picked turn, else its current picture.
 export const shownAngle = (entry: ReviewEntry | undefined): 0 | Turn => entry?.turn ?? 0;
 
-// Picks a turn, or with 0 returns the card to its current picture, dropping any acceptance either way.
-// Picking the turn a card already shows keeps its acceptance, and makes a turn taken in bulk the user's own.
+// Picks a turn, or with 0 the current picture, dropping any acceptance either way.
+// Picking the angle a card already shows keeps its acceptance, and makes a turn taken in bulk the user's own.
 export function pick(review: Review, suspect: Suspect, angle: 0 | Turn): Review {
   if (!canTurn(suspect)) return review;
   const entry = review.get(suspect.asset_id);
-  if (angle === 0) {
-    if (entry === undefined) return review;
-    const next = new Map(review);
-    next.delete(suspect.asset_id);
-    return next;
-  }
   if (entry?.turn === angle) return entry.bulk === true ? new Map(review).set(suspect.asset_id, { ...entry, bulk: false }) : review;
   return new Map(review).set(suspect.asset_id, { suspect, turn: angle, accepted: false });
 }
 
 // Accepts the picked turn, or un-accepts an accepted one.
-// A card with no turn picked cannot be accepted.
+// A card with no turn picked, or the current picture picked, cannot be accepted, since keeping it as is dismisses it.
 export function toggleAccept(review: Review, suspect: Suspect): Review {
   const entry = review.get(suspect.asset_id);
-  if (entry === undefined || !canTurn(suspect)) return review;
+  if (entry === undefined || entry.turn === 0 || !canTurn(suspect)) return review;
   const next = new Map(review);
   // Accepting moves the entry last, so the accepted turns keep the order they were accepted in.
   next.delete(suspect.asset_id);
@@ -158,7 +156,25 @@ export function acceptProposals(review: Review, suspects: readonly Suspect[]): B
   return { review: next, accepted, skipped };
 }
 
-export const acceptedEntries = (review: Review): ReviewEntry[] => [...review.values()].filter((entry) => entry.accepted);
+export const acceptedEntries = (review: Review): AcceptedEntry[] =>
+  [...review.values()].filter((entry): entry is AcceptedEntry => entry.accepted && entry.turn !== 0);
+
+// What Accept does for a card, as its button label and the status line beside it.
+export interface AcceptPlan {
+  label: string;
+  status: string;
+  // The kind of action, which also says whether the button is pressed.
+  kind: "none" | "keep" | "queue" | "queued" | "restore";
+}
+
+// `queued` is the number of turns accepted on every card, this one included when it is accepted.
+export function acceptPlan(suspect: Suspect, entry: ReviewEntry | undefined, queued: number): AcceptPlan {
+  if (suspect.status === "dismissed") return { label: "Restore", status: "Kept as is", kind: "restore" };
+  if (entry === undefined) return { label: "Accept", status: "Pick the upright option", kind: "none" };
+  if (entry.turn === 0) return { label: "Keep as is", status: "Keep as is: dismisses this suspect", kind: "keep" };
+  if (entry.accepted) return { label: `Turn ${entry.turn}° queued`, status: `Turn ${entry.turn}° clockwise: queued for apply (${queued} queued)`, kind: "queued" };
+  return { label: `Turn ${entry.turn}°`, status: `Turn ${entry.turn}° clockwise: queued for apply (${queued + 1} queued)`, kind: "queue" };
+}
 
 // How a photo is named in text, by the tail of its id as the run's rows show it.
 export const photoLabel = (suspect: Pick<Suspect, "asset_id">): string => `Photo ${shortId(suspect.asset_id)}`;
@@ -168,7 +184,7 @@ export function describeSuspect(suspect: Suspect, entry: ReviewEntry | undefined
   const confidence = formatConfidence(suspect.confidence);
   if (confidence !== null) parts.push(`confidence ${confidence}`);
   parts.push(suspect.proposed_turn === null ? "no proposed turn" : `proposed turn ${suspect.proposed_turn}°`);
-  if (entry !== undefined) parts.push(`${entry.accepted ? "accepted" : "picked"} turn ${entry.turn}°`);
+  if (entry !== undefined) parts.push(entry.turn === 0 ? "picked the current picture" : `${entry.accepted ? "accepted" : "picked"} turn ${entry.turn}°`);
   parts.push(plural(suspect.face_count, "face", "faces"));
   if (suspect.edits.length > 0) parts.push(`edits: ${describeEdits(suspect.edits)}`);
   if (suspect.status !== "pending") parts.push(statusLabel(suspect.status).toLowerCase());
@@ -194,12 +210,14 @@ interface Props {
   index: number;
   width: number;
   entry: ReviewEntry | undefined;
+  // The turns accepted on every card, for the status line.
+  queued: number;
   focused: boolean;
   busy: boolean;
   externalUrl: string | null;
   onPick: (suspect: Suspect, angle: 0 | Turn) => void;
+  // Accept does what the card's pick calls for: keeps it as is, queues the turn, un-accepts it, or restores a dismissed card.
   onAccept: (suspect: Suspect) => void;
-  onDismiss: (suspect: Suspect) => void;
   // Opens the undo confirmation for a fixed card.
   onUndo: (suspect: Suspect) => void;
   onUnpair: (suspect: Suspect) => void;
@@ -208,6 +226,16 @@ interface Props {
   onFocus: (index: number) => void;
   onKey: (event: React.KeyboardEvent, index: number, suspect: Suspect) => void;
 }
+
+const acceptTitles: Record<AcceptPlan["kind"], string> = {
+  none: "Pick the upright option first, with 1, 2, 3, or 4",
+  keep: "Enter: keep this photo as is, which dismisses the suspect (D does too)",
+  queue: "Enter: queue this turn for apply",
+  queued: "Enter: take this turn out of the queue",
+  restore: "Enter or D: return this suspect to pending",
+};
+
+const acceptTitle = (plan: AcceptPlan): string => acceptTitles[plan.kind];
 
 // Moves focus back to the card after a click on one of its controls, so its keys keep working.
 function refocus(event: React.MouseEvent<HTMLElement>): void {
@@ -224,8 +252,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
   const confidence = formatConfidence(suspect.confidence);
   const link = immichLink(externalUrl, `/photos/${suspect.asset_id}`);
   const image = suspectImageUrl(suspect);
-  const restorable = suspect.status === "dismissed";
-  const dismissable = suspect.status === "pending" || restorable;
+  const plan = acceptPlan(suspect, entry, props.queued);
   const undo = suspect.undo;
   // A control past the card itself, so the Tab key reaches it from the focused card.
   const reachable = focused ? 0 : -1;
@@ -255,14 +282,14 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
     >
       <div className="grid grid-cols-2" style={{ gap: TILE_GAP }}>
         {ANGLES.map((angle) => {
-          const current = angle === shown;
+          const current = entry !== undefined && angle === shown;
           const proposed = angle !== 0 && angle === suspect.proposed_turn;
           return (
             <button
               key={angle}
               type="button"
               tabIndex={-1}
-              disabled={busy || (!turnable && angle !== 0)}
+              disabled={busy || !turnable}
               aria-pressed={current}
               aria-label={angle === 0 ? "Current picture (key 1)" : `Turn ${angle}° clockwise (key ${keyForAngle(angle)})`}
               title={angle === 0 ? "1: the current picture" : `${keyForAngle(angle)}: turn ${angle}° clockwise`}
@@ -270,7 +297,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
                 props.onPick(suspect, angle);
                 refocus(event);
               }}
-              className={`relative block overflow-hidden rounded bg-raised focus-visible:outline-none disabled:cursor-default disabled:opacity-50 ${
+              className={`relative block overflow-hidden rounded bg-raised focus-visible:outline-none disabled:cursor-default ${angle === 0 ? "" : "disabled:opacity-50"} ${
                 current ? "ring-[3px] ring-accent ring-inset" : turnable ? "hover:ring-2 hover:ring-line hover:ring-inset" : ""
               }`}
               style={{ width: tile, height: tile }}
@@ -315,6 +342,11 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
             {suspect.edits.length > 0 ? `Edits: ${describeEdits(suspect.edits)}` : "No edits"}
           </span>
         </div>
+        {undo === null && (suspect.status === "pending" || suspect.status === "dismissed") && (
+          <div data-testid="accept-status" className="truncate text-muted" title={plan.status}>
+            {plan.status}
+          </div>
+        )}
         <div className="mt-auto flex items-center gap-1.5">
           {undo !== null ? (
             <button
@@ -345,9 +377,9 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
             <button
               type="button"
               tabIndex={-1}
-              aria-pressed={accepted}
-              disabled={!turnable || entry === undefined}
-              title={entry === undefined ? "Pick a turn first, with 2, 3, or 4" : accepted ? "Enter: un-accept this turn" : "Enter: accept this turn"}
+              aria-pressed={plan.kind === "restore" ? undefined : accepted}
+              disabled={plan.kind === "restore" ? busy : !turnable || entry === undefined}
+              title={acceptTitle(plan)}
               onClick={(event) => {
                 props.onAccept(suspect);
                 refocus(event);
@@ -355,22 +387,9 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
               className={`${small} inline-flex items-center gap-1 ${accepted ? "bg-accent text-on-accent" : "bg-raised text-fg hover:bg-line"}`}
             >
               {accepted && <CheckIcon />}
-              {accepted ? `Accepted ${entry.turn}°` : entry === undefined ? "Accept" : `Accept ${entry.turn}°`}
+              {plan.label}
             </button>
           )}
-          <button
-            type="button"
-            tabIndex={-1}
-            disabled={!dismissable || busy}
-            title={restorable ? "D: return to pending" : "D: dismiss this suspect"}
-            onClick={(event) => {
-              props.onDismiss(suspect);
-              refocus(event);
-            }}
-            className={`${small} bg-raised text-fg hover:bg-line`}
-          >
-            {restorable ? "Restore" : "Dismiss"}
-          </button>
           {link !== null && (
             <a
               href={link}

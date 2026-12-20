@@ -37,7 +37,7 @@ import SuspectCard, {
   toggleAccept,
   type BulkResult,
   type Review,
-  type ReviewEntry,
+  type AcceptedEntry,
 } from "./SuspectCard";
 import { missingPages, pagesForRange } from "./people";
 import type {
@@ -386,7 +386,7 @@ interface Props {
   externalUrl: string | null;
   status: Status | null;
   // Opens the apply confirmation with the accepted turns, in the order they were accepted.
-  onApply: (accepted: ReviewEntry[]) => void;
+  onApply: (accepted: AcceptedEntry[]) => void;
   // Opens the undo confirmation for a fixed suspect.
   onUndo: (suspect: Suspect) => void;
 }
@@ -612,29 +612,14 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   const onPick = useCallback(
     (suspect: Suspect, angle: 0 | Turn) => {
       if (refusedWhileBusy(suspect)) return;
-      if (angle !== 0 && !canTurn(suspect)) {
-        setNote(`A suspect showing ${statusLabel(suspect.status).toLowerCase()} cannot be turned.`);
+      if (!canTurn(suspect)) {
+        const shown = statusLabel(suspect.status).toLowerCase();
+        if (angle !== 0) setNote(`A suspect showing ${shown} cannot be turned.`);
+        else setNote(`A suspect showing ${shown} cannot be picked.${suspect.status === "dismissed" ? " Enter restores it." : ""}`);
         return;
       }
       setNote(null);
       setReview((previous) => pick(previous, suspect, angle));
-    },
-    [setReview, refusedWhileBusy],
-  );
-
-  const onAccept = useCallback(
-    (suspect: Suspect) => {
-      if (refusedWhileBusy(suspect)) return;
-      if (!canTurn(suspect)) {
-        setNote(`A suspect showing ${statusLabel(suspect.status).toLowerCase()} cannot be accepted.`);
-        return;
-      }
-      if (!reviewRef.current.has(suspect.asset_id)) {
-        setNote("Pick a turn first, with 2, 3, or 4.");
-        return;
-      }
-      setNote(null);
-      setReview((previous) => toggleAccept(previous, suspect));
     },
     [setReview, refusedWhileBusy],
   );
@@ -699,6 +684,36 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       });
     },
     [setReview, patch, refusedWhileBusy, sendForCard],
+  );
+
+  // Accept does what the card's pick calls for.
+  // The current picture keeps the photo as is, which dismisses the suspect at once.
+  // A picked turn is queued, or taken out of the queue when it is already queued.
+  // A dismissed suspect is restored.
+  const onAccept = useCallback(
+    (suspect: Suspect) => {
+      if (refusedWhileBusy(suspect)) return;
+      if (suspect.status === "dismissed") {
+        onDismiss(suspect);
+        return;
+      }
+      if (!canTurn(suspect)) {
+        setNote(`A suspect showing ${statusLabel(suspect.status).toLowerCase()} cannot be accepted.`);
+        return;
+      }
+      const entry = reviewRef.current.get(suspect.asset_id);
+      if (entry === undefined) {
+        setNote("Pick the upright option first, with 1, 2, 3, or 4.");
+        return;
+      }
+      if (entry.turn === 0) {
+        onDismiss(suspect);
+        return;
+      }
+      setNote(null);
+      setReview((previous) => toggleAccept(previous, suspect));
+    },
+    [setReview, refusedWhileBusy, onDismiss],
   );
 
   const onUnpair = useCallback(
@@ -931,12 +946,12 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
                         index={index}
                         width={cardWidth}
                         entry={review.get(suspect.asset_id)}
+                        queued={accepted.length}
                         focused={index === focusIndex}
                         busy={busyIds.has(suspect.asset_id)}
                         externalUrl={externalUrl}
                         onPick={onPick}
                         onAccept={onAccept}
-                        onDismiss={onDismiss}
                         onUndo={onUndo}
                         onUnpair={onUnpair}
                         runActive={runActive}

@@ -333,13 +333,17 @@ Scan now runs one at once, also while the schedule is off.
 
 The grid filters by source, by face count, and by status.
 A sideways photo often has no detected faces, so the face count filter helps find them.
-Dismiss hides a suspect, and Restore brings it back.
+Keeping a photo as is hides its suspect, and Restore brings it back.
 
 ### Turning Photos
 
-Pick a turn on a card with the keys 2, 3, and 4 for 90, 180, and 270 degrees, and 1 for the current picture.
-Enter accepts the picked turn, and D dismisses the photo.
-Nothing is sent until you apply.
+Pick the upright option on a card with the keys 2, 3, and 4 for a turn of 90, 180, and 270 degrees.
+Key 1 picks the current picture.
+Accept then acts on the pick.
+With the current picture picked, Keep as is dismisses the suspect at once, and D does the same.
+With a turn picked, it queues the turn for apply.
+Enter is Accept.
+Queued turns are sent only when you apply.
 The apply action opens a confirmation with the number of photos, the mode, and a contact sheet.
 It warns about photos that have other edits and about face detection running in Immich.
 Accepted turns live in the browser, so a reload drops them.
@@ -348,13 +352,13 @@ To accept many of the CLIP detector's turns at once, filter by the CLIP source a
 Set the lowest confidence to accept, and the confirmation then shows every photo before anything is sent.
 There is no default, so start high, and look over the contact sheet before you confirm.
 Running it again replaces the turns it accepted before, so a higher confidence narrows them.
-Dismiss a photo to keep it out of every later run.
+Keep a photo as is to keep it out of every later run.
 Bulk accept skips these, which stay on the grid for you to review one by one:
 
 - A photo in a duplicate pair.
 - A proposal with no confidence.
 - A proposal not known to match the photo's current edits.
-- A card whose turn you already picked.
+- A card you already picked an option on.
 
 An apply or undo is a dry run, which sends nothing to Immich, in either of these cases:
 
