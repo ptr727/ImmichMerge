@@ -208,7 +208,7 @@ describe("Lightbox hover text", () => {
     serve(null);
     render(cloneElement(lightbox("a1"), { dismissed: true }));
     const select = screen.getByRole("button", { name: /^Select/ }) as HTMLButtonElement;
-    expect(select.getAttribute("title")).toBe("Dismissed, so it cannot be selected. X clears its dismissal.");
+    expect(select.getAttribute("title")).toBe("Dismissed, so it cannot be selected. Close the viewer and press X to clear its dismissal.");
     expect(select.textContent).toBe("Select (Space)");
     expect(select.disabled).toBe(false);
   });

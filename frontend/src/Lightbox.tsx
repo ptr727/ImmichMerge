@@ -67,7 +67,7 @@ export default function Lightbox({ candidate, position, total, zoomed, selected,
           aria-pressed={selected}
           title={
             dismissed
-              ? "Dismissed, so it cannot be selected. X clears its dismissal."
+              ? "Dismissed, so it cannot be selected. Close the viewer and press X to clear its dismissal."
               : selected
                 ? "Take this candidate out of the merge selection (Space)"
                 : "Add this candidate to the merge selection (Space)"
