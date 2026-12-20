@@ -14,7 +14,7 @@ const keys: [string, string][] = [
   ["Space", "Toggle selection"],
   ["Shift + arrows or click", "Select a range"],
   ["A", "Select the focused band"],
-  ["X", "Dismiss, or restore a dismissed card"],
+  ["X", "Dismiss a candidate for this person for good, or clear a dismissal"],
   ["Enter", "Open the photo viewer"],
   ["Z", "In the viewer, toggle between face and whole photo"],
   ["Left, Right", "In the viewer, step through candidates"],

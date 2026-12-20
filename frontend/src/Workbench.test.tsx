@@ -90,7 +90,7 @@ function candidate(id: string, distance: number): Candidate {
   };
 }
 
-function result(anchorId: string, ids: readonly string[]): CandidatesResponse {
+function result(anchorId: string, ids: readonly string[], dismissed: readonly string[] = []): CandidatesResponse {
   return {
     anchor_id: anchorId,
     cap: 0.6,
@@ -100,6 +100,7 @@ function result(anchorId: string, ids: readonly string[]): CandidatesResponse {
     survivors: ids.length,
     seconds: 0.1,
     assignment_generation: 1,
+    dismissed: dismissed.map((id) => ({ kind: "person" as const, id })),
     candidates: ids.map((id, index) => candidate(id, 0.21 + index * 0.005)),
   };
 }
@@ -160,10 +161,18 @@ interface Server {
   mergeAnswer?: { code: number; body: unknown };
   // Store states answered before the ready store, one per read.
   stores?: StoreStatus[];
+  // The answer to a dismissal request, held until its promise settles when one is given.
+  dismissAnswer?: { code: number; body: unknown; after?: Promise<void> };
 }
 
-function serve(server: Server): { merges: unknown[] } {
+interface Posted {
+  path: string;
+  body: unknown;
+}
+
+function serve(server: Server): { merges: unknown[]; dismissals: Posted[] } {
   const merges: unknown[] = [];
+  const dismissals: Posted[] = [];
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
@@ -192,10 +201,15 @@ function serve(server: Server): { merges: unknown[] } {
         const pending = server.later?.[anchor];
         return pending ? pending.then((body) => answer(200, body)) : new Promise(() => undefined);
       }
+      if (path.startsWith("/api/dismissals") && init?.method === "POST") {
+        dismissals.push({ path, body: JSON.parse(String(init.body)) });
+        const reply = server.dismissAnswer ?? { code: 200, body: {} };
+        return (reply.after ?? Promise.resolve()).then(() => answer(reply.code, reply.body));
+      }
       return answer(404, { detail: "Not stubbed" });
     }),
   );
-  return { merges };
+  return { merges, dismissals };
 }
 
 const press = (key: string, shiftKey = false) => fireEvent.keyDown(document.body, { key, shiftKey });
@@ -566,5 +580,139 @@ describe("AnchorView", () => {
     await act(async () => new Promise((settle) => setTimeout(settle, 50)));
     expect(screen.queryByTestId("merge-headline")).toBeNull();
     expect(screen.queryByTestId("merge-progress-text")).toBeNull();
+  });
+});
+
+describe("Stored dismissals", () => {
+  const counted = (text: string) => expect(screen.getByTestId("candidate-count").textContent).toBe(text);
+  const chipLabel = () => screen.getByRole("group", { name: "Dismissed candidates" }).querySelector("button")?.textContent;
+
+  async function open(server: Server): Promise<ReturnType<typeof serve>> {
+    const served = serve(server);
+    window.history.replaceState(null, "", workbenchHash("anchor-a", "unknown"));
+    render(<Workbench status={status} />);
+    await waitFor(() => expect(screen.getByTestId("candidate-count").textContent).not.toBe("No candidates yet"));
+    return served;
+  }
+
+  // jsdom has no layout, so the virtual grid renders cards only when its scroller reports a size.
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1200);
+  });
+
+  const people = { "anchor-a": personOf("anchor-a", "Person A"), "anchor-b": personOf("anchor-b", "Person B") };
+  const showChip = () => fireEvent.click(screen.getByRole("button", { name: /dismissed$/ }));
+
+  it("hides stored dismissals and shows them dimmed from the chip", async () => {
+    await open({ people, candidates: { "anchor-a": result("anchor-a", ["c0", "c1", "c2"], ["c1"]) } });
+    counted("2 candidates");
+    expect(chipLabel()).toBe("1 dismissed");
+    expect(document.querySelectorAll(".opacity-35")).toHaveLength(0);
+
+    showChip();
+    counted("3 candidates");
+    expect(document.querySelectorAll(".opacity-35")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: /dismissed$/ }).getAttribute("aria-pressed")).toBe("true");
+
+    showChip();
+    counted("2 candidates");
+  });
+
+  it("counts only the stored dismissals that match a candidate of the result", async () => {
+    await open({ people, candidates: { "anchor-a": result("anchor-a", ["c0", "c1"], ["gone-person", "c1"]) } });
+    counted("1 candidate");
+    expect(chipLabel()).toBe("1 dismissed");
+  });
+
+  it("stores a dismissal with X and drops the card from the selection", async () => {
+    const { dismissals } = await open({ people, candidates: { "anchor-a": result("anchor-a", ["c0", "c1"]) } });
+    press("ArrowRight", true);
+    expect(screen.getByTestId("selected-count").textContent).toBe("1 selected");
+    press("x");
+    expect(dismissals).toEqual([{ path: "/api/dismissals", body: { anchor_id: "anchor-a", kind: "person", id: "c0" } }]);
+    counted("1 candidate");
+    expect(screen.getByTestId("selected-count").textContent).toBe("0 selected");
+    expect(chipLabel()).toBe("1 dismissed");
+    expect(screen.queryByTestId("dismiss-note")).toBeNull();
+  });
+
+  it("puts the card back and shows the error when the dismissal is refused", async () => {
+    await open({ people, candidates: { "anchor-a": result("anchor-a", ["c0", "c1"]) }, dismissAnswer: { code: 500, body: { detail: "state.db is read-only" } } });
+    press("ArrowRight");
+    press("x");
+    expect((await screen.findByTestId("dismiss-note")).textContent).toContain("The dismissal could not be saved: state.db is read-only");
+    counted("2 candidates");
+    expect(chipLabel()).toBe("0 dismissed");
+  });
+
+  it("clears a stored dismissal with X on a shown dismissed card", async () => {
+    const { dismissals } = await open({ people, candidates: { "anchor-a": result("anchor-a", ["c0", "c1"], ["c0"]) } });
+    showChip();
+    press("ArrowRight");
+    press("x");
+    expect(dismissals).toEqual([{ path: "/api/dismissals/clear", body: { anchor_id: "anchor-a", kind: "person", id: "c0" } }]);
+    expect(chipLabel()).toBe("0 dismissed");
+    expect(document.querySelectorAll(".opacity-35")).toHaveLength(0);
+  });
+
+  it("keeps a dismissal when clearing it is refused", async () => {
+    await open({ people, candidates: { "anchor-a": result("anchor-a", ["c0", "c1"], ["c0"]) }, dismissAnswer: { code: 500, body: { detail: "nope" } } });
+    showChip();
+    press("ArrowRight");
+    press("x");
+    expect((await screen.findByTestId("dismiss-note")).textContent).toContain("could not be cleared: nope");
+    expect(chipLabel()).toBe("1 dismissed");
+    expect(document.querySelectorAll(".opacity-35")).toHaveLength(1);
+  });
+
+  it("asks before clearing all, and clears only on the confirmation", async () => {
+    const { dismissals } = await open({ people, candidates: { "anchor-a": result("anchor-a", ["c0", "c1", "c2"], ["c0", "c2"]) } });
+    const clearAll = screen.getByRole("button", { name: "Clear all" });
+    expect((clearAll as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(clearAll);
+    expect(screen.getByRole("dialog", { name: "Clear all dismissals" })).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(dismissals).toEqual([]);
+    counted("1 candidate");
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear all dismissals" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(dismissals).toEqual([{ path: "/api/dismissals/clear-all", body: { anchor_id: "anchor-a" } }]);
+    counted("3 candidates");
+    expect(chipLabel()).toBe("0 dismissed");
+    expect((screen.getByRole("button", { name: "Clear all" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("keeps the dismissals and shows the error when clearing all is refused", async () => {
+    await open({ people, candidates: { "anchor-a": result("anchor-a", ["c0", "c1"], ["c0"]) }, dismissAnswer: { code: 500, body: { detail: "nope" } } });
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear all dismissals" }));
+    expect((await screen.findByTestId("dismiss-note")).textContent).toContain("could not be cleared: nope");
+    counted("1 candidate");
+    expect(chipLabel()).toBe("1 dismissed");
+  });
+
+  it("ignores a refused dismissal that answers after another anchor's result is on screen", async () => {
+    const refused = deferred<void>();
+    await open({
+      people,
+      candidates: { "anchor-a": result("anchor-a", ["c0", "c1"]), "anchor-b": result("anchor-b", ["c0", "c1"], ["c0"]) },
+      dismissAnswer: { code: 500, body: { detail: "late" }, after: refused.promise },
+    });
+    press("ArrowRight");
+    press("x");
+    counted("1 candidate");
+    showAnchor("anchor-b");
+    await waitFor(() => expect(shownAnchor("anchor-b")).not.toBeNull());
+    counted("1 candidate");
+
+    await act(async () => refused.resolve());
+    await act(async () => new Promise((settle) => setTimeout(settle, 20)));
+    counted("1 candidate");
+    expect(chipLabel()).toBe("1 dismissed");
+    expect(screen.queryByTestId("dismiss-note")).toBeNull();
   });
 });

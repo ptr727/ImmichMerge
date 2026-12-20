@@ -13,7 +13,7 @@ import psycopg
 from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from immich_people_merge import face_settings, get_version
@@ -61,7 +61,14 @@ from immich_people_merge.orientation import (
 from immich_people_merge.orientation_api import build_router
 from immich_people_merge.orientation_schedule import ScanSchedule
 from immich_people_merge.postgres_source import OwnerLookupError, PostgresSource
-from immich_people_merge.state import config_changes, record_settings_change
+from immich_people_merge.state import (
+    add_dismissal,
+    clear_dismissal,
+    clear_dismissals,
+    config_changes,
+    dismissed_for,
+    record_settings_change,
+)
 from immich_people_merge.tested_versions import TESTED_HIGHEST, TESTED_LOWEST, format_version, judge, write_refusal
 from immich_people_merge.undo import UNDO as MERGE_UNDO
 from immich_people_merge.undo import UndoManager
@@ -426,6 +433,24 @@ class MergeBody(BaseModel):
     anchor_id: str
     person_ids: list[str] = []
     face_ids: list[str] = []
+
+
+class DismissalBody(BaseModel):
+    """One dismissed candidate, or the pair to clear. A model, so a non-JSON content type is refused like a merge's."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    anchor_id: str = Field(min_length=1)
+    kind: Literal["person", "face"]
+    id: str = Field(min_length=1)
+
+
+class DismissalsBody(BaseModel):
+    """The anchor whose stored dismissals are all cleared."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    anchor_id: str = Field(min_length=1)
 
 
 class _AssetProxy:
@@ -851,6 +876,7 @@ def create_app(deps: Dependencies) -> FastAPI:
         except UnknownIdError as error:
             raise _not_found(error) from error
         result = searched.result
+        stored = dismissed_for(deps.env.config_dir, result.anchor_id)
         return {
             "anchor_id": result.anchor_id,
             "cap": result.cap,
@@ -860,6 +886,7 @@ def create_app(deps: Dependencies) -> FastAPI:
             "survivors": result.survivors,
             "seconds": result.seconds,
             "assignment_generation": searched.assignment_generation,
+            "dismissed": [{"kind": kind, "id": candidate_id} for kind, candidate_id in stored],
             "candidates": [
                 {
                     "kind": candidate.kind,
@@ -884,6 +911,27 @@ def create_app(deps: Dependencies) -> FastAPI:
                 for candidate in result.candidates
             ],
         }
+
+    def _checked(body: DismissalBody) -> DismissalBody:
+        if body.kind == "person" and body.id == body.anchor_id:
+            raise HTTPException(status_code=422, detail="A person cannot be dismissed as a candidate of itself")
+        return body
+
+    @app.post("/api/dismissals")
+    def add_dismissals(body: DismissalBody) -> dict[str, str]:  # pyright: ignore[reportUnusedFunction]
+        checked = _checked(body)
+        add_dismissal(deps.env.config_dir, checked.anchor_id, checked.kind, checked.id)
+        return {"anchor_id": checked.anchor_id, "kind": checked.kind, "id": checked.id}
+
+    @app.post("/api/dismissals/clear")
+    def clear_one_dismissal(body: DismissalBody) -> dict[str, str | int]:  # pyright: ignore[reportUnusedFunction]
+        checked = _checked(body)
+        cleared = clear_dismissal(deps.env.config_dir, checked.anchor_id, checked.kind, checked.id)
+        return {"anchor_id": checked.anchor_id, "kind": checked.kind, "id": checked.id, "cleared": cleared}
+
+    @app.post("/api/dismissals/clear-all")
+    def clear_all_dismissals(body: DismissalsBody) -> dict[str, int]:  # pyright: ignore[reportUnusedFunction]
+        return {"cleared": clear_dismissals(deps.env.config_dir, body.anchor_id)}
 
     @app.get("/api/assets/{asset_id}/faces")
     def get_asset_faces(asset_id: str) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]

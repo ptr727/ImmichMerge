@@ -352,14 +352,26 @@ An unreadable file keeps the last good settings.
 Each migration runs in one transaction with its version row.
 Migration 1 creates three tables, and migration 2 adds `mode`, `finished_at`, and `results_json` to `merge_journal`.
 Migration 3 adds `kind` to `merge_journal` and the Orientation tab's three tables (section 14, State and Routes).
+Migrations 4 to 6 belong to the Orientation tab too (section 14, State and Routes).
+Migration 7 adds the `dismissals` table.
 
 | Table | Columns |
 | --- | --- |
 | `merge_journal` | `id`, `created_at`, `anchor_person_id`, `payload_json`, `outcome`, `mode`, `finished_at`, `results_json`, `kind` |
 | `immich_config_changes` | `id`, `created_at`, `path`, `before_json`, `after_json`, `outcome` |
 | `settings_audit` | `id`, `created_at`, `before_json`, `after_json` |
+| `dismissals` | `id`, `created_at`, `anchor_person_id`, `candidate_kind`, `candidate_id` |
 
-Future dismissals and undo data are added here as later migrations.
+A dismissal is a pair of Immich ids, kept as they were when the user dismissed the card.
+`candidate_kind` is `person` or `face`, and the anchor, kind, and candidate are unique together.
+A merge deletes its source people, and an undo recreates each with a new id.
+Neither changes a stored pair.
+A pair whose person or face no longer exists matches nothing and is kept.
+A read never deletes a pair.
+A person pair holds both ways, so it hides the second person under the first, and the first under the second.
+A face pair is one-way, since a loose face is never an anchor.
+Clearing a person pair deletes it in both orientations.
+A dismissal is local state, so `dry_run`, the untested-version gate, and an active run do not apply to it.
 
 ### Compatibility Rules
 
@@ -675,7 +687,10 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `GET /api/people?q=&limit=&offset=&named=&hidden=&min_faces=&sort=` | `{total, people}` for people with at least one face, where `total` counts the filtered set and `people` is the page. `q` matches a name substring or an id prefix. `limit` is 1 to 500 with a default of 50, and `offset` is 0 or more. `named` is `named`, `unnamed`, or `all` (default). `hidden` is a bool that defaults to true and means hidden people are included. `min_faces` is 1 or more. `sort=name` (the default) puts named people first by name and then unnamed by face count. `sort=faces` is face count descending with ties by name. Any other value answers 422. Each person has `id`, `name`, `is_hidden`, `face_count`, and `thumbnail_face_id`, which is the feature face when Immich has one, else the first face. |
 | `GET /api/people/{id}` | One person of the same shape |
 | `GET /api/people/{id}/faces?near=&limit=` | `{person_id, total, faces}`, each face with `id`, `asset_id`, `box`, `image_width`, `image_height`, and `photo_date`. Faces are ordered by distance in time from `near`, else by date ascending. |
-| `GET /api/candidates?anchor=&cap=` | The engine's result for the anchor. `cap` defaults to `default_distance_cap` and an explicit one outside 0 to 1 answers 422. The document holds `anchor_id`, `cap`, `method`, `anchor_faces`, `candidate_faces`, `survivors`, `seconds`, `assignment_generation`, and `candidates`. Each is as in the candidate engine's output with ISO 8601 dates, including `in_cap_distances` and `known_companions`. |
+| `GET /api/candidates?anchor=&cap=` | The engine's result for the anchor. `cap` defaults to `default_distance_cap` and an explicit one outside 0 to 1 answers 422. The document holds `anchor_id`, `cap`, `method`, `anchor_faces`, `candidate_faces`, `survivors`, `seconds`, `assignment_generation`, `dismissed`, and `candidates`. `dismissed` lists `{kind, id}` for every stored dismissal of the anchor, people before faces. It is read from `state.db` on each request and never held with the cached result. A pair that matches no candidate is listed too. Each candidate is as in the candidate engine's output with ISO 8601 dates, including `in_cap_distances` and `known_companions`. |
+| `POST /api/dismissals` | Body `{anchor_id, kind, id}`, with `kind` `person` or `face`. Stores the dismissal, which is idempotent, and answers the entry. 422 for a person dismissed under itself, an empty id, an unknown kind, or an extra field. It never answers 404, since a stored pair may name a person that is gone. |
+| `POST /api/dismissals/clear` | The same body. Clears one dismissal, both orientations for a person, and answers the entry with `cleared`, the number of rows deleted. It is a POST rather than a DELETE with a body because the browser client sends JSON bodies on POST and PUT only. |
+| `POST /api/dismissals/clear-all` | Body `{anchor_id}`. Clears every pair that hides something under the anchor, which includes the person pairs stored the other way round, and answers `{cleared}`. |
 | `GET /api/assets/{id}/faces` | `{asset_id, photo_date, edited, edits_key, faces}`. `edited` says the verify views show the edited preview, which they do for any asset with an edit. `edits_key` is a fingerprint of the asset's edit list, empty for none. Each face has its box, image size, person id, name, and hidden flag. It has `box_edited` too, true for a box in the edited preview's space. And it has `view_box`, the box on the shown preview. That box is clipped to it and null where nothing is left. `view_width` and `view_height` give that preview's size (Images) |
 | `POST /api/merge` | Starts a merge run (Merge Flow). The body is the JSON model `{anchor_id, person_ids, face_ids}`, and the answer is 202 with the run's state document. 422 for an invalid request and 404 when the anchor is gone. 403 when a live request meets a key whose permissions Immich does not report, or an untested Immich version (Compatibility Rules item 6). 403 too when one with faces meets a key lacking `face.update`. 409 while a run of any kind is active, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails. |
 | `POST /api/merge/{run_id}/undo` | Body `{}`. Starts an undo of the live merge with that journal id (Undo Flow), and answers 202 with the undo run's state document, of kind `merge_undo`. 404 for an id that is not a merge, and 422 for a dry-run merge. 403 when a live undo meets an untested Immich version or a key whose permissions Immich does not report. 403 too for a key lacking `person.create`, `person.update`, `face.update`, or `person.delete`. 409 for an anchor that no longer exists or a merge that already has an undo. 409 too for an active run of any kind, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails, as for a merge. |
@@ -913,7 +928,8 @@ It starts no job, since every follow-up in the table above is a library-wide run
 4. **Clicking a card toggles its selection and focuses it.**
    Hovering previews it in the inspector after a short dwell.
    Moving the pointer from a card to the inspector must not change what the inspector shows.
-5. **Dismiss ("not this person") lasts for the session only** in version 1 and dims the card.
+5. **Dismiss ("not this person") is stored** in `state.db` for the anchor and the candidate, and hides the card in later sessions too.
+   A dismissed card is hidden by default, and a chip with the count shows them dimmed.
 6. **After a merge the grid removes the merged cards.**
    Closing the report refreshes the store and searches again for the anchor, since the anchor now has more faces and new candidates may exist.
    The merged ids leave the selection, and failed and not-attempted ones stay selected.
@@ -929,7 +945,7 @@ It starts no job, since every follow-up in the table above is a library-wide run
 | Space | Toggle selection |
 | Shift + arrows or click | Range select |
 | A | Select the focused band |
-| X | Dismiss |
+| X | Dismiss the candidate for this anchor, stored across sessions, or clear a shown dismissal |
 | Enter | Open the lightbox |
 | Z | Toggle zoom between face and whole photo |
 | M | Open the merge confirmation |
@@ -996,9 +1012,17 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
 - **A focused card that the slider hides** keeps the inspector on its last card and makes Space, X, A, and Enter do nothing.
   The next arrow key moves focus to the nearest visible card.
 - **The hover dwell** starts only on a pointer that moved, so scrolling under a resting pointer does not swap the inspector.
-- **Dismissed cards** are dimmed, cannot be selected, and drop out of the selection.
-  X on a dismissed card restores it.
-  Dismissals and selections belong to one result and are dropped when a new result arrives, including a return to an earlier anchor.
+- **Dismissed cards** are hidden by default and drop out of the selection.
+  The "N dismissed" chip in the filter row counts the candidates of the held result that are dismissed, and shows them dimmed and unselectable.
+  The stored pairs that match no candidate of the result are left out of the count.
+  X stores the dismissal for the anchor, and X on a shown dismissed card clears it.
+  The card changes at once, and a refused request puts it back and shows the error above the grid.
+  A dismissal that answers after another result is on screen changes nothing there.
+  Hiding a card moves the focus to its neighbor.
+  "Clear all" sits beside the chip and is enabled while the count is above 0.
+  It asks first, and then clears every stored dismissal of the anchor, the unmatched ones too.
+  Dismissals arrive with each result.
+  Selections belong to one result and are dropped when a new result arrives, including a return to an earlier anchor.
 - **The inspector** shows the hovered card after a 300 ms dwell, else the focused card.
   Leaving a card cancels a pending dwell and keeps what is shown, so moving to the inspector changes nothing.
   Focus changes clear the preview.
@@ -1538,12 +1562,13 @@ No other operating system is required.
 ## 10. Future Features
 
 Each entry links its issue.
-Undo is built, and the others are planned.
+Undo and persistent dismissals are built, and the others are planned.
 
 - **Undo for merges** ([#294](https://github.com/ptr727/ImmichPeopleMerge/issues/294)).
   Built in version 0.2, and described under Undo Flow in section 7.
 - **Persistent "not this person"** ([#295](https://github.com/ptr727/ImmichPeopleMerge/issues/295)).
-  Store rejected anchor and candidate pairs in `state.db` so they stay hidden across sessions.
+  Built, and described under Behavior Rules and Workbench Behavior Decisions in section 7.
+  The pairs are stored in `state.db` by Immich id and hold both ways between two people.
 - **Unnamed duplicate groups** ([#296](https://github.com/ptr727/ImmichPeopleMerge/issues/296)).
   A mode with no anchor that groups unnamed people resembling each other.
   A stranger split into many clusters is then merged or hidden in one action.

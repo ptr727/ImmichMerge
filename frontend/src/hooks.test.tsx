@@ -5,7 +5,7 @@ import { DEFAULT_PEOPLE_QUERY, PEOPLE_PAGE } from "./people";
 import type { CandidatesResponse, PeopleQuery, Person } from "./types";
 
 function response(anchor: string): CandidatesResponse {
-  return { anchor_id: anchor, cap: 0.6, method: "exact", anchor_faces: 1, candidate_faces: 0, survivors: 0, seconds: 0, assignment_generation: 0, candidates: [] };
+  return { anchor_id: anchor, cap: 0.6, method: "exact", anchor_faces: 1, candidate_faces: 0, survivors: 0, seconds: 0, assignment_generation: 0, dismissed: [], candidates: [] };
 }
 
 afterEach(() => {

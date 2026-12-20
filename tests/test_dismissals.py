@@ -1,0 +1,228 @@
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+from support import library_stub, make_app
+from synthetic import Corpus
+
+from immich_people_merge.state import (
+    MIGRATIONS,
+    add_dismissal,
+    clear_dismissal,
+    clear_dismissals,
+    dismissed_for,
+    open_state,
+)
+
+
+def test_migration_adds_the_dismissals_table(tmp_path: Path) -> None:
+    with closing(open_state(tmp_path)) as conn:
+        columns = [row[1] for row in conn.execute("PRAGMA table_info(dismissals)")]
+        versions = [row[0] for row in conn.execute("SELECT version FROM schema_version")]
+    assert columns == ["id", "created_at", "anchor_person_id", "candidate_kind", "candidate_id"]
+    assert versions == list(range(1, len(MIGRATIONS) + 1))
+
+
+def test_migration_upgrades_a_database_one_version_behind(tmp_path: Path) -> None:
+    conn = sqlite3.connect(tmp_path / "state.db")
+    conn.execute("CREATE TABLE schema_version (version INTEGER NOT NULL)")
+    for version, script in enumerate(MIGRATIONS[:-1], start=1):
+        conn.executescript(f"BEGIN;{script}INSERT INTO schema_version (version) VALUES ({version});COMMIT;")
+    conn.close()
+    with closing(open_state(tmp_path)) as upgraded:
+        assert upgraded.execute("SELECT COUNT(*) FROM dismissals").fetchone()[0] == 0
+        assert upgraded.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == len(MIGRATIONS)
+
+
+INSERT_ROW = "INSERT INTO dismissals (created_at, anchor_person_id, candidate_kind, candidate_id) VALUES (?, ?, ?, ?)"
+
+
+def test_the_table_refuses_an_unknown_kind_and_a_duplicate_pair(tmp_path: Path) -> None:
+    with closing(open_state(tmp_path)) as conn:
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(INSERT_ROW, ("t", "a", "asset", "x"))
+        conn.execute(INSERT_ROW, ("t", "a", "face", "x"))
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(INSERT_ROW, ("u", "a", "face", "x"))
+
+
+def test_adding_a_pair_twice_stores_one_row(tmp_path: Path) -> None:
+    add_dismissal(tmp_path, "a", "person", "b")
+    add_dismissal(tmp_path, "a", "person", "b")
+    with closing(open_state(tmp_path)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM dismissals").fetchone()[0] == 1
+
+
+def test_a_person_dismissal_holds_both_ways(tmp_path: Path) -> None:
+    add_dismissal(tmp_path, "a", "person", "b")
+    assert dismissed_for(tmp_path, "a") == [("person", "b")]
+    assert dismissed_for(tmp_path, "b") == [("person", "a")]
+    assert dismissed_for(tmp_path, "c") == []
+
+
+def test_a_face_dismissal_is_one_way(tmp_path: Path) -> None:
+    add_dismissal(tmp_path, "a", "face", "f1")
+    assert dismissed_for(tmp_path, "a") == [("face", "f1")]
+    assert dismissed_for(tmp_path, "f1") == []
+
+
+def test_a_read_lists_people_before_faces_in_id_order(tmp_path: Path) -> None:
+    add_dismissal(tmp_path, "a", "face", "f2")
+    add_dismissal(tmp_path, "a", "person", "z")
+    add_dismissal(tmp_path, "a", "face", "f1")
+    add_dismissal(tmp_path, "m", "person", "a")
+    assert dismissed_for(tmp_path, "a") == [("person", "m"), ("person", "z"), ("face", "f1"), ("face", "f2")]
+
+
+def test_clearing_a_person_deletes_both_orientations(tmp_path: Path) -> None:
+    add_dismissal(tmp_path, "a", "person", "b")
+    add_dismissal(tmp_path, "b", "person", "a")
+    add_dismissal(tmp_path, "a", "person", "c")
+    assert clear_dismissal(tmp_path, "a", "person", "b") == 2
+    assert dismissed_for(tmp_path, "a") == [("person", "c")]
+    assert dismissed_for(tmp_path, "b") == []
+    assert clear_dismissal(tmp_path, "b", "person", "a") == 0
+
+
+def test_clearing_from_the_dismissed_side_clears_the_stored_row(tmp_path: Path) -> None:
+    add_dismissal(tmp_path, "a", "person", "b")
+    assert clear_dismissal(tmp_path, "b", "person", "a") == 1
+    assert dismissed_for(tmp_path, "a") == []
+
+
+def test_clearing_a_face_leaves_a_person_with_the_same_id(tmp_path: Path) -> None:
+    add_dismissal(tmp_path, "a", "face", "x")
+    add_dismissal(tmp_path, "a", "person", "x")
+    assert clear_dismissal(tmp_path, "a", "face", "x") == 1
+    assert dismissed_for(tmp_path, "a") == [("person", "x")]
+
+
+def test_clear_all_removes_every_row_that_hides_something_under_the_anchor(tmp_path: Path) -> None:
+    add_dismissal(tmp_path, "a", "person", "b")
+    add_dismissal(tmp_path, "a", "face", "f1")
+    add_dismissal(tmp_path, "c", "person", "a")
+    add_dismissal(tmp_path, "c", "face", "a")
+    add_dismissal(tmp_path, "c", "person", "d")
+    assert clear_dismissals(tmp_path, "a") == 3
+    assert dismissed_for(tmp_path, "a") == []
+    assert dismissed_for(tmp_path, "c") == [("person", "d"), ("face", "a")]
+    assert dismissed_for(tmp_path, "b") == []
+
+
+def test_a_pair_naming_a_missing_person_is_kept_and_read_unchanged(tmp_path: Path) -> None:
+    add_dismissal(tmp_path, "gone-anchor", "person", "gone-person")
+    for _ in range(2):
+        assert dismissed_for(tmp_path, "gone-anchor") == [("person", "gone-person")]
+    with closing(open_state(tmp_path)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM dismissals").fetchone()[0] == 1
+
+
+def candidates_of(client: object, anchor: str) -> dict[str, object]:
+    return client.get("/api/candidates", params={"anchor": anchor, "cap": 0.6}).json()  # type: ignore[attr-defined]
+
+
+def test_the_candidates_answer_lists_the_stored_dismissals(tmp_path: Path, corpus: Corpus) -> None:
+    client, _ = make_app(tmp_path, library_stub(corpus))
+    anchor = corpus.largest_person[0]
+    assert candidates_of(client, anchor)["dismissed"] == []
+    response = client.post("/api/dismissals", json={"anchor_id": anchor, "kind": "face", "id": "face-1"})
+    assert response.status_code == 200
+    assert response.json() == {"anchor_id": anchor, "kind": "face", "id": "face-1"}
+    assert candidates_of(client, anchor)["dismissed"] == [{"kind": "face", "id": "face-1"}]
+
+
+def test_a_dismissal_after_a_cached_search_shows_on_the_next_request(tmp_path: Path, corpus: Corpus) -> None:
+    client, _ = make_app(tmp_path, library_stub(corpus))
+    anchor = corpus.largest_person[0]
+    first = candidates_of(client, anchor)
+    other = next(row for row in first["candidates"] if row["kind"] == "person")  # type: ignore[attr-defined]
+    client.post("/api/dismissals", json={"anchor_id": anchor, "kind": "person", "id": other["person_id"]})
+    second = candidates_of(client, anchor)
+    assert second["dismissed"] == [{"kind": "person", "id": other["person_id"]}]
+    assert second["candidates"] == first["candidates"]
+    other_anchor = candidates_of(client, other["person_id"])
+    assert other_anchor["dismissed"] == [{"kind": "person", "id": anchor}]
+
+
+def test_clear_removes_a_person_pair_both_ways(tmp_path: Path, corpus: Corpus) -> None:
+    client, _ = make_app(tmp_path, library_stub(corpus))
+    anchor = corpus.largest_person[0]
+    other = corpus.largest_person[1]
+    client.post("/api/dismissals", json={"anchor_id": anchor, "kind": "person", "id": other})
+    client.post("/api/dismissals", json={"anchor_id": other, "kind": "person", "id": anchor})
+    response = client.post("/api/dismissals/clear", json={"anchor_id": anchor, "kind": "person", "id": other})
+    assert response.status_code == 200
+    assert response.json()["cleared"] == 2
+    assert candidates_of(client, anchor)["dismissed"] == []
+    assert candidates_of(client, other)["dismissed"] == []
+
+
+def test_clear_all_answers_the_count(tmp_path: Path, corpus: Corpus) -> None:
+    client, _ = make_app(tmp_path, library_stub(corpus))
+    anchor = corpus.largest_person[0]
+    client.post("/api/dismissals", json={"anchor_id": anchor, "kind": "face", "id": "face-1"})
+    client.post("/api/dismissals", json={"anchor_id": anchor, "kind": "person", "id": "person-x"})
+    response = client.post("/api/dismissals/clear-all", json={"anchor_id": anchor})
+    assert response.status_code == 200
+    assert response.json() == {"cleared": 2}
+    assert candidates_of(client, anchor)["dismissed"] == []
+    assert client.post("/api/dismissals/clear-all", json={"anchor_id": anchor}).json() == {"cleared": 0}
+
+
+def test_a_stale_pair_is_ignored_by_the_search_and_kept(tmp_path: Path, corpus: Corpus) -> None:
+    client, _ = make_app(tmp_path, library_stub(corpus))
+    anchor = corpus.largest_person[0]
+    client.post("/api/dismissals", json={"anchor_id": anchor, "kind": "person", "id": "no-such-person"})
+    body = candidates_of(client, anchor)
+    assert body["dismissed"] == [{"kind": "person", "id": "no-such-person"}]
+    assert "no-such-person" not in {row["id"] for row in body["candidates"]}  # type: ignore[attr-defined]
+    with closing(open_state(tmp_path / "cfg")) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM dismissals").fetchone()[0] == 1
+
+
+def test_a_person_cannot_be_dismissed_as_its_own_candidate(tmp_path: Path, corpus: Corpus) -> None:
+    client, _ = make_app(tmp_path, library_stub(corpus))
+    anchor = corpus.largest_person[0]
+    for route in ("/api/dismissals", "/api/dismissals/clear"):
+        response = client.post(route, json={"anchor_id": anchor, "kind": "person", "id": anchor})
+        assert response.status_code == 422
+    assert client.post("/api/dismissals", json={"anchor_id": anchor, "kind": "face", "id": anchor}).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"anchor_id": "a", "kind": "asset", "id": "x"},
+        {"anchor_id": "", "kind": "face", "id": "x"},
+        {"anchor_id": "a", "kind": "face", "id": ""},
+        {"anchor_id": "a", "kind": "face"},
+        {"anchor_id": "a", "kind": "face", "id": "x", "extra": 1},
+    ],
+)
+def test_a_malformed_body_answers_422(tmp_path: Path, corpus: Corpus, body: dict[str, object]) -> None:
+    client, _ = make_app(tmp_path, library_stub(corpus))
+    assert client.post("/api/dismissals", json=body).status_code == 422
+
+
+def test_a_non_json_body_is_refused(tmp_path: Path, corpus: Corpus) -> None:
+    client, _ = make_app(tmp_path, library_stub(corpus))
+    response = client.post(
+        "/api/dismissals",
+        content="anchor_id=a&kind=face&id=x",
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    assert response.status_code == 422
+    assert (
+        client.post(
+            "/api/dismissals/clear-all", content="anchor_id=a", headers={"Content-Type": "text/plain"}
+        ).status_code
+        == 422
+    )
+
+
+def test_a_dismissal_ignores_dry_run_and_works_with_no_key(tmp_path: Path, corpus: Corpus) -> None:
+    client, _ = make_app(tmp_path, library_stub(corpus), api_key=None, immich_url=None)
+    anchor = corpus.largest_person[0]
+    assert client.post("/api/dismissals", json={"anchor_id": anchor, "kind": "face", "id": "face-1"}).status_code == 200
+    assert client.post("/api/dismissals/clear-all", json={"anchor_id": anchor}).json() == {"cleared": 1}
