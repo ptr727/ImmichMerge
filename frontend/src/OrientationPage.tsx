@@ -358,7 +358,12 @@ export function OrientationSources({ onChanged }: SourcesProps) {
           onEscape={closeDialog}
           footer={
             <>
-              <button type="button" className={buttonClass} title="Close this dialog without searching (Esc)" onClick={closeDialog}>
+              <button
+                type="button"
+                className={buttonClass}
+                title={busy ? "Close this dialog and stop waiting. The search may still finish on the server and add suspects (Esc)" : "Close this dialog without searching (Esc)"}
+                onClick={closeDialog}
+              >
                 Cancel
               </button>
               <button
@@ -1030,7 +1035,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
                   runActive
                     ? "An apply or undo run is active"
                     : busyIds.size > 0
-                      ? "A card is still settling a dismiss or restore"
+                      ? "A card is still settling a dismiss, restore, or unpair"
                       : "Accept the proposed turn of every pending CLIP suspect at or above a confidence you set. Nothing is sent until you apply."
                 }
                 onClick={() => setBulk(true)}

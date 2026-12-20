@@ -49,6 +49,11 @@ interface CardProps {
   onFocus: (index: number) => void;
 }
 
+export const cardTitle = (dismissed: boolean): string =>
+  `Select or unselect this candidate for the merge (Space), or select a range with Shift. ${
+    dismissed ? "X clears its dismissal." : "X dismisses it."
+  } Nothing is sent to Immich until you merge.`;
+
 const Card = memo(function Card(props: CardProps) {
   const { candidate, index, size, image, compact, sort, footerBound, selected, dismissed, focused } = props;
   const named = isNamed(candidate);
@@ -63,7 +68,7 @@ const Card = memo(function Card(props: CardProps) {
       data-selected={selected}
       aria-selected={selected}
       aria-label={describeCandidate(candidate)}
-      title={`Select or unselect this candidate for the merge (Space), or select a range with Shift. X dismisses it. Nothing is sent to Immich until you merge.`}
+      title={cardTitle(dismissed)}
       tabIndex={focused ? 0 : -1}
       style={{ width: size, height: size }}
       onClick={(event) => props.onClick(index, event.shiftKey)}

@@ -550,6 +550,7 @@ export function RunPanel({ run, externalUrl, onState, onClose }: PanelProps) {
                     href={link}
                     target="_blank"
                     rel="noreferrer"
+                    title="Open this photo in Immich, in a new tab"
                     className="shrink-0 rounded px-1 text-xs font-medium text-accent hover:underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
                   >
                     Open in Immich

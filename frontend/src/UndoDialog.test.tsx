@@ -166,7 +166,7 @@ describe("UndoDialog", () => {
     render(<UndoDialog merge={null} initialRun={running} onClose={onClose} />);
     expect(screen.getByTestId("undo-progress-text").textContent).toBe("Undoing: 1 of 2 people, 4 of 10 faces, 0 of 1 loose face");
     expect(screen.getByTestId("undo-progress-bar").getAttribute("aria-valuenow")).toBe("36");
-    expect(screen.getByText(/cannot be undone again from this tool/)).toBeTruthy();
+    expect(screen.getByText(/Once it has restored anything, this merge cannot be undone again from this tool/)).toBeTruthy();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).not.toHaveBeenCalled();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Stop after this step" })));
@@ -323,8 +323,17 @@ describe("UndoDialog", () => {
     unmount();
     const running: UndoRun = { ...done, state: "running", outcome: null };
     const { unmount: again } = render(<UndoDialog merge={null} initialRun={running} onClose={vi.fn()} />);
-    expect(screen.getByRole("button", { name: "Stop after this step" }).getAttribute("title")).toContain("cannot be undone again from this tool");
+    expect(screen.getByRole("button", { name: "Stop after this step" }).getAttribute("title")).toBe(
+      "Stop the undo after the person or face group in progress. Once it has restored anything, this merge cannot be undone again from this tool.",
+    );
     again();
+    const simulated = render(<UndoDialog merge={null} initialRun={{ ...running, mode: "dry_run" }} onClose={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Stop after this step" }).getAttribute("title")).toBe(
+      "Stop this simulated undo after the person or face group in progress. Nothing is sent to Immich, so stopping changes nothing.",
+    );
+    expect(screen.getByText(/Nothing is sent to Immich, so stopping changes nothing\.$/)).toBeTruthy();
+    expect(screen.queryByText(/cannot be undone again/)).toBeNull();
+    simulated.unmount();
     render(<UndoDialog merge={null} initialRun={done} onClose={vi.fn()} />);
     expect(screen.getByRole("button", { name: "Close" }).getAttribute("title")).toBe("Close this report (Esc)");
   });

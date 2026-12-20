@@ -100,12 +100,20 @@ function Progress({ run, onState }: { run: UndoRun; onState: (run: UndoRun) => v
       onState={onState}
       title={run.mode === "dry_run" ? "Simulating undo" : "Undoing merge"}
       stopLabel="Stop after this step"
-      stopTitle="Stop this undo after the person or face group in progress. A stopped undo cannot be undone again from this tool."
+      stopTitle={
+        run.mode === "dry_run"
+          ? "Stop this simulated undo after the person or face group in progress. Nothing is sent to Immich, so stopping changes nothing."
+          : "Stop the undo after the person or face group in progress. Once it has restored anything, this merge cannot be undone again from this tool."
+      }
       testPrefix="undo"
       label="Undo progress"
       text={undoProgressText(run)}
       fraction={undoFraction(run)}
-      note="The undo keeps running if this page is closed. Stopping ends it after the person or face group in progress. A stopped undo ends this merge's undo, and it cannot be undone again from this tool."
+      note={
+        run.mode === "dry_run"
+          ? "The undo keeps running if this page is closed. Stopping ends it after the person or face group in progress. Nothing is sent to Immich, so stopping changes nothing."
+          : "The undo keeps running if this page is closed. Stopping ends it after the person or face group in progress. Once it has restored anything, this merge cannot be undone again from this tool."
+      }
     />
   );
 }

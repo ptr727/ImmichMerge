@@ -1,6 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import BulkAccept from "./BulkAccept";
+import { cardTitle } from "./CandidateGrid";
 import { Chip, Segmented } from "./controls";
 import MergeBanner from "./MergeBanner";
 import { confirmTitle } from "./merge";
@@ -78,6 +79,15 @@ describe("BulkAccept", () => {
     expect(screen.getByRole("button", { name: /^Accept all proposed turns at or above 90%$/ }).getAttribute("title")).toBe(
       "Add these turns to the accepted ones. Nothing is sent to Immich until you apply them.",
     );
+  });
+});
+
+describe("cardTitle", () => {
+  it("says X dismisses a candidate, and X clears the dismissal of a dismissed one", () => {
+    expect(cardTitle(false)).toContain("X dismisses it.");
+    expect(cardTitle(false)).not.toContain("clears");
+    expect(cardTitle(true)).toContain("X clears its dismissal.");
+    expect(cardTitle(true)).not.toContain("dismisses");
   });
 });
 
