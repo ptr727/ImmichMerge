@@ -687,8 +687,9 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   );
 
   // Accept does what the card's pick calls for.
-  // The current picture keeps the photo as is, which dismisses the suspect at once, a turn is queued or taken out of the
-  // queue, and a dismissed suspect is restored.
+  // The current picture keeps the photo as is, which dismisses the suspect at once.
+  // A picked turn is queued, or taken out of the queue when it is already queued.
+  // A dismissed suspect is restored.
   const onAccept = useCallback(
     (suspect: Suspect) => {
       if (refusedWhileBusy(suspect)) return;
