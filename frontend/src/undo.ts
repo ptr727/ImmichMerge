@@ -10,6 +10,8 @@ export function isUndoable(run: MergeRun): boolean {
 export interface UndoScope {
   people: number;
   faces: number;
+  anchorName: boolean;
+  anchorHidden: boolean;
 }
 
 export const isUnverified = (error: string): boolean => error.startsWith("unverified");
@@ -19,9 +21,18 @@ export function undoScope(run: MergeRun): UndoScope {
   const planned = new Map<string, MergeKind>();
   for (const item of [...run.merged, ...(run.in_flight ?? []), ...failed]) planned.set(item.id, item.kind);
   const kinds = [...planned.values()];
+  const update = run.anchor_update ?? undefined;
+  const reached =
+    update !== undefined &&
+    (update.status === "sent" ||
+      update.status === "unverified" ||
+      (update.status === "pending" && (run.in_flight ?? []).some((item) => item.kind === "anchor")));
+  const sent = reached ? (update?.sent ?? {}) : {};
   return {
     people: kinds.filter((kind) => kind === "person").length,
     faces: kinds.filter((kind) => kind === "face").length,
+    anchorName: Boolean(sent.name),
+    anchorHidden: Boolean(sent.hide),
   };
 }
 
@@ -43,6 +54,8 @@ export function scopeText(scope: UndoScope): string {
   const parts = [
     scope.people > 0 ? `recreate up to ${plural(scope.people, "person", "people")} and move their faces back` : null,
     scope.faces > 0 ? `return up to ${plural(scope.faces, "loose face", "loose faces")} to unassigned` : null,
+    scope.anchorName ? "clear the name it gave the target, if the target still has it" : null,
+    scope.anchorHidden ? "unhide the target, if it is still hidden" : null,
   ].filter((part) => part !== null);
   return parts.length === 0 ? "change nothing the merge recorded" : parts.join(" and ");
 }

@@ -450,6 +450,8 @@ class MergeBody(BaseModel):
     anchor_id: str
     person_ids: list[str] = []
     face_ids: list[str] = []
+    name: str | None = None
+    hide: bool = False
 
 
 class DismissalBody(BaseModel):
@@ -845,7 +847,7 @@ def create_app(deps: Dependencies) -> FastAPI:
     @app.post("/api/merge", status_code=202)
     def start_merge(body: MergeBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         try:
-            return merges.start(body.anchor_id, body.person_ids, body.face_ids)
+            return merges.start(body.anchor_id, body.person_ids, body.face_ids, body.name, hide=body.hide)
         except RunRefused as error:
             raise HTTPException(status_code=error.status, detail=error.detail) from error
 

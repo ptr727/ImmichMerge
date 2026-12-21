@@ -89,8 +89,8 @@ describe("isUndoable", () => {
   });
 
   it("counts the people and loose faces the merge moved", () => {
-    expect(undoScope(merge)).toEqual({ people: 2, faces: 1 });
-    expect(undoScope({ ...merge, merged: [] })).toEqual({ people: 0, faces: 0 });
+    expect(undoScope(merge)).toEqual({ people: 2, faces: 1, anchorName: false, anchorHidden: false });
+    expect(undoScope({ ...merge, merged: [] })).toEqual({ people: 0, faces: 0, anchorName: false, anchorHidden: false });
   });
 
   it("counts people and faces in flight or failed as unverified too, once each", () => {
@@ -106,7 +106,22 @@ describe("isUndoable", () => {
         { id: "f2", kind: "face", error: "Immich answered HTTP 400" },
       ],
     };
-    expect(undoScope(run)).toEqual({ people: 2, faces: 1 });
+    expect(undoScope(run)).toEqual({ people: 2, faces: 1, anchorName: false, anchorHidden: false });
+  });
+
+  it("counts the anchor name and hide the run sent, and nothing where none took effect or none was recorded", () => {
+    const update = { name: "Alex", hide: true, status: "sent" as const, sent: { name: "Alex", hide: true } };
+    const only: MergeRun = { ...merge, merged: [], anchor_update: update };
+    expect(undoScope(only)).toEqual({ people: 0, faces: 0, anchorName: true, anchorHidden: true });
+    expect(undoScope({ ...only, anchor_update: { ...update, sent: { hide: true } } })).toEqual({
+      people: 0,
+      faces: 0,
+      anchorName: false,
+      anchorHidden: true,
+    });
+    expect(undoScope({ ...only, anchor_update: { ...update, sent: undefined } }).anchorName).toBe(false);
+    expect(undoScope({ ...only, anchor_update: { ...update, status: "unverified", sent: null } }).anchorName).toBe(false);
+    expect(undoScope({ ...only, anchor_update: { ...update, status: "failed" } }).anchorHidden).toBe(false);
   });
 
   it("plans every failed person whatever its error, and a failed face only when unverified", () => {
@@ -118,7 +133,7 @@ describe("isUndoable", () => {
         { id: "f3", kind: "face", error: "verification failed: the face is not on the anchor" },
       ],
     };
-    expect(undoScope(run)).toEqual({ people: 1, faces: 0 });
+    expect(undoScope(run)).toEqual({ people: 1, faces: 0, anchorName: false, anchorHidden: false });
   });
 
   it("reads an error as unverified by its prefix", () => {
@@ -129,10 +144,13 @@ describe("isUndoable", () => {
 
 describe("the confirmation text", () => {
   it("names the counts, and says nothing was recorded for an empty scope", () => {
-    expect(scopeText({ people: 2, faces: 1 })).toBe("recreate up to 2 people and move their faces back and return up to 1 loose face to unassigned");
-    expect(scopeText({ people: 1, faces: 0 })).toBe("recreate up to 1 person and move their faces back");
-    expect(scopeText({ people: 0, faces: 3 })).toBe("return up to 3 loose faces to unassigned");
-    expect(scopeText({ people: 0, faces: 0 })).toBe("change nothing the merge recorded");
+    expect(scopeText({ people: 2, faces: 1, anchorName: false, anchorHidden: false })).toBe("recreate up to 2 people and move their faces back and return up to 1 loose face to unassigned");
+    expect(scopeText({ people: 1, faces: 0, anchorName: false, anchorHidden: false })).toBe("recreate up to 1 person and move their faces back");
+    expect(scopeText({ people: 0, faces: 0, anchorName: true, anchorHidden: true })).toBe(
+      "clear the name it gave the target, if the target still has it and unhide the target, if it is still hidden",
+    );
+    expect(scopeText({ people: 0, faces: 3, anchorName: false, anchorHidden: false })).toBe("return up to 3 loose faces to unassigned");
+    expect(scopeText({ people: 0, faces: 0, anchorName: false, anchorHidden: false })).toBe("change nothing the merge recorded");
   });
 
   it("lists what an older journal could not record", () => {

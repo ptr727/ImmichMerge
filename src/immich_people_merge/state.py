@@ -275,9 +275,21 @@ def sweep_merge(
     """A merge row keeps its `in_flight` chunk, which may have reached Immich.
 
     It gains an `unsent` list of the payload's people and faces that were neither sent nor settled.
+    A `pending` anchor update is settled too.
+    It is `unverified` where the update was in flight, which may have reached Immich, and `not_attempted` otherwise.
+    A dry run sends nothing, so its in-flight update settles as `would_send` instead.
     """
     buckets = ("merged", "failed", "not_attempted", "in_flight")
-    return {**results, "unsent": unsent_ids(payload, results, buckets)}
+    swept = {**results, "unsent": unsent_ids(payload, results, buckets)}
+    update: dict[str, Any] | None = results.get("anchor_update")
+    if update is not None and update.get("status") == "pending":
+        flying = any(item.get("kind") == "anchor" for item in results.get("in_flight", []))
+        if flying and payload.get("mode") == "dry_run":
+            status = "would_send"
+        else:
+            status = "unverified" if flying else "not_attempted"
+        swept["anchor_update"] = {**update, "status": status}
+    return swept
 
 
 def interrupt_open_merges(config_dir: Path, sweeps: Mapping[str, SweepHook] | None = None) -> int:
@@ -361,13 +373,20 @@ def undo_wrote(results: dict[str, Any]) -> bool:
     """Whether an undo run's results record a write that may have reached Immich.
 
     That is a restored person, a holding person, a face moved, anything in flight, or a write that failed unverified.
+    It is also an anchor field that was restored, which an undo of a merge that moved nothing can still write.
     A run that wrote nothing, such as one stopped before its first write, left the merge as it was.
     """
     holding: dict[str, Any] = results.get("holding", {})
     done: dict[str, int] = results.get("done", {})
     unverified = any(is_unverified(entry) for entry in results.get("failed", []))
+    anchor_restored = any(status == "restored" for status in results.get("anchor", {}).values())
     return bool(
-        results.get("restored") or results.get("in_flight") or holding.get("id") or any(done.values()) or unverified
+        results.get("restored")
+        or results.get("in_flight")
+        or holding.get("id")
+        or any(done.values())
+        or unverified
+        or anchor_restored
     )
 
 

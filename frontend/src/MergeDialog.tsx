@@ -10,6 +10,7 @@ import {
   detectionWarning,
   formatCount,
   activeRunName,
+  anchorUpdateText,
   headline,
   isHeldRun,
   isRunning,
@@ -25,7 +26,7 @@ import {
   type MergeModeInfo,
 } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
-import type { ActiveRun, Candidate, DetectionState, MergeRun, OtherRun, RunPerson } from "./types";
+import type { ActiveRun, Candidate, DetectionState, MergeKind, MergeRun, OtherRun, RunPerson } from "./types";
 import UndoDialog from "./UndoDialog";
 import { isUndoable } from "./undo";
 import { ROW_HEIGHT, RowList, RunProgress } from "./RunParts";
@@ -207,7 +208,7 @@ function Progress({ run, onState }: { run: MergeRun; onState: (run: MergeRun) =>
 
 interface Item {
   id: string;
-  kind: "person" | "face";
+  kind: MergeKind;
   detail: string | null;
 }
 
@@ -247,6 +248,7 @@ function Report({ run, lookup, onClose, onUndo }: { run: MergeRun; lookup: Reado
   const notAttempted = run.not_attempted.map((item) => ({ id: item.id, kind: item.kind, detail: reasonText(item.reason) }));
   const inFlight = (run.in_flight ?? []).map((item) => ({ ...item, detail: null }));
   const unsent = (run.unsent ?? []).map((item) => ({ ...item, detail: null }));
+  const anchorUpdate = anchorUpdateText(run);
   const tone = good ? "bg-ok-bg text-ok-fg" : "bg-warn-bg text-warn-fg";
   return (
     <Modal
@@ -289,6 +291,11 @@ function Report({ run, lookup, onClose, onUndo }: { run: MergeRun; lookup: Reado
       <ItemList title="Not attempted" items={notAttempted} lookup={lookup} recorded={run.people} testId="report-not-attempted" />
       {inFlight.length > 0 && <ItemList title={run.mode === "dry_run" ? "In flight when interrupted" : "May already be merged in Immich"} items={inFlight} lookup={lookup} recorded={run.people} testId="report-in-flight" />}
       {unsent.length > 0 && <ItemList title="Not sent to Immich" items={unsent} lookup={lookup} recorded={run.people} testId="report-unsent" />}
+      {anchorUpdate !== null && (
+        <p className="text-xs text-muted" data-testid="report-anchor-update">
+          {anchorUpdate}
+        </p>
+      )}
       <p className="text-xs text-muted" data-testid="report-journal">
         Journal entry {run.journal_id}
       </p>

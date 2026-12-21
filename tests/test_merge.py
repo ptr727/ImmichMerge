@@ -1057,6 +1057,7 @@ def test_initial_results_and_a_runs_results_differ_only_by_the_in_flight_key(tmp
         "failed",
         "not_attempted",
         "error",
+        "anchor_update",
         "in_flight",
     ]
     assert initial["chunk"] == {"index": 0, "count": 2}

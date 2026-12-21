@@ -81,6 +81,16 @@ describe("the merge report", () => {
     expect(screen.queryByTestId("undo-limits")).toBeNull();
   });
 
+  it("says an update-only merge will clear the name and unhide the target", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const update = { name: "Alex", hide: true, status: "sent" as const, sent: { name: "Alex", hide: true } };
+    render(<MergeDialog confirm={null} initialRun={{ ...merge, merged: [], anchor_update: update }} readOnly lookup={new Map()} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("undo-open"));
+    const text = screen.getByTestId("undo-summary").textContent ?? "";
+    expect(text).toContain("clear the name it gave the target, if the target still has it and unhide the target, if it is still hidden");
+    expect(text).not.toContain("change nothing");
+  });
+
   it("names what a version 1 journal cannot restore", () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
     render(<MergeDialog confirm={null} initialRun={{ ...merge, payload_version: 1 }} readOnly lookup={new Map()} onClose={vi.fn()} />);
@@ -196,10 +206,20 @@ describe("UndoDialog", () => {
     expect(rows[0].textContent).toContain("6 faces");
     expect(rows[1].textContent).toContain("Unnamed person");
     expect(rows[1].textContent).toContain("the journal did not record it");
-    expect(screen.getByTestId("undo-anchor").textContent).toContain("feature face restored, name restored, birth date unchanged");
+    expect(screen.getByTestId("undo-anchor").textContent).toContain("feature face restored, name restored, birth date unchanged.");
     expect(screen.getByTestId("undo-anchor").textContent).toContain("Loose faces returned to unassigned: 1 of 1");
     expect(screen.queryByTestId("undo-holding")).toBeNull();
     expect(screen.queryByTestId("undo-report-limits")).toBeNull();
+  });
+
+  it("names the anchor's hidden flag where the merge hid it, and says nothing of it for an older journal", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const { unmount } = render(<UndoDialog merge={null} initialRun={{ ...done, anchor: { ...done.anchor, hidden: "restored" } }} onClose={vi.fn()} />);
+    expect(screen.getByTestId("undo-anchor").textContent).toContain("birth date unchanged, hidden restored.");
+    unmount();
+    render(<UndoDialog merge={null} initialRun={{ ...done, anchor: { ...done.anchor, hidden: "changed_since" } }} onClose={vi.fn()} />);
+    expect(screen.getByTestId("undo-anchor").textContent).toContain("hidden kept, it has changed since the merge.");
+    expect(screen.getByTestId("undo-anchor").textContent).not.toContain("hidden unknown");
   });
 
   it("explains each skipped and failed item, and names a holding person that was not deleted", () => {
