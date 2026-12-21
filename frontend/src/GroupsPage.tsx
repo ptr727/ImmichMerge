@@ -197,11 +197,13 @@ function Groups({ status, refresh, memory, change }: GroupsProps) {
           {doc === null && <p className="text-sm text-muted">Reading the grouping status...</p>}
           {(doc?.state === "cancelled" || doc?.state === "error" || (doc?.state === "idle" && knownCap === null)) && (
             <p className="text-sm text-muted" data-testid="groups-none">
-              {doc.state === "cancelled"
-                ? "The grouping was stopped, so there is no result."
-                : doc.state === "error"
-                  ? "The grouping failed, so there is no result."
-                  : "No groups yet. Choose a distance cap and press Group."}
+              {result !== null && doc.state !== "idle"
+                ? `The grouping at ${(doc.cap ?? cap).toFixed(2)} ${doc.state === "cancelled" ? "was stopped" : "failed"}. Showing the groups found at ${result.cap.toFixed(2)}.`
+                : doc.state === "cancelled"
+                  ? "The grouping was stopped, so there is no result."
+                  : doc.state === "error"
+                    ? "The grouping failed, so there is no result."
+                    : "No groups yet. Choose a distance cap and press Group."}
             </p>
           )}
           {running && <p className="text-sm text-muted">Grouping unnamed people. This page may be left, and the job keeps running.</p>}

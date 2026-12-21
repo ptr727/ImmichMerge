@@ -131,6 +131,35 @@ describe("the grouping job", () => {
     expect(screen.getByTestId("groups-none").textContent).toBe("The grouping failed, so there is no result.");
   });
 
+  it("keeps the earlier cap's groups, and says whose they are, when a grouping at another cap is stopped", async () => {
+    const served = server();
+    await open(served);
+    served.status = groupingStatus({ state: "cancelled", cap: 0.4 });
+    fireEvent.change(screen.getByLabelText("Distance cap"), { target: { value: "0.40" } });
+    fireEvent.click(screen.getByRole("button", { name: "Group" }));
+    await waitFor(() => expect(bodiesTo(served, "/api/groups")).toEqual([{ cap: 0.4 }]));
+    served.status = groupingStatus({ state: "cancelled", cap: 0.4 });
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    expect((await screen.findByTestId("groups-none")).textContent).toBe("The grouping at 0.40 was stopped. Showing the groups found at 0.30.");
+    expect(screen.getAllByTestId("group-row").map((row) => row.getAttribute("data-target"))).toEqual(["big", "solo"]);
+    expect(screen.getByTestId("groups-summary").textContent).toContain("within 0.30");
+    expect(screen.getByTestId("group-cap-value").textContent).toBe("0.40");
+  });
+
+  it("keeps the earlier cap's groups, and says whose they are, when a grouping at another cap fails", async () => {
+    const served = server();
+    await open(served);
+    fireEvent.change(screen.getByLabelText("Distance cap"), { target: { value: "0.40" } });
+    fireEvent.click(screen.getByRole("button", { name: "Group" }));
+    await waitFor(() => expect(bodiesTo(served, "/api/groups")).toEqual([{ cap: 0.4 }]));
+    served.status = groupingStatus({ state: "error", cap: 0.4, error: "Too many links to group" });
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    expect((await screen.findByTestId("groups-none")).textContent).toBe("The grouping at 0.40 failed. Showing the groups found at 0.30.");
+    expect((await screen.findByTestId("grouping-error")).textContent).toBe("Too many links to group");
+    expect(screen.getAllByTestId("group-row")).toHaveLength(2);
+    expect(screen.getByTestId("group-cap-value").textContent).toBe("0.40");
+  });
+
   it("shows a refused start in the page", async () => {
     server({ status: groupingStatus(), result: null });
     render(<GroupsPage status={groupsStatus()} />);
