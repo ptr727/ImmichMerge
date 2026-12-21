@@ -1278,7 +1278,8 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
    It is journaled as an item of kind `anchor`, through the same in-flight write as any other.
    It is sent only when the run was neither stopped nor halted, with the stop checked just before it.
    A face or person that was `gone` or `assigned_since` does not block it, but a failure that halts the run does.
-   The update is built from the anchor as re-read just before it is sent.
+   The update is built from the anchor as re-read just before it is sent, with the stop checked again after that read.
+   Immich offers no conditional update, so an edit made in the instant between the read and the write is still overwritten.
    A name is left out where the anchor is named by then, so a name set in Immich meanwhile is never overwritten.
    The flag is left out where the anchor is hidden by then.
    Each field left out is recorded with its reason: `named_since`, `hidden_since`, or `already_hidden` where the anchor was hidden when the merge began.
@@ -1292,7 +1293,8 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
    It then becomes `sent`, `failed` for an answer Immich refused, or `not_attempted` for a run that ended before it.
    A transport error leaves the re-read to decide.
    An update Immich accepted that the re-read does not fully confirm is `unverified`, since it may or may not have been applied.
-   Only an answer Immich refused is `failed`, and its `sent` stays so that the report names what was refused.
+   Only a 4xx answer is a refusal, and it is `failed`, and its `sent` stays so that the report names what was refused.
+   A 5xx answer may follow a write that landed, so it is treated like a transport error.
    Undo skips a `failed` update.
    Where Immich answered and the re-read shows a field not applied, that field leaves `sent`.
    After a transport error `sent` keeps every field, since the write can still land after the re-read.
@@ -1379,6 +1381,7 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    `undo_run_id` is the journal id of the oldest live undo run that wrote something, or null.
    A dry-run undo, and a live one that wrote nothing, leave it null and the merge undoable.
    A run wrote something where it restored a person, created the holding person, moved a face, or has an id in flight.
+   It also did where it restored an anchor field, which an undo of a merge that moved nothing can do.
    A write that failed as unverified counts too.
    The dialog reads the merge again when an undo ends, so it shows the server's answer.
    The button opens a confirmation that states the counts the merge moved and that each restored person gets a new id.

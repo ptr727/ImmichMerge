@@ -14,6 +14,7 @@ from test_undo import Undoer, rewrite_merge_results
 
 from immich_people_merge import state
 from immich_people_merge.immich_client import ImmichClient, ImmichError
+from immich_people_merge.merge import MergeRun
 
 Doc = dict[str, Any]
 NAME = "Synthetic Name"
@@ -191,6 +192,69 @@ def test_an_update_lost_to_a_transport_error_is_decided_by_the_re_read(
     document = run(unnamed, name=NAME)
     assert document["outcome"] == "completed"
     assert document["anchor_update"]["status"] == "sent"
+
+
+def test_a_5xx_answer_is_unverified_since_the_write_may_have_landed(
+    unnamed: Undoer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = ImmichClient.update_person
+
+    def late(self: ImmichClient, person_id: str, fields: dict[str, Any]) -> dict[str, Any]:
+        real(self, person_id, fields)
+        raise ImmichError("Immich answered 503", 503)
+
+    monkeypatch.setattr(ImmichClient, "update_person", late)
+    document = run(unnamed, name=NAME)
+    assert document["anchor_update"]["status"] == "sent"
+    assert document["outcome"] == "completed"
+    monkeypatch.undo()
+    undone = unnamed.undo(document)
+    assert undone["anchor"]["name"] == "restored"
+
+
+def test_a_5xx_answer_that_never_applied_is_unverified_not_failed(
+    unnamed: Undoer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(self: ImmichClient, person_id: str, fields: dict[str, Any]) -> dict[str, Any]:
+        raise ImmichError("Immich answered 503", 503)
+
+    monkeypatch.setattr(ImmichClient, "update_person", refused)
+    document = run(unnamed, name=NAME)
+    assert document["anchor_update"]["status"] == "unverified"
+    assert document["anchor_update"]["sent"] == {"name": NAME}
+
+
+def test_a_stop_arriving_while_the_update_is_planned_still_prevents_it(
+    unnamed: Undoer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = MergeRun._plan_update
+
+    def stopping(self: MergeRun, update: Any, current: Any) -> Any:
+        answer = real(self, update, current)
+        self.request_stop()
+        return answer
+
+    monkeypatch.setattr(MergeRun, "_plan_update", stopping)
+    document = run(unnamed, name=NAME)
+    assert document["outcome"] == "stopped"
+    assert document["anchor_update"] == outcome(NAME, False, "not_attempted")
+    assert patches(unnamed) == []
+
+
+def test_an_undo_that_only_restores_the_anchor_counts_as_the_merges_undo(unnamed: Undoer) -> None:
+    gone = unnamed.sources[0]
+    del unnamed.library.people[gone]
+    for face, owner in list(unnamed.library.face_person.items()):
+        if owner == gone:
+            unnamed.library.face_person[face] = None
+    merge = run(unnamed, 1, name=NAME)
+    assert merge["merged"] == []
+    assert merge["anchor_update"]["status"] == "sent"
+    undone = unnamed.undo(merge)
+    assert undone["anchor"]["name"] == "restored"
+    again = unnamed.client.get(f"/api/merge/{merge['run_id']}").json()
+    assert again["undo_run_id"] == undone["journal_id"]
+    assert unnamed.post_undo(merge).status_code == 409
 
 
 def test_an_update_that_never_reached_immich_is_unverified(unnamed: Undoer, monkeypatch: pytest.MonkeyPatch) -> None:

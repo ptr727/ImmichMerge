@@ -685,6 +685,8 @@ class MergeRun(JournaledRun):
         self.check_stop()
         current = self._read_anchor().people[self._anchor_id]
         fields, sent, dropped = self._plan_update(self._update, current)
+        if fields:
+            self.check_stop()
         with self._lock:
             assert self._update_outcome is not None
             self._update_outcome["dropped"] = dropped
@@ -699,10 +701,10 @@ class MergeRun(JournaledRun):
         try:
             self._write_once(item, lambda: self._executor.update_person(self._anchor_id, fields))
         except ImmichError as error:
-            if error.status is None:
-                unknown = f"unverified: {error}"
-            else:
+            if error.status is not None and 400 <= error.status < 500:
                 refused = str(error)
+            else:
+                unknown = f"unverified: {error}"
         if refused is not None:
             self._failed_with(self._anchor_id, "anchor", refused)
         elif self._mode == "dry_run":
