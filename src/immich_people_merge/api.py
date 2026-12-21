@@ -29,7 +29,14 @@ from immich_people_merge.clip_scan import (
 from immich_people_merge.config import MAX_DISTANCE_CAP, Environment, SettingsFileError, SettingsStore
 from immich_people_merge.face_settings import Gates, SettingsClient, WriteRefused
 from immich_people_merge.face_store import AssetEdit
-from immich_people_merge.grouping import DEFAULT_METHOD, MAX_GROUPING_CAP, GroupingResult, GroupingStatus, Method
+from immich_people_merge.grouping import (
+    DEFAULT_GROUPING_CAP,
+    DEFAULT_METHOD,
+    MAX_GROUPING_CAP,
+    GroupingResult,
+    GroupingStatus,
+    Method,
+)
 from immich_people_merge.immich_client import (
     BulkIdResult,
     ImageBytes,
@@ -922,15 +929,15 @@ def create_app(deps: Dependencies) -> FastAPI:
             ],
         }
 
-    def _cap(cap: float | None, maximum: float) -> float:
-        """An explicit cap in (0, maximum], else the setting's default held to the maximum."""
+    def _cap(cap: float | None, maximum: float, default: float) -> float:
+        """An explicit cap in (0, maximum], else `default`."""
         if cap is not None and not 0 < cap <= maximum:
             raise HTTPException(status_code=422, detail=f"cap must be above 0 and at most {maximum:g}")
-        return min(deps.settings.get().default_distance_cap, maximum) if cap is None else cap
+        return default if cap is None else cap
 
     @app.get("/api/candidates")
     def get_candidates(anchor: str, cap: float | None = None) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
-        used = _cap(cap, MAX_DISTANCE_CAP)
+        used = _cap(cap, MAX_DISTANCE_CAP, deps.settings.get().default_distance_cap)
         try:
             searched = workbench.search(anchor, used)
         except UnknownIdError as error:
@@ -974,7 +981,9 @@ def create_app(deps: Dependencies) -> FastAPI:
 
     @app.post("/api/groups", status_code=202)
     def start_groups(body: GroupingBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
-        return _grouping_status_json(workbench.start_grouping(_cap(body.cap, MAX_GROUPING_CAP), body.method))
+        return _grouping_status_json(
+            workbench.start_grouping(_cap(body.cap, MAX_GROUPING_CAP, DEFAULT_GROUPING_CAP), body.method)
+        )
 
     @app.get("/api/groups/status")
     def groups_status() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
@@ -988,7 +997,7 @@ def create_app(deps: Dependencies) -> FastAPI:
     def get_groups(  # pyright: ignore[reportUnusedFunction]
         cap: float | None = None, method: Method = DEFAULT_METHOD
     ) -> dict[str, Any]:
-        result = workbench.grouping_result(_cap(cap, MAX_GROUPING_CAP), method)
+        result = workbench.grouping_result(_cap(cap, MAX_GROUPING_CAP, DEFAULT_GROUPING_CAP), method)
         if result is None:
             raise HTTPException(status_code=404, detail="no grouping result for this cap, method, and library state")
         return _grouping_json(result)

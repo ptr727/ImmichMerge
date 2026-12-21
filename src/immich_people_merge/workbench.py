@@ -4,6 +4,7 @@ The store and the engine are not thread-safe.
 FastAPI runs its sync endpoints on a thread pool, so every access to either goes through the one lock held here.
 """
 
+import logging
 import math
 import threading
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -32,6 +33,8 @@ PeopleSort = Literal["name", "faces"]
 MICROSECOND = np.timedelta64(1, "us")
 # Full loads one load may run when faces keep appearing between its two reads.
 LOAD_ATTEMPTS = 3
+GROUPING_JOIN_SECONDS = 60.0
+logger = logging.getLogger(__name__)
 
 
 class NotReady(Exception):  # noqa: N818 - the name is the API's vocabulary for a store that is not ready
@@ -306,6 +309,10 @@ class Workbench:
         # Waiting for the lock here means the old matrix is freed before the new one is allocated.
         with self._lock:
             pass
+        if not self._grouper.wait(GROUPING_JOIN_SECONDS):
+            logger.warning(
+                "a grouping run did not stop within %s s; loading the faces regardless", GROUPING_JOIN_SECONDS
+            )
         try:
             store = self._load_store(checkpoint, expect)
             checkpoint()

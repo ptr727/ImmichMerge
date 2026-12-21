@@ -608,8 +608,13 @@ This mode finds those splits, so the whole set merges in one action.
   The keys built from them add more.
   So a block's peak is a few hundred megabytes at a sensible cap and can pass 2 GB at a cap where most faces match.
   There is no exemplar pruning, since every pair of eligible faces is tested.
-  The cap is held to 0.6, because above it both methods merge the look-alike pairs in the measurement below.
+  Grouping has its own default cap of 0.30, not the setting's `default_distance_cap`, which ships as 0.6.
+  At 0.30 both methods score 1.000 precision and recall in the measurement below.
+  The cap is held to at most 0.5, because at 0.6 both methods merge the look-alike pairs.
   A run that finds more than 60 million links ends in the `error` state with a message to lower the cap.
+  Links are reduced to one per pair once the held rows pass twice the last reduced count, or 4 million rows.
+  So at the limit up to about 120 million rows are held at 12 bytes each, which is 1.4 GB.
+  A reduce then needs about 4 GB in all, with the joined copy and the sort.
   So link memory has a limit.
 - **Methods.**
   Both are implemented and the request names one, with `majority` the default.
@@ -637,7 +642,7 @@ This mode finds those splits, so the whole set merges in one action.
   At 0.30 the two agree, since identities sit about 1 apart and a look-alike pair 0.6 apart.
   At 0.45 single linkage chains look-alike identities through their overlapping modes, with 401 wrong pairs and 15 mixed groups.
   The majority rule gives 101 wrong pairs and 11 mixed groups, at a recall of 0.959.
-  At 0.60 both rules merge the look-alike pairs, and neither is safe.
+  At 0.60 both rules merge the look-alike pairs, and neither is safe, so the cap stops at 0.5.
   Precision wins over recall here, because a missed join leaves a second group and a wrong one makes a bad merge.
   So `majority` is the default.
   `single` stays because keeping it costs one small function and a request field, and it is the tighter-recall choice.
@@ -649,6 +654,8 @@ This mode finds those splits, so the whole set merges in one action.
   So a merge makes it recompute only when the groups are asked for again.
   A request for other settings replaces a run in flight.
   A reload of the store, which restarts the assignment generation, clears the results and stops any run.
+  The reload waits up to 60 s for that run to end before it allocates the new matrix.
+  A run checks for a stop at each block, around each reduce, between its phases, and every 1,024 people of the majority walk.
   The medium synthetic corpus (17,129 eligible faces, 8,672 people) links in 1.9 s.
   The large corpus has 275,509 eligible faces and 131,435 people.
   Linking takes 173 s at cap 0.30 and 187 s at cap 0.45.
@@ -780,10 +787,10 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `GET /api/people/{id}` | One person of the same shape |
 | `GET /api/people/{id}/faces?near=&limit=` | `{person_id, total, faces}`, each face with `id`, `asset_id`, `box`, `image_width`, `image_height`, and `photo_date`. Faces are ordered by distance in time from `near`, else by date ascending. |
 | `GET /api/candidates?anchor=&cap=` | The engine's result for the anchor. `cap` defaults to `default_distance_cap` and an explicit one outside 0 to 1 answers 422. The document holds `anchor_id`, `cap`, `method`, `anchor_faces`, `candidate_faces`, `survivors`, `seconds`, `assignment_generation`, `dismissed`, and `candidates`. `dismissed` lists `{kind, id}` for every stored dismissal of the anchor, people before faces. It is read from `state.db` on each request and never held with the cached result. A pair that matches no candidate is listed too. Each candidate is as in the candidate engine's output with ISO 8601 dates, including `in_cap_distances` and `known_companions`. |
-| `POST /api/groups` | Body `{cap?, method?}`, with `cap` defaulting to `default_distance_cap` held to 0.6 (0 to 0.6, else 422) and `method` `single` or `majority` (default, else 422). Starts grouping the unnamed, visible people (Groups of Unnamed People) and answers 202 with the status document. A cached result for the settings and the current assignment generation answers `done` at once. A run already going for them is reported as it is. 503 until the store is ready. |
+| `POST /api/groups` | Body `{cap?, method?}`, with `cap` defaulting to 0.30 (0 to 0.5, else 422) and `method` `single` or `majority` (default, else 422). Starts grouping the unnamed, visible people (Groups of Unnamed People) and answers 202 with the status document. A cached result for the settings and the current assignment generation answers `done` at once. A run already going for them is reported as it is. 503 until the store is ready. |
 | `GET /api/groups/status` | `{state, cap, method, assignment_generation, done, total, seconds, error, groups}`. `state` is `idle`, `running`, `done`, `error`, or `cancelled`, `done` and `total` count face blocks, and `groups` is the group count once done. It answers while the store loads. |
 | `POST /api/groups/stop` | Body `{}`. Asks the run to stop at its next block and answers the status document, which a finished run answers unchanged. |
-| `GET /api/groups?cap=&method=` | The cached result for the settings at the current assignment generation, else 404 with no result to show. The document holds `cap`, `method`, `assignment_generation`, `eligible_people`, `eligible_faces`, `links`, `seconds`, and `groups`. Each group has `target_id`, `total_faces`, `max_distance`, and `people`, each with `id`, `face_count`, and `face` (`id`, `asset_id`, `box`). |
+| `GET /api/groups?cap=&method=` | The cached result for the settings, with the same `cap` default and limit, at the current assignment generation, else 404 with no result to show. The document holds `cap`, `method`, `assignment_generation`, `eligible_people`, `eligible_faces`, `links`, `seconds`, and `groups`. Each group has `target_id`, `total_faces`, `max_distance`, and `people`, each with `id`, `face_count`, and `face` (`id`, `asset_id`, `box`). |
 | `POST /api/dismissals` | Body `{anchor_id, kind, id}`, with `kind` `person` or `face`. Stores the dismissal, which is idempotent, and answers the entry. 422 for an empty id, an unknown kind, or an extra field. It never answers 404, since a stored pair may name a person that is gone. |
 | `POST /api/dismissals/clear` | The same body. Clears one dismissal, both orientations for a person, and answers the entry with `cleared`, the number of rows deleted. It is a POST rather than a DELETE with a body because the browser client sends JSON bodies on POST and PUT only. |
 | `POST /api/dismissals/clear-all` | Body `{anchor_id}`. Clears every pair that hides something under the anchor, which includes the person pairs stored the other way round, and answers `{cleared}`. |

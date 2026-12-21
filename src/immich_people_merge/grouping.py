@@ -23,7 +23,8 @@ RunState = Literal["idle", "running", "done", "error", "cancelled"]
 DEFAULT_METHOD: Method = "majority"
 DEFAULT_CACHE_SIZE = 4
 MAX_LINKS = 60_000_000
-MAX_GROUPING_CAP = 0.6
+MAX_GROUPING_CAP = 0.5
+DEFAULT_GROUPING_CAP = 0.30
 
 IndexArray = NDArray[np.intp]
 
@@ -120,6 +121,7 @@ class Links:
 
 
 REDUCE_ROWS = 4_000_000
+CHECK_EVERY = 1024
 
 
 def _reduce(keys: NDArray[np.int64], distance: NDArray[np.float32]) -> tuple[NDArray[np.int64], NDArray[np.float32]]:
@@ -139,12 +141,14 @@ def link_people(
     block_cells: int = DEFAULT_BLOCK_CELLS,
     progress: Callable[[int, int], None] | None = None,
     max_links: int = MAX_LINKS,
+    checkpoint: Callable[[], None] = lambda: None,
 ) -> Links:
     """Every pair of people whose closest faces are within `cap`, with that closest distance.
 
     The face product runs in blocks of at most `block_cells` cells, over the upper triangle of face blocks.
     `progress` is told the blocks done and the blocks in all, and may raise to stop the run.
     More than `max_links` links raise `TooManyLinks`.
+    `checkpoint` may raise to stop the run, and is called at each phase boundary and each block.
     """
     faces = data.embeddings.shape[0]
     people = len(data.person_ids)
@@ -180,18 +184,23 @@ def link_people(
                 held_keys.append(keys)
                 held_distance.append(distance)
                 held_rows += keys.size
-                if held_rows > min(reduce_at, max_links):
+                if held_rows > reduce_at:
+                    checkpoint()
                     keys, distance = _reduce(np.concatenate(held_keys), np.concatenate(held_distance))
+                    checkpoint()
                     if keys.size > max_links:
                         raise TooManyLinks(max_links)
                     held_keys, held_distance, held_rows = [keys], [distance], keys.size
                     reduce_at = max(REDUCE_ROWS, 2 * keys.size)
             done += 1
+            checkpoint()
             if progress is not None:
                 progress(done, total)
     if not held_keys:
         return empty
+    checkpoint()
     keys, distance = _reduce(np.concatenate(held_keys), np.concatenate(held_distance))
+    checkpoint()
     if keys.size > max_links:
         raise TooManyLinks(max_links)
     return Links((keys // people).astype(np.int32), (keys % people).astype(np.int32), distance)
@@ -204,7 +213,7 @@ def _order(data: GroupingInput) -> list[int]:
     )
 
 
-def group_single(data: GroupingInput, links: Links) -> list[list[int]]:
+def group_single(data: GroupingInput, links: Links, checkpoint: Callable[[], None] = lambda: None) -> list[list[int]]:
     """Single linkage: two people share a group when a chain of links joins them."""
     labels = np.arange(len(data.person_ids), dtype=np.intp)
     while True:
@@ -226,7 +235,7 @@ def group_single(data: GroupingInput, links: Links) -> list[list[int]]:
     return list(groups.values())
 
 
-def group_majority(data: GroupingInput, links: Links) -> list[list[int]]:
+def group_majority(data: GroupingInput, links: Links, checkpoint: Callable[[], None] = lambda: None) -> list[list[int]]:
     """A person joins a group only when linked to more than half of the group's members so far.
 
     People are taken largest first, so a group grows around its largest person.
@@ -241,7 +250,9 @@ def group_majority(data: GroupingInput, links: Links) -> list[list[int]]:
     ends = np.cumsum(np.bincount(np.concatenate((links.first, links.second)), minlength=count))
     group_of = np.full(count, -1, dtype=np.intp)
     groups: list[list[int]] = []
-    for person in _order(data):
+    for turn, person in enumerate(_order(data)):
+        if turn % CHECK_EVERY == 0:
+            checkpoint()
         placed = group_of[target[(ends[person - 1] if person else 0) : ends[person]]]
         placed = placed[placed >= 0]
         joined = -1
@@ -259,7 +270,7 @@ def group_majority(data: GroupingInput, links: Links) -> list[list[int]]:
     return groups
 
 
-METHODS: dict[Method, Callable[[GroupingInput, Links], list[list[int]]]] = {
+METHODS: dict[Method, Callable[[GroupingInput, Links, Callable[[], None]], list[list[int]]]] = {
     "single": group_single,
     "majority": group_majority,
 }
@@ -303,10 +314,13 @@ def compute_groups(
     block_cells: int = DEFAULT_BLOCK_CELLS,
     progress: Callable[[int, int], None] | None = None,
     max_links: int = MAX_LINKS,
+    checkpoint: Callable[[], None] = lambda: None,
 ) -> GroupingResult:
     started = time.perf_counter()
-    links = link_people(data, cap, block_cells, progress, max_links)
-    groups = build_groups(data, links, METHODS[method](data, links))
+    links = link_people(data, cap, block_cells, progress, max_links, checkpoint=checkpoint)
+    members = METHODS[method](data, links, checkpoint)
+    checkpoint()
+    groups = build_groups(data, links, members)
     return GroupingResult(
         cap=cap,
         method=method,
@@ -327,7 +341,9 @@ class Grouper:
         block_cells: int = DEFAULT_BLOCK_CELLS,
         cache_size: int = DEFAULT_CACHE_SIZE,
         max_links: int = MAX_LINKS,
+        before_store: Callable[[], None] = lambda: None,
     ) -> None:
+        self._before_store = before_store
         self._block_cells = block_cells
         self._max_links = max_links
         self._epoch = 0
@@ -419,9 +435,12 @@ class Grouper:
     def _run(self, data: GroupingInput, cap: float, method: Method, cancel: threading.Event, epoch: int) -> None:
         started = time.perf_counter()
 
-        def progress(done: int, total: int) -> None:
+        def checkpoint() -> None:
             if cancel.is_set():
                 raise GroupingCancelled
+
+        def progress(done: int, total: int) -> None:
+            checkpoint()
             with self._lock:
                 if self._cancel is cancel:
                     self._status = GroupingStatus(
@@ -429,7 +448,7 @@ class Grouper:
                     )
 
         try:
-            result = compute_groups(data, cap, method, self._block_cells, progress, self._max_links)
+            result = compute_groups(data, cap, method, self._block_cells, progress, self._max_links, checkpoint)
             if cancel.is_set():
                 raise GroupingCancelled
         except GroupingCancelled:
@@ -437,6 +456,7 @@ class Grouper:
         except Exception as error:
             self._settle(cancel, GroupingStatus("error", cap, method, data.generation, error=str(error)))
         else:
+            self._before_store()
             with self._lock:
                 if epoch == self._epoch:
                     self._cache[(cap, method, data.generation)] = result

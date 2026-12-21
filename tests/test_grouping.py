@@ -358,17 +358,58 @@ def test_a_reload_drops_the_grouping_result(corpus: Corpus) -> None:
     assert bench.grouping_status().state == "idle"
 
 
-def test_a_run_in_flight_across_a_reset_never_caches(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_run_in_flight_across_a_reset_never_caches() -> None:
+    reached = threading.Event()
     release = threading.Event()
-    hold_runs(monkeypatch, release)
-    grouper = Grouper()
+
+    def before_store() -> None:
+        reached.set()
+        release.wait(5)
+
+    grouper = Grouper(before_store=before_store)
     grouper.start(0.2, "majority", 0, chain)
+    assert reached.wait(5)
     grouper.reset()
-    assert grouper.status().state == "idle"
     release.set()
     assert grouper.wait(5)
     assert grouper.status().state == "idle"
     assert grouper.cached(0.2, "majority", 0) is None
+
+
+def test_a_reset_during_the_final_reduce_ends_the_run_promptly(monkeypatch: pytest.MonkeyPatch) -> None:
+    grouper = Grouper()
+    original = grouping._reduce  # pyright: ignore[reportPrivateUsage]
+    built: list[int] = []
+
+    def resetting(*args: Any) -> Any:
+        grouper.reset()
+        return original(*args)
+
+    monkeypatch.setattr(grouping, "_reduce", resetting)
+    monkeypatch.setattr(grouping, "build_groups", lambda *args: built.append(1))
+    grouper.start(0.2, "majority", 0, chain)
+    assert grouper.wait(5)
+    assert grouper.status().state == "idle"
+    assert built == []
+
+
+def test_a_reset_during_the_grouping_phase_ends_the_run_before_the_groups_are_built(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    grouper = Grouper()
+    original = grouping.METHODS["majority"]
+    built: list[int] = []
+
+    def resetting(data: GroupingInput, links: grouping.Links, checkpoint: Any) -> Any:
+        grouper.reset()
+        return original(data, links, checkpoint)
+
+    monkeypatch.setitem(grouping.METHODS, "majority", resetting)
+    monkeypatch.setattr(grouping, "build_groups", lambda *args: built.append(1))
+    grouper.start(0.2, "majority", 0, chain)
+    assert grouper.wait(5)
+    assert grouper.status().state == "idle"
+    assert built == []
 
 
 def test_the_link_limit_ends_a_run_in_the_error_state() -> None:
@@ -415,13 +456,13 @@ def test_progress_is_reported_while_a_run_is_held(monkeypatch: pytest.MonkeyPatc
     release = threading.Event()
     original = grouping.link_people
 
-    def watched(data: GroupingInput, cap: float, block_cells: int, progress: Any, max_links: int) -> Any:
+    def watched(data: GroupingInput, cap: float, block_cells: int, progress: Any, max_links: int, **rest: Any) -> Any:
         def held(done: int, total: int) -> None:
             progress(done, total)
             reached.set()
             release.wait(5)
 
-        return original(data, cap, block_cells, held, max_links)
+        return original(data, cap, block_cells, held, max_links, **rest)
 
     monkeypatch.setattr(grouping, "link_people", watched)
     data = eligible(loaded(corpus))
@@ -436,8 +477,11 @@ def test_progress_is_reported_while_a_run_is_held(monkeypatch: pytest.MonkeyPatc
     wait_for(lambda: grouper.status().state == "done", what="the released run")
 
 
-def test_the_grouping_cap_is_held_to_the_limit(tmp_path: Path, corpus: Corpus) -> None:
+def test_the_grouping_cap_is_held_to_the_limit_with_its_own_default(tmp_path: Path, corpus: Corpus) -> None:
     client, _ = make_app(tmp_path, library_stub(corpus))
-    assert client.post("/api/groups", json={"cap": 0.61}).status_code == 422
-    assert client.get("/api/groups?cap=0.61").status_code == 422
-    assert client.post("/api/groups", json={"cap": 0.6}).status_code == 202
+    assert client.post("/api/groups", json={"cap": 0.51}).status_code == 422
+    assert client.get("/api/groups?cap=0.51").status_code == 422
+    assert client.post("/api/groups", json={"cap": 0.5}).status_code == 202
+    assert client.post("/api/groups", json={}).json()["cap"] == 0.3
+    wait_for(lambda: client.get("/api/groups/status").json()["state"] == "done", what="the default run")
+    assert client.get("/api/groups").json()["cap"] == 0.3
