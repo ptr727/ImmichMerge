@@ -328,16 +328,18 @@ def test_an_undo_of_a_hide_alone_leaves_the_name(unnamed: Undoer) -> None:
     assert anchor_of(unnamed).name == "Named Since"
 
 
-def test_a_name_immich_copied_from_a_source_is_not_overwritten_and_undo_clears_it(unnamed: Undoer) -> None:
+def test_a_name_with_a_named_source_is_refused_with_409_and_a_hide_alone_still_runs(unnamed: Undoer) -> None:
     source = unnamed.library.people[unnamed.sources[0]]
     source.name = "Copied Source"
-    merge = run(unnamed, 2, name=NAME)
-    assert anchor_of(unnamed).name == "Copied Source"
-    assert merge["anchor_update"]["status"] == "unchanged"
-    assert merge["anchor_update"]["dropped"] == [{"field": "name", "reason": "named_since"}]
-    document = unnamed.undo(merge)
-    assert document["anchor"]["name"] == "restored"
-    assert anchor_of(unnamed).name is None
+    response = start(unnamed, 2, name=NAME)
+    assert response.status_code == 409
+    assert "cannot also be set" in response.json()["detail"]
+    assert no_runs(unnamed)
+    assert not unnamed.writes()
+    document = run(unnamed, 2, hide=True)
+    assert document["outcome"] == "completed"
+    assert document["anchor_update"]["status"] == "sent"
+    assert anchor_of(unnamed).is_hidden is True
 
 
 def test_an_undo_leaves_a_name_and_a_hidden_flag_the_user_changed_since(unnamed: Undoer) -> None:

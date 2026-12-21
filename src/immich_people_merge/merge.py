@@ -1152,6 +1152,11 @@ class MergeManager:
         anchor_person = view.people[anchor]
         if update is not None and update.name and anchor_person.name:
             raise RunRefused(409, f"The person is already named {anchor_person.name}, so it cannot be named again")
+        if update is not None and update.name and any(person.name for person in eligible_people):
+            raise RunRefused(
+                409,
+                "A person being merged is named, and merging gives the target that name, so a name cannot also be set",
+            )
         started = state.now()
         payload: dict[str, Any] = {
             "time": started,
