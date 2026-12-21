@@ -358,6 +358,7 @@ class Grouper:
         self._status = GroupingStatus("idle")
         self._cancel = threading.Event()
         self._thread: threading.Thread | None = None
+        self._threads: set[threading.Thread] = set()
 
     def status(self) -> GroupingStatus:
         return self._status
@@ -396,9 +397,14 @@ class Grouper:
             self._cancel.set()
             cancel = self._cancel = threading.Event()
             self._status = status = GroupingStatus("running", cap, method, generation)
+            predecessor = self._thread
             self._thread = threading.Thread(
-                target=self._run, args=(data, cap, method, cancel, self._epoch), name="grouping", daemon=True
+                target=self._run,
+                args=(data, cap, method, cancel, self._epoch, predecessor),
+                name="grouping",
+                daemon=True,
             )
+            self._threads.add(self._thread)
             self._thread.start()
             return status
 
@@ -422,11 +428,13 @@ class Grouper:
             return self._status
 
     def wait(self, timeout: float | None = None) -> bool:
-        thread = self._thread
-        if thread is not None:
-            thread.join(timeout)
-            return not thread.is_alive()
-        return True
+        """Join every run still alive, replaced ones included, within one timeout. True when none is."""
+        deadline = None if timeout is None else time.monotonic() + timeout
+        with self._lock:
+            threads = list(self._threads)
+        for thread in threads:
+            thread.join(None if deadline is None else max(0.0, deadline - time.monotonic()))
+        return not any(thread.is_alive() for thread in threads)
 
     @staticmethod
     def _done(result: GroupingResult) -> GroupingStatus:
@@ -439,7 +447,15 @@ class Grouper:
             groups=len(result.groups),
         )
 
-    def _run(self, data: GroupingInput, cap: float, method: Method, cancel: threading.Event, epoch: int) -> None:
+    def _run(
+        self,
+        data: GroupingInput,
+        cap: float,
+        method: Method,
+        cancel: threading.Event,
+        epoch: int,
+        predecessor: threading.Thread | None,
+    ) -> None:
         started = time.perf_counter()
 
         def checkpoint() -> None:
@@ -455,6 +471,9 @@ class Grouper:
                     )
 
         try:
+            if predecessor is not None:
+                predecessor.join()
+                checkpoint()
             result = compute_groups(data, cap, method, self._block_cells, progress, self._max_links, checkpoint)
             if cancel.is_set():
                 raise GroupingCancelled
@@ -470,6 +489,9 @@ class Grouper:
                     while len(self._cache) > self._cache_size:
                         self._cache.popitem(last=False)
             self._settle(cancel, self._done(result))
+        finally:
+            with self._lock:
+                self._threads.discard(threading.current_thread())
 
     def _settle(self, cancel: threading.Event, status: GroupingStatus) -> None:
         """Publish the run's end, unless a newer run owns the status."""

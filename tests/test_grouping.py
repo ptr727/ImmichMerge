@@ -676,3 +676,72 @@ def test_a_reload_keeps_waiting_through_slices_and_warns(
     assert waits[-1] is True
     assert any("still stopping" in record.message for record in caplog.records)
     assert seen == [False]
+
+
+def test_a_reload_waits_for_a_replaced_run_too(monkeypatch: pytest.MonkeyPatch, corpus: Corpus) -> None:
+    seen: list[bool] = []
+    captured: list[Any] = []
+
+    class Watching(FixtureSource):
+        def load_faces(self, checkpoint: Any, expect: Any = None) -> Any:
+            seen.append(any(thread.is_alive() for thread in captured))
+            return super().load_faces(checkpoint, expect)
+
+    held_back = set(corpus.faces.face_ids[-4:])
+    snapshot = corpus.assignments
+    source = Watching(
+        corpus.faces,
+        AssignmentSnapshot(
+            snapshot.people, {face: person for face, person in snapshot.face_person.items() if face not in held_back}
+        ),
+        spare_rows=1,
+    )
+    bench = Workbench(source)
+    assert bench.load().state == "ready"
+    seen.clear()
+    release = threading.Event()
+    hold_runs(monkeypatch, release)
+    bench.start_grouping(0.3, "majority")
+    bench.start_grouping(0.3, "single")
+    captured.extend(bench._grouper._threads)  # pyright: ignore[reportPrivateUsage]
+    assert len(captured) == 2
+    wait = bench._grouper.wait  # pyright: ignore[reportPrivateUsage]
+
+    def joining(timeout: float | None = None) -> bool:
+        release.set()
+        return wait(timeout)
+
+    monkeypatch.setattr(bench._grouper, "wait", joining)  # pyright: ignore[reportPrivateUsage]
+    source.assignments = corpus.assignments
+    source.spare_rows = 2
+    assert bench.refresh().state == "loading"
+    assert bench.wait(10)
+    assert seen == [False]
+
+
+def test_a_replacing_run_waits_for_its_predecessor_before_it_links(monkeypatch: pytest.MonkeyPatch) -> None:
+    release = threading.Event()
+    entered = threading.Event()
+    threads: list[threading.Thread] = []
+    alive_at_entry: list[bool] = []
+    original = grouping.link_people
+
+    def tracked(*args: Any, **kwargs: Any) -> Any:
+        threads.append(threading.current_thread())
+        if len(threads) == 1:
+            entered.set()
+            release.wait(5)
+        else:
+            alive_at_entry.append(threads[0].is_alive())
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(grouping, "link_people", tracked)
+    grouper = Grouper()
+    grouper.start(0.2, "majority", 0, chain)
+    assert entered.wait(5)
+    grouper.start(0.2, "single", 0, chain)
+    assert grouper.status().state == "running"
+    release.set()
+    wait_for(lambda: grouper.status().state == "done", what="the replacing run")
+    assert alive_at_entry == [False]
+    assert grouper.wait(5)
