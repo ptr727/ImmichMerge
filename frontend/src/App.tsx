@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import GroupsPage from "./GroupsPage";
+import GroupsPage, { useGroupsSession } from "./GroupsPage";
 import { useLocationChange } from "./hooks";
 import { EditConfirm, type EditRequest } from "./OrientationDialog";
 import OrientationPage, { useOrientationSession } from "./OrientationPage";
@@ -42,6 +42,7 @@ export default function App() {
   const status = useStatus();
   // The tab's filters and its picked and accepted turns outlive a visit to another page.
   const orientation = useOrientationSession();
+  const groups = useGroupsSession();
   const { setRun } = orientation;
   const onApply = useCallback((accepted: AcceptedEntry[], compact = false) => setEdit({ kind: "apply", entries: accepted, compact }), []);
   const onUndo = useCallback((suspect: Suspect) => setEdit({ kind: "undo", suspects: [suspect] }), []);
@@ -88,7 +89,7 @@ export default function App() {
         {page === "workbench" ? (
           <Workbench status={status.data} />
         ) : page === "groups" ? (
-          <GroupsPage status={status.data} />
+          <GroupsPage status={status.data} session={groups} />
         ) : page === "orientation" ? (
           <>
             <OrientationPage

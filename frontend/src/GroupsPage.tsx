@@ -23,7 +23,7 @@ interface Answer {
 }
 
 // What outlives the store reloading, which swaps the page for the store panel.
-interface Memory {
+export interface Memory {
   cap: number | null;
   banner: MergeRun | null;
   version: number;
@@ -280,9 +280,21 @@ function Groups({ status, refresh, memory, change }: GroupsProps) {
   );
 }
 
-export default function GroupsPage({ status }: { status: Status | null }) {
+export interface GroupsSession {
+  memory: Memory;
+  change: (update: (previous: Memory) => Memory) => void;
+}
+
+// The app holds this above the page, so it outlives a visit to another page.
+export function useGroupsSession(): GroupsSession {
+  const [memory, change] = useState<Memory>({ cap: null, banner: null, version: 0 });
+  return { memory, change };
+}
+
+export default function GroupsPage({ status, session }: { status: Status | null; session?: GroupsSession }) {
   const store = useStore();
-  const [memory, setMemory] = useState<Memory>({ cap: null, banner: null, version: 0 });
+  const own = useGroupsSession();
+  const { memory, change } = session ?? own;
   const ready = store.data?.state === "ready";
   useEffect(() => {
     if (ready) clearJsonCache();
@@ -300,5 +312,5 @@ export default function GroupsPage({ status }: { status: Status | null }) {
       />
     );
   }
-  return <Groups status={status} refresh={store.refresh} memory={memory} change={setMemory} />;
+  return <Groups status={status} refresh={store.refresh} memory={memory} change={change} />;
 }

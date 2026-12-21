@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import GroupsPage from "./GroupsPage";
+import GroupsPage, { useGroupsSession } from "./GroupsPage";
 import { clearJsonCache } from "./hooks";
 import { SCAN_IDLE_POLL_MS } from "./useScanPoll";
 import { IdleObserver, groupingResult, groupingStatus, groupsStatus, personGroup, serveGroups, type GroupsServer } from "./testStubs";
@@ -158,6 +158,23 @@ describe("the grouping job", () => {
     expect((await screen.findByTestId("grouping-error")).textContent).toBe("Too many links to group");
     expect(screen.getAllByTestId("group-row")).toHaveLength(2);
     expect(screen.getByTestId("group-cap-value").textContent).toBe("0.40");
+  });
+
+  it("keeps the last grouped cap across a visit to another page, even after the status goes idle", async () => {
+    const served = server();
+    function Host({ shown }: { shown: boolean }) {
+      const session = useGroupsSession();
+      return shown ? <GroupsPage status={groupsStatus()} session={session} /> : null;
+    }
+    const view = render(<Host shown />);
+    await screen.findAllByTestId("group-row");
+    await waitFor(() => expect(screen.getByTestId("group-cap-value").textContent).toBe("0.30"));
+    view.rerender(<Host shown={false} />);
+    served.status = groupingStatus({ state: "idle", cap: null, assignment_generation: 1 });
+    served.result = null;
+    view.rerender(<Host shown />);
+    expect((await screen.findByTestId("groups-out-of-date")).textContent).toContain("out of date");
+    expect(screen.getByRole("button", { name: "Group again" })).toBeTruthy();
   });
 
   it("shows a refused start in the page", async () => {

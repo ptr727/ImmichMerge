@@ -126,7 +126,7 @@ export function serveGroups(server: GroupsServer): GroupsServer {
       if (path === "/api/refresh") return reply(200, groupsStore);
       if (path === "/api/groups/status") return reply(200, server.status);
       if (path === "/api/groups/stop" && post) {
-        server.status = { ...server.status, state: "cancelled" };
+        if (server.status.state !== "error") server.status = { ...server.status, state: "cancelled" };
         return reply(200, server.status);
       }
       if (path === "/api/groups" && post) {
