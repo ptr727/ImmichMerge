@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import GroupsPage from "./GroupsPage";
 import { useLocationChange } from "./hooks";
 import { EditConfirm, type EditRequest } from "./OrientationDialog";
 import OrientationPage, { useOrientationSession } from "./OrientationPage";
@@ -9,10 +10,11 @@ import type { OrientationRun, Suspect } from "./types";
 import Workbench from "./Workbench";
 import { useStatus } from "./useStatus";
 
-type Page = "workbench" | "orientation" | "status" | "settings";
+type Page = "workbench" | "groups" | "orientation" | "status" | "settings";
 
 export function pageFromHash(hash: string): Page {
   const path = hash.split("?")[0];
+  if (path === "#/groups") return "groups";
   if (path === "#/orientation") return "orientation";
   if (path === "#/status") return "status";
   if (path === "#/settings") return "settings";
@@ -21,6 +23,7 @@ export function pageFromHash(hash: string): Page {
 
 const links: { page: Page; label: string; hash: string; title: string }[] = [
   { page: "workbench", label: "Workbench", hash: "#/", title: "Find the people and loose faces that look like one person, and merge them" },
+  { page: "groups", label: "Groups", hash: "#/groups", title: "Find unnamed people who look like one person, with no anchor, and merge, name, or hide each group" },
   { page: "orientation", label: "Orientation", hash: "#/orientation", title: "Find photos shown sideways or upside down, and turn them" },
   { page: "status", label: "Status", hash: "#/status", title: "See what the tool is connected to and whether merging is allowed" },
   { page: "settings", label: "Settings", hash: "#/settings", title: "Change the tool's settings and Immich's face recognition settings" },
@@ -84,6 +87,8 @@ export default function App() {
       <main className="min-h-0 flex-1">
         {page === "workbench" ? (
           <Workbench status={status.data} />
+        ) : page === "groups" ? (
+          <GroupsPage status={status.data} />
         ) : page === "orientation" ? (
           <>
             <OrientationPage

@@ -5,12 +5,15 @@ import {
   bannerText,
   buildRequest,
   candidateLabel,
+  changeBlock,
+  changeText,
   confirmLabel,
   detectionWarning,
   formatCount,
   headline,
   heldRunName,
   isHeldRun,
+  isSlotRefusal,
   mergeLabel,
   mergeMode,
   mergeWarnings,
@@ -199,6 +202,45 @@ describe("confirmLabel and buildRequest", () => {
     const blocked = { ...live, canAssignFaces: false };
     expect(buildRequest("anchor", chosen, blocked).face_ids).toEqual([]);
     expect(confirmLabel(blocked, chosen)).toBe("Merge 2 people");
+  });
+
+  it("adds a stripped name and a hide only when asked", () => {
+    expect(buildRequest("anchor", chosen, live, { name: "  Sam Example ", hide: false })).toEqual({
+      anchor_id: "anchor",
+      person_ids: ["a", "b"],
+      face_ids: ["c"],
+      name: "Sam Example",
+    });
+    expect(buildRequest("anchor", chosen, live, { name: null, hide: true })).toEqual({ anchor_id: "anchor", person_ids: ["a", "b"], face_ids: ["c"], hide: true });
+    expect(buildRequest("anchor", chosen, live, { name: "Sam Example", hide: true })).toMatchObject({ name: "Sam Example", hide: true });
+    expect(buildRequest("anchor", chosen, live, { name: "   ", hide: false })).toEqual(buildRequest("anchor", chosen, live));
+  });
+});
+
+describe("changeText, changeBlock, and isSlotRefusal", () => {
+  const live = { dryRun: false, reason: null, canAssignFaces: true, blocked: null };
+
+  it("says what the confirmation does to the target, live and simulated", () => {
+    expect(changeText(undefined, false)).toBeNull();
+    expect(changeText({ name: " ", hide: false }, false)).toBeNull();
+    expect(changeText({ name: "Sam Example", hide: false }, false)).toBe('Afterwards the target will be named "Sam Example".');
+    expect(changeText({ name: null, hide: true }, false)).toBe("Afterwards the target will be hidden in Immich too.");
+    expect(changeText({ name: "Sam Example", hide: true }, true)).toBe('Simulated: afterwards the target would be named "Sam Example" and hidden in Immich too.');
+  });
+
+  it("refuses naming and hiding only for a live key that lacks person.update", () => {
+    expect(changeBlock(status(["person.merge"]), live)).toBe("The API key lacks person.update, which naming or hiding the target needs.");
+    expect(changeBlock(status(["person.merge", "person.update"]), live)).toBeNull();
+    expect(changeBlock(status(["all"]), live)).toBeNull();
+    expect(changeBlock(status(["person.merge"]), { ...live, dryRun: true })).toBeNull();
+    expect(changeBlock(status(null), { ...live, blocked: "Merging is off." })).toBeNull();
+  });
+
+  it("tells a held slot from a name refusal", () => {
+    expect(isSlotRefusal("A merge run is active")).toBe(true);
+    expect(isSlotRefusal("A merge is already running")).toBe(true);
+    expect(isSlotRefusal("The person is already named Sam Example, so it cannot be named again")).toBe(false);
+    expect(isSlotRefusal("A person being merged is named, and merging gives the target that name, so a name cannot also be set")).toBe(false);
   });
 });
 

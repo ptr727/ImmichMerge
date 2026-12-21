@@ -685,13 +685,11 @@ This mode finds those splits, so the whole set merges in one action.
   A person with no creation time goes after the others, and a remaining tie goes to the lowest id.
   `max_distance` is the largest link inside the group, which is at most the cap.
   Under single linkage two members of a group may be further apart than that, since a chain joins them.
-- **Hiding a group.**
-  The planned action merges the group into its target and then sets Immich's hidden flag on the target.
-  The existing undo does not restore that flag.
-  The merge journal records the anchor's `is_hidden` (`_person_record`, `merge.py` 1034 to 1043).
-  But `AnchorPlan` (`undo.py` 108) has no such field.
-  And `_restore_anchor` (`undo.py` 832) restores only the cover, a copied name, and a copied birth date.
-  So hiding needs its own undo step before it ships.
+- **Hiding or naming a group.**
+  The groups page (Groups Page in section 7) merges a group into its target.
+  Its "Merge and hide" and "Merge and name" send `hide` or `name` with the merge request.
+  That sets Immich's hidden flag or the name on the target once the merge is done (Merge Flow).
+  The undo restores both (Undo Flow).
   Every grouping route reads Immich's data only through the store and writes nothing.
 
 ### Images
@@ -1011,6 +1009,7 @@ It starts no job, since every follow-up in the table above is a library-wide run
   The workbench above is the main page at `#/`.
   The anchor is the `anchor` query of that hash, with the preset in `mode` (see "People Browser").
   Without an anchor the same page shows the people browser.
+  Groups lives at `#/groups`, right after the workbench in the navigation (Groups Page below).
   Status lives at `#/status` and Settings at `#/settings`.
   The Orientation tab lives at `#/orientation` (section 14).
   A Settings page holds the Face Settings explorer (section 6) and the tool's own settings.
@@ -1185,6 +1184,51 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
   A URL with an anchor and no mode behaves as `unknown`.
 - **Change person** in the workbench header returns to the browser with its scroll position, search, filters, and size as they were.
   The browser's state lives above the workbench for that reason.
+
+### Groups Page
+
+The Groups page finds unnamed people who resemble each other with no anchor person (Groups of Unnamed People in section 5).
+It merges, names, or hides each group in one action.
+It adds no write path of its own.
+Every action goes through the confirmation, run, report, and undo of the Merge Flow and Undo Flow below.
+
+- **The grouping job.**
+  A distance cap control defaults to 0.30 and stops at 0.5, and no method is offered, so the backend's default ships.
+  The Group button starts the job, and the Stop button is on only while it runs.
+  The state and the `done` of `total` progress come from `/api/groups/status`, shown as the CLIP scan shows its job.
+  Leaving the page stops the polling and never the job, and coming back shows the job's current status and result.
+  The page never starts a job on its own.
+- **The list.**
+  It holds the groups in the backend's order, largest first.
+  Each row shows the target's representative face, the number of people, and the total faces.
+  The list shows 100 rows and a "Show more groups" button adds the next 100.
+- **Out of date.**
+  The result is read at the job's own cap.
+  That answers 404 once the library has changed since the job, after a merge for example.
+  The page then says the groups are out of date and offers "Group again" at the same cap.
+- **An open group** shows its members in the workbench's grid.
+  The target is the anchor, and every other member is a person candidate, all selected.
+  The selection, the inspector, and the lightbox are the workbench's, and a click on a card deselects it.
+  The groups answer holds no distance per member and no photo date.
+  So a card shows the group's widest link as its distance, and the inspector shows no date.
+  The cards are ordered by face count, and Esc goes back to the list.
+- **Three actions** each open the Merge Flow's confirmation for the selected members.
+  Merge sends the request as the workbench does.
+  Merge and name takes a name typed in a field, which must not be empty once stripped, and sends it as `name`.
+  Merge and hide sends `hide`.
+  The confirmation says the target will be named or hidden in Immich too, and a dry run says it is simulated.
+  The server's 409 for a name when the target or a member is named shows in the confirmation as any refusal does.
+  So do its 403 and 422.
+  A 409 whose detail is not about a held slot offers no "Show the running merge".
+- **Disabled states.**
+  Every action is off while a merge confirmation or report is open, and while any other run is active, with the reason as hover text.
+  A live key whose listed permissions lack `person.update` turns Merge and name and Merge and hide off.
+  A dry run needs no permission.
+  A key whose permissions are unknown is refused by the merge's own "Merging is off" notice.
+- **After a run** the open group closes and the page shows the run's banner, which opens its report.
+  A live run reads the store again and asks for the result again, so the list shows the out of date notice.
+  A stopped or halted run sends no name or hide, and the report says so (Merge Flow).
+  Recent merges on the Status page lists the run, where its undo is offered.
 
 ### Merge Flow
 
@@ -1738,7 +1782,7 @@ No other operating system is required.
 ## 10. Future Features
 
 Each entry links its issue.
-Undo and persistent dismissals are built, and the others are planned.
+Undo, persistent dismissals, and unnamed duplicate groups are built, and the others are planned.
 
 - **Undo for merges** ([#294](https://github.com/ptr727/ImmichPeopleMerge/issues/294)).
   Built in version 0.2, and described under Undo Flow in section 7.
@@ -1747,9 +1791,9 @@ Undo and persistent dismissals are built, and the others are planned.
   The pairs are stored in `state.db` by Immich id and hold both ways between two people.
 - **Unnamed duplicate groups** ([#296](https://github.com/ptr727/ImmichPeopleMerge/issues/296)).
   A mode with no anchor that groups unnamed people resembling each other.
-  A stranger split into many clusters is then merged or hidden in one action.
-  The backend is built and described under Groups of Unnamed People in section 5.
-  The screen and the hide action are still to build.
+  A stranger split into many clusters is then merged, named, or hidden in one action.
+  Built.
+  The backend is described under Groups of Unnamed People in section 5, and the page under Groups Page in section 7.
 - **Remove wrong faces** ([#297](https://github.com/ptr727/ImmichPeopleMerge/issues/297)).
   Review a person's outlier faces and move them out.
 - **"Also close to" warning** ([#298](https://github.com/ptr727/ImmichPeopleMerge/issues/298)).

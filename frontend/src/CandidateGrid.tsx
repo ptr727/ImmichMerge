@@ -47,6 +47,8 @@ interface CardProps {
   onMove: (index: number, event: React.PointerEvent) => void;
   onLeave: () => void;
   onFocus: (index: number) => void;
+  // The hover text, where a card is not one that X dismisses.
+  hint?: string;
 }
 
 export const cardTitle = (dismissed: boolean): string =>
@@ -68,7 +70,7 @@ const Card = memo(function Card(props: CardProps) {
       data-selected={selected}
       aria-selected={selected}
       aria-label={describeCandidate(candidate)}
-      title={cardTitle(dismissed)}
+      title={props.hint ?? cardTitle(dismissed)}
       tabIndex={focused ? 0 : -1}
       style={{ width: size, height: size }}
       onClick={(event) => props.onClick(index, event.shiftKey)}
@@ -144,6 +146,8 @@ interface GridProps {
   onCardLeave: () => void;
   onCardFocus: (index: number) => void;
   onBandToggle: (row: Extract<Row, { type: "band" }>) => void;
+  // Replaces every card's hover text.
+  cardHint?: string;
 }
 
 export default function CandidateGrid(props: GridProps) {
@@ -264,6 +268,7 @@ export default function CandidateGrid(props: GridProps) {
                         onMove={props.onCardMove}
                         onLeave={props.onCardLeave}
                         onFocus={props.onCardFocus}
+                        hint={props.cardHint}
                       />
                     );
                   })}

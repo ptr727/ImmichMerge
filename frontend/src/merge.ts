@@ -131,9 +131,38 @@ export function mergeLabel(chosen: readonly Candidate[], anchorName: string): st
   return `Merge ${peopleAndFaces(people.length, faces.length)} -> ${anchorName}`;
 }
 
-export function buildRequest(anchorId: string, chosen: readonly Candidate[], mode: MergeModeInfo): MergeRequest {
+// A 409 also refuses a name, which no run held, so only a detail worded for a held slot counts.
+export const isSlotRefusal = (detail: string): boolean => /\b(is active|already running)\b/.test(detail);
+
+export interface AnchorChange {
+  name: string | null;
+  hide: boolean;
+}
+
+export function buildRequest(anchorId: string, chosen: readonly Candidate[], mode: MergeModeInfo, change?: AnchorChange): MergeRequest {
   const { people, faces } = split(chosen);
-  return { anchor_id: anchorId, person_ids: people.map((candidate) => candidate.id), face_ids: mode.canAssignFaces ? faces.map((candidate) => candidate.id) : [] };
+  const request: MergeRequest = {
+    anchor_id: anchorId,
+    person_ids: people.map((candidate) => candidate.id),
+    face_ids: mode.canAssignFaces ? faces.map((candidate) => candidate.id) : [],
+  };
+  const name = change?.name?.trim() ?? "";
+  if (name !== "") request.name = name;
+  if (change?.hide === true) request.hide = true;
+  return request;
+}
+
+export function changeText(change: AnchorChange | undefined, dryRun: boolean): string | null {
+  const name = change?.name?.trim() ?? "";
+  const parts = [...(name !== "" ? [`named "${name}"`] : []), ...(change?.hide === true ? ["hidden in Immich too"] : [])];
+  if (parts.length === 0) return null;
+  return dryRun ? `Simulated: afterwards the target would be ${parts.join(" and ")}.` : `Afterwards the target will be ${parts.join(" and ")}.`;
+}
+
+// A dry run sends nothing, and an unreadable key is already reported by the merge's own refusal.
+export function changeBlock(status: Status, mode: MergeModeInfo): string | null {
+  if (mode.dryRun || mode.blocked !== null || grants(status.key.permissions, "person.update")) return null;
+  return "The API key lacks person.update, which naming or hiding the target needs.";
 }
 
 // The tail of an id, which tells ids apart where the head is a shared prefix.
