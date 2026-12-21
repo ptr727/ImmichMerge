@@ -309,9 +309,9 @@ class Workbench:
         # Waiting for the lock here means the old matrix is freed before the new one is allocated.
         with self._lock:
             pass
-        if not self._grouper.wait(GROUPING_JOIN_SECONDS):
+        while not self._grouper.wait(GROUPING_JOIN_SECONDS):
             logger.warning(
-                "a grouping run did not stop within %s s; loading the faces regardless", GROUPING_JOIN_SECONDS
+                "a grouping run is still stopping after %s s; the reload keeps waiting", GROUPING_JOIN_SECONDS
             )
         try:
             store = self._load_store(checkpoint, expect)

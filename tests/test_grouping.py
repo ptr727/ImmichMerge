@@ -9,7 +9,7 @@ import pytest
 from support import library_stub, make_app, wait_for
 from synthetic import Corpus
 
-from immich_people_merge import grouping
+from immich_people_merge import grouping, workbench
 from immich_people_merge.candidates import FaceRef
 from immich_people_merge.face_store import AssignmentSnapshot, FixtureSource
 from immich_people_merge.grouping import (
@@ -615,3 +615,64 @@ def test_a_change_of_assignments_cancels_a_run_in_flight(monkeypatch: pytest.Mon
     thread.join(5)
     assert not thread.is_alive()
     assert bench.grouping_result(0.3, "majority") is None
+
+
+def test_the_reduce_matches_a_brute_force_minimum_per_key() -> None:
+    rng = np.random.default_rng(3)
+    keys = rng.integers(0, 400, 5000).astype(np.int64)
+    distance = rng.random(5000).astype(np.float32)
+    found_keys, found = grouping._reduce(keys, distance)  # pyright: ignore[reportPrivateUsage]
+    expected = {int(key): float(distance[keys == key].min()) for key in np.unique(keys)}
+    assert dict(zip(found_keys.tolist(), found.tolist(), strict=True)) == expected
+    assert found_keys.tolist() == sorted(expected)
+    empty_keys, empty = grouping._reduce(keys[:0], distance[:0])  # pyright: ignore[reportPrivateUsage]
+    assert empty_keys.size == empty.size == 0
+
+
+def test_a_reload_keeps_waiting_through_slices_and_warns(
+    monkeypatch: pytest.MonkeyPatch, corpus: Corpus, caplog: pytest.LogCaptureFixture
+) -> None:
+    seen: list[bool] = []
+
+    class Watching(FixtureSource):
+        def load_faces(self, checkpoint: Any, expect: Any = None) -> Any:
+            thread = bench._grouper._thread  # pyright: ignore[reportPrivateUsage]
+            seen.append(thread is not None and thread.is_alive())
+            return super().load_faces(checkpoint, expect)
+
+    held_back = set(corpus.faces.face_ids[-4:])
+    snapshot = corpus.assignments
+    source = Watching(
+        corpus.faces,
+        AssignmentSnapshot(
+            snapshot.people, {face: person for face, person in snapshot.face_person.items() if face not in held_back}
+        ),
+        spare_rows=1,
+    )
+    bench = Workbench(source)
+    assert bench.load().state == "ready"
+    seen.clear()
+    release = threading.Event()
+    hold_runs(monkeypatch, release)
+    monkeypatch.setattr(workbench, "GROUPING_JOIN_SECONDS", 0.05)
+    waits: list[bool] = []
+    wait = bench._grouper.wait  # pyright: ignore[reportPrivateUsage]
+
+    def slicing(timeout: float | None = None) -> bool:
+        ended = wait(timeout)
+        waits.append(ended)
+        if not ended:
+            release.set()
+        return ended
+
+    monkeypatch.setattr(bench._grouper, "wait", slicing)  # pyright: ignore[reportPrivateUsage]
+    bench.start_grouping(0.3, "majority")
+    source.assignments = corpus.assignments
+    source.spare_rows = 2
+    with caplog.at_level("WARNING", logger=workbench.logger.name):
+        assert bench.refresh().state == "loading"
+        assert bench.wait(10)
+    assert waits[0] is False
+    assert waits[-1] is True
+    assert any("still stopping" in record.message for record in caplog.records)
+    assert seen == [False]

@@ -617,6 +617,8 @@ This mode finds those splits, so the whole set merges in one action.
   At 12 bytes each that is a little over 1.4 GB.
   A block adds at most as many rows as it has cells, 64 million, or 0.8 GB, though a reduced block holds far fewer.
   A reduce then needs about 4 GB in all, with the joined copy and the sort.
+  A stop is checked before and after a reduce, not inside it.
+  A reduce of 120 million rows takes about 20 s here, so the reload join waits it out in slices.
   So link memory has a limit.
 - **Methods.**
   Both are implemented and the request names one, with `majority` the default.
@@ -657,17 +659,19 @@ This mode finds those splits, so the whole set merges in one action.
   A request for other settings replaces a run in flight.
   A reload of the store, which restarts the assignment generation, clears the results and stops any run.
   A change of the assignment generation seen on a re-read does the same, since a run over the old assignments would publish a stale result.
-  The reload waits up to 60 s for that run to end before it allocates the new matrix.
+  The reload waits for that run to end before it allocates the new matrix, logging a warning for each 60 s that passes.
+  A stopped run ends within one block or one reduce, so the wait is finite.
   A run checks for a stop at each block, around each reduce, between its phases, and every 1,024 people of the majority walk.
   The medium synthetic corpus (17,129 eligible faces, 8,672 people) links in 1.9 s.
   The large corpus has 275,509 eligible faces and 131,435 people.
-  Linking takes 173 s at cap 0.30 and 187 s at cap 0.45.
+  Linking takes 136 s at cap 0.30 and 143 s at cap 0.45.
+  The reduce sorts one int64 key array and takes each pair's minimum with `reduceat`, which is about 2.5 times faster than a `lexsort`.
   It finds 25.9 and 27.4 million links, since the anchor identities' strays link to each other.
   Grouping the links then takes 3 s or less for either method.
   The links are packed arrays of two int32 person numbers and a float32 distance.
   While accumulating they are one int64 pair key per link, reduced to the closest distance per pair.
   The process held 3.0 GB before linking, which is the store, the copy of the faces, and the source corpus.
-  It peaked at 4.8 GB at cap 0.30 and 5.7 GB at cap 0.45, so a run adds up to 2.7 GB.
+  It peaked at 4.2 GB at cap 0.30 and 4.3 GB at cap 0.45, so a run adds about 1.3 GB.
   An earlier version that held the links in a dictionary peaked at 10.8 GB.
 - **Output.**
   Each group lists its people, largest first by face count, then oldest, then id.

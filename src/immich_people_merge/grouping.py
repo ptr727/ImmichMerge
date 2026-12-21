@@ -129,10 +129,12 @@ def _reduce(keys: NDArray[np.int64], distance: NDArray[np.float32]) -> tuple[NDA
 
     `link_people` reduces its held rows once they pass `REDUCE_ROWS` or twice the last reduced count.
     """
-    order = np.lexsort((distance, keys))
+    if keys.size == 0:
+        return keys, distance
+    order = np.argsort(keys, kind="stable")
     keys, distance = keys[order], distance[order]
-    unique, index = np.unique(keys, return_index=True)
-    return unique, distance[index]
+    starts = np.flatnonzero(np.r_[True, keys[1:] != keys[:-1]])
+    return keys[starts], np.minimum.reduceat(distance, starts)
 
 
 def link_people(
