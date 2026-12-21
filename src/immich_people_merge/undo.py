@@ -44,6 +44,7 @@ MOVED_SINCE = "moved_since"
 UNVERIFIABLE = "unverifiable"
 NOTHING_TO_RESTORE = "nothing_to_restore"
 RUN_ENDED = "run_ended"
+NOT_APPLIED = ("failed", "not_attempted", "unchanged")
 V1_LIMITS = ("birth_date", "is_favorite", "color", "feature_face", "anchor_birth_date")
 
 
@@ -114,6 +115,8 @@ class AnchorPlan:
     `copied_name` and `copied_birth_date` hold what Immich copied onto an anchor that had none.
     That is the first merged person's, and `_from` names that person's old id.
     The copy counts only where this undo restores a face of that person.
+    `set_name` and `set_hidden` are what the merge run itself set on the anchor afterwards, from its `anchor_update`.
+    They are None and False for a merge that asked for neither, and for an update that never took effect.
     """
 
     recorded: bool
@@ -128,6 +131,8 @@ class AnchorPlan:
     copied_name_from: str | None
     copied_birth_date: str | None
     copied_birth_date_from: str | None
+    set_name: str | None = None
+    set_hidden: bool = False
 
     def as_json(self) -> dict[str, Any]:
         return {
@@ -143,6 +148,8 @@ class AnchorPlan:
             "copied_name_from": self.copied_name_from,
             "copied_birth_date": self.copied_birth_date,
             "copied_birth_date_from": self.copied_birth_date_from,
+            "set_name": self.set_name,
+            "set_hidden": self.set_hidden,
         }
 
 
@@ -304,18 +311,39 @@ def classify(
         tuple(skipped_faces),
         loose,
         loose_skipped,
-        _anchor_plan(payload, anchor, first_name, first_date),
+        _anchor_plan(payload, results, anchor, first_name, first_date),
     )
+
+
+def _set_by_run(results: dict[str, Any]) -> tuple[str | None, bool]:
+    """The name and the hidden flag the merge run itself sent to the anchor, which its journal records.
+
+    A run that asked for neither, or whose update Immich refused, dropped, or never sent, set nothing.
+    A `pending` update counts only where the results list the anchor in flight, since only then did it go out.
+    An update that Immich accepted but the re-read did not confirm counts as set.
+    The current values decide then.
+    """
+    outcome: dict[str, Any] | None = results.get("anchor_update")
+    if outcome is None or outcome.get("status") in NOT_APPLIED:
+        return None, False
+    if outcome.get("status") == "pending" and not any(
+        item.get("kind") == "anchor" for item in results.get("in_flight", [])
+    ):
+        return None, False
+    sent: dict[str, Any] = outcome.get("sent") or {}
+    return (sent.get("name") or None), bool(sent.get("hide"))
 
 
 def _anchor_plan(
     payload: dict[str, Any],
+    results: dict[str, Any],
     anchor: MergePerson,
     first_name: tuple[str, str] | None,
     first_date: tuple[str, str] | None,
 ) -> AnchorPlan:
     recorded: dict[str, Any] | None = payload.get("anchor")
     known = recorded is not None
+    set_name, set_hidden = _set_by_run(results)
     return AnchorPlan(
         known,
         known or "anchor_name" in payload,
@@ -329,6 +357,8 @@ def _anchor_plan(
         None if first_name is None else first_name[0],
         None if first_date is None else first_date[1],
         None if first_date is None else first_date[0],
+        set_name,
+        set_hidden,
     )
 
 
@@ -406,7 +436,7 @@ def _initial_results(plan: UndoPlan) -> dict[str, Any]:
         _skipped_entries(plan),
         [],
         [],
-        {"feature_face": "pending", "name": "pending", "birth_date": "pending"},
+        {"feature_face": "pending", "name": "pending", "birth_date": "pending", "hidden": "pending"},
         _no_holding(),
         None,
     )
@@ -455,7 +485,7 @@ class UndoRun(JournaledRun):
         self._skipped = _skipped_entries(plan)
         self._failed: list[dict[str, str]] = []
         self._not_attempted: list[dict[str, str]] = []
-        self._anchor = {"feature_face": "pending", "name": "pending", "birth_date": "pending"}
+        self._anchor = {"feature_face": "pending", "name": "pending", "birth_date": "pending", "hidden": "pending"}
         self._holding: dict[str, Any] = _no_holding()
         self._moved: set[str] = set()
 
@@ -837,11 +867,12 @@ class UndoRun(JournaledRun):
             self._anchor["feature_face"] = feature
         self._land_saved()
         fresh = self._read_anchor().people[self._anchor_id]
-        name = (
-            _clear_status(plan.name, fresh.name, self._copied(plan.copied_name, plan.copied_name_from))
-            if plan.name_known
-            else "not_recorded"
-        )
+        if plan.set_name is not None:
+            name = _clear_status(None, fresh.name, plan.set_name)
+        elif plan.name_known:
+            name = _clear_status(plan.name, fresh.name, self._copied(plan.copied_name, plan.copied_name_from))
+        else:
+            name = "not_recorded"
         date = (
             _clear_status(
                 plan.birth_date, fresh.birth_date, self._copied(plan.copied_birth_date, plan.copied_birth_date_from)
@@ -849,15 +880,18 @@ class UndoRun(JournaledRun):
             if plan.recorded
             else "not_recorded"
         )
+        hidden = "restored" if plan.set_hidden and fresh.is_hidden else "unchanged"
         changes: dict[str, Any] = {}
         if name == "restored":
             changes["name"] = ""
         if date == "restored":
             changes["birthDate"] = None
+        if hidden == "restored":
+            changes["isHidden"] = False
         if changes:
-            name, date = self._clear_fields(changes, name, date)
+            name, date, hidden = self._clear_fields(changes, {"name": name, "birthDate": date, "isHidden": hidden})
         with self._lock:
-            self._anchor = {"feature_face": feature, "name": name, "birth_date": date}
+            self._anchor = {"feature_face": feature, "name": name, "birth_date": date, "hidden": hidden}
         self._land_saved()
 
     def _restore_cover(self, anchor: MergePerson) -> str:
@@ -879,14 +913,20 @@ class UndoRun(JournaledRun):
             return "unchanged"
         return self._set_feature_face(self._anchor_id, face, asset)
 
-    def _clear_fields(self, changes: dict[str, Any], name: str, date: str) -> tuple[str, str]:
-        """Clear the anchor's name or birth date that the merge copied, in one write, and verify it by a re-read."""
+    def _clear_fields(self, changes: dict[str, Any], statuses: dict[str, str]) -> tuple[str, str, str]:
+        """Clear the anchor's name or birth date and unhide it, in one write, and verify it by a re-read.
+
+        `statuses` holds each field's status by its key in `changes`; the answer gives the name, birth date, and hidden.
+        """
         item = {"id": self._anchor_id, "kind": "anchor", "action": "update"}
+        unknown: str | None = None
         try:
             self._write_once(item, lambda: self._executor.update_person(self._anchor_id, changes))
         except ImmichError as error:
-            self._failed_with(self._anchor_id, "anchor", _failure_text(error))
-            return ("failed" if "name" in changes else name), ("failed" if "birthDate" in changes else date)
+            if error.status is not None and 400 <= error.status < 500:
+                self._failed_with(self._anchor_id, "anchor", _failure_text(error))
+                return _changed(changes, statuses, "failed")
+            unknown = f"unverified: {error}"
         if self._mode == "live":
             try:
                 anchor = self._read_anchor().people[self._anchor_id]
@@ -894,20 +934,27 @@ class UndoRun(JournaledRun):
                 self._failed_with(
                     self._anchor_id, "anchor", f"unverified: the clear was sent and its check failed: {error}"
                 )
+                name, date, hidden = _changed(changes, statuses, "failed")
                 with self._lock:
-                    self._anchor = {
-                        **self._anchor,
-                        "name": "failed" if "name" in changes else name,
-                        "birth_date": "failed" if "birthDate" in changes else date,
-                    }
+                    self._anchor = {**self._anchor, "name": name, "birth_date": date, "hidden": hidden}
                 raise
+            lead = unknown or "verification failed"
             if "name" in changes and anchor.name:
-                name = "failed"
-                self._failed_with(self._anchor_id, "anchor", "verification failed: the name was not cleared")
+                statuses = {**statuses, "name": "failed"}
+                self._failed_with(self._anchor_id, "anchor", f"{lead}: the name was not cleared")
             if "birthDate" in changes and anchor.birth_date:
-                date = "failed"
-                self._failed_with(self._anchor_id, "anchor", "verification failed: the birth date was not cleared")
-        return name, date
+                statuses = {**statuses, "birthDate": "failed"}
+                self._failed_with(self._anchor_id, "anchor", f"{lead}: the birth date was not cleared")
+            if "isHidden" in changes and anchor.is_hidden:
+                statuses = {**statuses, "isHidden": "failed"}
+                self._failed_with(self._anchor_id, "anchor", f"{lead}: the person was not unhidden")
+        return statuses["name"], statuses["birthDate"], statuses["isHidden"]
+
+
+def _changed(changes: dict[str, Any], statuses: dict[str, str], status: str) -> tuple[str, str, str]:
+    """The three field statuses with every field that `changes` covers set to `status`."""
+    merged = {key: (status if key in changes else value) for key, value in statuses.items()}
+    return merged["name"], merged["birthDate"], merged["isHidden"]
 
 
 def _clear_status(recorded: str | None, current: str | None, copied: str | None) -> str:

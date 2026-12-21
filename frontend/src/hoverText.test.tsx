@@ -1,11 +1,14 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import BulkAccept from "./BulkAccept";
 import { cardTitle } from "./CandidateGrid";
 import { Chip, Segmented } from "./controls";
+import GroupsPage from "./GroupsPage";
+import { clearJsonCache } from "./hooks";
 import MergeBanner from "./MergeBanner";
 import { confirmTitle } from "./merge";
 import { EMPTY_REVIEW } from "./SuspectCard";
+import { IdleObserver, groupingResult, groupingStatus, groupsStatus, personGroup, serveGroups } from "./testStubs";
 import type { MergeRun } from "./types";
 
 afterEach(() => {
@@ -93,6 +96,51 @@ describe("cardTitle", () => {
       "Select or unselect this candidate for the merge (Space), or select a range with Shift. X dismisses it. Nothing is sent to Immich until you merge.",
     );
     expect(cardTitle(true)).toBe("Dismissed, so it cannot be selected. X clears its dismissal. Nothing is sent to Immich until you merge.");
+  });
+});
+
+describe("GroupsPage", () => {
+  beforeEach(() => {
+    vi.stubGlobal("ResizeObserver", IdleObserver);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1200);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    clearJsonCache();
+  });
+
+  const untitled = (root: HTMLElement) =>
+    Array.from(root.querySelectorAll("button, input, select, a, [role=radio]"))
+      .filter((element) => (element.getAttribute("title") ?? "") === "")
+      .map((element) => element.outerHTML.slice(0, 80));
+
+  it("gives the grouping controls, the group rows, and every action of an open group hover text", async () => {
+    serveGroups({
+      status: groupingStatus({ state: "done", cap: 0.3, assignment_generation: 1, groups: 1 }),
+      result: groupingResult([personGroup([["big", 30], ["mid", 12], ["small", 3]])]),
+      posts: [],
+    });
+    const { container } = render(<GroupsPage status={groupsStatus()} />);
+    await screen.findAllByTestId("group-row");
+    expect(untitled(container)).toEqual([]);
+    expect(screen.getByRole("button", { name: "Group" }).getAttribute("title")).toContain("Find the unnamed people who resemble each other");
+    expect(screen.getByRole("button", { name: "Stop" }).getAttribute("title")).toBe("No grouping is running");
+
+    fireEvent.click(screen.getAllByTestId("group-row")[0]);
+    await screen.findByTestId("group-view");
+    await waitFor(() => expect(document.querySelectorAll("[data-candidate-id]")).toHaveLength(2));
+    expect(untitled(container)).toEqual([]);
+    expect(screen.getByRole("button", { name: "Merge and hide" }).getAttribute("title")).toContain("hides the target in Immich");
+    expect(screen.getByRole("textbox", { name: "Name" }).getAttribute("title")).toContain("Only Merge and name sends it");
+  });
+
+  it("gives the out of date notice and its Group again button hover text", async () => {
+    serveGroups({ status: groupingStatus({ state: "done", cap: 0.3, assignment_generation: 1, groups: 1 }), result: null, posts: [] });
+    const { container } = render(<GroupsPage status={groupsStatus()} />);
+    await screen.findByTestId("groups-out-of-date");
+    expect(untitled(container)).toEqual([]);
+    expect(screen.getByRole("button", { name: "Group again" }).getAttribute("title")).toBe("Find the groups again at the same distance cap, 0.30");
   });
 });
 

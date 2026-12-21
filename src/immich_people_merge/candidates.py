@@ -33,6 +33,11 @@ DEFAULT_ANCHOR_BLOCK = 8192
 DEFAULT_CACHE_SIZE = 8
 
 
+def row_step(block_cells: int, width: int, dimension: int) -> int:
+    """Rows per block so that both the gathered rows and their product with `width` columns fit block_cells."""
+    return max(1, min(block_cells // width, block_cells // dimension))
+
+
 class UnknownAnchorError(KeyError):
     """The anchor person id is not in the store."""
 
@@ -182,8 +187,7 @@ class CandidateEngine:
         return candidate_rows[keep]
 
     def _row_step(self, width: int) -> int:
-        """Rows per block so that both the gathered rows and their product with `width` columns fit block_cells."""
-        return max(1, min(self._block_cells // width, self._block_cells // self._store.dimension))
+        return row_step(self._block_cells, width, self._store.dimension)
 
     def _gather(self, rows: IndexArray) -> NDArray[np.float32]:
         """Copy the embeddings of `rows`. Every large gather goes through here so its size stays bounded."""

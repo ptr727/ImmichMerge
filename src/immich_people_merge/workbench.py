@@ -4,6 +4,8 @@ The store and the engine are not thread-safe.
 FastAPI runs its sync endpoints on a thread pool, so every access to either goes through the one lock held here.
 """
 
+import logging
+import math
 import threading
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -13,7 +15,7 @@ from typing import Literal, Protocol, cast
 import numpy as np
 from numpy.typing import NDArray
 
-from immich_people_merge.candidates import CandidateEngine, SearchResult
+from immich_people_merge.candidates import CandidateEngine, FaceRef, SearchResult
 from immich_people_merge.face_store import (
     LOOSE,
     AssetEdit,
@@ -23,6 +25,7 @@ from immich_people_merge.face_store import (
     FaceStore,
     PersonRecord,
 )
+from immich_people_merge.grouping import Grouper, GroupingInput, GroupingResult, GroupingStatus, Method
 
 State = Literal["unconfigured", "loading", "ready", "error", "cancelled"]
 NamedFilter = Literal["named", "unnamed", "all"]
@@ -30,6 +33,8 @@ PeopleSort = Literal["name", "faces"]
 MICROSECOND = np.timedelta64(1, "us")
 # Full loads one load may run when faces keep appearing between its two reads.
 LOAD_ATTEMPTS = 3
+GROUPING_JOIN_SECONDS = 60.0
+logger = logging.getLogger(__name__)
 
 
 class NotReady(Exception):  # noqa: N818 - the name is the API's vocabulary for a store that is not ready
@@ -226,6 +231,7 @@ class Workbench:
         self._is_named: NDArray[np.bool_] = np.empty(0, dtype=np.bool_)
         self._is_hidden: NDArray[np.bool_] = np.empty(0, dtype=np.bool_)
         self._first_face: NDArray[np.intp] = np.empty(0, dtype=np.intp)
+        self._grouper = Grouper()
         if source is None:
             self._settled.set()
 
@@ -303,12 +309,17 @@ class Workbench:
         # Waiting for the lock here means the old matrix is freed before the new one is allocated.
         with self._lock:
             pass
+        while not self._grouper.wait(GROUPING_JOIN_SECONDS):
+            logger.warning(
+                "a grouping run is still stopping after %s s; the reload keeps waiting", GROUPING_JOIN_SECONDS
+            )
         try:
             store = self._load_store(checkpoint, expect)
             checkpoint()
             engine = CandidateEngine(store)
             with self._lock:
                 checkpoint()
+                self._grouper.reset()
                 self._store, self._engine = store, engine
                 self._derived_generation = -1
                 self._index_faces(store)
@@ -396,6 +407,7 @@ class Workbench:
     def _release(self) -> None:
         """Drop the store, the engine, and everything derived from them. Caller holds the lock."""
         self._store = self._engine = self._lookup = None
+        self._grouper.reset()
         self._asset_index = {}
         self._asset_us = np.empty(0, dtype=np.int64)
         self._asset_order = np.empty(0, dtype=np.intp)
@@ -427,6 +439,7 @@ class Workbench:
         elif self._lookup is not None and self._lookup.asset_edits is not store.asset_edits:
             self._lookup = replace(self._lookup, asset_edits=store.asset_edits)
         if store.assignment_generation != self._status.assignment_generation:
+            self._grouper.reset()
             with self._transition:
                 self._publish(store)
         return False
@@ -528,6 +541,67 @@ class Workbench:
             except KeyError as error:
                 raise UnknownIdError(anchor_id) from error
 
+    def start_grouping(self, cap: float, method: Method) -> GroupingStatus:
+        """Start grouping the unnamed, visible people, or report the run or cached result for this cap and generation.
+
+        Assignments are re-read first, so the generation is Immich's as of this call.
+        The run works on a copy of the faces and holds no lock while it computes.
+        """
+        with self._lock:
+            store, _ = self._ready()
+            if self._reread(store):
+                raise NotReady(self._state, self._error)
+            return self._grouper.start(cap, method, store.assignment_generation, lambda: self._grouping_input(store))
+
+    def grouping_status(self) -> GroupingStatus:
+        """The state of the grouping run. It never waits for the run or the lock."""
+        return self._grouper.status()
+
+    def stop_grouping(self) -> GroupingStatus:
+        return self._grouper.stop()
+
+    def grouping_result(self, cap: float, method: Method) -> GroupingResult | None:
+        """The cached result for this cap and method at the current assignment generation, or None."""
+        with self._lock:
+            store, _ = self._ready()
+            if self._reread(store):
+                del store
+                raise NotReady(self._state, self._error)
+            return self._grouper.cached(cap, method, store.assignment_generation)
+
+    def _grouping_input(self, store: FaceStore) -> GroupingInput:
+        """Copy the faces of unnamed, visible people with the person tables a run reads. Caller holds the lock."""
+        self._derive(store)
+        counts = store.person_face_counts
+        rows = np.flatnonzero(~self._is_named & ~self._is_hidden & (counts > 0))
+        number = np.full(len(store.people), -1, dtype=np.intp)
+        number[rows] = np.arange(rows.size, dtype=np.intp)
+        owner = np.full(store.face_person.size, -1, dtype=np.intp)
+        assigned = store.face_person != LOOSE
+        owner[assigned] = number[store.face_person[assigned]]
+        faces = np.flatnonzero(owner >= 0)
+        representatives: list[FaceRef] = []
+        for row in rows.tolist():
+            face = self._thumbnail_row(store, row)
+            box = store.boxes[face]
+            representatives.append(
+                FaceRef(
+                    store.face_ids[face],
+                    store.assets[int(store.face_asset[face])].id,
+                    (int(box[0]), int(box[1]), int(box[2]), int(box[3])),
+                )
+            )
+        return GroupingInput(
+            generation=store.assignment_generation,
+            embeddings=store.embeddings[faces],
+            person_of_face=owner[faces],
+            person_ids=tuple(store.people[row].id for row in rows.tolist()),
+            face_counts=tuple(int(counts[row]) for row in rows.tolist()),
+            created=tuple(_created_seconds(store.people[row]) for row in rows.tolist()),
+            representatives=tuple(representatives),
+            dimension=store.dimension,
+        )
+
     def _derive(self, store: FaceStore) -> None:
         """Per-generation tables for listing people. Caller holds the lock."""
         if self._derived_generation == store.assignment_generation:
@@ -554,14 +628,28 @@ class Workbench:
         self._first_face = first
         self._derived_generation = store.assignment_generation
 
-    def _person_row(self, store: FaceStore, row: int) -> PersonRow:
+    def _thumbnail_row(self, store: FaceStore, row: int) -> int:
+        """The face row that stands for a person: its feature face if it is still the person's, else its first face.
+
+        Caller holds the lock, after `_derive`. A person with no face gives -1.
+        """
         person = store.people[row]
         feature = store.face_index.get(person.feature_face_id) if person.feature_face_id else None
         # A feature face that has since moved to another person is no thumbnail for this one.
-        thumbnail = person.feature_face_id if feature is not None and store.face_person[feature] == row else None
-        if thumbnail is None and self._first_face[row] >= 0:
-            thumbnail = store.face_ids[int(self._first_face[row])]
-        return PersonRow(person.id, person.name, person.is_hidden, int(store.person_face_counts[row]), thumbnail)
+        if feature is not None and store.face_person[feature] == row:
+            return feature
+        return int(self._first_face[row])
+
+    def _person_row(self, store: FaceStore, row: int) -> PersonRow:
+        person = store.people[row]
+        thumbnail = self._thumbnail_row(store, row)
+        return PersonRow(
+            person.id,
+            person.name,
+            person.is_hidden,
+            int(store.person_face_counts[row]),
+            store.face_ids[thumbnail] if thumbnail >= 0 else None,
+        )
 
     def people(
         self,
@@ -680,6 +768,10 @@ class Workbench:
     def has_asset(self, asset_id: str) -> bool:
         """Whether the store holds the asset. Like `face`, it never takes the lock."""
         return asset_id in self._lookup_or_raise().asset_index
+
+
+def _created_seconds(person: PersonRecord) -> float:
+    return math.inf if person.created_at is None else person.created_at.timestamp()
 
 
 def _name_key(person: PersonRecord, row: int) -> tuple[str, str, int]:

@@ -439,8 +439,9 @@ class PostgresSource:
                     bool(favorite),
                     color or None,
                     None if feature_asset is None else str(feature_asset),
+                    created,
                 )
-                for group, name, hidden, feature, birth, favorite, color, feature_asset in conn.execute(
+                for group, name, hidden, feature, birth, favorite, color, feature_asset, created in conn.execute(
                     PEOPLE_SQL, (owner,)
                 ).fetchall()
             ]

@@ -5,11 +5,13 @@ import { CheckIcon, WarnIcon } from "./icons";
 import { useCurrentRunPolling, usePersonName } from "./hooks";
 import {
   buildRequest,
+  changeText,
   confirmLabel,
   confirmTitle,
   detectionWarning,
   formatCount,
   activeRunName,
+  anchorUpdateText,
   headline,
   isHeldRun,
   isRunning,
@@ -21,11 +23,12 @@ import {
   requestSummary,
   shortId,
   toneOf,
+  type AnchorChange,
   type ListedWarning,
   type MergeModeInfo,
 } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
-import type { ActiveRun, Candidate, DetectionState, MergeRun, OtherRun, RunPerson } from "./types";
+import type { ActiveRun, Candidate, DetectionState, MergeKind, MergeRun, OtherRun, RunPerson } from "./types";
 import UndoDialog from "./UndoDialog";
 import { isUndoable } from "./undo";
 import { ROW_HEIGHT, RowList, RunProgress } from "./RunParts";
@@ -42,6 +45,8 @@ export interface ConfirmInfo {
   chosen: readonly Candidate[];
   hiddenSelected: readonly Candidate[];
   mode: MergeModeInfo;
+  // The name or hide the groups view asks for, sent with the merge.
+  change?: AnchorChange;
 }
 
 interface Props {
@@ -72,6 +77,7 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
     );
     return () => controller.abort();
   }, []);
+  const changeNote = changeText(info.change, mode.dryRun);
   const detectionItem = detectionWarning(detection.state);
   const warnings: ListedWarning[] = detectionItem === null ? mergeWarnings(chosen, info.hiddenSelected, mode) : [detectionItem, ...mergeWarnings(chosen, info.hiddenSelected, mode)];
 
@@ -79,7 +85,7 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
     setSending(true);
     setRefusal(null);
     setHeld(false);
-    postJson<MergeRun>("/api/merge", buildRequest(info.anchorId, chosen, mode)).then(onStarted, (error: unknown) => {
+    postJson<MergeRun>("/api/merge", buildRequest(info.anchorId, chosen, mode, info.change)).then(onStarted, (error: unknown) => {
       setSending(false);
       setRefusal(error instanceof ApiError ? { status: error.status, detail: error.detail } : { status: null, detail: messageOf(error) });
       if (error instanceof ApiError && error.status === 503) onNotReady?.();
@@ -146,6 +152,11 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
           </>
         )}
       </p>
+      {changeNote !== null && (
+        <p data-testid="merge-change" className="font-medium">
+          {changeNote}
+        </p>
+      )}
       {mode.blocked !== null ? (
         <p role="alert" data-testid="merge-blocked" className="flex items-start gap-2 rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
           <WarnIcon className="mt-0.5 h-4 w-4 shrink-0" />
@@ -207,7 +218,7 @@ function Progress({ run, onState }: { run: MergeRun; onState: (run: MergeRun) =>
 
 interface Item {
   id: string;
-  kind: "person" | "face";
+  kind: MergeKind;
   detail: string | null;
 }
 
@@ -247,6 +258,7 @@ function Report({ run, lookup, onClose, onUndo }: { run: MergeRun; lookup: Reado
   const notAttempted = run.not_attempted.map((item) => ({ id: item.id, kind: item.kind, detail: reasonText(item.reason) }));
   const inFlight = (run.in_flight ?? []).map((item) => ({ ...item, detail: null }));
   const unsent = (run.unsent ?? []).map((item) => ({ ...item, detail: null }));
+  const anchorUpdate = anchorUpdateText(run);
   const tone = good ? "bg-ok-bg text-ok-fg" : "bg-warn-bg text-warn-fg";
   return (
     <Modal
@@ -289,6 +301,11 @@ function Report({ run, lookup, onClose, onUndo }: { run: MergeRun; lookup: Reado
       <ItemList title="Not attempted" items={notAttempted} lookup={lookup} recorded={run.people} testId="report-not-attempted" />
       {inFlight.length > 0 && <ItemList title={run.mode === "dry_run" ? "In flight when interrupted" : "May already be merged in Immich"} items={inFlight} lookup={lookup} recorded={run.people} testId="report-in-flight" />}
       {unsent.length > 0 && <ItemList title="Not sent to Immich" items={unsent} lookup={lookup} recorded={run.people} testId="report-unsent" />}
+      {anchorUpdate !== null && (
+        <p className="text-xs text-muted" data-testid="report-anchor-update">
+          {anchorUpdate}
+        </p>
+      )}
       <p className="text-xs text-muted" data-testid="report-journal">
         Journal entry {run.journal_id}
       </p>

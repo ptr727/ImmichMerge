@@ -317,7 +317,12 @@ def test_the_anchors_feature_face_is_left_where_it_already_is(undoer: Undoer) ->
     undoer.library.people[sources[0]].name = undoer.library.people[sources[0]].birth_date = None
     merge = undoer.run(sources)
     document = undoer.undo(merge)
-    assert document["anchor"] == {"feature_face": "unchanged", "name": "unchanged", "birth_date": "unchanged"}
+    assert document["anchor"] == {
+        "feature_face": "unchanged",
+        "name": "unchanged",
+        "birth_date": "unchanged",
+        "hidden": "unchanged",
+    }
     assert all(request.url.path != f"/api/people/{undoer.anchor}" for request in undoer.writes_of("PATCH"))
 
 
@@ -344,7 +349,12 @@ def test_the_name_and_birth_date_a_merge_copied_are_cleared(undoer: Undoer) -> N
     assert (anchor.name, anchor.birth_date) == ("Copied Name", "1988-08-08")
     document = undoer.undo(merge)
     assert (anchor.name, anchor.birth_date) == (None, None)
-    assert document["anchor"] == {"feature_face": "unchanged", "name": "restored", "birth_date": "restored"}
+    assert document["anchor"] == {
+        "feature_face": "unchanged",
+        "name": "restored",
+        "birth_date": "restored",
+        "hidden": "unchanged",
+    }
     patch = json.loads(undoer.writes_of("PATCH")[-1].content)
     assert patch == {"name": "", "birthDate": None}
 
@@ -565,7 +575,12 @@ def test_a_version_1_journal_restores_only_the_name_and_the_hidden_flag(undoer: 
     assert created == {"name": "Old", "isHidden": True}
     assert set(document["limits"]) >= {"birth_date", "is_favorite", "color", "feature_face"}
     assert "anchor_name" not in document["limits"]
-    assert document["anchor"] == {"feature_face": "unchanged", "name": "restored", "birth_date": "not_recorded"}
+    assert document["anchor"] == {
+        "feature_face": "unchanged",
+        "name": "restored",
+        "birth_date": "not_recorded",
+        "hidden": "unchanged",
+    }
     assert entry(document["restored"], "old_id", sources[0])["feature_face"] == "not_recorded"
     assert [json.loads(request.content) for request in undoer.writes_of("PATCH")] == [{"name": ""}]
     assert library.people[undoer.anchor].name is None
@@ -1810,7 +1825,12 @@ def test_a_crash_leaves_the_anchor_step_unrun_and_not_reached(undoer: Undoer, mo
     monkeypatch.setattr(ImmichClient, "reassign_face", crash)
     document = undoer.undo(merge)
     assert document["outcome"] == "failed"
-    assert document["anchor"] == {"feature_face": "pending", "name": "pending", "birth_date": "pending"}
+    assert document["anchor"] == {
+        "feature_face": "pending",
+        "name": "pending",
+        "birth_date": "pending",
+        "hidden": "pending",
+    }
     assert library.people[undoer.anchor].name == "Copied Name"
 
 

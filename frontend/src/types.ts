@@ -237,12 +237,52 @@ export interface AssetFaces {
 
 export type MergeMode = "live" | "dry_run";
 export type MergeOutcome = "completed" | "partial" | "stopped" | "failed" | "simulated" | "interrupted";
-export type MergeKind = "person" | "face";
+export type MergeKind = "person" | "face" | "anchor";
 
 export interface MergeRequest {
   anchor_id: string;
   person_ids: string[];
   face_ids: string[];
+  name?: string;
+  hide?: boolean;
+}
+
+export type GroupingState = "idle" | "running" | "done" | "error" | "cancelled";
+
+export interface GroupingStatus {
+  state: GroupingState;
+  cap: number | null;
+  method: string | null;
+  assignment_generation: number | null;
+  done: number;
+  total: number;
+  seconds: number;
+  error: string | null;
+  groups: number | null;
+}
+
+export interface GroupMember {
+  id: string;
+  face_count: number;
+  face: { id: string; asset_id: string; box: Box };
+}
+
+export interface PersonGroup {
+  target_id: string;
+  total_faces: number;
+  max_distance: number;
+  people: GroupMember[];
+}
+
+export interface GroupingResult {
+  cap: number;
+  method: string;
+  assignment_generation: number;
+  eligible_people: number;
+  eligible_faces: number;
+  links: number;
+  seconds: number;
+  groups: PersonGroup[];
 }
 
 // A person of a run as captured when the run was confirmed, which outlives the person in Immich.
@@ -250,6 +290,16 @@ export interface RunPerson {
   id: string;
   name: string | null;
   feature_face_id: string | null;
+}
+
+export type AnchorUpdateStatus = "pending" | "sent" | "would_send" | "unchanged" | "failed" | "unverified" | "not_attempted";
+
+export interface AnchorUpdate {
+  name: string | null;
+  hide: boolean;
+  status: AnchorUpdateStatus;
+  sent?: { name?: string; hide?: boolean } | null;
+  dropped?: { field: string; reason: string }[];
 }
 
 // The state document of a merge run, from the live run or from the journal.
@@ -268,6 +318,7 @@ export interface MergeRun {
   failed: { id: string; kind: MergeKind; error: string }[];
   not_attempted: { id: string; kind: MergeKind; reason: string }[];
   error: string | null;
+  anchor_update?: AnchorUpdate | null;
   in_flight?: { id: string; kind: MergeKind }[];
   unsent?: { id: string; kind: MergeKind }[];
   // Absent from the history listing, which leaves the journal payload unread.
@@ -306,6 +357,7 @@ export interface UndoAnchor {
   feature_face?: string;
   name?: string;
   birth_date?: string;
+  hidden?: string;
 }
 
 export interface UndoHolding {

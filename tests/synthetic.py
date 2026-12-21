@@ -9,7 +9,7 @@ distance.
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 from numpy.typing import NDArray
@@ -205,6 +205,7 @@ def generate(config: SyntheticConfig) -> Corpus:
             birth_date=f"19{70 + person % 30}-0{1 + person % 9}-1{person % 10}" if person % 3 == 0 else None,
             is_favorite=person % 4 == 1,
             color=f"#{(person * 40503) % 0x1000000:06x}" if person % 2 == 0 else None,
+            created_at=EPOCH.replace(tzinfo=UTC) + timedelta(days=(person * 7919) % 5000),
         )
         for person in range(person_count)
     ]

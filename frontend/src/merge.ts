@@ -1,5 +1,5 @@
 import { isNamed } from "./logic";
-import type { ActiveRun, Candidate, DetectionState, HeldRun, MergeOutcome, MergeRequest, MergeRun, RunPerson, ScanResult, SearchResult, Status } from "./types";
+import type { ActiveRun, Candidate, DetectionState, HeldRun, MergeKind, MergeOutcome, MergeRequest, MergeRun, RunPerson, ScanResult, SearchResult, Status } from "./types";
 
 const number = new Intl.NumberFormat("en-US");
 const SHOWN_ITEMS = 5;
@@ -131,9 +131,35 @@ export function mergeLabel(chosen: readonly Candidate[], anchorName: string): st
   return `Merge ${peopleAndFaces(people.length, faces.length)} -> ${anchorName}`;
 }
 
-export function buildRequest(anchorId: string, chosen: readonly Candidate[], mode: MergeModeInfo): MergeRequest {
+export interface AnchorChange {
+  name: string | null;
+  hide: boolean;
+}
+
+export function buildRequest(anchorId: string, chosen: readonly Candidate[], mode: MergeModeInfo, change?: AnchorChange): MergeRequest {
   const { people, faces } = split(chosen);
-  return { anchor_id: anchorId, person_ids: people.map((candidate) => candidate.id), face_ids: mode.canAssignFaces ? faces.map((candidate) => candidate.id) : [] };
+  const request: MergeRequest = {
+    anchor_id: anchorId,
+    person_ids: people.map((candidate) => candidate.id),
+    face_ids: mode.canAssignFaces ? faces.map((candidate) => candidate.id) : [],
+  };
+  const name = change?.name?.trim() ?? "";
+  if (name !== "") request.name = name;
+  if (change?.hide === true) request.hide = true;
+  return request;
+}
+
+export function changeText(change: AnchorChange | undefined, dryRun: boolean): string | null {
+  const name = change?.name?.trim() ?? "";
+  const parts = [...(name !== "" ? [`named "${name}"`] : []), ...(change?.hide === true ? ["hidden in Immich too"] : [])];
+  if (parts.length === 0) return null;
+  return dryRun ? `Simulated: afterwards the target would be ${parts.join(" and ")}.` : `Afterwards the target will be ${parts.join(" and ")}.`;
+}
+
+// A dry run sends nothing, and an unreadable key is already reported by the merge's own refusal.
+export function changeBlock(status: Status, mode: MergeModeInfo): string | null {
+  if (mode.dryRun || mode.blocked !== null || grants(status.key.permissions, "person.update")) return null;
+  return "The API key lacks person.update, which naming or hiding the target needs.";
 }
 
 // The tail of an id, which tells ids apart where the head is a shared prefix.
@@ -150,11 +176,12 @@ export function candidateLabel(candidate: Candidate): string {
 // The grid's candidate answers first, as in a live run; the person the run recorded answers when the grid has none.
 export function reportEntry(
   id: string,
-  kind: "person" | "face",
+  kind: MergeKind,
   lookup: ReadonlyMap<string, Candidate>,
   recorded: readonly RunPerson[] | undefined,
 ): { label: string; face: string | null } {
   if (kind === "face") return { label: "Loose face", face: id };
+  if (kind === "anchor") return { label: "Naming or hiding the anchor", face: null };
   const candidate = lookup.get(id);
   if (candidate) return { label: candidateLabel(candidate), face: candidate.best_face.id };
   const person = recorded?.find((item) => item.id === id);
@@ -253,6 +280,42 @@ const REASONS: Record<string, string> = {
 export function reasonText(reason: string): string {
   return REASONS[reason] ?? reason;
 }
+
+export function anchorUpdateText(run: MergeRun): string | null {
+  const update = run.anchor_update;
+  if (update === null || update === undefined) return null;
+  const name = update.sent ? update.sent.name : update.name;
+  const hide = update.sent ? update.sent.hide : update.hide;
+  const past = [...(name ? [`named "${name}"`] : []), ...(hide ? ["hidden in Immich"] : [])].join(" and ");
+  const noun = name && hide ? "Naming and hiding" : name ? "Naming" : "Hiding";
+  const dropped = (update.dropped ?? []).map((item) => DROPPED[item.reason] ?? `The ${item.field} was left out.`);
+  const main = ((): string => {
+    switch (update.status) {
+      case "sent":
+        return `The anchor was ${past}.`;
+      case "would_send":
+        return `Simulated: the anchor would be ${past}.`;
+      case "unchanged":
+        return "Nothing was sent to the anchor.";
+      case "failed":
+        return `${noun} the anchor failed, so it was not changed.`;
+      case "unverified":
+        if (update.sent === null) return "Immich accepted the update, but reading the anchor back shows none of it took effect, so the anchor was not changed.";
+        return `${noun} the anchor was sent, but it may or may not have been applied. Look at the anchor in Immich.`;
+      case "not_attempted":
+        return "The anchor was not named or hidden, the run ended before it.";
+      case "pending":
+        return run.state === "running" ? `The anchor will be ${past || "updated"} after the merge.` : "The anchor may or may not have been updated, the run was interrupted. Look at it in Immich.";
+    }
+  })();
+  return [main, ...dropped].join(" ");
+}
+
+const DROPPED: Record<string, string> = {
+  named_since: "The name was left out, the anchor was named in Immich after the merge began.",
+  hidden_since: "Hiding was left out, the anchor was hidden in Immich after the merge began.",
+  already_hidden: "Hiding was left out, the anchor was hidden already.",
+};
 
 export function isRunning(run: MergeRun): boolean {
   return run.state === "running";

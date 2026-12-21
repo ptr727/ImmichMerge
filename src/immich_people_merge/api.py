@@ -29,6 +29,14 @@ from immich_people_merge.clip_scan import (
 from immich_people_merge.config import MAX_DISTANCE_CAP, Environment, SettingsFileError, SettingsStore
 from immich_people_merge.face_settings import Gates, SettingsClient, WriteRefused
 from immich_people_merge.face_store import AssetEdit
+from immich_people_merge.grouping import (
+    DEFAULT_GROUPING_CAP,
+    DEFAULT_METHOD,
+    MAX_GROUPING_CAP,
+    GroupingResult,
+    GroupingStatus,
+    Method,
+)
 from immich_people_merge.immich_client import (
     BulkIdResult,
     ImageBytes,
@@ -288,6 +296,15 @@ class EmptyBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class GroupingBody(BaseModel):
+    """A grouping request: the distance cap, which defaults to the setting, and the method."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    cap: float | None = None
+    method: Method = DEFAULT_METHOD
+
+
 class SettingValue(BaseModel):
     """A requested value for one explorer setting."""
 
@@ -433,6 +450,8 @@ class MergeBody(BaseModel):
     anchor_id: str
     person_ids: list[str] = []
     face_ids: list[str] = []
+    name: str | None = None
+    hide: bool = False
 
 
 class DismissalBody(BaseModel):
@@ -555,6 +574,52 @@ def _asset_face_json(face: AssetFace, edit: AssetEdit | None) -> dict[str, Any]:
         "view_box": None if shown is None else _box_json(shown),
         "view_width": view_width,
         "view_height": view_height,
+    }
+
+
+def _grouping_status_json(status: GroupingStatus) -> dict[str, Any]:
+    return {
+        "state": status.state,
+        "cap": status.cap,
+        "method": status.method,
+        "assignment_generation": status.assignment_generation,
+        "done": status.done,
+        "total": status.total,
+        "seconds": status.seconds,
+        "error": status.error,
+        "groups": status.groups,
+    }
+
+
+def _grouping_json(result: GroupingResult) -> dict[str, Any]:
+    return {
+        "cap": result.cap,
+        "method": result.method,
+        "assignment_generation": result.assignment_generation,
+        "eligible_people": result.eligible_people,
+        "eligible_faces": result.eligible_faces,
+        "links": result.links,
+        "seconds": result.seconds,
+        "groups": [
+            {
+                "target_id": group.target_id,
+                "total_faces": group.total_faces,
+                "max_distance": group.max_distance,
+                "people": [
+                    {
+                        "id": person.id,
+                        "face_count": person.face_count,
+                        "face": {
+                            "id": person.face.id,
+                            "asset_id": person.face.asset_id,
+                            "box": _box_json(person.face.box),
+                        },
+                    }
+                    for person in group.people
+                ],
+            }
+            for group in result.groups
+        ],
     }
 
 
@@ -782,7 +847,7 @@ def create_app(deps: Dependencies) -> FastAPI:
     @app.post("/api/merge", status_code=202)
     def start_merge(body: MergeBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         try:
-            return merges.start(body.anchor_id, body.person_ids, body.face_ids)
+            return merges.start(body.anchor_id, body.person_ids, body.face_ids, body.name, hide=body.hide)
         except RunRefused as error:
             raise HTTPException(status_code=error.status, detail=error.detail) from error
 
@@ -866,11 +931,15 @@ def create_app(deps: Dependencies) -> FastAPI:
             ],
         }
 
+    def _cap(cap: float | None, maximum: float, default: float) -> float:
+        """An explicit cap in (0, maximum], else `default`."""
+        if cap is not None and not 0 < cap <= maximum:
+            raise HTTPException(status_code=422, detail=f"cap must be above 0 and at most {maximum:g}")
+        return default if cap is None else cap
+
     @app.get("/api/candidates")
     def get_candidates(anchor: str, cap: float | None = None) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
-        if cap is not None and not 0 < cap <= MAX_DISTANCE_CAP:
-            raise HTTPException(status_code=422, detail=f"cap must be above 0 and at most {MAX_DISTANCE_CAP:g}")
-        used = deps.settings.get().default_distance_cap if cap is None else cap
+        used = _cap(cap, MAX_DISTANCE_CAP, deps.settings.get().default_distance_cap)
         try:
             searched = workbench.search(anchor, used)
         except UnknownIdError as error:
@@ -911,6 +980,29 @@ def create_app(deps: Dependencies) -> FastAPI:
                 for candidate in result.candidates
             ],
         }
+
+    @app.post("/api/groups", status_code=202)
+    def start_groups(body: GroupingBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        return _grouping_status_json(
+            workbench.start_grouping(_cap(body.cap, MAX_GROUPING_CAP, DEFAULT_GROUPING_CAP), body.method)
+        )
+
+    @app.get("/api/groups/status")
+    def groups_status() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        return _grouping_status_json(workbench.grouping_status())
+
+    @app.post("/api/groups/stop")
+    def stop_groups(_body: EmptyBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        return _grouping_status_json(workbench.stop_grouping())
+
+    @app.get("/api/groups")
+    def get_groups(  # pyright: ignore[reportUnusedFunction]
+        cap: float | None = None, method: Method = DEFAULT_METHOD
+    ) -> dict[str, Any]:
+        result = workbench.grouping_result(_cap(cap, MAX_GROUPING_CAP, DEFAULT_GROUPING_CAP), method)
+        if result is None:
+            raise HTTPException(status_code=404, detail="no grouping result for this cap, method, and library state")
+        return _grouping_json(result)
 
     @app.post("/api/dismissals")
     def add_dismissals(body: DismissalBody) -> dict[str, str]:  # pyright: ignore[reportUnusedFunction]

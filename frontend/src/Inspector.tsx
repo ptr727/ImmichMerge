@@ -142,16 +142,19 @@ interface Props {
   // The slider value, which sets how many of the candidate's faces count as in range.
   maxDistance: number;
   onOpenLightbox: () => void;
+  showDistance?: boolean;
 }
 
-export default function Inspector({ candidate, anchor, anchorId, externalUrl, maxDistance, onOpenLightbox }: Props) {
+export default function Inspector({ candidate, anchor, anchorId, externalUrl, maxDistance, onOpenLightbox, showDistance = true }: Props) {
   const assetId = candidate?.best_face.asset_id;
-  const near = candidate ? encodeURIComponent(candidate.photo_date) : "";
+  // A candidate with no photo date, as a group member has none, asks for its faces without a date to be nearest to.
+  const dated = candidate !== null && candidate.photo_date !== "";
+  const near = dated ? `near=${encodeURIComponent(candidate.photo_date)}&` : "";
   const asset = useJson<AssetFaces>(assetId ? `/api/assets/${encodeURIComponent(assetId)}/faces` : null);
   const own = useJson<PersonFaces>(
-    candidate?.kind === "person" && candidate.person_id ? `/api/people/${encodeURIComponent(candidate.person_id)}/faces?near=${near}&limit=12` : null,
+    candidate?.kind === "person" && candidate.person_id ? `/api/people/${encodeURIComponent(candidate.person_id)}/faces?${near}limit=12` : null,
   );
-  const anchors = useJson<PersonFaces>(candidate ? `/api/people/${encodeURIComponent(anchorId)}/faces?near=${near}&limit=12` : null);
+  const anchors = useJson<PersonFaces>(candidate ? `/api/people/${encodeURIComponent(anchorId)}/faces?${near}limit=12` : null);
 
   if (candidate === null) {
     return (
@@ -173,12 +176,14 @@ export default function Inspector({ candidate, anchor, anchorId, externalUrl, ma
         <div className="flex gap-3">
           <FaceTile id={candidate.best_face.id} caption={name} size={320} />
           <FaceTile id={candidate.anchor_face_id} caption={`Matched ${anchor?.name || "anchor"} face`} size={320} />
-          <p className="flex min-w-0 flex-1 flex-col justify-center">
-            <span className="text-3xl font-semibold tabular-nums" data-testid="inspector-distance">
-              {candidate.best_distance.toFixed(2)}
-            </span>
-            <span className="text-xs text-muted">cosine distance, best of {plural(matchingCount(candidate, maxDistance), "face", "faces")} in range</span>
-          </p>
+          {showDistance && (
+            <p className="flex min-w-0 flex-1 flex-col justify-center">
+              <span className="text-3xl font-semibold tabular-nums" data-testid="inspector-distance">
+                {candidate.best_distance.toFixed(2)}
+              </span>
+              <span className="text-xs text-muted">cosine distance, best of {plural(matchingCount(candidate, maxDistance), "face", "faces")} in range</span>
+            </p>
+          )}
         </div>
         {candidate.co_occurrence > 0 && (
           <p className="mt-2 flex items-start gap-2 rounded border border-warn-fg bg-warn-bg p-2 text-xs text-warn-fg" role="note">
@@ -195,7 +200,8 @@ export default function Inspector({ candidate, anchor, anchorId, externalUrl, ma
         <SourcePhoto candidate={candidate} anchorId={anchorId} faces={asset.data} failed={asset.error !== null} onOpen={onOpenLightbox} />
         <FlagSideways assetId={candidate.best_face.asset_id} />
         <p className="mt-1.5 text-xs text-muted">
-          {dateFormat.format(new Date(candidate.photo_date))}, {candidate.face_count} {candidate.face_count === 1 ? "face" : "faces"}
+          {dated ? `${dateFormat.format(new Date(candidate.photo_date))}, ` : ""}
+          {candidate.face_count} {candidate.face_count === 1 ? "face" : "faces"}
           {candidate.is_hidden ? ", hidden in Immich" : ""}
           {asset.error !== null ? `. Faces could not be loaded: ${asset.error}` : ""}
         </p>

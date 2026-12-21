@@ -48,6 +48,7 @@ class PersonRecord:
     is_favorite: bool = False
     color: str | None = None
     feature_face_asset_id: str | None = None
+    created_at: datetime | None = None
 
 
 def _identities(people: Sequence[PersonRecord]) -> list[tuple[str, str | None, bool, str | None]]:
