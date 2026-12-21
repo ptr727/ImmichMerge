@@ -39,6 +39,11 @@ class ImmichError(Exception):
         super().__init__(message)
         self.status = status
 
+    @property
+    def refused(self) -> bool:
+        """Whether Immich refused the call with a 4xx; any other failure may follow a write that landed."""
+        return self.status is not None and 400 <= self.status < 500
+
 
 class MachineLearningError(Exception):
     """A failure talking to Immich's machine-learning service."""

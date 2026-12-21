@@ -1309,7 +1309,7 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
    `results_json` holds what the run has done so far.
    It is rewritten before and after every chunk, listing the ids about to be sent as in flight.
    A face group is rewritten before its first face request, listing its loose faces as in flight, and again after its re-read.
-   The rest of a group that a transport error splits off is written the same way.
+   The rest of a group that a 5xx answer or a transport error splits off is written the same way.
    A crash may then name a face that was never sent as in flight, but never names a sent face as unsent.
    So a crash leaves a true record of what may have reached Immich.
    At the end the run sets `outcome` and `finished_at`.
@@ -1510,11 +1510,13 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    A face found on the anchor or on another person after its call is a mismatch that stops the run.
    A face found on neither list, and absent from the store, no longer exists.
    It is recorded as failed, as a merge records it, and the run goes on.
-   A transport error on a face does not stop the run when that re-read shows the face landed, and the faces after it follow.
-   Only an answer Immich refused, or a face the re-read shows elsewhere, stops it.
+   For every write of an undo, and for a merge's face moves, only a 4xx answer is a refusal.
+   A 5xx answer or a transport error may follow a write that landed.
+   Neither stops the run on a face when that re-read shows the face landed, and the faces after it follow.
+   Only a refusal, or a face the re-read shows elsewhere, stops it.
    The merge's face groups use the same sender, and both record a face that no longer exists as failed without stopping.
    Then `PATCH /people/{newId}` sets `featureFaceAssetId` from the recorded asset id, only when the recorded feature face is among the faces restored.
-   A re-read checks that the person's feature face is the recorded one.
+   A re-read checks that the person's feature face is the recorded one, and it decides after a 5xx answer or a transport error too.
    A feature face that fails to restore is recorded and does not stop the run.
    A create or a face move that Immich refuses stops the run as `failed`, with the rest not attempted for `earlier_failure`.
    An unexpected failure first records the faces already sent as failed and unverified, so none is listed as not attempted.
@@ -1532,8 +1534,10 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    That happens when its faces left between the reads, or when the run halted, was stopped, or failed before any face landed.
    The report then lists it as created and removed.
    The reason is `nothing_to_restore` where no face was still on the anchor, and `run_ended` where the run ended before a face moved back.
-   Where that delete fails or is unverified, the report names the new id so an admin can remove it.
-   A create that ends in a transport error may have left a person whose id is unknown, and the report says so, naming the person.
+   After a 5xx answer or a transport error on that delete, a re-read decides whether the person is gone.
+   Where the delete is refused, or the re-read still finds the person, the report names the new id so an admin can remove it.
+   A create that ends in a 5xx answer or a transport error may have left a person whose id is unknown.
+   The report says so, naming the person.
 6. **Loose faces return to unassigned through a holding person.**
    No Immich call returns one face to unassigned.
    Deleting a person leaves its faces unassigned, since the group's reference in each face is set to null on delete.
@@ -1545,12 +1549,12 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    While it still exists, its faces still sit on it, so none counts as released.
    A stop or a failure during the moves still deletes the holding person, so the faces moved so far are released.
    A delete that Immich refuses, or that a re-read does not confirm, makes the outcome `partial`.
-   A transport error on the delete leaves the re-read to decide whether the person is gone.
+   A 5xx answer or a transport error on the delete leaves the re-read to decide whether the person is gone.
    `delete_sent` is journaled before the request goes out, so an interrupted run reads "may have been deleted".
    Where the re-read itself fails after the delete was sent, the holding record has `delete_sent` and an unknown `deleted`.
    The report then says the request was sent and its effect is unchecked, and the run ends as `failed`.
    The report names the holding person's id and says that an admin can look for it in Immich.
-   A create that ended in a transport error may have left the holding person, and the report says it may exist.
+   A create that ended in a 5xx answer or a transport error may have left the holding person, and the report says it may exist.
 7. **The anchor comes last.**
    Its cover is restored only where the undo moved the cover face away.
    Immich picks a random replacement when a cover face moves away.
@@ -1580,7 +1584,7 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    Immich's update accepts these at `v4.0.0` (`dtos/person.dto.ts`, `services/person.service.ts`).
    A re-read then checks that they are cleared, and a field that is not is reported as failed.
    An anchor that vanishes meanwhile ends the run as `failed`.
-   For this one update only a 4xx answer is a refusal, and it is `failed` with no re-read.
+   A refused update is `failed` with no re-read.
    A 5xx answer or a transport error may follow a clear that landed, so the same re-read decides each field.
    A field it shows not cleared is `failed` with an `unverified` failure, and a field it shows cleared is `restored`.
    Where that re-read itself fails after the clear was sent, the report records the clear as unverified and the run ends as `failed`.
