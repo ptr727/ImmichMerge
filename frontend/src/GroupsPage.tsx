@@ -198,7 +198,7 @@ function Groups({ status, refresh, memory, change }: GroupsProps) {
                 {actionError}
               </p>
             )}
-            {openError !== null && (
+            {openError !== null && result !== null && !running && (
               <p role="alert" className="text-sm text-bad-fg" data-testid="group-open-error">
                 {openError}
               </p>

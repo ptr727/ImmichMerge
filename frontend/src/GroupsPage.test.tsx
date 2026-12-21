@@ -302,6 +302,23 @@ describe("an open group", () => {
     expect(screen.queryByTestId("group-open-error")).toBeNull();
   });
 
+  it("drops the message about a gone group once the list it describes is out of date", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const served = await open(server());
+      served.result = groupingResult([PAIR]);
+      fireEvent.click(screen.getAllByTestId("group-row")[0]);
+      await screen.findByTestId("group-open-error");
+      served.status = groupingStatus();
+      served.result = null;
+      await act(() => vi.advanceTimersByTimeAsync(SCAN_IDLE_POLL_MS));
+      await screen.findByTestId("groups-out-of-date");
+      expect(screen.queryByTestId("group-open-error")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps the list and shows the error when the fresh read fails, and opens on the next click", async () => {
     await open(server());
     const answering = vi.mocked(fetch).getMockImplementation() as typeof fetch;

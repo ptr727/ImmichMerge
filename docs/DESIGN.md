@@ -1218,7 +1218,7 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
   A change made in Immich before that read shows the out of date notice instead of the group.
   The groups may also have been found again since, for example from another tab.
   Where the clicked group is not among them, the page says so and lists the current groups.
-  A change made after it is not seen, as for an anchor open in the workbench.
+  A change made after that read is not seen, as for an anchor open in the workbench.
 - **Three actions** each open the Merge Flow's confirmation for the selected members.
   Merge sends the request as the workbench does.
   Merge and name takes a name typed in a field, which must not be empty once stripped, and sends it as `name`.
