@@ -4,6 +4,7 @@ The store and the engine are not thread-safe.
 FastAPI runs its sync endpoints on a thread pool, so every access to either goes through the one lock held here.
 """
 
+import math
 import threading
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -585,6 +586,7 @@ class Workbench:
             person_of_face=owner[faces],
             person_ids=tuple(store.people[row].id for row in rows.tolist()),
             face_counts=tuple(int(counts[row]) for row in rows.tolist()),
+            created=tuple(_created_seconds(store.people[row]) for row in rows.tolist()),
             representatives=tuple(representatives),
             dimension=store.dimension,
         )
@@ -755,6 +757,10 @@ class Workbench:
     def has_asset(self, asset_id: str) -> bool:
         """Whether the store holds the asset. Like `face`, it never takes the lock."""
         return asset_id in self._lookup_or_raise().asset_index
+
+
+def _created_seconds(person: PersonRecord) -> float:
+    return math.inf if person.created_at is None else person.created_at.timestamp()
 
 
 def _name_key(person: PersonRecord, row: int) -> tuple[str, str, int]:

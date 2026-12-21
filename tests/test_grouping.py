@@ -1,3 +1,4 @@
+import math
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -25,7 +26,9 @@ from immich_people_merge.workbench import NotReady, Workbench
 CAPS = (0.3, 0.45)
 
 
-def circle(counts_and_ids: list[tuple[str, int]], angles: list[float]) -> GroupingInput:
+def circle(
+    counts_and_ids: list[tuple[str, int]], angles: list[float], created: list[float] | None = None
+) -> GroupingInput:
     """One face per listed angle on the unit circle, in a 2-D space, one person per entry."""
     vectors = np.array([[np.cos(a), np.sin(a)] for a in angles], dtype=np.float32)
     return GroupingInput(
@@ -34,6 +37,7 @@ def circle(counts_and_ids: list[tuple[str, int]], angles: list[float]) -> Groupi
         person_of_face=np.arange(len(angles), dtype=np.intp),
         person_ids=tuple(person for person, _ in counts_and_ids),
         face_counts=tuple(count for _, count in counts_and_ids),
+        created=tuple(created or [math.inf] * len(angles)),
         representatives=tuple(FaceRef(f"face-{person}", "asset", (0, 0, 1, 1)) for person, _ in counts_and_ids),
         dimension=2,
     )
@@ -52,7 +56,7 @@ def chain() -> GroupingInput:
 def test_single_linkage_chains_unlike_people_and_majority_does_not() -> None:
     data = chain()
     edges = link_people(data, 0.2)
-    assert set(edges) == {(0, 1), (1, 2)}
+    assert set(edges.to_dict()) == {(0, 1), (1, 2)}
     assert names(data, group_single(data, edges)) == {frozenset("abc")}
     assert names(data, group_majority(data, edges)) == {frozenset("ab"), frozenset("c")}
 
@@ -62,7 +66,7 @@ def test_majority_needs_more_than_half_of_the_members() -> None:
     data = circle([("a", 9), ("b", 8), ("c", 7), ("d", 1)], [0.0, step, 2 * step, 3 * step])
     edges = link_people(data, 0.2)
     assert names(data, group_majority(data, edges)) == {frozenset("abcd")}
-    assert (0, 3) not in edges
+    assert (0, 3) not in edges.to_dict()
     narrow = link_people(data, 0.06)
     assert names(data, group_majority(data, narrow)) == {frozenset("ab"), frozenset("cd")}
 
@@ -72,15 +76,25 @@ def test_groups_are_sorted_with_target_and_max_distance() -> None:
     data = circle(
         [("p3", 4), ("p1", 10), ("p2", 10), ("x", 3), ("y", 2), ("z", 40)],
         [0.0, step, 2 * step, 1.5, 1.5 + step, 3.0],
+        created=[5.0, 200.0, 100.0, math.inf, math.inf, math.inf],
     )
     edges = link_people(data, 0.2)
     groups = build_groups(data, edges, group_single(data, edges))
-    assert [[person.id for person in group.people] for group in groups] == [["p1", "p2", "p3"], ["x", "y"]]
+    assert [[person.id for person in group.people] for group in groups] == [["p2", "p1", "p3"], ["x", "y"]]
     assert [group.total_faces for group in groups] == [24, 5]
-    assert [group.target_id for group in groups] == ["p1", "x"]
+    assert [group.target_id for group in groups] == ["p2", "x"]
     assert groups[1].max_distance == pytest.approx(1 - np.cos(step), abs=1e-5)
     assert groups[0].max_distance == pytest.approx(1 - np.cos(2 * step), abs=1e-5)
-    assert groups[0].people[0].face.id == "face-p1"
+    assert groups[0].people[0].face.id == "face-p2"
+
+
+def test_a_tie_with_no_creation_time_goes_to_the_lowest_id() -> None:
+    step = np.pi / 30
+    data = circle([("p2", 7), ("p1", 7)], [0.0, step], created=[math.inf, math.inf])
+    links = link_people(data, 0.2)
+    assert build_groups(data, links, group_single(data, links))[0].target_id == "p1"
+    older = circle([("p2", 7), ("p1", 7)], [0.0, step], created=[1.0, math.inf])
+    assert build_groups(older, links, group_single(older, links))[0].target_id == "p2"
 
 
 def test_a_lone_person_is_not_a_group() -> None:
@@ -91,7 +105,7 @@ def test_a_lone_person_is_not_a_group() -> None:
 
 def test_no_faces_gives_no_links() -> None:
     data = replace(chain(), embeddings=np.empty((0, 2), dtype=np.float32), person_of_face=np.empty(0, dtype=np.intp))
-    assert link_people(data, 0.3) == {}
+    assert len(link_people(data, 0.3)) == 0
 
 
 def eligible(bench: Workbench) -> GroupingInput:
@@ -124,7 +138,7 @@ def brute_links(data: GroupingInput, cap: float) -> dict[tuple[int, int], float]
 @pytest.mark.parametrize("block_cells", [64 * 1024 * 1024, 9000])
 def test_links_match_brute_force(corpus: Corpus, cap: float, block_cells: int) -> None:
     data = eligible(loaded(corpus))
-    found = link_people(data, cap, block_cells)
+    found = link_people(data, cap, block_cells).to_dict()
     expected = brute_links(data, cap)
     edge_zone = {key for key, value in brute_links(data, cap + 1e-4).items() if value > cap - 1e-4}
     assert set(found) | edge_zone >= set(expected)

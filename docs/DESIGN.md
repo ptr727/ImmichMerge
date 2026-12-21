@@ -448,7 +448,7 @@ The schema check opens its session through the same read-only helper as the face
 
 - `face_search("faceId", embedding)`
 - `asset_face(id, "assetId", "personGroupId", "boundingBoxX1/Y1/X2/Y2", "imageWidth", "imageHeight", "deletedAt", "isVisible", "ownerId")`
-- `person("ownerId", "personGroupId", name, "faceAssetId", "isHidden", "birthDate", "isFavorite", color)`
+- `person("ownerId", "personGroupId", name, "faceAssetId", "isHidden", "birthDate", "isFavorite", color, "createdAt")`
 - `asset(id, "ownerId", "localDateTime", "deletedAt", visibility, width, height)`, and for the Orientation tab also `type`, `"livePhotoVideoId"`, `"originalFileName"`, and `"duplicateId"`
 - `asset_edit("assetId", action, parameters, sequence)`
 - `asset_exif("assetId", "exifImageWidth", "exifImageHeight", orientation)`, for the original size a crop is measured in
@@ -611,7 +611,8 @@ This mode finds those splits, so the whole set merges in one action.
   A person joins a group only when it is linked to more than half of the group's members so far.
   Where it qualifies for several groups it joins the one it is linked to most, then the earliest started.
   Otherwise it starts a group.
-  Its result depends on that order, which is face count descending with ties by id, so it does not depend on the store's row order.
+  Its result depends on that order, which is face count descending, then oldest, then id.
+  So it does not depend on the store's row order.
 - **Measurement.**
   The synthetic corpus knows each face's identity.
   Each person is given the identity of most of its faces.
@@ -623,12 +624,12 @@ This mode finds those splits, so the whole set merges in one action.
   | --- | --- | --- | --- | --- | --- | --- |
   | 0.30 | majority | 124 | 0 | 1.000 | 1.000 | 0 |
   | 0.30 | single | 124 | 0 | 1.000 | 1.000 | 0 |
-  | 0.45 | majority | 122 | 7 | 0.924 | 0.968 | 83 |
+  | 0.45 | majority | 123 | 11 | 0.908 | 0.959 | 101 |
   | 0.45 | single | 109 | 15 | 0.722 | 1.000 | 401 |
 
   At 0.30 the two agree, since identities sit about 1 apart and a look-alike pair 0.6 apart.
   At 0.45 single linkage chains look-alike identities through their overlapping modes, with 401 wrong pairs and 15 mixed groups.
-  The majority rule gives 83 wrong pairs and 7 mixed groups, at a recall of 0.968.
+  The majority rule gives 101 wrong pairs and 11 mixed groups, at a recall of 0.959.
   At 0.60 both rules merge the look-alike pairs, and neither is safe.
   Precision wins over recall here, because a missed join leaves a second group and a wrong one makes a bad merge.
   So `majority` is the default.
@@ -642,17 +643,22 @@ This mode finds those splits, so the whole set merges in one action.
   A request for other settings replaces a run in flight.
   The medium synthetic corpus (17,129 eligible faces, 8,672 people) links in 1.9 s.
   The large corpus has 275,509 eligible faces and 131,435 people.
-  It takes 187 s at cap 0.30 and 192 s at cap 0.45.
+  Linking takes 173 s at cap 0.30 and 187 s at cap 0.45.
   It finds 25.9 and 27.4 million links, since the anchor identities' strays link to each other.
-  The links are held in a dictionary, so the process peaked at 10.8 GB resident at cap 0.45, which includes the corpus and the store.
-  A library of that size and shape needs that memory, and a packed array of links is the fix where it does not.
+  Grouping the links then takes 3 s or less for either method.
+  The links are packed arrays of two int32 person numbers and a float32 distance.
+  While accumulating they are one int64 pair key per link, reduced to the closest distance per pair.
+  The process held 3.0 GB before linking, which is the store, the copy of the faces, and the source corpus.
+  It peaked at 4.8 GB at cap 0.30 and 5.7 GB at cap 0.45, so a run adds up to 2.7 GB.
+  An earlier version that held the links in a dictionary peaked at 10.8 GB.
 - **Output.**
-  Each group lists its people, largest first by face count with ties by id.
+  Each group lists its people, largest first by face count, then oldest, then id.
   A person has its id, face count, and a representative face (id, asset id, box).
   That face is its feature face when it is still the person's, else its first face.
   Groups run largest first by total faces, and groups of one person are not returned.
   `target_id` is the proposed merge target, the person with the most faces.
-  A tie goes to the lowest id, since the store records no creation time and cannot tell which person is oldest.
+  A tie goes to the oldest person by Immich's `person."createdAt"`, which both 3.4.2 and 4.0.0 carry.
+  A person with no creation time goes after the others, and a remaining tie goes to the lowest id.
   `max_distance` is the largest link inside the group, which is at most the cap.
   Under single linkage two members of a group may be further apart than that, since a chain joins them.
 - **Hiding a group.**

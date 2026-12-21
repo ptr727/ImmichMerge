@@ -159,6 +159,7 @@ class StubPerson:
     birth_date: str | None = None
     is_favorite: bool = False
     color: str | None = None
+    created_at: datetime | None = None
 
 
 @dataclass
@@ -249,6 +250,7 @@ class _LibrarySource:
                     person.is_favorite,
                     person.color,
                     self._library.asset_of_face(person.feature_face_id),
+                    person.created_at,
                 )
                 for person_id, person in self._library.people.items()
             ]
