@@ -217,6 +217,7 @@ def group_single(data: GroupingInput, links: Links, checkpoint: Callable[[], Non
     """Single linkage: two people share a group when a chain of links joins them."""
     labels = np.arange(len(data.person_ids), dtype=np.intp)
     while True:
+        checkpoint()
         low = np.minimum(labels[links.first], labels[links.second])
         merged = labels.copy()
         np.minimum.at(merged, labels[links.first], low)
@@ -230,7 +231,9 @@ def group_single(data: GroupingInput, links: Links, checkpoint: Callable[[], Non
             break
         labels = merged
     groups: dict[int, list[int]] = {}
-    for person in _order(data):
+    for turn, person in enumerate(_order(data)):
+        if turn % CHECK_EVERY == 0:
+            checkpoint()
         groups.setdefault(int(labels[person]), []).append(person)
     return list(groups.values())
 

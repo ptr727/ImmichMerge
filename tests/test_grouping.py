@@ -376,21 +376,52 @@ def test_a_run_in_flight_across_a_reset_never_caches() -> None:
     assert grouper.cached(0.2, "majority", 0) is None
 
 
-def test_a_reset_during_the_final_reduce_ends_the_run_promptly(monkeypatch: pytest.MonkeyPatch) -> None:
-    grouper = Grouper()
+def test_a_stop_during_the_final_reduce_ends_the_link_step(monkeypatch: pytest.MonkeyPatch, corpus: Corpus) -> None:
+    data = eligible(loaded(corpus))
     original = grouping._reduce  # pyright: ignore[reportPrivateUsage]
-    built: list[int] = []
+    calls: list[int] = []
 
-    def resetting(*args: Any) -> Any:
-        grouper.reset()
+    def counting(*args: Any) -> Any:
+        calls.append(1)
         return original(*args)
 
-    monkeypatch.setattr(grouping, "_reduce", resetting)
-    monkeypatch.setattr(grouping, "build_groups", lambda *args: built.append(1))
-    grouper.start(0.2, "majority", 0, chain)
-    assert grouper.wait(5)
-    assert grouper.status().state == "idle"
-    assert built == []
+    monkeypatch.setattr(grouping, "_reduce", counting)
+    link_people(data, 0.3, 9000)
+    last = len(calls)
+    assert last > 2
+    stopped = threading.Event()
+    calls.clear()
+
+    def stopping(*args: Any) -> Any:
+        calls.append(1)
+        if len(calls) == last:
+            stopped.set()
+        return original(*args)
+
+    def checkpoint() -> None:
+        if stopped.is_set():
+            raise grouping.GroupingCancelled
+
+    monkeypatch.setattr(grouping, "_reduce", stopping)
+    with pytest.raises(grouping.GroupingCancelled):
+        link_people(data, 0.3, 9000, checkpoint=checkpoint)
+    assert stopped.is_set()
+
+
+def test_single_linkage_checks_for_a_stop_each_round_and_along_the_walk() -> None:
+    links = link_people(chain(), 0.2)
+
+    def stop() -> None:
+        raise grouping.GroupingCancelled
+
+    with pytest.raises(grouping.GroupingCancelled):
+        group_single(chain(), links, stop)
+    count = 2500
+    people = [(f"p{number:05d}", 1) for number in range(count)]
+    data = circle(people, [number * 2 * np.pi / count for number in range(count)])
+    calls: list[int] = []
+    group_single(data, link_people(data, 0.00001), lambda: calls.append(1))
+    assert len(calls) >= 4
 
 
 def test_a_reset_during_the_grouping_phase_ends_the_run_before_the_groups_are_built(
@@ -485,3 +516,39 @@ def test_the_grouping_cap_is_held_to_the_limit_with_its_own_default(tmp_path: Pa
     assert client.post("/api/groups", json={}).json()["cap"] == 0.3
     wait_for(lambda: client.get("/api/groups/status").json()["state"] == "done", what="the default run")
     assert client.get("/api/groups").json()["cap"] == 0.3
+
+
+def test_a_reload_waits_for_a_held_grouping_run_before_it_reads_the_faces(
+    monkeypatch: pytest.MonkeyPatch, corpus: Corpus
+) -> None:
+    seen: list[bool] = []
+
+    class Watching(FixtureSource):
+        def load_faces(self, checkpoint: Any, expect: Any = None) -> Any:
+            thread = bench._grouper._thread  # pyright: ignore[reportPrivateUsage]
+            seen.append(thread is not None and thread.is_alive())
+            return super().load_faces(checkpoint, expect)
+
+    held_back = set(corpus.faces.face_ids[-4:])
+    snapshot = corpus.assignments
+    source = Watching(
+        corpus.faces,
+        AssignmentSnapshot(
+            snapshot.people, {face: person for face, person in snapshot.face_person.items() if face not in held_back}
+        ),
+        spare_rows=1,
+    )
+    bench = Workbench(source)
+    assert bench.load().state == "ready"
+    seen.clear()
+    release = threading.Event()
+    hold_runs(monkeypatch, release)
+    bench.start_grouping(0.3, "majority")
+    assert bench.grouping_status().state == "running"
+    source.assignments = corpus.assignments
+    source.spare_rows = 2
+    threading.Timer(0.4, release.set).start()
+    assert bench.refresh().state == "loading"
+    assert bench.wait(10)
+    assert seen == [False]
+    assert bench.grouping_status().state == "idle"

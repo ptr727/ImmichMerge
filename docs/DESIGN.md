@@ -613,7 +613,9 @@ This mode finds those splits, so the whole set merges in one action.
   The cap is held to at most 0.5, because at 0.6 both methods merge the look-alike pairs.
   A run that finds more than 60 million links ends in the `error` state with a message to lower the cap.
   Links are reduced to one per pair once the held rows pass twice the last reduced count, or 4 million rows.
-  So at the limit up to about 120 million rows are held at 12 bytes each, which is 1.4 GB.
+  So at the limit up to about 120 million rows are held, plus one block's reduced rows.
+  At 12 bytes each that is a little over 1.4 GB.
+  A block adds at most as many rows as it has cells, 64 million, or 0.8 GB, though a reduced block holds far fewer.
   A reduce then needs about 4 GB in all, with the joined copy and the sort.
   So link memory has a limit.
 - **Methods.**
