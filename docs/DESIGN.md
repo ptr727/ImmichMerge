@@ -802,7 +802,7 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `POST /api/dismissals/clear` | The same body. Clears one dismissal, both orientations for a person, and answers the entry with `cleared`, the number of rows deleted. It is a POST rather than a DELETE with a body because the browser client sends JSON bodies on POST and PUT only. |
 | `POST /api/dismissals/clear-all` | Body `{anchor_id}`. Clears every pair that hides something under the anchor, which includes the person pairs stored the other way round, and answers `{cleared}`. |
 | `GET /api/assets/{id}/faces` | `{asset_id, photo_date, edited, edits_key, faces}`. `edited` says the verify views show the edited preview, which they do for any asset with an edit. `edits_key` is a fingerprint of the asset's edit list, empty for none. Each face has its box, image size, person id, name, and hidden flag. It has `box_edited` too, true for a box in the edited preview's space. And it has `view_box`, the box on the shown preview. That box is clipped to it and null where nothing is left. `view_width` and `view_height` give that preview's size (Images) |
-| `POST /api/merge` | Starts a merge run (Merge Flow). The body is the JSON model `{anchor_id, person_ids, face_ids}`, with the optional `name` and `hide` that name or hide the anchor afterwards. The answer is 202 with the run's state document. 422 for an invalid request, a name that is empty once stripped included, and 404 when the anchor is gone. 409 for a `name` when the anchor already has one, or when a person to be merged is named. 403 when a live request meets a key whose permissions Immich does not report, or an untested Immich version (Compatibility Rules item 6). 403 too when one with faces meets a key lacking `face.update`, and one with a `name` or `hide` a key lacking `person.update`. 409 while a run of any kind is active, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails. |
+| `POST /api/merge` | Starts a merge run (Merge Flow). The body is the JSON model `{anchor_id, person_ids, face_ids}`, with the optional `name` and `hide` that name or hide the anchor afterwards. The answer is 202 with the run's state document. 422 for an invalid request, a name that is empty once stripped included. 422 too for a `name` when the anchor already has one or a person to be merged is named. 404 when the anchor is gone. 403 when a live request meets a key whose permissions Immich does not report, or an untested Immich version (Compatibility Rules item 6). 403 too when one with faces meets a key lacking `face.update`, and one with a `name` or `hide` a key lacking `person.update`. 409 while a run of any kind is active, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails. |
 | `POST /api/merge/{run_id}/undo` | Body `{}`. Starts an undo of the live merge with that journal id (Undo Flow), and answers 202 with the undo run's state document, of kind `merge_undo`. 404 for an id that is not a merge, and 422 for a dry-run merge. 403 when a live undo meets an untested Immich version or a key whose permissions Immich does not report. 403 too for a key lacking `person.create`, `person.update`, `face.update`, or `person.delete`. 409 for an anchor that no longer exists or a merge that already has an undo. 409 too for an active run of any kind, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails, as for a merge. |
 | `GET /api/merge/current` | The active run's state document, whatever its kind, or the held document while the face detection request holds the slot (section 14), else 404 |
 | `GET /api/merge/{run_id}` | A run's state document, of any kind, from memory for a run started since the process began and else from the journal. 404 for an unknown id. |
@@ -1205,21 +1205,22 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
 - **Out of date.**
   The result is read at the job's own cap.
   That answers 404 once the library has changed since the job, after a merge for example.
-  The page then says the groups are out of date and offers "Group again" at the same cap.
+  The backend then resets its job to idle, which the page reads the same way.
+  The page remembers the last cap that finished, says the groups are out of date, and offers "Group again" at that cap.
 - **An open group** shows its members in the workbench's grid.
   The target is the anchor, and every other member is a person candidate, all selected.
   The selection, the inspector, and the lightbox are the workbench's, and a click on a card deselects it.
-  The groups answer holds no distance per member and no photo date.
-  So a card shows the group's widest link as its distance, and the inspector shows no date.
+  The groups answer holds no distance per member and no photo date, so the cards, the inspector, and the lightbox show neither.
+  The header shows the group's widest link once, as "all within" that distance.
   The cards are ordered by face count, and Esc goes back to the list.
+  The open group is a snapshot taken when it was opened, so no status answer closes it while a confirmation or a run is open.
 - **Three actions** each open the Merge Flow's confirmation for the selected members.
   Merge sends the request as the workbench does.
   Merge and name takes a name typed in a field, which must not be empty once stripped, and sends it as `name`.
   Merge and hide sends `hide`.
   The confirmation says the target will be named or hidden in Immich too, and a dry run says it is simulated.
-  The server's 409 for a name when the target or a member is named shows in the confirmation as any refusal does.
-  So do its 403 and 422.
-  A 409 whose detail is not about a held slot offers no "Show the running merge".
+  The server's 422 for a name when the target or a member is named shows in the confirmation as any refusal does.
+  So do its 403 and 409.
 - **Disabled states.**
   Every action is off while a merge confirmation or report is open, and while any other run is active, with the reason as hover text.
   A live key whose listed permissions lack `person.update` turns Merge and name and Merge and hide off.
@@ -1282,8 +1283,9 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
    They name the anchor and hide it in Immich once the merge is done, as the groups view's "Merge and name" and "Merge and hide" do.
    The name is stripped, and a name that is empty after that answers 422.
    Immich sets no length limit on a person's name, so the tool sets none.
-   A name for an anchor that already has one answers 409, so that the undo's name restore is always a clear to empty.
+   A name for an anchor that already has one answers 422, so that the undo's name restore is always a clear to empty.
    So does a name when any person to be merged is named, since merging gives the target that person's name.
+   So a 409 on this route always means a run holds the slot.
    Each of these checks comes before anything is journaled.
 4. **The journal entry is written first** to `merge_journal`, before the first merge request.
    `payload_json` is the immutable record of the state before any write.

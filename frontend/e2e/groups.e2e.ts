@@ -1,7 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { SMALL } from "./env";
 
-// The small stub is in dry run, and this spec only cancels confirmations, so no state needs cleaning up.
 async function group(page: Page): Promise<number> {
   await page.goto(`${SMALL}/#/groups`);
   await page.getByRole("button", { name: "Group", exact: true }).click();
@@ -17,7 +16,7 @@ test("groups unnamed people, opens a group in the grid, and opens the merge conf
     if (request.method() === "POST" && new URL(request.url()).pathname === "/api/merge") merges.push(request.url());
   });
   const found = await group(page);
-  test.skip(found === 0, "the synthetic library holds no group of unnamed people at the default cap");
+  expect(found).toBeGreaterThan(0);
 
   await page.getByTestId("group-row").first().click();
   await expect(page.getByTestId("group-view")).toBeVisible();

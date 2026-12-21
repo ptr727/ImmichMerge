@@ -131,9 +131,6 @@ export function mergeLabel(chosen: readonly Candidate[], anchorName: string): st
   return `Merge ${peopleAndFaces(people.length, faces.length)} -> ${anchorName}`;
 }
 
-// A 409 also refuses a name, which no run held, so only a detail worded for a held slot counts.
-export const isSlotRefusal = (detail: string): boolean => /\b(is active|already running)\b/.test(detail);
-
 export interface AnchorChange {
   name: string | null;
   hide: boolean;

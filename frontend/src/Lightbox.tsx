@@ -19,9 +19,10 @@ interface Props {
   onToggleSelect: () => void;
   onStep: (delta: number) => void;
   onClose: () => void;
+  showDistance?: boolean;
 }
 
-export default function Lightbox({ candidate, position, total, zoomed, selected, dismissed, anchorId, onToggleZoom, onToggleSelect, onStep, onClose }: Props) {
+export default function Lightbox({ candidate, position, total, zoomed, selected, dismissed, anchorId, onToggleZoom, onToggleSelect, onStep, onClose, showDistance = true }: Props) {
   const [stage, setStage] = useState<HTMLDivElement | null>(null);
   const dialog = useRef<HTMLDivElement>(null);
   const size = useSize(stage);
@@ -46,8 +47,8 @@ export default function Lightbox({ candidate, position, total, zoomed, selected,
     <div ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Photo viewer" className="fixed inset-0 z-40 flex flex-col bg-black text-white outline-none" data-testid="lightbox">
       <div className="flex items-center gap-3 px-4 py-2">
         <p className="min-w-0 flex-1 truncate text-sm">
-          <span className="font-semibold tabular-nums">{candidate.best_distance.toFixed(2)}</span>
-          <span className="mx-2 text-white/60">{name}</span>
+          {showDistance && <span className="font-semibold tabular-nums">{candidate.best_distance.toFixed(2)}</span>}
+          <span className={showDistance ? "mx-2 text-white/60" : "mr-2 text-white/60"}>{name}</span>
           <span className="text-white/60 tabular-nums">
             {position} of {total}
           </span>

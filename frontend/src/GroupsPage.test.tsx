@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import GroupsPage from "./GroupsPage";
 import { clearJsonCache } from "./hooks";
+import { SCAN_IDLE_POLL_MS } from "./useScanPoll";
 import { IdleObserver, groupingResult, groupingStatus, groupsStatus, personGroup, serveGroups, type GroupsServer } from "./testStubs";
 import type { MergeRun, Person, Status } from "./types";
 
@@ -193,6 +194,15 @@ describe("an open group", () => {
     expect(selectedText()).toBe("2 of 2 other people selected");
   });
 
+  it("shows the group's widest distance once in the header, and no distance on any card", async () => {
+    await openLarge(server());
+    expect(screen.getByTestId("group-distance").textContent).toBe("all within 0.28");
+    const cards = Array.from(document.querySelectorAll("[data-candidate-id]"));
+    expect(cards.map((card) => card.textContent).join("")).not.toMatch(/0\.28/);
+    expect(cards.every((card) => !(card.getAttribute("aria-label") ?? "").includes("distance"))).toBe(true);
+    expect(document.querySelector('[data-testid="inspector-distance"]')).toBeNull();
+  });
+
   it("deselects a member, and merges only the ones still selected", async () => {
     const served = server({ mergeAnswer: { code: 202, body: mergeRun() } });
     await openLarge(served);
@@ -284,14 +294,13 @@ describe("Merge, Merge and name, Merge and hide", () => {
   });
 
   it("shows the server's refusal in the confirmation", async () => {
-    const served = server({ mergeAnswer: { code: 409, body: { detail: "The target already has a name, so it cannot be named." } } });
+    const served = server({ mergeAnswer: { code: 422, body: { detail: "The target already has a name, so it cannot be named." } } });
     await openLarge(served);
     fireEvent.change(nameField(), { target: { value: "Sam Example" } });
     fireEvent.click(nameButton());
     fireEvent.click(await screen.findByRole("button", { name: "Merge 2 people" }));
     expect((await screen.findByTestId("merge-refusal")).textContent).toContain("The target already has a name, so it cannot be named.");
     expect(screen.getByRole("button", { name: "Merge 2 people" })).toBeTruthy();
-    // A name refusal is no held slot, so there is no running merge to show.
     expect(screen.queryByRole("button", { name: "Show the running merge" })).toBeNull();
   });
 
@@ -380,6 +389,42 @@ describe("after a run", () => {
     served.result = null;
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect((await screen.findByTestId("merge-banner")).textContent).toContain("Merge stopped");
+  });
+
+  it("keeps the group, its progress, and its report when the poll answers idle mid-run, then offers Group again at the remembered cap", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const running = mergeRun({ state: "running", outcome: null, finished_at: null, done: { people_merged: 0, faces_assigned: 0 } });
+      const served = server({
+        status: groupingStatus({ state: "done", cap: 0.35, assignment_generation: 1, groups: 2 }),
+        result: groupingResult([LARGE, PAIR], 0.35),
+        mergeAnswer: { code: 202, body: running },
+        polled: running,
+      });
+      await openLarge(served);
+      fireEvent.click(mergeButton());
+      fireEvent.click(await screen.findByRole("button", { name: "Merge 2 people" }));
+      await screen.findByTestId("merge-progress-text");
+      // The backend reset its job to idle when the merge began, and the page's next status read sees it.
+      expect(served.status.state).toBe("idle");
+      await act(() => vi.advanceTimersByTimeAsync(SCAN_IDLE_POLL_MS));
+      await waitFor(() => expect(screen.getByTestId("merge-progress-text")).toBeTruthy());
+      expect(screen.getByTestId("group-view")).toBeTruthy();
+      expect(screen.queryByTestId("groups-none")).toBeNull();
+
+      served.polled = mergeRun();
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      await screen.findByTestId("merge-headline");
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      expect((await screen.findByTestId("groups-out-of-date")).textContent).toContain("out of date");
+      expect(screen.getByTestId("merge-banner").textContent).toContain("Merged 2 people into");
+      expect(screen.getByTestId("group-cap-value").textContent).toBe("0.35");
+      expect(screen.queryByTestId("groups-none")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Group again" }));
+      await waitFor(() => expect(bodiesTo(served, "/api/groups")).toEqual([{ cap: 0.35 }]));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps the list when a dry run changed nothing", async () => {

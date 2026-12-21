@@ -88,7 +88,6 @@ export function groupingStatus(patch: Partial<GroupingStatus> = {}): GroupingSta
   return { state: "idle", cap: null, method: null, assignment_generation: null, done: 0, total: 0, seconds: 0, error: null, groups: null, ...patch };
 }
 
-// A group of unnamed people, the first of which is the target, each given as [id, face count].
 export function personGroup(members: readonly (readonly [string, number])[], maxDistance = 0.28): PersonGroup {
   return {
     target_id: members[0][0],
@@ -104,9 +103,9 @@ export function groupingResult(groups: PersonGroup[], cap = 0.3): GroupingResult
 
 export interface GroupsServer {
   status: GroupingStatus;
-  // Null answers 404, as a result does once the library has changed.
   result: GroupingResult | null;
   current?: unknown;
+  polled?: unknown;
   mergeAnswer?: { code: number; body: unknown };
   people?: Record<string, unknown>;
   posts: { path: string; body: unknown }[];
@@ -136,7 +135,16 @@ export function serveGroups(server: GroupsServer): GroupsServer {
         return reply(202, server.status);
       }
       if (path === "/api/groups") return server.result === null ? reply(404, { detail: "no grouping result for this cap, method, and library state" }) : reply(200, server.result);
-      if (path === "/api/merge" && post) return server.mergeAnswer === undefined ? reply(409, { detail: "A merge is already running." }) : reply(server.mergeAnswer.code, server.mergeAnswer.body);
+      if (path === "/api/merge" && post) {
+        if (server.mergeAnswer === undefined) return reply(409, { detail: "A merge is already running." });
+        const live = (server.mergeAnswer.body as { mode?: string }).mode === "live";
+        if (server.mergeAnswer.code < 300 && live) {
+          server.status = groupingStatus();
+          server.result = null;
+        }
+        return reply(server.mergeAnswer.code, server.mergeAnswer.body);
+      }
+      if (path.startsWith("/api/merge/") && path !== "/api/merge/current" && !post && server.polled !== undefined) return reply(200, server.polled);
       if (path === "/api/merge/current") return server.current === undefined ? reply(404, { detail: "No run" }) : reply(200, server.current);
       if (path.startsWith("/api/people/") && !path.endsWith("/faces")) {
         const person = server.people?.[decodeURIComponent(path.slice("/api/people/".length))];

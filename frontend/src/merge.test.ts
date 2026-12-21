@@ -13,7 +13,6 @@ import {
   headline,
   heldRunName,
   isHeldRun,
-  isSlotRefusal,
   mergeLabel,
   mergeMode,
   mergeWarnings,
@@ -217,7 +216,7 @@ describe("confirmLabel and buildRequest", () => {
   });
 });
 
-describe("changeText, changeBlock, and isSlotRefusal", () => {
+describe("changeText and changeBlock", () => {
   const live = { dryRun: false, reason: null, canAssignFaces: true, blocked: null };
 
   it("says what the confirmation does to the target, live and simulated", () => {
@@ -234,13 +233,6 @@ describe("changeText, changeBlock, and isSlotRefusal", () => {
     expect(changeBlock(status(["all"]), live)).toBeNull();
     expect(changeBlock(status(["person.merge"]), { ...live, dryRun: true })).toBeNull();
     expect(changeBlock(status(null), { ...live, blocked: "Merging is off." })).toBeNull();
-  });
-
-  it("tells a held slot from a name refusal", () => {
-    expect(isSlotRefusal("A merge run is active")).toBe(true);
-    expect(isSlotRefusal("A merge is already running")).toBe(true);
-    expect(isSlotRefusal("The person is already named Sam Example, so it cannot be named again")).toBe(false);
-    expect(isSlotRefusal("A person being merged is named, and merging gives the target that name, so a name cannot also be set")).toBe(false);
   });
 });
 

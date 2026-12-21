@@ -11,9 +11,7 @@ export const memberOf = (group: PersonGroup, id: string): GroupMember | undefine
 
 export const groupTarget = (group: PersonGroup): GroupMember => memberOf(group, group.target_id) ?? group.people[0];
 
-// The grid's candidates are every member but the target, which is the anchor.
-// The groups answer holds no distance per member, so a card shows the group's widest link.
-// It holds no photo date either, so the date is empty.
+// The groups answer holds no distance per member and no photo date, so the grid shows neither.
 export function groupCandidates(group: PersonGroup): Candidate[] {
   const target = groupTarget(group);
   return group.people

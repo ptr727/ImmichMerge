@@ -35,16 +35,13 @@ interface Props {
   status: Status | null;
   externalUrl: string | null;
   onBack: () => void;
-  // A run that ended in the confirmation or its report, which the page records.
   onFinished: (run: MergeRun) => void;
   onUndone: () => void;
 }
 
-// One group in the candidate grid: the target is the anchor, and every other member is a candidate that starts selected.
 export default function GroupView({ group, status, externalUrl, onBack, onFinished, onUndone }: Props) {
   const target = groupTarget(group);
   const candidates = useMemo(() => groupCandidates(group), [group]);
-  // Largest first, so the members that carry the most faces come first.
   const visible = useMemo(() => sortCandidates(candidates, "faces"), [candidates]);
   const [sel, setSel] = useState<Selection>(() => ({ selected: new Set(candidates.map((candidate) => candidate.id)), focusId: null, rangeId: null, rangeBase: null }));
   const [hover, setHover] = useState<Candidate | null>(null);
@@ -111,7 +108,6 @@ export default function GroupView({ group, status, externalUrl, onBack, onFinish
     latest.current = { visible, focusCard };
   });
   const onCardClick = useCallback((index: number, shift: boolean) => latest.current.focusCard(index, shift ? { range: true } : { toggle: true }), []);
-  // The dwell starts only on a pointer that really moved, so a scroll under a resting pointer never swaps the inspector.
   const onCardMove = useCallback(
     (index: number, event: React.PointerEvent) => {
       const last = pointer.current;
@@ -269,14 +265,14 @@ export default function GroupView({ group, status, externalUrl, onBack, onFinish
             <span data-testid="group-size" className="font-semibold">
               {groupSummary(group)}
             </span>
+            <span data-testid="group-distance" className="ml-4 text-muted" title="The widest distance between two linked people in this group. The target is the person with the most faces.">
+              all within {group.max_distance.toFixed(2)}
+            </span>
             <span data-testid="selected-count" className="ml-4 font-semibold">
               {formatCount(chosen.length)} of {plural(candidates.length, "other person", "other people")} selected
             </span>
           </p>
         </div>
-        <p className="text-xs text-muted">
-          The target is the person with the most faces. A card shows the group's widest distance, not its own distance to the target.
-        </p>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <button
             type="button"
@@ -352,12 +348,13 @@ export default function GroupView({ group, status, externalUrl, onBack, onFinish
                 onCardFocus={onCardFocus}
                 onBandToggle={noop}
                 cardHint={GROUP_CARD_HINT}
+                showDistance={false}
               />
             )}
           </div>
         </div>
         <aside aria-label="Inspector" className="w-[35%] shrink-0 overflow-y-auto bg-panel" data-testid="inspector-panel">
-          <Inspector candidate={inspected} anchor={targetPerson} anchorId={target.id} externalUrl={externalUrl} maxDistance={group.max_distance} onOpenLightbox={() => setLightbox({ zoomed: true })} />
+          <Inspector candidate={inspected} anchor={targetPerson} anchorId={target.id} externalUrl={externalUrl} maxDistance={group.max_distance} onOpenLightbox={() => setLightbox({ zoomed: true })} showDistance={false} />
         </aside>
       </div>
       {lightbox !== null && focused !== null && (
@@ -373,6 +370,7 @@ export default function GroupView({ group, status, externalUrl, onBack, onFinish
           onToggleSelect={() => focusCard(focusIndex, { toggle: true })}
           onStep={stepLightbox}
           onClose={closeLightbox}
+          showDistance={false}
         />
       )}
       {dialog !== null && (

@@ -15,7 +15,6 @@ import {
   headline,
   isHeldRun,
   isRunning,
-  isSlotRefusal,
   mergeWarnings,
   progressFraction,
   progressText,
@@ -90,8 +89,7 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
       setSending(false);
       setRefusal(error instanceof ApiError ? { status: error.status, detail: error.detail } : { status: null, detail: messageOf(error) });
       if (error instanceof ApiError && error.status === 503) onNotReady?.();
-      // A 409 also refuses a name, which no run held, so only a refusal worded for a held slot reads the running run.
-      if (error instanceof ApiError && error.status === 409 && isSlotRefusal(error.detail)) {
+      if (error instanceof ApiError && error.status === 409) {
         readCurrentRun().then((run) => {
           if (run === null || run.kind !== "merge") onCurrent(run);
         }, () => undefined);
@@ -186,7 +184,7 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
             {refusal.detail}
             {held && slotError !== null && ` Whether it has ended could not be read: ${slotError}`}
           </p>
-          {refusal.status === 409 && isSlotRefusal(refusal.detail) && (
+          {refusal.status === 409 && (
             <button type="button" onClick={showRunning} title="Open the progress of the merge that is already running" className={buttonClass}>
               Show the running merge
             </button>
