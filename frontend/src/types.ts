@@ -243,6 +243,46 @@ export interface MergeRequest {
   anchor_id: string;
   person_ids: string[];
   face_ids: string[];
+  name?: string;
+  hide?: boolean;
+}
+
+export type GroupingState = "idle" | "running" | "done" | "error" | "cancelled";
+
+export interface GroupingStatus {
+  state: GroupingState;
+  cap: number | null;
+  method: string | null;
+  assignment_generation: number | null;
+  done: number;
+  total: number;
+  seconds: number;
+  error: string | null;
+  groups: number | null;
+}
+
+export interface GroupMember {
+  id: string;
+  face_count: number;
+  face: { id: string; asset_id: string; box: Box };
+}
+
+export interface PersonGroup {
+  target_id: string;
+  total_faces: number;
+  max_distance: number;
+  people: GroupMember[];
+}
+
+export interface GroupingResult {
+  cap: number;
+  method: string;
+  assignment_generation: number;
+  eligible_people: number;
+  eligible_faces: number;
+  links: number;
+  seconds: number;
+  groups: PersonGroup[];
 }
 
 // A person of a run as captured when the run was confirmed, which outlives the person in Immich.

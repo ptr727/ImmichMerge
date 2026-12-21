@@ -23,8 +23,8 @@ export interface Reveal {
   focus: boolean;
 }
 
-export function describeCandidate(candidate: Candidate): string {
-  const parts = [candidateLabel(candidate), `distance ${candidate.best_distance.toFixed(2)}`, `${candidate.face_count} ${candidate.face_count === 1 ? "face" : "faces"}`];
+export function describeCandidate(candidate: Candidate, distance = true): string {
+  const parts = [candidateLabel(candidate), ...(distance ? [`distance ${candidate.best_distance.toFixed(2)}`] : []), `${candidate.face_count} ${candidate.face_count === 1 ? "face" : "faces"}`];
   if (candidate.is_hidden) parts.push("hidden in Immich");
   if (candidate.co_occurrence > 0) {
     parts.push(`warning: shares ${candidate.co_occurrence} ${candidate.co_occurrence === 1 ? "photo" : "photos"} with the anchor`);
@@ -47,6 +47,8 @@ interface CardProps {
   onMove: (index: number, event: React.PointerEvent) => void;
   onLeave: () => void;
   onFocus: (index: number) => void;
+  hint?: string;
+  distance?: boolean;
 }
 
 export const cardTitle = (dismissed: boolean): string =>
@@ -67,8 +69,8 @@ const Card = memo(function Card(props: CardProps) {
       data-candidate-id={candidate.id}
       data-selected={selected}
       aria-selected={selected}
-      aria-label={describeCandidate(candidate)}
-      title={cardTitle(dismissed)}
+      aria-label={describeCandidate(candidate, props.distance !== false)}
+      title={props.hint ?? cardTitle(dismissed)}
       tabIndex={focused ? 0 : -1}
       style={{ width: size, height: size }}
       onClick={(event) => props.onClick(index, event.shiftKey)}
@@ -88,9 +90,11 @@ const Card = memo(function Card(props: CardProps) {
         draggable={false}
         className="block h-full w-full object-cover"
       />
-      <span className="absolute top-1 left-1 rounded bg-black/75 px-1.5 py-px text-[11px] leading-4 font-semibold text-white tabular-nums">
-        {candidate.best_distance.toFixed(2)}
-      </span>
+      {props.distance !== false && (
+        <span className="absolute top-1 left-1 rounded bg-black/75 px-1.5 py-px text-[11px] leading-4 font-semibold text-white tabular-nums">
+          {candidate.best_distance.toFixed(2)}
+        </span>
+      )}
       <span className="absolute top-1 right-1">
         <CandidateMarks candidate={candidate} />
       </span>
@@ -144,6 +148,8 @@ interface GridProps {
   onCardLeave: () => void;
   onCardFocus: (index: number) => void;
   onBandToggle: (row: Extract<Row, { type: "band" }>) => void;
+  cardHint?: string;
+  showDistance?: boolean;
 }
 
 export default function CandidateGrid(props: GridProps) {
@@ -264,6 +270,8 @@ export default function CandidateGrid(props: GridProps) {
                         onMove={props.onCardMove}
                         onLeave={props.onCardLeave}
                         onFocus={props.onCardFocus}
+                        hint={props.cardHint}
+                        distance={props.showDistance}
                       />
                     );
                   })}

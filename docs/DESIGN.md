@@ -685,13 +685,11 @@ This mode finds those splits, so the whole set merges in one action.
   A person with no creation time goes after the others, and a remaining tie goes to the lowest id.
   `max_distance` is the largest link inside the group, which is at most the cap.
   Under single linkage two members of a group may be further apart than that, since a chain joins them.
-- **Hiding a group.**
-  The planned action merges the group into its target and then sets Immich's hidden flag on the target.
-  The existing undo does not restore that flag.
-  The merge journal records the anchor's `is_hidden` (`_person_record`, `merge.py` 1034 to 1043).
-  But `AnchorPlan` (`undo.py` 108) has no such field.
-  And `_restore_anchor` (`undo.py` 832) restores only the cover, a copied name, and a copied birth date.
-  So hiding needs its own undo step before it ships.
+- **Hiding or naming a group.**
+  The groups page (Groups Page in section 7) merges a group into its target.
+  Its "Merge and hide" and "Merge and name" send `hide` or `name` with the merge request.
+  That sets Immich's hidden flag or the name on the target once the merge is done (Merge Flow).
+  The undo restores both (Undo Flow).
   Every grouping route reads Immich's data only through the store and writes nothing.
 
 ### Images
@@ -804,7 +802,7 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `POST /api/dismissals/clear` | The same body. Clears one dismissal, both orientations for a person, and answers the entry with `cleared`, the number of rows deleted. It is a POST rather than a DELETE with a body because the browser client sends JSON bodies on POST and PUT only. |
 | `POST /api/dismissals/clear-all` | Body `{anchor_id}`. Clears every pair that hides something under the anchor, which includes the person pairs stored the other way round, and answers `{cleared}`. |
 | `GET /api/assets/{id}/faces` | `{asset_id, photo_date, edited, edits_key, faces}`. `edited` says the verify views show the edited preview, which they do for any asset with an edit. `edits_key` is a fingerprint of the asset's edit list, empty for none. Each face has its box, image size, person id, name, and hidden flag. It has `box_edited` too, true for a box in the edited preview's space. And it has `view_box`, the box on the shown preview. That box is clipped to it and null where nothing is left. `view_width` and `view_height` give that preview's size (Images) |
-| `POST /api/merge` | Starts a merge run (Merge Flow). The body is the JSON model `{anchor_id, person_ids, face_ids}`, with the optional `name` and `hide` that name or hide the anchor afterwards. The answer is 202 with the run's state document. 422 for an invalid request, a name that is empty once stripped included, and 404 when the anchor is gone. 409 for a `name` when the anchor already has one, or when a person to be merged is named. 403 when a live request meets a key whose permissions Immich does not report, or an untested Immich version (Compatibility Rules item 6). 403 too when one with faces meets a key lacking `face.update`, and one with a `name` or `hide` a key lacking `person.update`. 409 while a run of any kind is active, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails. |
+| `POST /api/merge` | Starts a merge run (Merge Flow). The body is the JSON model `{anchor_id, person_ids, face_ids}`, with the optional `name` and `hide` that name or hide the anchor afterwards. The answer is 202 with the run's state document. 422 for an invalid request, a name that is empty once stripped included. 422 too for a `name` when the anchor already has one or a person to be merged is named. 404 when the anchor is gone. 403 when a live request meets a key whose permissions Immich does not report, or an untested Immich version (Compatibility Rules item 6). 403 too when one with faces meets a key lacking `face.update`, and one with a `name` or `hide` a key lacking `person.update`. 409 while a run of any kind is active, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails. |
 | `POST /api/merge/{run_id}/undo` | Body `{}`. Starts an undo of the live merge with that journal id (Undo Flow), and answers 202 with the undo run's state document, of kind `merge_undo`. 404 for an id that is not a merge, and 422 for a dry-run merge. 403 when a live undo meets an untested Immich version or a key whose permissions Immich does not report. 403 too for a key lacking `person.create`, `person.update`, `face.update`, or `person.delete`. 409 for an anchor that no longer exists or a merge that already has an undo. 409 too for an active run of any kind, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails, as for a merge. |
 | `GET /api/merge/current` | The active run's state document, whatever its kind, or the held document while the face detection request holds the slot (section 14), else 404 |
 | `GET /api/merge/{run_id}` | A run's state document, of any kind, from memory for a run started since the process began and else from the journal. 404 for an unknown id. |
@@ -1011,6 +1009,7 @@ It starts no job, since every follow-up in the table above is a library-wide run
   The workbench above is the main page at `#/`.
   The anchor is the `anchor` query of that hash, with the preset in `mode` (see "People Browser").
   Without an anchor the same page shows the people browser.
+  Groups lives at `#/groups`, right after the workbench in the navigation (Groups Page below).
   Status lives at `#/status` and Settings at `#/settings`.
   The Orientation tab lives at `#/orientation` (section 14).
   A Settings page holds the Face Settings explorer (section 6) and the tool's own settings.
@@ -1186,6 +1185,52 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
 - **Change person** in the workbench header returns to the browser with its scroll position, search, filters, and size as they were.
   The browser's state lives above the workbench for that reason.
 
+### Groups Page
+
+The Groups page finds unnamed people who resemble each other with no anchor person (Groups of Unnamed People in section 5).
+It merges, names, or hides each group in one action.
+It adds no write path of its own.
+Every action goes through the confirmation, run, report, and undo of the Merge Flow and Undo Flow below.
+
+- **The grouping job.**
+  A distance cap control defaults to 0.30 and stops at 0.5, and no method is offered, so the backend's default ships.
+  The Group button starts the job, and the Stop button is on only while it runs.
+  The state and the `done` of `total` progress come from `/api/groups/status`, shown as the CLIP scan shows its job.
+  Leaving the page stops the polling and never the job, and coming back shows the job's current status and result.
+  The page never starts a job on its own.
+- **The list.**
+  It holds the groups in the backend's order, largest first.
+  Each row shows the target's representative face, the number of people, and the total faces.
+  The list shows 100 rows and a "Show more groups" button adds the next 100.
+- **Out of date.**
+  The result is read at the job's own cap.
+  That answers 404 once the library has changed since the job, after a merge for example.
+  The backend then resets its job to idle, which the page reads the same way.
+  The page remembers the last cap that finished, says the groups are out of date, and offers "Group again" at that cap.
+- **An open group** shows its members in the workbench's grid.
+  The target is the anchor, and every other member is a person candidate, all selected.
+  The selection, the inspector, and the lightbox are the workbench's, and a click on a card deselects it.
+  The groups answer holds no distance per member and no photo date, so the cards, the inspector, and the lightbox show neither.
+  The header shows the group's widest link once, as "all within" that distance.
+  The cards are ordered by face count, and Esc goes back to the list.
+  The open group is a snapshot taken when it was opened, so no status answer closes it while a confirmation or a run is open.
+- **Three actions** each open the Merge Flow's confirmation for the selected members.
+  Merge sends the request as the workbench does.
+  Merge and name takes a name typed in a field, which must not be empty once stripped, and sends it as `name`.
+  Merge and hide sends `hide`.
+  The confirmation says the target will be named or hidden in Immich too, and a dry run says it is simulated.
+  The server's 422 for a name when the target or a member is named shows in the confirmation as any refusal does.
+  So do its 403 and 409.
+- **Disabled states.**
+  Every action is off while a merge confirmation or report is open, and while any other run is active, with the reason as hover text.
+  A live key whose listed permissions lack `person.update` turns Merge and name and Merge and hide off.
+  A dry run needs no permission.
+  A key whose permissions are unknown is refused by the merge's own "Merging is off" notice.
+- **After a run** the open group closes and the page shows the run's banner, which opens its report.
+  A live run reads the store again and asks for the result again, so the list shows the out of date notice.
+  A stopped or halted run sends no name or hide, and the report says so (Merge Flow).
+  Recent merges on the Status page lists the run, where its undo is offered.
+
 ### Merge Flow
 
 1. **Confirmation** is a modal dialog with the lightbox's focus trap.
@@ -1238,8 +1283,9 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
    They name the anchor and hide it in Immich once the merge is done, as the groups view's "Merge and name" and "Merge and hide" do.
    The name is stripped, and a name that is empty after that answers 422.
    Immich sets no length limit on a person's name, so the tool sets none.
-   A name for an anchor that already has one answers 409, so that the undo's name restore is always a clear to empty.
+   A name for an anchor that already has one answers 422, so that the undo's name restore is always a clear to empty.
    So does a name when any person to be merged is named, since merging gives the target that person's name.
+   So a 409 on this route always means a run holds the slot.
    Each of these checks comes before anything is journaled.
 4. **The journal entry is written first** to `merge_journal`, before the first merge request.
    `payload_json` is the immutable record of the state before any write.
@@ -1738,7 +1784,7 @@ No other operating system is required.
 ## 10. Future Features
 
 Each entry links its issue.
-Undo and persistent dismissals are built, and the others are planned.
+Undo, persistent dismissals, and unnamed duplicate groups are built, and the others are planned.
 
 - **Undo for merges** ([#294](https://github.com/ptr727/ImmichPeopleMerge/issues/294)).
   Built in version 0.2, and described under Undo Flow in section 7.
@@ -1747,9 +1793,9 @@ Undo and persistent dismissals are built, and the others are planned.
   The pairs are stored in `state.db` by Immich id and hold both ways between two people.
 - **Unnamed duplicate groups** ([#296](https://github.com/ptr727/ImmichPeopleMerge/issues/296)).
   A mode with no anchor that groups unnamed people resembling each other.
-  A stranger split into many clusters is then merged or hidden in one action.
-  The backend is built and described under Groups of Unnamed People in section 5.
-  The screen and the hide action are still to build.
+  A stranger split into many clusters is then merged, named, or hidden in one action.
+  Built.
+  The backend is described under Groups of Unnamed People in section 5, and the page under Groups Page in section 7.
 - **Remove wrong faces** ([#297](https://github.com/ptr727/ImmichPeopleMerge/issues/297)).
   Review a person's outlier faces and move them out.
 - **"Also close to" warning** ([#298](https://github.com/ptr727/ImmichPeopleMerge/issues/298)).

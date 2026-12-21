@@ -309,10 +309,10 @@ def test_a_sweep_leaves_an_update_in_flight_as_unknown(unnamed: Undoer, monkeypa
         wait_done(unnamed.client, run_id)
 
 
-def test_an_update_is_refused_with_409_where_the_anchor_is_named(unnamed: Undoer) -> None:
+def test_an_update_is_refused_with_422_where_the_anchor_is_named(unnamed: Undoer) -> None:
     anchor_of(unnamed).name = "Already Named"
     response = start(unnamed, name=NAME)
-    assert response.status_code == 409
+    assert response.status_code == 422
     assert "already named" in response.json()["detail"]
     assert no_runs(unnamed)
     assert not unnamed.writes()
@@ -410,11 +410,11 @@ def test_an_undo_of_a_hide_alone_leaves_the_name(unnamed: Undoer) -> None:
     assert anchor_of(unnamed).name == "Named Since"
 
 
-def test_a_name_with_a_named_source_is_refused_with_409_and_a_hide_alone_still_runs(unnamed: Undoer) -> None:
+def test_a_name_with_a_named_source_is_refused_with_422_and_a_hide_alone_still_runs(unnamed: Undoer) -> None:
     source = unnamed.library.people[unnamed.sources[0]]
     source.name = "Copied Source"
     response = start(unnamed, 2, name=NAME)
-    assert response.status_code == 409
+    assert response.status_code == 422
     assert "cannot also be set" in response.json()["detail"]
     assert no_runs(unnamed)
     assert not unnamed.writes()

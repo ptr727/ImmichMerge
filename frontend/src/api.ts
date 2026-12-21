@@ -1,4 +1,4 @@
-import type { ActiveRun, AssetFaces, ClipScanState, DetectionState, FixedAsset, FixedPage, JobRequest, StoreState, Suspect, SuspectQuery } from "./types";
+import type { ActiveRun, AssetFaces, ClipScanState, DetectionState, FixedAsset, FixedPage, GroupingResult, GroupingStatus, JobRequest, StoreState, Suspect, SuspectQuery } from "./types";
 
 // Gets past the face crops 0.1 served as immutable, and is never raised again.
 // A later crop-rule change raises the server's CROP_RULES_VERSION instead.
@@ -138,7 +138,18 @@ export const requestFaceDetection = (assetIds: readonly string[], signal?: Abort
 
 export const readDetection = (signal?: AbortSignal): Promise<DetectionState> => getJson<DetectionState>("/api/orientation/detection", signal);
 
-const CLIP_URL = "/api/orientation/clip";
+const GROUPS_URL = "/api/groups";
+
+export const readGroupingStatus = (signal?: AbortSignal): Promise<GroupingStatus> => getJson<GroupingStatus>(`${GROUPS_URL}/status`, signal);
+
+export const startGrouping = (cap: number, signal?: AbortSignal): Promise<GroupingStatus> => postJson<GroupingStatus>(GROUPS_URL, { cap }, signal);
+
+export const stopGrouping = (signal?: AbortSignal): Promise<GroupingStatus> => postJson<GroupingStatus>(`${GROUPS_URL}/stop`, {}, signal);
+
+// The finished result for a cap, which answers 404 once the library has changed since the job.
+export const readGroups = (cap: number, signal?: AbortSignal): Promise<GroupingResult> => getJson<GroupingResult>(`${GROUPS_URL}?cap=${encodeURIComponent(String(cap))}`, signal);
+
+const CLIP_URL ="/api/orientation/clip";
 
 export const readClipScan = (signal?: AbortSignal): Promise<ClipScanState> => getJson<ClipScanState>(CLIP_URL, signal);
 

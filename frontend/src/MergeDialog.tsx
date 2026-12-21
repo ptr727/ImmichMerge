@@ -5,6 +5,7 @@ import { CheckIcon, WarnIcon } from "./icons";
 import { useCurrentRunPolling, usePersonName } from "./hooks";
 import {
   buildRequest,
+  changeText,
   confirmLabel,
   confirmTitle,
   detectionWarning,
@@ -22,6 +23,7 @@ import {
   requestSummary,
   shortId,
   toneOf,
+  type AnchorChange,
   type ListedWarning,
   type MergeModeInfo,
 } from "./merge";
@@ -43,6 +45,8 @@ export interface ConfirmInfo {
   chosen: readonly Candidate[];
   hiddenSelected: readonly Candidate[];
   mode: MergeModeInfo;
+  // The name or hide the groups view asks for, sent with the merge.
+  change?: AnchorChange;
 }
 
 interface Props {
@@ -73,6 +77,7 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
     );
     return () => controller.abort();
   }, []);
+  const changeNote = changeText(info.change, mode.dryRun);
   const detectionItem = detectionWarning(detection.state);
   const warnings: ListedWarning[] = detectionItem === null ? mergeWarnings(chosen, info.hiddenSelected, mode) : [detectionItem, ...mergeWarnings(chosen, info.hiddenSelected, mode)];
 
@@ -80,7 +85,7 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
     setSending(true);
     setRefusal(null);
     setHeld(false);
-    postJson<MergeRun>("/api/merge", buildRequest(info.anchorId, chosen, mode)).then(onStarted, (error: unknown) => {
+    postJson<MergeRun>("/api/merge", buildRequest(info.anchorId, chosen, mode, info.change)).then(onStarted, (error: unknown) => {
       setSending(false);
       setRefusal(error instanceof ApiError ? { status: error.status, detail: error.detail } : { status: null, detail: messageOf(error) });
       if (error instanceof ApiError && error.status === 503) onNotReady?.();
@@ -147,6 +152,11 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
           </>
         )}
       </p>
+      {changeNote !== null && (
+        <p data-testid="merge-change" className="font-medium">
+          {changeNote}
+        </p>
+      )}
       {mode.blocked !== null ? (
         <p role="alert" data-testid="merge-blocked" className="flex items-start gap-2 rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
           <WarnIcon className="mt-0.5 h-4 w-4 shrink-0" />
