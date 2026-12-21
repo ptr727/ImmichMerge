@@ -349,4 +349,14 @@ describe("Routing", () => {
     expect(screen.getByRole("link", { name: "Workbench" }).getAttribute("aria-current")).toBe("page");
     await waitFor(() => expect(screen.getByText("The face store is not configured")).toBeTruthy());
   });
+
+  it("says what each page link opens, without changing the link's name", () => {
+    window.location.hash = "#/status";
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    render(<App />);
+    expect(screen.getByRole("link", { name: "Workbench" }).getAttribute("title")).toBe("Find the people and loose faces that look like one person, and merge them");
+    expect(screen.getByRole("link", { name: "Orientation" }).getAttribute("title")).toBe("Find photos shown sideways or upside down, and turn them");
+    expect(screen.getByRole("link", { name: "Status" }).getAttribute("title")).toContain("whether merging is allowed");
+    expect(screen.getByRole("link", { name: "Settings" }).getAttribute("title")).toContain("face recognition settings");
+  });
 });

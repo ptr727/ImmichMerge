@@ -19,11 +19,11 @@ export function pageFromHash(hash: string): Page {
   return "workbench";
 }
 
-const links: { page: Page; label: string; hash: string }[] = [
-  { page: "workbench", label: "Workbench", hash: "#/" },
-  { page: "orientation", label: "Orientation", hash: "#/orientation" },
-  { page: "status", label: "Status", hash: "#/status" },
-  { page: "settings", label: "Settings", hash: "#/settings" },
+const links: { page: Page; label: string; hash: string; title: string }[] = [
+  { page: "workbench", label: "Workbench", hash: "#/", title: "Find the people and loose faces that look like one person, and merge them" },
+  { page: "orientation", label: "Orientation", hash: "#/orientation", title: "Find photos shown sideways or upside down, and turn them" },
+  { page: "status", label: "Status", hash: "#/status", title: "See what the tool is connected to and whether merging is allowed" },
+  { page: "settings", label: "Settings", hash: "#/settings", title: "Change the tool's settings and Immich's face recognition settings" },
 ];
 
 export default function App() {
@@ -69,6 +69,7 @@ export default function App() {
               <a
                 key={link.page}
                 href={link.hash}
+                title={link.title}
                 aria-current={current ? "page" : undefined}
                 className={`rounded px-3 py-1 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                   current ? "bg-raised underline decoration-2 underline-offset-4" : "text-muted hover:bg-raised"

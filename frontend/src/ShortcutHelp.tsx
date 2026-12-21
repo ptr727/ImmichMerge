@@ -82,6 +82,7 @@ export default function ShortcutHelp({ onClose, browser = false, orientation = f
           <button
             type="button"
             onClick={onClose}
+            title="Close the shortcut list (Esc)"
             className="rounded bg-raised px-2.5 py-1 text-sm font-medium hover:bg-line focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
           >
             Close

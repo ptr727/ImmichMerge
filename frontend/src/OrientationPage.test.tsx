@@ -625,6 +625,14 @@ describe("OrientationPage", () => {
     expect(document.activeElement).toBe(refreshButton);
   });
 
+  it("says the suspects have not been read, not that the filter is empty, when the first read failed", async () => {
+    const server = serve([suspect(1)]);
+    server.failReads = "Immich did not answer";
+    render(<Harness />);
+    await screen.findByText("Suspects unavailable");
+    expect(screen.getByRole("button", { name: "Select visible" }).getAttribute("title")).toBe("The suspects have not been read");
+  });
+
   it("says a failed read again over the grid it keeps showing", async () => {
     const server = serve([suspect(1)]);
     render(<Harness />);
@@ -1220,5 +1228,85 @@ describe("OrientationPage", () => {
     });
     await waitFor(() => expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted"));
     expect(card(1).dataset.shownTurn).toBe("0");
+  });
+});
+
+describe("OrientationPage hover text", () => {
+  const titleOf = (name: string | RegExp) => screen.getByRole("button", { name }).getAttribute("title");
+
+  it("says what each source, filter, and view option does, without changing its accessible name", async () => {
+    serve([suspect(1), suspect(2, { source: "search", proposed_turn: null, confidence: null })]);
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("2 suspects"));
+    const radio = (group: string, name: string | RegExp) => within(screen.getByRole("radiogroup", { name: group })).getByRole("radio", { name });
+    expect(radio("View", "Fixed photos").getAttribute("title")).toBe("Show the photos already fixed, to detect their faces again");
+    expect(radio("Source", "Imported 1").getAttribute("title")).toBe("Show only the suspects the imported source found. This filters the view only.");
+    expect(radio("Status", /^Pending/).getAttribute("title")).toBe("Show only the pending suspects. This filters the view only.");
+    expect(radio("Faces", "At most one").getAttribute("title")).toBe("Show only the suspects whose photo has one face or none");
+    expect(radio("Faces", "At most one").getAttribute("aria-label")).toBeNull();
+  });
+
+  it("says the scans add suspects and change nothing in Immich, so dry run does not apply", async () => {
+    serve([suspect(1)]);
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByTestId("schedule-interval").textContent).toBe("every 6 hours"));
+    for (const name of ["Scan duplicates", "Smart search", "Start CLIP scan", "Scan now"]) {
+      expect(titleOf(name)).toContain("dry run does not apply");
+    }
+    expect(titleOf("Stop CLIP scan")).toBe("No CLIP scan is running");
+  });
+
+  it("says the apply buttons write to Immich after a confirmation that says whether dry run applies, or why they wait", async () => {
+    serve([suspect(1), suspect(2)]);
+    render(<Harness />);
+    await waitFor(() => expect(card(2)).toBeTruthy());
+    press(1, "2");
+    press(1, "Enter");
+    expect(titleOf(/^Apply \d+ accepted$/)).toBe("Apply every accepted turn from every filter in Immich, after a confirmation that says whether dry run applies");
+    expect(titleOf(/^Apply \d+ selected$/)).toBe("No selected card has an accepted turn");
+    press(1, " ");
+    expect(titleOf(/^Apply \d+ selected$/)).toContain("whether dry run applies");
+    expect(titleOf("Refresh")).toContain("Nothing is changed in Immich");
+    expect(within(card(1)).getByRole("button", { name: "Apply this turn" }).getAttribute("title")).toContain("The confirmation says whether dry run applies.");
+  });
+
+  it("says only a pending suspect can be turned on the tiles and the accept button of a fixed card, and names the empty bulk buttons", async () => {
+    serve([suspect(1, { status: "fixed" })]);
+    render(<Harness />);
+    await waitFor(() => expect(titleOf("Select visible")).toBe("The current filter shows no suspect"));
+    expect(titleOf("Clear selection")).toBe("No card is selected");
+    expect(titleOf("Clear")).toBe("No turn has been accepted yet");
+    fireEvent.click(within(await screen.findByRole("radiogroup", { name: "Status" })).getByRole("radio", { name: /^All/ }));
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    expect(within(card(1)).getByRole("button", { name: /^Turn 90° clockwise/ }).getAttribute("title")).toBe("Only a pending suspect can be turned");
+    expect(titleOf("Select visible")).toContain("Select every suspect");
+  });
+
+  it("gives the apply buttons the run-active reason while a run holds the slot", async () => {
+    const server = serve([suspect(1), suspect(2, { status: "fixed", undo: { change_id: 4 } })]);
+    server.run = {
+      run_id: "3",
+      journal_id: 3,
+      kind: "apply",
+      state: "running",
+      mode: "live",
+      outcome: null,
+      totals: { assets: 1 },
+      done: 0,
+      items: [{ asset_id: suspect(1).asset_id, outcome: null, detail: null, change_id: null }],
+      dry_run_reason: null,
+      error: null,
+      started_at: "2026-01-01T00:00:00+00:00",
+      finished_at: null,
+    };
+    render(<Harness />);
+    fireEvent.click(within(await screen.findByRole("radiogroup", { name: "Status" })).getByRole("radio", { name: /^All/ }));
+    await waitFor(() => expect(card(2)).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId("orientation-run").dataset.state).toBe("running"));
+    press(1, "2");
+    press(1, "Enter");
+    expect(titleOf(/^Apply \d+ accepted$/)).toBe("An apply or undo run is active");
+    expect(within(card(2)).getByRole("button", { name: "Undo fix" }).getAttribute("title")).toBe("An apply or undo run is active");
+    expect(screen.getByRole("button", { name: "Stop after this photo" }).getAttribute("title")).toContain("Stop this run after the photo in progress");
   });
 });

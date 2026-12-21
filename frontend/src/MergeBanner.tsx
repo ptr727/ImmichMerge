@@ -25,10 +25,10 @@ export default function MergeBanner({ run, onReport, onDismiss }: Props) {
     >
       {good ? <CheckIcon className="h-4 w-4 shrink-0" /> : <WarnIcon className="h-4 w-4 shrink-0" />}
       <span className="min-w-0 flex-1 font-medium">{bannerText(run, anchorName)}</span>
-      <button type="button" onClick={onReport} className={buttonClass}>
+      <button type="button" onClick={onReport} title="Open the report of this run. Nothing is sent to Immich by opening it." className={buttonClass}>
         View report
       </button>
-      <button type="button" onClick={onDismiss} aria-label="Dismiss" title="Dismiss" className={`${buttonClass} flex items-center px-2`}>
+      <button type="button" onClick={onDismiss} aria-label="Dismiss" title="Hide this line" className={`${buttonClass} flex items-center px-2`}>
         <DismissIcon />
       </button>
     </div>

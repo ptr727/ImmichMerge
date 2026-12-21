@@ -117,6 +117,14 @@ export function confirmLabel(mode: MergeModeInfo, chosen: readonly Candidate[]):
   return what === "" ? "Merge" : `Merge ${what}`;
 }
 
+export function confirmTitle(blocked: string | null, dryRun: boolean, sending: boolean, detectionRead: boolean): string {
+  if (blocked !== null) return blocked;
+  if (sending) return "The merge is being started";
+  if (!detectionRead) return "Waiting to read the face detection queue before the merge can start";
+  if (dryRun) return "Simulate this merge. Nothing is sent to Immich, and the run is only recorded.";
+  return "Send this merge to Immich. Dry run is off.";
+}
+
 export function mergeLabel(chosen: readonly Candidate[], anchorName: string): string {
   if (chosen.length === 0) return "Merge selected";
   const { people, faces } = split(chosen);

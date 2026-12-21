@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { scanNote } from "./merge";
 import { OrientationSources } from "./OrientationPage";
@@ -77,5 +77,16 @@ describe("OrientationSources", () => {
 
   it("leaves the unscored and failure parts out of a scan note that has none", () => {
     expect(scanNote({ pairs: 1, added: 2, updated: 0, kept: 0, unscored: 0, error: null })).toBe("Duplicate scan: 1 pair, 2 added, 0 updated, 0 kept.");
+  });
+
+  it("says the Smart search Cancel only stops waiting while a search runs", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    render(<OrientationSources onChanged={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Smart search" }));
+    const dialog = screen.getByRole("dialog", { name: "Smart search" });
+    expect(within(dialog).getByRole("button", { name: "Cancel" }).getAttribute("title")).toBe("Close this dialog without searching (Esc)");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(within(dialog).getByTitle("Close this dialog and stop waiting. The search may still finish on the server and add suspects (Esc)")).toBeTruthy());
+    expect(within(dialog).getByTitle("Stop waiting for the search. It may still finish on the server.")).toBeTruthy();
   });
 });

@@ -73,6 +73,13 @@ export default function RecentMerges() {
                   type="button"
                   onClick={() => show(run)}
                   disabled={opening !== null}
+                  title={
+                    opening !== null
+                      ? "Another run is being opened"
+                      : run.kind === "merge"
+                        ? "Open the report of this merge. Opening it sends nothing to Immich."
+                        : "Open the report of this undo. Opening it sends nothing to Immich."
+                  }
                   data-kind={run.kind}
                   className="flex w-full flex-wrap items-center gap-x-4 gap-y-1 rounded px-2 py-2 text-left hover:bg-raised focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
                 >

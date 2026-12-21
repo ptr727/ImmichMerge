@@ -825,6 +825,29 @@ describe("Stored dismissals", () => {
     counted("2 candidates");
   });
 
+  it("says why Cancel and Clear all dismissals are disabled while the dismissals are being cleared", async () => {
+    const pending = deferred<void>();
+    await open({
+      people,
+      candidates: { "anchor-a": result("anchor-a", ["c0", "c1"], ["c0"]) },
+      dismissReply: () => ({ code: 200, body: {}, after: pending.promise }),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear all dismissals" }));
+    const dialog = screen.getByRole("dialog", { name: "Clear all dismissals" });
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Clearing..." }).getAttribute("title")).toBe("The dismissals are being cleared"));
+    expect(within(dialog).getByRole("button", { name: "Cancel" }).getAttribute("title")).toBe("The dismissals are being cleared");
+    await act(async () => pending.resolve());
+  });
+
+  it("says the merge waits on the tool status before it can start", async () => {
+    serve({ people: { "anchor-a": personOf("anchor-a", "Person A") }, candidates: { "anchor-a": result("anchor-a", ["c0", "c1"]) } });
+    window.history.replaceState(null, "", workbenchHash("anchor-a", "unknown"));
+    render(<Workbench status={null} />);
+    await waitFor(() => expect(screen.getByTestId("candidate-count").textContent).toBe("2 candidates"));
+    expect(screen.getByRole("button", { name: /^Merge/ }).getAttribute("title")).toBe("Waiting to read the tool's status before a merge can start");
+  });
+
   it("posts the clear-all only after a pending add settles", async () => {
     const add = deferred<void>();
     const { dismissals } = await open({
@@ -877,5 +900,39 @@ describe("Stored dismissals", () => {
     expect(dismissals[2].body).toEqual({ anchor_id: "anchor-a", kind: "person", id: "c1" });
     expect(chipLabel()).toBe("0 dismissed");
     counted("2 candidates");
+  });
+});
+
+describe("Workbench hover text", () => {
+  it("says what the filters, sort, and sliders do without changing their accessible names", async () => {
+    serve({ people: { "anchor-a": personOf("anchor-a", "Person A") }, candidates: { "anchor-a": result("anchor-a", ["c0", "c1"]) } });
+    window.history.replaceState(null, "", workbenchHash("anchor-a", "unknown"));
+    render(<Workbench status={status} />);
+    await waitFor(() => expect(screen.getByTestId("candidate-count").textContent).toBe("2 candidates"));
+    const radio = (name: string) => screen.getByRole("radio", { name });
+    expect(radio("People").getAttribute("title")).toBe("Show only the candidates that are people");
+    expect(radio("Loose faces").getAttribute("title")).toBe("Show only the loose faces, which no person owns");
+    expect(radio("Loose faces").textContent).toBe("Loose");
+    expect(radio("Small cards").getAttribute("title")).toBe("Show small candidate cards");
+    expect(screen.getByRole("button", { name: "Unnamed only" }).getAttribute("title")).toContain("This filters the view only.");
+    expect(screen.getByRole("button", { name: "Hidden" }).getAttribute("title")).toBe("Include the candidates hidden in Immich. This filters the view only.");
+    expect(screen.getByRole("spinbutton", { name: "Min faces" }).getAttribute("title")).toContain("fewer faces than this");
+    expect(screen.getByRole("combobox", { name: "Sort" }).getAttribute("title")).toContain("This changes the view only.");
+    expect(screen.getByRole("slider").getAttribute("title")).toContain("This filters the view only.");
+    expect(screen.getByRole("button", { name: "Change person" }).getAttribute("title")).toContain("choose another person");
+    expect(screen.getByRole("separator", { name: "Resize inspector" }).getAttribute("title")).toContain("resize the inspector");
+  });
+
+  it("says the merge button opens a confirmation that says whether dry run applies, and why it waits", async () => {
+    serve({ people: { "anchor-a": personOf("anchor-a", "Person A") }, candidates: { "anchor-a": result("anchor-a", ["c0", "c1"]) } });
+    window.history.replaceState(null, "", workbenchHash("anchor-a", "unknown"));
+    render(<Workbench status={status} />);
+    await waitFor(() => expect(screen.getByTestId("candidate-count").textContent).toBe("2 candidates"));
+    const merge = () => screen.getByRole("button", { name: /^Merge/ });
+    expect(merge().getAttribute("title")).toBe("Select candidates to merge");
+    press("ArrowRight", true);
+    expect(merge().getAttribute("title")).toBe(
+      "Open the merge confirmation for the selected candidates (M). Nothing is sent to Immich until you confirm, and the confirmation says whether dry run applies.",
+    );
   });
 });

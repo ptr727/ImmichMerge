@@ -50,10 +50,20 @@ function Confirm({ merge, onStarted, onCancel }: { merge: MergeRun; onStarted: (
       onEscape={sending ? undefined : onCancel}
       footer={
         <>
-          <button type="button" onClick={onCancel} disabled={sending} className={buttonClass}>
+          <button type="button" onClick={onCancel} disabled={sending} title={sending ? "The undo is being started, so this dialog cannot be closed" : "Close this dialog without undoing anything (Esc)"} className={buttonClass}>
             Cancel
           </button>
-          <button type="button" onClick={send} disabled={sending} className={primaryClass}>
+          <button
+            type="button"
+            onClick={send}
+            disabled={sending}
+            title={
+              sending
+                ? "The undo is being started"
+                : "Restore the people this merge absorbed, in Immich. When dry run is on in Settings, the undo is only simulated and nothing is sent to Immich."
+            }
+            className={primaryClass}
+          >
             {sending ? "Starting..." : "Undo merge"}
           </button>
         </>
@@ -90,11 +100,20 @@ function Progress({ run, onState }: { run: UndoRun; onState: (run: UndoRun) => v
       onState={onState}
       title={run.mode === "dry_run" ? "Simulating undo" : "Undoing merge"}
       stopLabel="Stop after this step"
+      stopTitle={
+        run.mode === "dry_run"
+          ? "Stop this simulated undo after the person or face group in progress. Nothing is sent to Immich, so stopping changes nothing."
+          : "Stop the undo after the person or face group in progress. Once it has restored anything, this merge cannot be undone again from this tool."
+      }
       testPrefix="undo"
       label="Undo progress"
       text={undoProgressText(run)}
       fraction={undoFraction(run)}
-      note="The undo keeps running if this page is closed. Stopping ends it after the person or face group in progress. A stopped undo ends this merge's undo, and it cannot be undone again from this tool."
+      note={
+        run.mode === "dry_run"
+          ? "The undo keeps running if this page is closed. Stopping ends it after the person or face group in progress. Nothing is sent to Immich, so stopping changes nothing."
+          : "The undo keeps running if this page is closed. Stopping ends it after the person or face group in progress. Once it has restored anything, this merge cannot be undone again from this tool."
+      }
     />
   );
 }
@@ -165,7 +184,7 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
       title="Undo report"
       onEscape={onClose}
       footer={
-        <button type="button" onClick={onClose} className={primaryClass}>
+        <button type="button" onClick={onClose} title="Close this report (Esc)" className={primaryClass}>
           Close
         </button>
       }

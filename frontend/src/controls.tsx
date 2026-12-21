@@ -26,7 +26,8 @@ export function Segmented<T extends string>({
 }: {
   label: string;
   value: T;
-  options: { value: T; label: string; title?: string }[];
+  // `name` is the accessible name where the visible label is a short form. `title` is the hover text and never names the option.
+  options: { value: T; label: string; name?: string; title?: string }[];
   onChange: (value: T) => void;
 }) {
   return (
@@ -37,7 +38,7 @@ export function Segmented<T extends string>({
           type="button"
           role="radio"
           aria-checked={option.value === value}
-          aria-label={option.title}
+          aria-label={option.name}
           title={option.title}
           onClick={() => onChange(option.value)}
           className={`h-8 px-3 text-sm font-medium focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none focus-visible:ring-inset ${

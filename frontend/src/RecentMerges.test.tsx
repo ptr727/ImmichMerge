@@ -148,4 +148,13 @@ describe("RecentMerges", () => {
     render(<RecentMerges />);
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Immich is down"));
   });
+
+  it("says each row opens a report that sends nothing to Immich", async () => {
+    serve();
+    render(<RecentMerges />);
+    await waitFor(() => expect(screen.getAllByRole("button")).toHaveLength(2));
+    const rows = screen.getAllByRole("button");
+    expect(rows[0].getAttribute("title")).toBe("Open the report of this undo. Opening it sends nothing to Immich.");
+    expect(rows[1].getAttribute("title")).toBe("Open the report of this merge. Opening it sends nothing to Immich.");
+  });
 });

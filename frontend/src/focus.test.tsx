@@ -81,4 +81,14 @@ describe("global shortcuts", () => {
     fireEvent.keyDown(document.body, { key: "?" });
     expect(screen.getByRole("dialog")).toBeTruthy();
   });
+
+  it("give the people filters and sort hover text without changing their accessible names", () => {
+    render(<PeopleBrowser session={session} onOpen={() => {}} />);
+    expect(screen.getByRole("searchbox", { name: "Search" }).getAttribute("title")).toBe("Find people by name or id. Press Esc to leave the field.");
+    expect(screen.getByRole("radio", { name: "Unnamed" }).getAttribute("title")).toBe("Show only the people that have no name");
+    expect(screen.getByRole("radio", { name: "Large cards" }).getAttribute("title")).toBe("Show large person cards");
+    expect(screen.getByRole("button", { name: "Hidden" }).getAttribute("title")).toBe("Include the people hidden in Immich in the list");
+    expect(screen.getByRole("spinbutton", { name: "Min faces" }).getAttribute("title")).toBe("Hide the people that have fewer faces than this");
+    expect(screen.getByRole("combobox", { name: "Sort" }).getAttribute("title")).toBe("Order the people by their face count or by name");
+  });
 });

@@ -166,7 +166,7 @@ describe("UndoDialog", () => {
     render(<UndoDialog merge={null} initialRun={running} onClose={onClose} />);
     expect(screen.getByTestId("undo-progress-text").textContent).toBe("Undoing: 1 of 2 people, 4 of 10 faces, 0 of 1 loose face");
     expect(screen.getByTestId("undo-progress-bar").getAttribute("aria-valuenow")).toBe("36");
-    expect(screen.getByText(/cannot be undone again from this tool/)).toBeTruthy();
+    expect(screen.getByText(/Once it has restored anything, this merge cannot be undone again from this tool/)).toBeTruthy();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).not.toHaveBeenCalled();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Stop after this step" })));
@@ -311,5 +311,39 @@ describe("UndoDialog", () => {
     render(<UndoDialog merge={null} initialRun={done} onClose={onClose} />);
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).toHaveBeenCalledWith(null);
+  });
+
+  it("says the undo is sent to Immich unless dry run is on, and what Cancel, Stop, and Close do", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const { unmount } = render(<UndoDialog merge={merge} initialRun={null} onClose={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Undo merge" }).getAttribute("title")).toBe(
+      "Restore the people this merge absorbed, in Immich. When dry run is on in Settings, the undo is only simulated and nothing is sent to Immich.",
+    );
+    expect(screen.getByRole("button", { name: "Cancel" }).getAttribute("title")).toBe("Close this dialog without undoing anything (Esc)");
+    unmount();
+    const running: UndoRun = { ...done, state: "running", outcome: null };
+    const { unmount: again } = render(<UndoDialog merge={null} initialRun={running} onClose={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Stop after this step" }).getAttribute("title")).toBe(
+      "Stop the undo after the person or face group in progress. Once it has restored anything, this merge cannot be undone again from this tool.",
+    );
+    again();
+    const simulated = render(<UndoDialog merge={null} initialRun={{ ...running, mode: "dry_run" }} onClose={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Stop after this step" }).getAttribute("title")).toBe(
+      "Stop this simulated undo after the person or face group in progress. Nothing is sent to Immich, so stopping changes nothing.",
+    );
+    expect(screen.getByText(/Nothing is sent to Immich, so stopping changes nothing\.$/)).toBeTruthy();
+    expect(screen.queryByText(/cannot be undone again/)).toBeNull();
+    simulated.unmount();
+    render(<UndoDialog merge={null} initialRun={done} onClose={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Close" }).getAttribute("title")).toBe("Close this report (Esc)");
+  });
+
+  it("says why Cancel is disabled while the undo is being started", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    render(<UndoDialog merge={merge} initialRun={null} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Undo merge" }));
+    const cancel = screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement;
+    expect(cancel.disabled).toBe(true);
+    expect(cancel.getAttribute("title")).toBe("The undo is being started, so this dialog cannot be closed");
   });
 });
