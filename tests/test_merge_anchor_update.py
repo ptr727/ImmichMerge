@@ -620,6 +620,65 @@ def test_an_undo_dry_run_reports_without_writing(unnamed: Undoer) -> None:
     assert anchor_of(unnamed).name == NAME
 
 
+def test_an_undo_update_answered_5xx_after_applying_is_decided_by_the_re_read(
+    unnamed: Undoer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    merge = run(unnamed, name=NAME, hide=True)
+    real = ImmichClient.update_person
+
+    def late(self: ImmichClient, person_id: str, fields: dict[str, Any]) -> dict[str, Any]:
+        answer = real(self, person_id, fields)
+        if person_id != unnamed.anchor:
+            return answer
+        raise ImmichError("Immich answered 500", 500)
+
+    monkeypatch.setattr(ImmichClient, "update_person", late)
+    undone = unnamed.undo(merge)
+    assert (undone["anchor"]["name"], undone["anchor"]["hidden"]) == ("restored", "restored")
+    assert undone["failed"] == []
+    assert (anchor_of(unnamed).name, anchor_of(unnamed).is_hidden) == (None, False)
+    again = unnamed.client.get(f"/api/merge/{merge['run_id']}").json()
+    assert again["undo_run_id"] == undone["journal_id"]
+    assert unnamed.post_undo(merge).status_code == 409
+
+
+def test_an_undo_update_answered_5xx_without_applying_is_unverified_per_the_re_read(
+    unnamed: Undoer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    merge = run(unnamed, name=NAME, hide=True)
+    real = ImmichClient.update_person
+
+    def refused(self: ImmichClient, person_id: str, fields: dict[str, Any]) -> dict[str, Any]:
+        if person_id != unnamed.anchor:
+            return real(self, person_id, fields)
+        raise ImmichError("Immich answered 500", 500)
+
+    monkeypatch.setattr(ImmichClient, "update_person", refused)
+    undone = unnamed.undo(merge)
+    assert (undone["anchor"]["name"], undone["anchor"]["hidden"]) == ("failed", "failed")
+    assert all(item["error"].startswith("unverified") for item in undone["failed"])
+    assert (anchor_of(unnamed).name, anchor_of(unnamed).is_hidden) == (NAME, True)
+    again = unnamed.client.get(f"/api/merge/{merge['run_id']}").json()
+    assert again["undo_run_id"] == undone["journal_id"]
+
+
+def test_an_undo_update_refused_with_4xx_is_failed_without_a_re_read(
+    unnamed: Undoer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    merge = run(unnamed, name=NAME, hide=True)
+    real = ImmichClient.update_person
+
+    def refused(self: ImmichClient, person_id: str, fields: dict[str, Any]) -> dict[str, Any]:
+        if person_id != unnamed.anchor:
+            return real(self, person_id, fields)
+        raise ImmichError("Validation failed", 400)
+
+    monkeypatch.setattr(ImmichClient, "update_person", refused)
+    undone = unnamed.undo(merge)
+    assert (undone["anchor"]["name"], undone["anchor"]["hidden"]) == ("failed", "failed")
+    assert not any(item["error"].startswith("unverified") for item in undone["failed"])
+
+
 def test_an_unhide_that_does_not_take_is_reported_failed(unnamed: Undoer, monkeypatch: pytest.MonkeyPatch) -> None:
     merge = run(unnamed, hide=True)
     real = ImmichClient.update_person

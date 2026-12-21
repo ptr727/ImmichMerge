@@ -919,11 +919,14 @@ class UndoRun(JournaledRun):
         `statuses` holds each field's status by its key in `changes`; the answer gives the name, birth date, and hidden.
         """
         item = {"id": self._anchor_id, "kind": "anchor", "action": "update"}
+        unknown: str | None = None
         try:
             self._write_once(item, lambda: self._executor.update_person(self._anchor_id, changes))
         except ImmichError as error:
-            self._failed_with(self._anchor_id, "anchor", _failure_text(error))
-            return _changed(changes, statuses, "failed")
+            if error.status is not None and 400 <= error.status < 500:
+                self._failed_with(self._anchor_id, "anchor", _failure_text(error))
+                return _changed(changes, statuses, "failed")
+            unknown = f"unverified: {error}"
         if self._mode == "live":
             try:
                 anchor = self._read_anchor().people[self._anchor_id]
@@ -935,15 +938,16 @@ class UndoRun(JournaledRun):
                 with self._lock:
                     self._anchor = {**self._anchor, "name": name, "birth_date": date, "hidden": hidden}
                 raise
+            lead = unknown or "verification failed"
             if "name" in changes and anchor.name:
                 statuses = {**statuses, "name": "failed"}
-                self._failed_with(self._anchor_id, "anchor", "verification failed: the name was not cleared")
+                self._failed_with(self._anchor_id, "anchor", f"{lead}: the name was not cleared")
             if "birthDate" in changes and anchor.birth_date:
                 statuses = {**statuses, "birthDate": "failed"}
-                self._failed_with(self._anchor_id, "anchor", "verification failed: the birth date was not cleared")
+                self._failed_with(self._anchor_id, "anchor", f"{lead}: the birth date was not cleared")
             if "isHidden" in changes and anchor.is_hidden:
                 statuses = {**statuses, "isHidden": "failed"}
-                self._failed_with(self._anchor_id, "anchor", "verification failed: the person was not unhidden")
+                self._failed_with(self._anchor_id, "anchor", f"{lead}: the person was not unhidden")
         return statuses["name"], statuses["birthDate"], statuses["isHidden"]
 
 

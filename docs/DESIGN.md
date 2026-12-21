@@ -1293,8 +1293,10 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
    It then becomes `sent`, `failed` for an answer Immich refused, or `not_attempted` for a run that ended before it.
    A transport error leaves the re-read to decide.
    An update Immich accepted that the re-read does not fully confirm is `unverified`, since it may or may not have been applied.
-   Only a 4xx answer is a refusal, and it is `failed`, and its `sent` stays so that the report names what was refused.
+   For this update only a 4xx answer is a refusal, and it is `failed`.
+   Its `sent` stays so that the report names what was refused.
    A 5xx answer may follow a write that landed, so it is treated like a transport error.
+   The undo's anchor update follows the same rule, as the Undo Flow says.
    Undo skips a `failed` update.
    Where Immich answered and the re-read shows a field not applied, that field leaves `sent`.
    After a transport error `sent` keeps every field, since the write can still land after the re-read.
@@ -1525,6 +1527,9 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    Immich's update accepts these at `v4.0.0` (`dtos/person.dto.ts`, `services/person.service.ts`).
    A re-read then checks that they are cleared, and a field that is not is reported as failed.
    An anchor that vanishes meanwhile ends the run as `failed`.
+   For this one update only a 4xx answer is a refusal, and it is `failed` with no re-read.
+   A 5xx answer or a transport error may follow a clear that landed, so the same re-read decides each field.
+   A field it shows not cleared is `failed` with an `unverified` failure, and a field it shows cleared is `restored`.
    Where that re-read itself fails after the clear was sent, the report records the clear as unverified and the run ends as `failed`.
    The report then shows each field the clear covered as `failed`, since its effect is unchecked.
    A version 1 journal holds the anchor's name but no birth date and no cover.
