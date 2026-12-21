@@ -407,6 +407,13 @@ describe("anchorUpdateText", () => {
     expect(anchorUpdateText(update("Ada Example", true, "would_send", { mode: "dry_run" }))).toBe('Simulated: the anchor would be named "Ada Example" and hidden in Immich.');
   });
 
+  it("names only the field that was sent as failed where the other was left out", () => {
+    const refused = run({
+      anchor_update: { name: "Ada Example", hide: true, status: "failed", sent: { hide: true }, dropped: [{ field: "name", reason: "named_since" }] },
+    });
+    expect(anchorUpdateText(refused)).toBe("Hiding the anchor failed, so it was not changed. The name was left out, the anchor was named in Immich after the merge began.");
+  });
+
   it("words each way the update did not land", () => {
     expect(anchorUpdateText(update("Ada Example", true, "failed"))).toBe("Naming and hiding the anchor failed, so it was not changed.");
     expect(anchorUpdateText(update("Ada Example", false, "unverified"))).toContain("Naming the anchor was sent, but it may or may not have been applied");

@@ -704,18 +704,21 @@ class MergeRun(JournaledRun):
             else:
                 refused = str(error)
         if refused is not None:
-            with self._lock:
-                assert self._update_outcome is not None
-                self._update_outcome["sent"] = None
             self._failed_with(self._anchor_id, "anchor", refused)
         elif self._mode == "dry_run":
             self._set_update_status("would_send")
         else:
-            problem = self._update_problem(fields)
-            if problem is None:
+            problems = self._update_problem(fields)
+            if not problems:
                 self._set_update_status("sent")
             else:
-                self._failed_with(self._anchor_id, "anchor", unknown or problem)
+                if unknown is None:
+                    with self._lock:
+                        assert self._update_outcome is not None
+                        kept = {key: value for key, value in sent.items() if key not in problems}
+                        self._update_outcome["sent"] = kept or None
+                text = unknown or f"unverified: Immich accepted the update, but {' and '.join(problems.values())}"
+                self._failed_with(self._anchor_id, "anchor", text)
         self._land_saved()
 
     def _plan_update(
@@ -742,18 +745,19 @@ class MergeRun(JournaledRun):
                 sent["hide"] = True
         return fields, sent, dropped
 
-    def _update_problem(self, fields: dict[str, Any]) -> str | None:
-        """Why the target does not hold the update's fields now, or None where it does."""
+    def _update_problem(self, fields: dict[str, Any]) -> dict[str, str]:
+        """Each field the target does not hold now, by its key in `sent`, with why; empty where it holds them all."""
         try:
             anchor = self._read_anchor().people[self._anchor_id]
         except Halt:
             self._failed_with(self._anchor_id, "anchor", "unverified: the anchor no longer exists")
             raise
+        problems: dict[str, str] = {}
         if "name" in fields and anchor.name != fields["name"]:
-            return "unverified: Immich accepted the update, but the name is not the requested one"
+            problems["name"] = "the name is not the requested one"
         if "isHidden" in fields and not anchor.is_hidden:
-            return "unverified: Immich accepted the update, but the person is not hidden"
-        return None
+            problems["hide"] = "the person is not hidden"
+        return problems
 
     def _merge_chunk(self, chunk: list[MergePerson]) -> None:
         ids = [person.id for person in chunk]

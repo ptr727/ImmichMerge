@@ -168,6 +168,14 @@ def test_an_update_refused_by_immich_is_failed_and_ends_the_run_partial(unnamed:
     assert [(item["id"], item["kind"]) for item in document["failed"]] == [(unnamed.anchor, "anchor")]
     assert ids_of(document["merged"]) == unnamed.sources[:2]
     assert document["in_flight"] == []
+    assert document["anchor_update"]["sent"] == {"name": NAME}
+    unnamed.stub.person_fail_methods.clear()
+    anchor_of(unnamed).name = NAME
+    unnamed.stub.requests.clear()
+    undone = unnamed.undo(document)
+    assert (undone["anchor"]["name"], undone["anchor"]["hidden"]) == ("changed_since", "unchanged")
+    assert patches(unnamed) == []
+    assert anchor_of(unnamed).name == NAME
 
 
 def test_an_update_lost_to_a_transport_error_is_decided_by_the_re_read(
@@ -444,13 +452,30 @@ def test_a_write_immich_accepted_but_only_partly_applied_is_unverified_and_undon
     merge = run(unnamed, name=NAME, hide=True)
     assert merge["outcome"] == "partial"
     assert merge["anchor_update"]["status"] == "unverified"
-    assert merge["anchor_update"]["sent"] == {"name": NAME, "hide": True}
+    assert merge["anchor_update"]["sent"] == {"name": NAME}
     assert "not the requested one" not in merge["failed"][0]["error"]
     monkeypatch.undo()
+    anchor_of(unnamed).is_hidden = True
     unnamed.stub.requests.clear()
     document = unnamed.undo(merge)
     assert (document["anchor"]["name"], document["anchor"]["hidden"]) == ("restored", "unchanged")
     assert patches(unnamed) == [{"name": ""}]
+    assert anchor_of(unnamed).is_hidden is True
+
+
+def test_a_transport_error_keeps_every_sent_field_even_where_the_re_read_shows_one_missing(
+    unnamed: Undoer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = ImmichClient.update_person
+
+    def lost(self: ImmichClient, person_id: str, fields: dict[str, Any]) -> dict[str, Any]:
+        real(self, person_id, {key: value for key, value in fields.items() if key != "isHidden"})
+        raise ImmichError("Immich is unreachable: ReadTimeout")
+
+    monkeypatch.setattr(ImmichClient, "update_person", lost)
+    merge = run(unnamed, name=NAME, hide=True)
+    assert merge["anchor_update"]["status"] == "unverified"
+    assert merge["anchor_update"]["sent"] == {"name": NAME, "hide": True}
 
 
 def hand_edit_after_merge(monkeypatch: pytest.MonkeyPatch, harness: Undoer, **changes: Any) -> None:

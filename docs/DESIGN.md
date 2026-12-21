@@ -1292,7 +1292,10 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
    It then becomes `sent`, `failed` for an answer Immich refused, or `not_attempted` for a run that ended before it.
    A transport error leaves the re-read to decide.
    An update Immich accepted that the re-read does not fully confirm is `unverified`, since it may or may not have been applied.
-   Only an answer Immich refused is `failed`.
+   Only an answer Immich refused is `failed`, and its `sent` stays so that the report names what was refused.
+   Undo skips a `failed` update.
+   Where Immich answered and the re-read shows a field not applied, that field leaves `sent`.
+   After a transport error `sent` keeps every field, since the write can still land after the re-read.
    A dry run sends nothing and reports `would_send`.
    A refused or unverified update is also a failed item of kind `anchor`, so the run ends `partial`.
    The `sent` fields are journaled before the write goes out, so an in-flight journal row holds them.
