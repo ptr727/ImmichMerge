@@ -448,7 +448,7 @@ The schema check opens its session through the same read-only helper as the face
 
 - `face_search("faceId", embedding)`
 - `asset_face(id, "assetId", "personGroupId", "boundingBoxX1/Y1/X2/Y2", "imageWidth", "imageHeight", "deletedAt", "isVisible", "ownerId")`
-- `person("ownerId", "personGroupId", name, "faceAssetId", "isHidden", "birthDate", "isFavorite", color)`
+- `person("ownerId", "personGroupId", name, "faceAssetId", "isHidden", "birthDate", "isFavorite", color, "createdAt")`
 - `asset(id, "ownerId", "localDateTime", "deletedAt", visibility, width, height)`, and for the Orientation tab also `type`, `"livePhotoVideoId"`, `"originalFileName"`, and `"duplicateId"`
 - `asset_edit("assetId", action, parameters, sequence)`
 - `asset_exif("assetId", "exifImageWidth", "exifImageHeight", orientation)`, for the original size a crop is measured in
@@ -587,6 +587,113 @@ The UI shows load progress while the store is not ready.
 Distances are shown in Immich's own unit (cosine distance, two decimals), never as a percentage.
 The slider and Immich's "Maximum recognition distance" setting then mean the same thing.
 
+### Groups of Unnamed People
+
+Groups people who resemble each other with no anchor person ([#296](https://github.com/ptr727/ImmichPeopleMerge/issues/296)).
+It lives in `grouping.py`.
+Immich clusters faces into people one at a time, so one stranger is often split into many unnamed people.
+This mode finds those splits, so the whole set merges in one action.
+
+- **Scope.**
+  Only people with an empty name who are not hidden are grouped.
+  Named people, hidden people, and loose faces are left out.
+  Grouping loose faces is Immich's own clustering job.
+- **Distance.**
+  Two people are linked when their closest pair of faces is within the cap, the same face-to-face cosine distance as the candidate engine.
+  The link distance is that closest distance.
+  The face product runs in blocks over the upper triangle of face pairs.
+  The engine's `row_step` sizes each block, so the work is exact.
+  A block of 64 million cells holds a 256 MB product and a 64 MB mask.
+  The index arrays from `np.nonzero` take 16 bytes per match, up to 1 GB when every cell matches.
+  The keys built from them add more.
+  So a block's peak is a few hundred megabytes at a sensible cap and can pass 2 GB at a cap where most faces match.
+  There is no exemplar pruning, since every pair of eligible faces is tested.
+  Grouping has its own default cap of 0.30, not the setting's `default_distance_cap`, which ships as 0.6.
+  At 0.30 both methods score 1.000 precision and recall in the measurement below.
+  The cap is held to at most 0.5, because at 0.6 both methods merge the look-alike pairs.
+  A run that finds more than 60 million links ends in the `error` state with a message to lower the cap.
+  Links are reduced to one per pair once the held rows pass twice the last reduced count, or 4 million rows.
+  So at the limit up to about 120 million rows are held, plus one block's reduced rows.
+  At 12 bytes each that is a little over 1.4 GB.
+  A block adds at most as many rows as it has cells, 64 million, or 0.8 GB, though a reduced block holds far fewer.
+  A reduce then needs about 4 GB in all, with the joined copy and the sort.
+  A stop is checked before and after a reduce, not inside it.
+  A reduce of 120 million rows takes about 20 s here, so the reload join waits it out in slices.
+  So link memory has a limit.
+- **Methods.**
+  Both are implemented and the request names one, with `majority` the default.
+  `single` is single linkage: two people share a group when a chain of links joins them.
+  `majority` takes people largest first.
+  A person joins a group only when it is linked to more than half of the group's members so far.
+  Where it qualifies for several groups it joins the one it is linked to most, then the earliest started.
+  Otherwise it starts a group.
+  Its result depends on that order, which is face count descending, then oldest, then id.
+  So it does not depend on the store's row order.
+- **Measurement.**
+  The synthetic corpus knows each face's identity.
+  Each person is given the identity of most of its faces.
+  A pair of people in one group is right when they share an identity.
+  The table sums five corpora, seeds 0 to 4, of the small corpus, which holds about 520 eligible people in all.
+  Wrong pairs are pairs in one group that do not share an identity, and a mixed group holds more than one identity.
+
+  | Cap | Method | Groups | Mixed groups | Precision | Recall | Wrong pairs |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | 0.30 | majority | 124 | 0 | 1.000 | 1.000 | 0 |
+  | 0.30 | single | 124 | 0 | 1.000 | 1.000 | 0 |
+  | 0.45 | majority | 123 | 11 | 0.908 | 0.959 | 101 |
+  | 0.45 | single | 109 | 15 | 0.722 | 1.000 | 401 |
+
+  At 0.30 the two agree, since identities sit about 1 apart and a look-alike pair 0.6 apart.
+  At 0.45 single linkage chains look-alike identities through their overlapping modes, with 401 wrong pairs and 15 mixed groups.
+  The majority rule gives 101 wrong pairs and 11 mixed groups, at a recall of 0.959.
+  At 0.60 both rules merge the look-alike pairs, and neither is safe, so the cap stops at 0.5.
+  Precision wins over recall here, because a missed join leaves a second group and a wrong one makes a bad merge.
+  So `majority` is the default.
+  `single` stays because keeping it costs one small function and a request field, and it is the tighter-recall choice.
+- **Cost and cache.**
+  A grouping compares every eligible face with every other, which is far more work than one anchor search.
+  So it runs as a background job over a copy of the eligible faces, and holds no workbench lock while it computes.
+  Progress is the face blocks done out of the blocks in all.
+  The result is cached in memory per (cap, method, assignment generation), as anchor searches are.
+  So a merge makes it recompute only when the groups are asked for again.
+  A request for other settings replaces a run in flight.
+  A reload of the store, which restarts the assignment generation, clears the results and stops any run.
+  A change of the assignment generation seen on a re-read does the same, since a run over the old assignments would publish a stale result.
+  The reload waits for every run still stopping, replaced ones included, before it allocates the new matrix.
+  It logs a warning for each 60 s that passes.
+  A new run first joins the run it replaced, so two runs never hold reduce memory at once.
+  A stopped run ends within one block or one reduce, so the wait is finite.
+  A run checks for a stop at each block, around each reduce, between its phases, and every 1,024 people of the majority walk.
+  The medium synthetic corpus (17,129 eligible faces, 8,672 people) links in 1.9 s.
+  The large corpus has 275,509 eligible faces and 131,435 people.
+  Linking takes 136 s at cap 0.30 and 143 s at cap 0.45.
+  The reduce sorts one int64 key array and takes each pair's minimum with `reduceat`, which is about 2.5 times faster than a `lexsort`.
+  It finds 25.9 and 27.4 million links, since the anchor identities' strays link to each other.
+  Grouping the links then takes 3 s or less for either method.
+  The links are packed arrays of two int32 person numbers and a float32 distance.
+  While accumulating they are one int64 pair key per link, reduced to the closest distance per pair.
+  The process held 3.0 GB before linking, which is the store, the copy of the faces, and the source corpus.
+  It peaked at 4.2 GB at cap 0.30 and 4.3 GB at cap 0.45, so a run adds about 1.3 GB.
+  An earlier version that held the links in a dictionary peaked at 10.8 GB.
+- **Output.**
+  Each group lists its people, largest first by face count, then oldest, then id.
+  A person has its id, face count, and a representative face (id, asset id, box).
+  That face is its feature face when it is still the person's, else its first face.
+  Groups run largest first by total faces, and groups of one person are not returned.
+  `target_id` is the proposed merge target, the person with the most faces.
+  A tie goes to the oldest person by Immich's `person."createdAt"`, which both 3.4.2 and 4.0.0 carry.
+  A person with no creation time goes after the others, and a remaining tie goes to the lowest id.
+  `max_distance` is the largest link inside the group, which is at most the cap.
+  Under single linkage two members of a group may be further apart than that, since a chain joins them.
+- **Hiding a group.**
+  The planned action merges the group into its target and then sets Immich's hidden flag on the target.
+  The existing undo does not restore that flag.
+  The merge journal records the anchor's `is_hidden` (`_person_record`, `merge.py` 1034 to 1043).
+  But `AnchorPlan` (`undo.py` 108) has no such field.
+  And `_restore_anchor` (`undo.py` 832) restores only the cover, a copied name, and a copied birth date.
+  So hiding needs its own undo step before it ships.
+  Every grouping route reads Immich's data only through the store and writes nothing.
+
 ### Images
 
 - `GET /img/face/{faceId}?s=160|320` returns a square crop with about 40 percent padding.
@@ -689,6 +796,10 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `GET /api/people/{id}` | One person of the same shape |
 | `GET /api/people/{id}/faces?near=&limit=` | `{person_id, total, faces}`, each face with `id`, `asset_id`, `box`, `image_width`, `image_height`, and `photo_date`. Faces are ordered by distance in time from `near`, else by date ascending. |
 | `GET /api/candidates?anchor=&cap=` | The engine's result for the anchor. `cap` defaults to `default_distance_cap` and an explicit one outside 0 to 1 answers 422. The document holds `anchor_id`, `cap`, `method`, `anchor_faces`, `candidate_faces`, `survivors`, `seconds`, `assignment_generation`, `dismissed`, and `candidates`. `dismissed` lists `{kind, id}` for every stored dismissal of the anchor, people before faces. It is read from `state.db` on each request and never held with the cached result. A pair that matches no candidate is listed too. Each candidate is as in the candidate engine's output with ISO 8601 dates, including `in_cap_distances` and `known_companions`. |
+| `POST /api/groups` | Body `{cap?, method?}`, with `cap` defaulting to 0.30 (0 to 0.5, else 422) and `method` `single` or `majority` (default, else 422). Starts grouping the unnamed, visible people (Groups of Unnamed People) and answers 202 with the status document. A cached result for the settings and the current assignment generation answers `done` at once. A run already going for them is reported as it is. 503 until the store is ready. |
+| `GET /api/groups/status` | `{state, cap, method, assignment_generation, done, total, seconds, error, groups}`. `state` is `idle`, `running`, `done`, `error`, or `cancelled`, `done` and `total` count face blocks, and `groups` is the group count once done. It answers while the store loads. |
+| `POST /api/groups/stop` | Body `{}`. Asks the run to stop at its next block and answers the status document, which a finished run answers unchanged. |
+| `GET /api/groups?cap=&method=` | The cached result for the settings, with the same `cap` default and limit, at the current assignment generation, else 404 with no result to show. The document holds `cap`, `method`, `assignment_generation`, `eligible_people`, `eligible_faces`, `links`, `seconds`, and `groups`. Each group has `target_id`, `total_faces`, `max_distance`, and `people`, each with `id`, `face_count`, and `face` (`id`, `asset_id`, `box`). |
 | `POST /api/dismissals` | Body `{anchor_id, kind, id}`, with `kind` `person` or `face`. Stores the dismissal, which is idempotent, and answers the entry. 422 for an empty id, an unknown kind, or an extra field. It never answers 404, since a stored pair may name a person that is gone. |
 | `POST /api/dismissals/clear` | The same body. Clears one dismissal, both orientations for a person, and answers the entry with `cleared`, the number of rows deleted. It is a POST rather than a DELETE with a body because the browser client sends JSON bodies on POST and PUT only. |
 | `POST /api/dismissals/clear-all` | Body `{anchor_id}`. Clears every pair that hides something under the anchor, which includes the person pairs stored the other way round, and answers `{cleared}`. |
@@ -1573,6 +1684,8 @@ Undo and persistent dismissals are built, and the others are planned.
 - **Unnamed duplicate groups** ([#296](https://github.com/ptr727/ImmichPeopleMerge/issues/296)).
   A mode with no anchor that groups unnamed people resembling each other.
   A stranger split into many clusters is then merged or hidden in one action.
+  The backend is built and described under Groups of Unnamed People in section 5.
+  The screen and the hide action are still to build.
 - **Remove wrong faces** ([#297](https://github.com/ptr727/ImmichPeopleMerge/issues/297)).
   Review a person's outlier faces and move them out.
 - **"Also close to" warning** ([#298](https://github.com/ptr727/ImmichPeopleMerge/issues/298)).

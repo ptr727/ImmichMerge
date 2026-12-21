@@ -4,7 +4,7 @@ import os
 import struct
 import uuid
 from collections.abc import Iterator, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import numpy as np
@@ -238,6 +238,7 @@ CREATE TABLE {schema}.asset_face (id uuid PRIMARY KEY, "assetId" uuid, "personGr
     "sourceType" text NOT NULL DEFAULT 'machine-learning');
 CREATE TABLE {schema}.person ("ownerId" uuid, "personGroupId" uuid, name text, "faceAssetId" uuid,
     "isHidden" boolean, "birthDate" date, "isFavorite" boolean NOT NULL DEFAULT false, color text,
+    "createdAt" timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY ("ownerId", "personGroupId"));
 CREATE TABLE {schema}.face_search ("faceId" uuid PRIMARY KEY, embedding real[]);
 """
@@ -334,14 +335,17 @@ def test_a_person_is_read_with_every_field_an_undo_needs(scratch: Scratch) -> No
     scratch.add_person(MINE, plain_group, "", None)
     scratch.run(
         sql.SQL(
-            'UPDATE {schema}.person SET "birthDate" = %s, "isFavorite" = true, color = %s WHERE "personGroupId" = %s'
+            'UPDATE {schema}.person SET "birthDate" = %s, "isFavorite" = true, color = %s, "createdAt" = %s '
+            'WHERE "personGroupId" = %s'
         ),
-        ("1985-06-07", "#123abc", SHARED_GROUP),
+        ("1985-06-07", "#123abc", "2021-03-04 05:06:07+00", SHARED_GROUP),
     )
     people = {person.id: person for person in PostgresSource(scratch.options, MINE).load_assignments().people}
     full, plain = people[SHARED_GROUP], people[plain_group]
     assert (full.birth_date, full.is_favorite, full.color) == ("1985-06-07", True, "#123abc")
     assert (full.feature_face_id, full.feature_face_asset_id) == (face_id(1), ASSET_A)
+    assert full.created_at == datetime(2021, 3, 4, 5, 6, 7, tzinfo=UTC)
+    assert plain.created_at is not None
     assert (plain.birth_date, plain.is_favorite, plain.color) == (None, False, None)
     assert (plain.feature_face_id, plain.feature_face_asset_id) == (None, None)
 

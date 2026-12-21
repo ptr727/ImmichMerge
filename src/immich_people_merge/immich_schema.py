@@ -24,7 +24,17 @@ REQUIRED: dict[str, list[str]] = {
         "isVisible",
         "ownerId",
     ],
-    "person": ["ownerId", "personGroupId", "name", "faceAssetId", "isHidden", "birthDate", "isFavorite", "color"],
+    "person": [
+        "ownerId",
+        "personGroupId",
+        "name",
+        "faceAssetId",
+        "isHidden",
+        "birthDate",
+        "isFavorite",
+        "color",
+        "createdAt",
+    ],
     "asset": [
         "id",
         "ownerId",
@@ -110,7 +120,7 @@ PERSON_FACES_SQL: LiteralString = (
 )
 PEOPLE_SQL: LiteralString = (
     'SELECT person."personGroupId"::text, person.name, person."isHidden", person."faceAssetId"::text, '
-    'person."birthDate", person."isFavorite", person.color, asset_face."assetId"::text '
+    'person."birthDate", person."isFavorite", person.color, asset_face."assetId"::text, person."createdAt" '
     'FROM person LEFT JOIN asset_face ON asset_face.id = person."faceAssetId" WHERE person."ownerId" = %s'
 )
 
