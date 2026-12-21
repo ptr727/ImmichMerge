@@ -11,13 +11,13 @@
     "test": "vitest"
   },
   "dependencies": {
-    "@tanstack/react-virtual": "^3.15.0",
+    "@tanstack/react-virtual": "^3.15.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@playwright/test": "1.66.0",
+    "@playwright/test": "1.66.1",
     "@tailwindcss/vite": "^4.3.5",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
