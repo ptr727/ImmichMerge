@@ -277,13 +277,18 @@ def sweep_merge(
     It gains an `unsent` list of the payload's people and faces that were neither sent nor settled.
     A `pending` anchor update is settled too.
     It is `unverified` where the update was in flight, which may have reached Immich, and `not_attempted` otherwise.
+    A dry run sends nothing, so its in-flight update settles as `would_send` instead.
     """
     buckets = ("merged", "failed", "not_attempted", "in_flight")
     swept = {**results, "unsent": unsent_ids(payload, results, buckets)}
     update: dict[str, Any] | None = results.get("anchor_update")
     if update is not None and update.get("status") == "pending":
         flying = any(item.get("kind") == "anchor" for item in results.get("in_flight", []))
-        swept["anchor_update"] = {**update, "status": "unverified" if flying else "not_attempted"}
+        if flying and payload.get("mode") == "dry_run":
+            status = "would_send"
+        else:
+            status = "unverified" if flying else "not_attempted"
+        swept["anchor_update"] = {**update, "status": status}
     return swept
 
 

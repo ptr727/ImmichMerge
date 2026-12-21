@@ -1306,6 +1306,8 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
    A process that ends while it is in flight leaves the anchor in `in_flight`.
    The sweep settles a `pending` update.
    It is `unverified` where the anchor is in `in_flight`, and `not_attempted` where it is not.
+   A dry run sends nothing, so its in-flight update settles as `would_send`.
+   The undo confirmation names a name or hide that the run sent.
    To the user it is one action: the button reads "Merge 37 people and 12 faces".
    After the 202 the dialog becomes the progress view.
    The total is known, so it shows a determinate bar.

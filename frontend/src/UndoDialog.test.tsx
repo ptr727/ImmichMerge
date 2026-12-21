@@ -81,6 +81,16 @@ describe("the merge report", () => {
     expect(screen.queryByTestId("undo-limits")).toBeNull();
   });
 
+  it("says an update-only merge will clear the name and unhide the target", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const update = { name: "Alex", hide: true, status: "sent" as const };
+    render(<MergeDialog confirm={null} initialRun={{ ...merge, merged: [], anchor_update: update }} readOnly lookup={new Map()} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("undo-open"));
+    const text = screen.getByTestId("undo-summary").textContent ?? "";
+    expect(text).toContain("clear the name it gave the target and unhide the target");
+    expect(text).not.toContain("change nothing");
+  });
+
   it("names what a version 1 journal cannot restore", () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
     render(<MergeDialog confirm={null} initialRun={{ ...merge, payload_version: 1 }} readOnly lookup={new Map()} onClose={vi.fn()} />);

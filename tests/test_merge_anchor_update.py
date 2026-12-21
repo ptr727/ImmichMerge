@@ -514,6 +514,24 @@ def test_an_update_in_flight_at_the_sweep_becomes_unverified(unnamed: Undoer) ->
     assert document["anchor"]["name"] == "restored"
 
 
+def test_a_dry_run_update_in_flight_at_the_sweep_stays_simulated(unnamed: Undoer) -> None:
+    merge = run(unnamed, name=NAME)
+    config_dir = unnamed.tmp_path / "cfg"
+    stuck: Doc = {**merge["anchor_update"], "status": "pending"}
+    rewrite_merge_results(unnamed, merge, anchor_update=stuck, in_flight=[{"id": unnamed.anchor, "kind": "anchor"}])
+    with closing(sqlite3.connect(config_dir / "state.db")) as conn, conn:
+        row = conn.execute("SELECT payload_json FROM merge_journal WHERE id = ?", (merge["journal_id"],)).fetchone()
+        payload = {**json.loads(row[0]), "mode": "dry_run"}
+        conn.execute(
+            "UPDATE merge_journal SET outcome = NULL, finished_at = NULL, payload_json = ? WHERE id = ?",
+            (json.dumps(payload), merge["journal_id"]),
+        )
+    assert state.interrupt_open_merges(config_dir) == 1
+    swept = state.get_merge(config_dir, int(merge["journal_id"]))
+    assert swept is not None
+    assert swept["results"]["anchor_update"]["status"] == "would_send"
+
+
 def test_a_write_immich_accepted_but_only_partly_applied_is_unverified_and_undone_per_field(
     unnamed: Undoer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
