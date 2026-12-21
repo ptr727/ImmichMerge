@@ -1277,18 +1277,29 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
    It is journaled as an item of kind `anchor`, through the same in-flight write as any other.
    It is sent only when the run was neither stopped nor halted, with the stop checked just before it.
    A face or person that was `gone` or `assigned_since` does not block it, but a failure that halts the run does.
-   A hide on an anchor that is hidden already sends no flag and leaves nothing for the undo to reverse.
-   A hide alone on one sends nothing at all.
+   The update is built from the anchor as re-read just before it is sent.
+   A name is left out where the anchor is named by then, so a name set in Immich meanwhile is never overwritten.
+   The flag is left out where the anchor is hidden by then.
+   Each field left out is recorded with its reason: `named_since`, `hidden_since`, or `already_hidden` where the anchor was hidden when the merge began.
+   Where nothing is left to send, nothing is sent and the status is `unchanged`.
+   A name that Immich copied from a merged person counts as a name the anchor holds.
+   It is kept, and the requested name is left out.
    A live update is verified by a re-read of the anchor, which also brings the workbench's store up to date.
    Grouping leaves out named and hidden people, so a stale store would list the merged group again.
-   The outcome is the results' `anchor_update`, `{"name", "hide", "status"}`.
+   The outcome is the results' `anchor_update`, `{"name", "hide", "status", "sent", "dropped"}`.
+   `name` and `hide` are the request, `sent` holds the fields the update actually carried, and `dropped` the fields left out.
+   The undo works from `sent`.
    Its status is `pending` until the update runs.
    It then becomes `sent`, `failed` for an answer Immich refused, or `not_attempted` for a run that ended before it.
-   It is `unchanged` for a hide that had nothing to send.
-   A transport error leaves the re-read to decide, and an update it cannot confirm is `unverified`.
+   A transport error leaves the re-read to decide.
+   An update Immich accepted that the re-read does not fully confirm is `unverified`, since it may or may not have been applied.
+   Only an answer Immich refused is `failed`.
    A dry run sends nothing and reports `would_send`.
    A refused or unverified update is also a failed item of kind `anchor`, so the run ends `partial`.
-   A process that ends while it is in flight leaves it `pending` with the anchor in `in_flight`, which the sweep keeps like any other item.
+   The `sent` fields are journaled before the write goes out, so an in-flight journal row holds them.
+   A process that ends while it is in flight leaves the anchor in `in_flight`.
+   The sweep settles a `pending` update.
+   It is `unverified` where the anchor is in `in_flight`, and `not_attempted` where it is not.
    To the user it is one action: the button reads "Merge 37 people and 12 faces".
    After the 202 the dialog becomes the progress view.
    The total is known, so it shows a determinate bar.
@@ -1308,7 +1319,9 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
    When Immich cannot be reached during a chunk, the re-read decides which of its ids merged, so the record never guesses.
 8. **Stop** is a request that sets a flag checked before each chunk and each face group.
    The run finishes the chunk in progress and ends with outcome `stopped`, the rest not attempted with reason `stopped`.
-   A stop that arrives during the last chunk or group has nothing left to stop, so that run ends as it would have.
+   A stop that arrives during the last chunk or group has nothing left to stop in a run with no anchor update.
+   That run ends as it would have.
+   In a run with one, a stop that arrives before the update still prevents it and ends the run `stopped`.
 9. **A final report** lists merged, failed, and not-attempted people and faces.
    The not-attempted reasons are `gone`, `assigned_since`, `stopped`, `anchor_gone`, and `earlier_failure`.
    A run with an anchor update adds one line on how it went.
@@ -1488,10 +1501,12 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    That uses `PATCH featureFaceAssetId` and a re-read, and the write is settled as soon as it is verified.
    With the recorded face not on the anchor the cover is left and the status is `not_restored`.
    A merge that named or hid the anchor is reversed by the same step, from the merge's `anchor_update`, and only for what the run set.
-   An update Immich refused, or that was never sent, set nothing.
-   One that was in flight when the process ended counts as set, and the current values decide.
-   The name is cleared only where the anchor still holds the name the run set, and it takes the place of the copied-name rule below.
-   The hidden flag goes back to the recorded `false` only where the anchor is hidden now, and only for a run that sent it.
+   An update Immich refused, dropped, or never sent set nothing.
+   One that is `unverified`, or `pending` with the anchor in `in_flight`, counts as set for the fields it carried, and the current values decide.
+   A `pending` update with no anchor in flight is treated as never sent, for a journal the sweep did not settle.
+   The name is cleared only where the anchor still holds the name the run sent, and it takes the place of the copied-name rule below.
+   The hidden flag goes back to `false`, its value when the update was sent.
+   That happens only where the anchor is hidden now and the run sent the flag.
    A name changed since is `changed_since` and a flag changed since is `unchanged`, and neither is written.
    The report's `hidden` status uses the same words as the others.
    A merge copies only the first merged person's name, and the first birth date, onto an anchor that has none.

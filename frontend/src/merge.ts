@@ -258,26 +258,37 @@ export function reasonText(reason: string): string {
 export function anchorUpdateText(run: MergeRun): string | null {
   const update = run.anchor_update;
   if (update === null || update === undefined) return null;
-  const parts = [...(update.name ? [`named "${update.name}"`] : []), ...(update.hide ? ["hidden in Immich"] : [])];
-  const past = parts.join(" and ");
-  const noun = update.name && update.hide ? "Naming and hiding" : update.name ? "Naming" : "Hiding";
-  switch (update.status) {
-    case "sent":
-      return `The anchor was ${past}.`;
-    case "would_send":
-      return `Simulated: the anchor would be ${past}.`;
-    case "unchanged":
-      return "The anchor was hidden already, so nothing was sent to it.";
-    case "failed":
-      return `${noun} the anchor failed, so it was not changed.`;
-    case "unverified":
-      return `${noun} the anchor was sent, but Immich's answer could not be checked. Look at the anchor in Immich.`;
-    case "not_attempted":
-      return `The anchor was not ${past}, the run ended before it.`;
-    case "pending":
-      return run.state === "running" ? `The anchor will be ${past} after the merge.` : `The anchor may or may not have been ${past}, the run was interrupted. Look at it in Immich.`;
-  }
+  const name = update.sent ? update.sent.name : update.name;
+  const hide = update.sent ? update.sent.hide : update.hide;
+  const past = [...(name ? [`named "${name}"`] : []), ...(hide ? ["hidden in Immich"] : [])].join(" and ");
+  const noun = name && hide ? "Naming and hiding" : name ? "Naming" : "Hiding";
+  const dropped = (update.dropped ?? []).map((item) => DROPPED[item.reason] ?? `The ${item.field} was left out.`);
+  const main = ((): string => {
+    switch (update.status) {
+      case "sent":
+        return `The anchor was ${past}.`;
+      case "would_send":
+        return `Simulated: the anchor would be ${past}.`;
+      case "unchanged":
+        return "Nothing was sent to the anchor.";
+      case "failed":
+        return `${noun} the anchor failed, so it was not changed.`;
+      case "unverified":
+        return `${noun} the anchor was sent, but it may or may not have been applied. Look at the anchor in Immich.`;
+      case "not_attempted":
+        return "The anchor was not named or hidden, the run ended before it.";
+      case "pending":
+        return run.state === "running" ? `The anchor will be ${past || "updated"} after the merge.` : "The anchor may or may not have been updated, the run was interrupted. Look at it in Immich.";
+    }
+  })();
+  return [main, ...dropped].join(" ");
 }
+
+const DROPPED: Record<string, string> = {
+  named_since: "The name was left out, the anchor was named in Immich after the merge began.",
+  hidden_since: "Hiding was left out, the anchor was hidden in Immich after the merge began.",
+  already_hidden: "Hiding was left out, the anchor was hidden already.",
+};
 
 export function isRunning(run: MergeRun): boolean {
   return run.state === "running";

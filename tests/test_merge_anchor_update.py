@@ -49,6 +49,16 @@ def patches(harness: Undoer) -> list[dict[str, Any]]:
     return [body for body in bodies if "featureFaceAssetId" not in body]
 
 
+def outcome(
+    name: str | None,
+    hide: bool,
+    status: str,
+    sent: Doc | None = None,
+    dropped: list[Doc] | None = None,
+) -> Doc:
+    return {"name": name, "hide": hide, "status": status, "sent": sent, "dropped": dropped or []}
+
+
 def no_runs(harness: Undoer) -> bool:
     return not (harness.tmp_path / "cfg" / "state.db").exists() or state.list_merges(harness.tmp_path / "cfg") == []
 
@@ -67,7 +77,7 @@ def test_a_name_alone_is_sent_once_after_the_merge(unnamed: Undoer) -> None:
     document = run(unnamed, name=f"  {NAME}  ")
     assert document["outcome"] == "completed"
     assert patches(unnamed) == [{"name": NAME}]
-    assert document["anchor_update"] == {"name": NAME, "hide": False, "status": "sent"}
+    assert document["anchor_update"] == outcome(NAME, False, "sent", {"name": NAME})
     assert (anchor_of(unnamed).name, anchor_of(unnamed).is_hidden) == (NAME, False)
     assert payload_of(unnamed, document)["anchor_update"] == {"name": NAME, "hide": False}
     kinds = [request.method for request in unnamed.stub.requests if request.method in ("POST", "PATCH")]
@@ -86,7 +96,7 @@ def test_the_workbench_reflects_the_new_name_and_hidden_flag_without_another_rea
 def test_a_hide_alone_sends_the_hidden_flag(unnamed: Undoer) -> None:
     document = run(unnamed, hide=True)
     assert patches(unnamed) == [{"isHidden": True}]
-    assert document["anchor_update"] == {"name": None, "hide": True, "status": "sent"}
+    assert document["anchor_update"] == outcome(None, True, "sent", {"hide": True})
     assert anchor_of(unnamed).is_hidden is True
     assert anchor_of(unnamed).name is None
 
@@ -102,7 +112,8 @@ def test_a_hide_on_a_hidden_anchor_sends_nothing(unnamed: Undoer) -> None:
     anchor_of(unnamed).is_hidden = True
     document = run(unnamed, hide=True)
     assert patches(unnamed) == []
-    assert document["anchor_update"] == {"name": None, "hide": True, "status": "unchanged"}
+    dropped = [{"field": "hide", "reason": "already_hidden"}]
+    assert document["anchor_update"] == outcome(None, True, "unchanged", None, dropped)
     assert document["outcome"] == "completed"
     undo = unnamed.undo(document)
     assert undo["anchor"]["hidden"] == "unchanged"
@@ -121,7 +132,7 @@ def test_a_dry_run_reports_the_update_as_would_send(unnamed: Undoer) -> None:
     assert unnamed.client.put("/api/settings", json={"dry_run": True}).status_code == 200
     document = run(unnamed, name=NAME, hide=True)
     assert (document["mode"], document["outcome"]) == ("dry_run", "simulated")
-    assert document["anchor_update"] == {"name": NAME, "hide": True, "status": "would_send"}
+    assert document["anchor_update"] == outcome(NAME, True, "would_send", {"name": NAME, "hide": True})
     assert not [r for r in unnamed.stub.requests if r.method in ("POST", "PUT", "PATCH")]
     assert (anchor_of(unnamed).name, anchor_of(unnamed).is_hidden) == (None, False)
 
@@ -137,7 +148,7 @@ def test_a_stop_before_the_update_sends_nothing(tmp_path: Any, corpus: Corpus) -
     document = wait_done(harness.client, run_id)
     assert document["outcome"] == "stopped"
     assert ids_of(document["merged"]) == harness.sources[:2]
-    assert document["anchor_update"] == {"name": NAME, "hide": True, "status": "not_attempted"}
+    assert document["anchor_update"] == outcome(NAME, True, "not_attempted")
     assert patches(harness) == []
 
 
@@ -210,7 +221,7 @@ def test_a_sweep_leaves_an_update_in_flight_as_unknown(unnamed: Undoer, monkeypa
         assert swept is not None
         assert swept["outcome"] == "interrupted"
         assert swept["results"]["in_flight"] == [{"id": unnamed.anchor, "kind": "anchor"}]
-        assert swept["results"]["anchor_update"]["status"] == "pending"
+        assert swept["results"]["anchor_update"]["status"] == "unverified"
     finally:
         release.set()
         wait_done(unnamed.client, run_id)
@@ -317,11 +328,13 @@ def test_an_undo_of_a_hide_alone_leaves_the_name(unnamed: Undoer) -> None:
     assert anchor_of(unnamed).name == "Named Since"
 
 
-def test_an_undo_beats_the_copied_name_logic_for_a_name_the_run_set(unnamed: Undoer) -> None:
+def test_a_name_immich_copied_from_a_source_is_not_overwritten_and_undo_clears_it(unnamed: Undoer) -> None:
     source = unnamed.library.people[unnamed.sources[0]]
     source.name = "Copied Source"
     merge = run(unnamed, 2, name=NAME)
-    assert anchor_of(unnamed).name == NAME
+    assert anchor_of(unnamed).name == "Copied Source"
+    assert merge["anchor_update"]["status"] == "unchanged"
+    assert merge["anchor_update"]["dropped"] == [{"field": "name", "reason": "named_since"}]
     document = unnamed.undo(merge)
     assert document["anchor"]["name"] == "restored"
     assert anchor_of(unnamed).name is None
@@ -370,15 +383,128 @@ def test_an_update_in_flight_at_the_sweep_is_decided_by_the_current_values(unnam
     assert patches(unnamed) == [{"name": "", "isHidden": False}]
 
 
-def test_an_update_that_never_landed_at_the_sweep_leaves_the_anchor_alone(unnamed: Undoer) -> None:
-    merge = run(unnamed, name=NAME, hide=True)
-    anchor_of(unnamed).name, anchor_of(unnamed).is_hidden = None, False
-    stuck: Doc = {**merge["anchor_update"], "status": "pending"}
-    rewrite_merge_results(unnamed, merge, anchor_update=stuck)
+def test_an_unswept_pending_update_with_nothing_in_flight_is_not_undone(unnamed: Undoer) -> None:
+    merge = run(unnamed, hide=True)
+    stuck: Doc = {**merge["anchor_update"], "status": "pending", "sent": None}
+    rewrite_merge_results(unnamed, merge, anchor_update=stuck, in_flight=[])
     unnamed.stub.requests.clear()
     document = unnamed.undo(merge)
-    assert (document["anchor"]["name"], document["anchor"]["hidden"]) == ("unchanged", "unchanged")
+    assert document["anchor"]["hidden"] == "unchanged"
     assert patches(unnamed) == []
+    assert anchor_of(unnamed).is_hidden is True
+
+
+def test_a_run_killed_before_the_update_leaves_a_hand_hidden_anchor_hidden_on_undo(unnamed: Undoer) -> None:
+    merge = run(unnamed, hide=True)
+    config_dir = unnamed.tmp_path / "cfg"
+    anchor_of(unnamed).is_hidden = False
+    stuck: Doc = {**merge["anchor_update"], "status": "pending", "sent": None}
+    rewrite_merge_results(unnamed, merge, anchor_update=stuck, in_flight=[{"id": unnamed.sources[0], "kind": "person"}])
+    with closing(sqlite3.connect(config_dir / "state.db")) as conn, conn:
+        conn.execute("UPDATE merge_journal SET outcome = NULL, finished_at = NULL WHERE id = ?", (merge["journal_id"],))
+    assert state.interrupt_open_merges(config_dir) == 1
+    swept = state.get_merge(config_dir, int(merge["journal_id"]))
+    assert swept is not None
+    assert swept["outcome"] == "interrupted"
+    assert swept["results"]["anchor_update"]["status"] == "not_attempted"
+    anchor_of(unnamed).is_hidden = True
+    unnamed.stub.requests.clear()
+    document = unnamed.undo(merge)
+    assert document["anchor"]["hidden"] == "unchanged"
+    assert patches(unnamed) == []
+    assert anchor_of(unnamed).is_hidden is True
+
+
+def test_an_update_in_flight_at_the_sweep_becomes_unverified(unnamed: Undoer) -> None:
+    merge = run(unnamed, name=NAME)
+    config_dir = unnamed.tmp_path / "cfg"
+    stuck: Doc = {**merge["anchor_update"], "status": "pending"}
+    rewrite_merge_results(unnamed, merge, anchor_update=stuck, in_flight=[{"id": unnamed.anchor, "kind": "anchor"}])
+    with closing(sqlite3.connect(config_dir / "state.db")) as conn, conn:
+        conn.execute("UPDATE merge_journal SET outcome = NULL, finished_at = NULL WHERE id = ?", (merge["journal_id"],))
+    assert state.interrupt_open_merges(config_dir) == 1
+    swept = state.get_merge(config_dir, int(merge["journal_id"]))
+    assert swept is not None
+    assert swept["results"]["anchor_update"]["status"] == "unverified"
+    document = unnamed.undo(merge)
+    assert document["anchor"]["name"] == "restored"
+
+
+def test_a_write_immich_accepted_but_only_partly_applied_is_unverified_and_undone_per_field(
+    unnamed: Undoer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = ImmichClient.update_person
+
+    def partly(self: ImmichClient, person_id: str, fields: dict[str, Any]) -> dict[str, Any]:
+        return real(self, person_id, {key: value for key, value in fields.items() if key != "isHidden"})
+
+    monkeypatch.setattr(ImmichClient, "update_person", partly)
+    merge = run(unnamed, name=NAME, hide=True)
+    assert merge["outcome"] == "partial"
+    assert merge["anchor_update"]["status"] == "unverified"
+    assert merge["anchor_update"]["sent"] == {"name": NAME, "hide": True}
+    assert "not the requested one" not in merge["failed"][0]["error"]
+    monkeypatch.undo()
+    unnamed.stub.requests.clear()
+    document = unnamed.undo(merge)
+    assert (document["anchor"]["name"], document["anchor"]["hidden"]) == ("restored", "unchanged")
+    assert patches(unnamed) == [{"name": ""}]
+
+
+def hand_edit_after_merge(monkeypatch: pytest.MonkeyPatch, harness: Undoer, **changes: Any) -> None:
+    """Change the anchor in Immich right after the people merge call, as a user working there meanwhile would."""
+    real = ImmichClient.merge_people
+
+    def merging(self: ImmichClient, ids: list[str]) -> Any:
+        answer = real(self, ids)
+        for key, value in changes.items():
+            setattr(anchor_of(harness), key, value)
+        return answer
+
+    monkeypatch.setattr(ImmichClient, "merge_people", merging)
+
+
+def test_a_name_set_by_hand_mid_run_is_dropped_and_never_cleared_by_undo(
+    unnamed: Undoer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hand_edit_after_merge(monkeypatch, unnamed, name="Hand Name")
+    document = run(unnamed, name=NAME, hide=True)
+    assert document["outcome"] == "completed"
+    assert patches(unnamed) == [{"isHidden": True}]
+    dropped = [{"field": "name", "reason": "named_since"}]
+    assert document["anchor_update"] == outcome(NAME, True, "sent", {"hide": True}, dropped)
+    assert anchor_of(unnamed).name == "Hand Name"
+    unnamed.stub.requests.clear()
+    undone = unnamed.undo(document)
+    assert undone["anchor"]["hidden"] == "restored"
+    assert undone["anchor"]["name"] == "changed_since"
+    assert patches(unnamed) == [{"isHidden": False}]
+    assert anchor_of(unnamed).name == "Hand Name"
+
+
+def test_a_hide_set_by_hand_mid_run_is_not_sent_and_undo_leaves_it_hidden(
+    unnamed: Undoer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hand_edit_after_merge(monkeypatch, unnamed, is_hidden=True)
+    document = run(unnamed, name=NAME, hide=True)
+    assert patches(unnamed) == [{"name": NAME}]
+    dropped = [{"field": "hide", "reason": "hidden_since"}]
+    assert document["anchor_update"] == outcome(NAME, True, "sent", {"name": NAME}, dropped)
+    unnamed.stub.requests.clear()
+    undone = unnamed.undo(document)
+    assert (undone["anchor"]["name"], undone["anchor"]["hidden"]) == ("restored", "unchanged")
+    assert patches(unnamed) == [{"name": ""}]
+    assert anchor_of(unnamed).is_hidden is True
+
+
+def test_an_update_with_nothing_left_after_a_hand_edit_sends_nothing(
+    unnamed: Undoer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hand_edit_after_merge(monkeypatch, unnamed, name="Hand Name")
+    document = run(unnamed, name=NAME)
+    assert patches(unnamed) == []
+    assert document["anchor_update"]["status"] == "unchanged"
+    assert document["outcome"] == "completed"
 
 
 @pytest.mark.parametrize("status", ["failed", "not_attempted"])

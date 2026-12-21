@@ -315,21 +315,23 @@ def classify(
     )
 
 
-def _set_by_run(payload: dict[str, Any], results: dict[str, Any]) -> tuple[str | None, bool]:
-    """The name and the hidden flag the merge run itself set on the anchor, which its journal records.
+def _set_by_run(results: dict[str, Any]) -> tuple[str | None, bool]:
+    """The name and the hidden flag the merge run itself sent to the anchor, which its journal records.
 
-    A run that asked for neither, or whose update Immich refused or never sent, set nothing.
-    One whose update is unknown, since it was in flight when the process ended, counts as having set it.
+    A run that asked for neither, or whose update Immich refused, dropped, or never sent, set nothing.
+    A `pending` update counts only where the results list the anchor in flight, since only then did it go out.
+    An update that Immich accepted but the re-read did not confirm counts as set.
     The current values decide then.
-    A hide on an anchor that was hidden already set nothing.
     """
-    request: dict[str, Any] | None = payload.get("anchor_update")
     outcome: dict[str, Any] | None = results.get("anchor_update")
-    if request is None or (outcome is not None and outcome.get("status") in NOT_APPLIED):
+    if outcome is None or outcome.get("status") in NOT_APPLIED:
         return None, False
-    recorded: dict[str, Any] = payload.get("anchor") or {}
-    hidden = bool(request.get("hide")) and not recorded.get("is_hidden", False)
-    return (request.get("name") or None), hidden
+    if outcome.get("status") == "pending" and not any(
+        item.get("kind") == "anchor" for item in results.get("in_flight", [])
+    ):
+        return None, False
+    sent: dict[str, Any] = outcome.get("sent") or {}
+    return (sent.get("name") or None), bool(sent.get("hide"))
 
 
 def _anchor_plan(
@@ -341,7 +343,7 @@ def _anchor_plan(
 ) -> AnchorPlan:
     recorded: dict[str, Any] | None = payload.get("anchor")
     known = recorded is not None
-    set_name, set_hidden = _set_by_run(payload, results)
+    set_name, set_hidden = _set_by_run(results)
     return AnchorPlan(
         known,
         known or "anchor_name" in payload,

@@ -275,9 +275,16 @@ def sweep_merge(
     """A merge row keeps its `in_flight` chunk, which may have reached Immich.
 
     It gains an `unsent` list of the payload's people and faces that were neither sent nor settled.
+    A `pending` anchor update is settled too.
+    It is `unverified` where the update was in flight, which may have reached Immich, and `not_attempted` otherwise.
     """
     buckets = ("merged", "failed", "not_attempted", "in_flight")
-    return {**results, "unsent": unsent_ids(payload, results, buckets)}
+    swept = {**results, "unsent": unsent_ids(payload, results, buckets)}
+    update: dict[str, Any] | None = results.get("anchor_update")
+    if update is not None and update.get("status") == "pending":
+        flying = any(item.get("kind") == "anchor" for item in results.get("in_flight", []))
+        swept["anchor_update"] = {**update, "status": "unverified" if flying else "not_attempted"}
+    return swept
 
 
 def interrupt_open_merges(config_dir: Path, sweeps: Mapping[str, SweepHook] | None = None) -> int:

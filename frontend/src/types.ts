@@ -258,6 +258,8 @@ export interface AnchorUpdate {
   name: string | null;
   hide: boolean;
   status: AnchorUpdateStatus;
+  sent?: { name?: string; hide?: boolean } | null;
+  dropped?: { field: string; reason: string }[];
 }
 
 // The state document of a merge run, from the live run or from the journal.

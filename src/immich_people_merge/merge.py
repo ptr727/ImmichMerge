@@ -492,21 +492,14 @@ class AnchorUpdate:
         return {"name": self.name, "hide": self.hide}
 
 
-def _anchor_fields(update: AnchorUpdate, anchor_hidden: bool) -> dict[str, Any]:
-    """The body of the one update: the name, and the hidden flag unless the target is already hidden."""
-    fields: dict[str, Any] = {}
-    if update.name:
-        fields["name"] = update.name
-    if update.hide and not anchor_hidden:
-        fields["isHidden"] = True
-    return fields
+def _initial_update(update: AnchorUpdate | None) -> dict[str, Any] | None:
+    """The outcome of the update before it runs.
 
-
-def _initial_update(update: AnchorUpdate | None, anchor_hidden: bool) -> dict[str, Any] | None:
-    """The outcome of the update before it runs: `pending`, or `unchanged` where it has nothing to send."""
+    `sent` holds the fields the update carried, and `dropped` each requested field left out with its reason.
+    """
     if update is None:
         return None
-    return {**update.as_json(), "status": "pending" if _anchor_fields(update, anchor_hidden) else "unchanged"}
+    return {**update.as_json(), "status": "pending", "sent": None, "dropped": []}
 
 
 def _initial_results(
@@ -563,7 +556,7 @@ class MergeRun(JournaledRun):
         )
         self._update = anchor_update
         self._anchor_hidden = anchor_hidden
-        self._update_outcome = _initial_update(anchor_update, anchor_hidden)
+        self._update_outcome = _initial_update(anchor_update)
         self._people = list(people)
         self._faces = list(faces)
         self._chunk_size = chunk_size
@@ -690,8 +683,16 @@ class MergeRun(JournaledRun):
         if not pending or self._update is None:
             return
         self.check_stop()
-        fields = _anchor_fields(self._update, self._anchor_hidden)
-        self._require_anchor()
+        current = self._read_anchor().people[self._anchor_id]
+        fields, sent, dropped = self._plan_update(self._update, current)
+        with self._lock:
+            assert self._update_outcome is not None
+            self._update_outcome["dropped"] = dropped
+            self._update_outcome["sent"] = sent or None
+        if not fields:
+            self._set_update_status("unchanged")
+            self._save()
+            return
         item = {"id": self._anchor_id, "kind": "anchor"}
         refused: str | None = None
         unknown: str | None = None
@@ -703,6 +704,9 @@ class MergeRun(JournaledRun):
             else:
                 refused = str(error)
         if refused is not None:
+            with self._lock:
+                assert self._update_outcome is not None
+                self._update_outcome["sent"] = None
             self._failed_with(self._anchor_id, "anchor", refused)
         elif self._mode == "dry_run":
             self._set_update_status("would_send")
@@ -714,6 +718,30 @@ class MergeRun(JournaledRun):
                 self._failed_with(self._anchor_id, "anchor", unknown or problem)
         self._land_saved()
 
+    def _plan_update(
+        self, update: AnchorUpdate, current: MergePerson
+    ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, str]]]:
+        """The body to send, the fields it holds, and each requested field dropped with its reason.
+
+        It is built from the anchor as just re-read, so a name or a hidden flag set meanwhile is never overwritten.
+        """
+        fields: dict[str, Any] = {}
+        sent: dict[str, Any] = {}
+        dropped: list[dict[str, str]] = []
+        if update.name:
+            if current.name:
+                dropped.append({"field": "name", "reason": "named_since"})
+            else:
+                fields["name"] = sent["name"] = update.name
+        if update.hide:
+            if current.is_hidden:
+                reason = "already_hidden" if self._anchor_hidden else "hidden_since"
+                dropped.append({"field": "hide", "reason": reason})
+            else:
+                fields["isHidden"] = True
+                sent["hide"] = True
+        return fields, sent, dropped
+
     def _update_problem(self, fields: dict[str, Any]) -> str | None:
         """Why the target does not hold the update's fields now, or None where it does."""
         try:
@@ -722,9 +750,9 @@ class MergeRun(JournaledRun):
             self._failed_with(self._anchor_id, "anchor", "unverified: the anchor no longer exists")
             raise
         if "name" in fields and anchor.name != fields["name"]:
-            return "verification failed: the name is not the requested one"
+            return "unverified: Immich accepted the update, but the name is not the requested one"
         if "isHidden" in fields and not anchor.is_hidden:
-            return "verification failed: the person is not hidden"
+            return "unverified: Immich accepted the update, but the person is not hidden"
         return None
 
     def _merge_chunk(self, chunk: list[MergePerson]) -> None:
@@ -1150,7 +1178,7 @@ class MergeManager:
                 len(eligible_faces),
                 chunk_size,
                 skipped,
-                _initial_update(update, anchor_person.is_hidden),
+                _initial_update(update),
             ),
             MergeRun.kind,
         )
