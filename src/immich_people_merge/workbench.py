@@ -439,6 +439,7 @@ class Workbench:
         elif self._lookup is not None and self._lookup.asset_edits is not store.asset_edits:
             self._lookup = replace(self._lookup, asset_edits=store.asset_edits)
         if store.assignment_generation != self._status.assignment_generation:
+            self._grouper.reset()
             with self._transition:
                 self._publish(store)
         return False

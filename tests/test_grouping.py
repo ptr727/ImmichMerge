@@ -584,3 +584,34 @@ def test_the_stub_library_keeps_creation_times(corpus: Corpus) -> None:
     people = {person.id: person.created_at for person in library_stub(corpus).face_source().load_assignments().people}
     assert people == {person.id: person.created_at for person in corpus.assignments.people}
     assert all(created is not None for created in people.values())
+
+
+def test_a_change_of_assignments_cancels_a_run_in_flight(monkeypatch: pytest.MonkeyPatch, corpus: Corpus) -> None:
+    source = FixtureSource(corpus.faces, corpus.assignments)
+    bench = Workbench(source)
+    bench.load()
+    release = threading.Event()
+    hold_runs(monkeypatch, release)
+    bench.start_grouping(0.3, "majority")
+    assert bench.grouping_status().state == "running"
+    thread = bench._grouper._thread  # pyright: ignore[reportPrivateUsage]
+    assert thread is not None
+    donor = next(person.id for person in corpus.assignments.people if person.name is None and not person.is_hidden)
+    receiver = next(
+        person.id
+        for person in corpus.assignments.people
+        if person.id != donor and person.name is None and not person.is_hidden
+    )
+    source.assignments = AssignmentSnapshot(
+        people=[person for person in source.assignments.people if person.id != donor],
+        face_person={
+            face: (receiver if person == donor else person) for face, person in source.assignments.face_person.items()
+        },
+        asset_edits=source.assignments.asset_edits,
+    )
+    assert bench.refresh().state == "ready"
+    assert bench.grouping_status().state == "idle"
+    release.set()
+    thread.join(5)
+    assert not thread.is_alive()
+    assert bench.grouping_result(0.3, "majority") is None

@@ -656,6 +656,7 @@ This mode finds those splits, so the whole set merges in one action.
   So a merge makes it recompute only when the groups are asked for again.
   A request for other settings replaces a run in flight.
   A reload of the store, which restarts the assignment generation, clears the results and stops any run.
+  A change of the assignment generation seen on a re-read does the same, since a run over the old assignments would publish a stale result.
   The reload waits up to 60 s for that run to end before it allocates the new matrix.
   A run checks for a stop at each block, around each reduce, between its phases, and every 1,024 people of the majority walk.
   The medium synthetic corpus (17,129 eligible faces, 8,672 people) links in 1.9 s.
