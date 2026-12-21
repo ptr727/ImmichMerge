@@ -83,11 +83,11 @@ describe("the merge report", () => {
 
   it("says an update-only merge will clear the name and unhide the target", () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
-    const update = { name: "Alex", hide: true, status: "sent" as const };
+    const update = { name: "Alex", hide: true, status: "sent" as const, sent: { name: "Alex", hide: true } };
     render(<MergeDialog confirm={null} initialRun={{ ...merge, merged: [], anchor_update: update }} readOnly lookup={new Map()} onClose={vi.fn()} />);
     fireEvent.click(screen.getByTestId("undo-open"));
     const text = screen.getByTestId("undo-summary").textContent ?? "";
-    expect(text).toContain("clear the name it gave the target and unhide the target");
+    expect(text).toContain("clear the name it gave the target, if the target still has it and unhide the target, if it is still hidden");
     expect(text).not.toContain("change nothing");
   });
 
