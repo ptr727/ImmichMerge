@@ -804,7 +804,7 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `POST /api/dismissals/clear` | The same body. Clears one dismissal, both orientations for a person, and answers the entry with `cleared`, the number of rows deleted. It is a POST rather than a DELETE with a body because the browser client sends JSON bodies on POST and PUT only. |
 | `POST /api/dismissals/clear-all` | Body `{anchor_id}`. Clears every pair that hides something under the anchor, which includes the person pairs stored the other way round, and answers `{cleared}`. |
 | `GET /api/assets/{id}/faces` | `{asset_id, photo_date, edited, edits_key, faces}`. `edited` says the verify views show the edited preview, which they do for any asset with an edit. `edits_key` is a fingerprint of the asset's edit list, empty for none. Each face has its box, image size, person id, name, and hidden flag. It has `box_edited` too, true for a box in the edited preview's space. And it has `view_box`, the box on the shown preview. That box is clipped to it and null where nothing is left. `view_width` and `view_height` give that preview's size (Images) |
-| `POST /api/merge` | Starts a merge run (Merge Flow). The body is the JSON model `{anchor_id, person_ids, face_ids}`, and the answer is 202 with the run's state document. 422 for an invalid request and 404 when the anchor is gone. 403 when a live request meets a key whose permissions Immich does not report, or an untested Immich version (Compatibility Rules item 6). 403 too when one with faces meets a key lacking `face.update`. 409 while a run of any kind is active, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails. |
+| `POST /api/merge` | Starts a merge run (Merge Flow). The body is the JSON model `{anchor_id, person_ids, face_ids}`, with the optional `name` and `hide` that name or hide the anchor afterwards. The answer is 202 with the run's state document. 422 for an invalid request, a name that is empty once stripped included, and 404 when the anchor is gone. 409 for a `name` when the anchor already has one. 403 when a live request meets a key whose permissions Immich does not report, or an untested Immich version (Compatibility Rules item 6). 403 too when one with faces meets a key lacking `face.update`, and one with a `name` or `hide` a key lacking `person.update`. 409 while a run of any kind is active, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails. |
 | `POST /api/merge/{run_id}/undo` | Body `{}`. Starts an undo of the live merge with that journal id (Undo Flow), and answers 202 with the undo run's state document, of kind `merge_undo`. 404 for an id that is not a merge, and 422 for a dry-run merge. 403 when a live undo meets an untested Immich version or a key whose permissions Immich does not report. 403 too for a key lacking `person.create`, `person.update`, `face.update`, or `person.delete`. 409 for an anchor that no longer exists or a merge that already has an undo. 409 too for an active run of any kind, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails, as for a merge. |
 | `GET /api/merge/current` | The active run's state document, whatever its kind, or the held document while the face detection request holds the slot (section 14), else 404 |
 | `GET /api/merge/{run_id}` | A run's state document, of any kind, from memory for a run started since the process began and else from the journal. 404 for an unknown id. |
@@ -857,6 +857,7 @@ Production wiring uses `PostgresSource` once a database URL, an Immich URL, and 
   `userPreference.read` shows the key owner's People preferences, and `userPreference.update` changes them.
   `asset.download` is needed only for original-resolution zoom, because `size=fullsize` may redirect to the `original` route.
   A key with `person.merge` but not `face.update` can merge people while loose faces stay view-only, and the UI says so.
+  `person.update` is also needed to name or hide the anchor as part of a merge, and only for a request that asks for it.
 - **Main key permissions for undoing a merge:**
   `person.create` recreates a person, `person.update` sets its fields and feature face, and `face.update` moves its faces back.
   `person.delete` deletes the holding person that returns loose faces to unassigned.
@@ -1219,6 +1220,8 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
    The refusal's detail is the reason the confirmation dialog gives for the same state.
    A key whose permissions were read and lack `person.merge` makes the run a dry run.
    A request with loose faces against a key lacking `face.update` is refused with 403 before anything is journaled.
+   So is a request to name or hide the anchor against a key lacking `person.update`, which the refusal names beside `face.update` where both are needed.
+   A dry run needs neither.
    A live run then reads the server version.
    A version outside the tested range, or one that cannot be read, is refused with 403 before anything is journaled unless `PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true`.
    An untested version refuses rather than forcing a dry run.
@@ -1231,11 +1234,19 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
    A person that no longer exists is not attempted with reason `gone`.
    A face that no longer exists is `gone`, and a face that now belongs to a person is `assigned_since`.
    Only the rest go into the journal and are sent.
+   A request may also carry `name`, `hide`, or both.
+   They name the anchor and hide it in Immich once the merge is done, as the groups view's "Merge and name" and "Merge and hide" do.
+   The name is stripped, and a name that is empty after that answers 422.
+   Immich sets no length limit on a person's name, so the tool sets none.
+   A name for an anchor that already has one answers 409, so that the undo's name restore is always a clear to empty.
+   Both checks come before anything is journaled.
 4. **The journal entry is written first** to `merge_journal`, before the first merge request.
    `payload_json` is the immutable record of the state before any write.
    It holds the time, the anchor id and name, the assignment generation, and the mode.
    It carries `payload_version`, which is 2.
    An absent key means version 1, which lacks the fields below.
+   A request that names or hides the anchor also records `anchor_update`, `{"name": string or null, "hide": bool}`.
+   An absent key means no update, so the version stays 2 and every older journal reads as before.
    The `anchor` object holds the anchor's id, name, birth date, hidden flag, favorite flag, color, feature face id, and feature face asset id.
    Each person holds the same fields, plus every face id.
    The birth date is an ISO `YYYY-MM-DD` string or null.
@@ -1262,6 +1273,22 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
 6. **Loose faces go out after the people, one call per face**, `PUT /faces/{anchorId}` with body `{"id": faceId}`, sequentially and verified in groups of 50.
    The same anchor check runs before each group, and the group's faces are re-read after it.
    The journal records them alongside merged people.
+   **The anchor update goes last**, as one `PATCH /people/{anchorId}` holding `name` and `isHidden: true`.
+   It is journaled as an item of kind `anchor`, through the same in-flight write as any other.
+   It is sent only when the run was neither stopped nor halted, with the stop checked just before it.
+   A face or person that was `gone` or `assigned_since` does not block it, but a failure that halts the run does.
+   A hide on an anchor that is hidden already sends no flag and leaves nothing for the undo to reverse.
+   A hide alone on one sends nothing at all.
+   A live update is verified by a re-read of the anchor, which also brings the workbench's store up to date.
+   Grouping leaves out named and hidden people, so a stale store would list the merged group again.
+   The outcome is the results' `anchor_update`, `{"name", "hide", "status"}`.
+   Its status is `pending` until the update runs.
+   It then becomes `sent`, `failed` for an answer Immich refused, or `not_attempted` for a run that ended before it.
+   It is `unchanged` for a hide that had nothing to send.
+   A transport error leaves the re-read to decide, and an update it cannot confirm is `unverified`.
+   A dry run sends nothing and reports `would_send`.
+   A refused or unverified update is also a failed item of kind `anchor`, so the run ends `partial`.
+   A process that ends while it is in flight leaves it `pending` with the anchor in `in_flight`, which the sweep keeps like any other item.
    To the user it is one action: the button reads "Merge 37 people and 12 faces".
    After the 202 the dialog becomes the progress view.
    The total is known, so it shows a determinate bar.
@@ -1284,6 +1311,8 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
    A stop that arrives during the last chunk or group has nothing left to stop, so that run ends as it would have.
 9. **A final report** lists merged, failed, and not-attempted people and faces.
    The not-attempted reasons are `gone`, `assigned_since`, `stopped`, `anchor_gone`, and `earlier_failure`.
+   A run with an anchor update adds one line on how it went.
+   The line says whether the anchor was named, hidden, or both, or would be in a dry run, or was not.
    The report dialog opens with one headline per outcome in plain words.
    The headline has the same text for success in both modes, with "Simulated" in front in a dry run.
    It is in the muted good or attention color with an icon.
@@ -1458,6 +1487,13 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    Otherwise the cover goes to the cover the merge recorded, if that face is still on the anchor.
    That uses `PATCH featureFaceAssetId` and a re-read, and the write is settled as soon as it is verified.
    With the recorded face not on the anchor the cover is left and the status is `not_restored`.
+   A merge that named or hid the anchor is reversed by the same step, from the merge's `anchor_update`, and only for what the run set.
+   An update Immich refused, or that was never sent, set nothing.
+   One that was in flight when the process ended counts as set, and the current values decide.
+   The name is cleared only where the anchor still holds the name the run set, and it takes the place of the copied-name rule below.
+   The hidden flag goes back to the recorded `false` only where the anchor is hidden now, and only for a run that sent it.
+   A name changed since is `changed_since` and a flag changed since is `unchanged`, and neither is written.
+   The report's `hidden` status uses the same words as the others.
    A merge copies only the first merged person's name, and the first birth date, onto an anchor that has none.
    The undo therefore clears the anchor's name or birth date only in one case.
    The anchor had none before the merge, and the current value equals the one Immich copied.
@@ -1465,7 +1501,8 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    A person skipped at its own re-read, or created and removed empty, does not count.
    The status is `kept` where the anchor had its own, and `changed_since` where the value is not that one.
    The anchor is read again just before the comparison, so a rename made meanwhile is kept.
-   Clearing is one `PATCH` with an empty name and a null birth date, which Immich's update accepts at `v4.0.0` (`dtos/person.dto.ts`, `services/person.service.ts`).
+   Clearing is one `PATCH` with an empty name, a null birth date, and `isHidden: false` where the merge hid the anchor.
+   Immich's update accepts these at `v4.0.0` (`dtos/person.dto.ts`, `services/person.service.ts`).
    A re-read then checks that they are cleared, and a field that is not is reported as failed.
    An anchor that vanishes meanwhile ends the run as `failed`.
    Where that re-read itself fails after the clear was sent, the report records the clear as unverified and the run ends as `failed`.

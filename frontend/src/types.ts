@@ -237,7 +237,7 @@ export interface AssetFaces {
 
 export type MergeMode = "live" | "dry_run";
 export type MergeOutcome = "completed" | "partial" | "stopped" | "failed" | "simulated" | "interrupted";
-export type MergeKind = "person" | "face";
+export type MergeKind = "person" | "face" | "anchor";
 
 export interface MergeRequest {
   anchor_id: string;
@@ -250,6 +250,14 @@ export interface RunPerson {
   id: string;
   name: string | null;
   feature_face_id: string | null;
+}
+
+export type AnchorUpdateStatus = "pending" | "sent" | "would_send" | "unchanged" | "failed" | "unverified" | "not_attempted";
+
+export interface AnchorUpdate {
+  name: string | null;
+  hide: boolean;
+  status: AnchorUpdateStatus;
 }
 
 // The state document of a merge run, from the live run or from the journal.
@@ -268,6 +276,7 @@ export interface MergeRun {
   failed: { id: string; kind: MergeKind; error: string }[];
   not_attempted: { id: string; kind: MergeKind; reason: string }[];
   error: string | null;
+  anchor_update?: AnchorUpdate | null;
   in_flight?: { id: string; kind: MergeKind }[];
   unsent?: { id: string; kind: MergeKind }[];
   // Absent from the history listing, which leaves the journal payload unread.
@@ -306,6 +315,7 @@ export interface UndoAnchor {
   feature_face?: string;
   name?: string;
   birth_date?: string;
+  hidden?: string;
 }
 
 export interface UndoHolding {

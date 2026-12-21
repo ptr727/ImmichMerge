@@ -225,7 +225,8 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
           Loose faces returned to unassigned: {formatCount(run.done.loose_faces_released)} of {formatCount(run.totals.loose_faces)}.
         </p>
         <p>
-          The anchor: feature face {anchorStatusText(run.anchor.feature_face)}, name {anchorStatusText(run.anchor.name)}, birth date {anchorStatusText(run.anchor.birth_date)}.
+          The anchor: feature face {anchorStatusText(run.anchor.feature_face)}, name {anchorStatusText(run.anchor.name)}, birth date {anchorStatusText(run.anchor.birth_date)}
+          {run.anchor.hidden !== undefined && `, hidden ${anchorStatusText(run.anchor.hidden)}`}.
         </p>
       </section>
       {run.limits.length > 0 && (

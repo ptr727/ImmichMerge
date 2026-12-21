@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   activeRunName,
+  anchorUpdateText,
   bannerText,
   buildRequest,
   candidateLabel,
@@ -370,6 +371,42 @@ describe("reportEntry", () => {
 
   it("shows a loose face by its own id", () => {
     expect(reportEntry("f", "face", new Map(), undefined)).toEqual({ label: "Loose face", face: "f" });
+  });
+
+  it("names the anchor's own update, which has no face", () => {
+    expect(reportEntry("a", "anchor", new Map(), undefined)).toEqual({ label: "Naming or hiding the anchor", face: null });
+  });
+});
+
+describe("anchorUpdateText", () => {
+  const update = (name: string | null, hide: boolean, status: NonNullable<MergeRun["anchor_update"]>["status"], extra: Partial<MergeRun> = {}) =>
+    run({ anchor_update: { name, hide, status }, ...extra });
+
+  it("says nothing for a run with no update, and for a journal that predates it", () => {
+    expect(anchorUpdateText(run({ anchor_update: null }))).toBeNull();
+    expect(anchorUpdateText(run())).toBeNull();
+  });
+
+  it("words what was done, with the name and the hide together", () => {
+    expect(anchorUpdateText(update("Ada Example", false, "sent"))).toBe('The anchor was named "Ada Example".');
+    expect(anchorUpdateText(update(null, true, "sent"))).toBe("The anchor was hidden in Immich.");
+    expect(anchorUpdateText(update("Ada Example", true, "sent"))).toBe('The anchor was named "Ada Example" and hidden in Immich.');
+    expect(anchorUpdateText(update(null, true, "unchanged"))).toBe("The anchor was hidden already, so nothing was sent to it.");
+  });
+
+  it("words a simulated update as one that would be sent", () => {
+    expect(anchorUpdateText(update("Ada Example", true, "would_send", { mode: "dry_run" }))).toBe('Simulated: the anchor would be named "Ada Example" and hidden in Immich.');
+  });
+
+  it("words each way the update did not land", () => {
+    expect(anchorUpdateText(update("Ada Example", true, "failed"))).toBe("Naming and hiding the anchor failed, so it was not changed.");
+    expect(anchorUpdateText(update("Ada Example", false, "unverified"))).toContain("Naming the anchor was sent, but Immich's answer could not be checked");
+    expect(anchorUpdateText(update(null, true, "not_attempted"))).toBe("The anchor was not hidden in Immich, the run ended before it.");
+  });
+
+  it("says a pending update is still to come while the run goes, and unknown once it was interrupted", () => {
+    expect(anchorUpdateText(update(null, true, "pending", { state: "running", outcome: null }))).toBe("The anchor will be hidden in Immich after the merge.");
+    expect(anchorUpdateText(update(null, true, "pending", { outcome: "interrupted" }))).toContain("may or may not have been hidden in Immich");
   });
 });
 

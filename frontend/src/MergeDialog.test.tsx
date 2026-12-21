@@ -61,6 +61,8 @@ const running: MergeRun = {
   finished_at: null,
 };
 
+const finished: MergeRun = { ...running, state: "done", outcome: "completed", done: { people_merged: 2, faces_assigned: 0 }, totals: { people: 2, faces: 0 }, finished_at: "2026-01-01T00:01:00+00:00" };
+
 const postsOf = (mock: ReturnType<typeof vi.fn>) => mock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "POST");
 
 describe("MergeDialog", () => {
@@ -305,6 +307,26 @@ describe("MergeDialog", () => {
       expect(rows()[0].textContent).toContain("Person");
       expect(rows()[0].querySelector("img")).toBeNull();
     });
+  });
+});
+
+describe("MergeDialog report of the anchor's update", () => {
+  it("states how naming and hiding the anchor went, and a failed update as its own row", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const update = { name: "Ada Example", hide: true, status: "sent" } as const;
+    const { unmount } = render(<MergeDialog confirm={null} initialRun={{ ...finished, anchor_update: update }} lookup={new Map()} onClose={vi.fn()} />);
+    expect(screen.getByTestId("report-anchor-update").textContent).toBe('The anchor was named "Ada Example" and hidden in Immich.');
+    unmount();
+    const failed = { ...finished, outcome: "partial", anchor_update: { ...update, status: "failed" }, failed: [{ id: "anchor", kind: "anchor", error: "Immich refused" }] } as MergeRun;
+    render(<MergeDialog confirm={null} initialRun={failed} lookup={new Map()} onClose={vi.fn()} />);
+    expect(screen.getByTestId("report-anchor-update").textContent).toBe("Naming and hiding the anchor failed, so it was not changed.");
+    expect(screen.getByTestId("report-failed").textContent).toContain("Failed (1)");
+  });
+
+  it("shows no line for a merge that asked for no update", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    render(<MergeDialog confirm={null} initialRun={{ ...finished, anchor_update: null }} lookup={new Map()} onClose={vi.fn()} />);
+    expect(screen.queryByTestId("report-anchor-update")).toBeNull();
   });
 });
 

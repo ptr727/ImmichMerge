@@ -43,7 +43,7 @@ class RunRefused(Exception):  # noqa: N818 - the name is the API's vocabulary fo
 
 
 class MergeExecutor(Protocol):
-    """The two writes a merge makes; `ImmichClient` is the live one."""
+    """The writes a merge makes; `ImmichClient` is the live one."""
 
     def merge_people(self, ids: list[str]) -> list[BulkIdResult]:
         """Merge every id after the first into the first and answer each id."""
@@ -51,6 +51,10 @@ class MergeExecutor(Protocol):
 
     def reassign_face(self, person_id: str, face_id: str) -> object:
         """Put one face on a person; the answer is not read."""
+        ...
+
+    def update_person(self, person_id: str, fields: dict[str, Any]) -> object:
+        """Change fields of a person; the answer is not read."""
         ...
 
     def close(self) -> None:
@@ -93,6 +97,9 @@ class DryRunExecutor:
         return [BulkIdResult(item, True) for item in ids]
 
     def reassign_face(self, person_id: str, face_id: str) -> None:
+        return None
+
+    def update_person(self, person_id: str, fields: dict[str, Any]) -> None:
         return None
 
     def close(self) -> None:
@@ -459,6 +466,7 @@ def _results_document(
     failed: list[dict[str, str]],
     not_attempted: list[dict[str, str]],
     error: str | None,
+    anchor_update: dict[str, Any] | None,
 ) -> dict[str, Any]:
     """The part of the state document that the journal also stores, which has no in-flight ids."""
     return {
@@ -469,10 +477,45 @@ def _results_document(
         "failed": failed,
         "not_attempted": not_attempted,
         "error": error,
+        "anchor_update": anchor_update,
     }
 
 
-def _initial_results(people: int, faces: int, chunk_size: int, not_attempted: list[dict[str, str]]) -> dict[str, Any]:
+@dataclass(frozen=True)
+class AnchorUpdate:
+    """What a merge request asks for on its target after the merge: a name, and whether to hide it in Immich."""
+
+    name: str | None
+    hide: bool
+
+    def as_json(self) -> dict[str, Any]:
+        return {"name": self.name, "hide": self.hide}
+
+
+def _anchor_fields(update: AnchorUpdate, anchor_hidden: bool) -> dict[str, Any]:
+    """The body of the one update: the name, and the hidden flag unless the target is already hidden."""
+    fields: dict[str, Any] = {}
+    if update.name:
+        fields["name"] = update.name
+    if update.hide and not anchor_hidden:
+        fields["isHidden"] = True
+    return fields
+
+
+def _initial_update(update: AnchorUpdate | None, anchor_hidden: bool) -> dict[str, Any] | None:
+    """The outcome of the update before it runs: `pending`, or `unchanged` where it has nothing to send."""
+    if update is None:
+        return None
+    return {**update.as_json(), "status": "pending" if _anchor_fields(update, anchor_hidden) else "unchanged"}
+
+
+def _initial_results(
+    people: int,
+    faces: int,
+    chunk_size: int,
+    not_attempted: list[dict[str, str]],
+    anchor_update: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """The results of a run that has sent nothing yet."""
     document = _results_document(
         (people, faces),
@@ -482,6 +525,7 @@ def _initial_results(people: int, faces: int, chunk_size: int, not_attempted: li
         [],
         not_attempted,
         None,
+        anchor_update,
     )
     return {**document, "in_flight": []}
 
@@ -505,6 +549,8 @@ class MergeRun(JournaledRun):
         executor: MergeExecutor,
         workbench: Workbench,
         config_dir: Path,
+        anchor_update: AnchorUpdate | None = None,
+        anchor_hidden: bool = False,
     ) -> None:
         super().__init__(
             journal_id=journal_id,
@@ -515,6 +561,9 @@ class MergeRun(JournaledRun):
             workbench=workbench,
             settled={item["id"] for item in not_attempted},
         )
+        self._update = anchor_update
+        self._anchor_hidden = anchor_hidden
+        self._update_outcome = _initial_update(anchor_update, anchor_hidden)
         self._people = list(people)
         self._faces = list(faces)
         self._chunk_size = chunk_size
@@ -536,6 +585,7 @@ class MergeRun(JournaledRun):
                 list(self._failed),
                 list(self._not_attempted),
                 self._error,
+                None if self._update_outcome is None else dict(self._update_outcome),
             )
 
     def _fields(self) -> dict[str, Any]:
@@ -581,6 +631,13 @@ class MergeRun(JournaledRun):
 
     def _failed_with(self, item_id: str, kind: str, error: str) -> None:
         self._record(self._failed, item_id, kind, "error", error)
+        if kind == "anchor":
+            self._set_update_status("unverified" if error.startswith("unverified") else "failed")
+
+    def _set_update_status(self, status: str) -> None:
+        with self._lock:
+            if self._update_outcome is not None:
+                self._update_outcome["status"] = status
 
     def _ended(self) -> str:
         with self._lock:
@@ -597,6 +654,10 @@ class MergeRun(JournaledRun):
         for face in self._faces:
             if face.id not in self._settled:
                 self._record(self._not_attempted, face.id, "face", "reason", reason)
+        with self._lock:
+            pending = self._update_outcome is not None and self._update_outcome["status"] == "pending"
+        if pending:
+            self._set_update_status("not_attempted")
 
     def _require_anchor(self, faces: list[str] | None = None) -> dict[str, MergeFace]:
         return self._read_anchor(faces or []).faces
@@ -615,6 +676,56 @@ class MergeRun(JournaledRun):
             self.check_stop()
             current = self._require_anchor([face.id for face in group])
             self._assign_group(group, current)
+        self._update_anchor()
+
+    def _update_anchor(self) -> None:
+        """Name and hide the target in one update, once everything else has run and nothing stopped or halted it.
+
+        The update is journaled as in flight before it is sent, as every write is.
+        An answer Immich refused ends it as failed, and a transport error leaves the re-read to decide.
+        A live update is verified by a re-read, which also brings the workbench's store up to date.
+        """
+        with self._lock:
+            pending = self._update_outcome is not None and self._update_outcome["status"] == "pending"
+        if not pending or self._update is None:
+            return
+        self.check_stop()
+        fields = _anchor_fields(self._update, self._anchor_hidden)
+        self._require_anchor()
+        item = {"id": self._anchor_id, "kind": "anchor"}
+        refused: str | None = None
+        unknown: str | None = None
+        try:
+            self._write_once(item, lambda: self._executor.update_person(self._anchor_id, fields))
+        except ImmichError as error:
+            if error.status is None:
+                unknown = f"unverified: {error}"
+            else:
+                refused = str(error)
+        if refused is not None:
+            self._failed_with(self._anchor_id, "anchor", refused)
+        elif self._mode == "dry_run":
+            self._set_update_status("would_send")
+        else:
+            problem = self._update_problem(fields)
+            if problem is None:
+                self._set_update_status("sent")
+            else:
+                self._failed_with(self._anchor_id, "anchor", unknown or problem)
+        self._land_saved()
+
+    def _update_problem(self, fields: dict[str, Any]) -> str | None:
+        """Why the target does not hold the update's fields now, or None where it does."""
+        try:
+            anchor = self._read_anchor().people[self._anchor_id]
+        except Halt:
+            self._failed_with(self._anchor_id, "anchor", "unverified: the anchor no longer exists")
+            raise
+        if "name" in fields and anchor.name != fields["name"]:
+            return "verification failed: the name is not the requested one"
+        if "isHidden" in fields and not anchor.is_hidden:
+            return "verification failed: the person is not hidden"
+        return None
 
     def _merge_chunk(self, chunk: list[MergePerson]) -> None:
         ids = [person.id for person in chunk]
@@ -924,6 +1035,7 @@ def _merge_document(config_dir: Path, row: dict[str, Any], detail: bool) -> dict
         "failed": results.get("failed", []),
         "not_attempted": results.get("not_attempted", []),
         "error": results.get("error"),
+        "anchor_update": results.get("anchor_update"),
         "in_flight": results.get("in_flight", []),
         "unsent": results.get("unsent", []),
         "undo_run_id": state.undo_run_for_merge(config_dir, row["journal_id"], state.MERGE_UNDO_KIND),
@@ -954,27 +1066,44 @@ class MergeManager:
         self._env = environment
         self.runs = RunManager(environment.config_dir, [MERGE]) if runs is None else runs
 
-    def start(self, anchor_id: str, person_ids: Sequence[str], face_ids: Sequence[str]) -> dict[str, Any]:
-        """Validate, classify, journal, and start a run; answer its state document or raise RunRefused."""
+    def start(
+        self,
+        anchor_id: str,
+        person_ids: Sequence[str],
+        face_ids: Sequence[str],
+        name: str | None = None,
+        *,
+        hide: bool = False,
+    ) -> dict[str, Any]:
+        """Validate, classify, journal, and start a run; answer its state document or raise RunRefused.
+
+        A `name` or `hide` asks for the target to be named, hidden in Immich, or both, once everything else has run.
+        """
         anchor, people, faces = _validate(anchor_id, person_ids, face_ids)
-        return self.runs.launch(lambda: self._begin(anchor, people, faces))
+        update = _anchor_update(name, hide)
+        return self.runs.launch(lambda: self._begin(anchor, people, faces, update))
 
     def get(self, run_id: str) -> dict[str, Any] | None:
         """A run's state document, whatever its kind, for a caller holding this manager alone; see `RunManager.get`."""
         return self.runs.get(run_id)
 
-    def _begin(self, anchor: str, people: list[str], faces: list[str]) -> MergeRun:
+    def _begin(self, anchor: str, people: list[str], faces: list[str], update: AnchorUpdate | None) -> MergeRun:
         """Decide the mode, classify, and journal a merge, under the run manager's lock; answer the unstarted run.
 
         A live run reads the version at its start, never cached, so a restart of the stack costs nothing.
         """
         dry_run, chunk_size = self._env.settings()
+        needs = ["face.update"] if faces else []
+        purposes = ["assigning faces"] if faces else []
+        if update is not None:
+            needs.append("person.update")
+            purposes.append("naming or hiding the person")
         mode = self._env.gate(
             dry_run=dry_run,
-            needs=["face.update"] if faces else [],
+            needs=needs,
             downgrades=["person.merge"],
             subject="holds person.merge",
-            purpose="assigning faces",
+            purpose=" and ".join(purposes) or "assigning faces",
         )
         view = self._workbench.merge_view([anchor, *people], faces, every_face_of=people)
         if anchor not in view.people:
@@ -993,6 +1122,8 @@ class MergeManager:
             elif known.person_id is not None:
                 skipped.append({"id": item, "kind": "face", "reason": ASSIGNED_SINCE})
         anchor_person = view.people[anchor]
+        if update is not None and update.name and anchor_person.name:
+            raise RunRefused(409, f"The person is already named {anchor_person.name}, so it cannot be named again")
         started = state.now()
         payload: dict[str, Any] = {
             "time": started,
@@ -1005,6 +1136,7 @@ class MergeManager:
             "people": [{**_person_record(person), "face_ids": list(person.face_ids)} for person in eligible_people],
             "faces": [{"id": face.id, "asset_id": face.asset_id} for face in eligible_faces],
             "not_attempted": skipped,
+            **({} if update is None else {"anchor_update": update.as_json()}),
         }
         executor: MergeExecutor = self._env.live_executor() if mode == "live" else DryRunExecutor()
         journal_id, created = start_journal(
@@ -1013,7 +1145,13 @@ class MergeManager:
             anchor,
             payload,
             mode,
-            _initial_results(len(eligible_people), len(eligible_faces), chunk_size, skipped),
+            _initial_results(
+                len(eligible_people),
+                len(eligible_faces),
+                chunk_size,
+                skipped,
+                _initial_update(update, anchor_person.is_hidden),
+            ),
             MergeRun.kind,
         )
         return MergeRun(
@@ -1028,7 +1166,17 @@ class MergeManager:
             executor=executor,
             workbench=self._workbench,
             config_dir=self._env.config_dir,
+            anchor_update=update,
+            anchor_hidden=anchor_person.is_hidden,
         )
+
+
+def _anchor_update(name: str | None, hide: bool) -> AnchorUpdate | None:
+    """The update a request asks for, or None for none; a name that is empty once stripped is refused with 422."""
+    cleaned = None if name is None else name.strip()
+    if name is not None and not cleaned:
+        raise RunRefused(422, "The name is empty")
+    return AnchorUpdate(cleaned, hide) if cleaned or hide else None
 
 
 def _person_record(person: MergePerson) -> dict[str, Any]:
