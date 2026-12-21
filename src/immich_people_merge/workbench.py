@@ -312,6 +312,7 @@ class Workbench:
             engine = CandidateEngine(store)
             with self._lock:
                 checkpoint()
+                self._grouper.reset()
                 self._store, self._engine = store, engine
                 self._derived_generation = -1
                 self._index_faces(store)
@@ -399,6 +400,7 @@ class Workbench:
     def _release(self) -> None:
         """Drop the store, the engine, and everything derived from them. Caller holds the lock."""
         self._store = self._engine = self._lookup = None
+        self._grouper.reset()
         self._asset_index = {}
         self._asset_us = np.empty(0, dtype=np.int64)
         self._asset_order = np.empty(0, dtype=np.intp)
@@ -566,8 +568,9 @@ class Workbench:
         rows = np.flatnonzero(~self._is_named & ~self._is_hidden & (counts > 0))
         number = np.full(len(store.people), -1, dtype=np.intp)
         number[rows] = np.arange(rows.size, dtype=np.intp)
-        owner = number[store.face_person]
-        owner[store.face_person == LOOSE] = -1
+        owner = np.full(store.face_person.size, -1, dtype=np.intp)
+        assigned = store.face_person != LOOSE
+        owner[assigned] = number[store.face_person[assigned]]
         faces = np.flatnonzero(owner >= 0)
         representatives: list[FaceRef] = []
         for row in rows.tolist():

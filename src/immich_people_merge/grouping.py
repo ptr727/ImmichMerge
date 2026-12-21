@@ -22,12 +22,21 @@ Method = Literal["single", "majority"]
 RunState = Literal["idle", "running", "done", "error", "cancelled"]
 DEFAULT_METHOD: Method = "majority"
 DEFAULT_CACHE_SIZE = 4
+MAX_LINKS = 60_000_000
+MAX_GROUPING_CAP = 0.6
 
 IndexArray = NDArray[np.intp]
 
 
 class GroupingCancelled(Exception):  # noqa: N818 - internal signal that unwinds a run
     """The run was replaced or stopped."""
+
+
+class TooManyLinks(Exception):  # noqa: N818 - names the condition the run ends in the error state with
+    """The links exceed what a run may hold."""
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(f"more than {limit:,} links between people: lower the distance cap")
 
 
 @dataclass(frozen=True)
@@ -129,11 +138,13 @@ def link_people(
     cap: float,
     block_cells: int = DEFAULT_BLOCK_CELLS,
     progress: Callable[[int, int], None] | None = None,
+    max_links: int = MAX_LINKS,
 ) -> Links:
     """Every pair of people whose closest faces are within `cap`, with that closest distance.
 
     The face product runs in blocks of at most `block_cells` cells, over the upper triangle of face blocks.
     `progress` is told the blocks done and the blocks in all, and may raise to stop the run.
+    More than `max_links` links raise `TooManyLinks`.
     """
     faces = data.embeddings.shape[0]
     people = len(data.person_ids)
@@ -169,8 +180,10 @@ def link_people(
                 held_keys.append(keys)
                 held_distance.append(distance)
                 held_rows += keys.size
-                if held_rows > reduce_at:
+                if held_rows > min(reduce_at, max_links):
                     keys, distance = _reduce(np.concatenate(held_keys), np.concatenate(held_distance))
+                    if keys.size > max_links:
+                        raise TooManyLinks(max_links)
                     held_keys, held_distance, held_rows = [keys], [distance], keys.size
                     reduce_at = max(REDUCE_ROWS, 2 * keys.size)
             done += 1
@@ -179,6 +192,8 @@ def link_people(
     if not held_keys:
         return empty
     keys, distance = _reduce(np.concatenate(held_keys), np.concatenate(held_distance))
+    if keys.size > max_links:
+        raise TooManyLinks(max_links)
     return Links((keys // people).astype(np.int32), (keys % people).astype(np.int32), distance)
 
 
@@ -287,9 +302,10 @@ def compute_groups(
     method: Method,
     block_cells: int = DEFAULT_BLOCK_CELLS,
     progress: Callable[[int, int], None] | None = None,
+    max_links: int = MAX_LINKS,
 ) -> GroupingResult:
     started = time.perf_counter()
-    links = link_people(data, cap, block_cells, progress)
+    links = link_people(data, cap, block_cells, progress, max_links)
     groups = build_groups(data, links, METHODS[method](data, links))
     return GroupingResult(
         cap=cap,
@@ -306,8 +322,15 @@ def compute_groups(
 class Grouper:
     """Runs one grouping at a time on a background thread and caches results per (cap, method, generation)."""
 
-    def __init__(self, block_cells: int = DEFAULT_BLOCK_CELLS, cache_size: int = DEFAULT_CACHE_SIZE) -> None:
+    def __init__(
+        self,
+        block_cells: int = DEFAULT_BLOCK_CELLS,
+        cache_size: int = DEFAULT_CACHE_SIZE,
+        max_links: int = MAX_LINKS,
+    ) -> None:
         self._block_cells = block_cells
+        self._max_links = max_links
+        self._epoch = 0
         self._cache_size = cache_size
         self._lock = threading.Lock()
         self._cache: OrderedDict[tuple[float, Method, int], GroupingResult] = OrderedDict()
@@ -344,17 +367,29 @@ class Grouper:
                 cap,
                 method,
                 generation,
-            ):
+            ) and not self._cancel.is_set():
                 return status
             data = build()
             self._cancel.set()
             cancel = self._cancel = threading.Event()
             self._status = status = GroupingStatus("running", cap, method, generation)
             self._thread = threading.Thread(
-                target=self._run, args=(data, cap, method, cancel), name="grouping", daemon=True
+                target=self._run, args=(data, cap, method, cancel, self._epoch), name="grouping", daemon=True
             )
             self._thread.start()
             return status
+
+    def reset(self) -> None:
+        """Forget every result and stop any run, for a store that is being dropped or replaced.
+
+        A run that was in flight stores nothing and publishes nothing, since its epoch is no longer current.
+        """
+        with self._lock:
+            self._cancel.set()
+            self._cancel = threading.Event()
+            self._epoch += 1
+            self._cache.clear()
+            self._status = GroupingStatus("idle")
 
     def stop(self) -> GroupingStatus:
         """Ask the run in flight to stop. A run that already finished is left as it is."""
@@ -381,7 +416,7 @@ class Grouper:
             groups=len(result.groups),
         )
 
-    def _run(self, data: GroupingInput, cap: float, method: Method, cancel: threading.Event) -> None:
+    def _run(self, data: GroupingInput, cap: float, method: Method, cancel: threading.Event, epoch: int) -> None:
         started = time.perf_counter()
 
         def progress(done: int, total: int) -> None:
@@ -394,7 +429,7 @@ class Grouper:
                     )
 
         try:
-            result = compute_groups(data, cap, method, self._block_cells, progress)
+            result = compute_groups(data, cap, method, self._block_cells, progress, self._max_links)
             if cancel.is_set():
                 raise GroupingCancelled
         except GroupingCancelled:
@@ -403,9 +438,10 @@ class Grouper:
             self._settle(cancel, GroupingStatus("error", cap, method, data.generation, error=str(error)))
         else:
             with self._lock:
-                self._cache[(cap, method, data.generation)] = result
-                while len(self._cache) > self._cache_size:
-                    self._cache.popitem(last=False)
+                if epoch == self._epoch:
+                    self._cache[(cap, method, data.generation)] = result
+                    while len(self._cache) > self._cache_size:
+                        self._cache.popitem(last=False)
             self._settle(cancel, self._done(result))
 
     def _settle(self, cancel: threading.Event, status: GroupingStatus) -> None:

@@ -29,7 +29,7 @@ from immich_people_merge.clip_scan import (
 from immich_people_merge.config import MAX_DISTANCE_CAP, Environment, SettingsFileError, SettingsStore
 from immich_people_merge.face_settings import Gates, SettingsClient, WriteRefused
 from immich_people_merge.face_store import AssetEdit
-from immich_people_merge.grouping import DEFAULT_METHOD, GroupingResult, GroupingStatus, Method
+from immich_people_merge.grouping import DEFAULT_METHOD, MAX_GROUPING_CAP, GroupingResult, GroupingStatus, Method
 from immich_people_merge.immich_client import (
     BulkIdResult,
     ImageBytes,
@@ -922,11 +922,15 @@ def create_app(deps: Dependencies) -> FastAPI:
             ],
         }
 
+    def _cap(cap: float | None, maximum: float) -> float:
+        """An explicit cap in (0, maximum], else the setting's default held to the maximum."""
+        if cap is not None and not 0 < cap <= maximum:
+            raise HTTPException(status_code=422, detail=f"cap must be above 0 and at most {maximum:g}")
+        return min(deps.settings.get().default_distance_cap, maximum) if cap is None else cap
+
     @app.get("/api/candidates")
     def get_candidates(anchor: str, cap: float | None = None) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
-        if cap is not None and not 0 < cap <= MAX_DISTANCE_CAP:
-            raise HTTPException(status_code=422, detail=f"cap must be above 0 and at most {MAX_DISTANCE_CAP:g}")
-        used = deps.settings.get().default_distance_cap if cap is None else cap
+        used = _cap(cap, MAX_DISTANCE_CAP)
         try:
             searched = workbench.search(anchor, used)
         except UnknownIdError as error:
@@ -968,14 +972,9 @@ def create_app(deps: Dependencies) -> FastAPI:
             ],
         }
 
-    def _grouping_cap(cap: float | None) -> float:
-        if cap is not None and not 0 < cap <= MAX_DISTANCE_CAP:
-            raise HTTPException(status_code=422, detail=f"cap must be above 0 and at most {MAX_DISTANCE_CAP:g}")
-        return deps.settings.get().default_distance_cap if cap is None else cap
-
     @app.post("/api/groups", status_code=202)
     def start_groups(body: GroupingBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
-        return _grouping_status_json(workbench.start_grouping(_grouping_cap(body.cap), body.method))
+        return _grouping_status_json(workbench.start_grouping(_cap(body.cap, MAX_GROUPING_CAP), body.method))
 
     @app.get("/api/groups/status")
     def groups_status() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
@@ -989,7 +988,7 @@ def create_app(deps: Dependencies) -> FastAPI:
     def get_groups(  # pyright: ignore[reportUnusedFunction]
         cap: float | None = None, method: Method = DEFAULT_METHOD
     ) -> dict[str, Any]:
-        result = workbench.grouping_result(_grouping_cap(cap), method)
+        result = workbench.grouping_result(_cap(cap, MAX_GROUPING_CAP), method)
         if result is None:
             raise HTTPException(status_code=404, detail="no grouping result for this cap, method, and library state")
         return _grouping_json(result)

@@ -602,8 +602,15 @@ This mode finds those splits, so the whole set merges in one action.
   Two people are linked when their closest pair of faces is within the cap, the same face-to-face cosine distance as the candidate engine.
   The link distance is that closest distance.
   The face product runs in blocks over the upper triangle of face pairs.
-  The engine's `row_step` sizes each block, so the work is exact and bounded in memory.
+  The engine's `row_step` sizes each block, so the work is exact.
+  A block of 64 million cells holds a 256 MB product and a 64 MB mask.
+  The index arrays from `np.nonzero` take 16 bytes per match, up to 1 GB when every cell matches.
+  The keys built from them add more.
+  So a block's peak is a few hundred megabytes at a sensible cap and can pass 2 GB at a cap where most faces match.
   There is no exemplar pruning, since every pair of eligible faces is tested.
+  The cap is held to 0.6, because above it both methods merge the look-alike pairs in the measurement below.
+  A run that finds more than 60 million links ends in the `error` state with a message to lower the cap.
+  So link memory has a limit.
 - **Methods.**
   Both are implemented and the request names one, with `majority` the default.
   `single` is single linkage: two people share a group when a chain of links joins them.
@@ -641,6 +648,7 @@ This mode finds those splits, so the whole set merges in one action.
   The result is cached in memory per (cap, method, assignment generation), as anchor searches are.
   So a merge makes it recompute only when the groups are asked for again.
   A request for other settings replaces a run in flight.
+  A reload of the store, which restarts the assignment generation, clears the results and stops any run.
   The medium synthetic corpus (17,129 eligible faces, 8,672 people) links in 1.9 s.
   The large corpus has 275,509 eligible faces and 131,435 people.
   Linking takes 173 s at cap 0.30 and 187 s at cap 0.45.
@@ -772,7 +780,7 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `GET /api/people/{id}` | One person of the same shape |
 | `GET /api/people/{id}/faces?near=&limit=` | `{person_id, total, faces}`, each face with `id`, `asset_id`, `box`, `image_width`, `image_height`, and `photo_date`. Faces are ordered by distance in time from `near`, else by date ascending. |
 | `GET /api/candidates?anchor=&cap=` | The engine's result for the anchor. `cap` defaults to `default_distance_cap` and an explicit one outside 0 to 1 answers 422. The document holds `anchor_id`, `cap`, `method`, `anchor_faces`, `candidate_faces`, `survivors`, `seconds`, `assignment_generation`, `dismissed`, and `candidates`. `dismissed` lists `{kind, id}` for every stored dismissal of the anchor, people before faces. It is read from `state.db` on each request and never held with the cached result. A pair that matches no candidate is listed too. Each candidate is as in the candidate engine's output with ISO 8601 dates, including `in_cap_distances` and `known_companions`. |
-| `POST /api/groups` | Body `{cap?, method?}`, with `cap` defaulting to `default_distance_cap` (0 to 1, else 422) and `method` `single` or `majority` (default, else 422). Starts grouping the unnamed, visible people (Groups of Unnamed People) and answers 202 with the status document. A cached result for the settings and the current assignment generation answers `done` at once. A run already going for them is reported as it is. 503 until the store is ready. |
+| `POST /api/groups` | Body `{cap?, method?}`, with `cap` defaulting to `default_distance_cap` held to 0.6 (0 to 0.6, else 422) and `method` `single` or `majority` (default, else 422). Starts grouping the unnamed, visible people (Groups of Unnamed People) and answers 202 with the status document. A cached result for the settings and the current assignment generation answers `done` at once. A run already going for them is reported as it is. 503 until the store is ready. |
 | `GET /api/groups/status` | `{state, cap, method, assignment_generation, done, total, seconds, error, groups}`. `state` is `idle`, `running`, `done`, `error`, or `cancelled`, `done` and `total` count face blocks, and `groups` is the group count once done. It answers while the store loads. |
 | `POST /api/groups/stop` | Body `{}`. Asks the run to stop at its next block and answers the status document, which a finished run answers unchanged. |
 | `GET /api/groups?cap=&method=` | The cached result for the settings at the current assignment generation, else 404 with no result to show. The document holds `cap`, `method`, `assignment_generation`, `eligible_people`, `eligible_faces`, `links`, `seconds`, and `groups`. Each group has `target_id`, `total_faces`, `max_distance`, and `people`, each with `id`, `face_count`, and `face` (`id`, `asset_id`, `box`). |

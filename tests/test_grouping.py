@@ -15,6 +15,7 @@ from immich_people_merge.face_store import AssignmentSnapshot, FixtureSource
 from immich_people_merge.grouping import (
     Grouper,
     GroupingInput,
+    TooManyLinks,
     build_groups,
     compute_groups,
     group_majority,
@@ -325,3 +326,118 @@ def test_endpoint_errors(tmp_path: Path, corpus: Corpus) -> None:
     unready, _ = make_app(tmp_path, library_stub(corpus), Workbench(None, "reading faces is not built"))
     assert unready.post("/api/groups", json={}).status_code == 503
     assert unready.get("/api/groups").status_code == 503
+
+
+def reload_bench(corpus: Corpus) -> tuple[Workbench, FixtureSource]:
+    """A bench whose next refresh exhausts the spare rows, so it releases the store and reloads."""
+    held_back = set(corpus.faces.face_ids[-4:])
+    snapshot = corpus.assignments
+    source = FixtureSource(
+        corpus.faces,
+        AssignmentSnapshot(
+            snapshot.people, {face: person for face, person in snapshot.face_person.items() if face not in held_back}
+        ),
+        spare_rows=1,
+    )
+    bench = Workbench(source)
+    assert bench.load().state == "ready"
+    return bench, source
+
+
+def test_a_reload_drops_the_grouping_result(corpus: Corpus) -> None:
+    bench, source = reload_bench(corpus)
+    bench.start_grouping(0.3, "majority")
+    wait_for(lambda: bench.grouping_status().state == "done", what="the grouping run")
+    assert bench.grouping_result(0.3, "majority") is not None
+    source.assignments = corpus.assignments
+    source.spare_rows = 2
+    assert bench.refresh().state == "loading"
+    assert bench.grouping_status().state == "idle"
+    assert bench.wait(10)
+    assert bench.grouping_result(0.3, "majority") is None
+    assert bench.grouping_status().state == "idle"
+
+
+def test_a_run_in_flight_across_a_reset_never_caches(monkeypatch: pytest.MonkeyPatch) -> None:
+    release = threading.Event()
+    hold_runs(monkeypatch, release)
+    grouper = Grouper()
+    grouper.start(0.2, "majority", 0, chain)
+    grouper.reset()
+    assert grouper.status().state == "idle"
+    release.set()
+    assert grouper.wait(5)
+    assert grouper.status().state == "idle"
+    assert grouper.cached(0.2, "majority", 0) is None
+
+
+def test_the_link_limit_ends_a_run_in_the_error_state() -> None:
+    grouper = Grouper(max_links=1)
+    grouper.start(0.2, "majority", 0, chain)
+    wait_for(lambda: grouper.status().state == "error", what="the limited run")
+    assert "lower the distance cap" in (grouper.status().error or "")
+    with pytest.raises(TooManyLinks):
+        link_people(chain(), 0.2, max_links=1)
+    assert len(link_people(chain(), 0.2, max_links=2)) == 2
+
+
+def test_faces_with_no_people_group_to_nothing(tmp_path: Path, corpus: Corpus) -> None:
+    source = FixtureSource(corpus.faces, AssignmentSnapshot([], dict.fromkeys(corpus.faces.face_ids)))
+    bench = Workbench(source)
+    assert bench.load().state == "ready"
+    assert bench.status().faces > 0
+    bench.start_grouping(0.3, "majority")
+    wait_for(lambda: bench.grouping_status().state == "done", what="the grouping run")
+    result = bench.grouping_result(0.3, "majority")
+    assert result is not None
+    assert (result.eligible_people, result.groups) == (0, ())
+    client, _ = make_app(tmp_path, library_stub(corpus), bench)
+    assert client.post("/api/groups", json={"cap": 0.3}).status_code == 202
+    wait_for(lambda: client.get("/api/groups/status").json()["state"] == "done", what="the endpoint run")
+    assert client.get("/api/groups?cap=0.3").json()["groups"] == []
+
+
+def test_a_start_right_after_a_stop_launches_a_new_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    release = threading.Event()
+    hold_runs(monkeypatch, release)
+    grouper = Grouper()
+    grouper.start(0.2, "majority", 0, chain)
+    grouper.stop()
+    assert grouper.status().state == "running"
+    grouper.start(0.2, "majority", 0, chain)
+    release.set()
+    wait_for(lambda: grouper.status().state == "done", what="the new run")
+    assert grouper.cached(0.2, "majority", 0) is not None
+
+
+def test_progress_is_reported_while_a_run_is_held(monkeypatch: pytest.MonkeyPatch, corpus: Corpus) -> None:
+    reached = threading.Event()
+    release = threading.Event()
+    original = grouping.link_people
+
+    def watched(data: GroupingInput, cap: float, block_cells: int, progress: Any, max_links: int) -> Any:
+        def held(done: int, total: int) -> None:
+            progress(done, total)
+            reached.set()
+            release.wait(5)
+
+        return original(data, cap, block_cells, held, max_links)
+
+    monkeypatch.setattr(grouping, "link_people", watched)
+    data = eligible(loaded(corpus))
+    grouper = Grouper(block_cells=9000)
+    grouper.start(0.3, "majority", 0, lambda: data)
+    assert reached.wait(5)
+    status = grouper.status()
+    assert status.state == "running"
+    assert 0 < status.done <= status.total
+    assert status.total > 1
+    release.set()
+    wait_for(lambda: grouper.status().state == "done", what="the released run")
+
+
+def test_the_grouping_cap_is_held_to_the_limit(tmp_path: Path, corpus: Corpus) -> None:
+    client, _ = make_app(tmp_path, library_stub(corpus))
+    assert client.post("/api/groups", json={"cap": 0.61}).status_code == 422
+    assert client.get("/api/groups?cap=0.61").status_code == 422
+    assert client.post("/api/groups", json={"cap": 0.6}).status_code == 202
