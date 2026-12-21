@@ -543,12 +543,22 @@ def test_a_reload_waits_for_a_held_grouping_run_before_it_reads_the_faces(
     seen.clear()
     release = threading.Event()
     hold_runs(monkeypatch, release)
+    joins: list[bool] = []
+    wait = bench._grouper.wait  # pyright: ignore[reportPrivateUsage]
+
+    def joining(timeout: float | None = None) -> bool:
+        thread = bench._grouper._thread  # pyright: ignore[reportPrivateUsage]
+        joins.append(thread is not None and thread.is_alive())
+        release.set()
+        return wait(timeout)
+
+    monkeypatch.setattr(bench._grouper, "wait", joining)  # pyright: ignore[reportPrivateUsage]
     bench.start_grouping(0.3, "majority")
     assert bench.grouping_status().state == "running"
     source.assignments = corpus.assignments
     source.spare_rows = 2
-    threading.Timer(0.4, release.set).start()
     assert bench.refresh().state == "loading"
     assert bench.wait(10)
+    assert joins == [True]
     assert seen == [False]
     assert bench.grouping_status().state == "idle"
