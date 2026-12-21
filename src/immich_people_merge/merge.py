@@ -728,7 +728,8 @@ class MergeRun(JournaledRun):
     ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, str]]]:
         """The body to send, the fields it holds, and each requested field dropped with its reason.
 
-        It is built from the anchor as just re-read, so a name or a hidden flag set meanwhile is never overwritten.
+        It is built from the anchor as just re-read, so a name or a hidden flag set before that read is kept.
+        Immich has no conditional update, so an edit made between that read and the write is overwritten.
         """
         fields: dict[str, Any] = {}
         sent: dict[str, Any] = {}
