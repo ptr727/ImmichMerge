@@ -13,6 +13,7 @@ import { useScanPoll } from "./useScanPoll";
 
 const SHOWN_STEP = 100;
 const NO_LOOKUP: ReadonlyMap<string, Candidate> = new Map();
+const GROUP_GONE = "That group is no longer among the groups, which were found again since this list was read. The list now shows the current groups.";
 const OUT_OF_DATE = "The groups are out of date, because the library changed since they were found, for example after a merge.";
 
 interface Answer {
@@ -42,6 +43,7 @@ function Groups({ status, refresh, memory, change }: GroupsProps) {
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [shown, setShown] = useState(SHOWN_STEP);
   const [opening, setOpening] = useState<string | null>(null);
+  const [openError, setOpenError] = useState<string | null>(null);
   const [open, setOpen] = useState<PersonGroup | null>(null);
   const [report, setReport] = useState<MergeRun | null>(null);
   const { data: doc, error: pollError, actionError, acting, act } = useScanPoll<GroupingStatus>({
@@ -82,12 +84,15 @@ function Groups({ status, refresh, memory, change }: GroupsProps) {
       (result) => {
         setOpening(null);
         setAnswer({ key, result, stale: false, error: null });
-        setOpen(result.groups.find((group) => group.target_id === opening) ?? null);
+        const group = result.groups.find((found) => found.target_id === opening);
+        if (group === undefined) setOpenError(GROUP_GONE);
+        else setOpen(group);
       },
       (failure: unknown) => {
         if (isAbort(failure)) return;
         setOpening(null);
-        setAnswer((previous) => (isNotFound(failure) ? { key, result: null, stale: true, error: null } : { key, result: previous?.result ?? null, stale: false, error: messageOf(failure) }));
+        if (isNotFound(failure)) setAnswer({ key, result: null, stale: true, error: null });
+        else setOpenError(`Opening the group failed: ${messageOf(failure)}`);
       },
     );
     return () => controller.abort();
@@ -100,6 +105,7 @@ function Groups({ status, refresh, memory, change }: GroupsProps) {
   const start = (at: number) => {
     setStopAsked(false);
     setOpening(null);
+    setOpenError(null);
     setShown(SHOWN_STEP);
     setChosenCap(at);
     void act(() => startGrouping(at), "Starting the grouping", true);
@@ -192,6 +198,11 @@ function Groups({ status, refresh, memory, change }: GroupsProps) {
                 {actionError}
               </p>
             )}
+            {openError !== null && (
+              <p role="alert" className="text-sm text-bad-fg" data-testid="group-open-error">
+                {openError}
+              </p>
+            )}
             {pollError !== null && (
               <p role="alert" className="text-sm text-bad-fg" data-testid="grouping-poll-error">
                 {pollError}
@@ -268,7 +279,10 @@ function Groups({ status, refresh, memory, change }: GroupsProps) {
                         data-testid="group-row"
                         data-target={group.target_id}
                         title={`Open this group in the grid, with ${plural(group.people.length - 1, "other person", "other people")} selected to merge into the target`}
-                        onClick={() => setOpening(group.target_id)}
+                        onClick={() => {
+                          setOpenError(null);
+                          setOpening(group.target_id);
+                        }}
                         aria-busy={opening === group.target_id}
                         className="flex w-full items-center gap-3 rounded border border-line bg-panel px-3 py-2 text-left hover:bg-raised focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
                       >

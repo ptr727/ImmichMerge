@@ -288,6 +288,20 @@ describe("an open group", () => {
     await waitFor(() => expect(Array.from(document.querySelectorAll("[data-candidate-id]")).map((card) => card.getAttribute("data-candidate-id"))).toEqual(["mid"]));
   });
 
+  it("says so and lists the current groups when the clicked one is gone from the fresh read", async () => {
+    const served = await open(server());
+    served.result = groupingResult([PAIR]);
+    fireEvent.click(screen.getAllByTestId("group-row")[0]);
+    expect((await screen.findByTestId("group-open-error")).textContent).toContain("no longer among the groups");
+    expect(screen.queryByTestId("group-view")).toBeNull();
+    expect(screen.getAllByTestId("group-row").map((row) => row.getAttribute("data-target"))).toEqual(["solo"]);
+    fireEvent.click(screen.getAllByTestId("group-row")[0]);
+    await screen.findByTestId("group-view");
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await screen.findAllByTestId("group-row");
+    expect(screen.queryByTestId("group-open-error")).toBeNull();
+  });
+
   it("keeps the list and shows the error when the fresh read fails, and opens on the next click", async () => {
     await open(server());
     const answering = vi.mocked(fetch).getMockImplementation() as typeof fetch;
@@ -295,7 +309,7 @@ describe("an open group", () => {
       String(url).startsWith("/api/groups?") ? Promise.resolve(new Response(JSON.stringify({ detail: "The database is unreachable" }), { status: 503 })) : answering(url, init),
     );
     fireEvent.click(screen.getAllByTestId("group-row")[0]);
-    expect((await screen.findByTestId("groups-error")).textContent).toContain("The database is unreachable");
+    expect((await screen.findByTestId("group-open-error")).textContent).toBe("Opening the group failed: The database is unreachable");
     expect(screen.queryByTestId("group-view")).toBeNull();
     expect(screen.getAllByTestId("group-row")).toHaveLength(2);
     vi.mocked(fetch).mockImplementation(answering);

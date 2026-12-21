@@ -1203,7 +1203,8 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
   Each row shows the target's representative face, the number of people, and the total faces.
   The list shows 100 rows and a "Show more groups" button adds the next 100.
 - **Out of date.**
-  The result is read at the job's own cap, when the page opens, after a live run, and again each time a group is opened.
+  The result is read at the job's own cap when the page opens, when the job finishes, and after a live run or an undo.
+  It is read again each time a group is opened.
   That answers 404 once the library has changed since the job, after a merge for example.
   The backend then resets its job to idle, which the page reads the same way.
   The page remembers the last cap that finished, says the groups are out of date, and offers "Group again" at that cap.
@@ -1215,6 +1216,8 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
   The cards are ordered by face count, and Esc goes back to the list.
   The open group is a snapshot read when it was opened, so no status answer closes it while a confirmation or a run is open.
   A change made in Immich before that read shows the out of date notice instead of the group.
+  The groups may also have been found again since, for example from another tab.
+  Where the clicked group is not among them, the page says so and lists the current groups.
   A change made after it is not seen, as for an anchor open in the workbench.
 - **Three actions** each open the Merge Flow's confirmation for the selected members.
   Merge sends the request as the workbench does.
