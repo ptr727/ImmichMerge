@@ -1203,7 +1203,7 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
   Each row shows the target's representative face, the number of people, and the total faces.
   The list shows 100 rows and a "Show more groups" button adds the next 100.
 - **Out of date.**
-  The result is read at the job's own cap.
+  The result is read at the job's own cap, when the page opens, after a live run, and again each time a group is opened.
   That answers 404 once the library has changed since the job, after a merge for example.
   The backend then resets its job to idle, which the page reads the same way.
   The page remembers the last cap that finished, says the groups are out of date, and offers "Group again" at that cap.
@@ -1213,7 +1213,9 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
   The groups answer holds no distance per member and no photo date, so the cards, the inspector, and the lightbox show neither.
   The header shows the group's widest link once, as "all within" that distance.
   The cards are ordered by face count, and Esc goes back to the list.
-  The open group is a snapshot taken when it was opened, so no status answer closes it while a confirmation or a run is open.
+  The open group is a snapshot read when it was opened, so no status answer closes it while a confirmation or a run is open.
+  A change made in Immich before that read shows the out of date notice instead of the group.
+  A change made after it is not seen, as for an anchor open in the workbench.
 - **Three actions** each open the Merge Flow's confirmation for the selected members.
   Merge sends the request as the workbench does.
   Merge and name takes a name typed in a field, which must not be empty once stripped, and sends it as `name`.
@@ -1326,8 +1328,8 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
    A face or person that was `gone` or `assigned_since` does not block it, but a failure that halts the run does.
    The update is built from the anchor as re-read just before it is sent, with the stop checked again after that read.
    Immich offers no conditional update, so an edit made in the instant between the read and the write is still overwritten.
-   A name is left out where the anchor is named by then, so a name set in Immich meanwhile is never overwritten.
-   The flag is left out where the anchor is hidden by then.
+   A name is left out where the anchor is named by that read.
+   The flag is left out where the anchor is hidden by that read.
    Each field left out is recorded with its reason: `named_since`, `hidden_since`, or `already_hidden` where the anchor was hidden when the merge began.
    Where nothing is left to send, nothing is sent and the status is `unchanged`.
    A live update is verified by a re-read of the anchor, which also brings the workbench's store up to date.

@@ -41,6 +41,7 @@ function Groups({ status, refresh, memory, change }: GroupsProps) {
   const [stopAsked, setStopAsked] = useState(false);
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [shown, setShown] = useState(SHOWN_STEP);
+  const [opening, setOpening] = useState<string | null>(null);
   const [open, setOpen] = useState<PersonGroup | null>(null);
   const [report, setReport] = useState<MergeRun | null>(null);
   const { data: doc, error: pollError, actionError, acting, act } = useScanPoll<GroupingStatus>({
@@ -73,12 +74,32 @@ function Groups({ status, refresh, memory, change }: GroupsProps) {
     return () => controller.abort();
   }, [key, knownCap]);
 
+  // The list can be older than the library, so a group opens only from a fresh read, as the workbench reads an anchor.
+  useEffect(() => {
+    if (opening === null || key === null || knownCap === null) return;
+    const controller = new AbortController();
+    readGroups(knownCap, controller.signal).then(
+      (result) => {
+        setOpening(null);
+        setAnswer({ key, result, stale: false, error: null });
+        setOpen(result.groups.find((group) => group.target_id === opening) ?? null);
+      },
+      (failure: unknown) => {
+        if (isAbort(failure)) return;
+        setOpening(null);
+        setAnswer((previous) => (isNotFound(failure) ? { key, result: null, stale: true, error: null } : { key, result: previous?.result ?? null, stale: false, error: messageOf(failure) }));
+      },
+    );
+    return () => controller.abort();
+  }, [opening, key, knownCap]);
+
   const current = answer !== null && answer.key === key ? answer : null;
   const result = current?.result ?? null;
   const loading = key !== null && current === null;
 
   const start = (at: number) => {
     setStopAsked(false);
+    setOpening(null);
     setShown(SHOWN_STEP);
     setChosenCap(at);
     void act(() => startGrouping(at), "Starting the grouping", true);
@@ -247,7 +268,8 @@ function Groups({ status, refresh, memory, change }: GroupsProps) {
                         data-testid="group-row"
                         data-target={group.target_id}
                         title={`Open this group in the grid, with ${plural(group.people.length - 1, "other person", "other people")} selected to merge into the target`}
-                        onClick={() => setOpen(group)}
+                        onClick={() => setOpening(group.target_id)}
+                        aria-busy={opening === group.target_id}
                         className="flex w-full items-center gap-3 rounded border border-line bg-panel px-3 py-2 text-left hover:bg-raised focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
                       >
                         <img src={faceUrl(target.face.id, 160)} alt="" width={48} height={48} className="h-12 w-12 shrink-0 rounded object-cover ring-1 ring-line" />
@@ -256,6 +278,7 @@ function Groups({ status, refresh, memory, change }: GroupsProps) {
                           {formatCount(group.total_faces)} faces
                         </span>
                         <span className="sr-only">{groupSummary(group)}</span>
+                        {opening === group.target_id && <span className="text-sm text-muted">Opening...</span>}
                       </button>
                     </li>
                   );
