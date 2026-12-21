@@ -414,6 +414,18 @@ describe("anchorUpdateText", () => {
     expect(anchorUpdateText(refused)).toBe("Hiding the anchor failed, so it was not changed. The name was left out, the anchor was named in Immich after the merge began.");
   });
 
+  it("never names a requested field as sent where an answered update took no effect", () => {
+    const none = run({
+      anchor_update: { name: "Ada Example", hide: true, status: "unverified", sent: null, dropped: [{ field: "name", reason: "named_since" }] },
+    });
+    const text = anchorUpdateText(none);
+    expect(text).toBe(
+      "Immich accepted the update, but reading the anchor back shows none of it took effect, so the anchor was not changed. The name was left out, the anchor was named in Immich after the merge began.",
+    );
+    expect(text).not.toContain("Hiding");
+    expect(text).not.toContain("may or may not");
+  });
+
   it("words each way the update did not land", () => {
     expect(anchorUpdateText(update("Ada Example", true, "failed"))).toBe("Naming and hiding the anchor failed, so it was not changed.");
     expect(anchorUpdateText(update("Ada Example", false, "unverified"))).toContain("Naming the anchor was sent, but it may or may not have been applied");

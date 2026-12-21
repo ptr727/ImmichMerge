@@ -274,6 +274,7 @@ export function anchorUpdateText(run: MergeRun): string | null {
       case "failed":
         return `${noun} the anchor failed, so it was not changed.`;
       case "unverified":
+        if (update.sent === null) return "Immich accepted the update, but reading the anchor back shows none of it took effect, so the anchor was not changed.";
         return `${noun} the anchor was sent, but it may or may not have been applied. Look at the anchor in Immich.`;
       case "not_attempted":
         return "The anchor was not named or hidden, the run ended before it.";
