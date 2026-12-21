@@ -241,15 +241,25 @@ def test_a_stop_arriving_while_the_update_is_planned_still_prevents_it(
     assert patches(unnamed) == []
 
 
-def test_an_undo_that_only_restores_the_anchor_counts_as_the_merges_undo(unnamed: Undoer) -> None:
-    gone = unnamed.sources[0]
-    del unnamed.library.people[gone]
-    for face, owner in list(unnamed.library.face_person.items()):
+def anchor_only_merge(harness: Undoer, **extra: Any) -> Doc:
+    """A merge whose one person is gone before it starts, so its only write is the anchor update."""
+    gone = harness.sources[0]
+    del harness.library.people[gone]
+    for face, owner in list(harness.library.face_person.items()):
         if owner == gone:
-            unnamed.library.face_person[face] = None
-    merge = run(unnamed, 1, name=NAME)
+            harness.library.face_person[face] = None
+    merge = run(harness, 1, **extra)
     assert merge["merged"] == []
     assert merge["anchor_update"]["status"] == "sent"
+    return merge
+
+
+def undo_run_of(harness: Undoer, merge: Doc) -> Any:
+    return harness.client.get(f"/api/merge/{merge['run_id']}").json()["undo_run_id"]
+
+
+def test_an_undo_that_only_restores_the_anchor_counts_as_the_merges_undo(unnamed: Undoer) -> None:
+    merge = anchor_only_merge(unnamed, name=NAME)
     undone = unnamed.undo(merge)
     assert undone["anchor"]["name"] == "restored"
     again = unnamed.client.get(f"/api/merge/{merge['run_id']}").json()
@@ -623,7 +633,7 @@ def test_an_undo_dry_run_reports_without_writing(unnamed: Undoer) -> None:
 def test_an_undo_update_answered_5xx_after_applying_is_decided_by_the_re_read(
     unnamed: Undoer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    merge = run(unnamed, name=NAME, hide=True)
+    merge = anchor_only_merge(unnamed, name=NAME, hide=True)
     real = ImmichClient.update_person
 
     def late(self: ImmichClient, person_id: str, fields: dict[str, Any]) -> dict[str, Any]:
@@ -637,15 +647,14 @@ def test_an_undo_update_answered_5xx_after_applying_is_decided_by_the_re_read(
     assert (undone["anchor"]["name"], undone["anchor"]["hidden"]) == ("restored", "restored")
     assert undone["failed"] == []
     assert (anchor_of(unnamed).name, anchor_of(unnamed).is_hidden) == (None, False)
-    again = unnamed.client.get(f"/api/merge/{merge['run_id']}").json()
-    assert again["undo_run_id"] == undone["journal_id"]
+    assert undo_run_of(unnamed, merge) == undone["journal_id"]
     assert unnamed.post_undo(merge).status_code == 409
 
 
 def test_an_undo_update_answered_5xx_without_applying_is_unverified_per_the_re_read(
     unnamed: Undoer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    merge = run(unnamed, name=NAME, hide=True)
+    merge = anchor_only_merge(unnamed, name=NAME, hide=True)
     real = ImmichClient.update_person
 
     def refused(self: ImmichClient, person_id: str, fields: dict[str, Any]) -> dict[str, Any]:
@@ -658,14 +667,13 @@ def test_an_undo_update_answered_5xx_without_applying_is_unverified_per_the_re_r
     assert (undone["anchor"]["name"], undone["anchor"]["hidden"]) == ("failed", "failed")
     assert all(item["error"].startswith("unverified") for item in undone["failed"])
     assert (anchor_of(unnamed).name, anchor_of(unnamed).is_hidden) == (NAME, True)
-    again = unnamed.client.get(f"/api/merge/{merge['run_id']}").json()
-    assert again["undo_run_id"] == undone["journal_id"]
+    assert undo_run_of(unnamed, merge) == undone["journal_id"]
 
 
-def test_an_undo_update_refused_with_4xx_is_failed_without_a_re_read(
+def test_an_undo_update_refused_with_4xx_is_failed_and_leaves_the_merge_undoable(
     unnamed: Undoer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    merge = run(unnamed, name=NAME, hide=True)
+    merge = anchor_only_merge(unnamed, name=NAME, hide=True)
     real = ImmichClient.update_person
 
     def refused(self: ImmichClient, person_id: str, fields: dict[str, Any]) -> dict[str, Any]:
@@ -677,6 +685,7 @@ def test_an_undo_update_refused_with_4xx_is_failed_without_a_re_read(
     undone = unnamed.undo(merge)
     assert (undone["anchor"]["name"], undone["anchor"]["hidden"]) == ("failed", "failed")
     assert not any(item["error"].startswith("unverified") for item in undone["failed"])
+    assert undo_run_of(unnamed, merge) is None
 
 
 def test_an_unhide_that_does_not_take_is_reported_failed(unnamed: Undoer, monkeypatch: pytest.MonkeyPatch) -> None:
