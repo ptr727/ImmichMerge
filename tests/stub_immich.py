@@ -197,6 +197,7 @@ class Library:
                 person.birth_date,
                 person.is_favorite,
                 person.color,
+                person.created_at,
             )
         asset_rows = {asset.id: row for row, asset in enumerate(faces.assets)}
         _, first = np.unique(faces.face_asset, return_index=True)

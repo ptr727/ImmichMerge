@@ -378,6 +378,8 @@ class Grouper:
             cached = self._cache.get(key)
             if cached is not None:
                 self._cache.move_to_end(key)
+                self._cancel.set()
+                self._cancel = threading.Event()
                 self._status = self._done(cached)
                 return self._status
             status = self._status

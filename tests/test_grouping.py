@@ -562,3 +562,25 @@ def test_a_reload_waits_for_a_held_grouping_run_before_it_reads_the_faces(
     assert joins == [True]
     assert seen == [False]
     assert bench.grouping_status().state == "idle"
+
+
+def test_a_cached_start_supersedes_a_run_in_flight_for_other_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    grouper = Grouper()
+    grouper.start(0.2, "single", 0, chain)
+    wait_for(lambda: grouper.status().state == "done", what="the first run")
+    release = threading.Event()
+    hold_runs(monkeypatch, release)
+    grouper.start(0.2, "majority", 0, chain)
+    assert grouper.status().method == "majority"
+    served = grouper.start(0.2, "single", 0, chain)
+    assert (served.state, served.method) == ("done", "single")
+    release.set()
+    assert grouper.wait(5)
+    assert (grouper.status().state, grouper.status().method) == ("done", "single")
+    assert grouper.cached(0.2, "majority", 0) is None
+
+
+def test_the_stub_library_keeps_creation_times(corpus: Corpus) -> None:
+    people = {person.id: person.created_at for person in library_stub(corpus).face_source().load_assignments().people}
+    assert people == {person.id: person.created_at for person in corpus.assignments.people}
+    assert all(created is not None for created in people.values())
