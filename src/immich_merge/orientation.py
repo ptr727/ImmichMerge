@@ -1,4 +1,4 @@
-"""The Orientation tab's suspect queue and its four sources (docs/DESIGN.md section 14, Suspects).
+"""The Orientation tab's suspect queue and its four sources (ARCHITECTURE.md section 14, Suspects).
 
 The queue lives in `state.db`, and every source admits only images an owner-scoped database read confirms.
 A suspect's `fixed` and `partner fixed` statuses are read from the asset's live edits and the edit change journal.

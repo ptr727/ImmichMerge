@@ -18,7 +18,8 @@ So agent contributions are expected, and they are judged on whether they are cor
 
 ## Before You Start
 
-- Read the [README][readme] for what the tool does, and the [design document][design] for how and why.
+- Read the [README][readme] for what the tool does, and the [architecture document][architecture] for how and why.
+- Read the [domain knowledge][domain] document for the research behind the face, orientation, and duplicate matching.
 - An agent also reads [AGENTS.md][agents] and the files it points to, which hold the code style and workflow rules.
 - Search the open and closed issues first, since the question may already have an answer.
 
@@ -81,6 +82,7 @@ Use constructed examples instead, such as `immich-server` and `example.invalid`.
 <!-- Links -->
 
 [agents]: ./AGENTS.md
-[design]: ./docs/DESIGN.md
+[architecture]: ./ARCHITECTURE.md
+[domain]: ./DOMAIN.md
 [readme]: ./README.md
 [readme-built]: ./README.md#how-this-project-is-built

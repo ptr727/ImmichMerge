@@ -470,10 +470,12 @@ These cases still crop wrong:
 ImmichMerge is built mostly by an AI coding agent, [Claude Code][claude-code-link], working under a human maintainer.
 It is the maintainer's first project built this way, and this section says so plainly rather than leaving it to be guessed.
 
-- **The maintainer writes the specification.** The problem, the requirements, the design decisions, and the [design document][design] come from the maintainer.
+- **The maintainer writes the specification.** The problem, the requirements, the design decisions, and the [architecture document][architecture] come from the maintainer.
 - **The agent writes most of the code, tests, and documentation.** It works from that specification and the rules in [AGENTS.md][agents].
 - **The maintainer validates the result.** Each feature is tested by hand against a disposable copy of a real Immich library before it is trusted.
 - **Automated gates check every change.** Linters, strict mypy and TypeScript type checks, and tests run on every change, and an independent agent review runs before each pull request.
+
+The [domain knowledge][domain] document records what was researched, tested, and rejected, and why the tool works the way it does.
 
 A change is not merged because an agent wrote it or because the gates pass.
 It is merged once the maintainer has tested it and accepts it.
@@ -569,9 +571,10 @@ Licensed under the [MIT License][license]\
 <!-- Repo -->
 
 [agents]: ./AGENTS.md
+[architecture]: ./ARCHITECTURE.md
 [compose]: ./Docker/compose.yml
 [contributing]: ./CONTRIBUTING.md
-[design]: ./docs/DESIGN.md
+[domain]: ./DOMAIN.md
 [history]: ./HISTORY.md
 [license]: ./LICENSE
 

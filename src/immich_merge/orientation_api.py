@@ -1,4 +1,4 @@
-"""The `/api/orientation` router, which `api` includes (docs/DESIGN.md section 14, State and Routes).
+"""The `/api/orientation` router, which `api` includes (ARCHITECTURE.md section 14, State and Routes).
 
 Every body is a pydantic model, so a request whose content type is not JSON is refused with 422.
 Only the fixed list needs the face store, for its crops, so every other route answers while the store loads.

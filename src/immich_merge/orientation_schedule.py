@@ -1,4 +1,4 @@
-"""The Orientation tab's scheduled scans (docs/DESIGN.md section 14, Suspects).
+"""The Orientation tab's scheduled scans (ARCHITECTURE.md section 14, Suspects).
 
 One daemon thread runs a tick after startup and then one interval after each tick finished.
 A tick skips itself while Immich's queue status shows it busy, and otherwise runs each step of `ScanSchedule` in order.
