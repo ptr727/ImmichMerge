@@ -6,7 +6,6 @@
 #
 # Four stubs can run, each in its own container with its own library.
 # A spec that merges therefore never changes another's data.
-# The small stub is the default stub in dry run, for the specs that change nothing but its Orientation suspect queue (E2E_SMALL_URL).
 # The large stub serves the large corpus for the scale test and the screenshots (E2E_LARGE_URL).
 # The merge stub runs --live with --merge-delay 1, for the merge specs that start real runs (E2E_MERGE_URL).
 # The mergefail stub runs --live with --merge-fail-positions 2,4, so the second and fourth people of the first anchor fail (E2E_MERGE_FAIL_URL).
@@ -16,7 +15,8 @@ usage() {
     cat <<'USAGE'
 Usage: frontend/e2e/run.sh [options] [-- playwright args]
 
-The specs on the small stub also leave duplicate answers in it, which it keeps since no route removes one.
+The small stub (E2E_SMALL_URL) is the default stub in dry run.
+Its specs change only its Orientation suspect queue and its duplicate answers, which no route removes.
 
 Options:
   --out DIR        where screenshots and traces go, made absolute (default: frontend/test-results)
