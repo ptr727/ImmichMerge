@@ -216,7 +216,7 @@ The architecture document's [CLIP Detector][architecture-clip] and [Shipped Clas
 ## Finding Duplicate Photos
 
 This research is in progress.
-The tool proposes pairs and records answers on them through its API, and has no duplicate photo page yet.
+The Duplicates page proposes pairs and records a user's answers on them, and merging copies is not built yet.
 The plan and its decisions are in [issue 326][issue-326], and the benchmark is [issue 327][issue-327].
 
 ### What Counts as a Copy
