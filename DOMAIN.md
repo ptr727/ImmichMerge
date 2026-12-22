@@ -258,7 +258,7 @@ At this scale, comparing every vector directly takes minutes, so the design adds
 | Method | What it compares |
 | --- | --- |
 | CLIP | The vector Immich already stores for smart search |
-| Hash | A 64-bit perceptual hash, at the best of four quarter turns |
+| Hash | A 63-bit perceptual hash, at the best of four quarter turns |
 | Signature | A small gray version of the picture, at the best of four quarter turns |
 | Mean | The average of the hash and signature scores |
 | [SSCD][sscd-link] | A model trained to detect copies |
