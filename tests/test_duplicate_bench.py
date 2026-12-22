@@ -159,6 +159,24 @@ def test_a_model_score_is_the_best_cosine_over_the_turns(bench: ModuleType) -> N
     assert result.scores["sscd"] == pytest.approx(1.0)
 
 
+def test_a_pair_scores_the_same_in_either_order(bench: ModuleType) -> None:
+    def encode(image: Image.Image) -> NDArray[np.float32]:
+        """Weighting the pixels by position makes the answer to a turned image more than a reordering."""
+        pixels = np.asarray(image.convert("L").resize((4, 4), Image.Resampling.BOX), np.float32).ravel()
+        weighted = (pixels - pixels.mean()) * np.arange(1, 17, dtype=np.float32)
+        return (weighted / np.linalg.norm(weighted)).astype(np.float32)
+
+    clip = np.ones(4, np.float32)
+    encoders = {"sscd": encode}
+    for seed in range(1, 9):
+        first = bench.extract(graded(scene(seed)).transpose(Image.Transpose.ROTATE_90), clip, encoders)
+        second = bench.extract(scene(seed + 1), clip, encoders)
+        forward = bench.score_pair(bench.Pair(asset(0), asset(1), "control"), first, second)
+        backward = bench.score_pair(bench.Pair(asset(1), asset(0), "control"), second, first)
+        assert forward.scores == pytest.approx(backward.scores)
+        assert forward.color == pytest.approx(backward.color)
+
+
 def row(bench: ModuleType, number: int, category: str, clip: float, value: float, color: float = 0.0) -> Any:
     scored = {"clip": clip, "hash": value, "signature": value, "mean": value}
     return bench.PairScores(bench.Pair(asset(2 * number), asset(2 * number + 1), category), scored, color)
