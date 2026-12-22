@@ -31,7 +31,7 @@ jobs:
   # Single source of the release-gate decision (publish or not, stable or not), reused by every job below.
   plan:
     name: Plan release job
-    uses: ptr727/ProjectTemplate/.github/workflows/publish-plan-task.yml@417a4aef12d2780c7e92d8663422ce12009f0042 # 2.0.1828
+    uses: ptr727/ProjectTemplate/.github/workflows/publish-plan-task.yml@d751a961eae62d258bbfe565ad035a1e34ebff52 # 2.0.1846
     with:
       event_name: ${{ github.event_name }}
       actor: ${{ github.actor }}
@@ -42,7 +42,7 @@ jobs:
     name: Validate job
     needs: [plan]
     if: ${{ needs.plan.outputs.publish == 'true' }}
-    uses: ptr727/ProjectTemplate/.github/workflows/validate-task.yml@417a4aef12d2780c7e92d8663422ce12009f0042 # 2.0.1828
+    uses: ptr727/ProjectTemplate/.github/workflows/validate-task.yml@d751a961eae62d258bbfe565ad035a1e34ebff52 # 2.0.1846
     permissions:
       contents: read
       pull-requests: read
@@ -58,7 +58,7 @@ jobs:
     name: Publish project release job
     needs: [plan, validate]
     if: ${{ needs.plan.outputs.publish == 'true' && needs.validate.result == 'success' }}
-    uses: ptr727/ProjectTemplate/.github/workflows/build-release-task.yml@417a4aef12d2780c7e92d8663422ce12009f0042 # 2.0.1828
+    uses: ptr727/ProjectTemplate/.github/workflows/build-release-task.yml@d751a961eae62d258bbfe565ad035a1e34ebff52 # 2.0.1846
     permissions:
       contents: write
       # The actions scope lets the reusable github-release job delete its release-asset-* transfer artifacts (D5.1).
@@ -88,7 +88,7 @@ jobs:
     if: ${{ needs.publish.result == 'success' }}
     permissions:
       contents: read
-    uses: ptr727/ProjectTemplate/.github/workflows/publish-docker-readme-task.yml@417a4aef12d2780c7e92d8663422ce12009f0042 # 2.0.1828
+    uses: ptr727/ProjectTemplate/.github/workflows/publish-docker-readme-task.yml@d751a961eae62d258bbfe565ad035a1e34ebff52 # 2.0.1846
     secrets:
       DOCKER_HUB_USERNAME: ${{ secrets.DOCKER_HUB_USERNAME }}
       DOCKER_HUB_ACCESS_TOKEN: ${{ secrets.DOCKER_HUB_ACCESS_TOKEN }}
