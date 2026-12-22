@@ -936,14 +936,40 @@ def test_a_face_call_lost_to_a_transport_error_that_never_applied_is_failed_by_t
     assert "unreachable" in document["error"]
 
 
-def test_a_face_call_refused_with_a_status_is_failed_without_the_re_read(
+def test_a_face_call_refused_with_a_4xx_is_failed_without_the_re_read(
+    live: Live, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    faces = live.loose[:3]
+    break_reassign(monkeypatch, faces[1], ImmichError("Immich answered HTTP 400", 400), apply=True)
+    document = live.run(faces=faces)
+    assert ids_of(document["merged"]) == [faces[0]]
+    assert document["failed"] == [{"id": faces[1], "kind": "face", "error": "Immich answered HTTP 400"}]
+
+
+def test_a_face_call_answered_5xx_after_applying_is_verified_by_the_re_read(
     live: Live, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     faces = live.loose[:3]
     break_reassign(monkeypatch, faces[1], ImmichError("Immich answered HTTP 500", 500), apply=True)
     document = live.run(faces=faces)
+    assert document["outcome"] == "completed"
+    assert ids_of(document["merged"]) == faces
+    assert document["failed"] == []
+    assert document["not_attempted"] == []
+
+
+def test_a_face_call_answered_5xx_without_applying_is_failed_by_the_re_read(
+    live: Live, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    faces = live.loose[:3]
+    break_reassign(monkeypatch, faces[1], ImmichError("Immich answered HTTP 500", 500), apply=False)
+    document = live.run(faces=faces)
+    assert document["outcome"] == "failed"
     assert ids_of(document["merged"]) == [faces[0]]
-    assert document["failed"] == [{"id": faces[1], "kind": "face", "error": "Immich answered HTTP 500"}]
+    assert ids_of(document["failed"]) == [faces[1]]
+    assert "verification failed" in document["failed"][0]["error"]
+    assert document["not_attempted"] == [{"id": faces[2], "kind": "face", "reason": "earlier_failure"}]
+    assert "HTTP 500" in document["error"]
 
 
 def test_a_face_assigned_after_the_request_is_skipped_not_moved(live: Live) -> None:

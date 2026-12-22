@@ -3,6 +3,7 @@
 import json
 import sqlite3
 import threading
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -1879,3 +1880,150 @@ def test_a_face_the_store_leaves_out_that_stays_on_the_anchor_halts_the_run(
     assert {item["error"] for item in document["failed"] if item["kind"] == "face"} == {
         "verification failed: the face is not on the restored person"
     }
+
+
+def answer_500(monkeypatch: pytest.MonkeyPatch, method: str, matches: Callable[..., bool], *, apply: bool) -> None:
+    """Make the matching calls of a client method end in a 500, after Immich applied the write or without sending it."""
+    original = getattr(ImmichClient, method)
+
+    def failing(self: ImmichClient, *args: Any) -> Any:
+        if not matches(*args):
+            return original(self, *args)
+        if apply:
+            original(self, *args)
+        raise ImmichError("Immich answered HTTP 500", 500)
+
+    monkeypatch.setattr(ImmichClient, method, failing)
+
+
+@pytest.mark.parametrize("apply", [True, False])
+def test_a_face_move_answered_5xx_is_decided_by_the_re_read(
+    undoer: Undoer, monkeypatch: pytest.MonkeyPatch, apply: bool
+) -> None:
+    merge, sources = undoer.merged(1, 0)
+    faces = undoer.faces[sources[0]]
+    answer_500(monkeypatch, "reassign_face", lambda _person, face: face == faces[0], apply=apply)
+    document = undoer.undo(merge)
+    if apply:
+        assert document["outcome"] == "completed"
+        assert document["error"] is None
+        assert entry(document["restored"], "old_id", sources[0])["faces_restored"] == len(faces)
+    else:
+        assert document["outcome"] == "failed"
+        assert "HTTP 500" in document["error"]
+        assert "verification failed" in entry(document["failed"], "id", faces[0])["error"]
+
+
+@pytest.mark.parametrize("apply", [True, False])
+def test_a_create_answered_5xx_says_the_person_may_exist(
+    undoer: Undoer, monkeypatch: pytest.MonkeyPatch, apply: bool
+) -> None:
+    merge, sources = undoer.merged(1, 0)
+    answer_500(monkeypatch, "create_person", lambda _fields: True, apply=apply)
+    document = undoer.undo(merge)
+    assert document["outcome"] == "failed"
+    error = entry(document["failed"], "id", sources[0])["error"]
+    assert error.startswith("unverified: ")
+    assert "may have been created in Immich" in error
+
+
+@pytest.mark.parametrize("apply", [True, False])
+def test_a_holding_create_answered_5xx_says_it_may_exist(
+    undoer: Undoer, monkeypatch: pytest.MonkeyPatch, apply: bool
+) -> None:
+    merge, _ = undoer.merged(1, 2)
+    answer_500(monkeypatch, "create_person", lambda fields: fields.get("name") == HOLDING_NAME, apply=apply)
+    document = undoer.undo(merge)
+    assert document["outcome"] == "failed"
+    error = entry(document["failed"], "id", "holding")["error"]
+    assert error.startswith("unverified: ")
+    assert "may have been created in Immich" in error
+
+
+def test_a_refused_create_does_not_say_the_person_may_exist(undoer: Undoer) -> None:
+    merge, sources = undoer.merged(1, 0)
+    undoer.stub.person_fail_methods = {"POST"}
+    error = entry(undoer.undo(merge)["failed"], "id", sources[0])["error"]
+    assert "HTTP 400" in error
+    assert "unverified" not in error
+    assert "may have been created" not in error
+
+
+@pytest.mark.parametrize("apply", [True, False])
+def test_a_feature_face_write_answered_5xx_is_decided_by_the_re_read(
+    undoer: Undoer, monkeypatch: pytest.MonkeyPatch, apply: bool
+) -> None:
+    merge, sources = undoer.merged(1, 0)
+
+    def drop_cover(request: httpx.Request, _response: httpx.Response) -> None:
+        """Take away the cover the first face moved gives a person, so only the write can set the recorded one."""
+        if request.method == "PUT" and request.url.path.startswith("/api/faces/"):
+            undoer.library.people[request.url.path.rsplit("/", 1)[1]].feature_face_id = None
+
+    undoer.stub.after = drop_cover
+    answer_500(
+        monkeypatch,
+        "update_person",
+        lambda person, fields: person != undoer.anchor and "featureFaceAssetId" in fields,
+        apply=apply,
+    )
+    document = undoer.undo(merge)
+    restored = entry(document["restored"], "old_id", sources[0])
+    if apply:
+        assert document["outcome"] == "completed"
+        assert restored["feature_face"] == "restored"
+        assert document["failed"] == []
+    else:
+        assert document["outcome"] == "partial"
+        assert restored["feature_face"] == "failed"
+        assert entry(document["failed"], "kind", "feature_face")["error"] == (
+            "unverified: Immich answered HTTP 500: the feature face is not the recorded one"
+        )
+
+
+@pytest.mark.parametrize("apply", [True, False])
+def test_an_empty_person_delete_answered_5xx_is_decided_by_the_re_read(
+    undoer: Undoer, monkeypatch: pytest.MonkeyPatch, apply: bool
+) -> None:
+    library = undoer.library
+    merge, sources = undoer.merged(1, 0)
+    other = other_person(undoer, *sources)
+
+    def shuffle(request: httpx.Request, _response: httpx.Response) -> None:
+        if (request.method, request.url.path) == ("POST", "/api/people"):
+            for face in undoer.faces[sources[0]]:
+                library.face_person[face] = other
+
+    undoer.stub.after = shuffle
+    answer_500(monkeypatch, "delete_person", lambda _person: True, apply=apply)
+    document = undoer.undo(merge)
+    failed = [item for item in document["failed"] if item["kind"] == "person"]
+    if apply:
+        assert failed == []
+        assert entry(document["skipped"], "id", sources[0])["removed_id"] not in library.people
+        assert document["restored"] == []
+    else:
+        assert [item["id"] in library.people for item in failed] == [True]
+        assert failed[0]["error"].startswith("The person was created empty and not removed: unverified: ")
+        assert [item["new_id"] for item in document["restored"]] == [failed[0]["id"]]
+
+
+@pytest.mark.parametrize("apply", [True, False])
+def test_a_holding_delete_answered_5xx_is_decided_by_the_re_read(
+    undoer: Undoer, monkeypatch: pytest.MonkeyPatch, apply: bool
+) -> None:
+    merge, _ = undoer.merged(1, 2)
+    answer_500(monkeypatch, "delete_person", lambda _person: True, apply=apply)
+    document = undoer.undo(merge)
+    holding = document["holding"]
+    assert holding["deleted"] is apply
+    if apply:
+        assert document["outcome"] == "completed"
+        assert document["failed"] == []
+        assert document["done"]["loose_faces_released"] == 2
+    else:
+        assert document["outcome"] == "partial"
+        assert document["done"]["loose_faces_released"] == 0
+        assert entry(document["failed"], "id", holding["id"])["error"] == (
+            "unverified: Immich answered HTTP 500: the holding person still exists"
+        )
