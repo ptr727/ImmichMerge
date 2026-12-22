@@ -388,7 +388,9 @@ class StubImmich:
     fail_status: int = 500
     # Apply a PUT, then drop the connection before answering, as a read timeout would.
     drop_put_answer: bool = False
-    # Apply a PUT only when this is true; with drop_put_answer it models a write that never arrived.
+    # Apply a PUT, then answer it with this 5xx, as a proxy timeout would.
+    fail_put_answer: int | None = None
+    # Apply a PUT only when this is true; with either of the two above it models a write that never landed.
     apply_puts: bool = True
     # Become unreachable once a PUT has been answered, so the verifying re-read fails.
     unreachable_after_put: bool = False
@@ -526,6 +528,8 @@ class StubImmich:
                 self.unreachable = True
         if self.drop_put_answer:
             raise httpx.ReadTimeout("stub dropped the answer", request=request)
+        if self.fail_put_answer is not None:
+            return _error(self.fail_put_answer, "Internal server error")
         return response
 
     def _asset_route(self, request: httpx.Request, record: KeyRecord) -> httpx.Response | None:

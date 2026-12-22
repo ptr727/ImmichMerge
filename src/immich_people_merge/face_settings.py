@@ -567,17 +567,17 @@ def _write_scope(
             set_config_change_outcome(config_dir, change_id, outcome[:500])
         return [_result(spec, old, value, change_id, error, status) for spec, value, old, change_id in rows]
 
-    unanswered: str | None = None
+    unconfirmed: str | None = None
     try:
         if scope == "admin":
             client.update_admin_config(after)
         else:
             client.update_my_preferences(_partial(items))
     except ImmichError as error:
-        if error.status is not None:
+        if error.refused:
             return settle(f"refused: {error}", f"Immich refused the change: {error}")
-        # No answer arrived, so Immich may still have applied the write; the re-read below decides.
-        unanswered = str(error)
+        # With no answer or a 5xx, Immich may have applied the write; the re-read below decides.
+        unconfirmed = str(error)
     try:
         reread = _read_scope(scope, client)
     except ImmichError as error:
@@ -594,9 +594,9 @@ def _write_scope(
     )
     if sorted(changes, key=lambda change: str(change["path"])) == expected:
         return settle("verified", None)
-    if unanswered is not None and not changes:
+    if unconfirmed is not None and not changes:
         return settle(
-            f"not applied: {unanswered}", f"Immich did not answer, and the change is not applied: {unanswered}"
+            f"not applied: {unconfirmed}", f"Immich did not confirm the change, and it is not applied: {unconfirmed}"
         )
     # Only paths are kept for other fields, since Immich's config also holds secrets such as the SMTP password.
     own = {str(change["path"]) for change in expected}
