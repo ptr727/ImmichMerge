@@ -126,6 +126,43 @@ MIGRATIONS: list[str] = [
         UNIQUE (anchor_person_id, candidate_kind, candidate_id)
     );
     """,
+    """
+    CREATE TABLE duplicate_pairs (
+        first TEXT NOT NULL,
+        second TEXT NOT NULL,
+        source TEXT NOT NULL CHECK (source IN ('immich', 'clip')),
+        clip_score REAL NOT NULL,
+        first_width INTEGER NOT NULL,
+        first_height INTEGER NOT NULL,
+        second_width INTEGER NOT NULL,
+        second_height INTEGER NOT NULL,
+        verdicts_json TEXT NOT NULL,
+        engine_key TEXT NOT NULL,
+        scored_at TEXT NOT NULL,
+        PRIMARY KEY (first, second),
+        CHECK (first < second)
+    );
+    CREATE TABLE duplicate_answers (
+        first TEXT NOT NULL,
+        second TEXT NOT NULL,
+        answer TEXT NOT NULL CHECK (answer IN ('same', 'different', 'skip')),
+        answered_at TEXT NOT NULL,
+        source TEXT NOT NULL,
+        clip_score REAL NOT NULL,
+        first_width INTEGER NOT NULL,
+        first_height INTEGER NOT NULL,
+        second_width INTEGER NOT NULL,
+        second_height INTEGER NOT NULL,
+        verdicts_json TEXT NOT NULL,
+        engine_key TEXT NOT NULL,
+        PRIMARY KEY (first, second),
+        CHECK (first < second)
+    );
+    CREATE TABLE duplicate_seed (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        next_seed INTEGER NOT NULL
+    );
+    """,
 ]
 
 
@@ -1186,3 +1223,142 @@ def record_clip_check(
             conn.execute("ROLLBACK")
             raise
     return outcome
+
+
+@dataclass(frozen=True)
+class DuplicatePair:
+    """One judged pair, `first` sorting before `second`, with the engines' verdicts as the search wrote them."""
+
+    first: str
+    second: str
+    source: str
+    clip_score: float
+    first_size: tuple[int, int]
+    second_size: tuple[int, int]
+    verdicts_json: str
+    engine_key: str
+
+
+@dataclass(frozen=True)
+class DuplicateAnswer:
+    """The user's answer on a pair, with its own copy of the pair, so the answer outlives the pair's row."""
+
+    pair: DuplicatePair
+    answer: str
+
+
+_PAIR_COLUMNS = (
+    "first, second, source, clip_score, first_width, first_height, second_width, second_height, "
+    "verdicts_json, engine_key"
+)
+_PAIR_MARKS = ", ".join("?" * 10)
+
+
+def _pair(row: Sequence[Any]) -> DuplicatePair:
+    return DuplicatePair(row[0], row[1], row[2], row[3], (row[4], row[5]), (row[6], row[7]), row[8], row[9])
+
+
+def _pair_values(pair: DuplicatePair) -> tuple[Any, ...]:
+    return (
+        pair.first,
+        pair.second,
+        pair.source,
+        pair.clip_score,
+        *pair.first_size,
+        *pair.second_size,
+        pair.verdicts_json,
+        pair.engine_key,
+    )
+
+
+def store_duplicate_pair(config_dir: Path, pair: DuplicatePair) -> None:
+    """Add one judged pair, replacing a row of the same two assets."""
+    with closing(open_state(config_dir)) as conn, conn:
+        conn.execute(
+            f"INSERT OR REPLACE INTO duplicate_pairs ({_PAIR_COLUMNS}, scored_at) VALUES ({_PAIR_MARKS}, ?)",
+            (*_pair_values(pair), now()),
+        )
+
+
+def drop_stale_duplicate_pairs(config_dir: Path, engine_key: str) -> None:
+    """Remove every pair judged by other engines or versions, so their verdicts are never mixed with new ones."""
+    with closing(open_state(config_dir)) as conn, conn:
+        conn.execute("DELETE FROM duplicate_pairs WHERE engine_key <> ?", (engine_key,))
+
+
+def duplicate_pairs(config_dir: Path, engine_key: str) -> list[tuple[DuplicatePair, str | None]]:
+    """Every pair the given engines judged, with its answer, None while it waits."""
+    columns = ", ".join(f"p.{column}" for column in _PAIR_COLUMNS.split(", "))
+    with closing(open_state(config_dir)) as conn:
+        rows = conn.execute(
+            f"SELECT {columns}, a.answer FROM duplicate_pairs p "
+            "LEFT JOIN duplicate_answers a ON a.first = p.first AND a.second = p.second WHERE p.engine_key = ?",
+            (engine_key,),
+        ).fetchall()
+    return [(_pair(row), row[10]) for row in rows]
+
+
+def known_duplicate_pairs(config_dir: Path) -> set[tuple[str, str]]:
+    """Every pair that is queued or answered, a skipped one included."""
+    with closing(open_state(config_dir)) as conn:
+        rows = conn.execute(
+            "SELECT first, second FROM duplicate_pairs UNION SELECT first, second FROM duplicate_answers"
+        ).fetchall()
+    return {(str(row[0]), str(row[1])) for row in rows}
+
+
+def answer_duplicate_pair(config_dir: Path, first: str, second: str, answer: str) -> DuplicatePair | None:
+    """Store the answer on a queued or answered pair and return that pair, or None where the pair is not known."""
+    with closing(open_state(config_dir)) as conn:
+        _begin(conn)
+        try:
+            row = None
+            for table in ("duplicate_pairs", "duplicate_answers"):
+                row = conn.execute(
+                    f"SELECT {_PAIR_COLUMNS} FROM {table} WHERE first = ? AND second = ?", (first, second)
+                ).fetchone()
+                if row is not None:
+                    break
+            if row is None:
+                conn.execute("ROLLBACK")
+                return None
+            pair = _pair(row)
+            conn.execute(
+                f"INSERT OR REPLACE INTO duplicate_answers ({_PAIR_COLUMNS}, answer, answered_at) "
+                f"VALUES ({_PAIR_MARKS}, ?, ?)",
+                (*_pair_values(pair), answer, now()),
+            )
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+    return pair
+
+
+def duplicate_answers(config_dir: Path) -> list[DuplicateAnswer]:
+    """Every answer, by pair."""
+    with closing(open_state(config_dir)) as conn:
+        rows = conn.execute(f"SELECT {_PAIR_COLUMNS}, answer FROM duplicate_answers ORDER BY first, second").fetchall()
+    return [DuplicateAnswer(_pair(row), row[10]) for row in rows]
+
+
+def is_duplicate_asset(config_dir: Path, asset_id: str) -> bool:
+    """Whether a queued or answered pair holds the asset."""
+    with closing(open_state(config_dir)) as conn:
+        row = conn.execute(
+            "SELECT 1 FROM duplicate_pairs WHERE first = ?1 OR second = ?1 "
+            "UNION ALL SELECT 1 FROM duplicate_answers WHERE first = ?1 OR second = ?1 LIMIT 1",
+            (asset_id,),
+        ).fetchone()
+    return row is not None
+
+
+def take_duplicate_seed(config_dir: Path) -> int:
+    """The seed of this search, 0 the first time, and leave the next one for the search after it."""
+    with closing(open_state(config_dir)) as conn:
+        row = conn.execute(
+            "INSERT INTO duplicate_seed (id, next_seed) VALUES (1, 1) "
+            "ON CONFLICT (id) DO UPDATE SET next_seed = next_seed + 1 RETURNING next_seed - 1"
+        ).fetchone()
+        conn.commit()
+    return int(row[0])
