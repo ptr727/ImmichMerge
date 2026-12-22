@@ -1,4 +1,4 @@
-"""Groups of unnamed people who resemble each other, with no anchor person (docs/DESIGN.md section 5).
+"""Groups of unnamed people who resemble each other, with no anchor person (ARCHITECTURE.md section 5).
 
 Two people are linked when their closest pair of faces is within the distance cap, the measure the candidate engine
 uses. Linking runs over a copy of the eligible faces, so a run never holds the workbench lock while it computes.

@@ -1,4 +1,4 @@
-"""The CLIP detector's scan (docs/DESIGN.md section 14, CLIP Detector).
+"""The CLIP detector's scan (ARCHITECTURE.md section 14, CLIP Detector).
 
 It is a background thread with a stop flag, its own lock, and a state document held in memory.
 It is not a merge run, so training for many minutes never holds the slot that merges and applies need.

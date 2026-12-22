@@ -1,4 +1,4 @@
-# ImmichMerge Design and Implementation Plan
+# ImmichMerge Architecture
 
 ImmichMerge is a purpose-built, full-screen workbench for merging the people that Immich's face recognition over-splits.
 This document is the reference for implementers.
@@ -594,7 +594,7 @@ The slider and Immich's "Maximum recognition distance" setting then mean the sam
 
 ### Groups of Unnamed People
 
-Groups people who resemble each other with no anchor person ([#296](https://github.com/ptr727/ImmichMerge/issues/296)).
+Groups people who resemble each other with no anchor person ([#296][issue-296]).
 It lives in `grouping.py`.
 Immich clusters faces into people one at a time, so one stranger is often split into many unnamed people.
 This mode finds those splits, so the whole set merges in one action.
@@ -1800,21 +1800,21 @@ No other operating system is required.
 Each entry links its issue.
 Undo, persistent dismissals, and unnamed duplicate groups are built, and the others are planned.
 
-- **Undo for merges** ([#294](https://github.com/ptr727/ImmichMerge/issues/294)).
+- **Undo for merges** ([#294][issue-294]).
   Built in version 0.2, and described under Undo Flow in section 7.
-- **Persistent "not this person"** ([#295](https://github.com/ptr727/ImmichMerge/issues/295)).
+- **Persistent "not this person"** ([#295][issue-295]).
   Built, and described under Behavior Rules and Workbench Behavior Decisions in section 7.
   The pairs are stored in `state.db` by Immich id and hold both ways between two people.
-- **Unnamed duplicate groups** ([#296](https://github.com/ptr727/ImmichMerge/issues/296)).
+- **Unnamed duplicate groups** ([#296][issue-296]).
   A mode with no anchor that groups unnamed people resembling each other.
   A stranger split into many clusters is then merged, named, or hidden in one action.
   Built.
   The backend is described under Groups of Unnamed People in section 5, and the page under Groups Page in section 7.
-- **Remove wrong faces** ([#297](https://github.com/ptr727/ImmichMerge/issues/297)).
+- **Remove wrong faces** ([#297][issue-297]).
   Review a person's outlier faces and move them out.
-- **"Also close to" warning** ([#298](https://github.com/ptr727/ImmichMerge/issues/298)).
+- **"Also close to" warning** ([#298][issue-298]).
   Show when a candidate is nearly as close to another named person.
-- **Login through Immich** and multi-user support ([#299](https://github.com/ptr727/ImmichMerge/issues/299)).
+- **Login through Immich** and multi-user support ([#299][issue-299]).
 
 ## 11. Implementation Phases
 
@@ -2937,3 +2937,12 @@ The tab's routes other than the fixed list need no store either, since the tab c
 They need the database URL, the Immich URL, and the API key, and answer 503 naming the first one missing, in that order.
 A database or owner read that fails answers 502 with its reason.
 The routes live in their own router module, so `api` only includes it.
+
+<!-- Repo -->
+
+[issue-294]: https://github.com/ptr727/ImmichMerge/issues/294
+[issue-295]: https://github.com/ptr727/ImmichMerge/issues/295
+[issue-296]: https://github.com/ptr727/ImmichMerge/issues/296
+[issue-297]: https://github.com/ptr727/ImmichMerge/issues/297
+[issue-298]: https://github.com/ptr727/ImmichMerge/issues/298
+[issue-299]: https://github.com/ptr727/ImmichMerge/issues/299

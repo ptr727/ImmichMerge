@@ -1,5 +1,5 @@
 // The Orientation tab's bulk accept: the CLIP scan's proposed turns at or above a threshold the user sets
-// (docs/DESIGN.md section 14, Review).
+// (ARCHITECTURE.md section 14, Review).
 import { useEffect, useRef, useState } from "react";
 import { getJson, isAbort, messageOf, suspectsUrl } from "./api";
 import Busy from "./Busy";

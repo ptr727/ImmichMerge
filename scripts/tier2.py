@@ -7,7 +7,7 @@ A project name is unique per run and every Compose command
 names it, so no other container, network, or volume is ever touched.
 
 Every wait is bounded and ends in one of three outcomes: met, timed out, or the check itself failing.
-`--help` lists the options. The sections of docs/DESIGN.md section 8 "Tier 2" describe the procedure.
+`--help` lists the options. The sections of ARCHITECTURE.md section 8 "Tier 2" describe the procedure.
 """
 
 import argparse

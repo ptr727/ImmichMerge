@@ -1,4 +1,4 @@
-// The Orientation tab's apply and undo confirmations, and the panel that follows their run (docs/DESIGN.md section 14, Apply).
+// The Orientation tab's apply and undo confirmations, and the panel that follows their run (ARCHITECTURE.md section 14, Apply).
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, immichLink, messageOf, postJson, readCurrentRun, suspectImageUrl } from "./api";
 import { TILE, TileBadge, TileSheet } from "./ContactSheet";
