@@ -8,12 +8,18 @@ Environment, read as the tool itself reads it:
 
 `--pairs` is a JSON Lines file, one pair per line:
   {"first": "<asset id>", "second": "<asset id>", "category": "<category>"}
-The category is one of identical, resized, graded, rotated, or control. A control pair is two different photos.
+The category is one of identical, resized, graded, cropped, rotated, unaligned, or control.
+A control pair is two different photos, and an unaligned one is a copy the alignment engine could not measure.
 One mislabeled control sets every cutoff, so `--scores` writes each pair's scores for finding it.
 
 A stored CLIP vector is read only for the key owner's image on the timeline that has one and has no Immich edit.
 An archived, hidden, locked, or trashed asset is left out, and so is a video, a live photo, a GIF, or an SVG.
 An image with no recorded dimensions is left out too. A pair holding a left out asset is not scored.
+
+The `alignment` engine of `immich_merge.duplicate_engines` is scored in a second pass over the pairs.
+It fetches each pair's previews again, so no more than two pictures are held at once.
+A pair that pass cannot fetch is left out of every method.
+Pairs that alignment itself labeled, as the set measured on 2026-12-22 was, cannot test it.
 
 `--model` adds a copy detection model, run through OpenVINO, which the project does not depend on:
   uv run --with openvino python scripts/duplicate_bench.py --pairs pairs.jsonl --model sscd=model.onnx
@@ -28,7 +34,7 @@ import importlib
 import json
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -41,16 +47,26 @@ from immich_merge import interrupt
 from immich_merge.clip_detector import cosine_rows, normalize_rows
 from immich_merge.clip_scan import SKIP_RUN_LIMIT
 from immich_merge.config import load_environment
+from immich_merge.duplicate_engines import (
+    CATEGORIES,
+    CATEGORY_ENGINE,
+    CONTROL,
+    ENGINES,
+    TURN_VIEWS,
+    color_difference,
+    color_square,
+    correlation,
+)
 from immich_merge.immich_client import ImmichClient, ImmichError, check_uuid
 from immich_merge.media import CLOCKWISE, decode_rgb
 from immich_merge.orientation import COMPARE_EDGE, gray_square
 from immich_merge.postgres_source import SmartSearchReads
 
-CATEGORIES = ("identical", "resized", "graded", "rotated", "control")
-CONTROL = "control"
 UNGRADED = ("identical", "resized", "rotated")
 """The copies that keep their colors, which is what a graded copy's color difference is set against."""
 VERIFIED_METHODS = ("hash", "signature", "mean")
+ENGINE_METHODS = (CATEGORY_ENGINE,)
+"""The duplicate engines scored beside the pixel methods, which `score_engines` adds to each pair."""
 FLOORS = (0.70, 0.80, 0.85, 0.90, 0.95)
 FEW_PAIRS = 30
 FEW_CONTROLS = 100
@@ -167,10 +183,6 @@ def load_pairs(path: Path) -> list[Pair]:
     return pairs
 
 
-def color_square(image: Image.Image) -> Array:
-    return np.asarray(image.convert("RGB").resize((SIDE, SIDE), Image.Resampling.BOX), dtype=np.float32)
-
-
 def perceptual_hash(signature: Array) -> NDArray[np.bool_]:
     """The bits of the low 8x8 DCT block against their median, the DC term left out of both."""
     index = np.arange(SIDE)
@@ -182,19 +194,6 @@ def perceptual_hash(signature: Array) -> NDArray[np.bool_]:
 
 def hash_similarity(first: NDArray[np.bool_], second: NDArray[np.bool_]) -> float:
     return float(1.0 - np.mean(first != second))
-
-
-def correlation(first: Array, second: Array) -> float:
-    """The Pearson correlation of two signatures, 0 where either is uniform, which has none."""
-    if np.ptp(first) == 0 or np.ptp(second) == 0:
-        return 0.0
-    a = first.astype(np.float64).ravel() - float(first.mean(dtype=np.float64))
-    b = second.astype(np.float64).ravel() - float(second.mean(dtype=np.float64))
-    return float(np.clip(a @ b / np.sqrt((a @ a) * (b @ b)), -1.0, 1.0))
-
-
-def color_difference(first: Array, second: Array) -> float:
-    return float(np.mean(np.abs(first - second)) / 255.0)
 
 
 def turned(image: Image.Image) -> list[Image.Image]:
@@ -280,10 +279,6 @@ def extract(image: Image.Image, clip: Array, encoders: Mapping[str, Encoder]) ->
     )
 
 
-TURN_VIEWS = ((0, 0), (1, 0), (2, 0), (3, 0), (0, 1), (0, 2), (0, 3))
-"""The quarter turns of the first and the second image that a pair is compared at."""
-
-
 def score_pair(pair: Pair, first: Features, second: Features) -> PairScores:
     """Every method's score, each the best over the turns of either image against the other as it is.
 
@@ -349,6 +344,36 @@ def collect(
     return features, skipped
 
 
+def score_engines(rows: Sequence[PairScores], fetch: Callable[[str], bytes]) -> tuple[list[PairScores], dict[str, int]]:
+    """Each pair with the engines' scores added, and how many were left out for each reason.
+
+    The two ids are compared in order, as the app compares them, whatever order the file lists them in.
+    It ends the run as `collect` does.
+    """
+    scored: list[PairScores] = []
+    skipped: dict[str, int] = {}
+    in_a_row = 0
+    for row in rows:
+        try:
+            first, second = (decode_rgb(fetch(asset_id)) for asset_id in sorted((row.pair.first, row.pair.second)))
+        except ImmichError as error:
+            if error.status is None:
+                raise RunEndedError(f"Immich failed: {error}") from error
+            reason = "immich refused the preview"
+        except OSError, ValueError, Image.DecompressionBombError:
+            reason = "undecodable preview"
+        else:
+            found = {name: ENGINES[name].compare(first, second).score for name in ENGINE_METHODS}
+            scored.append(replace(row, scores={**row.scores, **found}))
+            in_a_row = 0
+            continue
+        skipped[reason] = skipped.get(reason, 0) + 1
+        in_a_row += 1
+        if in_a_row >= SKIP_RUN_LIMIT:
+            raise RunEndedError(f"{SKIP_RUN_LIMIT} pairs in a row failed, so the run ends")
+    return scored, skipped
+
+
 def catch(rows: Sequence[PairScores], method: str, floor: float | None = None) -> Catch:
     """The cutoff is the highest score of a control at or above the CLIP floor, and a pair is caught strictly above it.
 
@@ -402,7 +427,7 @@ def _catch_cells(result: Catch, *, mark_few: bool = False) -> list[str]:
     return [cutoff, *(_share(result.shares[category]) for category in CATEGORIES)]
 
 
-def render(rows: Sequence[PairScores], models: Sequence[str] = ()) -> str:
+def render(rows: Sequence[PairScores], models: Sequence[str] = (), engines: Sequence[str] = ()) -> str:
     """The Markdown report. It holds rates and cutoffs only, with no count and nothing naming an asset or a file."""
     out = ["# Duplicate photo benchmark report", ""]
     out += [
@@ -420,7 +445,11 @@ def render(rows: Sequence[PairScores], models: Sequence[str] = ()) -> str:
     out += _table(["method", "cutoff", *CATEGORIES], [["clip", *_catch_cells(catch(rows, "clip"))]])
     out += ["## Verified Methods", ""]
     out += ["A pair under the CLIP floor counts as missed, and only controls at or above it set the cutoff.", ""]
-    verified = [(method, floor, catch(rows, method, floor)) for method in VERIFIED_METHODS for floor in (None, *FLOORS)]
+    verified = [
+        (method, floor, catch(rows, method, floor))
+        for method in (*VERIFIED_METHODS, *engines)
+        for floor in (None, *FLOORS)
+    ]
     out += _table(
         ["method", "CLIP floor", "cutoff", *CATEGORIES],
         [
@@ -457,9 +486,8 @@ def render(rows: Sequence[PairScores], models: Sequence[str] = ()) -> str:
     return "\n".join(out) + "\n"
 
 
-def write_scores(path: Path, rows: Sequence[PairScores], models: Sequence[str]) -> None:
+def write_scores(path: Path, rows: Sequence[PairScores], methods: Sequence[str]) -> None:
     """A CSV of every pair's scores with its ids."""
-    methods = ["clip", *VERIFIED_METHODS, *models]
 
     def write(target: Path) -> None:
         with target.open("w", encoding="utf-8", newline="") as handle:
@@ -543,36 +571,39 @@ def run(args: argparse.Namespace) -> int:
                 print(f"{done}/{total} assets", file=sys.stderr)
 
         ids = list(dict.fromkeys(asset_id for pair in pairs for asset_id in (pair.first, pair.second)))
+
+        def fetch(asset_id: str) -> bytes:
+            return user.asset_image(asset_id, "preview", edited=True).content
+
         try:
-            features, skipped = collect(
-                ids,
-                stored_of,
-                lambda asset_id: user.asset_image(asset_id, "preview", edited=True).content,
-                encoders,
-                progress,
+            features, skipped = collect(ids, stored_of, fetch, encoders, progress)
+            rows, unscored = score_engines(
+                [
+                    score_pair(pair, features[pair.first], features[pair.second])
+                    for pair in pairs
+                    if pair.first in features and pair.second in features
+                ],
+                fetch,
             )
         except RunEndedError as error:
             print(str(error), file=sys.stderr)
             return 1
     finally:
         user.close()
-    rows = [
-        score_pair(pair, features[pair.first], features[pair.second])
-        for pair in pairs
-        if pair.first in features and pair.second in features
-    ]
     skipped_text = ", ".join(f"{reason} {count}" for reason, count in sorted(skipped.items())) or "none"
     print(f"Assets: {len(ids)} listed, {len(features)} used, skipped: {skipped_text}", file=sys.stderr)
+    if unscored:
+        print(f"Pairs left out: {', '.join(f'{r} {n}' for r, n in sorted(unscored.items()))}", file=sys.stderr)
     for category in CATEGORIES:
         listed = sum(pair.category == category for pair in pairs)
         used = sum(row.pair.category == category for row in rows)
         print(f"Pairs, {category}: {listed} listed, {used} used", file=sys.stderr)
     if args.scores:
-        write_scores(args.scores, rows, models)
+        write_scores(args.scores, rows, ["clip", *VERIFIED_METHODS, *ENGINE_METHODS, *models])
     if not any(row.pair.category == CONTROL for row in rows):
         print("No control pair was usable, so there is no cutoff to set and no report", file=sys.stderr)
         return 1
-    report = render(rows, models)
+    report = render(rows, models, ENGINE_METHODS)
     if args.out:
         write_report(args.out, report)
     else:
