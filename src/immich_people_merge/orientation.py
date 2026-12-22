@@ -1204,31 +1204,31 @@ def _sha256(image: ImageBytes) -> str:
 def _write(client: OrientationClient, asset_id: str, before: Edits, after: Edits) -> tuple[str, str | None]:
     """Steps 6 to 8: send the after list, re-read the edits, and judge the outcome as a settings write does.
 
-    An error Immich answered is `refused` with its reason.
-    A write with no answer is judged by the re-read, since Immich may have applied it.
+    A 4xx answer is `refused` with its reason.
+    A write with no answer or a 5xx is judged by the re-read, since Immich may have applied it.
     It is `verified` where it did, and `not applied` where the edits are still the before list.
     A re-read that fails is `unknown`, and one that shows any other list is `mismatch`.
     """
-    unanswered: str | None = None
+    unconfirmed: str | None = None
     try:
         if after:
             client.replace_asset_edits(asset_id, after)
         else:
             client.delete_asset_edits(asset_id)
     except ImmichError as error:
-        if error.status is not None:
+        if error.refused:
             return "refused", str(error)
-        unanswered = str(error)
+        unconfirmed = str(error)
     try:
         reread = edit_actions(client.asset_edits(asset_id))
     except ImmichError as error:
-        prefix = "" if unanswered is None else f"{unanswered}, then "
+        prefix = "" if unconfirmed is None else f"{unconfirmed}, then "
         return "unknown", f"{prefix}re-reading its edits failed: {error}"
     found = edits_fingerprint(reread)
     if found == edits_fingerprint(after):
         return "verified", None
-    if unanswered is not None and found == edits_fingerprint(before):
-        return "not applied", unanswered
+    if unconfirmed is not None and found == edits_fingerprint(before):
+        return "not applied", unconfirmed
     return "mismatch", f"Immich holds {json.dumps(reread)[:300]}"
 
 

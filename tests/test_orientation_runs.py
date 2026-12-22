@@ -222,6 +222,10 @@ class FakeEdits:
     [
         (None, ROTATE_90, "verified"),
         (ImmichError("Immich answered HTTP 400: panorama", 400), [], "refused"),
+        (ImmichError("Immich answered HTTP 499: closed", 499), ROTATE_90, "refused"),
+        (ImmichError("Immich answered HTTP 500: error", 500), ROTATE_90, "verified"),
+        (ImmichError("Immich answered HTTP 502: error", 502), [], "not applied"),
+        (ImmichError("Immich answered HTTP 504: error", 504), [rotate(180)], "mismatch"),
         (ImmichError("Immich is unreachable: ReadTimeout"), ROTATE_90, "verified"),
         (ImmichError("Immich is unreachable: ReadTimeout"), [], "not applied"),
         (None, ImmichError("Immich is unreachable: ConnectError"), "unknown"),
@@ -235,6 +239,40 @@ def test_a_write_is_judged_as_a_settings_write_is(
     found, detail = write_edits(FakeEdits(write, reread), A, [], ROTATE_90)
     assert found == outcome
     assert (detail is None) == (outcome == "verified")
+
+
+def test_an_apply_and_undo_that_land_behind_a_5xx_are_verified(tmp_path: Path) -> None:
+    stub = make_stub()
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        response = stub.handle(request)
+        return httpx.Response(500, json={"message": "error"}) if request.method in ("PUT", "DELETE") else response
+
+    harness = Harness(tmp_path, stub, httpx.MockTransport(handle))
+    harness.suspect(A, turn=180)
+    assert only(harness.apply(A))["outcome"] == "verified"
+    assert only(harness.undo(A))["outcome"] == "verified"
+    assert stub.assets[A].edits == []
+    assert [change.outcome for change in harness.changes(A)] == ["verified", "verified"]
+
+
+@pytest.mark.parametrize("action", ["apply", "undo"])
+def test_an_edit_write_answered_with_a_5xx_that_never_landed_is_not_applied(tmp_path: Path, action: str) -> None:
+    stub = make_stub()
+    failing = False
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if failing and request.method in ("PUT", "DELETE"):
+            return httpx.Response(500, json={"message": "error"})
+        return stub.handle(request)
+
+    harness = Harness(tmp_path, stub, httpx.MockTransport(handle))
+    harness.suspect(A, turn=180)
+    if action == "undo":
+        harness.apply(A)
+    failing = True
+    item = only(harness.apply(A) if action == "apply" else harness.undo(A))
+    assert item["outcome"] == "not applied"
 
 
 def test_a_stub_apply_journals_before_it_sends_and_verifies_by_re_reading(tmp_path: Path) -> None:

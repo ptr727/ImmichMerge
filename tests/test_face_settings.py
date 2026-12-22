@@ -484,6 +484,31 @@ def test_unanswered_put_that_never_landed_is_not_called_refused(tmp_path: Path) 
     assert outcome.startswith("not applied: Immich is unreachable: ReadTimeout")
 
 
+@pytest.mark.parametrize(("key", "value"), [(MAX_DISTANCE, 0.35), (USER_KEY, 1)])
+def test_a_put_answered_with_a_5xx_that_landed_is_verified(tmp_path: Path, key: str, value: object) -> None:
+    stub = make_stub()
+    stub.fail_put_answer = 500
+    client, config_dir = make_app(tmp_path, stub)
+    assert apply_once(client, key, value)["status"] == "verified"
+    assert journal(config_dir) == [(key, "verified")]
+
+
+@pytest.mark.parametrize(("key", "value"), [(MAX_DISTANCE, 0.35), (USER_KEY, 1)])
+def test_a_put_answered_with_a_5xx_that_never_landed_is_not_called_refused(
+    tmp_path: Path, key: str, value: object
+) -> None:
+    stub = make_stub()
+    stub.fail_put_answer = 500
+    stub.apply_puts = False
+    client, config_dir = make_app(tmp_path, stub)
+    result = apply_once(client, key, value)
+    assert result["status"] == "failed"
+    assert "did not confirm the change, and it is not applied" in result["error"]
+    [(_path, outcome)] = journal(config_dir)
+    assert outcome.startswith("not applied: ")
+    assert "500" in outcome
+
+
 def test_failed_reread_after_a_write_is_recorded_as_unknown(tmp_path: Path) -> None:
     stub = make_stub()
     stub.unreachable_after_put = True
