@@ -164,6 +164,22 @@ Check those in Immich before merging them again.
   The database role needs `SELECT` on `smart_search`, beside the grants the README lists, `asset_edit` among them.
   `--classifier` also scores a classifier file from `scripts/turn_classifier.py` on the same held-out photos, and reports whether it meets the match bar.
   It then needs `--revision`, the model files the service runs, and the report says where the classifier was trained on others.
+- **`scripts/duplicate_bench.py`** scores how well each method finds copies of one photo on a real library, run as `uv run python scripts/duplicate_bench.py --pairs "<file>"`.
+  It writes nothing to Immich.
+  It needs `IMMICH_URL`, an API key, and `DATABASE_URL`, with no admin key and no machine-learning service.
+  The database role needs `SELECT` on `smart_search`, beside the grants the README lists, `asset_edit` among them.
+  `--pairs` is a JSON Lines file of labeled pairs, each line `{"first": "<asset id>", "second": "<asset id>", "category": "<category>"}`.
+  The category is `identical`, `resized`, `graded`, `rotated`, or `control`, where a control is two different photos.
+  The highest control score is each method's cutoff, so one mislabeled control sets it.
+  A stored CLIP vector is read only for the key owner's image on the timeline that has one and has no Immich edit.
+  An archived, hidden, locked, or trashed asset is left out, and so is a video, a live photo, a GIF, or an SVG.
+  An image with no recorded dimensions is left out too.
+  A pair holding a left out asset is not scored.
+  The report holds rates and cutoffs only, and the counts go to standard error.
+  `--scores` writes every pair's scores with its asset ids, so keep that file outside the repository.
+  `--model sscd=<path>` or `--model dinov2=<path>` also scores a model file, OpenVINO IR `.xml` or `.onnx`, on the CPU.
+  The project does not depend on OpenVINO, so add it for the run with `uv run --with openvino`.
+  The model's first output must be one vector per image.
 - **`scripts/turn_classifier.py`** trains a turn classifier on public Open Images photos and scores it, run as `uv run python scripts/turn_classifier.py`.
   Its commands are `select`, `encode`, `train`, and `compare`, in the order a run uses them.
   `select` reads the `images-with-rotation` metadata files, which are downloaded by hand from the Open Images site.
@@ -185,7 +201,7 @@ Each script and `frontend/e2e/run.sh` lists its options with `--help`.
 - `tests/` holds the pytest suite, the stub Immich, and the synthetic corpus generator, none of which the image holds.
 - `tests/tier2/` holds the Tier 2 suite, its Compose files, its version list, and its corpus manifest.
 - `frontend/e2e/` holds the Playwright specs and `run.sh`.
-- `scripts/` holds the Tier 2 driver, the corpus fetch, the candidate benchmark, the CLIP spike, and the turn classifier training.
+- `scripts/` holds the Tier 2 driver, the corpus fetch, the candidate benchmark, the CLIP spike, the duplicate photo benchmark, and the turn classifier training.
 - `Docker/` holds the Dockerfile, the example `compose.yml`, and the Docker Hub README.
 - `docs/DESIGN.md` is the design, and the README's Configuration section documents the tool's configuration.
 
@@ -225,6 +241,8 @@ Each untrusted input below names the check it gets where it enters, or says it g
 - **The Open Images photos and metadata files are untrusted downloads.**
   `scripts/turn_classifier.py` skips a photo that Pillow cannot decode, and Immich's service decodes only the PNG it makes.
   It takes a metadata row only with the expected license and a quarter turn, and reads a photo list only with plain ids.
+- **A model file given to `scripts/duplicate_bench.py --model` is an untrusted download.**
+  OpenVINO parses it, with no hash or other check of its own.
 
 The rest is trusted, so it is guarded only against a realistic mistake that would fail silently or destructively.
 
@@ -241,6 +259,8 @@ The rest is trusted, so it is guarded only against a realistic mistake that woul
 - **`state.db` and the face crop cache** are written only by the tool, from values checked where they entered.
   The person names the merge journal keeps stay untrusted display data, as above.
   A cache key is built from a face store id, its crop plan, and a crop size the route accepts only from `FACE_SIZES`.
+- **The pair file of `scripts/duplicate_bench.py`** is written by whoever runs it.
+  A line that is not a labeled pair of two asset ids stops the run.
 - **Repository content**, including `tests/tier2/versions.json`, `tests/tier2/corpus.json`, and the arguments a developer passes to the scripts.
 
 ### Consolidated Primitives

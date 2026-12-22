@@ -347,7 +347,7 @@ def busy_queues(queues: list[dict[str, Any]]) -> list[str]:
     return [row["name"] for row in queue_rows(queues, BUSY_QUEUES) if row["running"] or row["name"] in held]
 
 
-def _gray_square(image: Image.Image) -> NDArray[np.float32]:
+def gray_square(image: Image.Image) -> NDArray[np.float32]:
     return np.asarray(image.convert("L").resize((COMPARE_EDGE, COMPARE_EDGE), Image.Resampling.BOX), dtype=np.float32)
 
 
@@ -359,9 +359,9 @@ def duplicate_turn(copy: Image.Image, other: Image.Image) -> tuple[int, float] |
     Where both turns differ equally, both zero included as for two uniform images, neither is better.
     That proposes no turn, rather than dividing by zero or guessing.
     """
-    target = _gray_square(other)
+    target = gray_square(other)
     differences = {
-        turn: float(np.mean(np.abs(_gray_square(copy.transpose(CLOCKWISE[turn])) - target))) for turn in (90, 270)
+        turn: float(np.mean(np.abs(gray_square(copy.transpose(CLOCKWISE[turn])) - target))) for turn in (90, 270)
     }
     better, worse = sorted(differences, key=lambda turn: differences[turn])
     if differences[worse] == differences[better]:
