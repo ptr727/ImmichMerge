@@ -1022,6 +1022,7 @@ It starts no job, since every follow-up in the table above is a library-wide run
   The anchor is the `anchor` query of that hash, with the preset in `mode` (see "People Browser").
   Without an anchor the same page shows the people browser.
   Groups lives at `#/groups`, right after the workbench in the navigation (Groups Page below).
+  Duplicates lives at `#/duplicates`, right after Orientation (section 15).
   Status lives at `#/status` and Settings at `#/settings`.
   The Orientation tab lives at `#/orientation` (section 14).
   A Settings page holds the Face Settings explorer (section 6) and the tool's own settings.
@@ -1075,6 +1076,8 @@ It starts no job, since every follow-up in the table above is a library-wide run
 | M | Open the merge confirmation |
 | Esc | Close, else clear the selection, else return to the people browser |
 | ? | Shortcut help |
+
+The Duplicates page has keys of its own, listed under Page in section 15.
 
 In the people browser the arrows move focus over the cards.
 There Enter or a click adds faces, `U` tags unknown faces, `/` focuses the search, and `?` shows help.
@@ -1661,6 +1664,8 @@ Its output is generated at test time rather than committed.
   `--merge-delay` slows each merge call and each edit write.
   `--merge-fail-positions` fails the people at the given 1-based positions of the candidate list of the first anchor in `/api/people`.
   That lets progress and partial-failure states be captured.
+  It also seeds pairs of photos with chosen CLIP embeddings for the Duplicates page, one of them a crop on which the engines disagree.
+  It passes those embeddings as `duplicate_reads`, so the CLIP scan stays unconfigured there.
 - **Covers:** engine exactness against brute force, exemplar-path recall, and chunking and verification.
   It also covers partial failure, stale-response races, the settings write flow, and every browser test in section 9.
 
@@ -1782,6 +1787,7 @@ No other operating system is required.
   Never capture an image wider or taller than 3,000 pixels, since the agent's image reader rejects it.
   The agent opens each screenshot with its image-capable file reader, critiques it against section 7, and iterates.
 - **States to capture:** startup indexing, populated grid, slider at three positions, inspector, lightbox zoomed, and selection.
+  Also capture the Duplicates page empty, with a pair, after an answer, on a revisit, and with its shortcut help.
   Also capture confirmation, progress, partial-failure report, empty, error, and the Settings and Status pages, in both themes.
 - **Assertions, not just pictures:**
   - Dragging the slider issues no candidate request, and the card count never reaches zero mid-drag.
@@ -2950,7 +2956,6 @@ The routes live in their own router module, so `api` only includes it.
 
 The tool proposes pairs of photos that may be copies of one another, and records what the user says of each.
 It deletes and merges nothing, and it writes nothing to Immich, so it takes no merge gate and no dry run.
-There is no page for it yet.
 The answers label pairs for the benchmark in `scripts/duplicate_bench.py`.
 
 ### Candidates
@@ -3035,6 +3040,32 @@ A pair whose preview is refused or cannot be decoded is counted by reason, and 1
 A failure of Immich with no HTTP status ends it at once.
 A missing setting, database, table, or grant is the run's error.
 
+### Page
+
+The page lives at `#/duplicates`, and `DuplicatesPage.tsx` draws it.
+Its top strip holds Find pairs, Stop, the progress, the counts, and Export.
+Export is disabled with its reason while `exportable` is 0.
+
+The two photos are the edited previews the engines judged, in two frames of equal size, stacked on a narrow window.
+Each frame shows the recorded size and, where an external URL is set, a link to the photo in Immich.
+Nothing on the page tells an engine's opinion, a score, a source, or a stratum before the answer.
+
+One view, a scale and a relative middle point, places both pictures, so zooming or panning one moves the other to the same relative place.
+The wheel zooms at the pointer, a drag or the arrow keys pan, and `Z` toggles between fit and 3 times.
+The next pair starts fitted, and its pictures are loaded ahead.
+
+`S` answers same, `D` different, `K` skips, and `B` goes back.
+A key is ignored with a modifier, on auto-repeat, in an input, and under a dialog.
+One answer is saved at a time, and a second press during it does nothing.
+Same and different wait until both pictures have loaded, so no pair is answered unseen, while skip does not.
+A failed save keeps the pair on screen with the error.
+After a save the strip under the pair shows the answer, the category, and each engine's outcome and score, in a live region.
+
+Back reopens an earlier pair with its answer marked, and says first what a change does to the export.
+Answering it the same way again sends nothing.
+The app holds the queue and the answered trail, so the place outlives a visit to another page, and a reload drops it.
+The pair on screen stays first when the queue is read again.
+
 ### State and Routes
 
 Migration 8 adds three tables to `state.db`.
@@ -3050,7 +3081,7 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only, and al
 
 | Route | Answer |
 | --- | --- |
-| `GET /api/duplicates` | `{run, state, done, total, skipped, error, same, different, skip, revised, waiting}`. `state` is `idle`, `running`, `finished`, `stopped`, or `failed`, and `skipped` counts failed pairs by reason |
+| `GET /api/duplicates` | `{run, state, done, total, skipped, error, same, different, skip, revised, exportable, waiting}`. `state` is `idle`, `running`, `finished`, `stopped`, or `failed`, `skipped` counts failed pairs by reason, and `exportable` counts the answers the export would hold |
 | `POST /api/duplicates/find` | `{}` starts a search and answers 202 with that document. 409 while one runs |
 | `POST /api/duplicates/stop` | `{}` asks the search to stop and answers the document. 409 where none runs |
 | `GET /api/duplicates/queue?limit=` | `{pairs}`, each `{first, second, first_size, second_size}`, `limit` 1 to 200 with a default of 20 |
