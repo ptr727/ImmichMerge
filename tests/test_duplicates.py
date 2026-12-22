@@ -1,0 +1,545 @@
+"""The duplicate search, its candidates, its queue and answers, and the `/api/duplicates` routes."""
+
+import importlib
+import json
+import sqlite3
+import threading
+from collections.abc import Mapping, Sequence
+from contextlib import closing
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+import stub_server
+from fake_reads import FakeReads
+from fastapi.testclient import TestClient
+from numpy.typing import NDArray
+from PIL import Image
+from stub_immich import KeyRecord, StubAsset, StubImmich
+from support import KEY, make_env, wait_for
+from test_clip_scan import FakeImages, asset_id, png
+from test_duplicate_engines import graded, textured_scene
+
+from immich_merge import duplicates, state
+from immich_merge.api import NO_DATABASE_URL, Dependencies, create_app
+from immich_merge.config import SettingsStore
+from immich_merge.duplicate_engines import ENGINES, Verdict
+from immich_merge.duplicates import DuplicateEnvironment, Duplicates
+from immich_merge.immich_client import ImmichClient, ImmichError
+from immich_merge.immich_schema import SMART_SEARCH_MISSING, SMART_SEARCH_NOT_GRANTED, DatabaseStatus
+from immich_merge.orientation import DuplicateImage, SuspectError
+from immich_merge.postgres_source import EmbeddingChunk
+from immich_merge.state import MIGRATIONS, DuplicatePair, open_state
+from immich_merge.workbench import Workbench
+
+DIMENSION = 64
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def unit(*values: tuple[int, float]) -> NDArray[np.float32]:
+    vector = np.zeros(DIMENSION, dtype=np.float32)
+    for index, value in values:
+        vector[index] = value
+    return vector
+
+
+def random_vectors(count: int, dimension: int = 256) -> dict[str, NDArray[np.float32]]:
+    rows = np.random.default_rng(1).normal(size=(count, dimension)).astype(np.float32)
+    return {asset_id(n + 1): row for n, row in enumerate(rows)}
+
+
+class FakeEngine:
+    """An engine that answers at once, with `outcome` chosen per call."""
+
+    def __init__(self, name: str = "alignment", version: int = 1) -> None:
+        self.name = name
+        self.version = version
+        self.calls = 0
+        self.outcome: Any = "same"
+        self.release = threading.Event()
+        self.release.set()
+        self.reached = threading.Event()
+
+    def compare(self, first: Image.Image, second: Image.Image) -> Verdict:
+        del first, second
+        self.calls += 1
+        self.reached.set()
+        assert self.release.wait(10)
+        return Verdict(self.outcome, 0.5, None, {"inliers": 0.0, "tiles": 0.0})
+
+
+PREVIEW = png(textured_scene(1, 64, 48))
+
+
+class Library:
+    """Assets with chosen vectors and duplicate groups, and a search over them with one instant engine.
+
+    It creates `state.db` first, as the app does at startup, so no search meets one that is not there yet.
+    """
+
+    def __init__(
+        self,
+        config_dir: Path,
+        vectors: Mapping[str, NDArray[np.float32]],
+        groups: Mapping[str, str] | None = None,
+        engines: Sequence[FakeEngine] | None = None,
+    ) -> None:
+        held = groups or {}
+        self.config_dir = config_dir
+        open_state(config_dir).close()
+        self.reads = FakeReads(dict(vectors))
+        self.stub = StubImmich(
+            assets={asset: StubAsset(size=(64, 48), duplicate_id=held.get(asset)) for asset in vectors}
+        )
+        self.images = FakeImages({asset: PREVIEW for asset in vectors})
+        self.engines = {engine.name: engine for engine in engines or [FakeEngine()]}
+        self.search = self.build()
+
+    def build(self) -> Duplicates:
+        environment = DuplicateEnvironment(self.reads, self.stub.suspect_reads(), lambda: self.images)
+        return Duplicates(self.config_dir, environment, "not configured", self.engines)
+
+    def run(self) -> dict[str, Any]:
+        self.search.find()
+        self.search.join(60)
+        return self.search.document()
+
+    def pairs(self) -> list[DuplicatePair]:
+        return [pair for pair, _ in state.duplicate_pairs(self.config_dir, duplicates.engine_key(self.engines))]
+
+
+def twins(cosines: Sequence[float]) -> dict[str, NDArray[np.float32]]:
+    """One pair of assets for each cosine, orthogonal to every other pair."""
+    vectors: dict[str, NDArray[np.float32]] = {}
+    for n, cosine in enumerate(cosines):
+        vectors[asset_id(2 * n + 1)] = unit((2 * n, 1.0))
+        vectors[asset_id(2 * n + 2)] = unit((2 * n, cosine), (2 * n + 1, float(np.sqrt(1 - cosine**2))))
+    return vectors
+
+
+def key(one: int, other: int) -> tuple[str, str]:
+    return duplicates.pair_key(asset_id(one), asset_id(other))
+
+
+@pytest.mark.parametrize(
+    ("available", "total", "taken"),
+    [
+        ([100, 100, 100, 100], 40, [10, 10, 10, 10]),
+        ([100, 1, 100, 100], 40, [13, 1, 13, 13]),
+        ([0, 0, 2, 100], 40, [0, 0, 2, 38]),
+        ([1, 1, 1, 1], 40, [1, 1, 1, 1]),
+        ([5, 5, 5, 5], 0, [0, 0, 0, 0]),
+    ],
+)
+def test_a_short_band_gives_its_share_to_the_others(available: list[int], total: int, taken: list[int]) -> None:
+    assert duplicates.spread(available, total) == taken
+
+
+def test_each_band_is_filled_evenly_whatever_the_counts_are() -> None:
+    scored = {key(2 * n, 2 * n + 1): score for n, score in enumerate([0.86] * 30 + [0.91, 0.94] + [0.99] * 30)}
+    chosen = duplicates.band_pairs(scored, 12, 0)
+    assert sorted(scored[pair] for pair in chosen) == [0.86] * 5 + [0.91, 0.94] + [0.99] * 5
+
+
+def test_a_group_gives_at_most_its_cap_of_unknown_pairs() -> None:
+    images = [DuplicateImage(asset_id(n), 4, 3, "large") for n in range(1, 11)]
+    images += [DuplicateImage(asset_id(n), 4, 3, "small") for n in (20, 21)]
+    found = duplicates.group_pairs(images, set(), 0)
+    assert len(found) == duplicates.GROUP_PAIR_CAP + 1
+    assert key(20, 21) in found
+    again = duplicates.group_pairs(images, set(found), 1)
+    assert again
+    assert not set(again) & set(found)
+
+
+def test_a_large_group_is_walked_once_and_each_seed_reaches_other_pairs() -> None:
+    images = [DuplicateImage(asset_id(n), 4, 3, "large") for n in range(1, 20_001)]
+    first = duplicates.group_pairs(images, set(), 0)
+    assert len(first) == duplicates.GROUP_PAIR_CAP
+    assert duplicates.group_pairs(images, set(), 0) == first
+    assert not set(duplicates.group_pairs(images, set(), 1)) & set(first)
+    later = duplicates.group_pairs(images, set(first), 0)
+    assert len(later) == duplicates.GROUP_PAIR_CAP
+    assert not set(later) & set(first)
+
+
+def test_neighbors_are_the_nearest_three_above_the_floor_and_never_the_asset_itself() -> None:
+    ids = [asset_id(n) for n in range(1, 8)]
+    cosines = [1.0, 0.99, 0.98, 0.97, 0.96, 0.84, 0.0]
+    matrix = np.stack([unit((0, c), (n + 1, float(np.sqrt(1 - c**2)))) for n, c in enumerate(cosines)])
+    chunks = [EmbeddingChunk(ids[start : start + 2], matrix[start : start + 2]) for start in range(0, len(ids), 2)]
+    found = duplicates.neighbor_pairs(ids[:1], matrix[:1], chunks)
+    assert set(found) == {key(1, 2), key(1, 3), key(1, 4)}
+    assert found[key(1, 2)] == pytest.approx(0.99)
+
+
+def test_a_search_queues_group_pairs_and_clip_neighbors_once(tmp_path: Path) -> None:
+    library = Library(tmp_path, twins([0.87, 0.91, 0.5]), {asset_id(5): "g", asset_id(6): "g"})
+    document = library.run()
+    assert (document["state"], document["done"], document["total"], document["error"]) == ("finished", 3, 3, None)
+    found = {(pair.first, pair.second): pair for pair in library.pairs()}
+    assert set(found) == {key(1, 2), key(3, 4), key(5, 6)}
+    assert found[key(5, 6)].source == "immich"
+    assert found[key(5, 6)].clip_score == pytest.approx(0.5)
+    assert found[key(1, 2)].source == "clip"
+    assert found[key(1, 2)].first_size == (64, 48)
+    assert document["waiting"] == 3
+
+
+def test_an_asset_with_no_stored_vector_is_not_paired(tmp_path: Path) -> None:
+    library = Library(tmp_path, twins([0.9]), {asset_id(1): "g", asset_id(2): "g"})
+    del library.reads.stored[asset_id(2)]
+    assert library.run()["total"] == 0
+
+
+def test_the_next_search_takes_the_next_seed_and_proposes_no_pair_twice(tmp_path: Path) -> None:
+    library = Library(tmp_path, twins([0.9, 0.95]))
+    assert library.run()["total"] == 2
+    library.search.answer(*key(1, 2), "skip")
+    document = library.run()
+    assert (document["total"], library.reads.seeds) == (0, [0, 1])
+    restarted = library.build()
+    restarted.find()
+    restarted.join(10)
+    assert library.reads.seeds == [0, 1, 2]
+
+
+def test_a_search_judges_no_more_than_its_cap_and_half_from_groups(tmp_path: Path) -> None:
+    vectors = random_vectors(700)
+    groups = {asset: f"group {n // 2}" for n, asset in enumerate(vectors)}
+    base = random_vectors(800)
+    for n in range(1, 801, 2):
+        vectors[asset_id(1000 + n)] = base[asset_id(n)]
+        vectors[asset_id(1001 + n)] = base[asset_id(n)] + 0.01
+    library = Library(tmp_path, vectors, groups)
+    assert library.run()["total"] == duplicates.RUN_PAIRS
+    sources = [pair.source for pair in library.pairs()]
+    assert sources.count("immich") == duplicates.GROUP_PAIRS
+    assert sources.count("clip") == duplicates.RUN_PAIRS - duplicates.GROUP_PAIRS
+
+
+def test_a_stop_ends_the_search_after_the_pair_in_hand(tmp_path: Path) -> None:
+    engine = FakeEngine()
+    engine.release.clear()
+    library = Library(tmp_path, twins([0.9, 0.95, 0.97]), engines=[engine])
+    library.search.find()
+    assert engine.reached.wait(10)
+    with pytest.raises(SuspectError) as refused:
+        library.search.find()
+    assert refused.value.status == 409
+    library.search.stop()
+    engine.release.set()
+    library.search.join(10)
+    document = library.search.document()
+    assert (document["state"], document["done"], document["waiting"]) == ("stopped", 1, 1)
+    with pytest.raises(SuspectError):
+        library.search.stop()
+
+
+def test_a_shutdown_stops_a_search_and_refuses_the_next(tmp_path: Path) -> None:
+    engine = FakeEngine()
+    engine.release.clear()
+    library = Library(tmp_path, twins([0.9, 0.95]), engines=[engine])
+    library.search.find()
+    assert engine.reached.wait(10)
+    library.search.begin_shutdown()
+    engine.release.set()
+    library.search.join(10)
+    assert library.search.document()["state"] == "stopped"
+    with pytest.raises(SuspectError) as refused:
+        library.search.find()
+    assert refused.value.status == 503
+
+
+def test_ten_failed_pairs_in_a_row_end_the_search(tmp_path: Path) -> None:
+    library = Library(tmp_path, twins([0.9] * 12))
+    library.images.failures = {asset: ImmichError("gone", 404) for asset in library.images.previews}
+    document = library.run()
+    assert document["state"] == "failed"
+    assert "in a row" in document["error"]
+    assert document["skipped"] == {"immich refused the preview": 10}
+
+
+def test_a_failed_pair_is_counted_and_the_search_goes_on(tmp_path: Path) -> None:
+    library = Library(tmp_path, twins([0.9, 0.95]))
+    library.images.previews[asset_id(1)] = b"not a picture"
+    document = library.run()
+    assert (document["state"], document["done"], document["waiting"]) == ("finished", 2, 1)
+    assert document["skipped"] == {"undecodable preview": 1}
+
+
+def test_immich_that_cannot_be_reached_ends_the_search(tmp_path: Path) -> None:
+    library = Library(tmp_path, twins([0.9]))
+    library.images.failures = {asset: ImmichError("unreachable") for asset in library.images.previews}
+    document = library.run()
+    assert document["state"] == "failed"
+    assert "Immich failed" in document["error"]
+
+
+@pytest.mark.parametrize(
+    ("table", "message"),
+    [(SMART_SEARCH_MISSING, "missing from Immich's database"), (SMART_SEARCH_NOT_GRANTED, "no SELECT")],
+)
+def test_an_unreadable_smart_search_is_the_documents_error(tmp_path: Path, table: str, message: str) -> None:
+    library = Library(tmp_path, twins([0.9]))
+    library.reads.table = table
+    document = library.run()
+    assert document["state"] == "failed"
+    assert message in document["error"]
+
+
+def test_a_search_with_no_database_says_what_is_missing(tmp_path: Path) -> None:
+    search = Duplicates(tmp_path, None, NO_DATABASE_URL)
+    document = search.find()
+    assert (document["state"], document["error"]) == ("failed", NO_DATABASE_URL)
+    assert search.find()["state"] == "failed"
+    assert search.queue(5) == []
+
+
+def test_a_newer_engine_drops_the_old_pairs_and_judges_them_again(tmp_path: Path) -> None:
+    library = Library(tmp_path, twins([0.9, 0.95]))
+    library.run()
+    library.search.answer(*key(1, 2), "same")
+    library.engines = {"alignment": FakeEngine(version=2)}
+    library.search = library.build()
+    assert library.search.document()["waiting"] == 0
+    assert library.search.queue(10) == []
+    assert library.run()["waiting"] == 1
+    assert [(pair.first, pair.second) for pair in library.pairs()] == [key(3, 4)]
+    assert library.search.document()["same"] == 1
+
+
+def stored_pair(n: int, outcomes: tuple[str, str]) -> DuplicatePair:
+    verdicts = {name: {"outcome": outcome, "measures": {}} for name, outcome in zip("ab", outcomes, strict=True)}
+    return DuplicatePair(*key(2 * n, 2 * n + 1), "clip", 0.9, (4, 3), (4, 3), json.dumps(verdicts), "key")
+
+
+STRATA = [("same", "different"), ("unsure", "same"), ("same", "same"), ("different", "different")]
+
+
+def test_the_queue_takes_each_stratum_once_a_round_and_answering_keeps_the_order() -> None:
+    pairs = [stored_pair(n, STRATA[n % 4]) for n in range(12)]
+    waiting: list[tuple[DuplicatePair, str | None]] = [(pair, None) for pair in pairs]
+    order = duplicates.queue_order(waiting)
+    strata = [pairs.index(pair) % 4 for pair in order]
+    assert [sorted(strata[start : start + 4]) for start in range(0, 12, 4)] == [[0, 1, 2, 3]] * 3
+    assert duplicates.queue_order(list(reversed(waiting))) == order
+    answered = [(pair, "same" if pair == order[0] else None) for pair in pairs]
+    assert duplicates.queue_order(answered) == order[1:]
+
+
+def test_a_pairs_place_in_its_round_does_not_tell_its_stratum() -> None:
+    pairs = [stored_pair(n, STRATA[n % 4]) for n in range(160)]
+    order = duplicates.queue_order([(pair, None) for pair in pairs])
+    strata = [pairs.index(pair) % 4 for pair in order]
+    assert [set(strata[place::4]) for place in range(4)] == [{0, 1, 2, 3}] * 4
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_the_search_that_chose_the_pairs_leaves_no_pattern_in_the_queue(seed: int) -> None:
+    low = {key(n, n + 50_000): 0.86 for n in range(8000)}
+    high = {key(n, n + 50_000): 0.97 for n in range(10_000, 10_150)}
+    chosen = duplicates.band_pairs(low | high, 300, seed)
+
+    def queued(outcome_of: Mapping[bool, str]) -> list[bool]:
+        """Whether each pair in the queue came from the low band, with the outcome its band is given."""
+        pairs = [
+            DuplicatePair(
+                *pair, "clip", 0.9, (1, 1), (1, 1), json.dumps({"a": {"outcome": outcome_of[pair in low]}}), "k"
+            )
+            for pair in chosen
+        ]
+        return [(pair.first, pair.second) in low for pair in duplicates.queue_order([(pair, None) for pair in pairs])]
+
+    by_band = queued({True: "different", False: "same"})
+    assert 50 < sum(by_band[::2]) < 100
+    one_stratum = queued({True: "same", False: "same"})
+    assert 50 < sum(one_stratum[:150]) < 100
+
+
+def test_the_export_holds_each_answer_but_a_skip_and_the_benchmark_reads_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = Library(tmp_path, twins([0.9, 0.95, 0.97]))
+    library.run()
+    assert library.search.answer(asset_id(2), asset_id(1), "same")["category"] == "unaligned"
+    library.search.answer(*key(3, 4), "skip")
+    assert library.search.answer(*key(5, 6), "skip")["category"] is None
+    assert library.search.answer(*key(5, 6), "different")["category"] == "control"
+    document = library.search.document()
+    assert [document[name] for name in ("same", "different", "skip", "revised", "waiting")] == [1, 1, 1, 0, 0]
+    assert document["exportable"] == 2
+    path = tmp_path / "pairs.jsonl"
+    path.write_text(library.search.export(), encoding="utf-8")
+    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
+    bench = importlib.import_module("duplicate_bench")
+    assert [(pair.first, pair.second, pair.category) for pair in bench.load_pairs(path)] == [
+        (*key(1, 2), "unaligned"),
+        (*key(5, 6), "control"),
+    ]
+
+
+def test_a_skip_shows_nothing_and_the_answer_after_it_is_still_blind(tmp_path: Path) -> None:
+    library = Library(tmp_path, twins([0.9]))
+    library.run()
+    skipped = library.search.answer(*key(1, 2), "skip")
+    assert (skipped["verdicts"], skipped["category"]) == (None, None)
+    answered = library.search.answer(*key(1, 2), "different")
+    assert answered["verdicts"] is not None
+    assert library.search.document()["revised"] == 0
+    library.search.answer(*key(1, 2), "different")
+    assert library.search.document()["revised"] == 0
+    assert "control" in library.search.export()
+
+
+@pytest.mark.parametrize("changed", ["same", "different", "skip"])
+def test_a_changed_answer_is_revised_for_good_and_not_exported(tmp_path: Path, changed: str) -> None:
+    library = Library(tmp_path, twins([0.9]))
+    library.run()
+    given = "different" if changed == "same" else "same"
+    library.search.answer(*key(1, 2), given)
+    library.search.answer(*key(1, 2), changed)
+    assert library.search.document()["revised"] == 1
+    assert library.search.export() == ""
+    assert library.search.document()["exportable"] == 0
+    library.search.answer(*key(1, 2), given)
+    assert library.search.document()["revised"] == 1
+    assert library.search.export() == ""
+
+
+def test_an_unknown_pair_is_not_answered(tmp_path: Path) -> None:
+    library = Library(tmp_path, twins([0.9]))
+    with pytest.raises(SuspectError) as refused:
+        library.search.answer(*key(1, 2), "same")
+    assert refused.value.status == 404
+    with pytest.raises(SuspectError) as malformed:
+        library.search.answer("x", asset_id(2), "same")
+    assert malformed.value.status == 422
+
+
+def test_migration_upgrades_a_database_one_version_behind(tmp_path: Path) -> None:
+    conn = sqlite3.connect(tmp_path / "state.db")
+    conn.execute("CREATE TABLE schema_version (version INTEGER NOT NULL)")
+    for version, script in enumerate(MIGRATIONS[:-1], start=1):
+        conn.executescript(f"BEGIN;{script}INSERT INTO schema_version (version) VALUES ({version});COMMIT;")
+    conn.close()
+    with closing(open_state(tmp_path)) as upgraded:
+        for table in ("duplicate_pairs", "duplicate_answers", "duplicate_seed"):
+            assert upgraded.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+        with pytest.raises(sqlite3.IntegrityError):
+            upgraded.execute(
+                "INSERT INTO duplicate_answers VALUES ('b', 'a', 'same', 't', 'clip', 1, 1, 1, 1, 1, '{}', 'k', 0)"
+            )
+    assert [state.take_duplicate_seed(tmp_path) for _ in range(3)] == [0, 1, 2]
+
+
+def make_client(tmp_path: Path, stub: StubImmich, reads: FakeReads) -> TestClient:
+    environment = make_env(tmp_path)
+    transport = stub.transport()
+    return TestClient(
+        create_app(
+            Dependencies(
+                env=environment,
+                settings=SettingsStore(environment.config_dir),
+                client_factory=lambda url, api_key: ImmichClient(url, api_key, transport=transport),
+                database_check=lambda _url: DatabaseStatus(reachable=True, schema_ok=True),
+                workbench=Workbench(None, unconfigured_reason=NO_DATABASE_URL),
+                orientation_reads=stub.suspect_reads(),
+                clip_reads=reads,
+            )
+        )
+    )
+
+
+def stub_with_a_copy() -> tuple[StubImmich, FakeReads]:
+    """A scene, its graded copy, and another scene, the first two with near vectors."""
+    pictures = [textured_scene(1), graded(textured_scene(1)), textured_scene(2)]
+    stub = StubImmich(
+        assets={asset_id(n): StubAsset(size=picture.size, picture=picture) for n, picture in enumerate(pictures, 1)}
+    )
+    stub.keys[KEY] = KeyRecord(["all"], admin=False)
+    reads = FakeReads({**twins([0.95]), asset_id(3): unit((9, 1.0))})
+    return stub, reads
+
+
+def find_and_wait(client: TestClient) -> dict[str, Any]:
+    assert client.post("/api/duplicates/find", json={}).status_code == 202
+    wait_for(lambda: client.get("/api/duplicates").json()["state"] != "running", 60, "the search ending")
+    return client.get("/api/duplicates").json()
+
+
+def test_the_routes_queue_a_pair_without_saying_what_the_engines_said(tmp_path: Path) -> None:
+    stub, reads = stub_with_a_copy()
+    with make_client(tmp_path, stub, reads) as client:
+        assert client.get("/img/asset/" + asset_id(1)).status_code != 200
+        document = find_and_wait(client)
+        assert (document["state"], document["waiting"]) == ("finished", 1)
+        queue = client.get("/api/duplicates/queue").json()["pairs"]
+        assert queue == [
+            {"first": asset_id(1), "second": asset_id(2), "first_size": [640, 480], "second_size": [640, 480]}
+        ]
+        assert client.get("/img/asset/" + asset_id(2)).status_code == 200
+        assert client.get("/img/asset/" + asset_id(3)).status_code != 200
+        answered = client.post(
+            "/api/duplicates/answers", json={"first": asset_id(1), "second": asset_id(2), "answer": "same"}
+        ).json()
+        assert answered["category"] == "graded"
+        assert {name: verdict["outcome"] for name, verdict in answered["verdicts"].items()} == {
+            "signature": "same",
+            "alignment": "same",
+        }
+        export = client.get("/api/duplicates/export")
+        assert "attachment" in export.headers["content-disposition"]
+        assert json.loads(export.text) == {"first": asset_id(1), "second": asset_id(2), "category": "graded"}
+
+
+@pytest.mark.parametrize("route", ["find", "stop", "answers"])
+def test_a_cross_site_form_post_is_refused(tmp_path: Path, route: str) -> None:
+    stub, reads = stub_with_a_copy()
+    with make_client(tmp_path, stub, reads) as client:
+        response = client.post(
+            f"/api/duplicates/{route}",
+            content="{}",
+            headers={"content-type": "application/x-www-form-urlencoded"},
+        )
+        assert response.status_code == 422
+
+
+def test_the_routes_answer_their_refusals(tmp_path: Path) -> None:
+    stub, reads = stub_with_a_copy()
+    with make_client(tmp_path, stub, reads) as client:
+        assert client.post("/api/duplicates/stop", json={}).status_code == 409
+        body = {"first": asset_id(1), "second": asset_id(2), "answer": "same"}
+        assert client.post("/api/duplicates/answers", json=body).status_code == 404
+        assert client.post("/api/duplicates/answers", json={**body, "answer": "maybe"}).status_code == 422
+        assert client.get("/api/duplicates/queue?limit=0").status_code == 422
+        assert client.get("/api/duplicates/export").text == ""
+
+
+def test_the_stub_library_proposes_pairs_on_which_the_engines_disagree(tmp_path: Path) -> None:
+    stub = StubImmich()
+    stub_server.seed_duplicates(stub)
+    open_state(tmp_path).close()
+
+    def client() -> ImmichClient:
+        return ImmichClient("http://immich.invalid", KEY, transport=stub.transport())
+
+    stub.keys[KEY] = KeyRecord(["asset.view"])
+    search = Duplicates(
+        tmp_path, DuplicateEnvironment(stub.clip_reads(), stub.suspect_reads(), client), "not configured"
+    )
+    search.find()
+    search.join(120)
+    assert search.document()["state"] == "finished"
+    outcomes = {
+        (pair.first, pair.second): {name: found["outcome"] for name, found in json.loads(pair.verdicts_json).items()}
+        for pair, _ in state.duplicate_pairs(tmp_path, duplicates.engine_key(ENGINES))
+    }
+    names = [(stub_server.duplicate_asset(n), stub_server.duplicate_asset(n + 1)) for n in (1, 3, 5, 7)]
+    assert [outcomes[name] for name in names] == [
+        {"signature": "same", "alignment": "same"},
+        {"signature": "different", "alignment": "same"},
+        {"signature": "different", "alignment": "different"},
+        {"signature": "same", "alignment": "same"},
+    ]

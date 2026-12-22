@@ -1,4 +1,4 @@
-import type { ActiveRun, AssetFaces, ClipScanState, DetectionState, FixedAsset, FixedPage, GroupingResult, GroupingStatus, JobRequest, StoreState, Suspect, SuspectQuery } from "./types";
+import type { ActiveRun, AssetFaces, ClipScanState, DetectionState, DuplicateChoice, DuplicatePair, DuplicateResult, DuplicatesDocument, FixedAsset, FixedPage, GroupingResult, GroupingStatus, JobRequest, StoreState, Suspect, SuspectQuery } from "./types";
 
 // Gets past the face crops 0.1 served as immutable, and is never raised again.
 // A later crop-rule change raises the server's CROP_RULES_VERSION instead.
@@ -156,3 +156,20 @@ export const readClipScan = (signal?: AbortSignal): Promise<ClipScanState> => ge
 export const startClipScan = (signal?: AbortSignal): Promise<ClipScanState> => postJson<ClipScanState>(CLIP_URL, {}, signal);
 
 export const stopClipScan = (signal?: AbortSignal): Promise<ClipScanState> => postJson<ClipScanState>(`${CLIP_URL}/stop`, {}, signal);
+
+const DUPLICATES_URL = "/api/duplicates";
+export const DUPLICATES_EXPORT_URL = `${DUPLICATES_URL}/export`;
+
+export const duplicateImageUrl = (assetId: string): string => previewUrl(assetId, true, null);
+
+export const readDuplicates = (signal?: AbortSignal): Promise<DuplicatesDocument> => getJson<DuplicatesDocument>(DUPLICATES_URL, signal);
+
+export const findDuplicates = (signal?: AbortSignal): Promise<DuplicatesDocument> => postJson<DuplicatesDocument>(`${DUPLICATES_URL}/find`, {}, signal);
+
+export const stopDuplicates = (signal?: AbortSignal): Promise<DuplicatesDocument> => postJson<DuplicatesDocument>(`${DUPLICATES_URL}/stop`, {}, signal);
+
+export const readDuplicateQueue = (limit: number, signal?: AbortSignal): Promise<{ pairs: DuplicatePair[] }> =>
+  getJson<{ pairs: DuplicatePair[] }>(`${DUPLICATES_URL}/queue?limit=${limit}`, signal);
+
+export const answerDuplicate = (pair: DuplicatePair, answer: DuplicateChoice, signal?: AbortSignal): Promise<DuplicateResult> =>
+  postJson<DuplicateResult>(`${DUPLICATES_URL}/answers`, { first: pair.first, second: pair.second, answer }, signal);

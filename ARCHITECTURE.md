@@ -8,6 +8,7 @@ Section 11 is the phased work order.
 Section 12 lists the facts an implementer must verify before relying on them.
 Section 13 says what the README must cover.
 Section 14 specifies the Orientation tab, which fixes mis-rotated photos before their faces are worked on.
+Section 15 specifies the duplicate photo pairs the tool proposes and records answers on.
 
 ## 1. Context and Problem
 
@@ -286,7 +287,7 @@ One container, one process.
 | `state` | exists | SQLite `state.db` creation and schema-versioned migrations |
 | `fingerprint` | exists | The stable hash a write's confirmation compares: the settings write's over the config read, and the Orientation tab's over an asset's edit list (section 14) |
 | `immich_schema` | exists | The only module containing SQL. Names every table and column read, checks on request that each exists, and reports counts. It also holds the face, count, assignment, people, and person-faces queries that `postgres_source` runs, all scoped to one owner. The Orientation tab's image, edit, and face count reads live there too, scoped the same way. The CLIP detector's `smart_search` count, training sample, model-check sample, and stage-1 reads live there as well (section 14). The schema check and `postgres_source` both read through the read-only session it opens. |
-| `immich_client` | exists | REST client: server version, current user, key permissions, admin config, user preferences, and queues. It also makes the writes of a merge and an undo, `merge_people`, `reassign_face`, `create_person`, `update_person`, and `delete_person`, and reads `asset_image` with a streaming variant. It also holds the Orientation tab's calls: an asset's edits read, replaced, and cleared, the face detection request, and smart search. A second client there calls Immich's machine-learning service for the CLIP detector, with no key (section 14, CLIP Detector). Each id it puts in a path is checked where it enters. `merge` checks a merge's ids as UUIDs, and an asset route serves only a face store asset or an asset in the orientation queue. |
+| `immich_client` | exists | REST client: server version, current user, key permissions, admin config, user preferences, and queues. It also makes the writes of a merge and an undo, `merge_people`, `reassign_face`, `create_person`, `update_person`, and `delete_person`, and reads `asset_image` with a streaming variant. It also holds the Orientation tab's calls: an asset's edits read, replaced, and cleared, the face detection request, and smart search. A second client there calls Immich's machine-learning service for the CLIP detector, with no key (section 14, CLIP Detector). Each id it puts in a path is checked where it enters. `merge` checks a merge's ids as UUIDs. An asset route serves only an asset of the face store, the orientation queue, or a duplicate pair. |
 | `api` | exists | FastAPI routes: `/healthz`, `/api/status`, `/api/settings`, the `/api/face-settings` routes, the workbench routes, the merge routes, and the `/img` routes (HTTP API below), then the built frontend |
 | `face_settings` | exists | The Face Settings explorer (section 6): the covered settings and their text, the document the page shows, and the gated batch write |
 | `face_store` | exists | Embeddings in memory as one L2-normalized float32 matrix (N x D, with D taken from the data and 512 in Immich today). The matrix is indexed by face id, with per-face asset id, person id, and box alongside. A `FaceSource` protocol has a `FixtureSource` for tests and the Postgres source below, so most tests need no database. The store adopts a float32 C-contiguous matrix as it is, with spare rows after the used ones. New faces are appended into the spare rows, and vanished faces are swap-removed. The last used row moves into the gap across every per-row array. |
@@ -296,6 +297,9 @@ One container, one process.
 | `merge` | exists | The run machinery every run kind shares (section 14, Apply). `Run` is a run on a background thread with Stop and its state document. `JournaledRun` adds the in-flight, unsent, and settled ids that a merge and an undo journal before each write, and the one face-group sender they share. `RunKind` says how a kind's journal rows read and how the startup sweep closes them. `RunManager` holds one run of any kind at a time, the run reads, and the startup sweep. Work that is not a run, such as the face detection request, can hold its slot too. The merge flow is built on it. Its `MergeExecutor` protocol is satisfied by `ImmichClient` for a live run and by `DryRunExecutor` for a dry one. Its `UndoExecutor` protocol holds the writes of an undo, and `LiveExecutor` combines the two for the environment's one `live_executor` factory. `MergeEnvironment.gate` decides a run's mode from the settings, the key, and the version, for a merge and an undo alike. `MergeManager` validates and classifies a merge, and `MergeRun` is the journal-first merge run, with chunking and verification |
 | `workbench` | exists | The face store, its source, and the candidate engine behind one lock. It holds the load state and the reads the API serializes: people, a person's faces, an asset's faces, and candidate search. Every re-read of assignments also brings the face set up to date. |
 | `media` | exists | Face crops cut from Immich previews and the disk cache that holds them |
+| `duplicate_engines` | exists | Pure image code that judges whether two pictures are copies, behind a `PairEngine` protocol, and the category of an answered pair (section 15) |
+| `duplicates` | exists | The search for likely duplicate pairs with its background thread, and the queue, answers, and export (section 15) |
+| `duplicates_api` | exists | The `/api/duplicates` router, which `api` includes (section 15) |
 | `orientation` | exists | The Orientation tab's suspect queue, its sources, its listing with the status reads, and its owner-scoped database reads. Also the apply and undo runs over asset edits, as run kinds of `merge`'s machinery and journal, and readiness (section 14) |
 | `orientation_runs` | planned | The face phase's detection request (section 14) |
 | `clip_detector` | exists | The CLIP detector's numpy core (section 14): the classifier and its training, the angle choice, and the image turning |
@@ -457,7 +461,7 @@ The schema check opens its session through the same read-only helper as the face
 - `asset(id, "ownerId", "localDateTime", "deletedAt", visibility, width, height)`, and for the Orientation tab also `type`, `"livePhotoVideoId"`, `"originalFileName"`, and `"duplicateId"`
 - `asset_edit("assetId", action, parameters, sequence)`
 - `asset_exif("assetId", "exifImageWidth", "exifImageHeight", orientation)`, for the original size a crop is measured in
-- `smart_search("assetId", embedding)`, for the Orientation tab's CLIP detector, reported apart from the tables the workbench needs.
+- `smart_search("assetId", embedding)`, for the Orientation tab's CLIP detector and the duplicate search, reported apart from the tables the workbench needs.
   It is `halfvec` at 4.0 and `vector` before it, both read as `real[]`.
 
 Every table above except `smart_search` and `asset_exif` was compared column by column at `v4.0.0-rc.0`.
@@ -777,7 +781,8 @@ This mode finds those splits, so the whole set merges in one action.
   It makes a crop, rotate, or mirror change a new URL, since the proxy lets the browser cache an image for a day.
   An asset awaiting the redraw of an Orientation tab change is served with `no-cache` instead (section 14, Then Faces).
   The browser never talks to Immich, so the API key stays on the server.
-  An asset not in the store or the orientation queue answers 404, so the browser cannot make the server fetch an arbitrary asset.
+  An asset not in the store, the orientation queue, or a duplicate pair answers 404.
+  So the browser cannot make the server fetch an arbitrary asset.
   Only `image/jpeg`, `image/png`, `image/webp`, `image/avif`, and `image/gif` are relayed, and any other type answers 502.
   Every `/img` response carries `X-Content-Type-Options: nosniff`.
   `fullsize` may answer with a redirect to `/assets/{id}/original`, which needs `asset.download`, and the client follows redirects that stay on Immich's origin only.
@@ -816,6 +821,7 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `GET /img/face/{faceId}?s=` | The face crop. `s` is 160 or 320 and any other value answers 422. |
 | `GET /img/asset/{assetId}?size=&edited=` | The asset proxy. `size` is `preview` or `fullsize`, and `edited` is a bool that defaults to false. |
 | `/api/orientation/...` | The Orientation tab's routes (section 14, State and Routes) |
+| `/api/duplicates...` | The duplicate pair routes (section 15, State and Routes) |
 
 The merge body and the empty bodies of cancel, refresh, and stop are pydantic models.
 A request whose content type is not JSON is refused with 422 before anything runs.
@@ -841,7 +847,8 @@ Production wiring uses `PostgresSource` once a database URL, an Immich URL, and 
   GRANT SELECT ON face_search, asset_face, person, asset, asset_edit, asset_exif, smart_search TO peoplemerge_ro;
   ```
 
-  `smart_search` is read only by the Orientation tab's CLIP detector, and a role without it still passes the schema check.
+  `smart_search` is read only by the Orientation tab's CLIP detector and the duplicate search.
+  A role without it still passes the schema check.
   A change to these tables follows "Change the Read-Only Role's Grants" in `OPERATIONS.md`.
 
 - **Two keys with separate powers.**
@@ -1015,6 +1022,7 @@ It starts no job, since every follow-up in the table above is a library-wide run
   The anchor is the `anchor` query of that hash, with the preset in `mode` (see "People Browser").
   Without an anchor the same page shows the people browser.
   Groups lives at `#/groups`, right after the workbench in the navigation (Groups Page below).
+  Duplicates lives at `#/duplicates`, right after Orientation (section 15).
   Status lives at `#/status` and Settings at `#/settings`.
   The Orientation tab lives at `#/orientation` (section 14).
   A Settings page holds the Face Settings explorer (section 6) and the tool's own settings.
@@ -1068,6 +1076,8 @@ It starts no job, since every follow-up in the table above is a library-wide run
 | M | Open the merge confirmation |
 | Esc | Close, else clear the selection, else return to the people browser |
 | ? | Shortcut help |
+
+The Duplicates page has keys of its own, listed under Page in section 15.
 
 In the people browser the arrows move focus over the cards.
 There Enter or a click adds faces, `U` tags unknown faces, `/` focuses the search, and `?` shows help.
@@ -1654,6 +1664,8 @@ Its output is generated at test time rather than committed.
   `--merge-delay` slows each merge call and each edit write.
   `--merge-fail-positions` fails the people at the given 1-based positions of the candidate list of the first anchor in `/api/people`.
   That lets progress and partial-failure states be captured.
+  It also seeds pairs of photos with chosen CLIP embeddings for the Duplicates page, one of them a crop on which the engines disagree.
+  It passes those embeddings as `duplicate_reads`, so the CLIP scan stays unconfigured there.
 - **Covers:** engine exactness against brute force, exemplar-path recall, and chunking and verification.
   It also covers partial failure, stale-response races, the settings write flow, and every browser test in section 9.
 
@@ -1775,6 +1787,7 @@ No other operating system is required.
   Never capture an image wider or taller than 3,000 pixels, since the agent's image reader rejects it.
   The agent opens each screenshot with its image-capable file reader, critiques it against section 7, and iterates.
 - **States to capture:** startup indexing, populated grid, slider at three positions, inspector, lightbox zoomed, and selection.
+  Also capture the Duplicates page empty, with a pair, after an answer, on a revisit, and with its shortcut help.
   Also capture confirmation, progress, partial-failure report, empty, error, and the Settings and Status pages, in both themes.
 - **Assertions, not just pictures:**
   - Dragging the slider issues no candidate request, and the card count never reaches zero mid-drag.
@@ -2930,13 +2943,157 @@ The held document is `{run_id: null, journal_id: null, kind: "detection", state:
 The workbench attaches its merge views only to a run of kind `merge`.
 For any other kind it shows that an orientation run is active and offers no merge until it ends, as the 409 would refuse one.
 
-`GET /img/asset/{assetId}` also serves an asset in the orientation queue, read owner-scoped, and still answers 404 for any other asset.
+`GET /img/asset/{assetId}` also serves an asset in the orientation queue, read owner-scoped, and an asset in a duplicate pair (section 15).
+It answers 404 for any other asset.
 Its queue rule reads `state.db` and the database rather than the store, so it answers while the store loads.
-While the store is not ready, an asset outside the queue answers 503, as every workbench route does.
+While the store is not ready, an asset outside the queue and outside every duplicate pair answers 503, as every workbench route does.
 The tab's routes other than the fixed list need no store either, since the tab comes before faces are worked on.
 They need the database URL, the Immich URL, and the API key, and answer 503 naming the first one missing, in that order.
 A database or owner read that fails answers 502 with its reason.
 The routes live in their own router module, so `api` only includes it.
+
+## 15. Duplicates
+
+The tool proposes pairs of photos that may be copies of one another, and records what the user says of each.
+It deletes and merges nothing, and it writes nothing to Immich, so it takes no merge gate and no dry run.
+The answers label pairs for the benchmark in `scripts/duplicate_bench.py`.
+
+### Candidates
+
+A search proposes at most 600 new pairs from two sources.
+
+- **Immich's duplicate groups** give up to half.
+  One group gives at most 6 pairs, so a large group cannot fill the search.
+- **CLIP neighbors** give the rest.
+  A seeded sample of up to 10,000 assets are the queries.
+  The stored vectors are streamed in chunks, and each query keeps its 3 nearest other assets at a cosine of 0.85 or more.
+  Neither an all-pairs matrix nor the whole library's vectors are held.
+  The pairs are spread evenly over the cosine bands 0.85 to 0.90, 0.90 to 0.93, 0.93 to 0.96, and 0.96 to 1.0.
+  A band with too few pairs gives its share to the others.
+
+Both assets of a pair are ones the CLIP detector's reads admit.
+Each is the key owner's image on the timeline, with a stored vector and no Immich edit.
+A pair already queued or answered, a skipped one included, is not proposed again.
+Each search takes the next seed, so it samples other assets and shuffles the pairs another way.
+
+### Engines
+
+`duplicate_engines` holds two engines behind one protocol, and nothing outside it names a concrete one.
+Each answers `same`, `different`, or `unsure`, a score from 0 to 1, the quarter turn that matches, and its measures.
+The pair is always compared in the order of its asset ids.
+No cutoff is validated on pairs labeled independently of the engine.
+
+| Engine | How it judges | `same` | `different` |
+| --- | --- | --- | --- |
+| `signature` | The correlation of two 32 pixel gray squares at their best quarter turn | 0.98 or more | Below 0.90 |
+| `alignment` | SIFT details matched, one picture laid over the other, and the two compared tile by tile | 30 or more inliers, 5th percentile tile above 0.9, and median above 0.97 | Fewer than 30 inliers, or 5th percentile tile below 0.5 |
+
+The alignment engine shrinks each preview to 1000 pixels on its longer side.
+It matches details on gray equalized by CLAHE, clip 3 and an 8 by 8 grid, which is used for matching only.
+It fits a similarity transform with RANSAC from a fixed seed, and refuses a scale outside 0.2 to 5.
+It lays one picture over the other in the frame of the coarser one, so neither is upscaled to be judged.
+That is the first picture's frame, or the second's where the fitted scale is above 1, with the transform inverted.
+It warps the picture with linear interpolation, and the coverage mask with nearest.
+It compares plain gray, blurred with sigma 1.5, in tiles a sixteenth of the longer side.
+Only fully covered tiles with texture in both pictures count.
+The coverage of the frame's picture is the mean of the mask over it.
+The area of the other is the covered pixels over its own pixel count times the warp's scale squared.
+`cover` is that share of the first picture and `area` that of the second, whichever the frame.
+The turn is always the second picture's.
+It runs on one thread.
+
+### Category
+
+An answered pair's benchmark category is derived from the alignment engine's measures and never asked.
+A pair answered different is `control`.
+A pair answered same takes the first of these that fits.
+The Lab difference is taken on both color pictures blurred with sigma 3, in 8 bit OpenCV Lab.
+It is the mean over the overlap of each pixel's Euclidean distance over the three channels.
+
+| Category | Rule |
+| --- | --- |
+| `unaligned` | Fewer than 30 inliers, or no usable tile |
+| `cropped` | 97% or less of either picture is covered by the other |
+| `graded` | The Lab difference is 4 or more |
+| `rotated` | The matching turn is not zero |
+| `resized` | The recorded sizes differ, or the Lab difference is 0.3 or more |
+| `identical` | Anything else |
+
+### Queue and Answers
+
+The queue mixes four strata: the engines disagree, any is unsure, all say same, and all say different.
+Each round takes one pair from each stratum that still has one.
+The order within a stratum follows a hash of the pair, and the order within a round a hash with another seed.
+No search uses either seed, since a search picks its pairs by the same hash and would leave its pattern in the queue.
+So a pair's place in a round does not tell its stratum, though a round's earlier answers narrow what is left in it.
+The queue answers ids and recorded sizes only.
+An engine's verdict, score, source, and stratum reach the browser only after the answer, so the answer is the user's own.
+An answer keeps its own copy of the pair's sizes and verdicts, so it outlives an engine change.
+Answering again replaces it.
+A skip answers no verdicts and no category, so a pair skipped and answered later is still blind.
+Changing a stored same or different to another answer marks it revised, and it stays revised.
+A revised answer was not given blind, so the export leaves it out and the progress document counts it.
+A search first drops every pair judged by another engine version, and the queue never shows one.
+
+### The Run
+
+A search runs in the background, one at a time, with a stop that lands between requests and a shutdown that joins it.
+For each pair it fetches both edited previews, runs every engine, and stores the pair, which can be answered at once.
+A pair whose preview is refused or cannot be decoded is counted by reason, and 10 in a row end the search.
+A failure of Immich with no HTTP status ends it at once.
+A missing setting, database, table, or grant is the run's error.
+
+### Page
+
+The page lives at `#/duplicates`, and `DuplicatesPage.tsx` draws it.
+Its top strip holds Find pairs, Stop, the progress, the counts, and Export.
+Export is disabled with its reason while `exportable` is 0.
+
+The two photos are the edited previews the engines judged, in two frames of equal size, stacked on a narrow window.
+Stacked frames keep their height and the page scrolls, so they never cover the answers.
+Each frame shows the recorded size and, where an external URL is set, a link to the photo in Immich.
+Nothing on the page tells an engine's opinion, a score, a source, or a stratum before the answer.
+
+One view, a scale and a relative middle point, places both pictures, so zooming or panning one moves the other to the same relative place.
+The wheel zooms at the pointer, a drag or the arrow keys pan, and `Z` toggles between fit and 3 times.
+The next pair starts fitted, and its pictures are loaded ahead.
+
+`S` answers same, `D` different, `K` skips, and `B` goes back.
+A key is ignored with a modifier, on auto-repeat, in an input, and under a dialog.
+One answer is saved at a time, and a second press during it does nothing.
+Same and different wait until both pictures have loaded, so no pair is answered unseen, while skip does not.
+On a revisited pair the stored answer does not wait, since it sends nothing and only moves on.
+A failed save keeps the pair on screen with the error, except a 404, which says the pair is no longer proposed.
+Then the page drops the pair, says that nothing was saved, and reads the queue afresh.
+A save's outcome is held with the page's place, so a page returned to during a save refreshes and shows a failure on its pair.
+After a save the strip under the pair shows the answer, the category, and each engine's outcome and score, in a live region.
+
+Back reopens an earlier pair with its answer marked, and says first what a change does to the export.
+Answering it the same way again sends nothing.
+The app holds the queue and the answered trail, so the place outlives a visit to another page, and a reload drops it.
+The pair on screen stays first when the queue is read again.
+
+### State and Routes
+
+Migration 8 adds three tables to `state.db`.
+Each pair is stored with its ids in order.
+
+| Table | Columns |
+| --- | --- |
+| `duplicate_pairs` | `first` and `second` (primary key), `source` (`immich` or `clip`), `clip_score`, both recorded sizes, `verdicts_json`, `engine_key`, `scored_at` |
+| `duplicate_answers` | `first` and `second` (primary key), `answer` (`same`, `different`, or `skip`), `answered_at`, a copy of the pair's columns, and `revised` |
+| `duplicate_seed` | `id` (always 1), `next_seed` |
+
+The routes follow the HTTP API rules in section 5, with JSON bodies only, and all answer while the face store loads.
+
+| Route | Answer |
+| --- | --- |
+| `GET /api/duplicates` | `{run, state, done, total, skipped, error, same, different, skip, revised, exportable, waiting}`. `state` is `idle`, `running`, `finished`, `stopped`, or `failed`, `skipped` counts failed pairs by reason, and `exportable` counts the answers the export would hold |
+| `POST /api/duplicates/find` | `{}` starts a search and answers 202 with that document. 409 while one runs |
+| `POST /api/duplicates/stop` | `{}` asks the search to stop and answers the document. 409 where none runs |
+| `GET /api/duplicates/queue?limit=` | `{pairs}`, each `{first, second, first_size, second_size}`, `limit` 1 to 200 with a default of 20 |
+| `POST /api/duplicates/answers` | `{first, second, answer}` stores the answer and answers `{first, second, answer, category, verdicts}`, `category` and `verdicts` `null` for a skip. 404 for a pair the tool did not propose |
+| `GET /api/duplicates/export` | A JSON Lines attachment of `{first, second, category}` for every answered pair but a skipped or revised one |
 
 <!-- Repo -->
 

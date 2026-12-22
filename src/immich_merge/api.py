@@ -1,4 +1,4 @@
-"""FastAPI application: health, status, the workbench, merge, and orientation routes, images, and the frontend."""
+"""FastAPI application: health, status, the workbench, merge, orientation, and duplicate routes, images, and UI."""
 
 import asyncio
 import threading
@@ -27,6 +27,8 @@ from immich_merge.clip_scan import (
     connect_machine_learning,
 )
 from immich_merge.config import MAX_DISTANCE_CAP, Environment, SettingsFileError, SettingsStore
+from immich_merge.duplicates import DuplicateEnvironment, Duplicates
+from immich_merge.duplicates_api import build_router as build_duplicates_router
 from immich_merge.face_settings import Gates, SettingsClient, WriteRefused
 from immich_merge.face_store import AssetEdit
 from immich_merge.grouping import (
@@ -196,6 +198,7 @@ class Dependencies:
 
     `orientation_reads` is the Orientation tab's owner-scoped database reads, None where the database, Immich, or
     the key is not set. `clip_reads` is the CLIP scan's, under the same rule.
+    `duplicate_reads` is the duplicate search's embeddings, `clip_reads` where it is None.
     `machine_learning` finds and binds the machine-learning service, which production reads from the admin config.
     """
 
@@ -207,6 +210,7 @@ class Dependencies:
     cache_max_bytes: int = CACHE_MAX_BYTES
     orientation_reads: SuspectReads | None = None
     clip_reads: ClipReads | None = None
+    duplicate_reads: ClipReads | None = None
     machine_learning: MachineLearningConnect | None = None
 
 
@@ -630,9 +634,10 @@ def _not_found(error: UnknownIdError) -> HTTPException:
 class _ScheduledScans:
     """The app's lifespan: the Orientation tab's scheduled scans run while the app serves."""
 
-    def __init__(self, schedule: ScanSchedule, clip: ClipScan) -> None:
+    def __init__(self, schedule: ScanSchedule, clip: ClipScan, duplicates: Duplicates) -> None:
         self._schedule = schedule
         self._clip = clip
+        self._duplicates = duplicates
 
     async def __aenter__(self) -> None:
         self._schedule.start()
@@ -640,8 +645,10 @@ class _ScheduledScans:
     async def __aexit__(self, *_exc: object) -> None:
         deadline = time.monotonic() + STOP_JOIN_SECONDS
         self._clip.begin_shutdown()
+        self._duplicates.begin_shutdown()
         await asyncio.to_thread(self._schedule.stop, STOP_JOIN_SECONDS)
         await asyncio.to_thread(self._clip.join, max(0.0, deadline - time.monotonic()))
+        await asyncio.to_thread(self._duplicates.join, max(0.0, deadline - time.monotonic()))
 
 
 def create_app(deps: Dependencies) -> FastAPI:
@@ -784,8 +791,18 @@ def create_app(deps: Dependencies) -> FastAPI:
         clip=clip,
     )
 
-    app.router.lifespan_context = lambda _app: _ScheduledScans(schedule, clip)
+    embeddings = deps.duplicate_reads or deps.clip_reads
+    duplicates = Duplicates(
+        deps.env.config_dir,
+        None
+        if deps.orientation_reads is None or embeddings is None
+        else DuplicateEnvironment(embeddings, deps.orientation_reads, immich_client),
+        _unconfigured_reason(deps.env),
+    )
+
+    app.router.lifespan_context = lambda _app: _ScheduledScans(schedule, clip, duplicates)
     app.include_router(build_router(orientation, schedule, clip))
+    app.include_router(build_duplicates_router(duplicates))
 
     @app.exception_handler(NotReady)
     def not_ready(_request: Request, error: NotReady) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
@@ -1073,19 +1090,20 @@ def create_app(deps: Dependencies) -> FastAPI:
     def asset_image(  # pyright: ignore[reportUnusedFunction]
         asset_id: str, size: Literal["preview", "fullsize"] = "preview", edited: bool = False
     ) -> Response:
-        """Proxy a face store asset or an image in the orientation queue, and no other asset.
+        """Proxy a face store asset, an image in the orientation queue or in a duplicate pair, and no other asset.
 
         So the browser cannot make the server fetch an arbitrary asset.
         """
         try:
             in_store = workbench.has_asset(asset_id)
         except NotReady:
-            if not queued_image(asset_id):
+            if not duplicates.has_asset(asset_id) and not queued_image(asset_id):
                 raise
         else:
-            if not in_store and not queued_image(asset_id):
+            if not in_store and not duplicates.has_asset(asset_id) and not queued_image(asset_id):
                 raise HTTPException(
-                    status_code=404, detail=f"{asset_id} is not in the face store or the orientation queue"
+                    status_code=404,
+                    detail=f"{asset_id} is not in the face store, the orientation queue, or a duplicate pair",
                 )
         cache_control = asset_cache_control(asset_id)
         client = immich_client()

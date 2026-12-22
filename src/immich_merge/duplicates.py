@@ -1,0 +1,561 @@
+"""The duplicate photo pairs the tool proposes, and the user's answers on them (ARCHITECTURE.md section 15).
+
+A search is a background thread with a stop flag, its own lock, and a progress document held in memory.
+It takes pairs from Immich's duplicate groups and from CLIP neighbors, and has every engine judge each one.
+It reads Immich's database and previews and writes nothing to Immich, so it takes no merge gate and no dry run.
+The queue never shows what the engines said, so an answer is the user's own.
+"""
+
+import hashlib
+import itertools
+import json
+import threading
+import uuid
+from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
+from contextlib import closing
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import cv2
+import numpy as np
+import psycopg
+from numpy.typing import NDArray
+from PIL import Image
+
+from immich_merge import state
+from immich_merge.clip_detector import normalize_rows
+from immich_merge.clip_scan import (
+    FAILED,
+    FINISHED,
+    IDLE,
+    READ_CHUNK,
+    RUNNING,
+    SKIP_RUN_LIMIT,
+    STOPPED,
+    ClipReads,
+    ImageClient,
+)
+from immich_merge.duplicate_engines import (
+    ANSWER_DIFFERENT,
+    ANSWER_SAME,
+    CATEGORY_ENGINE,
+    DIFFERENT,
+    ENGINES,
+    SAME,
+    UNSURE,
+    PairEngine,
+    pair_category,
+)
+from immich_merge.immich_client import ImmichError, check_uuid
+from immich_merge.immich_schema import SMART_SEARCH_GRANTED, SMART_SEARCH_MISSING
+from immich_merge.media import decode_rgb
+from immich_merge.orientation import DuplicateImage, ReadFailedError, SuspectError, SuspectReads
+from immich_merge.postgres_source import EmbeddingChunk
+from immich_merge.state import DuplicateAnswer, DuplicatePair
+
+ANSWER_SKIP = "skip"
+ANSWERS = (ANSWER_SAME, ANSWER_DIFFERENT, ANSWER_SKIP)
+FROM_IMMICH = "immich"
+FROM_CLIP = "clip"
+
+RUN_PAIRS = 600
+"""How many new pairs one search judges at most."""
+GROUP_PAIRS = RUN_PAIRS // 2
+GROUP_PAIR_CAP = 6
+"""The pairs one Immich duplicate group can give a search, so a large group cannot fill it."""
+GROUP_BATCH = 200
+QUERY_SAMPLE = 10_000
+NEIGHBORS = 3
+STREAM_CHUNK = 1000
+"""A chunk's similarities to every query are held at once, so it is what bounds the memory of the search."""
+CLIP_BANDS = (0.85, 0.90, 0.93, 0.96)
+"""The lower edge of each band of CLIP cosine. A neighbor under the first is not a candidate."""
+STRATUM_SEED = -1
+ROUND_SEED = -2
+"""The queue's own shuffles. A search's seed is never negative, so neither repeats the order that chose its pairs."""
+
+PairKey = tuple[str, str]
+Checkpoint = Callable[[], None]
+
+
+@dataclass(frozen=True)
+class DuplicateEnvironment:
+    """What a search reads and calls, each replaceable in tests."""
+
+    reads: ClipReads
+    suspects: SuspectReads
+    client: Callable[[], ImageClient]
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """A pair to judge, with where it came from and its two recorded sizes."""
+
+    key: PairKey
+    source: str
+    clip_score: float
+    first_size: tuple[int, int]
+    second_size: tuple[int, int]
+
+
+def pair_key(one: str, other: str) -> PairKey:
+    """The two ids in order, which is how a pair is stored and compared."""
+    return (one, other) if one < other else (other, one)
+
+
+def hash_order(*ids: str, seed: int) -> bytes:
+    """A repeatable shuffle of photos or pairs, which follows neither the ids nor the scores."""
+    return hashlib.sha256(" ".join((str(seed), *ids)).encode()).digest()
+
+
+def group_pairs(images: Iterable[DuplicateImage], known: Collection[PairKey], seed: int) -> list[PairKey]:
+    """Up to `GROUP_PAIR_CAP` unknown pairs of each of Immich's duplicate groups, shuffled.
+
+    A group's members are put in an order the seed chooses, and its pairs are the neighbors in that order.
+    So the work grows with the group's size and not with its square, and another seed reaches other pairs.
+    """
+    found: list[PairKey] = []
+    for _, members in itertools.groupby(images, key=lambda image: image.duplicate_id):
+        ids = sorted((image.asset_id for image in members), key=lambda asset_id: hash_order(asset_id, seed=seed))
+        unknown = (key for one, other in itertools.pairwise(ids) if (key := pair_key(one, other)) not in known)
+        found.extend(itertools.islice(unknown, GROUP_PAIR_CAP))
+    return sorted(set(found), key=lambda key: hash_order(*key, seed=seed))
+
+
+def neighbor_pairs(
+    query_ids: Sequence[str],
+    queries: NDArray[np.float32],
+    chunks: Iterable[EmbeddingChunk],
+    checkpoint: Checkpoint = lambda: None,
+) -> dict[PairKey, float]:
+    """Each query's `NEIGHBORS` nearest other assets at or above the lowest band, as pairs with their cosine.
+
+    Only one chunk of the library's vectors is held at a time.
+    """
+    if not query_ids:
+        return {}
+    units = normalize_rows(queries)
+    row_of = {asset_id: row for row, asset_id in enumerate(query_ids)}
+    best = np.full((len(query_ids), NEIGHBORS), -np.inf, dtype=np.float32)
+    best_ids = np.full((len(query_ids), NEIGHBORS), "", dtype="<U36")
+    for chunk in chunks:
+        checkpoint()
+        if chunk.matrix.shape[1] != units.shape[1]:
+            raise ReadFailedError("The stored embeddings changed dimension during the search")
+        similar = units @ normalize_rows(chunk.matrix).T
+        for column, asset_id in enumerate(chunk.ids):
+            row = row_of.get(asset_id)
+            if row is not None:
+                similar[row, column] = -np.inf
+        count = min(NEIGHBORS, len(chunk.ids))
+        top = np.argpartition(similar, -count, axis=1)[:, -count:]
+        scores = np.concatenate([best, np.take_along_axis(similar, top, axis=1)], axis=1)
+        ids = np.concatenate([best_ids, np.asarray(chunk.ids, dtype="<U36")[top]], axis=1)
+        keep = np.argsort(-scores, axis=1, kind="stable")[:, :NEIGHBORS]
+        best = np.take_along_axis(scores, keep, axis=1)
+        best_ids = np.take_along_axis(ids, keep, axis=1)
+    found: dict[PairKey, float] = {}
+    for row, column in zip(*np.nonzero(best >= CLIP_BANDS[0]), strict=True):
+        key = pair_key(query_ids[int(row)], str(best_ids[row, column]))
+        found[key] = min(float(best[row, column]), 1.0)
+    return found
+
+
+def spread(available: Sequence[int], total: int) -> list[int]:
+    """How many to take from each band: an even share of `total`, a short band's rest going to the others."""
+    taken = [0] * len(available)
+    left = total
+    order = sorted(range(len(available)), key=lambda band: available[band])
+    for position, band in enumerate(order):
+        taken[band] = min(available[band], left // (len(order) - position))
+        left -= taken[band]
+    return taken
+
+
+def band_pairs(scored: Mapping[PairKey, float], total: int, seed: int) -> list[PairKey]:
+    """Up to `total` of the scored pairs, spread over the CLIP bands."""
+    bands: list[list[PairKey]] = [[] for _ in CLIP_BANDS]
+    for key, score in scored.items():
+        bands[max(band for band, edge in enumerate(CLIP_BANDS) if score >= edge)].append(key)
+    taken = spread([len(band) for band in bands], total)
+    return [
+        key
+        for band, count in zip(bands, taken, strict=True)
+        for key in sorted(band, key=lambda key: hash_order(*key, seed=seed))[:count]
+    ]
+
+
+def engine_key(engines: Mapping[str, PairEngine]) -> str:
+    """What names the engines and versions a pair was judged by."""
+    return ",".join(sorted(f"{name}:{engine.version}" for name, engine in engines.items()))
+
+
+def judge(engines: Mapping[str, PairEngine], first: Image.Image, second: Image.Image) -> dict[str, dict[str, Any]]:
+    """Every engine's verdict on the pair, in the shape it is stored and answered in."""
+    found: dict[str, dict[str, Any]] = {}
+    for name, engine in engines.items():
+        verdict = engine.compare(first, second)
+        found[name] = {
+            "version": engine.version,
+            "outcome": verdict.outcome,
+            "score": verdict.score,
+            "turn": verdict.turn,
+            "measures": dict(verdict.measures),
+        }
+    return found
+
+
+def _category(answer: str, pair: DuplicatePair) -> str | None:
+    if answer == ANSWER_SKIP:
+        return None
+    measured = json.loads(pair.verdicts_json).get(CATEGORY_ENGINE)
+    return pair_category(answer, None if measured is None else measured["measures"], pair.first_size, pair.second_size)
+
+
+def _exported(held: DuplicateAnswer) -> bool:
+    """Whether the export holds the answer, which a skipped or a revised one is not."""
+    return not held.revised and held.answer != ANSWER_SKIP
+
+
+def _stratum(pair: DuplicatePair) -> int:
+    """The queue's strata: the engines disagree, any is unsure, all say same, all say different."""
+    outcomes = {verdict["outcome"] for verdict in json.loads(pair.verdicts_json).values()}
+    if {SAME, DIFFERENT} <= outcomes:
+        return 0
+    if UNSURE in outcomes:
+        return 1
+    return 2 if SAME in outcomes else 3
+
+
+def queue_order(pairs: Iterable[tuple[DuplicatePair, str | None]]) -> list[DuplicatePair]:
+    """The waiting pairs, one of each stratum a round, so the queue is a mix and not a list of likely copies.
+
+    The order within a round is shuffled apart from the order within a stratum.
+    So a pair's place does not tell its stratum, which the verdicts shown after each answer would otherwise teach.
+    An answered pair keeps its place in its round, so answering one does not move those waiting.
+    """
+    strata: list[list[tuple[DuplicatePair, str | None]]] = [[], [], [], []]
+    for pair, answer in pairs:
+        strata[_stratum(pair)].append((pair, answer))
+    for stratum in strata:
+        stratum.sort(key=lambda entry: hash_order(entry[0].first, entry[0].second, seed=STRATUM_SEED))
+    rounds = (
+        sorted(
+            (entry for entry in turn if entry is not None),
+            key=lambda entry: hash_order(entry[0].first, entry[0].second, seed=ROUND_SEED),
+        )
+        for turn in itertools.zip_longest(*strata)
+    )
+    return [pair for pair, answer in itertools.chain.from_iterable(rounds) if answer is None]
+
+
+class _StoppedError(Exception):
+    """The user stopped the search, which is noticed between two requests."""
+
+
+class _EndedError(Exception):
+    """The search cannot go on, with the message the document shows."""
+
+
+@dataclass
+class _Progress:
+    """The document's moving parts, guarded by the search's guard."""
+
+    run: str | None = None
+    state: str = IDLE
+    done: int = 0
+    total: int = 0
+    skipped: dict[str, int] = field(default_factory=dict[str, int])
+    error: str | None = None
+
+
+class Duplicates:
+    """The search, one at a time and in the background, with the queue and the answers it feeds.
+
+    `environment` is None while the database, Immich, or the key is not set, and `unconfigured` then says which.
+    """
+
+    def __init__(
+        self,
+        config_dir: Path,
+        environment: DuplicateEnvironment | None,
+        unconfigured: str,
+        engines: Mapping[str, PairEngine] = ENGINES,
+    ) -> None:
+        self._config_dir = config_dir
+        self._environment = environment
+        self._unconfigured = unconfigured
+        self._engines = engines
+        self._lock = threading.Lock()
+        self._guard = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._progress = _Progress()
+        self._closed = False
+
+    def document(self) -> dict[str, Any]:
+        """`{run, state, done, total, skipped, error, same, different, skip, revised, exportable, waiting}`.
+
+        `exportable` counts the answers the export would hold, which the other counts cannot give.
+        """
+        with self._guard:
+            progress = self._progress
+            document: dict[str, Any] = {
+                "run": progress.run,
+                "state": progress.state,
+                "done": progress.done,
+                "total": progress.total,
+                "skipped": dict(progress.skipped),
+                "error": progress.error,
+            }
+        answered = state.duplicate_answers(self._config_dir)
+        answers = [held.answer for held in answered]
+        document.update({answer: answers.count(answer) for answer in ANSWERS})
+        document["revised"] = sum(held.revised for held in answered)
+        document["exportable"] = sum(map(_exported, answered))
+        pairs = state.duplicate_pairs(self._config_dir, engine_key(self._engines))
+        document["waiting"] = sum(answer is None for _, answer in pairs)
+        return document
+
+    def find(self) -> dict[str, Any]:
+        """Start a search and answer the document. It raises `SuspectError` with 409 while one runs.
+
+        A search that cannot start for want of a setting is a failed one, so the document says what is missing.
+        """
+        if not self._lock.acquire(blocking=False):
+            raise SuspectError(409, "A duplicate search is already running")
+        started = False
+        try:
+            with self._guard:
+                if self._closed:
+                    raise SuspectError(503, "The app is shutting down, so no duplicate search starts")
+                self._progress = _Progress(run=uuid.uuid4().hex, state=RUNNING)
+                if self._environment is None:
+                    self._progress.state = FAILED
+                    self._progress.error = self._unconfigured
+                else:
+                    self._stop = threading.Event()
+                    self._thread = threading.Thread(
+                        target=self._run, args=(self._environment, self._stop), name="duplicates", daemon=True
+                    )
+                    self._thread.start()
+                    started = True
+        finally:
+            if not started:
+                self._lock.release()
+        return self.document()
+
+    def stop(self) -> dict[str, Any]:
+        """Ask the search to stop after its current request. It raises `SuspectError` with 409 where none runs."""
+        with self._guard:
+            if self._progress.state != RUNNING:
+                raise SuspectError(409, "No duplicate search is running")
+            self._stop.set()
+        return self.document()
+
+    def join(self, timeout: float | None = None) -> None:
+        """Wait for the latest search's thread, which the app's shutdown does within its deadline."""
+        with self._guard:
+            thread = self._thread
+        if thread is not None:
+            thread.join(timeout)
+
+    def begin_shutdown(self) -> None:
+        """Refuse every later search and ask a running one to stop."""
+        with self._guard:
+            self._closed = True
+            self._stop.set()
+
+    def queue(self, limit: int) -> list[dict[str, Any]]:
+        """The next pairs to answer, with their ids and recorded sizes and nothing the engines said."""
+        pairs = queue_order(state.duplicate_pairs(self._config_dir, engine_key(self._engines)))
+        return [
+            {
+                "first": pair.first,
+                "second": pair.second,
+                "first_size": list(pair.first_size),
+                "second_size": list(pair.second_size),
+            }
+            for pair in pairs[:limit]
+        ]
+
+    def answer(self, one: str, other: str, answer: str) -> dict[str, Any]:
+        """Store an answer, then say what the engines made of the pair and which category it is.
+
+        A skip says neither, so a pair skipped and answered later is still answered blind.
+        """
+        try:
+            key = pair_key(check_uuid(one, "an asset id"), check_uuid(other, "an asset id"))
+        except ValueError as error:
+            raise SuspectError(422, str(error)) from error
+        pair = state.answer_duplicate_pair(self._config_dir, *key, answer)
+        if pair is None:
+            raise SuspectError(404, "That pair is not one the tool proposed")
+        return {
+            "first": pair.first,
+            "second": pair.second,
+            "answer": answer,
+            "category": _category(answer, pair),
+            "verdicts": None if answer == ANSWER_SKIP else json.loads(pair.verdicts_json),
+        }
+
+    def export(self) -> str:
+        """The answered pairs as the JSON Lines the duplicate benchmark reads.
+
+        Skipped pairs are left out, and so are revised answers, which were not given blind.
+        """
+        lines = [
+            json.dumps({"first": held.pair.first, "second": held.pair.second, "category": category})
+            for held in state.duplicate_answers(self._config_dir)
+            if _exported(held) and (category := _category(held.answer, held.pair)) is not None
+        ]
+        return "".join(f"{line}\n" for line in lines)
+
+    def has_asset(self, asset_id: str) -> bool:
+        """Whether a proposed or answered pair holds the asset, so its picture can be shown."""
+        return state.is_duplicate_asset(self._config_dir, asset_id)
+
+    def _run(self, environment: DuplicateEnvironment, stop: threading.Event) -> None:
+        def checkpoint() -> None:
+            if stop.is_set():
+                raise _StoppedError
+
+        outcome: str = FAILED
+        message: str | None = "The duplicate search ended unexpectedly"
+        try:
+            try:
+                self._search(environment, checkpoint)
+                outcome, message = FINISHED, None
+            except _StoppedError:
+                outcome, message = STOPPED, None
+            except (_EndedError, ReadFailedError, psycopg.Error, OSError, ValueError) as error:
+                outcome, message = FAILED, str(error) or type(error).__name__
+            except Exception as error:
+                outcome, message = FAILED, f"The duplicate search crashed: {type(error).__name__}"
+        finally:
+            with self._guard:
+                self._progress.state = outcome
+                self._progress.error = message
+            self._lock.release()
+
+    def _search(self, environment: DuplicateEnvironment, checkpoint: Checkpoint) -> None:
+        table = environment.reads.smart_search_state()
+        if table == SMART_SEARCH_MISSING:
+            raise _EndedError("The smart_search table is missing from Immich's database")
+        if table != SMART_SEARCH_GRANTED:
+            raise _EndedError("The database role has no SELECT on smart_search, which finding duplicates reads")
+        key = engine_key(self._engines)
+        state.drop_stale_duplicate_pairs(self._config_dir, key)
+        known = state.known_duplicate_pairs(self._config_dir)
+        seed = state.take_duplicate_seed(self._config_dir)
+        candidates = self._group_candidates(environment, known, seed, checkpoint)
+        known |= {candidate.key for candidate in candidates}
+        candidates += self._clip_candidates(environment, known, seed, RUN_PAIRS - len(candidates), checkpoint)
+        with self._guard:
+            self._progress.total = len(candidates)
+        with closing(environment.client()) as client, closing(self._judged(client, candidates, checkpoint)) as judged:
+            for candidate, verdicts in judged:
+                state.store_duplicate_pair(
+                    self._config_dir,
+                    DuplicatePair(
+                        *candidate.key,
+                        candidate.source,
+                        candidate.clip_score,
+                        candidate.first_size,
+                        candidate.second_size,
+                        json.dumps(verdicts),
+                        key,
+                    ),
+                )
+
+    def _group_candidates(
+        self, environment: DuplicateEnvironment, known: Collection[PairKey], seed: int, checkpoint: Checkpoint
+    ) -> list[Candidate]:
+        """Up to `GROUP_PAIRS` pairs from Immich's duplicate groups whose two assets have a stored embedding."""
+        checkpoint()
+        with environment.suspects.open() as session:
+            images = session.duplicate_images()
+        sizes = {image.asset_id: (image.width, image.height) for image in images}
+        found: list[Candidate] = []
+        for batch in itertools.batched(group_pairs(images, known, seed), GROUP_BATCH, strict=False):
+            checkpoint()
+            chunk = environment.reads.read(list(dict.fromkeys(itertools.chain.from_iterable(batch))))
+            if not chunk.ids:
+                continue
+            units = dict(zip(chunk.ids, normalize_rows(chunk.matrix), strict=True))
+            for one, other in batch:
+                if one in units and other in units:
+                    score = min(float(units[one] @ units[other]), 1.0)
+                    found.append(Candidate((one, other), FROM_IMMICH, score, sizes[one], sizes[other]))
+                    if len(found) >= GROUP_PAIRS:
+                        return found
+        return found
+
+    def _clip_candidates(
+        self,
+        environment: DuplicateEnvironment,
+        known: Collection[PairKey],
+        seed: int,
+        total: int,
+        checkpoint: Checkpoint,
+    ) -> list[Candidate]:
+        """Up to `total` pairs of CLIP neighbors, from a sample of assets the seed chooses."""
+        checkpoint()
+        chunks: list[EmbeddingChunk] = []
+        for batch in itertools.batched(environment.reads.sample(QUERY_SAMPLE, seed), READ_CHUNK, strict=False):
+            checkpoint()
+            chunk = environment.reads.read(list(batch))
+            if chunk.ids:
+                chunks.append(chunk)
+        if not chunks:
+            return []
+        ids = [asset_id for chunk in chunks for asset_id in chunk.ids]
+        queries = np.concatenate([chunk.matrix for chunk in chunks])
+        with closing(environment.reads.stream(STREAM_CHUNK)) as library:
+            scored = neighbor_pairs(ids, queries, library, checkpoint)
+        unknown = {key: score for key, score in scored.items() if key not in known}
+        keys = band_pairs(unknown, total, seed)
+        with environment.suspects.open() as session:
+            sizes = session.admitted(list(dict.fromkeys(itertools.chain.from_iterable(keys))))
+        return [
+            Candidate(key, FROM_CLIP, unknown[key], sizes[key[0]], sizes[key[1]])
+            for key in keys
+            if key[0] in sizes and key[1] in sizes
+        ]
+
+    def _judged(
+        self, client: ImageClient, candidates: Sequence[Candidate], checkpoint: Checkpoint
+    ) -> Generator[tuple[Candidate, dict[str, dict[str, Any]]]]:
+        """Each candidate every engine could judge, with its verdicts. A pair that fails is counted by reason."""
+
+        def fetch(asset_id: str) -> Image.Image:
+            checkpoint()
+            return decode_rgb(client.asset_image(asset_id, "preview", edited=True).content)
+
+        in_a_row = 0
+        for candidate in candidates:
+            verdicts: dict[str, dict[str, Any]] | None = None
+            reason = ""
+            try:
+                first, second = (fetch(asset_id) for asset_id in candidate.key)
+                verdicts = judge(self._engines, first, second)
+            except ImmichError as error:
+                if error.status is None:
+                    raise _EndedError(f"Immich failed: {error}") from error
+                reason = "immich refused the preview"
+            except OSError, ValueError, Image.DecompressionBombError:
+                reason = "undecodable preview"
+            except cv2.error:
+                reason = "the pictures could not be compared"
+            if verdicts is None:
+                in_a_row += 1
+                with self._guard:
+                    self._progress.skipped[reason] = self._progress.skipped.get(reason, 0) + 1
+                if in_a_row >= SKIP_RUN_LIMIT:
+                    raise _EndedError(f"{SKIP_RUN_LIMIT} pairs in a row failed, so the search ends")
+            else:
+                in_a_row = 0
+                yield candidate, verdicts
+            with self._guard:
+                self._progress.done += 1

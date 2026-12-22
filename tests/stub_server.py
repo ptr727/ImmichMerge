@@ -5,6 +5,7 @@
 The stub holds a synthetic library, and the app reads its faces from that library.
 A merge made through the stub therefore shows in the next search.
 It also holds a few synthetic photos for the Orientation tab, some already queued and some for its sources to find.
+For the Duplicates page it holds pairs of synthetic photos with chosen CLIP embeddings.
 Stop it with SIGINT or SIGTERM. Both shut the servers down, then end the process by that signal.
 """
 
@@ -23,11 +24,13 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import numpy as np
 import synthetic
 import uvicorn
-from PIL import Image
+from numpy.typing import NDArray
+from PIL import Image, ImageEnhance
 from stub_immich import KeyRecord, Library, StubAsset, StubImmich
-from synthetic_images import render_scene
+from synthetic_images import render_scene, textured_scene
 
 from immich_merge import state
 from immich_merge.api import Dependencies, create_app
@@ -262,6 +265,47 @@ def seed_orientation(stub: StubImmich, config_dir: Path) -> None:
         conn.commit()
 
 
+def duplicate_asset(n: int) -> str:
+    """The id of the nth synthetic Duplicates page photo."""
+    return f"0dd00000-0000-4000-8000-{n:012d}"
+
+
+DUPLICATE_COSINES = (0.99, 0.97, 0.94, 0.88)
+"""Each pair's CLIP cosine, one in each band of the search, so the search proposes all of them."""
+
+
+def duplicate_pictures() -> list[tuple[Image.Image, Image.Image]]:
+    """The pairs, in the order of `DUPLICATE_COSINES`.
+
+    They are a smaller copy, a crop, which only the alignment engine calls a copy, two different photos, and a
+    regraded copy.
+    """
+    copied, cropped, graded = (textured_scene(seed, 640, 480) for seed in (101, 102, 105))
+    return [
+        (copied, copied.resize((320, 240), Image.Resampling.LANCZOS)),
+        (cropped, cropped.crop((64, 48, 576, 432))),
+        (textured_scene(103, 640, 480), textured_scene(104, 640, 480)),
+        (graded, ImageEnhance.Color(ImageEnhance.Brightness(graded).enhance(1.15)).enhance(0.5)),
+    ]
+
+
+def seed_duplicates(stub: StubImmich) -> None:
+    """Add the Duplicates page's photos, none in a duplicate group of Immich's, with an embedding each.
+
+    Only the duplicate search reads the embeddings, so the Orientation tab's scans are as they were.
+    Each pair's two vectors sit in their own two dimensions, so no other pair is a neighbor of them.
+    """
+    dimension = 2 * len(DUPLICATE_COSINES)
+    for index, (cosine, pictures) in enumerate(zip(DUPLICATE_COSINES, duplicate_pictures(), strict=True)):
+        first: NDArray[np.float32] = np.zeros(dimension, dtype=np.float32)
+        first[2 * index] = 1.0
+        second = first * cosine
+        second[2 * index + 1] = np.sqrt(1 - cosine**2)
+        for n, picture, vector in zip((2 * index + 1, 2 * index + 2), pictures, (first, second), strict=True):
+            stub.assets[duplicate_asset(n)] = StubAsset(size=picture.size, picture=picture)
+            stub.embeddings[duplicate_asset(n)] = vector
+
+
 def make_handler(stub: StubImmich) -> type[BaseHTTPRequestHandler]:
     """A request handler that adapts each HTTP request to an httpx request for the stub."""
 
@@ -348,6 +392,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             scan_interval_hours=0,
         )
         seed_orientation(stub, env.config_dir)
+        seed_duplicates(stub)
         counts = {"faces": len(faces.face_ids), "people": len(stub.library.people)}
         settings = SettingsStore(env.config_dir)
         if args.live:
@@ -358,6 +403,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             database_check=lambda _url: DatabaseStatus(reachable=True, schema_ok=True, counts=counts),
             workbench=workbench,
             orientation_reads=stub.suspect_reads(),
+            duplicate_reads=stub.clip_reads(),
         )
         server = uvicorn.Server(
             uvicorn.Config(create_app(deps), host=args.host, port=args.app_port, log_level="warning")

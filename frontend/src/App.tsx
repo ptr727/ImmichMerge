@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import DuplicatesPage, { useDuplicatesSession } from "./DuplicatesPage";
 import GroupsPage, { useGroupsSession } from "./GroupsPage";
 import { useLocationChange } from "./hooks";
 import { EditConfirm, type EditRequest } from "./OrientationDialog";
@@ -10,12 +11,13 @@ import type { OrientationRun, Suspect } from "./types";
 import Workbench from "./Workbench";
 import { useStatus } from "./useStatus";
 
-type Page = "workbench" | "groups" | "orientation" | "status" | "settings";
+type Page = "workbench" | "groups" | "orientation" | "duplicates" | "status" | "settings";
 
 export function pageFromHash(hash: string): Page {
   const path = hash.split("?")[0];
   if (path === "#/groups") return "groups";
   if (path === "#/orientation") return "orientation";
+  if (path === "#/duplicates") return "duplicates";
   if (path === "#/status") return "status";
   if (path === "#/settings") return "settings";
   return "workbench";
@@ -25,6 +27,7 @@ const links: { page: Page; label: string; hash: string; title: string }[] = [
   { page: "workbench", label: "Workbench", hash: "#/", title: "Find the people and loose faces that look like one person, and merge them" },
   { page: "groups", label: "Groups", hash: "#/groups", title: "Find unnamed people who look like one person, with no anchor, and merge, name, or hide each group" },
   { page: "orientation", label: "Orientation", hash: "#/orientation", title: "Find photos shown sideways or upside down, and turn them" },
+  { page: "duplicates", label: "Duplicates", hash: "#/duplicates", title: "Say whether pairs of photos are copies of one another. It records your answers and changes nothing in Immich." },
   { page: "status", label: "Status", hash: "#/status", title: "See what the tool is connected to and whether merging is allowed" },
   { page: "settings", label: "Settings", hash: "#/settings", title: "Change the tool's settings and Immich's face recognition settings" },
 ];
@@ -43,6 +46,7 @@ export default function App() {
   // The tab's filters and its picked and accepted turns outlive a visit to another page.
   const orientation = useOrientationSession();
   const groups = useGroupsSession();
+  const duplicates = useDuplicatesSession();
   const { setRun } = orientation;
   const onApply = useCallback((accepted: AcceptedEntry[], compact = false) => setEdit({ kind: "apply", entries: accepted, compact }), []);
   const onUndo = useCallback((suspect: Suspect) => setEdit({ kind: "undo", suspects: [suspect] }), []);
@@ -101,6 +105,8 @@ export default function App() {
             />
             {edit !== null && <EditConfirm request={edit} status={status.data ?? null} onStarted={onAttach} onCancel={closeEdit} />}
           </>
+        ) : page === "duplicates" ? (
+          <DuplicatesPage externalUrl={status.data?.immich.external_url ?? null} session={duplicates} />
         ) : (
           <div className="h-full overflow-y-auto p-6">
             <h2 className="mb-4 text-2xl font-bold">{page === "settings" ? "Settings" : "Status"}</h2>

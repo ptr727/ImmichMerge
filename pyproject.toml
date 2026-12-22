@@ -13,6 +13,7 @@ dependencies = [
     "pydantic",
     "numpy",
     "pillow>=13.0.0",
+    "opencv-python-headless",
 ]
 
 [dependency-groups]

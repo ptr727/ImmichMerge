@@ -112,7 +112,7 @@ So a change that reads a new table takes these steps, in order:
 
 A grant made by hand on the test instance is lost when the instance is rebuilt, so it does not replace step 3.
 The Status page names a table the role cannot read where `REQUIRED` in `src/immich_merge/immich_schema.py` lists it.
-It reports `smart_search` through a check of its own, and the CLIP scan is refused without that grant.
+It reports `smart_search` through a check of its own, and the CLIP scan and the duplicate search are refused without that grant.
 Any other ungranted table shows up only when a read of it fails.
 
 ## Backup and Recovery
@@ -169,7 +169,9 @@ Check those in Immich before merging them again.
   It needs `IMMICH_URL`, an API key, and `DATABASE_URL`, with no admin key and no machine-learning service.
   The database role needs `SELECT` on `smart_search`, beside the grants the README lists, `asset_edit` among them.
   `--pairs` is a JSON Lines file of labeled pairs, each line `{"first": "<asset id>", "second": "<asset id>", "category": "<category>"}`.
-  The category is `identical`, `resized`, `graded`, `rotated`, or `control`, where a control is two different photos.
+  The category is `identical`, `resized`, `graded`, `cropped`, `rotated`, `unaligned`, or `control`, where a control is two different photos.
+  `GET /api/duplicates/export` writes this format from the answers given in the tool, and the Export link on the Duplicates page downloads it.
+  The alignment engine is scored in a second pass over each pair's previews.
   The highest control score is each method's cutoff, so one mislabeled control sets it.
   A stored CLIP vector is read only for the key owner's image on the timeline that has one and has no Immich edit.
   An archived, hidden, locked, or trashed asset is left out, and so is a video, a live photo, a GIF, or an SVG.
@@ -220,7 +222,8 @@ Each untrusted input below names the check it gets where it enters, or says it g
   An owner-scoped database read confirms each one.
   The ids a smart search returns pass the same two checks before they are queued.
   A merge run id is read only as a decimal number.
-  `/img/asset` proxies only assets the face store holds, or images in the orientation queue that the owner-scoped database read still admits.
+  `/img/asset` proxies only assets the face store holds, assets in a duplicate pair, and images in the orientation queue.
+  A queued image is proxied only while the owner-scoped database read still admits it.
   The frontend route serves only files inside the static directory.
   A settings change is validated by the `Settings` model before it is written.
   An Immich setting change is checked against that setting's type and bounds.

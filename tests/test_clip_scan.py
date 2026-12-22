@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 import psycopg
 import pytest
+from fake_reads import FakeReads
 from numpy.typing import NDArray
 from PIL import Image
 from stub_immich import StubAsset, StubImmich
@@ -25,7 +26,7 @@ from immich_merge.immich_client import (
     MachineLearningAssetError,
     MachineLearningServiceError,
 )
-from immich_merge.immich_schema import SMART_SEARCH_GRANTED, SMART_SEARCH_MISSING, SMART_SEARCH_NOT_GRANTED
+from immich_merge.immich_schema import SMART_SEARCH_MISSING, SMART_SEARCH_NOT_GRANTED
 from immich_merge.media import CLOCKWISE
 from immich_merge.orientation import Orientation, SuspectError
 from immich_merge.orientation_schedule import TickContext, clip_step
@@ -109,40 +110,6 @@ class FakeMachineLearning:
 
     def close(self) -> None:
         return None
-
-
-class FakeReads:
-    """The database read: stored embeddings by asset, answered as the Postgres reads answer them."""
-
-    def __init__(self, stored: dict[str, NDArray[np.float32]], table: str = SMART_SEARCH_GRANTED) -> None:
-        self.stored = stored
-        self.table = table
-        self.edited_ids: set[str] = set()
-        self.on_stream: Callable[[], None] = lambda: None
-
-    def smart_search_state(self) -> str:
-        return self.table
-
-    def count(self) -> int:
-        return len(self.stored)
-
-    def edited(self, asset_ids: Sequence[str]) -> set[str]:
-        return self.edited_ids & set(asset_ids)
-
-    def sample(self, size: int, seed: int | str = 0) -> list[str]:
-        ordered = sorted(self.stored, key=lambda asset: hashlib.md5(f"{asset}{seed}".encode()).hexdigest())
-        return ordered[:size]
-
-    def read(self, asset_ids: Sequence[str]) -> EmbeddingChunk:
-        ids = [asset for asset in asset_ids if asset in self.stored]
-        return EmbeddingChunk(ids, np.stack([self.stored[asset] for asset in ids]))
-
-    def stream(self, rows: int) -> Generator[EmbeddingChunk]:
-        self.on_stream()
-        ids = sorted(self.stored)
-        for start in range(0, len(ids), rows):
-            chunk = ids[start : start + rows]
-            yield EmbeddingChunk(chunk, np.stack([self.stored[asset] for asset in chunk]))
 
 
 class Library:
