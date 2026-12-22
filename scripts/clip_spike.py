@@ -7,7 +7,6 @@ It never opens `state.db`, so the "not in the queue" training condition of the d
 Environment, read as the tool itself reads it:
   IMMICH_URL, IMMICH_API_KEY (or IMMICH_API_KEY_FILE), IMMICH_ADMIN_API_KEY (or its _FILE), DATABASE_URL (or _FILE).
   IMMICHMERGE_ML_URL replaces the machine-learning URLs of the admin config.
-  Only this script reads it, until P18 adds it to the tool.
 
 `--classifier` also scores a classifier file `scripts/turn_classifier.py train` wrote, on the same held-out photos.
 The report then compares it with the one trained on the library, against the match bar of `docs/DESIGN.md` section 14.
@@ -16,7 +15,6 @@ The Markdown report holds aggregates only, so it can be pasted into docs. Errors
 """
 
 import argparse
-import os
 import sys
 import time
 import zipfile
@@ -556,7 +554,7 @@ def run(args: argparse.Namespace) -> int:
             print(f"The classifier file is for {supplied.model}, not {model}", file=sys.stderr)
             return 1
         urls = lookup(config, ("machineLearning", "urls"))
-        override = args.ml_url or os.environ.get("IMMICHMERGE_ML_URL")
+        override = args.ml_url or env.ml_url
         try:
             url = choose_ml_url(
                 [str(u) for u in cast("list[object]", urls)] if isinstance(urls, list) else [], override

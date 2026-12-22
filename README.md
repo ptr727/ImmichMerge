@@ -40,7 +40,8 @@ A release is published weekly on Monday, or on demand.
 - Renames the `PEOPLEMERGE_` environment variables to `IMMICHMERGE_`. The old names still work in 0.3 with a warning in the log, and stop working in 0.4.
 - Keeps `settings.json` and the `state.db` journal as they are, so an upgrade needs no migration.
 - Adds a Groups page that finds unnamed people who resemble each other, with no person chosen first.
-- Can name or hide the person a merge keeps, and undo reverses it.
+- Can name or hide the person a merge from the Groups page keeps, and undo reverses it.
+- Checks Immich again after a server error on a write, so the report says whether the change was applied.
 
 See [Upgrading from ImmichPeopleMerge][upgrading] for the steps.
 
@@ -109,7 +110,7 @@ It never writes to the database.
 
 - Immich 4.0.0, which is the range the tool writes to Immich on.
   It was tested on 4.0.0, on the PostgreSQL 19 and 14 images.
-  A deployment on Immich 3.x stays on the last 0.1 release.
+  A deployment on Immich 3.x stays on the last 0.1 release, whose image is `ptr727/immichpeoplemerge`.
   On another version you can browse and dry-run.
   A live merge, orientation change, face detection request, or settings change is refused until you set `IMMICHMERGE_ALLOW_UNTESTED_VERSION=true`.
 - Docker with Compose, on the host that runs Immich's own compose project.
@@ -267,6 +268,7 @@ A run that is already going keeps the dry run and chunk size it started with.
 ImmichMerge is the new name of ImmichPeopleMerge, from version 0.3.
 
 1. Change the image in your compose file from `ptr727/immichpeoplemerge` to `ptr727/immichmerge`.
+   The new image starts at version 0.3, so change a pinned tag from an earlier version too.
 2. Rename each `PEOPLEMERGE_` variable you set to `IMMICHMERGE_`, such as `PEOPLEMERGE_PORT` to `IMMICHMERGE_PORT`.
    Version 0.3 still reads the old names and logs a warning for each one, and version 0.4 ignores them.
    Where both names are set, the new one applies.

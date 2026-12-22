@@ -9,7 +9,8 @@ Find and merge similar people in Immich using face-embedding distance.
   - Renames the `PEOPLEMERGE_` environment variables to `IMMICHMERGE_`. The old names still work in 0.3 with a warning in the log, and stop working in 0.4.
   - Keeps `settings.json` and the `state.db` journal as they are, so an upgrade needs no migration.
   - Adds a Groups page that finds unnamed people who resemble each other, with no person chosen first.
-  - Can name or hide the person a merge keeps, and undo reverses it.
+  - Can name or hide the person a merge from the Groups page keeps, and undo reverses it.
+  - Checks Immich again after a server error on a write, so the report says whether the change was applied.
 
 - Version 0.2:
   - Supports Immich 4.0.0 only, and drops support for Immich 3.x.
