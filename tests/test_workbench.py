@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 
 import numpy as np
 import pytest
-from stub_immich import HeldSource
+from stub_immich import HeldSource, StepSource
 from support import KEY, URL, library_stub
 from synthetic import Corpus
 
@@ -525,22 +525,6 @@ def test_a_moved_feature_face_is_no_thumbnail(corpus: Corpus) -> None:
     bench.load()
     assert bench.person(second.id).thumbnail_face_id == second_faces[0]
     assert bench.person(second.id).thumbnail_face_id != first_faces[0]
-
-
-class StepSource(HeldSource):
-    """Holds the face load until released, and records which loads ran."""
-
-    def __init__(self, inner: FaceSource, release: threading.Event) -> None:
-        super().__init__(inner, release)
-        self.calls: list[str] = []
-
-    def load_faces(self, checkpoint: Callable[[], None], expect: Callable[[int], None] | None = None) -> FaceSnapshot:
-        self.calls.append("faces")
-        return super().load_faces(checkpoint, expect)
-
-    def load_assignments(self) -> AssignmentSnapshot:
-        self.calls.append("assignments")
-        return super().load_assignments()
 
 
 def test_cancel_during_a_load_ends_in_the_cancelled_state(corpus: Corpus) -> None:

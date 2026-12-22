@@ -11,8 +11,8 @@ export default function StepBanner({ step }: { step: StepId }) {
   return (
     <div role="status" data-testid="step-banner" className="flex shrink-0 items-center gap-2 border-b border-line bg-warn-bg px-4 py-1 text-sm text-warn-fg">
       <WarnIcon className="h-4 w-4 shrink-0" />
-      <span className="truncate" title={blocker.text}>
-        {blocker.text}
+      <span className="truncate" title={blocker}>
+        {blocker}
       </span>
       <a href="#/" title="Open the pipeline page" className="shrink-0 font-medium underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none">
         Open Pipeline

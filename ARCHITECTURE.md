@@ -873,9 +873,11 @@ Production wiring uses `PostgresSource` once a database URL, an Immich URL, and 
   A key whose permissions Immich does not report forces nothing, since whether it holds `person.merge` is unknown.
   With `dry_run` off, merging is refused until that is resolved, by the UI and at run start alike.
 - **Main key permissions needed:**
-  `user.read`, `person.read`, `person.merge`, `face.read`, `face.update` (to put a loose face on a person), `asset.read`, and `asset.view`.
+  `user.read`, `person.merge`, `face.update` (to put a loose face on a person), and `asset.view`.
+  `asset.read` is for the Orientation tab's smart search.
   `userPreference.read` shows the key owner's People preferences, and `userPreference.update` changes them.
-  `asset.download` is needed only for original-resolution zoom, because `size=fullsize` may redirect to the `original` route.
+  `person.read` and `face.read` are not used, since people and faces are read from the database.
+  `asset.download` is used only by the `/img/asset` route's `size=fullsize`, which may redirect to the `original` route and which no page requests.
   A key with `person.merge` but not `face.update` can merge people while loose faces stay view-only, and the UI says so.
   `person.update` is also needed to name or hide the anchor as part of a merge, and only for a request that asks for it.
 - **Main key permissions for undoing a merge:**
@@ -3115,7 +3117,7 @@ The page starts no queue and writes nothing.
 
 | Step | State | Link |
 | --- | --- | --- |
-| 1. Check setup | Needs attention while a failed item is needed by a built step | The Status page |
+| 1. Check setup | Needs attention while any item fails | The Status page |
 | 2. Wait for Immich's jobs | Busy while a queue has work, unknown where the queues cannot be read | Immich's job queues page, none without `IMMICH_EXTERNAL_URL` |
 | 3. Analyze the library | Not built yet ([#330][issue-330]) | None |
 | 4. Fix orientation | Needs attention while a failed item is needed by it | The Orientation tab |
@@ -3133,6 +3135,9 @@ Each item has a state of `pass`, `fail`, `unknown` (it could not be read), or `l
 A step needs attention while any failed item it uses is listed, required or not.
 A failed item that no step requires says `Optional:` before its detail.
 A failed or unread item carries a fix link.
+A permission item links to the API keys page in Immich, or to the Status page without `IMMICH_EXTERNAL_URL`.
+A setting read as off links to Immich's machine learning settings, or to the Status page without that URL.
+An unread setting links to the Status page, and names the admin key it needs.
 Failing items are listed first.
 The items are built from the `/api/status` reads plus the admin config.
 
@@ -3141,10 +3146,11 @@ The items are built from the `/api/status` reads plus the admin config.
 | Immich is reachable | Jobs, orientation, duplicates, people | Orientation, duplicates, people |
 | Immich version in the tested range, or the override set | Orientation, people | Orientation, people |
 | API key present, with its permissions reported | Orientation, duplicates, people | Orientation, duplicates, people |
-| `user.read`, `asset.read`, `asset.view` | Orientation, duplicates, people | Orientation, duplicates, people |
-| `person.read`, `face.read`, and `person.merge` | People | People |
-| `face.update` | People | None, since only loose faces are view-only without it |
-| `person.create`, `person.update`, `person.delete` (undo) and `asset.download` (zoom) | People | None |
+| `user.read`, `asset.view` | Orientation, duplicates, people | Orientation, duplicates, people |
+| `asset.read` (smart search) | Orientation | None |
+| `person.merge` | People | People |
+| `face.update` (loose faces, and undo) | People | None, since a merge of people works without it |
+| `person.create`, `person.update`, `face.update`, `person.delete` (undo) | People | None |
 | `asset.edit.get`, `asset.edit.create`, `asset.edit.delete` | Orientation | Orientation |
 | `job.create` | Orientation | None |
 | Database reachable and the schema check passing | Orientation, duplicates, people | Orientation, duplicates, people |

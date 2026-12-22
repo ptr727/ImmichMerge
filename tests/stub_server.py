@@ -29,7 +29,7 @@ import synthetic
 import uvicorn
 from numpy.typing import NDArray
 from PIL import Image, ImageEnhance
-from stub_immich import KeyRecord, Library, StubAsset, StubImmich
+from stub_immich import KeyRecord, Library, StubAsset, StubImmich, queue_row
 from synthetic_images import render_scene, textured_scene
 
 from immich_merge import state
@@ -350,18 +350,12 @@ def make_handler(stub: StubImmich) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
-def idle_queue(name: str) -> dict[str, Any]:
-    """One idle queue row, shaped as GET /api/queues returns it."""
-    statistics = {"active": 0, "completed": 0, "failed": 0, "delayed": 0, "waiting": 0, "paused": 0}
-    return {"name": name, "isPaused": False, "statistics": statistics}
-
-
 def build_stub(corpus_name: str, seed: int) -> StubImmich:
     corpus = synthetic.large(seed) if corpus_name == "large" else synthetic.small(seed)
     stub = StubImmich(version=(4, 0, 0), library=Library.from_corpus(corpus))
     stub.keys[MAIN_KEY] = KeyRecord(MAIN_PERMISSIONS, admin=False)
     stub.keys[ADMIN_KEY] = KeyRecord(ADMIN_PERMISSIONS)
-    stub.queues = [idle_queue(name) for name in PIPELINE_QUEUES]
+    stub.queues = [queue_row(name) for name in PIPELINE_QUEUES]
     return stub
 
 

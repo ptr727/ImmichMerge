@@ -7,9 +7,10 @@ The API route does the reads and passes their results in, a failed read included
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal, cast
 
-from immich_merge.face_settings import lookup, queue_rows
+from immich_merge.face_settings import immich_admin_links, lookup, queue_rows
 from immich_merge.immich_client import has_permission
-from immich_merge.orientation import busy_queues
+from immich_merge.orientation import DETECTION_PERMISSION, EDIT_PERMISSIONS, busy_queues
+from immich_merge.undo import UNDO_PERMISSIONS
 
 CheckState = Literal["pass", "fail", "unknown", "later"]
 StepId = Literal["setup", "jobs", "analyze", "orientation", "duplicates", "people"]
@@ -23,25 +24,22 @@ PIPELINE_QUEUES = (
     "facialRecognition",
     "duplicateDetection",
 )
-BUILT_STEPS: frozenset[StepId] = frozenset({"jobs", "orientation", "people"})
-"""The steps with something to do today, since a setup item needed only by the others cannot hold setup back."""
-
 PERMISSION_GROUPS: tuple[tuple[str, str, tuple[str, ...], tuple[StepId, ...], tuple[StepId, ...], str], ...] = (
     (
         "permissions_photos",
         "Permissions to read photos",
-        ("user.read", "asset.read", "asset.view"),
+        ("user.read", "asset.view"),
         ("orientation", "duplicates", "people"),
         ("orientation", "duplicates", "people"),
         "Finds your account and shows photos.",
     ),
     (
-        "permissions_people",
-        "Permissions to read people",
-        ("person.read", "face.read"),
-        ("people",),
-        ("people",),
-        "Reads people and faces.",
+        "permissions_search",
+        "Permission to search photos",
+        ("asset.read",),
+        ("orientation",),
+        (),
+        "Without it the Orientation tab's smart search is refused.",
     ),
     (
         "permissions_merge",
@@ -57,28 +55,20 @@ PERMISSION_GROUPS: tuple[tuple[str, str, tuple[str, ...], tuple[StepId, ...], tu
         ("face.update",),
         ("people",),
         (),
-        "Without it loose faces are view-only.",
+        "Without it loose faces are view-only, and an undo is refused.",
     ),
     (
         "permissions_undo",
         "Permissions to undo a merge",
-        ("person.create", "person.update", "person.delete"),
+        UNDO_PERMISSIONS,
         ("people",),
         (),
         "An undo is refused without all of them.",
     ),
     (
-        "permissions_zoom",
-        "Permission to zoom to the original",
-        ("asset.download",),
-        ("people",),
-        (),
-        "Zooms to the original resolution.",
-    ),
-    (
         "permissions_rotate",
         "Permissions to turn photos",
-        ("asset.edit.get", "asset.edit.create", "asset.edit.delete"),
+        EDIT_PERMISSIONS,
         ("orientation",),
         ("orientation",),
         "Without all of them every fix and undo is a dry run.",
@@ -86,7 +76,7 @@ PERMISSION_GROUPS: tuple[tuple[str, str, tuple[str, ...], tuple[StepId, ...], tu
     (
         "permissions_detect",
         "Permission to detect faces again",
-        ("job.create",),
+        (DETECTION_PERMISSION,),
         ("orientation",),
         (),
         "Without it that request is off.",
@@ -199,18 +189,19 @@ def _permission_checks(permissions: list[str] | None, external_url: str | None) 
             state, detail = "unknown", "The API key's permissions could not be read."
         elif missing:
             state, detail = "fail", f"Not granted: {', '.join(missing)}. {use}"
+            if key == "permissions_undo" and "person.update" in missing:
+                detail += " A merge that names or hides the kept person is refused too."
         else:
             state, detail = "pass", f"Granted: {', '.join(wanted)}."
         checks.append(_check(key, title, state, detail, needed_by, required_by, _key_link(external_url)))
     missing = [name for name in PHOTO_PERMISSIONS if not has_permission(permissions, name)]
-    fix = None
+    fix: dict[str, str] | None = _key_link(external_url)
     if permissions is None:
         detail = "The API key's permissions could not be read."
     elif missing:
         detail = f"Not granted: {', '.join(missing)}. Nothing uses them yet."
-        fix = _key_link(external_url)
     else:
-        detail = "All granted. Nothing uses them yet."
+        detail, fix = "All granted. Nothing uses them yet.", None
     checks.append(
         _check("permissions_duplicates", "Permissions for duplicate photos", "later", detail, ("duplicates",), fix=fix)
     )
@@ -252,31 +243,35 @@ def _smart_search_check(database: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _config_checks(
-    config: Mapping[str, Any] | None, config_error: str | None, external_url: str | None
+    config: Mapping[str, Any] | None, config_error: str | None, reachable: bool, external_url: str | None
 ) -> list[dict[str, Any]]:
-    items: tuple[tuple[str, str, tuple[tuple[str, ...], ...]], ...] = (
-        ("machine_learning", "Machine learning", (("machineLearning", "enabled"),)),
-        ("clip", "CLIP search", (("machineLearning", "clip", "enabled"),)),
-        ("face_recognition", "Face recognition", (("machineLearning", "facialRecognition", "enabled"),)),
+    items: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+        ("machine_learning", "Machine learning", ("machineLearning", "enabled")),
+        ("clip", "CLIP search", ("machineLearning", "clip", "enabled")),
+        ("face_recognition", "Face recognition", ("machineLearning", "facialRecognition", "enabled")),
     )
-    checks: list[dict[str, Any]] = []
-    fix = None
-    if external_url is not None:
-        fix = _link(
-            "Open Immich's machine learning settings",
-            f"{external_url}/admin/system-settings?isOpen=machine-learning",
+    unread = str(config_error)
+    if reachable:
+        unread += (
+            " Reading this setting needs an admin key with adminConfig.read,"
+            " set as IMMICH_ADMIN_API_KEY or IMMICH_ADMIN_API_KEY_FILE."
         )
-    for key, title, paths in items:
+    links = immich_admin_links(external_url)
+    checks: list[dict[str, Any]] = []
+    for key, title, path in items:
         state: CheckState
-        values = [None if config is None else lookup(dict(config), path) for path in paths]
+        fix = _status_link()
+        value = None if config is None else lookup(dict(config), path)
         if config is None:
-            state, detail = "unknown", str(config_error)
-        elif any(value is None for value in values):
+            state, detail = "unknown", unread
+        elif value is None:
             state, detail = "unknown", "Immich's config does not report this setting."
-        elif all(value is True for value in values):
+        elif value is True:
             state, detail = "pass", "Enabled."
         else:
             state, detail = "fail", "Turned off in Immich."
+            if links is not None:
+                fix = _link("Open Immich's machine learning settings", links["settings"])
         checks.append(_check(key, title, state, detail, ("analyze", "orientation"), fix=fix))
     return checks
 
@@ -295,7 +290,7 @@ def build_checks(
         *_permission_checks(key["permissions"], external_url),
         _database_check(status["database"]),
         _smart_search_check(status["database"]),
-        *_config_checks(config, config_error, external_url),
+        *_config_checks(config, config_error, immich["reachable"], external_url),
     ]
 
 
@@ -337,9 +332,9 @@ def _counted(count: int, one: str, many: str) -> str:
 
 
 def _setup_step(checks: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    failing = [c for c in checks if c["state"] == "fail" and BUILT_STEPS.intersection(c["needed_by"])]
+    failing = [c for c in checks if c["state"] == "fail"]
     unread = sum(1 for c in checks if c["state"] == "unknown")
-    detail = "Nothing a built step needs has failed."
+    detail = "No item has failed."
     if failing:
         detail = f"{_counted(len(failing), 'item needs', 'items need')} attention."
     if unread:
@@ -380,8 +375,8 @@ def build_document(
     unnamed_people: int | None,
 ) -> dict[str, Any]:
     """The pipeline document. A count that could not be read cheaply is None, and its step shows none."""
-    external_url = status["immich"]["external_url"]
-    queues_url = None if external_url is None else f"{external_url}/admin/queues"
+    links = immich_admin_links(status["immich"]["external_url"])
+    queues_url = None if links is None else links["queues"]
     checks = build_checks(status, config, config_error)
     rows = None if queues is None else queue_table(queues)
     orientation_work = None

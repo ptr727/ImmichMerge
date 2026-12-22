@@ -56,20 +56,20 @@ describe("blockerFor", () => {
 
   it("names setup before the jobs, and only for a failed item the page's step needs", () => {
     const both = with_([check("a", "fail", ["people"]), check("b", "fail", ["people"])], [queue("smartSearch", true)]);
-    expect(blockerFor(both, "people")).toEqual({ step: "setup", text: "Step 1, Check setup, is not ready: Title of a failed and 1 more." });
-    expect(blockerFor(both, "orientation")).toEqual({ step: "jobs", text: "Step 2, Wait for Immich's jobs, is not ready: Smart search still has work." });
+    expect(blockerFor(both, "people")).toBe("Step 1, Check setup, is not ready: Title of a failed and 1 more.");
+    expect(blockerFor(both, "orientation")).toBe("Step 2, Wait for Immich's jobs, is not ready: Smart search still has work.");
   });
 
   it("ignores a failed item the page's step uses but does not require", () => {
     const optional = with_([check("a", "fail", ["orientation"], [])]);
     expect(blockerFor(optional, "orientation")).toBeNull();
     const required = with_([check("a", "fail", ["orientation"], []), check("b", "fail", ["orientation"])]);
-    expect(blockerFor(required, "orientation")?.text).toBe("Step 1, Check setup, is not ready: Title of b failed.");
+    expect(blockerFor(required, "orientation")).toBe("Step 1, Check setup, is not ready: Title of b failed.");
   });
 
   it("names two busy queues in the plural", () => {
     const busy = [queue("thumbnailGeneration", true), queue("faceDetection", true)];
-    expect(blockerFor(with_([], busy), "people")?.text).toContain("Thumbnails, Face detection still have work.");
+    expect(blockerFor(with_([], busy), "people")).toContain("Thumbnails, Face detection still have work.");
   });
 
   it("ignores unknown and later items, unread queues, and idle ones", () => {

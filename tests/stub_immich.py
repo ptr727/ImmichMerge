@@ -370,6 +370,22 @@ class HeldSource:
         return self.inner.load_assignments()
 
 
+class StepSource(HeldSource):
+    """Holds the face load until released, and records which loads ran."""
+
+    def __init__(self, inner: FaceSource, release: threading.Event, *, after_count: bool = False) -> None:
+        super().__init__(inner, release, after_count=after_count)
+        self.calls: list[str] = []
+
+    def load_faces(self, checkpoint: Callable[[], None], expect: Callable[[int], None] | None = None) -> FaceSnapshot:
+        self.calls.append("faces")
+        return super().load_faces(checkpoint, expect)
+
+    def load_assignments(self) -> AssignmentSnapshot:
+        self.calls.append("assignments")
+        return super().load_assignments()
+
+
 @dataclass
 class StubImmich:
     """In-memory Immich state behind an httpx transport."""
@@ -1051,15 +1067,16 @@ def _error(status: int, message: str) -> httpx.Response:
     return httpx.Response(status, json={"message": message, "statusCode": status})
 
 
+def queue_row(name: str, active: int = 0, waiting: int = 0, held: int = 0, paused: bool = False) -> dict[str, Any]:
+    """One queue row shaped as GET /api/queues returns it. `held` counts the jobs a pause holds."""
+    stats = {"active": active, "completed": 0, "failed": 0, "delayed": 0, "waiting": waiting, "paused": held}
+    return {"name": name, "isPaused": paused, "statistics": stats}
+
+
 def face_queues(detection_active: int = 0, recognition_waiting: int = 0) -> list[dict[str, Any]]:
     """Queue rows shaped as GET /api/queues returns them."""
-
-    def row(name: str, active: int, waiting: int) -> dict[str, Any]:
-        stats = {"active": active, "completed": 0, "failed": 0, "delayed": 0, "waiting": waiting, "paused": 0}
-        return {"name": name, "isPaused": False, "statistics": stats}
-
     return [
-        row("thumbnailGeneration", 0, 0),
-        row("faceDetection", detection_active, 0),
-        row("facialRecognition", 0, recognition_waiting),
+        queue_row("thumbnailGeneration"),
+        queue_row("faceDetection", active=detection_active),
+        queue_row("facialRecognition", waiting=recognition_waiting),
     ]
