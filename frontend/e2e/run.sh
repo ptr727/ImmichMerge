@@ -16,6 +16,8 @@ usage() {
     cat <<'USAGE'
 Usage: frontend/e2e/run.sh [options] [-- playwright args]
 
+The specs on the small stub also leave duplicate answers in it, which it keeps since no route removes one.
+
 Options:
   --out DIR        where screenshots and traces go, made absolute (default: frontend/test-results)
   --grep PATTERN   run only the tests whose title matches

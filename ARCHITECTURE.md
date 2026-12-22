@@ -3021,8 +3021,10 @@ It is the mean over the overlap of each pixel's Euclidean distance over the thre
 
 ### Queue and Answers
 
-The queue mixes four strata, taken in turn: the engines disagree, any is unsure, all say same, and all say different.
-The order within a stratum follows a hash of the pair.
+The queue mixes four strata: the engines disagree, any is unsure, all say same, and all say different.
+Each round takes one pair from each stratum that still has one.
+The order within a stratum follows a hash of the pair, and the order within a round a hash with another seed.
+So a pair's place in a round does not tell its stratum, though a round's earlier answers narrow what is left in it.
 The queue answers ids and recorded sizes only.
 An engine's verdict, score, source, and stratum reach the browser only after the answer, so the answer is the user's own.
 An answer keeps its own copy of the pair's sizes and verdicts, so it outlives an engine change.
@@ -3047,6 +3049,7 @@ Its top strip holds Find pairs, Stop, the progress, the counts, and Export.
 Export is disabled with its reason while `exportable` is 0.
 
 The two photos are the edited previews the engines judged, in two frames of equal size, stacked on a narrow window.
+Stacked frames keep their height and the page scrolls, so they never cover the answers.
 Each frame shows the recorded size and, where an external URL is set, a link to the photo in Immich.
 Nothing on the page tells an engine's opinion, a score, a source, or a stratum before the answer.
 
@@ -3058,9 +3061,10 @@ The next pair starts fitted, and its pictures are loaded ahead.
 A key is ignored with a modifier, on auto-repeat, in an input, and under a dialog.
 One answer is saved at a time, and a second press during it does nothing.
 Same and different wait until both pictures have loaded, so no pair is answered unseen, while skip does not.
+On a revisited pair the stored answer does not wait, since it sends nothing and only moves on.
 A failed save keeps the pair on screen with the error, except a 404, which says the pair is no longer proposed.
 Then the page drops the pair, says that nothing was saved, and reads the queue afresh.
-A 404 on a revisited pair also takes it out of the trail and returns to the waiting pair.
+A save's outcome is held with the page's place, so a page returned to during a save refreshes and shows a failure on its pair.
 After a save the strip under the pair shows the answer, the category, and each engine's outcome and score, in a live region.
 
 Back reopens an earlier pair with its answer marked, and says first what a change does to the export.

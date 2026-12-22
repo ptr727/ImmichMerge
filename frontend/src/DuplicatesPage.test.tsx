@@ -40,6 +40,7 @@ function serve(pairs: number, patch: Partial<DuplicatesDocument> = {}): Server {
           server.doc = { ...server.doc, state: "running" };
           return reply(202, server.doc);
         }
+        if (path === "/api/duplicates/stop") return server.refusal === null ? reply(200, server.doc) : reply(500, { detail: server.refusal });
         const answer = () => {
           if (server.unknown.has(body.first ?? "")) {
             server.queue = server.queue.filter((item) => !server.unknown.has(item.first));
@@ -78,6 +79,24 @@ const load = () => screen.queryAllByRole("img").forEach((image) => fireEvent.loa
 async function shows(n: number): Promise<void> {
   await waitFor(() => expect(shownPair()).toBe(keyOf(n)));
   load();
+}
+
+function Visit() {
+  const session = useDuplicatesSession();
+  const [open, setOpen] = useState(true);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen((previous) => !previous)}>
+        leave
+      </button>
+      {open && <DuplicatesPage externalUrl={null} session={session} />}
+    </>
+  );
+}
+
+function leaveAndReturn(): void {
+  fireEvent.click(screen.getByRole("button", { name: "leave" }));
+  fireEvent.click(screen.getByRole("button", { name: "leave" }));
 }
 
 beforeEach(() => vi.stubGlobal("ResizeObserver", sizedObserver(() => ({ width: 400, height: 300 }))));
@@ -198,29 +217,6 @@ describe("Duplicates page", () => {
     await waitFor(() => expect(strip()).toContain("Last answer: Same"));
   });
 
-  it("drops a revisited pair the server no longer knows, and returns to the pair left", async () => {
-    const server = serve(4);
-    render(<DuplicatesPage externalUrl={null} />);
-    await shows(1);
-    press("s");
-    await shows(2);
-    press("d");
-    await shows(3);
-    press("b");
-    await shows(2);
-    press("b");
-    await shows(1);
-    server.unknown = new Set([pair(1).first]);
-    press("d");
-    await shows(3);
-    expect(strip()).toBe("That pair is no longer proposed, so nothing was saved.");
-    expect(screen.queryByTestId("revisit-note")).toBeNull();
-    press("b");
-    await shows(2);
-    expect(strip()).toContain("This pair's answer: Different");
-    expect(screen.getByRole("button", { name: /^Back/ }).getAttribute("aria-disabled")).toBe("true");
-  });
-
   it("goes back to an answered pair, warns before a change, and says the pair is then not exported", async () => {
     const server = serve(3);
     render(<DuplicatesPage externalUrl={null} />);
@@ -266,26 +262,90 @@ describe("Duplicates page", () => {
 
   it("keeps its place over a visit to another page", async () => {
     serve(3);
-    function Visit() {
-      const session = useDuplicatesSession();
-      const [open, setOpen] = useState(true);
-      return (
-        <>
-          <button type="button" onClick={() => setOpen((previous) => !previous)}>
-            leave
-          </button>
-          {open && <DuplicatesPage externalUrl={null} session={session} />}
-        </>
-      );
-    }
     render(<Visit />);
     await shows(1);
     press("s");
     await shows(2);
-    fireEvent.click(screen.getByRole("button", { name: "leave" }));
-    fireEvent.click(screen.getByRole("button", { name: "leave" }));
+    leaveAndReturn();
     await shows(2);
     expect(strip()).toContain("Last answer: Same");
+  });
+
+  it("refreshes a page returned to while an answer was being saved", async () => {
+    const server = serve(3);
+    let release = () => {};
+    server.gate = new Promise((resolve) => (release = () => resolve()));
+    render(<Visit />);
+    await shows(1);
+    press("s");
+    leaveAndReturn();
+    await shows(1);
+    await waitFor(() => expect(screen.getByTestId("count-waiting").textContent).toBe("3"));
+    await act(async () => release());
+    await shows(2);
+    await waitFor(() => expect(screen.getByTestId("count-same").textContent).toBe("1"));
+  });
+
+  it("shows a save that failed on the page returned to, on its own pair only", async () => {
+    const server = serve(3);
+    render(<Visit />);
+    await shows(1);
+    press("s");
+    await shows(2);
+    let release = () => {};
+    server.gate = new Promise((resolve) => (release = () => resolve()));
+    server.refusal = "the disk is full";
+    press("d");
+    leaveAndReturn();
+    await shows(2);
+    await act(async () => release());
+    await waitFor(() => expect(screen.getByTestId("answer-error").textContent).toBe("Saving the answer failed: the disk is full"));
+    press("b");
+    await shows(1);
+    expect(screen.queryByTestId("answer-error")).toBeNull();
+  });
+
+  it("moves on from a revisited pair whose picture cannot be loaded, by its own answer", async () => {
+    const server = serve(3);
+    render(<DuplicatesPage externalUrl={null} />);
+    await shows(1);
+    press("s");
+    await shows(2);
+    press("b");
+    await waitFor(() => expect(shownPair()).toBe(keyOf(1)));
+    fireEvent.error(screen.getByRole("img", { name: "Photo A of the pair" }));
+    expect(screen.getByRole("alert").textContent).toBe("This picture could not be loaded. Press the same answer again to move on.");
+    expect(screen.getByRole("button", { name: /^Same/ }).getAttribute("aria-disabled")).toBe("false");
+    expect(screen.getByRole("button", { name: /^Different/ }).getAttribute("aria-disabled")).toBe("true");
+    press("d");
+    expect(shownPair()).toBe(keyOf(1));
+    press("s");
+    await shows(2);
+    expect(answers(server)).toEqual(["same"]);
+  });
+
+  it("offers Stop again after a stop that failed, and holds it off after one that was taken", async () => {
+    const server = serve(0, { state: "running" });
+    server.refusal = "the server is busy";
+    render(<DuplicatesPage externalUrl={null} />);
+    const stop = () => screen.getByRole("button", { name: "Stop" }) as HTMLButtonElement;
+    await waitFor(() => expect(stop().disabled).toBe(false));
+    fireEvent.click(stop());
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Stopping the search failed: the server is busy"));
+    expect(stop().disabled).toBe(false);
+    server.refusal = null;
+    fireEvent.click(stop());
+    await waitFor(() => expect(screen.getByTestId("duplicates-state").textContent).toBe("Stopping"));
+    expect(stop().disabled).toBe(true);
+  });
+
+  it.each([
+    { done: 0, total: 0, skipped: {} as Record<string, number> },
+    { done: 2, total: 2, skipped: { "undecodable preview": 2 } as Record<string, number> },
+  ])("says a search that ended with nothing new found no new pair: $done of $total", async (ended) => {
+    serve(0, { ...ended, same: 1 });
+    render(<DuplicatesPage externalUrl={null} />);
+    await waitFor(() => expect(screen.getByTestId("duplicates-empty").textContent).toBe("The search found no new pair, and every earlier one is answered."));
   });
 
   it("offers the export once there is an answer to hold, and says why before that", async () => {

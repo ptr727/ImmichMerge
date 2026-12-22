@@ -21,6 +21,7 @@ import {
   currentPair,
   dropped,
   exportBlocked,
+  foundNothingNew,
   nextPair,
   pairKey,
   panBy,
@@ -46,21 +47,27 @@ import ShortcutHelp from "./ShortcutHelp";
 import type { DuplicateChoice, DuplicatesDocument } from "./types";
 import { useScanPoll } from "./useScanPoll";
 
+// What the saves have come to, which a page mounted while one was under way has to hear of too.
+export interface Saves {
+  saving: boolean;
+  finished: number;
+  failure: { key: string; text: string } | null;
+}
+
 export interface DuplicatesSession {
   memory: DuplicatesMemory;
   change: (update: (previous: DuplicatesMemory) => DuplicatesMemory) => void;
-  // An answer is being saved, which outlives the page so a return to it cannot answer the pair twice.
-  saving: boolean;
-  setSaving: (saving: boolean) => void;
+  saves: Saves;
+  setSaves: (update: (previous: Saves) => Saves) => void;
   busyRef: MutableRefObject<boolean>;
 }
 
 // The app holds this above the page, so it outlives a visit to another page.
 export function useDuplicatesSession(): DuplicatesSession {
   const [memory, change] = useState<DuplicatesMemory>(EMPTY_MEMORY);
-  const [saving, setSaving] = useState(false);
+  const [saves, setSaves] = useState<Saves>({ saving: false, finished: 0, failure: null });
   const busyRef = useRef(false);
-  return { memory, change, saving, setSaving, busyRef };
+  return { memory, change, saves, setSaves, busyRef };
 }
 
 const answerButton =
@@ -93,9 +100,11 @@ interface PaneProps {
   onView: (update: (previous: View) => View) => void;
   onLoaded: (assetId: string) => void;
   externalUrl: string | null;
+  // What the user can do where the picture cannot be loaded.
+  advice: string;
 }
 
-function Pane({ label, assetId, size, view, onView, onLoaded, externalUrl }: PaneProps) {
+function Pane({ label, assetId, size, view, onView, onLoaded, externalUrl, advice }: PaneProps) {
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
   const [failed, setFailed] = useState(false);
   const box = useSize(frame);
@@ -173,7 +182,7 @@ function Pane({ label, assetId, size, view, onView, onLoaded, externalUrl }: Pan
         />
         {failed && (
           <p role="alert" className="absolute inset-x-0 top-0 bg-bad-bg px-3 py-2 text-sm text-bad-fg">
-            This picture could not be loaded. Skip the pair.
+            This picture could not be loaded. {advice}
           </p>
         )}
       </div>
@@ -211,8 +220,10 @@ interface Props {
 
 export default function DuplicatesPage({ externalUrl, session }: Props) {
   const own = useDuplicatesSession();
-  const { memory, change, saving, setSaving, busyRef } = session ?? own;
+  const { memory, change, saves, setSaves, busyRef } = session ?? own;
+  const { saving, finished, failure } = saves;
   const [stopAsked, setStopAsked] = useState(false);
+  const [stoppedRun, setStoppedRun] = useState<string | null>(null);
   const [help, setHelp] = useState(false);
   const { data: doc, error: pollError, actionError, acting, act, refresh } = useScanPoll<DuplicatesDocument>({
     read: readDuplicates,
@@ -230,13 +241,15 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
   const [shownKey, setShownKey] = useState(key);
   const [view, setView] = useState<View>(FIT);
   const [loaded, setLoaded] = useState<readonly string[]>([]);
-  const [saveError, setSaveError] = useState<string | null>(null);
   if (shownKey !== key) {
     setShownKey(key);
     setView(FIT);
     setLoaded([]);
-    setSaveError(null);
   }
+  const saveError = failure !== null && failure.key === key ? failure.text : null;
+  useEffect(() => {
+    if (finished > 0) refresh();
+  }, [finished, refresh]);
   const onLoaded = useCallback((assetId: string) => setLoaded((previous) => [...previous, assetId]), []);
   const seen = pair !== null && loaded.includes(pair.first) && loaded.includes(pair.second);
 
@@ -244,7 +257,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
   const [queueRead, setQueueRead] = useState<{ wanted: string; error: string | null } | null>(null);
   const low = memory.queue.length <= REFILL_AT;
   // A change of any of these can mean there are pairs the held queue lacks.
-  const wanted = doc === null ? null : [doc.run, doc.done, doc.state, low, memory.queue.length === 0 ? doc.waiting : "", retry].join("|");
+  const wanted = doc === null ? null : [doc.run, doc.done, doc.state, low, memory.queue.length === 0 ? doc.waiting : "", finished, retry].join("|");
   useEffect(() => {
     if (wanted === null) return;
     const controller = new AbortController();
@@ -261,38 +274,36 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
   }, [wanted, change]);
 
   const answer = (choice: DuplicateChoice) => {
-    if (pair === null || busyRef.current || (choice !== "skip" && !seen)) return;
+    if (pair === null || busyRef.current) return;
+    // The stored answer again sends nothing, so it moves on even past a picture that cannot be loaded.
     if (entry !== null && entry.result.answer === choice) {
       change(stepForward);
       return;
     }
+    if (choice !== "skip" && !seen) return;
     busyRef.current = true;
-    setSaving(true);
-    setSaveError(null);
-    answerDuplicate(pair, choice)
-      .then(
-        (result) => {
-          change((previous) => answered(previous, result));
-          refresh();
-        },
-        (failure: unknown) => {
-          if (!isNotFound(failure)) {
-            setSaveError(`Saving the answer failed: ${messageOf(failure)}`);
-            return;
-          }
-          // A newer engine or search dropped the pair, so keeping it on screen would hold the user there.
-          change((previous) => dropped(previous, pair));
-          setRetry((previous) => previous + 1);
-          refresh();
-        },
-      )
-      .finally(() => {
-        busyRef.current = false;
-        setSaving(false);
-      });
+    setSaves((previous) => ({ ...previous, saving: true, failure: null }));
+    const ended = (failed: Saves["failure"]) => {
+      busyRef.current = false;
+      setSaves((previous) => ({ saving: false, finished: previous.finished + 1, failure: failed }));
+    };
+    answerDuplicate(pair, choice).then(
+      (result) => {
+        change((previous) => answered(previous, result));
+        ended(null);
+      },
+      (error: unknown) => {
+        // A newer engine or search dropped the pair, so keeping it on screen would hold the user there.
+        const gone = isNotFound(error);
+        if (gone) change(dropped);
+        ended(gone ? null : { key, text: `Saving the answer failed: ${messageOf(error)}` });
+      },
+    );
   };
   const back = () => {
-    if (!busyRef.current) change(stepBack);
+    if (busyRef.current) return;
+    setSaves((previous) => ({ ...previous, failure: null }));
+    change(stepBack);
   };
 
   const keys = useRef<(event: KeyboardEvent) => void>(() => undefined);
@@ -342,7 +353,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
   }, []);
 
   const running = doc?.state === "running";
-  const stopping = running && stopAsked;
+  const stopping = running && ((acting && stopAsked) || (stoppedRun !== null && doc.run === stoppedRun));
   const starting = acting && !stopAsked;
   const find = () => {
     setStopAsked(false);
@@ -350,12 +361,18 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
   };
   const stop = () => {
     setStopAsked(true);
-    void act(stopDuplicates, "Stopping the search", false);
+    const call = async () => {
+      const accepted = await stopDuplicates();
+      setStoppedRun(accepted.run);
+      return accepted;
+    };
+    void act(call, "Stopping the search", false);
   };
 
   const blocked = exportBlocked(doc);
   const skipped = doc === null ? "" : skippedNote(doc.skipped);
   const note = entry === null ? null : revisitNote(entry);
+  const advice = entry === null || entry.result.answer === "skip" ? "Skip the pair." : "Press the same answer again to move on.";
   const answeredSome = doc !== null && doc.same + doc.different + doc.skip > 0;
   const emptyText =
     doc === null
@@ -365,7 +382,9 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
         : doc.waiting > 0 || queueRead?.wanted !== wanted
           ? "Reading the pairs..."
           : answeredSome
-            ? "Every proposed pair is answered. Another search proposes others."
+            ? foundNothingNew(doc)
+              ? "The search found no new pair, and every earlier one is answered."
+              : "Every proposed pair is answered. Another search proposes others."
             : doc.state === "idle"
               ? "No pairs yet. Press Find pairs to propose some."
               : doc.state === "failed"
@@ -478,15 +497,15 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
           )}
         </div>
       ) : (
-        <div className="grid min-h-0 flex-1 auto-rows-fr grid-cols-1 gap-3 p-3 md:grid-cols-2" data-testid="pair" data-pair={key}>
-          <Pane key={`${key}:first`} label="Photo A" assetId={pair.first} size={pair.first_size} view={view} onView={setView} onLoaded={onLoaded} externalUrl={externalUrl} />
-          <Pane key={`${key}:second`} label="Photo B" assetId={pair.second} size={pair.second_size} view={view} onView={setView} onLoaded={onLoaded} externalUrl={externalUrl} />
+        <div className="grid flex-1 grid-cols-1 gap-3 p-3 md:min-h-0 md:auto-rows-fr md:grid-cols-2" data-testid="pair" data-pair={key}>
+          <Pane key={`${key}:first`} label="Photo A" assetId={pair.first} size={pair.first_size} view={view} onView={setView} onLoaded={onLoaded} externalUrl={externalUrl} advice={advice} />
+          <Pane key={`${key}:second`} label="Photo B" assetId={pair.second} size={pair.second_size} view={view} onView={setView} onLoaded={onLoaded} externalUrl={externalUrl} advice={advice} />
         </div>
       )}
       {upcoming !== null &&
         [upcoming.first, upcoming.second].map((assetId) => <img key={assetId} src={duplicateImageUrl(assetId)} alt="" aria-hidden="true" data-testid="preload" className="hidden" />)}
 
-      <div className="space-y-2 border-t border-line bg-panel px-3 py-2 text-sm">
+      <div className="space-y-2 border-t border-line bg-panel px-3 py-2 text-sm" data-testid="answer-bar">
         {note !== null && <p data-testid="revisit-note">{note}</p>}
         {saveError !== null && (
           <p role="alert" className="text-bad-fg" data-testid="answer-error">
@@ -496,7 +515,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
         <div className="flex flex-wrap items-center gap-2">
           {CHOICES.map(({ choice, label, key: letter, title }) => {
             const marked = entry?.result.answer === choice;
-            const waiting = choice !== "skip" && !seen;
+            const waiting = choice !== "skip" && !seen && !marked;
             return (
               <button
                 key={choice}

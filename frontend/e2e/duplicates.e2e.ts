@@ -11,6 +11,16 @@ async function ready(page: Page): Promise<string> {
   return (await shownPair(page)) ?? "";
 }
 
+async function stacksClearOfTheAnswers(page: Page): Promise<void> {
+  const full = page.viewportSize();
+  await page.setViewportSize({ width: 480, height: 700 });
+  const [first, second] = await Promise.all((await page.getByTestId("pair-frame").all()).map((frame) => frame.boundingBox()));
+  const answers = await page.getByTestId("answer-bar").boundingBox();
+  expect(first!.y + first!.height).toBeLessThanOrEqual(second!.y);
+  expect(second!.y + second!.height).toBeLessThanOrEqual(answers!.y);
+  if (full !== null) await page.setViewportSize(full);
+}
+
 test.afterAll(async ({ request }) => {
   const document = (await (await request.get(`${SMALL}/api/duplicates`)).json()) as { state: string };
   if (document.state === "running") expect((await request.post(`${SMALL}/api/duplicates/stop`, { data: {} })).ok()).toBe(true);
@@ -28,6 +38,7 @@ test("finds pairs, takes answers by key, goes back, and exports them", async ({ 
   const first = await ready(page);
   await expect(page.getByTestId("duplicates-page")).not.toContainText(/engine|score|signature|alignment|unsure/i);
   await expect(page.getByRole("img", { name: "Photo A of the pair" })).toBeVisible();
+  await stacksClearOfTheAnswers(page);
   await page.keyboard.press("z");
   for (const frame of await page.getByTestId("pair-frame").all()) await expect(frame).toHaveAttribute("data-scale", "3.00");
 

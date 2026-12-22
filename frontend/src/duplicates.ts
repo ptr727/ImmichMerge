@@ -55,12 +55,9 @@ export function answered(memory: DuplicatesMemory, result: DuplicateResult): Dup
   return { ...memory, queue: memory.queue.filter((waiting) => waiting !== pair), trail: [...memory.trail, { pair, result, revised: false }], gone: false };
 }
 
-export function dropped(memory: DuplicatesMemory, lost: DuplicatePair): DuplicatesMemory {
-  const key = pairKey(lost);
-  const trail = memory.trail.filter((entry) => pairKey(entry.pair) !== key);
-  if (trail.length < memory.trail.length) return { ...memory, trail, back: 0, gone: true };
-  return { ...memory, queue: [], gone: true };
-}
+export const dropped = (memory: DuplicatesMemory): DuplicatesMemory => ({ ...memory, queue: [], gone: true });
+
+export const foundNothingNew = (doc: DuplicatesDocument): boolean => doc.state === "finished" && doc.done === Object.values(doc.skipped).reduce((sum, count) => sum + count, 0);
 
 export interface View {
   scale: number;
