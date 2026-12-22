@@ -1,0 +1,272 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import DuplicatesPage, { useDuplicatesSession } from "./DuplicatesPage";
+import { sizedObserver } from "./testStubs";
+import type { DuplicateChoice, DuplicatePair, DuplicatesDocument } from "./types";
+
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const pair = (n: number): DuplicatePair => ({ first: id(2 * n - 1), second: id(2 * n), first_size: [400, 300], second_size: [200, 150] });
+
+interface Server {
+  queue: DuplicatePair[];
+  doc: DuplicatesDocument;
+  posts: { path: string; body: { first?: string; second?: string; answer?: DuplicateChoice } }[];
+  refusal: string | null;
+  gate: Promise<void> | null;
+}
+
+const reply = (status: number, body: unknown) => Promise.resolve({ ok: status < 300, status, json: () => Promise.resolve(structuredClone(body)), text: () => Promise.resolve(JSON.stringify(body)) });
+
+function serve(pairs: number, patch: Partial<DuplicatesDocument> = {}): Server {
+  const queue = Array.from({ length: pairs }, (_, index) => pair(index + 1));
+  const server: Server = {
+    queue,
+    doc: { run: "r1", state: "finished", done: pairs, total: pairs, skipped: {}, error: null, same: 0, different: 0, skip: 0, revised: 0, exportable: 0, waiting: pairs, ...patch },
+    posts: [],
+    refusal: null,
+    gate: null,
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init?: RequestInit) => {
+      const path = url.split("?")[0];
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as Server["posts"][number]["body"];
+        server.posts.push({ path, body });
+        if (path === "/api/duplicates/find") {
+          server.doc = { ...server.doc, state: "running" };
+          return reply(202, server.doc);
+        }
+        const answer = () => {
+          if (server.refusal !== null) return reply(500, { detail: server.refusal });
+          const found = body.answer as DuplicateChoice;
+          server.queue = server.queue.filter((item) => item.first !== body.first);
+          server.doc = { ...server.doc, [found]: server.doc[found] + 1, exportable: server.doc.exportable + (found === "skip" ? 0 : 1), waiting: server.queue.length };
+          return reply(200, {
+            first: body.first,
+            second: body.second,
+            answer: found,
+            category: found === "skip" ? null : found === "same" ? "cropped" : "control",
+            verdicts: found === "skip" ? null : { signature: { outcome: "different", score: 0.62 }, alignment: { outcome: "same", score: 0.93 } },
+          });
+        };
+        return server.gate === null ? answer() : server.gate.then(answer);
+      }
+      if (path === "/api/duplicates/queue") return reply(200, { pairs: server.queue });
+      return reply(200, server.doc);
+    }),
+  );
+  return server;
+}
+
+const answers = (server: Server) => server.posts.filter((post) => post.path === "/api/duplicates/answers").map((post) => post.body.answer);
+const shownPair = () => screen.getByTestId("pair").getAttribute("data-pair");
+const keyOf = (n: number) => `${pair(n).first}:${pair(n).second}`;
+const strip = () => screen.getByTestId("last-answer").textContent;
+const scales = () => screen.getAllByTestId("pair-frame").map((frame) => frame.getAttribute("data-scale"));
+const press = (key: string, extra: KeyboardEventInit = {}) => fireEvent.keyDown(document.body, { key, ...extra });
+const load = () => screen.queryAllByRole("img").forEach((image) => fireEvent.load(image));
+
+async function shows(n: number): Promise<void> {
+  await waitFor(() => expect(shownPair()).toBe(keyOf(n)));
+  load();
+}
+
+beforeEach(() => vi.stubGlobal("ResizeObserver", sizedObserver(() => ({ width: 400, height: 300 }))));
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("Duplicates page", () => {
+  it("shows the pair, its sizes, and its links, and nothing the engines made of it", async () => {
+    serve(2);
+    render(<DuplicatesPage externalUrl="http://immich.example.invalid/" />);
+    await shows(1);
+    expect(screen.getAllByTestId("pair-size").map((size) => size.textContent)).toEqual(["400 x 300 pixels", "200 x 150 pixels"]);
+    expect(screen.getAllByRole("link", { name: "Open in Immich" })[1].getAttribute("href")).toBe(`http://immich.example.invalid/photos/${pair(1).second}`);
+    expect(screen.getByRole("img", { name: "Photo A of the pair" }).getAttribute("src")).toBe(`/img/asset/${pair(1).first}?size=preview&edited=true`);
+    expect(screen.getAllByTestId("preload").map((image) => image.getAttribute("src"))).toEqual([pair(2).first, pair(2).second].map((asset) => `/img/asset/${asset}?size=preview&edited=true`));
+    expect(screen.getByTestId("duplicates-page").textContent).not.toMatch(/engine|score|kind:|signature|alignment|unsure|immich group|clip/i);
+    expect(screen.getByTestId("duplicates-page").innerHTML).not.toMatch(/signature|alignment|cropped/i);
+    expect(strip()).toBe("");
+  });
+
+  it("saves an answer by key, moves on, and then shows what the engines made of it", async () => {
+    const server = serve(2);
+    render(<DuplicatesPage externalUrl={null} />);
+    await shows(1);
+    press("s");
+    await shows(2);
+    expect(server.posts[0].body).toEqual({ first: pair(1).first, second: pair(1).second, answer: "same" });
+    expect(strip()).toBe("Last answer: SameKind: croppedsignature engine: different, score 0.62alignment engine: same, score 0.93");
+    await waitFor(() => expect(screen.getByTestId("count-same").textContent).toBe("1"));
+    press("k");
+    await waitFor(() => expect(strip()).toBe("Last answer: Skipped"));
+    await waitFor(() => expect(screen.getByTestId("duplicates-empty").textContent).toContain("Every proposed pair is answered"));
+    expect(screen.getByRole("button", { name: "Find more pairs" })).toBeTruthy();
+  });
+
+  it("answers only pictures that have loaded, but skips any", async () => {
+    const server = serve(2);
+    render(<DuplicatesPage externalUrl={null} />);
+    await waitFor(() => expect(shownPair()).toBe(keyOf(1)));
+    press("s");
+    fireEvent.load(screen.getByRole("img", { name: "Photo A of the pair" }));
+    press("d");
+    expect(server.posts).toEqual([]);
+    expect(screen.getByRole("button", { name: /^Same/ }).getAttribute("aria-disabled")).toBe("true");
+    fireEvent.error(screen.getByRole("img", { name: "Photo B of the pair" }));
+    expect(screen.getByRole("alert").textContent).toContain("Skip the pair");
+    press("k");
+    await waitFor(() => expect(answers(server)).toEqual(["skip"]));
+  });
+
+  it("takes one answer for a held or a doubled key", async () => {
+    const server = serve(3);
+    let release = () => {};
+    server.gate = new Promise((resolve) => (release = () => resolve()));
+    render(<DuplicatesPage externalUrl={null} />);
+    await shows(1);
+    press("d", { repeat: true });
+    expect(server.posts).toEqual([]);
+    press("d");
+    press("d");
+    press("s");
+    fireEvent.click(screen.getByRole("button", { name: /^Same/ }));
+    expect(server.posts).toHaveLength(1);
+    expect(fireEvent.keyDown(screen.getByRole("button", { name: /^Same/ }), { key: "Enter", repeat: true })).toBe(false);
+    await act(async () => release());
+    await shows(2);
+    expect(answers(server)).toEqual(["different"]);
+  });
+
+  it("ignores a key with a modifier, in a field, or under a dialog", async () => {
+    const server = serve(1);
+    render(
+      <>
+        <input aria-label="field" />
+        <DuplicatesPage externalUrl={null} />
+      </>,
+    );
+    await shows(1);
+    for (const modifier of ["ctrlKey", "metaKey", "altKey", "shiftKey"]) press("s", { [modifier]: true });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "field" }), { key: "s" });
+    press("?", { shiftKey: true });
+    expect(screen.getByRole("dialog", { name: "Keyboard shortcuts" }).textContent).toContain("Skip the pair");
+    press("s");
+    expect(server.posts).toEqual([]);
+    press("Escape");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("keeps the pair on screen with the error when a save fails", async () => {
+    const server = serve(2);
+    server.refusal = "the disk is full";
+    render(<DuplicatesPage externalUrl={null} />);
+    await shows(1);
+    press("s");
+    await waitFor(() => expect(screen.getByTestId("answer-error").textContent).toBe("Saving the answer failed: the disk is full"));
+    expect(shownPair()).toBe(keyOf(1));
+    expect(strip()).toBe("");
+    server.refusal = null;
+    press("s");
+    await shows(2);
+    expect(screen.queryByTestId("answer-error")).toBeNull();
+  });
+
+  it("goes back to an answered pair, warns before a change, and says the pair is then not exported", async () => {
+    const server = serve(3);
+    render(<DuplicatesPage externalUrl={null} />);
+    await shows(1);
+    press("s");
+    await shows(2);
+    press("b");
+    await shows(1);
+    expect(screen.getByRole("button", { name: /^Same/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: /^Different/ }).getAttribute("aria-pressed")).toBe("false");
+    expect(strip()).toContain("This pair's answer: Same");
+    expect(screen.getByTestId("revisit-note").textContent).toContain("leaves the pair out of the export");
+    press("s");
+    await shows(2);
+    expect(answers(server)).toEqual(["same"]);
+    press("b");
+    await shows(1);
+    press("d");
+    await shows(2);
+    expect(answers(server)).toEqual(["same", "different"]);
+    press("b");
+    await shows(1);
+    expect(screen.getByTestId("revisit-note").textContent).toBe("This answer was changed, so the pair is left out of the export.");
+  });
+
+  it("zooms both photos together, and fits the next pair", async () => {
+    serve(2);
+    render(<DuplicatesPage externalUrl={null} />);
+    await shows(1);
+    press("z");
+    expect(scales()).toEqual(["3.00", "3.00"]);
+    const lefts = () => screen.getAllByRole("img").map((image) => image.style.left);
+    const before = lefts();
+    press("ArrowRight");
+    expect(lefts()).not.toEqual(before);
+    expect(new Set(lefts()).size).toBe(1);
+    press("s");
+    await shows(2);
+    expect(scales()).toEqual(["1.00", "1.00"]);
+    fireEvent.wheel(screen.getAllByTestId("pair-frame")[0], { deltaY: -200, clientX: 50, clientY: 50 });
+    expect(scales()).toEqual(["1.49", "1.49"]);
+  });
+
+  it("keeps its place over a visit to another page", async () => {
+    serve(3);
+    function Visit() {
+      const session = useDuplicatesSession();
+      const [open, setOpen] = useState(true);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen((previous) => !previous)}>
+            leave
+          </button>
+          {open && <DuplicatesPage externalUrl={null} session={session} />}
+        </>
+      );
+    }
+    render(<Visit />);
+    await shows(1);
+    press("s");
+    await shows(2);
+    fireEvent.click(screen.getByRole("button", { name: "leave" }));
+    fireEvent.click(screen.getByRole("button", { name: "leave" }));
+    await shows(2);
+    expect(strip()).toContain("Last answer: Same");
+  });
+
+  it("offers the export once there is an answer to hold, and says why before that", async () => {
+    serve(1);
+    render(<DuplicatesPage externalUrl={null} />);
+    await shows(1);
+    expect(screen.getByRole("button", { name: "Export" }).getAttribute("title")).toBe("There are no answers to export yet");
+    expect((screen.getByRole("button", { name: "Export" }) as HTMLButtonElement).disabled).toBe(true);
+    press("s");
+    await waitFor(() => expect(screen.getByRole("link", { name: "Export" }).getAttribute("href")).toBe("/api/duplicates/export"));
+  });
+
+  it("starts a search from a page that never ran one", async () => {
+    const server = serve(0, { run: null, state: "idle" });
+    render(<DuplicatesPage externalUrl={null} />);
+    await waitFor(() => expect(screen.getByTestId("duplicates-empty").textContent).toContain("Press Find pairs"));
+    fireEvent.click(screen.getByRole("button", { name: "Find pairs" }));
+    await waitFor(() => expect(screen.getByTestId("duplicates-empty").textContent).toContain("The first one appears here"));
+    expect(server.posts.map((post) => post.path)).toEqual(["/api/duplicates/find"]);
+    expect((screen.getByRole("button", { name: "Stop" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("shows why a search failed, and the pairs it could not compare", async () => {
+    serve(0, { state: "failed", error: "The database role has no SELECT on smart_search, which finding duplicates reads", skipped: { "undecodable preview": 2 } });
+    render(<DuplicatesPage externalUrl={null} />);
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("no SELECT on smart_search"));
+    expect(screen.getByTestId("duplicates-skipped").textContent).toBe("Pairs not compared: 2 (undecodable preview)");
+  });
+});

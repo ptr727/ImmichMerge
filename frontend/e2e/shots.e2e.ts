@@ -523,3 +523,55 @@ for (const size of sizes) {
     });
   }
 }
+
+for (const size of sizes) {
+  for (const theme of themes) {
+    test(`duplicates screenshots ${size.name} ${theme}`, async ({ page }) => {
+      test.skip(LARGE === "", "run.sh skips every screenshot without the large corpus");
+      await page.setViewportSize({ width: size.width, height: size.height });
+      await useTheme(page, theme);
+      const problems = watchImages(page);
+      const take = (state: string) => shot(page, size.name, theme, state);
+
+      const anchor = (await (await fetch(`${SMALL}/api/people?limit=1`)).json()) as { people: { id: string }[] };
+      const found = (await (await fetch(`${SMALL}/api/candidates?anchor=${anchor.people[0].id}`)).json()) as { candidates: { best_face: { asset_id: string } }[] };
+      const assets = [...new Set(found.candidates.map((candidate) => candidate.best_face.asset_id))];
+      const pairs = [0, 2].map((at) => ({ first: assets[at], second: assets[at + 1], first_size: [4000, 3000], second_size: [2000, 1500] }));
+      const document = { run: null as string | null, state: "idle", done: 0, total: 0, skipped: {}, error: null, same: 0, different: 0, skip: 0, revised: 0, exportable: 0, waiting: 0 };
+      let held = { ...document };
+      let waiting: typeof pairs = [];
+      await page.route("**/api/duplicates", (route) => route.fulfill({ json: held }));
+      await page.route("**/api/duplicates/queue?**", (route) => route.fulfill({ json: { pairs: waiting } }));
+      await page.route("**/api/duplicates/answers", (route) =>
+        route.fulfill({
+          json: { first: pairs[0].first, second: pairs[0].second, answer: "same", category: "resized", verdicts: { signature: { outcome: "same", score: 0.99 }, alignment: { outcome: "unsure", score: 0.91 } } },
+        }),
+      );
+
+      await page.goto(`${SMALL}/#/duplicates`);
+      await page.getByTestId("duplicates-empty").waitFor();
+      await take("41-duplicates-empty");
+
+      held = { ...document, run: "shot", state: "finished", done: 2, total: 2, waiting: 2 };
+      waiting = pairs;
+      await page.reload();
+      await expect(page.getByRole("button", { name: /^Same/ })).toHaveAttribute("aria-disabled", "false");
+      await settle(page, problems);
+      await take("42-duplicates-pair");
+      waiting = pairs.slice(1);
+      held = { ...held, same: 1, exportable: 1, waiting: 1 };
+      await page.keyboard.press("s");
+      await expect(page.getByTestId("last-answer")).toContainText("Last answer: Same");
+      await settle(page, problems);
+      await take("43-duplicates-after-answer");
+      await page.keyboard.press("b");
+      await page.getByTestId("revisit-note").waitFor();
+      await settle(page, problems);
+      await take("44-duplicates-revisit");
+      await page.keyboard.press("?");
+      await page.getByRole("dialog", { name: "Keyboard shortcuts" }).waitFor();
+      await take("45-duplicates-shortcut-help");
+      expect(problems, "image problems during the run").toEqual([]);
+    });
+  }
+}

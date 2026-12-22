@@ -35,6 +35,16 @@ const orientationKeys: [string, string][] = [
   ["?", "Show this help"],
 ];
 
+const duplicatesKeys: [string, string][] = [
+  ["S", "The two photos are the same photo"],
+  ["D", "They are different photos"],
+  ["K", "Skip the pair"],
+  ["B", "Back to the previous pair"],
+  ["Z", "Toggle between the whole photos and zoomed"],
+  ["Arrows", "While zoomed, move both photos"],
+  ["?", "Show this help"],
+];
+
 function KeyTable({ title, rows }: { title: string; rows: [string, string][] }) {
   return (
     <table className="w-full text-sm" aria-label={title}>
@@ -58,10 +68,18 @@ interface Props {
   browser?: boolean;
   // The Orientation tab's keys, which win over `browser`.
   orientation?: boolean;
+  // The Duplicates page's keys, which win over `browser`.
+  duplicates?: boolean;
 }
 
-export default function ShortcutHelp({ onClose, browser = false, orientation = false }: Props) {
-  const [title, rows] = orientation ? ["Orientation", orientationKeys] : browser ? ["People browser", browserKeys] : ["Workbench", keys];
+export default function ShortcutHelp({ onClose, browser = false, orientation = false, duplicates = false }: Props) {
+  const [title, rows] = duplicates
+    ? ["Duplicates", duplicatesKeys]
+    : orientation
+      ? ["Orientation", orientationKeys]
+      : browser
+        ? ["People browser", browserKeys]
+        : ["Workbench", keys];
   const dialog = useRef<HTMLDivElement>(null);
   useFocusTrap(dialog);
   return (

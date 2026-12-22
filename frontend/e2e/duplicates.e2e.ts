@@ -1,0 +1,67 @@
+import { readFile } from "node:fs/promises";
+import { expect, test, type Page } from "@playwright/test";
+import { SMALL } from "./env";
+
+const same = (page: Page) => page.getByRole("button", { name: /^Same/ });
+const strip = (page: Page) => page.getByTestId("last-answer");
+const shownPair = (page: Page) => page.getByTestId("pair").getAttribute("data-pair");
+
+async function ready(page: Page): Promise<string> {
+  await expect(same(page)).toHaveAttribute("aria-disabled", "false");
+  return (await shownPair(page)) ?? "";
+}
+
+test.afterAll(async ({ request }) => {
+  const document = (await (await request.get(`${SMALL}/api/duplicates`)).json()) as { state: string };
+  if (document.state === "running") expect((await request.post(`${SMALL}/api/duplicates/stop`, { data: {} })).ok()).toBe(true);
+});
+
+test("finds pairs, takes answers by key, goes back, and exports them", async ({ page }) => {
+  await page.goto(`${SMALL}/#/duplicates`);
+  await expect(page.getByTestId("duplicates-empty")).toContainText("Press Find pairs");
+  await expect(page.getByRole("button", { name: "Export" })).toBeDisabled();
+
+  await page.getByRole("button", { name: "Find pairs", exact: true }).click();
+  await expect(page.getByTestId("duplicates-state")).toHaveText("Finished, 4 of 4 pairs compared", { timeout: 60_000 });
+  await expect(page.getByTestId("count-waiting")).toHaveText("4");
+
+  const first = await ready(page);
+  await expect(page.getByTestId("duplicates-page")).not.toContainText(/engine|score|signature|alignment|unsure/i);
+  await expect(page.getByRole("img", { name: "Photo A of the pair" })).toBeVisible();
+  await page.keyboard.press("z");
+  for (const frame of await page.getByTestId("pair-frame").all()) await expect(frame).toHaveAttribute("data-scale", "3.00");
+
+  await page.keyboard.press("s");
+  await expect(strip(page)).toContainText("Last answer: Same");
+  await expect(strip(page)).toContainText("signature engine:");
+  await expect(strip(page)).toContainText("alignment engine:");
+  const second = await ready(page);
+  expect(second).not.toBe(first);
+  for (const frame of await page.getByTestId("pair-frame").all()) await expect(frame).toHaveAttribute("data-scale", "1.00");
+
+  await page.keyboard.press("d");
+  await expect(strip(page)).toContainText("Last answer: Different");
+  const third = await ready(page);
+  await page.keyboard.press("k");
+  await expect(strip(page)).toHaveText("Last answer: Skipped");
+
+  await page.keyboard.press("b");
+  await expect(page.getByTestId("pair")).toHaveAttribute("data-pair", third);
+  await page.keyboard.press("b");
+  await expect(page.getByTestId("pair")).toHaveAttribute("data-pair", second);
+  await page.keyboard.press("b");
+  await expect(page.getByTestId("pair")).toHaveAttribute("data-pair", first);
+  await expect(same(page)).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("revisit-note")).toContainText("leaves the pair out of the export");
+  await ready(page);
+  await page.keyboard.press("d");
+  await expect(page.getByTestId("pair")).toHaveAttribute("data-pair", second);
+  await expect(page.getByTestId("count-revised")).toHaveText("1");
+
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "Export" }).click()]);
+  expect(download.suggestedFilename()).toBe("duplicate-pairs.jsonl");
+  const lines = (await readFile(await download.path(), "utf-8")).trim().split("\n");
+  expect(lines.map((line) => JSON.parse(line) as { first: string; second: string; category: string })).toEqual([
+    { first: second.split(":")[0], second: second.split(":")[1], category: "control" },
+  ]);
+});

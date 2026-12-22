@@ -21,12 +21,14 @@ export interface ScanPoll<T> {
   actionError: string | null;
   acting: boolean;
   act: (call: () => Promise<T>, label: string, starts: boolean, conflict?: (known: T) => T) => Promise<unknown>;
+  refresh: () => void;
 }
 
 export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
   const [data, setData] = useState<T | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [pending, setPending] = useState(0);
+  const [round, setRound] = useState(0);
   const previous = useRef<T | null>(null);
   const runningSeen = useRef(false);
   const errorStarts = useRef(false);
@@ -58,7 +60,7 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
     [observe, delay],
   );
 
-  const error = usePollLoop(pending > 0 ? null : "scan", { read, onAnswer, onMissing: null, firstMs: 0, retryMs: delay });
+  const error = usePollLoop(pending > 0 ? null : `scan-${round}`, { read, onAnswer, onMissing: null, firstMs: 0, retryMs: delay });
 
   const act = useCallback(
     (call: () => Promise<T>, label: string, starts: boolean, conflict?: (known: T) => T): Promise<unknown> => {
@@ -89,5 +91,7 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
     [observe],
   );
 
-  return { data, error, actionError, acting: pending > 0, act };
+  const refresh = useCallback(() => setRound((previous) => previous + 1), []);
+
+  return { data, error, actionError, acting: pending > 0, act, refresh };
 }
