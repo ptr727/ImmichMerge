@@ -40,8 +40,8 @@ from numpy.typing import NDArray
 from PIL import Image
 from tier2_corpus import cache_dir, replace_file
 
-from immich_people_merge import interrupt
-from immich_people_merge.clip_detector import (
+from immich_merge import interrupt
+from immich_merge.clip_detector import (
     TurnClassifier,
     choose_turn,
     cosine_rows,
@@ -49,7 +49,7 @@ from immich_people_merge.clip_detector import (
     train,
     turn_labels,
 )
-from immich_people_merge.clip_scan import (
+from immich_merge.clip_scan import (
     MODEL_CHECK_FLOOR,
     SKIP_RUN_LIMIT,
     STAGE1_THRESHOLD,
@@ -58,7 +58,7 @@ from immich_people_merge.clip_scan import (
     ScanEndedError,
     encode_asset,
 )
-from immich_people_merge.immich_client import MachineLearningClient, MachineLearningError
+from immich_merge.immich_client import MachineLearningClient, MachineLearningError
 
 LICENSE = "https://creativecommons.org/licenses/by/2.0/"
 PHOTO_HOST = "https://open-images-dataset.s3.amazonaws.com"

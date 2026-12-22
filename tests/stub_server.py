@@ -29,13 +29,13 @@ from PIL import Image
 from stub_immich import KeyRecord, Library, StubAsset, StubImmich
 from synthetic_images import render_scene
 
-from immich_people_merge import state
-from immich_people_merge.api import Dependencies, create_app
-from immich_people_merge.config import Environment, Settings, SettingsStore
-from immich_people_merge.fingerprint import edits_fingerprint
-from immich_people_merge.immich_schema import DatabaseStatus
-from immich_people_merge.interrupt import run_interruptible
-from immich_people_merge.workbench import Workbench
+from immich_merge import state
+from immich_merge.api import Dependencies, create_app
+from immich_merge.config import Environment, Settings, SettingsStore
+from immich_merge.fingerprint import edits_fingerprint
+from immich_merge.immich_schema import DatabaseStatus
+from immich_merge.interrupt import run_interruptible
+from immich_merge.workbench import Workbench
 
 MAIN_KEY = "stub-main-key"
 ADMIN_KEY = "stub-admin-key"

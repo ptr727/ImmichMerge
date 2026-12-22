@@ -12,10 +12,10 @@ import psycopg
 import pytest
 from psycopg import conninfo, sql
 
-from immich_people_merge import postgres_source
-from immich_people_merge.face_store import AssetEdit, AssignmentSnapshot, CropRect, EditStep, FaceStore
-from immich_people_merge.immich_schema import check_database, connect_read_only
-from immich_people_merge.postgres_source import (
+from immich_merge import postgres_source
+from immich_merge.face_store import AssetEdit, AssignmentSnapshot, CropRect, EditStep, FaceStore
+from immich_merge.immich_schema import check_database, connect_read_only
+from immich_merge.postgres_source import (
     BinaryCopyReader,
     CopyFormatError,
     FaceFields,
@@ -219,8 +219,8 @@ def test_face_fields_is_a_value() -> None:
     )
 
 
-DATABASE_URL = os.environ.get("PEOPLEMERGE_TEST_DATABASE_URL")
-needs_database = pytest.mark.skipif(DATABASE_URL is None, reason="PEOPLEMERGE_TEST_DATABASE_URL is not set")
+DATABASE_URL = os.environ.get("IMMICHMERGE_TEST_DATABASE_URL")
+needs_database = pytest.mark.skipif(DATABASE_URL is None, reason="IMMICHMERGE_TEST_DATABASE_URL is not set")
 
 SCHEMA_SQL = sql.SQL(
     """
@@ -271,7 +271,7 @@ class Scratch:
     """A scratch schema holding a small library of two owners, read through sources that search only that schema."""
 
     def __init__(self, url: str) -> None:
-        self.schema = f"peoplemerge_test_{uuid.uuid4().hex[:12]}"
+        self.schema = f"immichmerge_test_{uuid.uuid4().hex[:12]}"
         self.url = url
         self.options = conninfo.make_conninfo(url, options=f"-c search_path={self.schema}")
 

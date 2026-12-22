@@ -1,5 +1,5 @@
 [project]
-name = "immich-people-merge"
+name = "immich-merge"
 version = "0.1.0"
 description = "Find and merge similar people in Immich using face-embedding distance."
 readme = "README.md"
@@ -28,7 +28,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/immich_people_merge"]
+packages = ["src/immich_merge"]
 
 [tool.ruff]
 line-length = 120
@@ -52,5 +52,5 @@ strict = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--strict-markers --cov=immich_people_merge --cov-report=term-missing"
+addopts = "--strict-markers --cov=immich_merge --cov-report=term-missing"
 markers = ["tier2: needs a real Immich prepared by scripts/tier2.py, and is skipped without one"]

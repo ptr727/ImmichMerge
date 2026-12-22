@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from immich_people_merge import state
-from immich_people_merge.fingerprint import edits_fingerprint
-from immich_people_merge.state import (
+from immich_merge import state
+from immich_merge.fingerprint import edits_fingerprint
+from immich_merge.state import (
     MIGRATIONS,
     ChangeMark,
     EditChange,

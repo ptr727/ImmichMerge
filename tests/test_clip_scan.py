@@ -16,21 +16,21 @@ from numpy.typing import NDArray
 from PIL import Image
 from stub_immich import StubAsset, StubImmich
 
-from immich_people_merge import clip_scan, orientation, postgres_source, state
-from immich_people_merge.clip_scan import ClipEnvironment, ClipScan, ScanHandle
-from immich_people_merge.immich_client import (
+from immich_merge import clip_scan, orientation, postgres_source, state
+from immich_merge.clip_scan import ClipEnvironment, ClipScan, ScanHandle
+from immich_merge.immich_client import (
     ImageBytes,
     ImmichClient,
     ImmichError,
     MachineLearningAssetError,
     MachineLearningServiceError,
 )
-from immich_people_merge.immich_schema import SMART_SEARCH_GRANTED, SMART_SEARCH_MISSING, SMART_SEARCH_NOT_GRANTED
-from immich_people_merge.media import CLOCKWISE
-from immich_people_merge.orientation import Orientation, SuspectError
-from immich_people_merge.orientation_schedule import TickContext, clip_step
-from immich_people_merge.postgres_source import EmbeddingChunk, OwnerLookupError
-from immich_people_merge.state import Proposal
+from immich_merge.immich_schema import SMART_SEARCH_GRANTED, SMART_SEARCH_MISSING, SMART_SEARCH_NOT_GRANTED
+from immich_merge.media import CLOCKWISE
+from immich_merge.orientation import Orientation, SuspectError
+from immich_merge.orientation_schedule import TickContext, clip_step
+from immich_merge.postgres_source import EmbeddingChunk, OwnerLookupError
+from immich_merge.state import Proposal
 
 DIMENSION = 64
 SEED = 7

@@ -13,7 +13,7 @@ from typing import Any, Literal, Protocol
 import numpy as np
 from numpy.typing import NDArray
 
-from immich_people_merge.fingerprint import edits_fingerprint
+from immich_merge.fingerprint import edits_fingerprint
 
 FloatMatrix = NDArray[np.float32]
 IntMatrix = NDArray[np.int32]

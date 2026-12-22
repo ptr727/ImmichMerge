@@ -14,12 +14,12 @@ from support import KEY, make_env, wait_for
 from test_clip_scan import Library, embedding_of
 from test_clip_scan import asset_id as asset_id_of
 
-from immich_people_merge import state
-from immich_people_merge.api import NO_DATABASE_URL, Dependencies, create_app
-from immich_people_merge.config import SettingsStore
-from immich_people_merge.immich_client import ImmichClient, ImmichError
-from immich_people_merge.immich_schema import DatabaseStatus
-from immich_people_merge.orientation import (
+from immich_merge import state
+from immich_merge.api import NO_DATABASE_URL, Dependencies, create_app
+from immich_merge.config import SettingsStore
+from immich_merge.immich_client import ImmichClient, ImmichError
+from immich_merge.immich_schema import DatabaseStatus
+from immich_merge.orientation import (
     BUSY_QUEUES,
     SEARCH_PRESET_LIMIT,
     SEARCH_PRESETS,
@@ -27,14 +27,14 @@ from immich_people_merge.orientation import (
     SuspectError,
     busy_queues,
 )
-from immich_people_merge.orientation_schedule import (
+from immich_merge.orientation_schedule import (
     CLIP_NOT_CONFIGURED,
     ScanSchedule,
     TickContext,
     clip_step,
     watermark_text,
 )
-from immich_people_merge.workbench import Workbench
+from immich_merge.workbench import Workbench
 
 URL = "http://immich-server.example.invalid:2283"
 

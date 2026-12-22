@@ -1,4 +1,4 @@
-from immich_people_merge.fingerprint import edits_fingerprint, fingerprint
+from immich_merge.fingerprint import edits_fingerprint, fingerprint
 
 
 def test_a_fingerprint_ignores_key_order_and_sees_every_value() -> None:

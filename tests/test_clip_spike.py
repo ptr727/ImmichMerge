@@ -11,9 +11,9 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from immich_people_merge import clip_scan
-from immich_people_merge.clip_detector import ImageDecodeError, TurnClassifier, train
-from immich_people_merge.immich_client import (
+from immich_merge import clip_scan
+from immich_merge.clip_detector import ImageDecodeError, TurnClassifier, train
+from immich_merge.immich_client import (
     ImmichError,
     MachineLearningAssetError,
     MachineLearningError,
@@ -158,7 +158,7 @@ def test_a_supplied_classifier_must_be_for_the_configured_model(
         monkeypatch.setenv(name, "synthetic")
     monkeypatch.setenv("IMMICH_URL", "http://immich.example")
     monkeypatch.setenv("DATABASE_URL", "postgresql://db.example/immich")
-    monkeypatch.delenv("PEOPLEMERGE_ML_URL", raising=False)
+    monkeypatch.delenv("IMMICHMERGE_ML_URL", raising=False)
     config = {"machineLearning": {"enabled": True, "clip": {"enabled": True, "modelName": configured}, "urls": []}}
     client = SimpleNamespace(admin_config=lambda: config, my_user=lambda: {"id": "u1"}, close=lambda: None)
     monkeypatch.setattr(spike, "ImmichClient", lambda _url, _key: client)

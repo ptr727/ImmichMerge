@@ -11,11 +11,11 @@ from fastapi.testclient import TestClient
 from stub_immich import KeyRecord, Library, StubImmich
 from synthetic import Corpus
 
-from immich_people_merge.api import Dependencies, create_app
-from immich_people_merge.config import Environment, SettingsStore
-from immich_people_merge.immich_client import ImmichClient
-from immich_people_merge.immich_schema import DatabaseStatus
-from immich_people_merge.workbench import Workbench
+from immich_merge.api import Dependencies, create_app
+from immich_merge.config import Environment, SettingsStore
+from immich_merge.immich_client import ImmichClient
+from immich_merge.immich_schema import DatabaseStatus
+from immich_merge.workbench import Workbench
 
 URL = "http://immich-server.example.invalid:2283"
 KEY = "user-key"
@@ -59,12 +59,14 @@ def default_signals() -> None:
 def isolated_environment(base: Mapping[str, str], tmp_path: Path) -> dict[str, str]:
     """A copy of base without the variables that configure the app, with its directories under tmp_path."""
     kept = {
-        name: value for name, value in base.items() if not name.startswith(("IMMICH_", "DATABASE_URL", "PEOPLEMERGE_"))
+        name: value
+        for name, value in base.items()
+        if not name.startswith(("IMMICH_", "DATABASE_URL", "IMMICHMERGE_", "PEOPLEMERGE_"))
     }
     return {
         **kept,
-        "PEOPLEMERGE_CONFIG_DIR": str(tmp_path / "config"),
-        "PEOPLEMERGE_CACHE_DIR": str(tmp_path / "cache"),
+        "IMMICHMERGE_CONFIG_DIR": str(tmp_path / "config"),
+        "IMMICHMERGE_CACHE_DIR": str(tmp_path / "cache"),
     }
 
 

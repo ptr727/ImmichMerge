@@ -14,10 +14,10 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from support import make_env
 
-from immich_people_merge.api import Dependencies, create_app
-from immich_people_merge.config import SettingsStore
-from immich_people_merge.media import CROP_PADDING
-from immich_people_merge.workbench import Workbench
+from immich_merge.api import Dependencies, create_app
+from immich_merge.config import SettingsStore
+from immich_merge.media import CROP_PADDING
+from immich_merge.workbench import Workbench
 
 CENTER_TOLERANCE = 0.06
 

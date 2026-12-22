@@ -6,7 +6,7 @@ It never opens `state.db`, so the "not in the queue" training condition of the d
 
 Environment, read as the tool itself reads it:
   IMMICH_URL, IMMICH_API_KEY (or IMMICH_API_KEY_FILE), IMMICH_ADMIN_API_KEY (or its _FILE), DATABASE_URL (or _FILE).
-  PEOPLEMERGE_ML_URL replaces the machine-learning URLs of the admin config.
+  IMMICHMERGE_ML_URL replaces the machine-learning URLs of the admin config.
   Only this script reads it, until P18 adds it to the tool.
 
 `--classifier` also scores a classifier file `scripts/turn_classifier.py train` wrote, on the same held-out photos.
@@ -29,8 +29,8 @@ import numpy as np
 from numpy.typing import NDArray
 from tier2_corpus import replace_file
 
-from immich_people_merge import interrupt
-from immich_people_merge.clip_detector import (
+from immich_merge import interrupt
+from immich_merge.clip_detector import (
     TurnClassifier,
     choose_turn,
     cosine_rows,
@@ -39,7 +39,7 @@ from immich_people_merge.clip_detector import (
     train,
     turn_labels,
 )
-from immich_people_merge.clip_scan import (
+from immich_merge.clip_scan import (
     CLASSIFIER_FLOOR,
     SKIP_RUN_LIMIT,
     STAGE1_THRESHOLD,
@@ -50,16 +50,16 @@ from immich_people_merge.clip_scan import (
     disabled_setting,
     encode_asset,
 )
-from immich_people_merge.config import load_environment
-from immich_people_merge.face_settings import lookup
-from immich_people_merge.immich_client import (
+from immich_merge.config import load_environment
+from immich_merge.face_settings import lookup
+from immich_merge.immich_client import (
     ImmichClient,
     ImmichError,
     MachineLearningClient,
     MachineLearningError,
     choose_ml_url,
 )
-from immich_people_merge.postgres_source import SmartSearchReads
+from immich_merge.postgres_source import SmartSearchReads
 
 MIN_ASSETS = TRAINING_MINIMUM
 DEFAULT_SAMPLE = TRAINING_SAMPLE
@@ -484,7 +484,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
         "--ml-url",
-        help="the machine-learning service URL, else PEOPLEMERGE_ML_URL, else the admin config's URLs are tried",
+        help="the machine-learning service URL, else IMMICHMERGE_ML_URL, else the admin config's URLs are tried",
     )
     parser.add_argument("--model", help="the CLIP model name, else machineLearning.clip.modelName of the admin config")
     parser.add_argument("--sample", type=int, default=DEFAULT_SAMPLE, help="assets to sample (default %(default)s)")
@@ -556,7 +556,7 @@ def run(args: argparse.Namespace) -> int:
             print(f"The classifier file is for {supplied.model}, not {model}", file=sys.stderr)
             return 1
         urls = lookup(config, ("machineLearning", "urls"))
-        override = args.ml_url or os.environ.get("PEOPLEMERGE_ML_URL")
+        override = args.ml_url or os.environ.get("IMMICHMERGE_ML_URL")
         try:
             url = choose_ml_url(
                 [str(u) for u in cast("list[object]", urls)] if isinstance(urls, list) else [], override

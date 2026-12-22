@@ -1,8 +1,8 @@
-# ImmichPeopleMerge <!-- omit from toc -->
+# ImmichMerge <!-- omit from toc -->
 
 Find and merge similar people in Immich using face-embedding distance.
 
-ImmichPeopleMerge is a self-hosted web app for Immich users.
+ImmichMerge is a self-hosted web app for Immich users.
 It finds every person and unassigned face similar to a chosen person and lets you visually verify the candidates and merge them in bulk.
 It also finds photos stored the wrong way up and fixes them with a rotate edit Immich can undo.
 It also explains Immich's face recognition settings.
@@ -31,6 +31,18 @@ A release is published weekly on Monday, or on demand.
 [![Docker Develop][docker-develop-version-shield]][docker-hub-link]
 
 ### Release Notes <!-- omit from toc -->
+
+**Version 0.3**:
+
+**Summary**:
+
+- Renames ImmichPeopleMerge to ImmichMerge. The Docker image is now `ptr727/immichmerge`, and the old image gets no more updates.
+- Renames the `PEOPLEMERGE_` environment variables to `IMMICHMERGE_`. The old names still work in 0.3 with a warning in the log, and stop working in 0.4.
+- Keeps `settings.json` and the `state.db` journal as they are, so an upgrade needs no migration.
+- Adds a Groups page that finds unnamed people who resemble each other, with no person chosen first.
+- Can name or hide the person a merge keeps, and undo reverses it.
+
+See [Upgrading from ImmichPeopleMerge][upgrading] for the steps.
 
 **Version 0.2**:
 
@@ -69,6 +81,7 @@ See [Release History][history] for complete release notes and older versions.
   - [4. Start It](#4-start-it)
   - [5. Turn Off Dry Run](#5-turn-off-dry-run)
   - [Configuration](#configuration)
+  - [Upgrading from ImmichPeopleMerge](#upgrading-from-immichpeoplemerge)
 - [The Orientation Tab](#the-orientation-tab)
   - [Automatic Scans](#automatic-scans)
   - [What Each Source Finds](#what-each-source-finds)
@@ -84,7 +97,7 @@ See [Release History][history] for complete release notes and older versions.
 
 ## Setup
 
-ImmichPeopleMerge has no login of its own.
+ImmichMerge has no login of its own.
 Anyone who can reach its port can browse your people and merge them.
 Run it only on a trusted network, behind a reverse proxy that does its own authentication.
 The example below publishes the port on loopback only for that reason.
@@ -98,7 +111,7 @@ It never writes to the database.
   It was tested on 4.0.0, on the PostgreSQL 19 and 14 images.
   A deployment on Immich 3.x stays on the last 0.1 release.
   On another version you can browse and dry-run.
-  A live merge, orientation change, face detection request, or settings change is refused until you set `PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true`.
+  A live merge, orientation change, face detection request, or settings change is refused until you set `IMMICHMERGE_ALLOW_UNTESTED_VERSION=true`.
 - Docker with Compose, on the host that runs Immich's own compose project.
 - An Immich API key, and access to Immich's Postgres to create a read-only role.
 
@@ -160,7 +173,7 @@ Apply previews every pending change as `path: before -> after`, asks you to conf
 
 ### 3. Prepare the Files
 
-Work in the directory holding Immich's `docker-compose.yml`, and save the example [`compose.yml`][compose] there as `immich-people-merge.yml`.
+Work in the directory holding Immich's `docker-compose.yml`, and save the example [`compose.yml`][compose] there as `immich-merge.yml`.
 Do not keep the name `compose.yml`, since Compose would then load it in place of Immich's own file for every plain `docker compose` command.
 The container runs as uid 1000 on a read-only root filesystem, so create its directories owned by uid 1000.
 The example compose file refuses to start while either directory is missing, rather than letting Docker create it owned by root.
@@ -181,14 +194,14 @@ sudo chown 1000:1000 .secrets/*
 ```
 
 For the optional admin key, write `.secrets/immich_admin_api_key` the same way.
-Then uncomment the `IMMICH_ADMIN_API_KEY_FILE` line and both `immich_admin_api_key` entries in `immich-people-merge.yml`.
+Then uncomment the `IMMICH_ADMIN_API_KEY_FILE` line and both `immich_admin_api_key` entries in `immich-merge.yml`.
 
 ### 4. Start It
 
 Start it as part of Immich's project, so the service names `immich-server` and `database` resolve.
 
 ```shell
-docker compose -f docker-compose.yml -f immich-people-merge.yml up -d
+docker compose -f docker-compose.yml -f immich-merge.yml up -d
 ```
 
 Open `http://127.0.0.1:8080`, or the address your reverse proxy gives it.
@@ -223,13 +236,13 @@ Undo needs `person.create`, `person.update`, `face.update`, and `person.delete`,
 | `IMMICH_API_KEY_FILE` | File holding the API key | unset |
 | `IMMICH_ADMIN_API_KEY_FILE` | File holding the optional admin key | unset |
 | `DATABASE_URL_FILE` | File holding the read-only `postgresql://` URL | unset |
-| `PEOPLEMERGE_PORT` | Listen port inside the container | `8080` |
-| `PEOPLEMERGE_CONFIG_DIR` | Directory for `settings.json` and `state.db` | `/config` |
-| `PEOPLEMERGE_CACHE_DIR` | Face crop cache directory | `/cache` |
-| `PEOPLEMERGE_STATIC_DIR` | Directory the app serves the built frontend from | `/app/static` |
-| `PEOPLEMERGE_SCAN_INTERVAL` | Hours between the Orientation tab's automatic scans, a whole number from 0 to 168, where 0 turns them off | `6` |
-| `PEOPLEMERGE_ML_URL` | URL of Immich's machine-learning service, which replaces the URLs in Immich's config for the CLIP detector, such as `http://immich-machine-learning:3003` | unset |
-| `PEOPLEMERGE_ALLOW_UNTESTED_VERSION` | `true` allows live merges, orientation changes, face detection requests, and settings changes on an Immich version outside the tested range | unset |
+| `IMMICHMERGE_PORT` | Listen port inside the container | `8080` |
+| `IMMICHMERGE_CONFIG_DIR` | Directory for `settings.json` and `state.db` | `/config` |
+| `IMMICHMERGE_CACHE_DIR` | Face crop cache directory | `/cache` |
+| `IMMICHMERGE_STATIC_DIR` | Directory the app serves the built frontend from | `/app/static` |
+| `IMMICHMERGE_SCAN_INTERVAL` | Hours between the Orientation tab's automatic scans, a whole number from 0 to 168, where 0 turns them off | `6` |
+| `IMMICHMERGE_ML_URL` | URL of Immich's machine-learning service, which replaces the URLs in Immich's config for the CLIP detector, such as `http://immich-machine-learning:3003` | unset |
+| `IMMICHMERGE_ALLOW_UNTESTED_VERSION` | `true` allows live merges, orientation changes, face detection requests, and settings changes on an Immich version outside the tested range | unset |
 
 `/config` holds `settings.json` and the `state.db` journal, and `/cache` holds the face crop cache.
 The CLIP detector needs the tool's container on Immich's Docker network, since Immich publishes no port for its machine-learning service.
@@ -249,6 +262,20 @@ A run that is already going keeps the dry run and chunk size it started with.
 | `theme` | `dark` or `light` | `dark` |
 | `allow_immich_config_writes` | Lets the tool change Immich settings, set by the Settings page checkbox | `false` |
 
+### Upgrading from ImmichPeopleMerge
+
+ImmichMerge is the new name of ImmichPeopleMerge, from version 0.3.
+
+1. Change the image in your compose file from `ptr727/immichpeoplemerge` to `ptr727/immichmerge`.
+2. Rename each `PEOPLEMERGE_` variable you set to `IMMICHMERGE_`, such as `PEOPLEMERGE_PORT` to `IMMICHMERGE_PORT`.
+   Version 0.3 still reads the old names and logs a warning for each one, and version 0.4 ignores them.
+   Where both names are set, the new one applies.
+3. Start it again with the same `docker compose` command.
+
+Everything else stays as it is: the `config` and `cache` directories, the secret files, and the `peoplemerge_ro` database role.
+The compose file and the service can keep their old names too.
+If you do rename the service, remove the old container first, since both publish the same port.
+
 ## The Orientation Tab
 
 Some photos are stored the wrong way up, with no orientation metadata and no rotate edit.
@@ -266,7 +293,7 @@ The workbench flag runs only when you use it.
 
 ### Automatic Scans
 
-`PEOPLEMERGE_SCAN_INTERVAL` sets how many hours pass between automatic scans, and 0 turns them off.
+`IMMICHMERGE_SCAN_INTERVAL` sets how many hours pass between automatic scans, and 0 turns them off.
 The first one runs 5 minutes after the app starts.
 Each later one runs an interval after the previous one finished, whether scheduled or Scan now.
 Each scan runs the duplicate scan, then the two smart search presets with up to 200 results each, then the CLIP scan.
@@ -373,7 +400,7 @@ An apply or undo is a dry run, which sends nothing to Immich, in either of these
 - `dry_run` is true.
 - The key lacks `asset.edit.get`, `asset.edit.create`, or `asset.edit.delete`.
 
-A live apply or undo is refused on an Immich version outside the tested range, until you set `PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true`.
+A live apply or undo is refused on an Immich version outside the tested range, until you set `IMMICHMERGE_ALLOW_UNTESTED_VERSION=true`.
 It is also refused where Immich does not report the key's permissions.
 The confirmation names whichever applies.
 An apply or undo also refuses a photo, with its reason shown, in these cases:
@@ -439,7 +466,7 @@ These cases still crop wrong:
 
 ## How This Project Is Built
 
-ImmichPeopleMerge is built mostly by an AI coding agent, [Claude Code][claude-code-link], working under a human maintainer.
+ImmichMerge is built mostly by an AI coding agent, [Claude Code][claude-code-link], working under a human maintainer.
 It is the maintainer's first project built this way, and this section says so plainly rather than leaving it to be guessed.
 
 - **The maintainer writes the specification.** The problem, the requirements, the design decisions, and the [design document][design] come from the maintainer.
@@ -515,27 +542,28 @@ Licensed under the [MIT License][license]\
 <!-- Sections -->
 
 [setup]: #setup
+[upgrading]: #upgrading-from-immichpeoplemerge
 
 <!-- Shields -->
 
-[codecov-shield]: https://img.shields.io/codecov/c/github/ptr727/ImmichPeopleMerge?logo=codecov&label=Coverage
-[docker-develop-version-shield]: https://img.shields.io/docker/v/ptr727/immichpeoplemerge/develop?label=Docker%20Develop&logo=docker&color=orange
-[docker-latest-version-shield]: https://img.shields.io/docker/v/ptr727/immichpeoplemerge/latest?label=Docker%20Latest&logo=docker
-[docker-status-shield]: https://img.shields.io/github/actions/workflow/status/ptr727/ImmichPeopleMerge/publish-release.yml?event=schedule&logo=github&label=Docker%20Build
-[last-commit-shield]: https://img.shields.io/github/last-commit/ptr727/ImmichPeopleMerge?logo=github&label=Last%20Commit
-[license-shield]: https://img.shields.io/github/license/ptr727/ImmichPeopleMerge?label=License
-[pre-release-version-shield]: https://img.shields.io/github/v/release/ptr727/ImmichPeopleMerge?include_prereleases&filter=*-g*&label=GitHub%20Pre-Release&logo=github
-[release-status-shield]: https://img.shields.io/github/actions/workflow/status/ptr727/ImmichPeopleMerge/publish-release.yml?event=schedule&logo=github&label=Releases%20Build
-[release-version-shield]: https://img.shields.io/github/v/release/ptr727/ImmichPeopleMerge?logo=github&label=GitHub%20Release
+[codecov-shield]: https://img.shields.io/codecov/c/github/ptr727/ImmichMerge?logo=codecov&label=Coverage
+[docker-develop-version-shield]: https://img.shields.io/docker/v/ptr727/immichmerge/develop?label=Docker%20Develop&logo=docker&color=orange
+[docker-latest-version-shield]: https://img.shields.io/docker/v/ptr727/immichmerge/latest?label=Docker%20Latest&logo=docker
+[docker-status-shield]: https://img.shields.io/github/actions/workflow/status/ptr727/ImmichMerge/publish-release.yml?event=schedule&logo=github&label=Docker%20Build
+[last-commit-shield]: https://img.shields.io/github/last-commit/ptr727/ImmichMerge?logo=github&label=Last%20Commit
+[license-shield]: https://img.shields.io/github/license/ptr727/ImmichMerge?label=License
+[pre-release-version-shield]: https://img.shields.io/github/v/release/ptr727/ImmichMerge?include_prereleases&filter=*-g*&label=GitHub%20Pre-Release&logo=github
+[release-status-shield]: https://img.shields.io/github/actions/workflow/status/ptr727/ImmichMerge/publish-release.yml?event=schedule&logo=github&label=Releases%20Build
+[release-version-shield]: https://img.shields.io/github/v/release/ptr727/ImmichMerge?logo=github&label=GitHub%20Release
 
 <!-- Distribution -->
 
-[actions-link]: https://github.com/ptr727/ImmichPeopleMerge/actions
-[commits-link]: https://github.com/ptr727/ImmichPeopleMerge/commits/main
-[docker-hub-link]: https://hub.docker.com/r/ptr727/immichpeoplemerge
-[github-link]: https://github.com/ptr727/ImmichPeopleMerge
-[issues-link]: https://github.com/ptr727/ImmichPeopleMerge/issues
-[releases-link]: https://github.com/ptr727/ImmichPeopleMerge/releases
+[actions-link]: https://github.com/ptr727/ImmichMerge/actions
+[commits-link]: https://github.com/ptr727/ImmichMerge/commits/main
+[docker-hub-link]: https://hub.docker.com/r/ptr727/immichmerge
+[github-link]: https://github.com/ptr727/ImmichMerge
+[issues-link]: https://github.com/ptr727/ImmichMerge/issues
+[releases-link]: https://github.com/ptr727/ImmichMerge/releases
 
 <!-- Repo -->
 

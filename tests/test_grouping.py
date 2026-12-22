@@ -9,10 +9,10 @@ import pytest
 from support import library_stub, make_app, wait_for
 from synthetic import Corpus
 
-from immich_people_merge import grouping, workbench
-from immich_people_merge.candidates import FaceRef
-from immich_people_merge.face_store import AssignmentSnapshot, FixtureSource
-from immich_people_merge.grouping import (
+from immich_merge import grouping, workbench
+from immich_merge.candidates import FaceRef
+from immich_merge.face_store import AssignmentSnapshot, FixtureSource
+from immich_merge.grouping import (
     Grouper,
     GroupingInput,
     TooManyLinks,
@@ -22,7 +22,7 @@ from immich_people_merge.grouping import (
     group_single,
     link_people,
 )
-from immich_people_merge.workbench import NotReady, Workbench
+from immich_merge.workbench import NotReady, Workbench
 
 CAPS = (0.3, 0.45)
 

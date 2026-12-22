@@ -10,10 +10,10 @@ import psycopg
 import pytest
 from conftest import Tier2, finished, portrait_people
 
-from immich_people_merge import state
-from immich_people_merge.immich_client import ImmichClient, ImmichError
-from immich_people_merge.merge import MergeEnvironment, MergeManager
-from immich_people_merge.workbench import Workbench
+from immich_merge import state
+from immich_merge.immich_client import ImmichClient, ImmichError
+from immich_merge.merge import MergeEnvironment, MergeManager
+from immich_merge.workbench import Workbench
 
 
 def server_version_or_none(tier2: Tier2) -> str | None:

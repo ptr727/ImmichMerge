@@ -18,9 +18,9 @@ import pytest
 from numpy.typing import NDArray
 from PIL import Image
 
-from immich_people_merge import clip_scan
-from immich_people_merge.clip_detector import train
-from immich_people_merge.immich_client import MachineLearningAssetError, MachineLearningServiceError
+from immich_merge import clip_scan
+from immich_merge.clip_detector import train
+from immich_merge.immich_client import MachineLearningAssetError, MachineLearningServiceError
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "turn_classifier.py"

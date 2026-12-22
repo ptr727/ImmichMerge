@@ -1,6 +1,8 @@
 """Command line entry point: runs the web server."""
 
 import argparse
+import logging
+import os
 import sys
 import types
 from collections.abc import Sequence
@@ -8,17 +10,19 @@ from collections.abc import Sequence
 import uvicorn
 from fastapi import FastAPI
 
-from immich_people_merge import get_version, interrupt
-from immich_people_merge.api import create_app, default_app_dependencies
-from immich_people_merge.config import load_environment
-from immich_people_merge.state import open_state
+from immich_merge import get_version, interrupt
+from immich_merge.api import create_app, default_app_dependencies
+from immich_merge.config import load_environment, read_old_prefix
+from immich_merge.state import open_state
+
+logger = logging.getLogger(__name__)
 
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser; the tool takes no options besides help and version."""
     parser = argparse.ArgumentParser(
-        prog="immich_people_merge",
-        description="Serve the ImmichPeopleMerge web app. Configuration comes from environment variables.",
+        prog="immich_merge",
+        description="Serve the ImmichMerge web app. Configuration comes from environment variables.",
     )
     parser.add_argument("--version", action="version", version=get_version())
     return parser
@@ -49,6 +53,9 @@ def serve(app: FastAPI, *, host: str, port: int, log_level: str) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the server until it is stopped; an interrupt propagates to interrupt.run_interruptible."""
     build_parser().parse_args(argv)
+    _, warnings = read_old_prefix(os.environ)
+    for warning in warnings:
+        logger.warning("%s", warning)
     env = load_environment()
     open_state(env.config_dir).close()
     deps = default_app_dependencies(env)
@@ -59,4 +66,4 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(interrupt.run_interruptible(main, "immich_people_merge"))
+    sys.exit(interrupt.run_interruptible(main, "immich_merge"))

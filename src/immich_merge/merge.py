@@ -16,10 +16,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar, Literal, Protocol, TypeVar
 
-from immich_people_merge import state
-from immich_people_merge.immich_client import BulkIdResult, ImmichError, check_uuid, has_permission
-from immich_people_merge.tested_versions import write_refusal
-from immich_people_merge.workbench import MergeFace, MergePerson, MergeView, Workbench
+from immich_merge import state
+from immich_merge.immich_client import BulkIdResult, ImmichError, check_uuid, has_permission
+from immich_merge.tested_versions import write_refusal
+from immich_merge.workbench import MergeFace, MergePerson, MergeView, Workbench
 
 Mode = Literal["live", "dry_run"]
 _T = TypeVar("_T")

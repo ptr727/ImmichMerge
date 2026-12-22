@@ -137,7 +137,7 @@ describe("mergeMode", () => {
   it("names the key problem first when the version check also fails", () => {
     const mode = mergeMode(status(null, false, { in_range: false, merge_allowed: false }, "4.1.0"));
     expect(mode.blocked).toContain("could not be read");
-    expect(mode.blocked).not.toContain("PEOPLEMERGE_ALLOW_UNTESTED_VERSION");
+    expect(mode.blocked).not.toContain("IMMICHMERGE_ALLOW_UNTESTED_VERSION");
   });
 
   it("still simulates when dry run is on and the permissions cannot be read", () => {
@@ -151,7 +151,7 @@ describe("mergeMode", () => {
     const mode = mergeMode(status(["person.merge"], false, untested, "4.1.0"));
     expect(mode.blocked).toContain("Immich 4.1.0 is outside");
     expect(mode.blocked).toContain("4.0.0 to 4.0.0");
-    expect(mode.blocked).toContain("PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true");
+    expect(mode.blocked).toContain("IMMICHMERGE_ALLOW_UNTESTED_VERSION=true");
   });
 
   it("says so when the version could not be read", () => {

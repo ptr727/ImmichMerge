@@ -57,8 +57,8 @@ function KeyCard({ status }: { status: Status }) {
   const refused = settings.versionGated ? "live merging and settings changes are refused" : "live merging is refused";
   const remedy =
     mode.dryRun
-      ? "Set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true to lift this."
-      : "Turn dry run on in Settings, This tool, to simulate merges, or set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true to lift this.";
+      ? "Set IMMICHMERGE_ALLOW_UNTESTED_VERSION=true to lift this."
+      : "Turn dry run on in Settings, This tool, to simulate merges, or set IMMICHMERGE_ALLOW_UNTESTED_VERSION=true to lift this.";
   return (
     <Card title="API key">
       <Row label="Present">

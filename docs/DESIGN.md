@@ -1,6 +1,6 @@
-# ImmichPeopleMerge Design and Implementation Plan
+# ImmichMerge Design and Implementation Plan
 
-ImmichPeopleMerge is a purpose-built, full-screen workbench for merging the people that Immich's face recognition over-splits.
+ImmichMerge is a purpose-built, full-screen workbench for merging the people that Immich's face recognition over-splits.
 This document is the reference for implementers.
 Sections 1 to 3 record what was found and decided.
 Sections 4 to 10 are the specification.
@@ -180,8 +180,10 @@ Ideas worth borrowing are the audit log and backup discipline of Face Workbench,
 ## 3. Decisions
 
 - **Name and license.**
-  The project is ImmichPeopleMerge, MIT licensed.
-  The Python package is `immich_people_merge`, and the environment prefix is `PEOPLEMERGE_`.
+  The project is ImmichMerge, MIT licensed.
+  The Python package is `immich_merge`, and the environment prefix is `IMMICHMERGE_`.
+  It was named ImmichPeopleMerge through version 0.2, and was renamed because it is to merge duplicate photos as well as people.
+  The `peoplemerge_ro` database role in the setup steps keeps its name, since existing deployments have already created it.
 - **Custom purpose-built app**, not a power tools rework and not an Immich pull request.
 - **Generic and shareable.**
   The repository serves any Immich user.
@@ -310,8 +312,11 @@ The frontend lives in `frontend/` and holds the workbench, people browser, inspe
 
 Process configuration comes from environment variables.
 `load_environment` never raises for a missing value.
-An empty or unset `PEOPLEMERGE_PORT` means 8080. Any other value must be a port from 1 to 65535, or startup stops with an error naming the variable.
+An empty or unset `IMMICHMERGE_PORT` means 8080. Any other value must be a port from 1 to 65535, or startup stops with an error naming the variable.
 The container health check probes the port `load_environment` returns.
+Version 0.3 also reads each `IMMICHMERGE_` variable below under its old `PEOPLEMERGE_` prefix, and the server logs a warning at startup for each one given.
+A variable given under both prefixes uses the new one, and a blank value counts as not given.
+Version 0.4 drops the old prefix.
 
 | Variable | Meaning | Default |
 | --- | --- | --- |
@@ -320,13 +325,13 @@ The container health check probes the port `load_environment` returns.
 | `IMMICH_API_KEY` or `IMMICH_API_KEY_FILE` | Key for people, faces, merge, and images | unset |
 | `IMMICH_ADMIN_API_KEY` or `IMMICH_ADMIN_API_KEY_FILE` | Optional admin key for settings reads and writes | unset |
 | `DATABASE_URL` or `DATABASE_URL_FILE` | Read-only Postgres URL | unset |
-| `PEOPLEMERGE_CONFIG_DIR` | Directory for `settings.json` and `state.db` | `/config` |
-| `PEOPLEMERGE_CACHE_DIR` | Image cache directory | `/cache` |
-| `PEOPLEMERGE_PORT` | Listen port | `8080` |
-| `PEOPLEMERGE_STATIC_DIR` | Built frontend files | `/app/static` |
-| `PEOPLEMERGE_ALLOW_UNTESTED_VERSION` | `true` lifts the untested-version gate on every write to Immich, merges and settings changes alike (section 5, Compatibility Rules item 6). Any other value leaves it on | unset |
-| `PEOPLEMERGE_SCAN_INTERVAL` | Hours between the Orientation tab's scheduled suspect scans, a whole number from 0 to 168, where 0 turns the schedule off (section 14, Suspects). An empty or unset value means 6. Any value that is not a whole number from 0 to 168 stops startup with an error naming the variable | `6` |
-| `PEOPLEMERGE_ML_URL` | Immich machine-learning service URL for the CLIP detector, replacing the `machineLearning.urls` list it otherwise reads (section 14, CLIP Detector) | unset |
+| `IMMICHMERGE_CONFIG_DIR` | Directory for `settings.json` and `state.db` | `/config` |
+| `IMMICHMERGE_CACHE_DIR` | Image cache directory | `/cache` |
+| `IMMICHMERGE_PORT` | Listen port | `8080` |
+| `IMMICHMERGE_STATIC_DIR` | Built frontend files | `/app/static` |
+| `IMMICHMERGE_ALLOW_UNTESTED_VERSION` | `true` lifts the untested-version gate on every write to Immich, merges and settings changes alike (section 5, Compatibility Rules item 6). Any other value leaves it on | unset |
+| `IMMICHMERGE_SCAN_INTERVAL` | Hours between the Orientation tab's scheduled suspect scans, a whole number from 0 to 168, where 0 turns the schedule off (section 14, Suspects). An empty or unset value means 6. Any value that is not a whole number from 0 to 168 stops startup with an error naming the variable | `6` |
+| `IMMICHMERGE_ML_URL` | Immich machine-learning service URL for the CLIP detector, replacing the `machineLearning.urls` list it otherwise reads (section 14, CLIP Detector) | unset |
 
 A secret read from `NAME_FILE` wins over `NAME`.
 The `Environment` representation reports only whether each secret is set.
@@ -418,7 +423,7 @@ The coupling to Immich is kept small and in two files, so a new Immich version i
    On a version outside that range, every write to Immich is refused.
    A live merge request is refused with 403 before anything is journaled.
    A settings preview or apply is refused with 409 before anything is journaled or sent.
-   Each refusal names the version, the tested range, and `PEOPLEMERGE_ALLOW_UNTESTED_VERSION`.
+   Each refusal names the version, the tested range, and `IMMICHMERGE_ALLOW_UNTESTED_VERSION`.
    A server version that cannot be read is treated the same way.
    A dry run is still allowed, since it sends nothing to Immich.
    The Orientation tab's apply, undo, and face detection request are writes too (section 14).
@@ -589,7 +594,7 @@ The slider and Immich's "Maximum recognition distance" setting then mean the sam
 
 ### Groups of Unnamed People
 
-Groups people who resemble each other with no anchor person ([#296](https://github.com/ptr727/ImmichPeopleMerge/issues/296)).
+Groups people who resemble each other with no anchor person ([#296](https://github.com/ptr727/ImmichMerge/issues/296)).
 It lives in `grouping.py`.
 Immich clusters faces into people one at a time, so one stranger is often split into many unnamed people.
 This mode finds those splits, so the whole set merges in one action.
@@ -932,7 +937,7 @@ A write is possible only when all four gates hold.
 
 1. The admin key has `adminConfig.update`.
 2. The `allow_immich_config_writes` setting is on.
-3. The Immich version is inside the tested range, or `PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true` is set (section 5, Compatibility Rules item 6).
+3. The Immich version is inside the tested range, or `IMMICHMERGE_ALLOW_UNTESTED_VERSION=true` is set (section 5, Compatibility Rules item 6).
 4. The field is not locked.
    A field whose `GET /admin/config/fields` entry has `isEditable` false is locked, since the config file or an environment variable sets it.
    A field the route does not list is locked too.
@@ -1273,7 +1278,7 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
    So is a request to name or hide the anchor against a key lacking `person.update`, which the refusal names beside `face.update` where both are needed.
    A dry run needs neither.
    A live run then reads the server version.
-   A version outside the tested range, or one that cannot be read, is refused with 403 before anything is journaled unless `PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true`.
+   A version outside the tested range, or one that cannot be read, is refused with 403 before anything is journaled unless `IMMICHMERGE_ALLOW_UNTESTED_VERSION=true`.
    An untested version refuses rather than forcing a dry run.
    So a request meant to merge never quietly becomes a simulation the user has to notice.
    A run that is already a dry run, by setting or by key, is not refused on any version.
@@ -1451,7 +1456,7 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    A key lacking any of `person.create`, `person.update`, `face.update`, and `person.delete` answers 403 naming the missing ones.
    An undo has no counterpart to a merge key that lacks `person.merge`, so a missing permission never downgrades it to a dry run.
    The version gate is then the live merge's.
-   A version outside the tested range, or one that cannot be read, answers 403 unless `PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true`.
+   A version outside the tested range, or one that cannot be read, answers 403 unless `IMMICHMERGE_ALLOW_UNTESTED_VERSION=true`.
    With `dry_run` set the run is a dry run.
    It writes nothing to Immich, answers success for every write, and gives each created person a synthetic id.
    Its outcome is `simulated`, and it is not refused on any version.
@@ -1541,7 +1546,7 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
 6. **Loose faces return to unassigned through a holding person.**
    No Immich call returns one face to unassigned.
    Deleting a person leaves its faces unassigned, since the group's reference in each face is set to null on delete.
-   The run creates one hidden person named "ImmichPeopleMerge undo holding" and journals its id.
+   The run creates one hidden person named "ImmichMerge undo holding" and journals its id.
    It moves the loose faces to it in groups of 50 with the same verification.
    It then calls `DELETE /people/{id}`, which needs `person.delete`, and re-reads.
    The holding person must be gone, and each face that the re-read still holds must be unassigned.
@@ -1713,10 +1718,10 @@ It is torn down after the run.
   Every wait is bounded and ends as met, timed out, or the check failing, and the driver logs which.
 - The suite is `pytest -m tier2` over `tests/tier2`.
   It is skipped unless the driver's environment is set, so an ordinary `pytest` run never needs Docker.
-  The `database_url` and `api_key` fixtures in `tests/tier2/conftest.py` carry `PEOPLEMERGE_TEST_DATABASE_URL` and the tool's key.
+  The `database_url` and `api_key` fixtures in `tests/tier2/conftest.py` carry `IMMICHMERGE_TEST_DATABASE_URL` and the tool's key.
   The suite builds `PostgresSource` with the admin's user id as the owner, and runs its real merge and loose-face assignment through `MergeManager` and `ImmichClient`.
   After the merge, a `Workbench` refresh shows the merged people gone and their faces on the anchor.
-  The driver also runs the database-gated tests of the ordinary suite against the stack, since they read `PEOPLEMERGE_TEST_DATABASE_URL`.
+  The driver also runs the database-gated tests of the ordinary suite against the stack, since they read `IMMICHMERGE_TEST_DATABASE_URL`.
 - The crop test asks the app for the face crop of each of those three portraits.
   The stored box has to lie where the face is in the upright photo.
   The crop has to match that part of the photo, the right way up.
@@ -1795,21 +1800,21 @@ No other operating system is required.
 Each entry links its issue.
 Undo, persistent dismissals, and unnamed duplicate groups are built, and the others are planned.
 
-- **Undo for merges** ([#294](https://github.com/ptr727/ImmichPeopleMerge/issues/294)).
+- **Undo for merges** ([#294](https://github.com/ptr727/ImmichMerge/issues/294)).
   Built in version 0.2, and described under Undo Flow in section 7.
-- **Persistent "not this person"** ([#295](https://github.com/ptr727/ImmichPeopleMerge/issues/295)).
+- **Persistent "not this person"** ([#295](https://github.com/ptr727/ImmichMerge/issues/295)).
   Built, and described under Behavior Rules and Workbench Behavior Decisions in section 7.
   The pairs are stored in `state.db` by Immich id and hold both ways between two people.
-- **Unnamed duplicate groups** ([#296](https://github.com/ptr727/ImmichPeopleMerge/issues/296)).
+- **Unnamed duplicate groups** ([#296](https://github.com/ptr727/ImmichMerge/issues/296)).
   A mode with no anchor that groups unnamed people resembling each other.
   A stranger split into many clusters is then merged, named, or hidden in one action.
   Built.
   The backend is described under Groups of Unnamed People in section 5, and the page under Groups Page in section 7.
-- **Remove wrong faces** ([#297](https://github.com/ptr727/ImmichPeopleMerge/issues/297)).
+- **Remove wrong faces** ([#297](https://github.com/ptr727/ImmichMerge/issues/297)).
   Review a person's outlier faces and move them out.
-- **"Also close to" warning** ([#298](https://github.com/ptr727/ImmichPeopleMerge/issues/298)).
+- **"Also close to" warning** ([#298](https://github.com/ptr727/ImmichMerge/issues/298)).
   Show when a candidate is nearly as close to another named person.
-- **Login through Immich** and multi-user support ([#299](https://github.com/ptr727/ImmichPeopleMerge/issues/299)).
+- **Login through Immich** and multi-user support ([#299](https://github.com/ptr727/ImmichMerge/issues/299)).
 
 ## 11. Implementation Phases
 
@@ -2002,7 +2007,7 @@ The README explains the settings below, what each does to the data, and the reas
   Document the same for a face on a square or unsized photo.
   Document the key permissions it adds, and that the tool starts a face detection job only for assets it fixed.
 - **The CLIP detector:** that it needs the admin key, the `smart_search` grant, and the tool's container on Immich's Docker network.
-  Document `PEOPLEMERGE_ML_URL`, an upgrade note giving the grant for a role created before the detector, and the known limits.
+  Document `IMMICHMERGE_ML_URL`, an upgrade note giving the grant for a role created before the detector, and the known limits.
 - **Screenshots** from the synthetic corpus only.
 
 ## 14. Orientation Tab
@@ -2095,7 +2100,7 @@ Every source except the import and the workbench flag has its own action on the 
 A schedule also runs the duplicate scan, the two smart search presets, and the CLIP scan on its own, by these rules.
 
 - **Interval.**
-  `PEOPLEMERGE_SCAN_INTERVAL` is a whole number of hours from 0 to 168, with a default of 6.
+  `IMMICHMERGE_SCAN_INTERVAL` is a whole number of hours from 0 to 168, with a default of 6.
   0 turns the schedule off.
   A value outside the range, or not a whole number, stops the app at startup with an error naming the setting.
 - **Timing.**
@@ -2242,7 +2247,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   A scan refuses where machine learning or CLIP is off, naming the setting.
 - **The service's URL.**
   The tool tries the `machineLearning.urls` entries in order, the first that answers `/ping` winning.
-  `PEOPLEMERGE_ML_URL`, where set, replaces that list with one URL.
+  `IMMICHMERGE_ML_URL`, where set, replaces that list with one URL.
   It is not named `IMMICH_MACHINE_LEARNING_URL`, because 4.0 maps that name onto its own config and locks the field.
   An environment file shared with Immich would then lock it by accident.
   The README tells the user to put the tool's container on Immich's network.

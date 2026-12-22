@@ -8,16 +8,16 @@ import psycopg
 import pytest
 from conftest import Tier2
 
-from immich_people_merge.clip_detector import median_cosine
-from immich_people_merge.clip_scan import (
+from immich_merge.clip_detector import median_cosine
+from immich_merge.clip_scan import (
     MODEL_CHECK_FLOOR,
     MODEL_CHECK_MINIMUM,
     MODEL_CHECK_SAMPLE,
     PostgresClipReads,
     encode_asset,
 )
-from immich_people_merge.face_settings import lookup
-from immich_people_merge.immich_client import ImmichClient, MachineLearningClient
+from immich_merge.face_settings import lookup
+from immich_merge.immich_client import ImmichClient, MachineLearningClient
 
 
 @pytest.fixture

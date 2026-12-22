@@ -13,7 +13,7 @@ from typing import Literal, cast
 import numpy as np
 from numpy.typing import NDArray
 
-from immich_people_merge.face_store import LOOSE, FaceStore, PersonRecord
+from immich_merge.face_store import LOOSE, FaceStore, PersonRecord
 
 IndexArray = NDArray[np.intp]
 

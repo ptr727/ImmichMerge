@@ -26,7 +26,7 @@ from PIL import Image
 from synthetic import Corpus
 from synthetic_images import render_asset
 
-from immich_people_merge.face_store import (
+from immich_merge.face_store import (
     AssetEdit,
     AssignmentSnapshot,
     FaceSnapshot,
@@ -35,8 +35,8 @@ from immich_people_merge.face_store import (
     PersonRecord,
     faces_by_person,
 )
-from immich_people_merge.media import orientation_transpose, original_size
-from immich_people_merge.orientation import AssetFace, DuplicateImage, ReadFailedError, SuspectSession
+from immich_merge.media import orientation_transpose, original_size
+from immich_merge.orientation import AssetFace, DuplicateImage, ReadFailedError, SuspectSession
 
 # The key owner's id, a UUID as Immich's are.
 STUB_USER_ID = "0c0c0c0c-0c0c-4c0c-8c0c-0c0c0c0c0c0c"

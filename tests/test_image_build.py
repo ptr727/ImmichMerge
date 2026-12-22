@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PACKAGE = ROOT / "src" / "immich_people_merge"
+PACKAGE = ROOT / "src" / "immich_merge"
 TEST_ONLY_MODULES = ("synthetic", "synthetic_images")
 
 

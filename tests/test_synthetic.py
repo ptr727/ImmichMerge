@@ -1,7 +1,7 @@
 import numpy as np
 import synthetic
 
-from immich_people_merge.face_store import FaceStore
+from immich_merge.face_store import FaceStore
 
 
 def test_same_seed_gives_identical_arrays() -> None:

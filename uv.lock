@@ -270,7 +270,7 @@ wheels = [
 ]
 
 [[package]]
-name = "immich-people-merge"
+name = "immich-merge"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

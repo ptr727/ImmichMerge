@@ -1,4 +1,4 @@
-# Contributing to ImmichPeopleMerge <!-- omit from toc -->
+# Contributing to ImmichMerge <!-- omit from toc -->
 
 Issues and pull requests are welcome from people and from AI agents.
 Both are held to the same bar, and the guidance below applies to both.
@@ -27,7 +27,7 @@ So agent contributions are expected, and they are judged on whether they are cor
 A good issue is one problem, stated so the maintainer can reproduce it.
 
 - **One problem per issue.** Two unrelated problems are two issues.
-- **The versions.** The ImmichPeopleMerge version or image tag, and the Immich server version.
+- **The versions.** The ImmichMerge version or image tag, and the Immich server version.
 - **What you did, what you expected, and what happened.** Give the exact steps, and paste the exact error text rather than describing it.
 - **The relevant log lines**, with every secret and personal detail removed, per [Data You Must Never Post](#data-you-must-never-post).
 - **A feature request states the problem first.** Say what you are trying to do and why the tool falls short, before proposing a design.

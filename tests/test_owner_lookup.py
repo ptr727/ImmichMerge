@@ -9,11 +9,11 @@ import pytest
 from support import make_env
 from synthetic import Corpus
 
-from immich_people_merge.api import ImmichApi, default_app_dependencies
-from immich_people_merge.face_store import AssignmentSnapshot, FaceSnapshot, FixtureSource
-from immich_people_merge.immich_client import ImmichClient
-from immich_people_merge.postgres_source import PostgresSource
-from immich_people_merge.workbench import Workbench
+from immich_merge.api import ImmichApi, default_app_dependencies
+from immich_merge.face_store import AssignmentSnapshot, FaceSnapshot, FixtureSource
+from immich_merge.immich_client import ImmichClient
+from immich_merge.postgres_source import PostgresSource
+from immich_merge.workbench import Workbench
 
 OWNER = "11111111-2222-4333-8444-555555555555"
 DATABASE = "postgresql://db.invalid/x"
@@ -97,7 +97,7 @@ def wire(
         built.append(source)
         return source
 
-    monkeypatch.setattr("immich_people_merge.api.PostgresSource", build)
+    monkeypatch.setattr("immich_merge.api.PostgresSource", build)
     env.setdefault("database_url", DATABASE)
     deps = default_app_dependencies(make_env(tmp_path, **env), immich.factory)
     return deps.workbench, built
@@ -216,7 +216,7 @@ def test_the_assignments_read_uses_the_resolved_owner_and_never_resolves(
         def fetchall(self) -> list[Any]:
             return []
 
-    monkeypatch.setattr("immich_people_merge.postgres_source.connect_read_only", lambda url: Conn())
+    monkeypatch.setattr("immich_merge.postgres_source.connect_read_only", lambda url: Conn())
     source = PostgresSource(DATABASE, resolver)
     with pytest.raises(RuntimeError, match="resolved by the faces read"):
         source.load_assignments()

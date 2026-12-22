@@ -16,7 +16,7 @@ from typing import Literal, cast
 import numpy as np
 from numpy.typing import NDArray
 
-from immich_people_merge.candidates import DEFAULT_BLOCK_CELLS, FaceRef, row_step
+from immich_merge.candidates import DEFAULT_BLOCK_CELLS, FaceRef, row_step
 
 Method = Literal["single", "majority"]
 RunState = Literal["idle", "running", "done", "error", "cancelled"]

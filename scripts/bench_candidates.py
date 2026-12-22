@@ -12,9 +12,9 @@ from pathlib import Path
 
 import numpy as np
 
-from immich_people_merge import interrupt
-from immich_people_merge.candidates import DEFAULT_BUDGET, DEFAULT_MAX_EXEMPLARS, CandidateEngine
-from immich_people_merge.face_store import FaceStore, FixtureSource
+from immich_merge import interrupt
+from immich_merge.candidates import DEFAULT_BUDGET, DEFAULT_MAX_EXEMPLARS, CandidateEngine
+from immich_merge.face_store import FaceStore, FixtureSource
 
 # The corpus generator is test code, kept under tests/ so the package and the image never ship it.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tests"))

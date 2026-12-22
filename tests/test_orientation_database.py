@@ -1,4 +1,4 @@
-"""The Orientation tab's owner-scoped reads against a scratch schema, when `PEOPLEMERGE_TEST_DATABASE_URL` is set."""
+"""The Orientation tab's owner-scoped reads against a scratch schema, when `IMMICHMERGE_TEST_DATABASE_URL` is set."""
 
 import os
 import uuid
@@ -9,11 +9,11 @@ import psycopg
 import pytest
 from psycopg import conninfo, sql
 
-from immich_people_merge.orientation import AssetFace, DuplicateImage, PostgresSuspectReads
-from immich_people_merge.postgres_source import SmartSearchReads
+from immich_merge.orientation import AssetFace, DuplicateImage, PostgresSuspectReads
+from immich_merge.postgres_source import SmartSearchReads
 
-DATABASE_URL = os.environ.get("PEOPLEMERGE_TEST_DATABASE_URL")
-pytestmark = pytest.mark.skipif(DATABASE_URL is None, reason="PEOPLEMERGE_TEST_DATABASE_URL is not set")
+DATABASE_URL = os.environ.get("IMMICHMERGE_TEST_DATABASE_URL")
+pytestmark = pytest.mark.skipif(DATABASE_URL is None, reason="IMMICHMERGE_TEST_DATABASE_URL is not set")
 
 SCHEMA_SQL = sql.SQL(
     """
@@ -62,7 +62,7 @@ class Scratch:
     """A scratch schema read through `PostgresSuspectReads` with a search path naming only it."""
 
     def __init__(self, url: str) -> None:
-        self.schema = f"peoplemerge_orientation_{uuid.uuid4().hex[:12]}"
+        self.schema = f"immichmerge_orientation_{uuid.uuid4().hex[:12]}"
         self.url = url
         self.options = conninfo.make_conninfo(url, options=f"-c search_path={self.schema}")
 

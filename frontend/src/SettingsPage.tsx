@@ -509,7 +509,7 @@ function WritesPanel({
         Server settings also need adminConfig.update on the admin key. Your account&apos;s settings also need
         userPreference.update on the API key. A setting set by Immich&apos;s config file or an environment variable
         cannot be changed. No setting can be changed on an Immich version outside the tested range unless
-        PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true is set.
+        IMMICHMERGE_ALLOW_UNTESTED_VERSION=true is set.
       </Note>
       {data !== null && data.tool.settings_error !== null && <Alert>{data.tool.settings_error}</Alert>}
       {putError !== null && <Alert>{putError}</Alert>}
