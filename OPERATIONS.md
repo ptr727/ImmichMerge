@@ -222,7 +222,8 @@ Each untrusted input below names the check it gets where it enters, or says it g
   An owner-scoped database read confirms each one.
   The ids a smart search returns pass the same two checks before they are queued.
   A merge run id is read only as a decimal number.
-  `/img/asset` proxies only assets the face store holds, or images in the orientation queue that the owner-scoped database read still admits.
+  `/img/asset` proxies only assets the face store holds, assets in a duplicate pair, and images in the orientation queue.
+  A queued image is proxied only while the owner-scoped database read still admits it.
   The frontend route serves only files inside the static directory.
   A settings change is validated by the `Settings` model before it is written.
   An Immich setting change is checked against that setting's type and bounds.

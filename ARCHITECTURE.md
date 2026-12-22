@@ -287,7 +287,7 @@ One container, one process.
 | `state` | exists | SQLite `state.db` creation and schema-versioned migrations |
 | `fingerprint` | exists | The stable hash a write's confirmation compares: the settings write's over the config read, and the Orientation tab's over an asset's edit list (section 14) |
 | `immich_schema` | exists | The only module containing SQL. Names every table and column read, checks on request that each exists, and reports counts. It also holds the face, count, assignment, people, and person-faces queries that `postgres_source` runs, all scoped to one owner. The Orientation tab's image, edit, and face count reads live there too, scoped the same way. The CLIP detector's `smart_search` count, training sample, model-check sample, and stage-1 reads live there as well (section 14). The schema check and `postgres_source` both read through the read-only session it opens. |
-| `immich_client` | exists | REST client: server version, current user, key permissions, admin config, user preferences, and queues. It also makes the writes of a merge and an undo, `merge_people`, `reassign_face`, `create_person`, `update_person`, and `delete_person`, and reads `asset_image` with a streaming variant. It also holds the Orientation tab's calls: an asset's edits read, replaced, and cleared, the face detection request, and smart search. A second client there calls Immich's machine-learning service for the CLIP detector, with no key (section 14, CLIP Detector). Each id it puts in a path is checked where it enters. `merge` checks a merge's ids as UUIDs, and an asset route serves only a face store asset or an asset in the orientation queue. |
+| `immich_client` | exists | REST client: server version, current user, key permissions, admin config, user preferences, and queues. It also makes the writes of a merge and an undo, `merge_people`, `reassign_face`, `create_person`, `update_person`, and `delete_person`, and reads `asset_image` with a streaming variant. It also holds the Orientation tab's calls: an asset's edits read, replaced, and cleared, the face detection request, and smart search. A second client there calls Immich's machine-learning service for the CLIP detector, with no key (section 14, CLIP Detector). Each id it puts in a path is checked where it enters. `merge` checks a merge's ids as UUIDs. An asset route serves only an asset of the face store, the orientation queue, or a duplicate pair. |
 | `api` | exists | FastAPI routes: `/healthz`, `/api/status`, `/api/settings`, the `/api/face-settings` routes, the workbench routes, the merge routes, and the `/img` routes (HTTP API below), then the built frontend |
 | `face_settings` | exists | The Face Settings explorer (section 6): the covered settings and their text, the document the page shows, and the gated batch write |
 | `face_store` | exists | Embeddings in memory as one L2-normalized float32 matrix (N x D, with D taken from the data and 512 in Immich today). The matrix is indexed by face id, with per-face asset id, person id, and box alongside. A `FaceSource` protocol has a `FixtureSource` for tests and the Postgres source below, so most tests need no database. The store adopts a float32 C-contiguous matrix as it is, with spare rows after the used ones. New faces are appended into the spare rows, and vanished faces are swap-removed. The last used row moves into the gap across every per-row array. |
@@ -2940,7 +2940,7 @@ For any other kind it shows that an orientation run is active and offers no merg
 `GET /img/asset/{assetId}` also serves an asset in the orientation queue, read owner-scoped, and an asset in a duplicate pair (section 15).
 It answers 404 for any other asset.
 Its queue rule reads `state.db` and the database rather than the store, so it answers while the store loads.
-While the store is not ready, an asset outside the queue answers 503, as every workbench route does.
+While the store is not ready, an asset outside the queue and outside every duplicate pair answers 503, as every workbench route does.
 The tab's routes other than the fixed list need no store either, since the tab comes before faces are worked on.
 They need the database URL, the Immich URL, and the API key, and answer 503 naming the first one missing, in that order.
 A database or owner read that fails answers 502 with its reason.
@@ -2986,11 +2986,15 @@ No cutoff is validated on pairs labeled independently of the engine.
 The alignment engine shrinks each preview to 1000 pixels on its longer side.
 It matches details on gray equalized by CLAHE, clip 3 and an 8 by 8 grid, which is used for matching only.
 It fits a similarity transform with RANSAC from a fixed seed, and refuses a scale outside 0.2 to 5.
-It lays the second picture over the first with area interpolation, and the coverage mask with nearest.
+It lays one picture over the other in the frame of the coarser one, so neither is upscaled to be judged.
+That is the first picture's frame, or the second's where the fitted scale is above 1, with the transform inverted.
+It warps the picture with linear interpolation, and the coverage mask with nearest.
 It compares plain gray, blurred with sigma 1.5, in tiles a sixteenth of the longer side.
 Only fully covered tiles with texture in both pictures count.
-The coverage of the first picture is the mean of the mask over it.
-The area of the second is the covered pixels over its own pixel count times the fitted scale squared.
+The coverage of the frame's picture is the mean of the mask over it.
+The area of the other is the covered pixels over its own pixel count times the warp's scale squared.
+`cover` is that share of the first picture and `area` that of the second, whichever the frame.
+The turn is always the second picture's.
 It runs on one thread.
 
 ### Category
@@ -3018,6 +3022,9 @@ The queue answers ids and recorded sizes only.
 An engine's verdict, score, source, and stratum reach the browser only after the answer, so the answer is the user's own.
 An answer keeps its own copy of the pair's sizes and verdicts, so it outlives an engine change.
 Answering again replaces it.
+A skip answers no verdicts and no category, so a pair skipped and answered later is still blind.
+Changing a stored same or different to another answer marks it revised, and it stays revised.
+A revised answer was not given blind, so the export leaves it out and the progress document counts it.
 A search first drops every pair judged by another engine version, and the queue never shows one.
 
 ### The Run
@@ -3036,19 +3043,19 @@ Each pair is stored with its ids in order.
 | Table | Columns |
 | --- | --- |
 | `duplicate_pairs` | `first` and `second` (primary key), `source` (`immich` or `clip`), `clip_score`, both recorded sizes, `verdicts_json`, `engine_key`, `scored_at` |
-| `duplicate_answers` | `first` and `second` (primary key), `answer` (`same`, `different`, or `skip`), `answered_at`, and a copy of the pair's columns |
+| `duplicate_answers` | `first` and `second` (primary key), `answer` (`same`, `different`, or `skip`), `answered_at`, a copy of the pair's columns, and `revised` |
 | `duplicate_seed` | `id` (always 1), `next_seed` |
 
 The routes follow the HTTP API rules in section 5, with JSON bodies only, and all answer while the face store loads.
 
 | Route | Answer |
 | --- | --- |
-| `GET /api/duplicates` | `{run, state, done, total, skipped, error, same, different, skip, waiting}`. `state` is `idle`, `running`, `finished`, `stopped`, or `failed`, and `skipped` counts failed pairs by reason |
+| `GET /api/duplicates` | `{run, state, done, total, skipped, error, same, different, skip, revised, waiting}`. `state` is `idle`, `running`, `finished`, `stopped`, or `failed`, and `skipped` counts failed pairs by reason |
 | `POST /api/duplicates/find` | `{}` starts a search and answers 202 with that document. 409 while one runs |
 | `POST /api/duplicates/stop` | `{}` asks the search to stop and answers the document. 409 where none runs |
 | `GET /api/duplicates/queue?limit=` | `{pairs}`, each `{first, second, first_size, second_size}`, `limit` 1 to 200 with a default of 20 |
-| `POST /api/duplicates/answers` | `{first, second, answer}` stores the answer and answers `{first, second, answer, category, verdicts}`, `category` `null` for a skip. 404 for a pair the tool did not propose |
-| `GET /api/duplicates/export` | A JSON Lines attachment of `{first, second, category}` for every answered pair but a skipped one |
+| `POST /api/duplicates/answers` | `{first, second, answer}` stores the answer and answers `{first, second, answer, category, verdicts}`, `category` and `verdicts` `null` for a skip. 404 for a pair the tool did not propose |
+| `GET /api/duplicates/export` | A JSON Lines attachment of `{first, second, category}` for every answered pair but a skipped or revised one |
 
 <!-- Repo -->
 

@@ -155,6 +155,7 @@ MIGRATIONS: list[str] = [
         second_height INTEGER NOT NULL,
         verdicts_json TEXT NOT NULL,
         engine_key TEXT NOT NULL,
+        revised INTEGER NOT NULL DEFAULT 0 CHECK (revised IN (0, 1)),
         PRIMARY KEY (first, second),
         CHECK (first < second)
     );
@@ -1245,6 +1246,7 @@ class DuplicateAnswer:
 
     pair: DuplicatePair
     answer: str
+    revised: bool
 
 
 _PAIR_COLUMNS = (
@@ -1308,7 +1310,11 @@ def known_duplicate_pairs(config_dir: Path) -> set[tuple[str, str]]:
 
 
 def answer_duplicate_pair(config_dir: Path, first: str, second: str, answer: str) -> DuplicatePair | None:
-    """Store the answer on a queued or answered pair and return that pair, or None where the pair is not known."""
+    """Store the answer on a queued or answered pair and return that pair, or None where the pair is not known.
+
+    Changing a stored same or different to another answer marks the row revised, and it stays revised.
+    Such an answer showed the engines' verdicts, so the next one is not blind.
+    """
     with closing(open_state(config_dir)) as conn:
         _begin(conn)
         try:
@@ -1323,10 +1329,14 @@ def answer_duplicate_pair(config_dir: Path, first: str, second: str, answer: str
                 conn.execute("ROLLBACK")
                 return None
             pair = _pair(row)
+            held = conn.execute(
+                "SELECT answer, revised FROM duplicate_answers WHERE first = ? AND second = ?", (first, second)
+            ).fetchone()
+            revised = held is not None and bool(held[1] or (held[0] != "skip" and held[0] != answer))
             conn.execute(
-                f"INSERT OR REPLACE INTO duplicate_answers ({_PAIR_COLUMNS}, answer, answered_at) "
-                f"VALUES ({_PAIR_MARKS}, ?, ?)",
-                (*_pair_values(pair), answer, now()),
+                f"INSERT OR REPLACE INTO duplicate_answers ({_PAIR_COLUMNS}, answer, answered_at, revised) "
+                f"VALUES ({_PAIR_MARKS}, ?, ?, ?)",
+                (*_pair_values(pair), answer, now(), revised),
             )
             conn.execute("COMMIT")
         except BaseException:
@@ -1338,8 +1348,10 @@ def answer_duplicate_pair(config_dir: Path, first: str, second: str, answer: str
 def duplicate_answers(config_dir: Path) -> list[DuplicateAnswer]:
     """Every answer, by pair."""
     with closing(open_state(config_dir)) as conn:
-        rows = conn.execute(f"SELECT {_PAIR_COLUMNS}, answer FROM duplicate_answers ORDER BY first, second").fetchall()
-    return [DuplicateAnswer(_pair(row), row[10]) for row in rows]
+        rows = conn.execute(
+            f"SELECT {_PAIR_COLUMNS}, answer, revised FROM duplicate_answers ORDER BY first, second"
+        ).fetchall()
+    return [DuplicateAnswer(_pair(row), row[10], bool(row[11])) for row in rows]
 
 
 def is_duplicate_asset(config_dir: Path, asset_id: str) -> bool:

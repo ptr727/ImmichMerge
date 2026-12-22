@@ -161,9 +161,20 @@ def test_a_group_gives_at_most_its_cap_of_unknown_pairs() -> None:
     found = duplicates.group_pairs(images, set(), 0)
     assert len(found) == duplicates.GROUP_PAIR_CAP + 1
     assert key(20, 21) in found
-    again = duplicates.group_pairs(images, set(found), 0)
-    assert len(again) == duplicates.GROUP_PAIR_CAP
+    again = duplicates.group_pairs(images, set(found), 1)
+    assert again
     assert not set(again) & set(found)
+
+
+def test_a_large_group_is_walked_once_and_each_seed_reaches_other_pairs() -> None:
+    images = [DuplicateImage(asset_id(n), 4, 3, "large") for n in range(1, 20_001)]
+    first = duplicates.group_pairs(images, set(), 0)
+    assert len(first) == duplicates.GROUP_PAIR_CAP
+    assert duplicates.group_pairs(images, set(), 0) == first
+    assert not set(duplicates.group_pairs(images, set(), 1)) & set(first)
+    later = duplicates.group_pairs(images, set(first), 0)
+    assert len(later) == duplicates.GROUP_PAIR_CAP
+    assert not set(later) & set(first)
 
 
 def test_neighbors_are_the_nearest_three_above_the_floor_and_never_the_asset_itself() -> None:
@@ -340,7 +351,7 @@ def test_the_export_holds_each_answer_but_a_skip_and_the_benchmark_reads_it(
     assert library.search.answer(*key(5, 6), "skip")["category"] is None
     assert library.search.answer(*key(5, 6), "different")["category"] == "control"
     document = library.search.document()
-    assert [document[name] for name in ("same", "different", "skip", "waiting")] == [1, 1, 1, 0]
+    assert [document[name] for name in ("same", "different", "skip", "revised", "waiting")] == [1, 1, 1, 0, 0]
     path = tmp_path / "pairs.jsonl"
     path.write_text(library.search.export(), encoding="utf-8")
     monkeypatch.syspath_prepend(str(ROOT / "scripts"))
@@ -349,6 +360,33 @@ def test_the_export_holds_each_answer_but_a_skip_and_the_benchmark_reads_it(
         (*key(1, 2), "unaligned"),
         (*key(5, 6), "control"),
     ]
+
+
+def test_a_skip_shows_nothing_and_the_answer_after_it_is_still_blind(tmp_path: Path) -> None:
+    library = Library(tmp_path, twins([0.9]))
+    library.run()
+    skipped = library.search.answer(*key(1, 2), "skip")
+    assert (skipped["verdicts"], skipped["category"]) == (None, None)
+    answered = library.search.answer(*key(1, 2), "different")
+    assert answered["verdicts"] is not None
+    assert library.search.document()["revised"] == 0
+    library.search.answer(*key(1, 2), "different")
+    assert library.search.document()["revised"] == 0
+    assert "control" in library.search.export()
+
+
+@pytest.mark.parametrize("changed", ["same", "different", "skip"])
+def test_a_changed_answer_is_revised_for_good_and_not_exported(tmp_path: Path, changed: str) -> None:
+    library = Library(tmp_path, twins([0.9]))
+    library.run()
+    given = "different" if changed == "same" else "same"
+    library.search.answer(*key(1, 2), given)
+    library.search.answer(*key(1, 2), changed)
+    assert library.search.document()["revised"] == 1
+    assert library.search.export() == ""
+    library.search.answer(*key(1, 2), given)
+    assert library.search.document()["revised"] == 1
+    assert library.search.export() == ""
 
 
 def test_an_unknown_pair_is_not_answered(tmp_path: Path) -> None:
@@ -372,7 +410,7 @@ def test_migration_upgrades_a_database_one_version_behind(tmp_path: Path) -> Non
             assert upgraded.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
         with pytest.raises(sqlite3.IntegrityError):
             upgraded.execute(
-                "INSERT INTO duplicate_answers VALUES ('b', 'a', 'same', 't', 'clip', 1, 1, 1, 1, 1, '{}', 'k')"
+                "INSERT INTO duplicate_answers VALUES ('b', 'a', 'same', 't', 'clip', 1, 1, 1, 1, 1, '{}', 'k', 0)"
             )
     assert [state.take_duplicate_seed(tmp_path) for _ in range(3)] == [0, 1, 2]
 

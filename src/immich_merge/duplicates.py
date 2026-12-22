@@ -106,13 +106,21 @@ def hash_order(key: PairKey, seed: int = 0) -> bytes:
     return hashlib.sha256(f"{seed} {key[0]} {key[1]}".encode()).digest()
 
 
+def _member_order(asset_id: str, seed: int) -> bytes:
+    return hashlib.sha256(f"{seed} {asset_id}".encode()).digest()
+
+
 def group_pairs(images: Iterable[DuplicateImage], known: Collection[PairKey], seed: int) -> list[PairKey]:
-    """The unknown pairs inside Immich's duplicate groups, at most `GROUP_PAIR_CAP` of each group, shuffled."""
+    """Up to `GROUP_PAIR_CAP` unknown pairs of each of Immich's duplicate groups, shuffled.
+
+    A group's members are put in an order the seed chooses, and its pairs are the neighbors in that order.
+    So the work grows with the group's size and not with its square, and another seed reaches other pairs.
+    """
     found: list[PairKey] = []
     for _, members in itertools.groupby(images, key=lambda image: image.duplicate_id):
-        ids = [image.asset_id for image in members]
-        unknown = (key for one, other in itertools.combinations(ids, 2) if (key := pair_key(one, other)) not in known)
-        found.extend(sorted(unknown, key=lambda key: hash_order(key, seed))[:GROUP_PAIR_CAP])
+        ids = sorted((image.asset_id for image in members), key=lambda asset_id: _member_order(asset_id, seed))
+        unknown = (key for one, other in itertools.pairwise(ids) if (key := pair_key(one, other)) not in known)
+        found.extend(itertools.islice(unknown, GROUP_PAIR_CAP))
     return sorted(set(found), key=lambda key: hash_order(key, seed))
 
 
@@ -276,7 +284,7 @@ class Duplicates:
         self._closed = False
 
     def document(self) -> dict[str, Any]:
-        """`{run, state, done, total, skipped, error, same, different, skip, waiting}`."""
+        """`{run, state, done, total, skipped, error, same, different, skip, revised, waiting}`."""
         with self._guard:
             progress = self._progress
             document: dict[str, Any] = {
@@ -287,8 +295,10 @@ class Duplicates:
                 "skipped": dict(progress.skipped),
                 "error": progress.error,
             }
-        answers = [answered.answer for answered in state.duplicate_answers(self._config_dir)]
+        answered = state.duplicate_answers(self._config_dir)
+        answers = [held.answer for held in answered]
         document.update({answer: answers.count(answer) for answer in ANSWERS})
+        document["revised"] = sum(held.revised for held in answered)
         pairs = state.duplicate_pairs(self._config_dir, engine_key(self._engines))
         document["waiting"] = sum(answer is None for _, answer in pairs)
         return document
@@ -356,7 +366,10 @@ class Duplicates:
         ]
 
     def answer(self, one: str, other: str, answer: str) -> dict[str, Any]:
-        """Store an answer, then say what the engines made of the pair and which category it is."""
+        """Store an answer, then say what the engines made of the pair and which category it is.
+
+        A skip says neither, so a pair skipped and answered later is still answered blind.
+        """
         try:
             key = pair_key(check_uuid(one, "an asset id"), check_uuid(other, "an asset id"))
         except ValueError as error:
@@ -369,15 +382,18 @@ class Duplicates:
             "second": pair.second,
             "answer": answer,
             "category": _category(answer, pair),
-            "verdicts": json.loads(pair.verdicts_json),
+            "verdicts": None if answer == ANSWER_SKIP else json.loads(pair.verdicts_json),
         }
 
     def export(self) -> str:
-        """The answered pairs as the JSON Lines the duplicate benchmark reads, the skipped ones left out."""
+        """The answered pairs as the JSON Lines the duplicate benchmark reads.
+
+        Skipped pairs are left out, and so are revised answers, which were not given blind.
+        """
         lines = [
             json.dumps({"first": held.pair.first, "second": held.pair.second, "category": category})
             for held in state.duplicate_answers(self._config_dir)
-            if (category := _category(held.answer, held.pair)) is not None
+            if not held.revised and (category := _category(held.answer, held.pair)) is not None
         ]
         return "".join(f"{line}\n" for line in lines)
 

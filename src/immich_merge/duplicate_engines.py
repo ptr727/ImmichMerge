@@ -58,8 +58,8 @@ RANSAC_ITERATIONS = 5000
 RANSAC_CONFIDENCE = 0.999
 SCALE_RANGE = (0.2, 5.0)
 TILES_ACROSS = 16
-FIRST_TEXTURE = 5.0
-SECOND_TEXTURE = 3.0
+BASE_TEXTURE = 5.0
+WARPED_TEXTURE = 3.0
 TILE_SIGMA = 1.5
 COLOR_SIGMA = 3.0
 MINIMUM_INLIERS = 30
@@ -156,9 +156,11 @@ def _turns(square: Array) -> list[Array]:
 
 
 class AlignmentEngine:
-    """Lay the second picture over the first by matching details, then compare the two tile by tile.
+    """Lay one picture over the other by matching details, then compare the two tile by tile.
 
     It follows a crop, a turn, and a resize, which a comparison of whole pictures does not.
+    The two are compared in the frame of the picture with the coarser detail, so neither is upscaled to be judged.
+    `cover` stays the share of the first picture and `area` that of the second, and `turn` stays the second's.
     """
 
     name = "alignment"
@@ -167,24 +169,32 @@ class AlignmentEngine:
     def compare(self, first: Image.Image, second: Image.Image) -> Verdict:
         """Judge the pair by how well the overlapping tiles agree."""
         one, two = _scaled(first), _scaled(second)
-        gray_one, gray_two = _gray(one), _gray(two)
-        found = _transform(gray_one, gray_two)
+        found = _transform(_gray(one), _gray(two))
         if found is None:
             return Verdict(DIFFERENT, 0.0, None, {"inliers": 0.0, "tiles": 0.0})
         matrix, inliers = found
-        height, width = gray_one.shape
-        warped = _warp(two, matrix, (width, height), cv2.INTER_AREA)
-        covered = _warp(np.full(gray_two.shape, 255, np.uint8), matrix, (width, height), cv2.INTER_NEAREST) == 255
+        angle = math.degrees(math.atan2(float(matrix[1, 0]), float(matrix[0, 0])))
+        turn = TURNS[round(angle / 90) % 4]
         scale = math.hypot(float(matrix[0, 0]), float(matrix[1, 0]))
-        tiles = _tile_correlations(_blurred(gray_one, TILE_SIGMA), _blurred(_gray(warped), TILE_SIGMA), covered)
+        swapped = scale > 1
+        base, moving = (two, one) if swapped else (one, two)
+        if swapped:
+            matrix, scale = cast("NDArray[np.float64]", cv2.invertAffineTransform(matrix)), 1 / scale
+        height, width = base.shape[:2]
+        warped = _warp(moving, matrix, (width, height), cv2.INTER_LINEAR)
+        mask = np.full(moving.shape[:2], 255, np.uint8)
+        covered = _warp(mask, matrix, (width, height), cv2.INTER_NEAREST) == 255
+        tiles = _tile_correlations(_blurred(_gray(base), TILE_SIGMA), _blurred(_gray(warped), TILE_SIGMA), covered)
+        base_share = float(covered.mean())
+        moving_share = float(np.count_nonzero(covered) / (mask.size * scale**2))
         measures = {
             "inliers": float(inliers),
             "tiles": float(len(tiles)),
-            "cover": float(covered.mean()),
-            "area": float(np.count_nonzero(covered) / (gray_two.size * scale**2)),
+            "cover": moving_share if swapped else base_share,
+            "area": base_share if swapped else moving_share,
         }
         if covered.any():
-            difference = _lab(one) - _lab(warped)
+            difference = _lab(base) - _lab(warped)
             measures["lab"] = float(np.linalg.norm(difference[covered], axis=1).mean())
         low: float | None = None
         median = 0.0
@@ -198,8 +208,6 @@ class AlignmentEngine:
             outcome = DIFFERENT
         else:
             outcome = UNSURE
-        angle = math.degrees(math.atan2(float(matrix[1, 0]), float(matrix[0, 0])))
-        turn = TURNS[round(angle / 90) % 4]
         measures["turn"] = float(turn)
         return Verdict(outcome, score, turn, measures)
 
@@ -280,7 +288,7 @@ def _tile_correlations(first: NDArray[np.uint8], second: NDArray[np.uint8], cove
             if not covered[tile].all():
                 continue
             one, two = first[tile], second[tile]
-            if float(one.std()) > FIRST_TEXTURE and float(two.std()) > SECOND_TEXTURE:
+            if float(one.std()) > BASE_TEXTURE and float(two.std()) > WARPED_TEXTURE:
                 found.append(correlation(one, two))
     return found
 

@@ -112,6 +112,23 @@ def test_a_large_picture_is_aligned_after_it_is_shrunk() -> None:
     assert found.outcome == "same"
 
 
+@pytest.mark.parametrize("width", [320, 240])
+@pytest.mark.parametrize("turned", [False, True])
+def test_a_downscaled_copy_is_judged_alike_in_either_order(width: int, turned: bool) -> None:
+    original = textured_scene(5, 960, 720)
+    copy = original.resize((width, width * 3 // 4), Image.Resampling.LANCZOS)
+    if turned:
+        copy = copy.transpose(Image.Transpose.ROTATE_270)
+    forward = ENGINES[CATEGORY_ENGINE].compare(original, copy)
+    backward = ENGINES[CATEGORY_ENGINE].compare(copy, original)
+    categories = {
+        pair_category("same", forward.measures, original.size, copy.size),
+        pair_category("same", backward.measures, copy.size, original.size),
+    }
+    assert categories == {"rotated" if turned else "resized"}
+    assert (forward.turn, backward.turn) == ((270, 90) if turned else (0, 0))
+
+
 def test_the_views_turn_one_side_at_a_time() -> None:
     assert all(0 in view for view in TURN_VIEWS)
 

@@ -350,7 +350,8 @@ It needs pairs labeled in another way, such as a user's own answers while review
 ### Pairs Answered in the Tool
 
 The tool proposes pairs and the user answers same, different, or skip, without seeing what any method said.
-So these answers are independent of the alignment, and can test it.
+A skip shows nothing, and an answer changed after the verdicts were shown is left out of the export.
+So every exported answer was given blind, is independent of the alignment, and can test it.
 The pairs were proposed by CLIP and by Immich's duplicate groups, which also rest on CLIP vectors.
 So CLIP's own rates on them are biased.
 The category of an answered pair comes from the alignment's measures, so only the same or different label is independent of it.
