@@ -285,7 +285,7 @@ The checked labels held, apart from a few borderline ones.
 
 The results were then recomputed under stricter labels, to see how far they depend on the labeling.
 
-- **Without the controls that could not be aligned**, no rate moved by more than 8 points.
+- **Without the controls whose tiles were never compared**, no rate moved by more than 8 points.
 - **With only copies taken in the same second**, no rate moved by more than 13 points, and the resized rates moved most.
 
 No conclusion below changed in either case.
@@ -319,8 +319,8 @@ The second table lets 1% of the controls through.
 - **CLIP finds candidates and cannot confirm them.**
   A CLIP score of 0.90 or more includes 86% of the cropped copies and every other copy, and also 86% of the controls.
 - **The hash cannot stand alone.** Some pairs of different shots have the same hash, so no cutoff separates them.
-- **Comparing all four quarter turns finds rotated copies.** The rotated pairs here had no other change, so a copy both rotated and edited is untested.
-- **The signature scores best of the simple checks**, and it still misses many graded copies at a strict cutoff.
+- **Comparing all four quarter turns finds rotated copies.** The rotated pairs here had no crop and no marked color change, so a copy with both kinds of change is untested.
+- **The signature scores best of the simple checks once 1% of controls are let through.** At a strict cutoff it misses most graded copies.
 - **The two models are not a clear gain.**
   DINOv2 catches the most graded copies at the strict cutoff.
   Once 1% of controls are let through, the signature catches more of them than either model.
