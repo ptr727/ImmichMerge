@@ -820,7 +820,7 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `POST /api/dismissals` | Body `{anchor_id, kind, id}`, with `kind` `person` or `face`. Stores the dismissal, which is idempotent, and answers the entry. 422 for an empty id, an unknown kind, or an extra field. It never answers 404, since a stored pair may name a person that is gone. |
 | `POST /api/dismissals/clear` | The same body. Clears one dismissal, both orientations for a person, and answers the entry with `cleared`, the number of rows deleted. It is a POST rather than a DELETE with a body because the browser client sends JSON bodies on POST and PUT only. |
 | `POST /api/dismissals/clear-all` | Body `{anchor_id}`. Clears every pair that hides something under the anchor, which includes the person pairs stored the other way round, and answers `{cleared}`. |
-| `GET /api/pipeline` | The pipeline document: `{checks, queues, queues_error, queues_url, steps}` (section 16). It answers while the store loads, and reports every failed read in the document. It reads the admin config and queues with the admin key, and starts nothing |
+| `GET /api/pipeline` | The pipeline document: `{checks, queues, queues_error, queues_url, steps}` (section 16). It answers while the store loads, and reports every failed read in the document. It reads the admin config and queues with the admin key, and starts nothing. `work=false` leaves out the orientation count |
 | `GET /api/assets/{id}/faces` | `{asset_id, photo_date, edited, edits_key, faces}`. `edited` says the verify views show the edited preview, which they do for any asset with an edit. `edits_key` is a fingerprint of the asset's edit list, empty for none. Each face has its box, image size, person id, name, and hidden flag. It has `box_edited` too, true for a box in the edited preview's space. And it has `view_box`, the box on the shown preview. That box is clipped to it and null where nothing is left. `view_width` and `view_height` give that preview's size (Images) |
 | `POST /api/merge` | Starts a merge run (Merge Flow). The body is the JSON model `{anchor_id, person_ids, face_ids}`, with the optional `name` and `hide` that name or hide the anchor afterwards. The answer is 202 with the run's state document. 422 for an invalid request, a name that is empty once stripped included. 422 too for a `name` when the anchor already has one or a person to be merged is named. 404 when the anchor is gone. 403 when a live request meets a key whose permissions Immich does not report, or an untested Immich version (Compatibility Rules item 6). 403 too when one with faces meets a key lacking `face.update`, and one with a `name` or `hide` a key lacking `person.update`. 409 while a run of any kind is active, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails. |
 | `POST /api/merge/{run_id}/undo` | Body `{}`. Starts an undo of the live merge with that journal id (Undo Flow), and answers 202 with the undo run's state document, of kind `merge_undo`. 404 for an id that is not a merge, and 422 for a dry-run merge. 403 when a live undo meets an untested Immich version or a key whose permissions Immich does not report. 403 too for a key lacking `person.create`, `person.update`, `face.update`, or `person.delete`. 409 for an anchor that no longer exists or a merge that already has an undo. 409 too for an active run of any kind, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails, as for a merge. |
@@ -3123,25 +3123,33 @@ The page starts no queue and writes nothing.
 | 6. Merge people | Needs attention while a failed item is needed by it | The workbench |
 
 The orientation step counts the queued photos still to review, as the Orientation tab counts them.
-The people step counts the people with no name in the face store, hidden ones included, once the store is ready.
+The people step counts the people with no name in the face store who are not hidden, once the store is ready.
 The route never loads or re-reads the store.
 
 ### Setup Items
 
 Each item has a state of `pass`, `fail`, `unknown` (it could not be read), or `later` (only a step not built yet needs it).
-It names the steps that need it, and a failed or unread item carries a fix link.
+`needed_by` names the steps that use it, and `required_by` the steps among them whose page cannot do its job without it.
+A step needs attention while any failed item it uses is listed, required or not.
+A failed item that no step requires says `Optional:` before its detail.
+A failed or unread item carries a fix link.
 Failing items are listed first.
 The items are built from the `/api/status` reads plus the admin config.
 
-| Item | Needed by |
-| --- | --- |
-| Immich is reachable | Jobs, orientation, duplicates, people |
-| Immich version in the tested range, or the override set | Orientation, people |
-| API key present, with its permissions reported | Orientation, duplicates, people |
-| Permissions from README's table, grouped by use | The steps that use each group |
-| Database reachable and the schema check passing | Orientation, duplicates, people |
-| `smart_search` readable | Analyze, orientation, duplicates |
-| Machine learning, CLIP, and face recognition enabled | Analyze, orientation |
+| Item | Needed by | Required by |
+| --- | --- | --- |
+| Immich is reachable | Jobs, orientation, duplicates, people | Orientation, duplicates, people |
+| Immich version in the tested range, or the override set | Orientation, people | Orientation, people |
+| API key present, with its permissions reported | Orientation, duplicates, people | Orientation, duplicates, people |
+| `user.read`, `asset.read`, `asset.view` | Orientation, duplicates, people | Orientation, duplicates, people |
+| `person.read`, `face.read`, and `person.merge` | People | People |
+| `face.update` | People | None, since only loose faces are view-only without it |
+| `person.create`, `person.update`, `person.delete` (undo) and `asset.download` (zoom) | People | None |
+| `asset.edit.get`, `asset.edit.create`, `asset.edit.delete` | Orientation | Orientation |
+| `job.create` | Orientation | None |
+| Database reachable and the schema check passing | Orientation, duplicates, people | Orientation, duplicates, people |
+| `smart_search` readable | Analyze, orientation, duplicates | Duplicates |
+| Machine learning, CLIP, and face recognition enabled | Analyze, orientation | None |
 
 The last row reads the admin config with the admin key, and is unknown without it.
 The photo permissions (`duplicate.read`, `duplicate.delete`, `asset.delete`, `albumAsset.create`, `tag.asset`, and `asset.share`) are `later` whether held or not.
@@ -3158,9 +3166,10 @@ The Orientation tab's scheduled scan uses the same rule over a shorter list, whi
 ### Banner
 
 The workbench, Groups, Orientation, and Duplicates pages show one line when an earlier step is not ready, linking to the pipeline.
-Only two things raise it: a failed setup item needed by that page's step, and then a busy queue.
+Only two things raise it: a failed setup item required by that page's step, and then a busy queue.
 An unread item, a `later` item, a step not built yet, and outstanding work never raise it.
 No banner shows while the document has not loaded or its read failed.
+The banner reads `GET /api/pipeline?work=false`, which leaves out the orientation count, since counting it reads every queued photo.
 
 <!-- Repo -->
 

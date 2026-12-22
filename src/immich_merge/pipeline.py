@@ -26,11 +26,12 @@ PIPELINE_QUEUES = (
 BUILT_STEPS: frozenset[StepId] = frozenset({"jobs", "orientation", "people"})
 """The steps with something to do today, since a setup item needed only by the others cannot hold setup back."""
 
-PERMISSION_GROUPS: tuple[tuple[str, str, tuple[str, ...], tuple[StepId, ...], str], ...] = (
+PERMISSION_GROUPS: tuple[tuple[str, str, tuple[str, ...], tuple[StepId, ...], tuple[StepId, ...], str], ...] = (
     (
         "permissions_photos",
         "Permissions to read photos",
         ("user.read", "asset.read", "asset.view"),
+        ("orientation", "duplicates", "people"),
         ("orientation", "duplicates", "people"),
         "Finds your account and shows photos.",
     ),
@@ -39,20 +40,31 @@ PERMISSION_GROUPS: tuple[tuple[str, str, tuple[str, ...], tuple[StepId, ...], st
         "Permissions to read people",
         ("person.read", "face.read"),
         ("people",),
+        ("people",),
         "Reads people and faces.",
     ),
     (
         "permissions_merge",
-        "Permissions to merge people",
-        ("person.merge", "face.update"),
+        "Permission to merge people",
+        ("person.merge",),
         ("people",),
-        "Without person.merge every merge is a dry run, and without face.update loose faces are view-only.",
+        ("people",),
+        "Without it every merge is a dry run.",
+    ),
+    (
+        "permissions_loose_faces",
+        "Permission to merge loose faces",
+        ("face.update",),
+        ("people",),
+        (),
+        "Without it loose faces are view-only.",
     ),
     (
         "permissions_undo",
         "Permissions to undo a merge",
         ("person.create", "person.update", "person.delete"),
         ("people",),
+        (),
         "An undo is refused without all of them.",
     ),
     (
@@ -60,12 +72,14 @@ PERMISSION_GROUPS: tuple[tuple[str, str, tuple[str, ...], tuple[StepId, ...], st
         "Permission to zoom to the original",
         ("asset.download",),
         ("people",),
+        (),
         "Zooms to the original resolution.",
     ),
     (
         "permissions_rotate",
         "Permissions to turn photos",
         ("asset.edit.get", "asset.edit.create", "asset.edit.delete"),
+        ("orientation",),
         ("orientation",),
         "Without all of them every fix and undo is a dry run.",
     ),
@@ -74,10 +88,11 @@ PERMISSION_GROUPS: tuple[tuple[str, str, tuple[str, ...], tuple[StepId, ...], st
         "Permission to detect faces again",
         ("job.create",),
         ("orientation",),
+        (),
         "Without it that request is off.",
     ),
 )
-"""README.md's permission table, grouped by the step that uses each permission."""
+"""README.md's permission table: each group, the steps that use it, and the steps that cannot work without it."""
 
 PHOTO_PERMISSIONS = (
     "duplicate.read",
@@ -100,14 +115,19 @@ def _check(
     state: CheckState,
     detail: str,
     needed_by: Sequence[StepId],
+    required_by: Sequence[StepId] = (),
     fix: dict[str, str] | None = None,
 ) -> dict[str, Any]:
+    """One setup item. `required_by` names the steps of `needed_by` whose page cannot do its job without it."""
+    if state == "fail" and not required_by:
+        detail = f"Optional: {detail}"
     return {
         "key": key,
         "title": title,
         "state": state,
         "detail": detail,
         "needed_by": list(needed_by),
+        "required_by": list(required_by),
         "fix": None if state == "pass" else fix,
     }
 
@@ -126,7 +146,13 @@ def _immich_check(immich: Mapping[str, Any]) -> dict[str, Any]:
     state: CheckState = "pass" if immich["reachable"] else "fail"
     detail = f"Version {immich['version']} answered." if immich["reachable"] else str(immich["error"])
     return _check(
-        "immich", "Immich is reachable", state, detail, ("jobs", "orientation", "duplicates", "people"), _status_link()
+        "immich",
+        "Immich is reachable",
+        state,
+        detail,
+        ("jobs", "orientation", "duplicates", "people"),
+        ("orientation", "duplicates", "people"),
+        _status_link(),
     )
 
 
@@ -144,7 +170,8 @@ def _version_check(immich: Mapping[str, Any], check: Mapping[str, Any]) -> dict[
     else:
         state = "fail"
         detail = f"Version {immich['version']} is outside the tested {tested}, so live writes are refused."
-    return _check("version", "Immich version", state, detail, ("orientation", "people"), _status_link())
+    steps: tuple[StepId, ...] = ("orientation", "people")
+    return _check("version", "Immich version", state, detail, steps, steps, _status_link())
 
 
 def _key_check(key: Mapping[str, Any], reachable: bool, external_url: str | None) -> dict[str, Any]:
@@ -159,12 +186,13 @@ def _key_check(key: Mapping[str, Any], reachable: bool, external_url: str | None
         state, detail = "unknown", "Immich is not reachable, so the key's permissions could not be read."
     else:
         state, detail = "fail", str(key["error"])
-    return _check("api_key", "API key", state, detail, ("orientation", "duplicates", "people"), _key_link(external_url))
+    steps: tuple[StepId, ...] = ("orientation", "duplicates", "people")
+    return _check("api_key", "API key", state, detail, steps, steps, _key_link(external_url))
 
 
 def _permission_checks(permissions: list[str] | None, external_url: str | None) -> list[dict[str, Any]]:
     checks: list[dict[str, Any]] = []
-    for key, title, wanted, needed_by, use in PERMISSION_GROUPS:
+    for key, title, wanted, needed_by, required_by, use in PERMISSION_GROUPS:
         missing = [name for name in wanted if not has_permission(permissions, name)]
         state: CheckState
         if permissions is None:
@@ -173,7 +201,7 @@ def _permission_checks(permissions: list[str] | None, external_url: str | None) 
             state, detail = "fail", f"Not granted: {', '.join(missing)}. {use}"
         else:
             state, detail = "pass", f"Granted: {', '.join(wanted)}."
-        checks.append(_check(key, title, state, detail, needed_by, _key_link(external_url)))
+        checks.append(_check(key, title, state, detail, needed_by, required_by, _key_link(external_url)))
     missing = [name for name in PHOTO_PERMISSIONS if not has_permission(permissions, name)]
     fix = None
     if permissions is None:
@@ -184,7 +212,7 @@ def _permission_checks(permissions: list[str] | None, external_url: str | None) 
     else:
         detail = "All granted. Nothing uses them yet."
     checks.append(
-        _check("permissions_duplicates", "Permissions for duplicate photos", "later", detail, ("duplicates",), fix)
+        _check("permissions_duplicates", "Permissions for duplicate photos", "later", detail, ("duplicates",), fix=fix)
     )
     return checks
 
@@ -197,7 +225,8 @@ def _database_check(database: Mapping[str, Any]) -> dict[str, Any]:
         detail = f"The schema check fails. Missing or not granted: {', '.join(database['missing'])}."
     else:
         detail = str(database["error"] or "The database could not be read.")
-    return _check("database", "Database", state, detail, ("orientation", "duplicates", "people"), _status_link())
+    steps: tuple[StepId, ...] = ("orientation", "duplicates", "people")
+    return _check("database", "Database", state, detail, steps, steps, _status_link())
 
 
 def _smart_search_check(database: Mapping[str, Any]) -> dict[str, Any]:
@@ -217,6 +246,7 @@ def _smart_search_check(database: Mapping[str, Any]) -> dict[str, Any]:
         state,
         detail,
         ("analyze", "orientation", "duplicates"),
+        ("duplicates",),
         _status_link(),
     )
 
@@ -247,7 +277,7 @@ def _config_checks(
             state, detail = "pass", "Enabled."
         else:
             state, detail = "fail", "Turned off in Immich."
-        checks.append(_check(key, title, state, detail, ("analyze", "orientation"), fix))
+        checks.append(_check(key, title, state, detail, ("analyze", "orientation"), fix=fix))
     return checks
 
 

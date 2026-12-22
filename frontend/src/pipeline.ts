@@ -22,10 +22,10 @@ export interface Blocker {
 
 /**
  * The earliest step before `step` that is not ready, or null.
- * Only a failed setup item the step needs and a busy queue count, since nothing else says the page would go wrong.
+ * Only a failed setup item the step cannot work without and a busy queue count, since nothing else stops the page's job.
  */
 export function blockerFor(pipeline: Pipeline, step: StepId): Blocker | null {
-  const failed = pipeline.checks.filter((check) => check.state === "fail" && check.needed_by.includes(step));
+  const failed = pipeline.checks.filter((check) => check.state === "fail" && check.required_by.includes(step));
   if (failed.length > 0) {
     const more = failed.length > 1 ? ` and ${failed.length - 1} more` : "";
     return { step: "setup", text: `Step 1, Check setup, is not ready: ${failed[0].title} failed${more}.` };

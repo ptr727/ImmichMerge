@@ -591,7 +591,7 @@ for (const size of sizes) {
       await settle(page, problems);
       await take("46-pipeline");
 
-      await page.route("**/api/pipeline", async (route) => {
+      await page.route("**/api/pipeline*", async (route) => {
         const response = await route.fetch();
         const body = (await response.json()) as {
           checks: { key: string; state: string; detail: string }[];

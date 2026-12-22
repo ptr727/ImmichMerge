@@ -673,6 +673,7 @@ export interface PipelineCheck {
   state: CheckState;
   detail: string;
   needed_by: StepId[];
+  required_by: StepId[];
   fix: PipelineLink | null;
 }
 

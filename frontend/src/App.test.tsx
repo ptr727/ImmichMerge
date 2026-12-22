@@ -170,7 +170,7 @@ describe("Routing", () => {
         Promise.resolve(
           url.startsWith("/api/orientation/")
             ? { ok: false, status: 503, text: () => Promise.resolve('{"detail":"IMMICHMERGE_DATABASE_URL is not set"}') }
-            : { ok: true, status: 200, json: () => Promise.resolve(url === "/api/pipeline" ? quietPipeline : status) },
+            : { ok: true, status: 200, json: () => Promise.resolve(url.startsWith("/api/pipeline") ? quietPipeline : status) },
         ),
       ),
     );
@@ -238,7 +238,7 @@ describe("Routing", () => {
         if (url.startsWith("/api/merges")) return reply(200, []);
         if (url.startsWith("/api/merge/")) return reply(404, { detail: "No run is active" });
         if (url === "/api/face-settings") return reply(200, { queues: null });
-        if (url === "/api/pipeline") return reply(200, quietPipeline);
+        if (url.startsWith("/api/pipeline")) return reply(200, quietPipeline);
         return reply(200, status);
       }),
     );
@@ -317,7 +317,7 @@ describe("Routing", () => {
                     assignment_generation: 0,
                     expected_faces: null,
                   }
-                : url === "/api/pipeline"
+                : url.startsWith("/api/pipeline")
                   ? quietPipeline
                   : light,
             ),
@@ -346,7 +346,7 @@ describe("Routing", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string) =>
-        Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(url === "/api/store" ? unconfigured : url === "/api/pipeline" ? quietPipeline : status) }),
+        Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(url === "/api/store" ? unconfigured : url.startsWith("/api/pipeline") ? quietPipeline : status) }),
       ),
     );
     render(<App />);

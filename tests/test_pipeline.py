@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import httpx
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from stub_immich import KeyRecord, StubAsset, StubImmich
@@ -16,7 +17,7 @@ from synthetic_images import render_scene
 from immich_merge import pipeline
 from immich_merge.api import Dependencies, create_app
 from immich_merge.config import SettingsStore
-from immich_merge.face_store import FaceSnapshot, FaceSource
+from immich_merge.face_store import AssignmentSnapshot, FaceSnapshot, FaceSource, FixtureSource, PersonRecord
 from immich_merge.immich_client import ImmichClient
 from immich_merge.immich_schema import DatabaseStatus
 from immich_merge.orientation import BUSY_QUEUES, busy_queues
@@ -98,6 +99,7 @@ def test_every_item_passes_on_a_complete_setup(tmp_path: Path) -> None:
         "permissions_photos": "pass",
         "permissions_people": "pass",
         "permissions_merge": "pass",
+        "permissions_loose_faces": "pass",
         "permissions_undo": "pass",
         "permissions_zoom": "pass",
         "permissions_rotate": "pass",
@@ -338,3 +340,73 @@ def test_the_route_answers_while_the_store_loads_and_never_starts_a_load(tmp_pat
     finally:
         source.release.set()
         workbench.wait(30)
+
+
+def test_each_item_names_the_steps_that_cannot_work_without_it(tmp_path: Path) -> None:
+    everywhere = ["orientation", "duplicates", "people"]
+    found = checks(read(make_client(tmp_path, make_stub())))
+    assert {key: check["required_by"] for key, check in found.items()} == {
+        "immich": everywhere,
+        "version": ["orientation", "people"],
+        "api_key": everywhere,
+        "permissions_photos": everywhere,
+        "permissions_people": ["people"],
+        "permissions_merge": ["people"],
+        "permissions_loose_faces": [],
+        "permissions_undo": [],
+        "permissions_zoom": [],
+        "permissions_rotate": ["orientation"],
+        "permissions_detect": [],
+        "permissions_duplicates": [],
+        "database": everywhere,
+        "smart_search": ["duplicates"],
+        "machine_learning": [],
+        "clip": [],
+        "face_recognition": [],
+    }
+    for check in found.values():
+        assert set(check["required_by"]) <= set(check["needed_by"]), check["key"]
+
+
+@pytest.mark.parametrize(
+    ("permission", "key", "optional"),
+    [
+        ("job.create", "permissions_detect", True),
+        ("face.update", "permissions_loose_faces", True),
+        ("person.merge", "permissions_merge", False),
+    ],
+)
+def test_a_failed_item_no_step_requires_reads_optional(
+    tmp_path: Path, permission: str, key: str, optional: bool
+) -> None:
+    permissions = [name for name in EVERY_PERMISSION if name != permission]
+    item = checks(read(make_client(tmp_path, make_stub(permissions))))[key]
+    assert item["state"] == "fail"
+    assert item["detail"].startswith("Optional: ") is optional
+
+
+def test_the_people_with_no_name_are_counted_without_the_hidden_ones(tmp_path: Path) -> None:
+    people = [PersonRecord("a", "Named", False), PersonRecord("b", None, False), PersonRecord("c", None, True)]
+    empty = FaceSnapshot(
+        face_ids=[],
+        embeddings=np.zeros((0, 4), dtype=np.float32),
+        face_asset=np.zeros(0, dtype=np.int32),
+        boxes=np.zeros((0, 4), dtype=np.int32),
+        image_sizes=np.zeros((0, 2), dtype=np.int32),
+        assets=[],
+    )
+    source = FixtureSource(empty, AssignmentSnapshot(people, {}))
+    workbench = Workbench(source)
+    client = make_client(tmp_path, make_stub(), workbench=workbench)
+    workbench.load()
+    assert steps(read(client))["people"]["work"] == "1 person with no name"
+    source.assignments = AssignmentSnapshot([people[0], PersonRecord("b", None, True), people[2]], {})
+    workbench.refresh()
+    assert steps(read(client))["people"]["work"] == "0 people with no name"
+
+
+def test_the_banner_read_leaves_the_orientation_count_out(tmp_path: Path) -> None:
+    client = make_client(tmp_path, make_stub(["all"]))
+    assert steps(read(client))["orientation"]["work"] == "0 queued photos to review"
+    brief = client.get("/api/pipeline", params={"work": "false"}).json()
+    assert steps(brief)["orientation"]["work"] is None

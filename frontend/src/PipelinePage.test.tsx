@@ -5,12 +5,13 @@ import { blockerFor, sortedChecks } from "./pipeline";
 import { IdleObserver, quietPipeline } from "./testStubs";
 import type { CheckState, Pipeline, PipelineCheck, PipelineQueue, StepId } from "./types";
 
-const check = (key: string, state: CheckState, neededBy: StepId[] = ["people"]): PipelineCheck => ({
+const check = (key: string, state: CheckState, neededBy: StepId[] = ["people"], requiredBy: StepId[] = neededBy): PipelineCheck => ({
   key,
   title: `Title of ${key}`,
   state,
   detail: `Detail of ${key}`,
   needed_by: neededBy,
+  required_by: requiredBy,
   fix: state === "pass" ? null : { label: `Fix ${key}`, href: "#/status" },
 });
 
@@ -36,7 +37,7 @@ function serve(answer: () => { ok: boolean; body: unknown }) {
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string) => {
-      if (url !== "/api/pipeline") return new Promise(() => {});
+      if (!url.startsWith("/api/pipeline")) return new Promise(() => {});
       const { ok, body } = answer();
       return Promise.resolve({ ok, status: ok ? 200 : 500, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
     }),
@@ -57,6 +58,13 @@ describe("blockerFor", () => {
     const both = with_([check("a", "fail", ["people"]), check("b", "fail", ["people"])], [queue("smartSearch", true)]);
     expect(blockerFor(both, "people")).toEqual({ step: "setup", text: "Step 1, Check setup, is not ready: Title of a failed and 1 more." });
     expect(blockerFor(both, "orientation")).toEqual({ step: "jobs", text: "Step 2, Wait for Immich's jobs, is not ready: Smart search still has work." });
+  });
+
+  it("ignores a failed item the page's step uses but does not require", () => {
+    const optional = with_([check("a", "fail", ["orientation"], [])]);
+    expect(blockerFor(optional, "orientation")).toBeNull();
+    const required = with_([check("a", "fail", ["orientation"], []), check("b", "fail", ["orientation"])]);
+    expect(blockerFor(required, "orientation")?.text).toBe("Step 1, Check setup, is not ready: Title of b failed.");
   });
 
   it("names two busy queues in the plural", () => {
@@ -138,6 +146,21 @@ describe("Step banner", () => {
     render(<App />);
     await waitFor(() => expect(banner()?.textContent).toContain("Title of merge failed"));
     expect(within(banner() as HTMLElement).getByRole("link", { name: "Open Pipeline" }).getAttribute("href")).toBe("#/");
+  });
+
+  it("shows none on Orientation for an optional failure, and one for a required failure", async () => {
+    window.location.hash = "#/orientation";
+    vi.stubGlobal("ResizeObserver", IdleObserver);
+    serve(() => ({ ok: true, body: { ...quietPipeline, checks: [check("detect", "fail", ["orientation"], [])] } }));
+    render(<App />);
+    await settle();
+    expect(banner()).toBeNull();
+    expect(fetch).toHaveBeenCalledWith("/api/pipeline?work=false", expect.anything());
+
+    cleanup();
+    serve(() => ({ ok: true, body: { ...quietPipeline, checks: [check("rotate", "fail", ["orientation"])] } }));
+    render(<App />);
+    await waitFor(() => expect(banner()?.textContent).toContain("Title of rotate failed"));
   });
 
   it.each(["#/orientation", "#/duplicates"])("names a busy queue on %s", async (hash) => {

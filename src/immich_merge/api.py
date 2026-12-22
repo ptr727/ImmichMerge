@@ -328,7 +328,7 @@ def build_pipeline(
         queues,
         queues_error,
         suspects_waiting() if database["reachable"] and database["schema_ok"] else None,
-        loaded.people - loaded.named_people if loaded.state == "ready" else None,
+        loaded.unnamed_people if loaded.state == "ready" else None,
     )
 
 
@@ -868,8 +868,9 @@ def create_app(deps: Dependencies) -> FastAPI:
             return None
 
     @app.get("/api/pipeline")
-    def get_pipeline() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
-        return build_pipeline(deps, suspects_waiting, workbench.status)
+    def get_pipeline(work: bool = True) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        """`work=false` leaves out the orientation count, whose cost grows with the queue, for the banner's poll."""
+        return build_pipeline(deps, suspects_waiting if work else lambda: None, workbench.status)
 
     @app.get("/api/face-settings")
     def get_face_settings() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]

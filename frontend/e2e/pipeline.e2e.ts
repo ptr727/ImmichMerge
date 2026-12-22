@@ -5,7 +5,7 @@ import { cards, people } from "./helpers";
 const step = (page: Page, id: string) => page.locator(`[data-step="${id}"]`);
 
 async function busyQueue(page: Page): Promise<void> {
-  await page.route("**/api/pipeline", async (route) => {
+  await page.route("**/api/pipeline*", async (route) => {
     const response = await route.fetch();
     const body = (await response.json()) as { queues: unknown[] };
     body.queues = [{ name: "faceDetection", active: 2, waiting: 1234, held: 0, paused: false, busy: true }];
@@ -34,6 +34,7 @@ test("lands on the pipeline, with six steps and the setup items", async ({ page 
   const first = step(page, "setup").getByRole("listitem").first();
   await expect(first).toHaveAttribute("data-check", "permissions_detect");
   await expect(first).toContainText("Fail");
+  await expect(first).toContainText("Optional: Not granted: job.create.");
   await expect(first.getByRole("link")).toHaveAttribute("href", /\/user-settings\?isOpen=api-keys$/);
   await expect(page.getByTestId("step-banner")).toHaveCount(0);
 
@@ -79,7 +80,24 @@ test("a later step names a busy queue on one line that leaves the workbench insi
   await expect(step(page, "jobs").getByRole("link", { name: "Face detection" })).toHaveAttribute("href", /\/admin\/queues$/);
 });
 
-test("names the failed setup item on the step that needs it", async ({ page }) => {
+test("shows no banner for a failed item the page can work without", async ({ page }) => {
+  const read = page.waitForResponse((response) => response.url().endsWith("/api/pipeline?work=false"));
   await page.goto(`${SMALL}/#/orientation`);
-  await expect(page.getByTestId("step-banner")).toContainText("Step 1, Check setup, is not ready: Permission to detect faces again failed.");
+  await (await read).finished();
+  await expect(page.getByTestId("orientation-page")).toBeVisible();
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 250)));
+  await expect(page.getByTestId("step-banner")).toHaveCount(0);
+});
+
+test("names a failed setup item the page cannot work without", async ({ page }) => {
+  await page.route("**/api/pipeline*", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { checks: { key: string; state: string }[] };
+    for (const check of body.checks) {
+      if (check.key === "permissions_rotate") check.state = "fail";
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto(`${SMALL}/#/orientation`);
+  await expect(page.getByTestId("step-banner")).toContainText("Step 1, Check setup, is not ready: Permissions to turn photos failed.");
 });

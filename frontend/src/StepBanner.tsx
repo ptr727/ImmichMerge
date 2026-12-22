@@ -4,7 +4,7 @@ import type { Pipeline, StepId } from "./types";
 import { usePolled } from "./usePolled";
 
 export default function StepBanner({ step }: { step: StepId }) {
-  const { data, error } = usePolled<Pipeline>("/api/pipeline");
+  const { data, error } = usePolled<Pipeline>("/api/pipeline?work=false");
   // A stale or missing document says nothing about the setup now, so no banner is better than a wrong one.
   const blocker = data === null || error !== null ? null : blockerFor(data, step);
   if (blocker === null) return null;
