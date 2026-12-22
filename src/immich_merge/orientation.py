@@ -26,11 +26,11 @@ import psycopg
 from numpy.typing import NDArray
 from PIL import Image
 
-from immich_people_merge import state
-from immich_people_merge.face_settings import queue_rows
-from immich_people_merge.fingerprint import edit_actions, edits_fingerprint
-from immich_people_merge.immich_client import ImageBytes, ImmichError, check_uuid, has_permission
-from immich_people_merge.immich_schema import (
+from immich_merge import state
+from immich_merge.face_settings import queue_rows
+from immich_merge.fingerprint import edit_actions, edits_fingerprint
+from immich_merge.immich_client import ImageBytes, ImmichError, check_uuid, has_permission
+from immich_merge.immich_schema import (
     ASSET_FACE_COUNTS_SQL,
     ASSET_FACES_SQL,
     DUPLICATE_IMAGES_SQL,
@@ -38,14 +38,14 @@ from immich_people_merge.immich_schema import (
     ORIENTATION_NEWEST_SQL,
     connect_read_only,
 )
-from immich_people_merge.media import CLOCKWISE
-from immich_people_merge.merge import EARLIER_FAILURE, Mode, Run, RunKind, RunManager, RunRefused
-from immich_people_merge.postgres_source import (
+from immich_merge.media import CLOCKWISE
+from immich_merge.merge import EARLIER_FAILURE, Mode, Run, RunKind, RunManager, RunRefused
+from immich_merge.postgres_source import (
     OwnerLookupError,
     read_edit_lists,
 )
-from immich_people_merge.state import EditChange, NewChange, Proposal, Suspect
-from immich_people_merge.tested_versions import write_refusal
+from immich_merge.state import EditChange, NewChange, Proposal, Suspect
+from immich_merge.tested_versions import write_refusal
 
 Source = Literal["duplicates", "clip", "import", "search", "flag"]
 Status = Literal["pending", "dismissed", "fixed", "partner fixed"]

@@ -63,7 +63,7 @@ class VersionVerdict:
             f"{subject} {problem} the range this release was tested on ({tested_range_text()}), "
             "so writes to Immich are off, merges and settings changes alike. "
             "Browsing still works, and so does a merge dry run. "
-            "Set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true to write anyway."
+            "Set IMMICHMERGE_ALLOW_UNTESTED_VERSION=true to write anyway."
         )
 
 

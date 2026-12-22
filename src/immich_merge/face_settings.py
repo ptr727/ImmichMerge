@@ -9,9 +9,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol, cast
 
-from immich_people_merge.fingerprint import fingerprint
-from immich_people_merge.immich_client import ImmichError, has_permission
-from immich_people_merge.state import record_config_change, set_config_change_outcome
+from immich_merge.fingerprint import fingerprint
+from immich_merge.immich_client import ImmichError, has_permission
+from immich_merge.state import record_config_change, set_config_change_outcome
 
 Scope = Literal["admin", "user"]
 Kind = Literal["bool", "int", "float", "str"]

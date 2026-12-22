@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 import numpy as np
 from numpy.typing import NDArray
 
-from immich_people_merge.face_store import (
+from immich_merge.face_store import (
     AssetRecord,
     AssignmentSnapshot,
     FaceSnapshot,

@@ -8,7 +8,7 @@ import pytest
 from conftest import Tier2
 from PIL import Image, ImageOps
 
-from immich_people_merge.immich_client import ImmichClient, ImmichError, has_permission
+from immich_merge.immich_client import ImmichClient, ImmichError, has_permission
 
 MAX_DISTANCE = 0.3
 

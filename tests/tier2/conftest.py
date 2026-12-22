@@ -3,13 +3,13 @@
 Every test here is marked `tier2` and is skipped unless the driver's environment is present. An ordinary
 `pytest` run therefore stays fast and never needs Docker. The driver passes everything by environment:
 
-- PEOPLEMERGE_TEST_IMMICH_URL: the server's base URL
-- PEOPLEMERGE_TEST_API_KEY: the key holding the permissions the tool needs
-- PEOPLEMERGE_TEST_DATABASE_URL: the stack's Postgres, which the Postgres source reads
-- PEOPLEMERGE_TEST_ML_URL: the machine-learning service's base URL
-- PEOPLEMERGE_TEST_IMMICH_VERSION: the major.minor.patch the server must report
-- PEOPLEMERGE_TEST_MIN_FACES: the minimum recognized faces the library was recognized with
-- PEOPLEMERGE_TEST_CORPUS_STATE: a JSON file naming the assets, the person named for each identity, and the probe keys
+- IMMICHMERGE_TEST_IMMICH_URL: the server's base URL
+- IMMICHMERGE_TEST_API_KEY: the key holding the permissions the tool needs
+- IMMICHMERGE_TEST_DATABASE_URL: the stack's Postgres, which the Postgres source reads
+- IMMICHMERGE_TEST_ML_URL: the machine-learning service's base URL
+- IMMICHMERGE_TEST_IMMICH_VERSION: the major.minor.patch the server must report
+- IMMICHMERGE_TEST_MIN_FACES: the minimum recognized faces the library was recognized with
+- IMMICHMERGE_TEST_CORPUS_STATE: a JSON file naming the assets, the person named for each identity, and the probe keys
 """
 
 import json
@@ -27,22 +27,22 @@ from numpy.typing import NDArray
 from PIL import Image
 from support import run_end
 
-from immich_people_merge.immich_client import ImmichClient
-from immich_people_merge.postgres_source import PostgresSource
-from immich_people_merge.workbench import Workbench
+from immich_merge.immich_client import ImmichClient
+from immich_merge.postgres_source import PostgresSource
+from immich_merge.workbench import Workbench
 
 HERE = Path(__file__).parent
 WAIT_SECONDS = 120.0
 WAIT_INTERVAL = 0.5
 COMPARE_EDGE = 64
 REQUIRED = (
-    "PEOPLEMERGE_TEST_IMMICH_URL",
-    "PEOPLEMERGE_TEST_API_KEY",
-    "PEOPLEMERGE_TEST_DATABASE_URL",
-    "PEOPLEMERGE_TEST_ML_URL",
-    "PEOPLEMERGE_TEST_IMMICH_VERSION",
-    "PEOPLEMERGE_TEST_MIN_FACES",
-    "PEOPLEMERGE_TEST_CORPUS_STATE",
+    "IMMICHMERGE_TEST_IMMICH_URL",
+    "IMMICHMERGE_TEST_API_KEY",
+    "IMMICHMERGE_TEST_DATABASE_URL",
+    "IMMICHMERGE_TEST_ML_URL",
+    "IMMICHMERGE_TEST_IMMICH_VERSION",
+    "IMMICHMERGE_TEST_MIN_FACES",
+    "IMMICHMERGE_TEST_CORPUS_STATE",
 )
 
 
@@ -107,14 +107,14 @@ class Tier2:
 
 @pytest.fixture(scope="session")
 def tier2() -> Tier2:
-    state = json.loads(Path(os.environ["PEOPLEMERGE_TEST_CORPUS_STATE"]).read_text(encoding="utf-8"))
+    state = json.loads(Path(os.environ["IMMICHMERGE_TEST_CORPUS_STATE"]).read_text(encoding="utf-8"))
     return Tier2(
-        url=os.environ["PEOPLEMERGE_TEST_IMMICH_URL"],
-        api_key=os.environ["PEOPLEMERGE_TEST_API_KEY"],
-        database_url=os.environ["PEOPLEMERGE_TEST_DATABASE_URL"],
-        ml_url=os.environ["PEOPLEMERGE_TEST_ML_URL"],
-        version=os.environ["PEOPLEMERGE_TEST_IMMICH_VERSION"],
-        min_faces=int(os.environ["PEOPLEMERGE_TEST_MIN_FACES"]),
+        url=os.environ["IMMICHMERGE_TEST_IMMICH_URL"],
+        api_key=os.environ["IMMICHMERGE_TEST_API_KEY"],
+        database_url=os.environ["IMMICHMERGE_TEST_DATABASE_URL"],
+        ml_url=os.environ["IMMICHMERGE_TEST_ML_URL"],
+        version=os.environ["IMMICHMERGE_TEST_IMMICH_VERSION"],
+        min_faces=int(os.environ["IMMICHMERGE_TEST_MIN_FACES"]),
         state=state,
     )
 

@@ -5,7 +5,7 @@ from typing import Any, LiteralString
 import psycopg
 from conftest import Tier2
 
-from immich_people_merge import immich_schema
+from immich_merge import immich_schema
 
 
 def scalar(db: psycopg.Connection[Any], sql: LiteralString) -> int:

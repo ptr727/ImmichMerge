@@ -7,9 +7,9 @@ import pytest
 from synthetic import Corpus
 from test_merge import Live
 
-from immich_people_merge.config import load_environment
-from immich_people_merge.state import list_merges
-from immich_people_merge.tested_versions import (
+from immich_merge.config import load_environment
+from immich_merge.state import list_merges
+from immich_merge.tested_versions import (
     TESTED_HIGHEST,
     TESTED_LOWEST,
     Version,
@@ -55,7 +55,7 @@ def test_the_verdict_names_the_version_the_range_and_the_variable() -> None:
     detail = judge("4.1.0", override=False).refusal()
     assert "4.1.0" in detail
     assert f"{format_version(TESTED_LOWEST)} to {format_version(TESTED_HIGHEST)}" in detail
-    assert "PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true" in detail
+    assert "IMMICHMERGE_ALLOW_UNTESTED_VERSION=true" in detail
     assert "merges and settings changes alike" in detail
     assert "could not be read" in judge(None, override=False).refusal()
 
@@ -75,7 +75,7 @@ def test_write_refusal_reads_the_version_only_without_the_override() -> None:
     [("true", True), ("TRUE", True), (" True ", True), ("1", False), ("yes", False), ("false", False), ("", False)],
 )
 def test_only_the_word_true_lifts_the_gate(value: str, expected: bool) -> None:
-    assert load_environment({"PEOPLEMERGE_ALLOW_UNTESTED_VERSION": value}).allow_untested_version is expected
+    assert load_environment({"IMMICHMERGE_ALLOW_UNTESTED_VERSION": value}).allow_untested_version is expected
     assert load_environment({}).allow_untested_version is False
 
 
@@ -99,7 +99,7 @@ def test_a_version_outside_the_range_is_refused_before_the_journal(
     assert response.status_code == 403
     detail = response.json()["detail"]
     assert format_version(version) in detail
-    assert "PEOPLEMERGE_ALLOW_UNTESTED_VERSION" in detail
+    assert "IMMICHMERGE_ALLOW_UNTESTED_VERSION" in detail
     assert not live.writes()
     assert list_merges(tmp_path / "cfg") == []
     # Browsing still works.

@@ -7,7 +7,7 @@ import pytest
 from numpy.typing import NDArray
 from PIL import Image
 
-from immich_people_merge import clip_detector as cd
+from immich_merge import clip_detector as cd
 
 DIMENSION = 24
 

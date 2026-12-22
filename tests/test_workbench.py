@@ -14,7 +14,7 @@ from stub_immich import HeldSource
 from support import KEY, URL, library_stub
 from synthetic import Corpus
 
-from immich_people_merge.face_store import (
+from immich_merge.face_store import (
     AssetEdit,
     AssignmentSnapshot,
     FaceSnapshot,
@@ -23,8 +23,8 @@ from immich_people_merge.face_store import (
     FixtureSource,
     PersonRecord,
 )
-from immich_people_merge.immich_client import ImmichClient
-from immich_people_merge.workbench import (
+from immich_merge.immich_client import ImmichClient
+from immich_merge.workbench import (
     NotLoading,
     NotReady,
     Searched,

@@ -78,7 +78,7 @@ jobs:
       enable_nuget: false
       enable_pypi: false
       expect_release_assets: false
-      docker_image: ptr727/immichpeoplemerge
+      docker_image: ptr727/immichmerge
       python-versions: '["3.14"]'
 
   # The hub task pushes only on main, so a develop run reaches it as a no-op.
@@ -95,4 +95,4 @@ jobs:
     with:
       ref: ${{ github.sha }}
       branch: ${{ github.ref_name }}
-      repositories: '["ptr727/immichpeoplemerge"]'
+      repositories: '["ptr727/immichmerge"]'

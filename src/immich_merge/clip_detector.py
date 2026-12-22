@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-from immich_people_merge.media import CLOCKWISE, decode_rgb
+from immich_merge.media import CLOCKWISE, decode_rgb
 
 QUARTER_TURNS = 4
 LOG_FLOOR = 1e-12

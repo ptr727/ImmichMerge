@@ -1,7 +1,7 @@
 # Platforms: images built from main are linux/amd64 and linux/arm64.
 # Develop and smoke-test images are linux/amd64 only.
 # Every dependency ships a manylinux wheel, so no step compiles native code.
-# Build from the repository root: docker build -f Docker/Dockerfile -t immichpeoplemerge:dev .
+# Build from the repository root: docker build -f Docker/Dockerfile -t immichmerge:dev .
 
 # Frontend assets are platform independent, so they build once on the build platform.
 # The stage stays on an even-numbered (LTS) Node major, so a Dependabot bump onto an odd major is declined and fails the image build tests.
@@ -25,17 +25,17 @@ RUN uv sync --frozen --no-dev --no-editable --compile-bytecode
 FROM python:3.14-slim
 ARG LABEL_VERSION=0.0.0-dev
 
-LABEL org.opencontainers.image.title="ImmichPeopleMerge" \
+LABEL org.opencontainers.image.title="ImmichMerge" \
       org.opencontainers.image.description="Find and merge similar people in Immich using face-embedding distance." \
-      org.opencontainers.image.source="https://github.com/ptr727/ImmichPeopleMerge" \
+      org.opencontainers.image.source="https://github.com/ptr727/ImmichMerge" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.version="${LABEL_VERSION}"
 
 # The user needs no home directory because the app writes only to /config, /cache, and /tmp.
-RUN groupadd --gid 1000 peoplemerge \
-    && useradd --uid 1000 --gid 1000 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin peoplemerge \
+RUN groupadd --gid 1000 immichmerge \
+    && useradd --uid 1000 --gid 1000 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin immichmerge \
     && mkdir /config /cache \
-    && chown peoplemerge:peoplemerge /config /cache
+    && chown immichmerge:immichmerge /config /cache
 
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=frontend /build/frontend/dist /app/static
@@ -43,13 +43,13 @@ COPY --from=frontend /build/frontend/dist /app/static
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PEOPLEMERGE_VERSION=${LABEL_VERSION}
+    IMMICHMERGE_VERSION=${LABEL_VERSION}
 
 VOLUME ["/config", "/cache"]
 EXPOSE 8080
-USER peoplemerge
+USER immichmerge
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD ["python", "-c", "import urllib.request; from immich_people_merge.config import load_environment; urllib.request.urlopen(f'http://127.0.0.1:{load_environment().port}/healthz', timeout=3)"]
+    CMD ["python", "-c", "import urllib.request; from immich_merge.config import load_environment; urllib.request.urlopen(f'http://127.0.0.1:{load_environment().port}/healthz', timeout=3)"]
 
-ENTRYPOINT ["python", "-m", "immich_people_merge"]
+ENTRYPOINT ["python", "-m", "immich_merge"]

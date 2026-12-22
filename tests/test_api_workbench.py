@@ -17,9 +17,9 @@ from support import KEY, URL, library_stub, make_app
 from synthetic import Corpus
 from synthetic_images import identity_look
 
-from immich_people_merge.api import Dependencies
-from immich_people_merge.candidates import CandidateEngine
-from immich_people_merge.face_store import (
+from immich_merge.api import Dependencies
+from immich_merge.candidates import CandidateEngine
+from immich_merge.face_store import (
     AssetEdit,
     AssignmentSnapshot,
     EditStep,
@@ -27,8 +27,8 @@ from immich_people_merge.face_store import (
     FaceStore,
     FixtureSource,
 )
-from immich_people_merge.immich_client import ImmichClient
-from immich_people_merge.workbench import Searched, Workbench
+from immich_merge.immich_client import ImmichClient
+from immich_merge.workbench import Searched, Workbench
 
 
 def image_calls(stub: StubImmich) -> int:
@@ -536,7 +536,7 @@ def test_every_workbench_route_uses_the_main_key(tmp_path: Path, corpus: Corpus)
 def production_deps(tmp_path: Path, stub: StubImmich, **env: object) -> Dependencies:
     from support import make_env
 
-    from immich_people_merge.api import default_app_dependencies
+    from immich_merge.api import default_app_dependencies
 
     def factory(url: str, key: str | None) -> ImmichClient:
         return ImmichClient(url, key, transport=stub.transport())
@@ -585,7 +585,7 @@ def test_production_wiring_reads_postgres_for_the_key_owner(
         def __init__(self, url: str, owner: Callable[[], str]) -> None:
             built.append((url, owner))
 
-    monkeypatch.setattr("immich_people_merge.api.PostgresSource", Recording)
+    monkeypatch.setattr("immich_merge.api.PostgresSource", Recording)
     deps = production_deps(tmp_path, library_stub(corpus), database_url="postgresql://db.invalid/x")
     assert [url for url, _ in built] == ["postgresql://db.invalid/x"]
     assert built[0][1]() == STUB_USER_ID
@@ -691,7 +691,7 @@ def test_the_proxy_closes_the_client_when_the_browser_leaves_before_the_body(tmp
 
 
 def test_the_proxy_closes_the_client_when_the_stream_never_starts(tmp_path: Path, corpus: Corpus) -> None:
-    from immich_people_merge.api import _AssetProxy  # pyright: ignore[reportPrivateUsage]
+    from immich_merge.api import _AssetProxy  # pyright: ignore[reportPrivateUsage]
 
     stub = library_stub(corpus)
     client = ImmichClient(URL, KEY, transport=stub.transport())

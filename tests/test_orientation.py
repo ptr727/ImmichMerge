@@ -14,10 +14,10 @@ from PIL import Image
 from stub_immich import KeyRecord, StubAsset, StubImmich
 from synthetic_images import render_scene
 
-from immich_people_merge import orientation, state
-from immich_people_merge.fingerprint import edits_fingerprint
-from immich_people_merge.immich_client import ImmichClient
-from immich_people_merge.orientation import (
+from immich_merge import orientation, state
+from immich_merge.fingerprint import edits_fingerprint
+from immich_merge.immich_client import ImmichClient
+from immich_merge.orientation import (
     DuplicateImage,
     Orientation,
     ReadFailedError,
@@ -28,7 +28,7 @@ from immich_people_merge.orientation import (
     shown_status,
     swapped_pairs,
 )
-from immich_people_merge.state import (
+from immich_merge.state import (
     EditChange,
     NewChange,
     Proposal,
@@ -521,7 +521,7 @@ OWNER = "0c0c0c0c-0c0c-4c0c-8c0c-0c0c0c0c0c0c"
 
 
 def test_the_postgres_reads_scope_each_query_to_the_resolved_owner(monkeypatch: pytest.MonkeyPatch) -> None:
-    from immich_people_merge import immich_schema
+    from immich_merge import immich_schema
 
     conn = FakeConnection(
         {
@@ -558,7 +558,7 @@ def test_the_postgres_reads_scope_each_query_to_the_resolved_owner(monkeypatch: 
 def test_the_postgres_reads_name_a_failed_owner_lookup_or_database(monkeypatch: pytest.MonkeyPatch) -> None:
     import psycopg
 
-    from immich_people_merge.postgres_source import OwnerLookupError
+    from immich_merge.postgres_source import OwnerLookupError
 
     def lookup_fails() -> str:
         raise OwnerLookupError("The API key's user could not be looked up", retryable=True)

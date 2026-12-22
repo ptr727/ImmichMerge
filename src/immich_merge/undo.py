@@ -15,9 +15,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar, Protocol
 
-from immich_people_merge import state
-from immich_people_merge.immich_client import ImmichError
-from immich_people_merge.merge import (
+from immich_merge import state
+from immich_merge.immich_client import ImmichError
+from immich_merge.merge import (
     ANCHOR_GONE,
     EARLIER_FAILURE,
     FACE_GROUP,
@@ -33,11 +33,11 @@ from immich_people_merge.merge import (
     UndoExecutor,
     start_journal,
 )
-from immich_people_merge.workbench import MergeFace, MergePerson, MergeView, Workbench
+from immich_merge.workbench import MergeFace, MergePerson, MergeView, Workbench
 
 UNDO_KIND = state.MERGE_UNDO_KIND
 UNDO_PAYLOAD_VERSION = 1
-HOLDING_NAME = "ImmichPeopleMerge undo holding"
+HOLDING_NAME = "ImmichMerge undo holding"
 UNDO_PERMISSIONS = ("person.create", "person.update", "face.update", "person.delete")
 NOT_MERGED = "not_merged"
 MOVED_SINCE = "moved_since"

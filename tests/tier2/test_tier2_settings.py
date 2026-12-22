@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 from conftest import Tier2
 
-from immich_people_merge import face_settings, state
-from immich_people_merge.immich_client import ImmichClient
+from immich_merge import face_settings, state
+from immich_merge.immich_client import ImmichClient
 
 KEY = "machineLearning.facialRecognition.minFaces"
 USER_KEY = "people.minimumFaces"

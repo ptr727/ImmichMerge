@@ -97,7 +97,7 @@ export function mergeMode(status: Status): MergeModeInfo {
   if (settingsDryRun) reason = DRY_RUN_REASON;
   else if (dryRun) reason = "The API key lacks person.merge.";
   const check = status.version_check;
-  const remedy = "Turn dry run on in Settings, This tool, to simulate, or set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true to merge anyway.";
+  const remedy = "Turn dry run on in Settings, This tool, to simulate, or set IMMICHMERGE_ALLOW_UNTESTED_VERSION=true to merge anyway.";
   let blocked: string | null = null;
   if (unknown) {
     blocked = unknownKeyBlock(status, "person.merge", "merging is off");

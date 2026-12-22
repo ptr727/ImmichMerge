@@ -3,7 +3,7 @@ from datetime import datetime
 import numpy as np
 import pytest
 
-from immich_people_merge.face_store import (
+from immich_merge.face_store import (
     AssetEdit,
     AssetRecord,
     AssignmentSnapshot,
@@ -102,7 +102,7 @@ def test_store_rejects_a_non_matrix_embedding_array() -> None:
 
 
 def test_normalization_in_chunks_matches_whole_matrix(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("immich_people_merge.face_store.NORMALIZE_CELLS", 4)
+    monkeypatch.setattr("immich_merge.face_store.NORMALIZE_CELLS", 4)
     rows = [[3.0, 4.0], [0.0, 2.0], [1.0, 1.0]]
     store = FaceStore(build_faces(rows), build_assignments())
     expected = np.array(rows, dtype=np.float32)

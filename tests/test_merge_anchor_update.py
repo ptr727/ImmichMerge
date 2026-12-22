@@ -12,9 +12,9 @@ from synthetic import Corpus
 from test_merge import Pause, ids_of, wait_done
 from test_undo import Undoer, rewrite_merge_results
 
-from immich_people_merge import state
-from immich_people_merge.immich_client import ImmichClient, ImmichError
-from immich_people_merge.merge import MergeRun
+from immich_merge import state
+from immich_merge.immich_client import ImmichClient, ImmichError
+from immich_merge.merge import MergeRun
 
 Doc = dict[str, Any]
 NAME = "Synthetic Name"

@@ -6,8 +6,8 @@ import httpx
 import pytest
 from stub_immich import KeyRecord, StubAsset, StubImmich
 
-from immich_people_merge.fingerprint import edits_fingerprint
-from immich_people_merge.immich_client import ImmichClient, ImmichError
+from immich_merge.fingerprint import edits_fingerprint
+from immich_merge.immich_client import ImmichClient, ImmichError
 
 
 def client_for(handler: httpx.MockTransport) -> ImmichClient:

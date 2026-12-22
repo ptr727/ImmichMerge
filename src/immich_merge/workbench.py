@@ -15,8 +15,8 @@ from typing import Literal, Protocol, cast
 import numpy as np
 from numpy.typing import NDArray
 
-from immich_people_merge.candidates import CandidateEngine, FaceRef, SearchResult
-from immich_people_merge.face_store import (
+from immich_merge.candidates import CandidateEngine, FaceRef, SearchResult
+from immich_merge.face_store import (
     LOOSE,
     AssetEdit,
     AssetRecord,
@@ -25,7 +25,7 @@ from immich_people_merge.face_store import (
     FaceStore,
     PersonRecord,
 )
-from immich_people_merge.grouping import Grouper, GroupingInput, GroupingResult, GroupingStatus, Method
+from immich_merge.grouping import Grouper, GroupingInput, GroupingResult, GroupingStatus, Method
 
 State = Literal["unconfigured", "loading", "ready", "error", "cancelled"]
 NamedFilter = Literal["named", "unnamed", "all"]

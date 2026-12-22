@@ -11,8 +11,8 @@ from pathlib import Path
 
 from PIL import Image
 
-from immich_people_merge.face_store import AssetEdit, EditStep
-from immich_people_merge.immich_client import ImmichError
+from immich_merge.face_store import AssetEdit, EditStep
+from immich_merge.immich_client import ImmichError
 
 CACHE_MAX_BYTES = 2 * 1024**3
 # Crop side as a multiple of the longer box edge, which leaves about 40 percent of padding.

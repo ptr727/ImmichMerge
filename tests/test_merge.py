@@ -17,9 +17,9 @@ from stub_immich import StubImmich
 from support import KEY, URL, library_stub, make_app, run_end
 from synthetic import Corpus
 
-from immich_people_merge import state
-from immich_people_merge.immich_client import ImmichClient, ImmichError
-from immich_people_merge.merge import (
+from immich_merge import state
+from immich_merge.immich_client import ImmichClient, ImmichError
+from immich_merge.merge import (
     MERGE,
     DryRunExecutor,
     MergeEnvironment,
@@ -32,7 +32,7 @@ from immich_people_merge.merge import (
     _initial_results,
     _unmerged,
 )
-from immich_people_merge.state import (
+from immich_merge.state import (
     finish_merge,
     get_merge,
     interrupt_open_merges,
@@ -40,7 +40,7 @@ from immich_people_merge.state import (
     save_merge_results,
     start_merge,
 )
-from immich_people_merge.workbench import MergeFace, MergePerson, Workbench
+from immich_merge.workbench import MergeFace, MergePerson, Workbench
 
 Doc = dict[str, Any]
 
@@ -126,7 +126,7 @@ def record_flights(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
         flights.append(ids_of(results["in_flight"]))
         save_merge_results(config_dir, journal_id, results)
 
-    monkeypatch.setattr("immich_people_merge.state.save_merge_results", recording)
+    monkeypatch.setattr("immich_merge.state.save_merge_results", recording)
     return flights
 
 
@@ -136,7 +136,7 @@ def break_journal(monkeypatch: pytest.MonkeyPatch, function: str) -> None:
     def refuse(*_args: object) -> None:
         raise sqlite3.OperationalError("disk full")
 
-    monkeypatch.setattr(f"immich_people_merge.state.{function}", refuse)
+    monkeypatch.setattr(f"immich_merge.state.{function}", refuse)
 
 
 @pytest.fixture

@@ -11,11 +11,11 @@ from stub_immich import KeyRecord, StubAsset, StubImmich, face_queues
 from support import run_end
 from synthetic_images import render_scene
 
-from immich_people_merge import state
-from immich_people_merge.fingerprint import edits_fingerprint
-from immich_people_merge.immich_client import ImmichClient, ImmichError
-from immich_people_merge.merge import RunManager, RunRefused
-from immich_people_merge.orientation import (
+from immich_merge import state
+from immich_merge.fingerprint import edits_fingerprint
+from immich_merge.immich_client import ImmichClient, ImmichError
+from immich_merge.merge import RunManager, RunRefused
+from immich_merge.orientation import (
     APPLY,
     UNDO,
     Orientation,
@@ -26,9 +26,9 @@ from immich_people_merge.orientation import (
     fix_of,
     turned_edits,
 )
-from immich_people_merge.orientation import _write as write_edits  # pyright: ignore[reportPrivateUsage]
-from immich_people_merge.state import EditChange, NewChange, Proposal
-from immich_people_merge.workbench import NotReady
+from immich_merge.orientation import _write as write_edits  # pyright: ignore[reportPrivateUsage]
+from immich_merge.state import EditChange, NewChange, Proposal
+from immich_merge.workbench import NotReady
 
 URL = "http://immich-server.example.invalid:2283"
 KEY = "orientation-key"

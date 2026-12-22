@@ -13,15 +13,15 @@ import pytest
 import uvicorn
 from support import default_signals, free_port, isolated_environment
 
-from immich_people_merge import __main__ as entry
-from immich_people_merge.__main__ import build_parser, main
+from immich_merge import __main__ as entry
+from immich_merge.__main__ import build_parser, main
 
 
 def test_help_names_program(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exit_info:
         main(["--help"])
     assert exit_info.value.code == 0
-    assert "usage: immich_people_merge" in capsys.readouterr().out
+    assert "usage: immich_merge" in capsys.readouterr().out
 
 
 def test_unknown_argument_rejected(capsys: pytest.CaptureFixture[str]) -> None:
@@ -32,17 +32,31 @@ def test_unknown_argument_rejected(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_parser_has_version() -> None:
-    assert build_parser().prog == "immich_people_merge"
+    assert build_parser().prog == "immich_merge"
 
 
 def test_main_runs_server(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(os, "environ", isolated_environment(os.environ, tmp_path))
+    monkeypatch.setenv("IMMICHMERGE_PORT", "9999")
+    monkeypatch.setattr(entry, "serve", lambda _app, **kwargs: calls.append(kwargs))  # pyright: ignore[reportUnknownLambdaType]
+    assert main([]) == 0
+    assert calls[0]["port"] == 9999
+    assert (tmp_path / "config" / "state.db").exists()
+
+
+def test_main_logs_a_warning_for_an_old_variable_name(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     calls: list[dict[str, Any]] = []
     monkeypatch.setattr(os, "environ", isolated_environment(os.environ, tmp_path))
     monkeypatch.setenv("PEOPLEMERGE_PORT", "9999")
     monkeypatch.setattr(entry, "serve", lambda _app, **kwargs: calls.append(kwargs))  # pyright: ignore[reportUnknownLambdaType]
     assert main([]) == 0
     assert calls[0]["port"] == 9999
-    assert (tmp_path / "config" / "state.db").exists()
+    assert [record.getMessage() for record in caplog.records if record.name == entry.__name__] == [
+        "PEOPLEMERGE_PORT is deprecated and stops working in version 0.4. Rename it to IMMICHMERGE_PORT."
+    ]
 
 
 def test_interrupt_propagates_to_the_entry_point(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -58,7 +72,7 @@ def test_interrupt_propagates_to_the_entry_point(monkeypatch: pytest.MonkeyPatch
 def test_the_server_records_the_first_signal_it_captures(monkeypatch: pytest.MonkeyPatch) -> None:
     from fastapi import FastAPI
 
-    from immich_people_merge import interrupt
+    from immich_merge import interrupt
 
     received: list[int] = []
     monkeypatch.setattr(interrupt, "received", received)
@@ -71,7 +85,7 @@ def test_the_server_records_the_first_signal_it_captures(monkeypatch: pytest.Mon
 def test_a_signal_run_inside_the_first_one_does_not_force_the_exit(monkeypatch: pytest.MonkeyPatch) -> None:
     from fastapi import FastAPI
 
-    from immich_people_merge import interrupt
+    from immich_merge import interrupt
 
     codes = {
         entry.RecordingServer.handle_exit.__code__,
@@ -132,9 +146,9 @@ def read_until(process: subprocess.Popen[str], marker: str, timeout: float) -> s
 @pytest.mark.parametrize("sent", [(signal.SIGINT,), (signal.SIGTERM,), (signal.SIGINT, signal.SIGTERM)])
 def test_a_signal_ends_the_server_by_the_first_signal(sent: tuple[signal.Signals, ...], tmp_path: Path) -> None:
     port = free_port()
-    env = {**isolated_environment(os.environ, tmp_path), "PEOPLEMERGE_PORT": str(port)}
+    env = {**isolated_environment(os.environ, tmp_path), "IMMICHMERGE_PORT": str(port)}
     process = subprocess.Popen(
-        [sys.executable, "-m", "immich_people_merge"],
+        [sys.executable, "-m", "immich_merge"],
         env=env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
@@ -178,7 +192,7 @@ def test_main_starts_the_workbench(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     monkeypatch.setattr(os, "environ", isolated_environment(os.environ, tmp_path))
     monkeypatch.setattr(entry, "serve", lambda app, **_kwargs: apps.append(app))  # pyright: ignore[reportUnknownLambdaType]
     started: list[bool] = []
-    from immich_people_merge.workbench import Workbench
+    from immich_merge.workbench import Workbench
 
     original = Workbench.start
     monkeypatch.setattr(Workbench, "start", lambda self: (started.append(True), original(self))[1])

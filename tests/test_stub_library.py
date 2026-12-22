@@ -8,7 +8,7 @@ from stub_immich import StubImmich
 from support import KEY, URL, library_stub
 from synthetic import Corpus
 
-from immich_people_merge.immich_client import BulkIdResult, ImmichClient, ImmichError
+from immich_merge.immich_client import BulkIdResult, ImmichClient, ImmichError
 
 
 def client(stub: StubImmich, key: str = KEY) -> ImmichClient:

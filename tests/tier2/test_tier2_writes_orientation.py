@@ -15,11 +15,11 @@ from conftest import WAIT_INTERVAL, WAIT_SECONDS, Tier2, finished, turn_errors
 from PIL import Image
 from support import wait_for
 
-from immich_people_merge import state
-from immich_people_merge.fingerprint import edits_fingerprint
-from immich_people_merge.immich_client import ImmichClient
-from immich_people_merge.merge import RunManager
-from immich_people_merge.orientation import APPLY, TURNS, UNDO, Orientation, PostgresSuspectReads, RunEnvironment
+from immich_merge import state
+from immich_merge.fingerprint import edits_fingerprint
+from immich_merge.immich_client import ImmichClient
+from immich_merge.merge import RunManager
+from immich_merge.orientation import APPLY, TURNS, UNDO, Orientation, PostgresSuspectReads, RunEnvironment
 
 
 def settled(what: str, condition: Callable[[], bool]) -> None:

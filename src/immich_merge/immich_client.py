@@ -12,7 +12,7 @@ import httpx
 import numpy as np
 from numpy.typing import NDArray
 
-from immich_people_merge.config import clean_url
+from immich_merge.config import clean_url
 
 # Reads answer quickly, while a merge or a face reassignment can run for minutes inside Immich.
 READ_TIMEOUT = httpx.Timeout(10.0, connect=5.0)

@@ -12,10 +12,10 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from immich_people_merge.clip_scan import ClipScan
-from immich_people_merge.immich_client import SMART_SEARCH_MAX
-from immich_people_merge.merge import RunRefused
-from immich_people_merge.orientation import (
+from immich_merge.clip_scan import ClipScan
+from immich_merge.immich_client import SMART_SEARCH_MAX
+from immich_merge.merge import RunRefused
+from immich_merge.orientation import (
     ASSET_IDS_MAX,
     FaceFilter,
     Orientation,
@@ -24,7 +24,7 @@ from immich_people_merge.orientation import (
     Status,
     SuspectError,
 )
-from immich_people_merge.orientation_schedule import ScanSchedule
+from immich_merge.orientation_schedule import ScanSchedule
 
 
 class _Body(BaseModel):

@@ -10,11 +10,11 @@ from typing import Any
 import psycopg
 from conftest import Tier2, finished
 
-from immich_people_merge import state
-from immich_people_merge.immich_client import ImmichClient
-from immich_people_merge.merge import MergeEnvironment, MergeManager
-from immich_people_merge.undo import HOLDING_NAME, UNDO_KIND, UndoManager
-from immich_people_merge.workbench import Workbench
+from immich_merge import state
+from immich_merge.immich_client import ImmichClient
+from immich_merge.merge import MergeEnvironment, MergeManager
+from immich_merge.undo import HOLDING_NAME, UNDO_KIND, UndoManager
+from immich_merge.workbench import Workbench
 
 FIRST_NAME, FIRST_BIRTH, FIRST_COLOR = "Undo Source A", "1990-04-05", "#336699"
 PERSON_FIELDS = 'name, "birthDate"::text, "isFavorite", color, "isHidden", "faceAssetId"::text'

@@ -6,7 +6,7 @@ import httpx
 import numpy as np
 import pytest
 
-from immich_people_merge.immich_client import (
+from immich_merge.immich_client import (
     ML_ENCODE_TIMEOUT,
     READ_TIMEOUT,
     MachineLearningAssetError,

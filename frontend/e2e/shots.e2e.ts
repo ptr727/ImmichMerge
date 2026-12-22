@@ -512,7 +512,7 @@ for (const size of sizes) {
       await take("32-orientation-empty");
       await page.unroute("**/api/orientation/suspects?**");
 
-      await page.route("**/api/orientation/suspects?**", (route) => route.fulfill({ status: 503, json: { detail: "PEOPLEMERGE_DATABASE_URL is not set" } }));
+      await page.route("**/api/orientation/suspects?**", (route) => route.fulfill({ status: 503, json: { detail: "IMMICHMERGE_DATABASE_URL is not set" } }));
       await page.goto(`${SMALL}/#/status`);
       await page.goto(`${SMALL}/#/orientation`);
       await page.reload();

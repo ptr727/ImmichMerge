@@ -6,9 +6,9 @@ import pytest
 from fastapi.testclient import TestClient
 from stub_immich import DEFAULT_CONFIG, KeyRecord, StubImmich, face_queues
 
-from immich_people_merge.api import Dependencies, create_app
-from immich_people_merge.config import Environment, Settings, SettingsStore, write_settings
-from immich_people_merge.face_settings import (
+from immich_merge.api import Dependencies, create_app
+from immich_merge.config import Environment, Settings, SettingsStore, write_settings
+from immich_merge.face_settings import (
     SPEC_BY_KEY,
     SPECS,
     WriteRefused,
@@ -17,9 +17,9 @@ from immich_people_merge.face_settings import (
     flatten,
     with_value,
 )
-from immich_people_merge.immich_client import ImmichClient, has_permission
-from immich_people_merge.immich_schema import DatabaseStatus
-from immich_people_merge.state import config_changes
+from immich_merge.immich_client import ImmichClient, has_permission
+from immich_merge.immich_schema import DatabaseStatus
+from immich_merge.state import config_changes
 
 ADMIN = ["adminConfig.read", "adminConfig.update", "queue.read"]
 USER = ["userPreference.read", "userPreference.update", "person.read"]
@@ -332,7 +332,7 @@ def assert_no_settings_write(client: TestClient, stub: StubImmich, config_dir: P
         preview = preview_of(client, (key, value))
         assert preview.status_code == 409
         assert needle in preview.json()["detail"]
-        assert "PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true" in preview.json()["detail"]
+        assert "IMMICHMERGE_ALLOW_UNTESTED_VERSION=true" in preview.json()["detail"]
         apply = apply_of(client, (key, value), fingerprints={"admin": "0" * 64, "user": "0" * 64})
         assert apply.status_code == 409
         assert needle in apply.json()["detail"]
@@ -348,7 +348,7 @@ def test_an_untested_version_refuses_settings_writes(tmp_path: Path) -> None:
         row = setting(body, key)
         assert row["writable"] is False
         assert "Immich 4.1.0 is outside the range this release was tested on (4.0.0 to 4.0.0)" in row["write_block"]
-        assert "PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true" in row["write_block"]
+        assert "IMMICHMERGE_ALLOW_UNTESTED_VERSION=true" in row["write_block"]
     assert client.get("/api/status").json()["modes"]["settings_writable"] is False
     assert_no_settings_write(client, stub, config_dir, "Immich 4.1.0 is outside")
 
@@ -431,7 +431,7 @@ def test_helpers() -> None:
 
 
 def test_lookup_admin_lock_and_source_edges(tmp_path: Path) -> None:
-    from immich_people_merge.face_settings import LockState, admin_lock, lookup
+    from immich_merge.face_settings import LockState, admin_lock, lookup
 
     assert lookup({"a": 1}, ("a", "b")) is None
     assert coerce(SPEC_BY_KEY["machineLearning.enabled"], False) is False
@@ -444,7 +444,7 @@ def test_lookup_admin_lock_and_source_edges(tmp_path: Path) -> None:
 
 
 def test_apply_refuses_the_current_value(tmp_path: Path) -> None:
-    from immich_people_merge.fingerprint import fingerprint
+    from immich_merge.fingerprint import fingerprint
 
     stub = make_stub()
     client = make_app(tmp_path, stub)[0]
@@ -453,7 +453,7 @@ def test_apply_refuses_the_current_value(tmp_path: Path) -> None:
 
 
 def test_default_client_is_the_real_one() -> None:
-    from immich_people_merge.api import _default_client  # pyright: ignore[reportPrivateUsage]
+    from immich_merge.api import _default_client  # pyright: ignore[reportPrivateUsage]
 
     client = _default_client("http://immich-server.example.invalid:2283", None)
     assert isinstance(client, ImmichClient)

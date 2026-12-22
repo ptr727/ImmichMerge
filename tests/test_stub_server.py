@@ -13,7 +13,7 @@ import pytest
 import stub_server
 from support import default_signals, free_port
 
-from immich_people_merge.workbench import Workbench
+from immich_merge.workbench import Workbench
 
 TESTS = Path(__file__).parent
 SCRIPT = TESTS / "stub_server.py"

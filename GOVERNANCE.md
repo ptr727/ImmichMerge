@@ -326,7 +326,7 @@ Every repo's GitHub repository details (the About panel) follow a fixed conventi
 - [`GOVERNANCE.md`](./GOVERNANCE.md), [`CODESTYLE.md`](./CODESTYLE.md), [`WORKFLOW.md`](./WORKFLOW.md), [`AUDIT.md`](./AUDIT.md): the governance and audit docs. This file is the cross-cutting-rules authority, `AUDIT.md` the self-audit of settings, rulesets, and secret names.
 - [`.github/copilot-instructions.md`](./.github/copilot-instructions.md): the Copilot bootstrap and review runbook. [`OPERATIONS.md`](./OPERATIONS.md): local verification and other runbooks.
 - [`.github/skills/`](./.github/skills/): the fleet's Skills, generated in the hub and carried here verbatim. So a fix to a Skill belongs at the hub's source rather than in this copy.
-- `src/immich_people_merge/`: the Python backend, a `uv` build-profile project with its `pyproject.toml` at the repository root.
+- `src/immich_merge/`: the Python backend, a `uv` build-profile project with its `pyproject.toml` at the repository root.
 - [`frontend/`](./frontend/): the Vite, React, and TypeScript frontend.
 - [`Docker/`](./Docker/): the Dockerfile and the Docker Hub overview the release pipeline publishes.
 - [`.github/workflows/`](./.github/workflows/): the pull request gate, the publisher, and the merge-bot caller, each calling the hub's reusable tasks by pin.

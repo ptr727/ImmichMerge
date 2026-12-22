@@ -3,8 +3,8 @@ import re
 import psycopg
 import pytest
 
-from immich_people_merge import immich_schema
-from immich_people_merge.immich_schema import OPTIONAL, REQUIRED, check_database, find_missing
+from immich_merge import immich_schema
+from immich_merge.immich_schema import OPTIONAL, REQUIRED, check_database, find_missing
 
 
 def full_listing() -> list[tuple[str, str]]:

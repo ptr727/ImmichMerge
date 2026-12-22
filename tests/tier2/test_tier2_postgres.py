@@ -6,9 +6,9 @@ import psycopg
 import pytest
 from conftest import Tier2, portrait_people
 
-from immich_people_merge.candidates import CandidateEngine
-from immich_people_merge.face_store import FaceStore
-from immich_people_merge.postgres_source import PostgresSource
+from immich_merge.candidates import CandidateEngine
+from immich_merge.face_store import FaceStore
+from immich_merge.postgres_source import PostgresSource
 
 CAP = 0.6
 

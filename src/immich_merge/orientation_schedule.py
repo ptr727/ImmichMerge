@@ -14,10 +14,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from immich_people_merge import state
-from immich_people_merge.clip_scan import STOP_JOIN_SECONDS, ClipScan
-from immich_people_merge.immich_client import ImmichError
-from immich_people_merge.orientation import (
+from immich_merge import state
+from immich_merge.clip_scan import STOP_JOIN_SECONDS, ClipScan
+from immich_merge.immich_client import ImmichError
+from immich_merge.orientation import (
     SEARCH_PRESET_LIMIT,
     SEARCH_PRESETS,
     Orientation,

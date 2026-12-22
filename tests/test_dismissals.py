@@ -6,7 +6,7 @@ import pytest
 from support import library_stub, make_app
 from synthetic import Corpus
 
-from immich_people_merge.state import (
+from immich_merge.state import (
     MIGRATIONS,
     add_dismissal,
     clear_dismissal,
