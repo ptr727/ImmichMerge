@@ -54,5 +54,5 @@ export function presetChips(mode: OpenMode): { unnamedOnly: boolean } {
 }
 
 export function workbenchHash(anchor: string | null, mode: OpenMode = "unknown"): string {
-  return anchor === null ? "#/" : `#/?anchor=${encodeURIComponent(anchor)}&mode=${mode}`;
+  return anchor === null ? "#/workbench" : `#/workbench?anchor=${encodeURIComponent(anchor)}&mode=${mode}`;
 }

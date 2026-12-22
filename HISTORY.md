@@ -12,6 +12,7 @@ Find and merge similar people in Immich using face-embedding distance.
   - Can name or hide the person a merge from the Groups page keeps, and undo reverses it.
   - Adds a Duplicates page that records which proposed photo pairs are copies, and exports the answers. It changes nothing in Immich, and needs the `smart_search` grant.
   - No longer reports a write as refused when Immich answers it with a server error, since the change may still have been applied.
+  - Opens on a Pipeline page with a setup check, Immich's job queues, and each step's outstanding work. The workbench is at `#/workbench`.
 
 - Version 0.2:
   - Supports Immich 4.0.0 only, and drops support for Immich 3.x.

@@ -4,27 +4,39 @@ import GroupsPage, { useGroupsSession } from "./GroupsPage";
 import { useLocationChange } from "./hooks";
 import { EditConfirm, type EditRequest } from "./OrientationDialog";
 import OrientationPage, { useOrientationSession } from "./OrientationPage";
+import PipelinePage from "./PipelinePage";
 import SettingsPage from "./SettingsPage";
 import StatusPage from "./StatusPage";
+import StepBanner from "./StepBanner";
 import type { AcceptedEntry } from "./SuspectCard";
-import type { OrientationRun, Suspect } from "./types";
+import type { OrientationRun, StepId, Suspect } from "./types";
 import Workbench from "./Workbench";
 import { useStatus } from "./useStatus";
 
-type Page = "workbench" | "groups" | "orientation" | "duplicates" | "status" | "settings";
+type Page = "pipeline" | "workbench" | "groups" | "orientation" | "duplicates" | "status" | "settings";
 
 export function pageFromHash(hash: string): Page {
   const path = hash.split("?")[0];
+  if (path === "#/workbench") return "workbench";
   if (path === "#/groups") return "groups";
   if (path === "#/orientation") return "orientation";
   if (path === "#/duplicates") return "duplicates";
   if (path === "#/status") return "status";
   if (path === "#/settings") return "settings";
-  return "workbench";
+  return "pipeline";
 }
 
+// The pipeline step each page works on. A page absent here shows no banner.
+const PAGE_STEPS: Partial<Record<Page, StepId>> = {
+  workbench: "people",
+  groups: "people",
+  orientation: "orientation",
+  duplicates: "duplicates",
+};
+
 const links: { page: Page; label: string; hash: string; title: string }[] = [
-  { page: "workbench", label: "Workbench", hash: "#/", title: "Find the people and loose faces that look like one person, and merge them" },
+  { page: "pipeline", label: "Pipeline", hash: "#/", title: "See each step's readiness and outstanding work, in order" },
+  { page: "workbench", label: "Workbench", hash: "#/workbench", title: "Find the people and loose faces that look like one person, and merge them" },
   { page: "groups", label: "Groups", hash: "#/groups", title: "Find unnamed people who look like one person, with no anchor, and merge, name, or hide each group" },
   { page: "orientation", label: "Orientation", hash: "#/orientation", title: "Find photos shown sideways or upside down, and turn them" },
   { page: "duplicates", label: "Duplicates", hash: "#/duplicates", title: "Say whether pairs of photos are copies of one another. It records your answers and changes nothing in Immich." },
@@ -60,6 +72,8 @@ export default function App() {
   );
   const theme = status.data?.settings.theme ?? "dark";
 
+  const step = PAGE_STEPS[page];
+
   useLocationChange(onLocationChange);
 
   useEffect(() => {
@@ -89,30 +103,35 @@ export default function App() {
           })}
         </nav>
       </header>
-      <main className="min-h-0 flex-1">
-        {page === "workbench" ? (
-          <Workbench status={status.data} />
-        ) : page === "groups" ? (
-          <GroupsPage status={status.data} session={groups} />
-        ) : page === "orientation" ? (
-          <>
-            <OrientationPage
-              session={orientation}
-              externalUrl={status.data?.immich.external_url ?? null}
-              status={status.data ?? null}
-              onApply={onApply}
-              onUndo={onUndo}
-            />
-            {edit !== null && <EditConfirm request={edit} status={status.data ?? null} onStarted={onAttach} onCancel={closeEdit} />}
-          </>
-        ) : page === "duplicates" ? (
-          <DuplicatesPage externalUrl={status.data?.immich.external_url ?? null} session={duplicates} />
-        ) : (
-          <div className="h-full overflow-y-auto p-6">
-            <h2 className="mb-4 text-2xl font-bold">{page === "settings" ? "Settings" : "Status"}</h2>
-            {page === "settings" ? <SettingsPage status={status} /> : <StatusPage {...status} />}
-          </div>
-        )}
+      <main className="flex min-h-0 flex-1 flex-col">
+        {step !== undefined && <StepBanner step={step} />}
+        <div className="min-h-0 flex-1">
+          {page === "pipeline" ? (
+            <PipelinePage />
+          ) : page === "workbench" ? (
+            <Workbench status={status.data} />
+          ) : page === "groups" ? (
+            <GroupsPage status={status.data} session={groups} />
+          ) : page === "orientation" ? (
+            <>
+              <OrientationPage
+                session={orientation}
+                externalUrl={status.data?.immich.external_url ?? null}
+                status={status.data ?? null}
+                onApply={onApply}
+                onUndo={onUndo}
+              />
+              {edit !== null && <EditConfirm request={edit} status={status.data ?? null} onStarted={onAttach} onCancel={closeEdit} />}
+            </>
+          ) : page === "duplicates" ? (
+            <DuplicatesPage externalUrl={status.data?.immich.external_url ?? null} session={duplicates} />
+          ) : (
+            <div className="h-full overflow-y-auto p-6">
+              <h2 className="mb-4 text-2xl font-bold">{page === "settings" ? "Settings" : "Status"}</h2>
+              {page === "settings" ? <SettingsPage status={status} /> : <StatusPage {...status} />}
+            </div>
+          )}
+        </div>
       </main>
     </div>
   );

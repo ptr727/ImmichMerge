@@ -209,6 +209,9 @@ docker compose -f docker-compose.yml -f immich-merge.yml up -d
 ```
 
 Open `http://127.0.0.1:8080`, or the address your reverse proxy gives it.
+The Pipeline page opens first.
+It checks the setup, shows Immich's job queues, and lists each step with its outstanding work.
+The workbench is at `#/workbench`.
 The Status page shows whether the tool reached Immich and the database, which permissions the key carries, and whether merges are live.
 
 ### 5. Turn Off Dry Run

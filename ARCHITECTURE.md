@@ -268,6 +268,14 @@ Ideas worth borrowing are the audit log and backup discipline of Face Workbench,
 - Multi-user and shared-people semantics beyond the key owner's own people.
 - The future features in section 10.
 
+### Order of Work
+
+The tool is a pipeline of separate steps, and the pipeline page shows them in order (section 16).
+Orientation comes first, then duplicate photos, then people.
+A turned photo has its faces detected again, and a duplicate is easier to judge upright.
+Trashing a duplicate drops its faces, which shrinks the people work.
+The order is guidance, so no step is locked until an earlier one is ready.
+
 ## 5. Architecture
 
 One container, one process.
@@ -288,7 +296,8 @@ One container, one process.
 | `fingerprint` | exists | The stable hash a write's confirmation compares: the settings write's over the config read, and the Orientation tab's over an asset's edit list (section 14) |
 | `immich_schema` | exists | The only module containing SQL. Names every table and column read, checks on request that each exists, and reports counts. It also holds the face, count, assignment, people, and person-faces queries that `postgres_source` runs, all scoped to one owner. The Orientation tab's image, edit, and face count reads live there too, scoped the same way. The CLIP detector's `smart_search` count, training sample, model-check sample, and stage-1 reads live there as well (section 14). The schema check and `postgres_source` both read through the read-only session it opens. |
 | `immich_client` | exists | REST client: server version, current user, key permissions, admin config, user preferences, and queues. It also makes the writes of a merge and an undo, `merge_people`, `reassign_face`, `create_person`, `update_person`, and `delete_person`, and reads `asset_image` with a streaming variant. It also holds the Orientation tab's calls: an asset's edits read, replaced, and cleared, the face detection request, and smart search. A second client there calls Immich's machine-learning service for the CLIP detector, with no key (section 14, CLIP Detector). Each id it puts in a path is checked where it enters. `merge` checks a merge's ids as UUIDs. An asset route serves only an asset of the face store, the orientation queue, or a duplicate pair. |
-| `api` | exists | FastAPI routes: `/healthz`, `/api/status`, `/api/settings`, the `/api/face-settings` routes, the workbench routes, the merge routes, and the `/img` routes (HTTP API below), then the built frontend |
+| `api` | exists | FastAPI routes: `/healthz`, `/api/status`, `/api/pipeline`, `/api/settings`, the `/api/face-settings` routes, the workbench routes, the merge routes, and the `/img` routes (HTTP API below). It serves the built frontend after them |
+| `pipeline` | exists | Pure functions that turn already-read inputs into the pipeline document: the setup checks, the job queues, and the six steps (section 16) |
 | `face_settings` | exists | The Face Settings explorer (section 6): the covered settings and their text, the document the page shows, and the gated batch write |
 | `face_store` | exists | Embeddings in memory as one L2-normalized float32 matrix (N x D, with D taken from the data and 512 in Immich today). The matrix is indexed by face id, with per-face asset id, person id, and box alongside. A `FaceSource` protocol has a `FixtureSource` for tests and the Postgres source below, so most tests need no database. The store adopts a float32 C-contiguous matrix as it is, with spare rows after the used ones. New faces are appended into the spare rows, and vanished faces are swap-removed. The last used row moves into the gap across every per-row array. |
 | `postgres_source` | exists | `PostgresSource(url, owner)`, where the owner is a UUID or a resolver that runs inside the load, the production `FaceSource`. It holds the binary `COPY` reader and the preallocated matrix the faces land in, and it runs the queries in `immich_schema` over a read-only session. |
@@ -811,6 +820,7 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `POST /api/dismissals` | Body `{anchor_id, kind, id}`, with `kind` `person` or `face`. Stores the dismissal, which is idempotent, and answers the entry. 422 for an empty id, an unknown kind, or an extra field. It never answers 404, since a stored pair may name a person that is gone. |
 | `POST /api/dismissals/clear` | The same body. Clears one dismissal, both orientations for a person, and answers the entry with `cleared`, the number of rows deleted. It is a POST rather than a DELETE with a body because the browser client sends JSON bodies on POST and PUT only. |
 | `POST /api/dismissals/clear-all` | Body `{anchor_id}`. Clears every pair that hides something under the anchor, which includes the person pairs stored the other way round, and answers `{cleared}`. |
+| `GET /api/pipeline` | The pipeline document: `{checks, queues, queues_error, queues_url, steps}` (section 16). It answers while the store loads, and reports every failed read in the document. It reads the admin config and queues with the admin key, and starts nothing |
 | `GET /api/assets/{id}/faces` | `{asset_id, photo_date, edited, edits_key, faces}`. `edited` says the verify views show the edited preview, which they do for any asset with an edit. `edits_key` is a fingerprint of the asset's edit list, empty for none. Each face has its box, image size, person id, name, and hidden flag. It has `box_edited` too, true for a box in the edited preview's space. And it has `view_box`, the box on the shown preview. That box is clipped to it and null where nothing is left. `view_width` and `view_height` give that preview's size (Images) |
 | `POST /api/merge` | Starts a merge run (Merge Flow). The body is the JSON model `{anchor_id, person_ids, face_ids}`, with the optional `name` and `hide` that name or hide the anchor afterwards. The answer is 202 with the run's state document. 422 for an invalid request, a name that is empty once stripped included. 422 too for a `name` when the anchor already has one or a person to be merged is named. 404 when the anchor is gone. 403 when a live request meets a key whose permissions Immich does not report, or an untested Immich version (Compatibility Rules item 6). 403 too when one with faces meets a key lacking `face.update`, and one with a `name` or `hide` a key lacking `person.update`. 409 while a run of any kind is active, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails. |
 | `POST /api/merge/{run_id}/undo` | Body `{}`. Starts an undo of the live merge with that journal id (Undo Flow), and answers 202 with the undo run's state document, of kind `merge_undo`. 404 for an id that is not a merge, and 422 for a dry-run merge. 403 when a live undo meets an untested Immich version or a key whose permissions Immich does not report. 403 too for a key lacking `person.create`, `person.update`, `face.update`, or `person.delete`. 409 for an anchor that no longer exists or a merge that already has an undo. 409 too for an active run of any kind, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails, as for a merge. |
@@ -1018,7 +1028,9 @@ It starts no job, since every follow-up in the table above is a library-wide run
 ```
 
 - **Pages.**
-  The workbench above is the main page at `#/`.
+  The pipeline page is the landing page at `#/`, first in the navigation (section 16).
+  An empty or unknown hash opens it.
+  The workbench above lives at `#/workbench`.
   The anchor is the `anchor` query of that hash, with the preset in `mode` (see "People Browser").
   Without an anchor the same page shows the people browser.
   Groups lives at `#/groups`, right after the workbench in the navigation (Groups Page below).
@@ -1788,7 +1800,7 @@ No other operating system is required.
   The agent opens each screenshot with its image-capable file reader, critiques it against section 7, and iterates.
 - **States to capture:** startup indexing, populated grid, slider at three positions, inspector, lightbox zoomed, and selection.
   Also capture the Duplicates page empty, with a pair, after an answer, on a revisit, and with its shortcut help.
-  Also capture confirmation, progress, partial-failure report, empty, error, and the Settings and Status pages, in both themes.
+  Also capture confirmation, progress, partial-failure report, empty, error, and the Pipeline, Settings, and Status pages, in both themes.
 - **Assertions, not just pictures:**
   - Dragging the slider issues no candidate request, and the card count never reaches zero mid-drag.
   - A delayed first response cannot overwrite a newer anchor's results.
@@ -3095,6 +3107,61 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only, and al
 | `POST /api/duplicates/answers` | `{first, second, answer}` stores the answer and answers `{first, second, answer, category, verdicts}`, `category` and `verdicts` `null` for a skip. 404 for a pair the tool did not propose |
 | `GET /api/duplicates/export` | A JSON Lines attachment of `{first, second, category}` for every answered pair but a skipped or revised one |
 
+## 16. Pipeline
+
+The landing page, drawn by `PipelinePage.tsx` from `GET /api/pipeline`, shows six numbered steps in the order section 4 gives.
+Each step has a state in words, its outstanding work, and a link.
+The page starts no queue and writes nothing.
+
+| Step | State | Link |
+| --- | --- | --- |
+| 1. Check setup | Needs attention while a failed item is needed by a built step | The Status page |
+| 2. Wait for Immich's jobs | Busy while a queue has work, unknown where the queues cannot be read | Immich's job queues page, none without `IMMICH_EXTERNAL_URL` |
+| 3. Analyze the library | Not built yet ([#330][issue-330]) | None |
+| 4. Fix orientation | Needs attention while a failed item is needed by it | The Orientation tab |
+| 5. Merge duplicate photos | Not built yet ([#334][issue-334]) | The Duplicates page, which records answers only |
+| 6. Merge people | Needs attention while a failed item is needed by it | The workbench |
+
+The orientation step counts the queued photos still to review, as the Orientation tab counts them.
+The people step counts the people with no name in the face store, hidden ones included, once the store is ready.
+The route never loads or re-reads the store.
+
+### Setup Items
+
+Each item has a state of `pass`, `fail`, `unknown` (it could not be read), or `later` (only a step not built yet needs it).
+It names the steps that need it, and a failed or unread item carries a fix link.
+Failing items are listed first.
+The items are built from the `/api/status` reads plus the admin config.
+
+| Item | Needed by |
+| --- | --- |
+| Immich is reachable | Jobs, orientation, duplicates, people |
+| Immich version in the tested range, or the override set | Orientation, people |
+| API key present, with its permissions reported | Orientation, duplicates, people |
+| Permissions from README's table, grouped by use | The steps that use each group |
+| Database reachable and the schema check passing | Orientation, duplicates, people |
+| `smart_search` readable | Analyze, orientation, duplicates |
+| Machine learning, CLIP, and face recognition enabled | Analyze, orientation |
+
+The last row reads the admin config with the admin key, and is unknown without it.
+The photo permissions (`duplicate.read`, `duplicate.delete`, `asset.delete`, `albumAsset.create`, `tag.asset`, and `asset.share`) are `later` whether held or not.
+
+A failed item blocks only the writes that need it.
+The write gates on the version, the permissions, and the face store do that, and the page adds none.
+
+### Job Queues
+
+The page shows `thumbnailGeneration`, `metadataExtraction`, `smartSearch`, `faceDetection`, `facialRecognition`, and `duplicateDetection`.
+A queue is busy while it has work active, waiting, or held by a pause.
+The Orientation tab's scheduled scan uses the same rule over a shorter list, which leaves out `facialRecognition`.
+
+### Banner
+
+The workbench, Groups, Orientation, and Duplicates pages show one line when an earlier step is not ready, linking to the pipeline.
+Only two things raise it: a failed setup item needed by that page's step, and then a busy queue.
+An unread item, a `later` item, a step not built yet, and outstanding work never raise it.
+No banner shows while the document has not loaded or its read failed.
+
 <!-- Repo -->
 
 [issue-294]: https://github.com/ptr727/ImmichMerge/issues/294
@@ -3103,3 +3170,5 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only, and al
 [issue-297]: https://github.com/ptr727/ImmichMerge/issues/297
 [issue-298]: https://github.com/ptr727/ImmichMerge/issues/298
 [issue-299]: https://github.com/ptr727/ImmichMerge/issues/299
+[issue-330]: https://github.com/ptr727/ImmichMerge/issues/330
+[issue-334]: https://github.com/ptr727/ImmichMerge/issues/334

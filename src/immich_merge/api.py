@@ -1,6 +1,7 @@
-"""FastAPI application: health, status, the workbench, merge, orientation, and duplicate routes, images, and UI."""
+"""FastAPI application: health, status, pipeline, workbench, merge, orientation, duplicate and image routes, and UI."""
 
 import asyncio
+import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterator, MutableMapping
@@ -16,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from immich_merge import face_settings, get_version
+from immich_merge import face_settings, get_version, pipeline
 from immich_merge.clip_scan import (
     STOP_JOIN_SECONDS,
     ClipEnvironment,
@@ -292,6 +293,43 @@ def build_status(deps: Dependencies) -> dict[str, Any]:
             "error": database.error,
         },
     }
+
+
+def build_pipeline(
+    deps: Dependencies, suspects_waiting: Callable[[], int | None], store: Callable[[], StoreStatus]
+) -> dict[str, Any]:
+    """The pipeline document; every failure is reported in it, never raised."""
+    status = build_status(deps)
+    env = deps.env
+    reachable = status["immich"]["reachable"]
+    database = status["database"]
+    config: dict[str, Any] | None = None
+    queues: list[dict[str, Any]] | None = None
+    config_error: str | None = None
+    queues_error: str | None = None
+    if env.admin_api_key is None:
+        config_error = queues_error = "No admin API key is configured."
+    elif not reachable:
+        config_error = queues_error = "Immich is not reachable."
+    else:
+        try:
+            config = _with_client(env, deps.client_factory, env.admin_api_key, lambda client: client.admin_config())
+        except ImmichError as error:
+            config_error = f"Reading Immich's config failed: {error}"
+        try:
+            queues = _with_client(env, deps.client_factory, env.admin_api_key, lambda client: client.queues())
+        except ImmichError as error:
+            queues_error = f"Reading Immich's job queues failed: {error}"
+    loaded = store()
+    return pipeline.build_document(
+        status,
+        config,
+        config_error,
+        queues,
+        queues_error,
+        suspects_waiting() if database["reachable"] and database["schema_ok"] else None,
+        loaded.people - loaded.named_people if loaded.state == "ready" else None,
+    )
 
 
 class EmptyBody(BaseModel):
@@ -819,6 +857,19 @@ def create_app(deps: Dependencies) -> FastAPI:
     @app.get("/api/status")
     def status() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         return build_status(deps)
+
+    def suspects_waiting() -> int | None:
+        """The queued photos still to review, None where the Orientation tab's reads cannot count them."""
+        if queue is None:
+            return None
+        try:
+            return int(queue.page(None, "pending", "any", 0, 0)["total"])
+        except ReadFailedError, psycopg.Error, sqlite3.Error:
+            return None
+
+    @app.get("/api/pipeline")
+    def get_pipeline() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        return build_pipeline(deps, suspects_waiting, workbench.status)
 
     @app.get("/api/face-settings")
     def get_face_settings() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]

@@ -52,9 +52,9 @@ describe("people paging", () => {
 
 describe("the preset in the url", () => {
   it("writes the anchor beside the mode and reads the mode back, defaulting to unknown", () => {
-    expect(workbenchHash("p 1", "add")).toBe("#/?anchor=p%201&mode=add");
-    expect(workbenchHash("p1")).toBe("#/?anchor=p1&mode=unknown");
-    expect(workbenchHash(null, "add")).toBe("#/");
+    expect(workbenchHash("p 1", "add")).toBe("#/workbench?anchor=p%201&mode=add");
+    expect(workbenchHash("p1")).toBe("#/workbench?anchor=p1&mode=unknown");
+    expect(workbenchHash(null, "add")).toBe("#/workbench");
     expect(modeFrom("add")).toBe("add");
     expect(modeFrom("unknown")).toBe("unknown");
     expect(modeFrom(null)).toBe("unknown");

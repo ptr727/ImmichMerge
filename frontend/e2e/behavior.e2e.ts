@@ -130,10 +130,10 @@ test("a delayed response for an earlier anchor never overwrites a later anchor",
     if (route.request().url().includes(`anchor=${first}`)) await gate;
     await route.continue().catch(() => undefined);
   });
-  await page.goto(`${BASE}/#/?anchor=${first}`);
+  await page.goto(`${BASE}/#/workbench?anchor=${first}`);
   await page.waitForTimeout(300);
   await page.evaluate((id) => {
-    window.location.hash = `#/?anchor=${id}`;
+    window.location.hash = `#/workbench?anchor=${id}`;
   }, second);
   await expect(page.locator("[data-anchor]")).toHaveAttribute("data-anchor", second);
   await cards(page).first().waitFor();
@@ -275,7 +275,7 @@ test("switching A to B to A drops the selection made on A", async ({ page }) => 
   expect(await page.getByTestId("selected-count").textContent()).not.toBe("0 selected");
   for (const next of [second, first]) {
     await page.evaluate((id) => {
-      window.location.hash = `#/?anchor=${id}`;
+      window.location.hash = `#/workbench?anchor=${id}`;
     }, next);
     await expect(page.locator("[data-anchor]")).toHaveAttribute("data-anchor", next);
     await cards(page).first().waitFor();
@@ -291,7 +291,7 @@ test("the inspector and notice follow the shown result while another anchor load
     await route.continue().catch(() => undefined);
   });
   await page.evaluate((id) => {
-    window.location.hash = `#/?anchor=${id}`;
+    window.location.hash = `#/workbench?anchor=${id}`;
   }, second.id);
   const notice = page.getByTestId("anchor-notice");
   await expect(notice).toContainText(`Showing results for ${first.name}`);
@@ -300,7 +300,7 @@ test("the inspector and notice follow the shown result while another anchor load
   await expect(page.locator("[data-anchor]")).toHaveAttribute("data-anchor", second.id);
   await page.unroute("**/api/candidates?anchor=**");
   await page.evaluate(() => {
-    window.location.hash = "#/";
+    window.location.hash = "#/workbench";
   });
   await expect(page.getByTestId("people-browser")).toBeVisible();
   await expect(page.locator("[data-candidate-id]")).toHaveCount(0);

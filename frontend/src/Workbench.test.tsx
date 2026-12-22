@@ -28,7 +28,7 @@ function back(): Promise<void> {
 
 describe("useRoute", () => {
   it("follows go() forward and Back across the pushed entry", async () => {
-    window.history.replaceState(null, "", "#/");
+    window.history.replaceState(null, "", "#/workbench");
     const { result } = renderHook(() => useRoute());
     expect(result.current.anchor).toBeNull();
 
@@ -37,18 +37,18 @@ describe("useRoute", () => {
 
     await act(() => back());
     expect(result.current.anchor).toBeNull();
-    expect(window.location.hash).toBe("#/");
+    expect(window.location.hash).toBe("#/workbench");
   });
 
   it("follows a Back that fires only popstate", () => {
-    window.history.replaceState(null, "", "#/");
+    window.history.replaceState(null, "", "#/workbench");
     const { result } = renderHook(() => useRoute());
     act(() => result.current.open("person-a", "unknown"));
     expect(result.current.anchor).toBe("person-a");
 
     // Traversal between pushState entries is not guaranteed to fire hashchange, so fire popstate alone.
     act(() => {
-      window.history.replaceState(null, "", "#/");
+      window.history.replaceState(null, "", "#/workbench");
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
     expect(result.current.anchor).toBeNull();
@@ -580,7 +580,7 @@ describe("AnchorView", () => {
 
   it("reopens no merge view over the people browser for an orientation run", async () => {
     serve({ people: {}, candidates: {}, current: orientationRun("running") });
-    window.history.replaceState(null, "", "#/");
+    window.history.replaceState(null, "", "#/workbench");
     render(<Workbench status={status} />);
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url) === "/api/merge/current")).toBe(true));
     await act(async () => new Promise((settle) => setTimeout(settle, 50)));

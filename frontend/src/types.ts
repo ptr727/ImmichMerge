@@ -657,3 +657,47 @@ export interface DuplicateResult {
   category: string | null;
   verdicts: Record<string, EngineVerdict> | null;
 }
+
+export type StepId = "setup" | "jobs" | "analyze" | "orientation" | "duplicates" | "people";
+export type StepState = "ready" | "attention" | "busy" | "unknown" | "not_built";
+export type CheckState = "pass" | "fail" | "unknown" | "later";
+
+export interface PipelineLink {
+  label: string;
+  href: string;
+}
+
+export interface PipelineCheck {
+  key: string;
+  title: string;
+  state: CheckState;
+  detail: string;
+  needed_by: StepId[];
+  fix: PipelineLink | null;
+}
+
+export interface PipelineQueue {
+  name: string;
+  active: number;
+  waiting: number;
+  held: number;
+  paused: boolean;
+  busy: boolean;
+}
+
+export interface PipelineStep {
+  id: StepId;
+  title: string;
+  state: StepState;
+  detail: string;
+  work: string | null;
+  link: PipelineLink | null;
+}
+
+export interface Pipeline {
+  checks: PipelineCheck[];
+  queues: PipelineQueue[] | null;
+  queues_error: string | null;
+  queues_url: string | null;
+  steps: PipelineStep[];
+}
