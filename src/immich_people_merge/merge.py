@@ -858,7 +858,7 @@ class MergeRun(JournaledRun):
             raise Halt("failed", EARLIER_FAILURE, send_error)
         rest = loose[len(sent) :]
         if rest:
-            # A 5xx or a transport error that the re-read shows applied does not halt, so the unsent faces follow.
+            # A failed call that the re-read shows applied does not halt, so the unsent faces follow.
             self._assign_group(rest, self._require_anchor([face.id for face in rest]))
 
 

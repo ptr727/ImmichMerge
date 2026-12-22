@@ -1925,6 +1925,8 @@ def test_a_create_answered_5xx_says_the_person_may_exist(
     error = entry(document["failed"], "id", sources[0])["error"]
     assert error.startswith("unverified: ")
     assert "may have been created in Immich" in error
+    assert undoer.client.get(f"/api/merge/{merge['run_id']}").json()["undo_run_id"] == document["journal_id"]
+    assert undoer.post_undo(merge).status_code == 409
 
 
 @pytest.mark.parametrize("apply", [True, False])
