@@ -955,8 +955,8 @@ The flow for a batch is:
 6. GET again and verify that the re-read differs from the first read in exactly the set of expected changes, each with its new value.
 7. Record each change's outcome:
    - `verified`.
-   - `refused`, with Immich's reason.
-   - `not applied`, when Immich did not answer the PUT and the re-read shows no change.
+   - `refused`, with Immich's reason, when Immich answered the PUT with a 4xx.
+   - `not applied`, when the PUT got no answer or a 5xx and the re-read shows no change.
      It is also the outcome of a change in a batch that did not verify, when the re-read shows its field at the old value.
      That row holds the field's re-read value and the names of any other fields that changed.
    - `unknown`, when the re-read after the PUT failed.
@@ -965,7 +965,7 @@ The flow for a batch is:
      The row holds the field's re-read value and only the names of any other fields that changed.
      That is because the config also holds secrets such as the SMTP password.
 
-   A PUT that got no answer is judged by the re-read, since Immich may have applied it.
+   A PUT that got no answer or a 5xx is judged by the re-read, since Immich may have applied it.
 8. Show the required follow-up from the table above.
 
 User preferences go through `PUT /users/me/preferences` with the same steps, sending only the changed fields, since every field of that body is optional.
@@ -2755,8 +2755,8 @@ Each asset is applied in order:
 A call that fails in steps 1 to 4 skips the asset as `read failed`, with the error.
 That covers an error Immich answered, a timeout, and a missing edited preview.
 Nothing was sent, so nothing is journaled, and the run goes on with the next asset.
-In step 8 an error Immich answered is `refused`.
-A write with no answer is judged by the re-read, as a settings write is.
+In step 8 a 4xx answer is `refused`.
+A write with no answer or a 5xx is judged by the re-read, as a settings write is.
 It is `verified`, `not applied` where the edits are still the before list, or `mismatch`.
 A failure the run did not expect, after step 5, records that asset's change as `unknown`, and the run ends `failed`.
 A dry run takes steps 1 to 4, reading the edits from `asset_edit` where the key cannot GET them.
