@@ -232,7 +232,7 @@ def test_the_proxy_answers_404_for_an_asset_in_neither_the_store_nor_the_queue(t
     assert client.get(f"/img/asset/{corpus.faces.assets[0].id}").status_code == 200
     missing = client.get(f"/img/asset/{B}")
     assert missing.status_code == 404
-    assert missing.json() == {"detail": f"{B} is not in the face store or the orientation queue"}
+    assert missing.json() == {"detail": f"{B} is not in the face store, the orientation queue, or a duplicate pair"}
     stub.assets[A].trashed = True
     assert client.get(f"/img/asset/{A}").status_code == 404
 

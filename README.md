@@ -112,6 +112,8 @@ It never writes to the database.
   On another version you can browse and dry-run.
   A live merge, orientation change, face detection request, or settings change is refused until you set `IMMICHMERGE_ALLOW_UNTESTED_VERSION=true`.
 - Docker with Compose, on the host that runs Immich's own compose project.
+- Room for the image download, about 134 to 140 MB on amd64.
+  The OpenCV library is 55 to 61 MB of that, and adds 34 to 38 MB on arm64.
 - An Immich API key, and access to Immich's Postgres to create a read-only role.
 
 ### 1. Create the Read-Only Database Role
@@ -512,6 +514,7 @@ The third-party tools, libraries, and actions this project depends on.
 - [Nerdbank.GitVersioning][nbgv-link]: Version computation from git height.
 - [Node.js][nodejs-link]: JavaScript runtime and npm, which build and test the frontend.
 - [NumPy][numpy-link]: Numerical computing library for Python.
+- [OpenCV][opencv-link]: Computer vision library that matches details between two photos.
 - [Paths Filter][paths-filter-link]: GitHub action that filters jobs by changed paths.
 - [Pillow][pillow-link]: Imaging library for Python.
 - [Playwright][playwright-link]: Browser automation framework.
@@ -541,6 +544,9 @@ The third-party tools, libraries, and actions this project depends on.
 
 Licensed under the [MIT License][license]\
 ![GitHub License][license-shield]
+
+The Docker image also holds [OpenCV][opencv-link] as `opencv-python-headless`, under the Apache 2.0 license.
+That package bundles FFmpeg libraries under the LGPL, and carries the license texts of what it bundles.
 
 <!-- Sections -->
 
@@ -600,6 +606,7 @@ Licensed under the [MIT License][license]\
 [nodejs-link]: https://nodejs.org/
 [numpy-link]: https://numpy.org/
 [paths-filter-link]: https://github.com/dorny/paths-filter
+[opencv-link]: https://github.com/opencv/opencv-python
 [pillow-link]: https://python-pillow.org/
 [playwright-link]: https://playwright.dev/
 [postgresql-link]: https://www.postgresql.org/

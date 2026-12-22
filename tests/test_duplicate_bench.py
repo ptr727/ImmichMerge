@@ -253,7 +253,7 @@ def test_the_share_of_graded_pairs_above_the_ungraded_color_differences(bench: M
             json.dumps({"first": asset(1), "second": asset(2), "category": "resized", "note": "x"}),
             "unknown field",
         ),
-        (line(asset(1), asset(2), "cropped"), "category is not one of"),
+        (line(asset(1), asset(2), "mirrored"), "category is not one of"),
         (line("not-an-id", asset(2), "resized"), "not a UUID"),
         (line(uuid.UUID(int=5).hex, asset(2), "resized"), "not a UUID"),
         (line(asset(2), asset(2), "resized"), "one asset with itself"),
@@ -578,3 +578,32 @@ def test_help_lists_every_option_and_says_the_scores_file_holds_ids() -> None:
     for option in ("--pairs", "--model", "--out", "--scores"):
         assert option in done.stdout
     assert "outside the repository" in " ".join(done.stdout.split())
+
+
+def test_the_engines_are_scored_in_a_second_pass_over_the_ordered_pair(bench: ModuleType) -> None:
+    first, second, gone = asset(0), asset(1), asset(2)
+    preview = jpeg(scene())
+    fetched: list[str] = []
+
+    def fetch(asset_id: str) -> bytes:
+        fetched.append(asset_id)
+        if asset_id == gone:
+            raise ImmichError("gone", 404)
+        return preview
+
+    rows = [
+        bench.PairScores(bench.Pair(second, first, "identical"), {"clip": 1.0}, 0.0),
+        bench.PairScores(bench.Pair(first, gone, "control"), {"clip": 0.5}, 0.0),
+    ]
+    scored, skipped = bench.score_engines(rows, fetch)
+    assert [row.pair for row in scored] == [rows[0].pair]
+    assert set(scored[0].scores) == {"clip", *bench.ENGINE_METHODS}
+    assert fetched[:2] == [first, second]
+    assert skipped == {"immich refused the preview": 1}
+
+
+def test_the_report_holds_a_row_for_each_engine(bench: ModuleType) -> None:
+    rows = [row(bench, 0, "control", 0.9, 0.1), row(bench, 1, "cropped", 0.9, 0.9)]
+    rows = [bench.PairScores(one.pair, {**one.scores, "alignment": one.scores["mean"]}, 0.0) for one in rows]
+    text = bench.render(rows, engines=bench.ENGINE_METHODS)
+    assert "| alignment | none | 0.1000 (few) | n/a | n/a | n/a | 100.0% |" in text

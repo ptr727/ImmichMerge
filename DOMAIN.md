@@ -215,7 +215,8 @@ The architecture document's [CLIP Detector][architecture-clip] and [Shipped Clas
 
 ## Finding Duplicate Photos
 
-This research is in progress, and no duplicate photo feature ships yet.
+This research is in progress.
+The tool proposes pairs and records answers on them through its API, and has no duplicate photo page yet.
 The plan and its decisions are in [issue 326][issue-326], and the benchmark is [issue 327][issue-327].
 
 ### What Counts as a Copy
@@ -226,8 +227,10 @@ Copies of one photo differ in ways that need different tests, so the benchmark s
 | --- | --- |
 | Identical | The same picture, with a different file or different metadata |
 | Resized | A smaller or recompressed version |
-| Graded | A version with changed color, tone, or crop |
+| Graded | A version with changed color or tone |
+| Cropped | A version that holds only part of the picture |
 | Rotated | The same picture at another quarter turn |
+| Unaligned | A copy the alignment could not measure, so its misses stay visible |
 | Control | Two different photos that look alike, such as two shots seconds apart |
 
 The controls decide the result.
@@ -343,6 +346,16 @@ The alignment used for labeling also handles crops, turns, and color changes, wi
 That makes it a promising way to confirm the candidates CLIP finds.
 **These pairs cannot test it**, because it made their labels.
 It needs pairs labeled in another way, such as a user's own answers while reviewing.
+
+### Pairs Answered in the Tool
+
+The tool proposes pairs and the user answers same, different, or skip, without seeing what any method said.
+A skip shows nothing, and an answer changed after the verdicts were shown is left out of the export.
+So every exported answer was given blind, is independent of the alignment, and can test it.
+The pairs were proposed by CLIP and by Immich's duplicate groups, which also rest on CLIP vectors.
+So CLIP's own rates on them are biased.
+The category of an answered pair comes from the alignment's measures, so only the same or different label is independent of it.
+No result from these pairs is recorded yet.
 
 ### Limits of the Duplicate Research
 
