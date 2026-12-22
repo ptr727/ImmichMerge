@@ -3058,7 +3058,9 @@ The next pair starts fitted, and its pictures are loaded ahead.
 A key is ignored with a modifier, on auto-repeat, in an input, and under a dialog.
 One answer is saved at a time, and a second press during it does nothing.
 Same and different wait until both pictures have loaded, so no pair is answered unseen, while skip does not.
-A failed save keeps the pair on screen with the error.
+A failed save keeps the pair on screen with the error, except a 404, which says the pair is no longer proposed.
+Then the page drops the pair, says that nothing was saved, and reads the queue afresh.
+A 404 on a revisited pair also takes it out of the trail and returns to the waiting pair.
 After a save the strip under the pair shows the answer, the category, and each engine's outcome and score, in a live region.
 
 Back reopens an earlier pair with its answer marked, and says first what a change does to the export.

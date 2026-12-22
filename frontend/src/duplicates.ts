@@ -16,9 +16,10 @@ export interface DuplicatesMemory {
   queue: DuplicatePair[];
   trail: Answered[];
   back: number;
+  gone: boolean;
 }
 
-export const EMPTY_MEMORY: DuplicatesMemory = { queue: [], trail: [], back: 0 };
+export const EMPTY_MEMORY: DuplicatesMemory = { queue: [], trail: [], back: 0, gone: false };
 
 export const pairKey = (pair: { first: string; second: string }): string => `${pair.first}:${pair.second}`;
 
@@ -37,9 +38,9 @@ export function refilled(memory: DuplicatesMemory, pairs: readonly DuplicatePair
   return { ...memory, queue: [...held, ...pairs.filter((pair) => !known.has(pairKey(pair)))] };
 }
 
-export const stepForward = (memory: DuplicatesMemory): DuplicatesMemory => ({ ...memory, back: Math.max(0, memory.back - 1) });
+export const stepForward = (memory: DuplicatesMemory): DuplicatesMemory => ({ ...memory, back: Math.max(0, memory.back - 1), gone: false });
 
-export const stepBack = (memory: DuplicatesMemory): DuplicatesMemory => ({ ...memory, back: Math.min(memory.trail.length, memory.back + 1) });
+export const stepBack = (memory: DuplicatesMemory): DuplicatesMemory => ({ ...memory, back: Math.min(memory.trail.length, memory.back + 1), gone: false });
 
 export function answered(memory: DuplicatesMemory, result: DuplicateResult): DuplicatesMemory {
   const key = pairKey(result);
@@ -51,7 +52,14 @@ export function answered(memory: DuplicatesMemory, result: DuplicateResult): Dup
   }
   const pair = memory.queue.find((waiting) => pairKey(waiting) === key);
   if (pair === undefined) return memory;
-  return { ...memory, queue: memory.queue.filter((waiting) => waiting !== pair), trail: [...memory.trail, { pair, result, revised: false }] };
+  return { ...memory, queue: memory.queue.filter((waiting) => waiting !== pair), trail: [...memory.trail, { pair, result, revised: false }], gone: false };
+}
+
+export function dropped(memory: DuplicatesMemory, lost: DuplicatePair): DuplicatesMemory {
+  const key = pairKey(lost);
+  const trail = memory.trail.filter((entry) => pairKey(entry.pair) !== key);
+  if (trail.length < memory.trail.length) return { ...memory, trail, back: 0, gone: true };
+  return { ...memory, queue: [], gone: true };
 }
 
 export interface View {

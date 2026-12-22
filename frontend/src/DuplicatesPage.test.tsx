@@ -13,6 +13,7 @@ interface Server {
   doc: DuplicatesDocument;
   posts: { path: string; body: { first?: string; second?: string; answer?: DuplicateChoice } }[];
   refusal: string | null;
+  unknown: Set<string>;
   gate: Promise<void> | null;
 }
 
@@ -25,6 +26,7 @@ function serve(pairs: number, patch: Partial<DuplicatesDocument> = {}): Server {
     doc: { run: "r1", state: "finished", done: pairs, total: pairs, skipped: {}, error: null, same: 0, different: 0, skip: 0, revised: 0, exportable: 0, waiting: pairs, ...patch },
     posts: [],
     refusal: null,
+    unknown: new Set(),
     gate: null,
   };
   vi.stubGlobal(
@@ -39,6 +41,11 @@ function serve(pairs: number, patch: Partial<DuplicatesDocument> = {}): Server {
           return reply(202, server.doc);
         }
         const answer = () => {
+          if (server.unknown.has(body.first ?? "")) {
+            server.queue = server.queue.filter((item) => !server.unknown.has(item.first));
+            server.doc = { ...server.doc, waiting: server.queue.length };
+            return reply(404, { detail: "That pair is not one the tool proposed" });
+          }
           if (server.refusal !== null) return reply(500, { detail: server.refusal });
           const found = body.answer as DuplicateChoice;
           server.queue = server.queue.filter((item) => item.first !== body.first);
@@ -174,6 +181,44 @@ describe("Duplicates page", () => {
     press("s");
     await shows(2);
     expect(screen.queryByTestId("answer-error")).toBeNull();
+  });
+
+  it("drops a waiting pair the server no longer knows, and moves on without saving", async () => {
+    const server = serve(3);
+    render(<DuplicatesPage externalUrl={null} />);
+    await shows(1);
+    server.unknown = new Set([pair(1).first, pair(2).first]);
+    press("s");
+    await shows(3);
+    expect(strip()).toBe("That pair is no longer proposed, so nothing was saved.");
+    expect(screen.queryByTestId("answer-error")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("count-waiting").textContent).toBe("1"));
+    expect(screen.getByRole("button", { name: /^Back/ }).getAttribute("aria-disabled")).toBe("true");
+    press("s");
+    await waitFor(() => expect(strip()).toContain("Last answer: Same"));
+  });
+
+  it("drops a revisited pair the server no longer knows, and returns to the pair left", async () => {
+    const server = serve(4);
+    render(<DuplicatesPage externalUrl={null} />);
+    await shows(1);
+    press("s");
+    await shows(2);
+    press("d");
+    await shows(3);
+    press("b");
+    await shows(2);
+    press("b");
+    await shows(1);
+    server.unknown = new Set([pair(1).first]);
+    press("d");
+    await shows(3);
+    expect(strip()).toBe("That pair is no longer proposed, so nothing was saved.");
+    expect(screen.queryByTestId("revisit-note")).toBeNull();
+    press("b");
+    await shows(2);
+    expect(strip()).toContain("This pair's answer: Different");
+    expect(screen.getByRole("button", { name: /^Back/ }).getAttribute("aria-disabled")).toBe("true");
   });
 
   it("goes back to an answered pair, warns before a change, and says the pair is then not exported", async () => {

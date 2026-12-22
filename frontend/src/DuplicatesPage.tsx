@@ -6,6 +6,7 @@ import {
   findDuplicates,
   immichLink,
   isAbort,
+  isNotFound,
   messageOf,
   readDuplicateQueue,
   readDuplicates,
@@ -18,6 +19,7 @@ import {
   REFILL_AT,
   answered,
   currentPair,
+  dropped,
   exportBlocked,
   nextPair,
   pairKey,
@@ -273,7 +275,16 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
           change((previous) => answered(previous, result));
           refresh();
         },
-        (failure: unknown) => setSaveError(`Saving the answer failed: ${messageOf(failure)}`),
+        (failure: unknown) => {
+          if (!isNotFound(failure)) {
+            setSaveError(`Saving the answer failed: ${messageOf(failure)}`);
+            return;
+          }
+          // A newer engine or search dropped the pair, so keeping it on screen would hold the user there.
+          change((previous) => dropped(previous, pair));
+          setRetry((previous) => previous + 1);
+          refresh();
+        },
       )
       .finally(() => {
         busyRef.current = false;
@@ -528,7 +539,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
             <Kbd>Z</Kbd>
           </button>
           <div role="status" className="flex flex-wrap gap-x-3 pl-2" data-testid="last-answer">
-            {last !== null && <LastAnswer entry={last} again={entry !== null} />}
+            {memory.gone ? <span>That pair is no longer proposed, so nothing was saved.</span> : last !== null && <LastAnswer entry={last} again={entry !== null} />}
           </div>
         </div>
       </div>
