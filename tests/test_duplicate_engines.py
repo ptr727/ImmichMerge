@@ -3,10 +3,9 @@
 import io
 from collections.abc import Callable
 
-import numpy as np
 import pytest
+import synthetic_images
 from PIL import Image, ImageEnhance
-from synthetic_images import render_scene
 
 from immich_merge.duplicate_engines import (
     CATEGORY_ENGINE,
@@ -21,12 +20,7 @@ SIZE = (640, 480)
 
 
 def textured_scene(seed: int, width: int = SIZE[0], height: int = SIZE[1]) -> Image.Image:
-    """A scene with detail all over it, which matching needs and a flat drawing lacks."""
-    rng = np.random.default_rng(seed)
-    coarse = rng.uniform(38, 218, (height // 12, width // 12, 3)).astype(np.uint8)
-    noise = np.asarray(Image.fromarray(coarse).resize((width, height), Image.Resampling.BICUBIC), np.float32)
-    scene = np.asarray(render_scene(seed, width, height), np.float32)
-    return Image.fromarray((scene + noise - 128).clip(0, 255).astype(np.uint8))
+    return synthetic_images.textured_scene(seed, width, height)
 
 
 def graded(image: Image.Image) -> Image.Image:

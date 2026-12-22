@@ -198,6 +198,7 @@ class Dependencies:
 
     `orientation_reads` is the Orientation tab's owner-scoped database reads, None where the database, Immich, or
     the key is not set. `clip_reads` is the CLIP scan's, under the same rule.
+    `duplicate_reads` is the duplicate search's embeddings, `clip_reads` where it is None.
     `machine_learning` finds and binds the machine-learning service, which production reads from the admin config.
     """
 
@@ -209,6 +210,7 @@ class Dependencies:
     cache_max_bytes: int = CACHE_MAX_BYTES
     orientation_reads: SuspectReads | None = None
     clip_reads: ClipReads | None = None
+    duplicate_reads: ClipReads | None = None
     machine_learning: MachineLearningConnect | None = None
 
 
@@ -789,11 +791,12 @@ def create_app(deps: Dependencies) -> FastAPI:
         clip=clip,
     )
 
+    embeddings = deps.duplicate_reads or deps.clip_reads
     duplicates = Duplicates(
         deps.env.config_dir,
         None
-        if deps.orientation_reads is None or deps.clip_reads is None
-        else DuplicateEnvironment(deps.clip_reads, deps.orientation_reads, immich_client),
+        if deps.orientation_reads is None or embeddings is None
+        else DuplicateEnvironment(embeddings, deps.orientation_reads, immich_client),
         _unconfigured_reason(deps.env),
     )
 

@@ -154,3 +154,12 @@ def render_scene(seed: int, width: int, height: int) -> Image.Image:
         shade = int(rng.integers(0, 60))
         draw.ellipse((x, y, x + side, y + side * 0.6), fill=(shade, shade, shade + 30))
     return image
+
+
+def textured_scene(seed: int, width: int, height: int) -> Image.Image:
+    """A scene with detail all over it, which matching needs and a flat drawing lacks."""
+    rng = np.random.default_rng(seed)
+    coarse = rng.uniform(38, 218, (height // 12, width // 12, 3)).astype(np.uint8)
+    noise = np.asarray(Image.fromarray(coarse).resize((width, height), Image.Resampling.BICUBIC), np.float32)
+    scene = np.asarray(render_scene(seed, width, height), np.float32)
+    return Image.fromarray((scene + noise - 128).clip(0, 255).astype(np.uint8))

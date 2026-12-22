@@ -52,7 +52,7 @@ from immich_merge.immich_schema import SMART_SEARCH_GRANTED, SMART_SEARCH_MISSIN
 from immich_merge.media import decode_rgb
 from immich_merge.orientation import DuplicateImage, ReadFailedError, SuspectError, SuspectReads
 from immich_merge.postgres_source import EmbeddingChunk
-from immich_merge.state import DuplicatePair
+from immich_merge.state import DuplicateAnswer, DuplicatePair
 
 ANSWER_SKIP = "skip"
 ANSWERS = (ANSWER_SAME, ANSWER_DIFFERENT, ANSWER_SKIP)
@@ -210,6 +210,11 @@ def _category(answer: str, pair: DuplicatePair) -> str | None:
     return pair_category(answer, None if measured is None else measured["measures"], pair.first_size, pair.second_size)
 
 
+def _exported(held: DuplicateAnswer) -> bool:
+    """Whether the export holds the answer, which a skipped or a revised one is not."""
+    return not held.revised and held.answer != ANSWER_SKIP
+
+
 def _stratum(pair: DuplicatePair) -> int:
     """The queue's strata: the engines disagree, any is unsure, all say same, all say different."""
     outcomes = {verdict["outcome"] for verdict in json.loads(pair.verdicts_json).values()}
@@ -280,7 +285,10 @@ class Duplicates:
         self._closed = False
 
     def document(self) -> dict[str, Any]:
-        """`{run, state, done, total, skipped, error, same, different, skip, revised, waiting}`."""
+        """`{run, state, done, total, skipped, error, same, different, skip, revised, exportable, waiting}`.
+
+        `exportable` counts the answers the export would hold, which the other counts cannot give.
+        """
         with self._guard:
             progress = self._progress
             document: dict[str, Any] = {
@@ -295,6 +303,7 @@ class Duplicates:
         answers = [held.answer for held in answered]
         document.update({answer: answers.count(answer) for answer in ANSWERS})
         document["revised"] = sum(held.revised for held in answered)
+        document["exportable"] = sum(map(_exported, answered))
         pairs = state.duplicate_pairs(self._config_dir, engine_key(self._engines))
         document["waiting"] = sum(answer is None for _, answer in pairs)
         return document
@@ -389,7 +398,7 @@ class Duplicates:
         lines = [
             json.dumps({"first": held.pair.first, "second": held.pair.second, "category": category})
             for held in state.duplicate_answers(self._config_dir)
-            if not held.revised and (category := _category(held.answer, held.pair)) is not None
+            if _exported(held) and (category := _category(held.answer, held.pair)) is not None
         ]
         return "".join(f"{line}\n" for line in lines)
 
