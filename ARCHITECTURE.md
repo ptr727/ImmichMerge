@@ -2981,7 +2981,7 @@ No cutoff is validated on pairs labeled independently of the engine.
 | Engine | How it judges | `same` | `different` |
 | --- | --- | --- | --- |
 | `signature` | The correlation of two 32 pixel gray squares at their best quarter turn | 0.98 or more | Below 0.90 |
-| `alignment` | SIFT details matched, the second picture laid over the first, and the two compared tile by tile | 30 or more inliers, 5th percentile tile above 0.9, and median above 0.97 | Fewer than 30 inliers, or 5th percentile tile below 0.5 |
+| `alignment` | SIFT details matched, one picture laid over the other, and the two compared tile by tile | 30 or more inliers, 5th percentile tile above 0.9, and median above 0.97 | Fewer than 30 inliers, or 5th percentile tile below 0.5 |
 
 The alignment engine shrinks each preview to 1000 pixels on its longer side.
 It matches details on gray equalized by CLAHE, clip 3 and an 8 by 8 grid, which is used for matching only.

@@ -101,13 +101,9 @@ def pair_key(one: str, other: str) -> PairKey:
     return (one, other) if one < other else (other, one)
 
 
-def hash_order(key: PairKey, seed: int = 0) -> bytes:
-    """A repeatable shuffle of pairs, which follows neither the ids nor the scores."""
-    return hashlib.sha256(f"{seed} {key[0]} {key[1]}".encode()).digest()
-
-
-def _member_order(asset_id: str, seed: int) -> bytes:
-    return hashlib.sha256(f"{seed} {asset_id}".encode()).digest()
+def hash_order(*ids: str, seed: int = 0) -> bytes:
+    """A repeatable shuffle of photos or pairs, which follows neither the ids nor the scores."""
+    return hashlib.sha256(" ".join((str(seed), *ids)).encode()).digest()
 
 
 def group_pairs(images: Iterable[DuplicateImage], known: Collection[PairKey], seed: int) -> list[PairKey]:
@@ -118,10 +114,10 @@ def group_pairs(images: Iterable[DuplicateImage], known: Collection[PairKey], se
     """
     found: list[PairKey] = []
     for _, members in itertools.groupby(images, key=lambda image: image.duplicate_id):
-        ids = sorted((image.asset_id for image in members), key=lambda asset_id: _member_order(asset_id, seed))
+        ids = sorted((image.asset_id for image in members), key=lambda asset_id: hash_order(asset_id, seed=seed))
         unknown = (key for one, other in itertools.pairwise(ids) if (key := pair_key(one, other)) not in known)
         found.extend(itertools.islice(unknown, GROUP_PAIR_CAP))
-    return sorted(set(found), key=lambda key: hash_order(key, seed))
+    return sorted(set(found), key=lambda key: hash_order(*key, seed=seed))
 
 
 def neighbor_pairs(
@@ -183,7 +179,7 @@ def band_pairs(scored: Mapping[PairKey, float], total: int, seed: int) -> list[P
     return [
         key
         for band, count in zip(bands, taken, strict=True)
-        for key in sorted(band, key=lambda key: hash_order(key, seed))[:count]
+        for key in sorted(band, key=lambda key: hash_order(*key, seed=seed))[:count]
     ]
 
 
@@ -233,7 +229,7 @@ def queue_order(pairs: Iterable[tuple[DuplicatePair, str | None]]) -> list[Dupli
     for pair, answer in pairs:
         strata[_stratum(pair)].append((pair, answer))
     for stratum in strata:
-        stratum.sort(key=lambda entry: hash_order((entry[0].first, entry[0].second)))
+        stratum.sort(key=lambda entry: hash_order(entry[0].first, entry[0].second))
     return [
         entry[0] for turn in itertools.zip_longest(*strata) for entry in turn if entry is not None and entry[1] is None
     ]
