@@ -12,12 +12,13 @@ from typing import Any
 import numpy as np
 import pytest
 import stub_server
+from fake_reads import FakeReads
 from fastapi.testclient import TestClient
 from numpy.typing import NDArray
 from PIL import Image
 from stub_immich import KeyRecord, StubAsset, StubImmich
 from support import KEY, make_env, wait_for
-from test_clip_scan import FakeImages, FakeReads, asset_id, png
+from test_clip_scan import FakeImages, asset_id, png
 from test_duplicate_engines import graded, textured_scene
 
 from immich_merge import duplicates, state
@@ -68,21 +69,6 @@ class FakeEngine:
         return Verdict(self.outcome, 0.5, None, {"inliers": 0.0, "tiles": 0.0})
 
 
-class SeededReads(FakeReads):
-    def __init__(self, stored: dict[str, NDArray[np.float32]]) -> None:
-        super().__init__(stored)
-        self.seeds: list[int | str] = []
-
-    def sample(self, size: int, seed: int | str = 0) -> list[str]:
-        self.seeds.append(seed)
-        return super().sample(size, seed)
-
-    def read(self, asset_ids: Sequence[str]) -> EmbeddingChunk:
-        if not any(asset in self.stored for asset in asset_ids):
-            return EmbeddingChunk([], np.zeros((0, 0), dtype=np.float32))
-        return super().read(asset_ids)
-
-
 PREVIEW = png(textured_scene(1, 64, 48))
 
 
@@ -102,7 +88,7 @@ class Library:
         held = groups or {}
         self.config_dir = config_dir
         open_state(config_dir).close()
-        self.reads = SeededReads(dict(vectors))
+        self.reads = FakeReads(dict(vectors))
         self.stub = StubImmich(
             assets={asset: StubAsset(size=(64, 48), duplicate_id=held.get(asset)) for asset in vectors}
         )
@@ -332,14 +318,22 @@ def stored_pair(n: int, outcomes: tuple[str, str]) -> DuplicatePair:
 STRATA = [("same", "different"), ("unsure", "same"), ("same", "same"), ("different", "different")]
 
 
-def test_the_queue_takes_one_stratum_after_another_and_answering_keeps_the_order() -> None:
+def test_the_queue_takes_each_stratum_once_a_round_and_answering_keeps_the_order() -> None:
     pairs = [stored_pair(n, STRATA[n % 4]) for n in range(12)]
     waiting: list[tuple[DuplicatePair, str | None]] = [(pair, None) for pair in pairs]
     order = duplicates.queue_order(waiting)
-    strata = [STRATA.index(STRATA[pairs.index(pair) % 4]) for pair in order]
-    assert strata == [0, 1, 2, 3] * 3
+    strata = [pairs.index(pair) % 4 for pair in order]
+    assert [sorted(strata[start : start + 4]) for start in range(0, 12, 4)] == [[0, 1, 2, 3]] * 3
+    assert duplicates.queue_order(list(reversed(waiting))) == order
     answered = [(pair, "same" if pair == order[0] else None) for pair in pairs]
     assert duplicates.queue_order(answered) == order[1:]
+
+
+def test_a_pairs_place_in_its_round_does_not_tell_its_stratum() -> None:
+    pairs = [stored_pair(n, STRATA[n % 4]) for n in range(160)]
+    order = duplicates.queue_order([(pair, None) for pair in pairs])
+    strata = [pairs.index(pair) % 4 for pair in order]
+    assert [set(strata[place::4]) for place in range(4)] == [{0, 1, 2, 3}] * 4
 
 
 def test_the_export_holds_each_answer_but_a_skip_and_the_benchmark_reads_it(
@@ -418,7 +412,7 @@ def test_migration_upgrades_a_database_one_version_behind(tmp_path: Path) -> Non
     assert [state.take_duplicate_seed(tmp_path) for _ in range(3)] == [0, 1, 2]
 
 
-def make_client(tmp_path: Path, stub: StubImmich, reads: SeededReads) -> TestClient:
+def make_client(tmp_path: Path, stub: StubImmich, reads: FakeReads) -> TestClient:
     environment = make_env(tmp_path)
     transport = stub.transport()
     return TestClient(
@@ -436,14 +430,14 @@ def make_client(tmp_path: Path, stub: StubImmich, reads: SeededReads) -> TestCli
     )
 
 
-def stub_with_a_copy() -> tuple[StubImmich, SeededReads]:
+def stub_with_a_copy() -> tuple[StubImmich, FakeReads]:
     """A scene, its graded copy, and another scene, the first two with near vectors."""
     pictures = [textured_scene(1), graded(textured_scene(1)), textured_scene(2)]
     stub = StubImmich(
         assets={asset_id(n): StubAsset(size=picture.size, picture=picture) for n, picture in enumerate(pictures, 1)}
     )
     stub.keys[KEY] = KeyRecord(["all"], admin=False)
-    reads = SeededReads({**twins([0.95]), asset_id(3): unit((9, 1.0))})
+    reads = FakeReads({**twins([0.95]), asset_id(3): unit((9, 1.0))})
     return stub, reads
 
 
@@ -521,7 +515,6 @@ def test_the_stub_library_proposes_pairs_on_which_the_engines_disagree(tmp_path:
         for pair, _ in state.duplicate_pairs(tmp_path, duplicates.engine_key(ENGINES))
     }
     names = [(stub_server.duplicate_asset(n), stub_server.duplicate_asset(n + 1)) for n in (1, 3, 5, 7)]
-    print(outcomes)
     assert [outcomes[name] for name in names] == [
         {"signature": "same", "alignment": "same"},
         {"signature": "different", "alignment": "same"},

@@ -71,6 +71,8 @@ STREAM_CHUNK = 1000
 """A chunk's similarities to every query are held at once, so it is what bounds the memory of the search."""
 CLIP_BANDS = (0.85, 0.90, 0.93, 0.96)
 """The lower edge of each band of CLIP cosine. A neighbor under the first is not a candidate."""
+ROUND_SEED = 1
+"""Shuffles a round of the queue apart from the order within a stratum, which takes seed 0."""
 
 PairKey = tuple[str, str]
 Checkpoint = Callable[[], None]
@@ -226,18 +228,25 @@ def _stratum(pair: DuplicatePair) -> int:
 
 
 def queue_order(pairs: Iterable[tuple[DuplicatePair, str | None]]) -> list[DuplicatePair]:
-    """The waiting pairs, one stratum after another in turn, so the queue is a mix and not a list of likely copies.
+    """The waiting pairs, one of each stratum a round, so the queue is a mix and not a list of likely copies.
 
-    An answered pair keeps its place in the rotation, so answering one does not restart the turn at the first stratum.
+    The order within a round is shuffled apart from the order within a stratum.
+    So a pair's place does not tell its stratum, which the verdicts shown after each answer would otherwise teach.
+    An answered pair keeps its place in its round, so answering one does not move those waiting.
     """
     strata: list[list[tuple[DuplicatePair, str | None]]] = [[], [], [], []]
     for pair, answer in pairs:
         strata[_stratum(pair)].append((pair, answer))
     for stratum in strata:
         stratum.sort(key=lambda entry: hash_order(entry[0].first, entry[0].second))
-    return [
-        entry[0] for turn in itertools.zip_longest(*strata) for entry in turn if entry is not None and entry[1] is None
-    ]
+    rounds = (
+        sorted(
+            (entry for entry in turn if entry is not None),
+            key=lambda entry: hash_order(entry[0].first, entry[0].second, seed=ROUND_SEED),
+        )
+        for turn in itertools.zip_longest(*strata)
+    )
+    return [pair for pair, answer in itertools.chain.from_iterable(rounds) if answer is None]
 
 
 class _StoppedError(Exception):

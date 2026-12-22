@@ -8,7 +8,6 @@ The asset edit, asset job, and smart search routes follow v4.0.0-rc.1.
 """
 
 import copy
-import hashlib
 import io
 import json
 import re
@@ -23,6 +22,7 @@ from typing import Any, cast
 
 import httpx
 import numpy as np
+from fake_reads import FakeReads
 from numpy.typing import NDArray
 from PIL import Image
 from synthetic import Corpus
@@ -37,10 +37,8 @@ from immich_merge.face_store import (
     PersonRecord,
     faces_by_person,
 )
-from immich_merge.immich_schema import SMART_SEARCH_GRANTED
 from immich_merge.media import orientation_transpose, original_size
 from immich_merge.orientation import AssetFace, DuplicateImage, ReadFailedError, SuspectSession
-from immich_merge.postgres_source import EmbeddingChunk
 
 # The key owner's id, a UUID as Immich's are.
 STUB_USER_ID = "0c0c0c0c-0c0c-4c0c-8c0c-0c0c0c0c0c0c"
@@ -338,38 +336,6 @@ class _StubSuspectReads:
         yield _StubSuspectSession(self._stub)
 
 
-class _StubClipReads:
-    """The stored embeddings of the assets in `embeddings`, answered as the Postgres reads answer them."""
-
-    def __init__(self, stub: StubImmich) -> None:
-        self._stub = stub
-
-    def smart_search_state(self) -> str:
-        return SMART_SEARCH_GRANTED
-
-    def count(self) -> int:
-        return len(self._stub.embeddings)
-
-    def edited(self, asset_ids: Sequence[str]) -> set[str]:
-        return {asset_id for asset_id in asset_ids if (asset := self._stub.assets.get(asset_id)) and asset.edits}
-
-    def sample(self, size: int, seed: int | str = 0) -> list[str]:
-        return sorted(
-            self._stub.embeddings, key=lambda asset_id: hashlib.sha256(f"{seed}{asset_id}".encode()).digest()
-        )[:size]
-
-    def read(self, asset_ids: Sequence[str]) -> EmbeddingChunk:
-        ids = [asset_id for asset_id in asset_ids if asset_id in self._stub.embeddings]
-        if not ids:
-            return EmbeddingChunk([], np.zeros((0, 0), dtype=np.float32))
-        return EmbeddingChunk(ids, np.stack([self._stub.embeddings[asset_id] for asset_id in ids]))
-
-    def stream(self, rows: int) -> Generator[EmbeddingChunk]:
-        ids = sorted(self._stub.embeddings)
-        for start in range(0, len(ids), rows):
-            yield self.read(ids[start : start + rows])
-
-
 class HeldSource:
     """A `FaceSource` whose face load waits for `release`, for at most five seconds.
 
@@ -497,9 +463,9 @@ class StubImmich:
         """The Orientation tab's owner-scoped database reads over `assets`."""
         return _StubSuspectReads(self)
 
-    def clip_reads(self) -> _StubClipReads:
+    def clip_reads(self) -> FakeReads:
         """The stored embedding reads over `embeddings`."""
-        return _StubClipReads(self)
+        return FakeReads(self.embeddings)
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handle)
