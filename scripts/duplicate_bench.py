@@ -549,6 +549,9 @@ def run(args: argparse.Namespace) -> int:
         print(f"Pairs, {category}: {listed} listed, {used} used", file=sys.stderr)
     if args.scores:
         write_scores(args.scores, rows, models)
+    if not any(row.pair.category == CONTROL for row in rows):
+        print("No control pair was usable, so there is no cutoff to set and no report", file=sys.stderr)
+        return 1
     report = render(rows, models)
     if args.out:
         write_report(args.out, report)

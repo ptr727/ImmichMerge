@@ -400,9 +400,8 @@ def test_few_pairs_are_said_without_the_number(
     assert "| resized | n/a | n/a | n/a |" in text
 
 
-def test_a_run_writes_rates_to_the_report_ids_to_the_scores_and_counts_to_stderr(
-    bench: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def fake_library(bench: ModuleType, monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """Stand in for Immich and its database, holding assets 0 to 3, and return the record of the client's closing."""
     monkeypatch.setenv("IMMICH_URL", "http://immich.example")
     monkeypatch.setenv("IMMICH_API_KEY", "synthetic")
     monkeypatch.setenv("DATABASE_URL", "postgresql://db.example/immich")
@@ -424,6 +423,32 @@ def test_a_run_writes_rates_to_the_report_ids_to_the_scores_and_counts_to_stderr
         return EmbeddingChunk(list(ids), np.stack([np.eye(8, dtype=np.float32)[uuid.UUID(i).int] for i in ids]))
 
     monkeypatch.setattr(bench, "SmartSearchReads", lambda _url, _owner: SimpleNamespace(read=read))
+    return closed
+
+
+def test_a_run_with_no_usable_control_exits_1_with_the_scores_and_no_report(
+    bench: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_library(bench, monkeypatch)
+    pairs = tmp_path / "pairs.jsonl"
+    pairs.write_text(
+        f"{line(asset(0), asset(1), 'resized')}\n{line(asset(2), asset(4), 'control')}\n", encoding="utf-8"
+    )
+    out, table = tmp_path / "report.md", tmp_path / "scores.csv"
+    args = ["--pairs", str(pairs), "--out", str(out), "--scores", str(table)]
+    assert bench.run(bench.build_parser().parse_args(args)) == 1
+    assert "No control pair was usable" in capsys.readouterr().err
+    assert not out.exists()
+    with table.open(encoding="utf-8", newline="") as handle:
+        assert [one["category"] for one in csv.DictReader(handle)] == ["resized"]
+    assert bench.run(bench.build_parser().parse_args(["--pairs", str(pairs)])) == 1
+    assert capsys.readouterr().out == ""
+
+
+def test_a_run_writes_rates_to_the_report_ids_to_the_scores_and_counts_to_stderr(
+    bench: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    closed = fake_library(bench, monkeypatch)
     pairs = tmp_path / "pairs.jsonl"
     pairs.write_text(
         "\n".join(
