@@ -4,7 +4,7 @@ name: Test Immich Tier 2 action
 # The driver scripts/tier2.py starts a Compose project of its own for each version and minimum-faces setting and removes it afterwards.
 # The runner is discarded after the run, so the driver's own teardown is the only cleanup this workflow needs.
 # It never runs on push or pull request, since each run downloads the machine learning models and takes minutes.
-# Section 8 "Tier 2" of docs/DESIGN.md describes the procedure and the version matrix.
+# Section 8 "Tier 2" of ARCHITECTURE.md describes the procedure and the version matrix.
 on:
   workflow_dispatch:
   schedule:

@@ -87,7 +87,7 @@ Never point a test or a review at a live Immich library, since the tool can merg
 
 ### Add a Tested Immich Version
 
-The "Running the harness" list in `docs/DESIGN.md` section 8 names the files a new version's entry touches.
+The "Running the harness" list in `ARCHITECTURE.md` section 8 names the files a new version's entry touches.
 An entry in `tests/tier2/versions.json` is keyed by the version name without the `v`, the PostgreSQL 14 twin below excepted.
 It also carries its `tag` and the `reported` version its server reports.
 A release candidate reports the version it leads to, so `4.0.0-rc.3` reports `4.0.0`.
@@ -101,7 +101,7 @@ Update the tested versions in the README's Release Notes and Requirements sectio
 ### Change the Read-Only Role's Grants
 
 The role's `GRANT SELECT` line names every table the tool reads.
-README Setup step 1 and the Security part of `docs/DESIGN.md` section 5 each hold a copy.
+README Setup step 1 and the Security part of `ARCHITECTURE.md` section 5 each hold a copy.
 A long-lived test Immich creates its role from a copy of its own, maintained outside this repository, and nothing compares the lists.
 So a change that reads a new table takes these steps, in order:
 
@@ -204,7 +204,7 @@ Each script and `frontend/e2e/run.sh` lists its options with `--help`.
 - `scripts/` holds the Tier 2 driver, the corpus fetch, the candidate benchmark, the CLIP spike, the duplicate photo benchmark, and the turn classifier training.
 - `Docker/` holds the Dockerfile, the example `compose.yml`, and the Docker Hub README.
 - `DOMAIN.md` holds the research, its methods, and its results, and a new experiment's result goes there.
-- `docs/DESIGN.md` is the design, and the README's Configuration section documents the tool's configuration.
+- `ARCHITECTURE.md` holds the design and its decisions, and the README's Configuration section documents the tool's configuration.
 
 ### Trusted and Untrusted Inputs
 

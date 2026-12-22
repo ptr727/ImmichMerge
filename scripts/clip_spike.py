@@ -9,7 +9,7 @@ Environment, read as the tool itself reads it:
   IMMICHMERGE_ML_URL replaces the machine-learning URLs of the admin config.
 
 `--classifier` also scores a classifier file `scripts/turn_classifier.py train` wrote, on the same held-out photos.
-The report then compares it with the one trained on the library, against the match bar of `docs/DESIGN.md` section 14.
+The report then compares it with the one trained on the library, against the match bar of `ARCHITECTURE.md` section 14.
 
 The Markdown report holds aggregates only, so it can be pasted into docs. Errors on stderr may name a URL.
 """

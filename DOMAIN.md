@@ -2,7 +2,7 @@
 
 This document records the science behind ImmichMerge: what was asked, how it was tested, what was found, and what was rejected.
 It explains why the tool works the way it does, and it keeps past results available for comparison.
-The [design document][design] is the specification, and it holds the full detail behind many of the results here.
+The [architecture document][architecture] is the specification, and it holds the full detail behind many of the results here.
 
 ## Table of Contents <!-- omit from toc -->
 
@@ -66,7 +66,7 @@ So ImmichMerge assumes a strict distance, and makes merging the splits fast and 
 
 ### Existing Tools
 
-These findings come from reading each tool's source and documentation, and the design document's [survey][design-survey] holds the full list.
+These findings come from reading each tool's source and documentation, and the architecture document's [survey][architecture-survey] holds the full list.
 
 - **Immich's merge view** allows a few people per merge, and ranks by one face per person.
 - **immich-power-tools** compares one face of the source person, and returns 12 matches that are not sorted by distance.
@@ -120,7 +120,7 @@ On synthetic data, with 348,000 faces on a 64-core host:
 - **More exemplars did not help.** With 1,024 of them the first pass took about 9 s and skipped nothing more.
 
 The whole result goes to the browser once, so moving the slider needs no new search.
-`scripts/bench_candidates.py` repeats the measurement, and the design document's [Candidate Engine][design-candidate] holds the detail.
+`scripts/bench_candidates.py` repeats the measurement, and the architecture document's [Candidate Engine][architecture-candidate] holds the detail.
 
 ### Grouping Unnamed People
 
@@ -143,7 +143,7 @@ Two methods were compared on synthetic data, where every face's true identity is
 - **The default limit is 0.30**, where both methods were exact on this data.
 - **The limit stops at 0.5**, since at 0.60 both methods merged look-alikes.
 
-The design document's [Groups of Unnamed People][design-groups] holds the method and its cost.
+The architecture document's [Groups of Unnamed People][architecture-groups] holds the method and its cost.
 
 ### Limits of the People Research
 
@@ -211,7 +211,7 @@ The bar for shipping one was fixed before the test, so the result could not move
 - It covered one CLIP model on one library.
 - Ready-made rotation models have not been compared yet, and [issue 311][issue-311] tracks that.
 
-The design document's [CLIP Detector][design-clip] and [Shipped Classifiers][design-shipped] hold the full method and results.
+The architecture document's [CLIP Detector][architecture-clip] and [Shipped Classifiers][architecture-shipped] hold the full method and results.
 
 ## Finding Duplicate Photos
 
@@ -393,12 +393,12 @@ Keep a result that a later one replaces, and say what replaced it.
 
 <!-- Repo -->
 
-[design]: ./docs/DESIGN.md
-[design-candidate]: ./docs/DESIGN.md#candidate-engine
-[design-clip]: ./docs/DESIGN.md#clip-detector
-[design-groups]: ./docs/DESIGN.md#groups-of-unnamed-people
-[design-shipped]: ./docs/DESIGN.md#shipped-classifiers
-[design-survey]: ./docs/DESIGN.md#existing-tools-surveyed
+[architecture]: ./ARCHITECTURE.md
+[architecture-candidate]: ./ARCHITECTURE.md#candidate-engine
+[architecture-clip]: ./ARCHITECTURE.md#clip-detector
+[architecture-groups]: ./ARCHITECTURE.md#groups-of-unnamed-people
+[architecture-shipped]: ./ARCHITECTURE.md#shipped-classifiers
+[architecture-survey]: ./ARCHITECTURE.md#existing-tools-surveyed
 [operations-tools]: ./OPERATIONS.md#tool-usage
 
 <!-- External -->

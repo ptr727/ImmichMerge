@@ -436,7 +436,7 @@ export type ActiveRun = MergeRun | UndoRun | OrientationRun | HeldRun;
 
 export type OtherRun = Exclude<ActiveRun, MergeRun>;
 
-// The Orientation tab (docs/DESIGN.md section 14).
+// The Orientation tab (ARCHITECTURE.md section 14).
 export type SuspectSource = "duplicates" | "clip" | "import" | "search" | "flag";
 export type SuspectStatus = "pending" | "dismissed" | "fixed" | "partner fixed";
 export type FaceFilter = "any" | "at-most-one" | "none";
