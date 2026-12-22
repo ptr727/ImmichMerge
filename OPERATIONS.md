@@ -203,6 +203,7 @@ Each script and `frontend/e2e/run.sh` lists its options with `--help`.
 - `frontend/e2e/` holds the Playwright specs and `run.sh`.
 - `scripts/` holds the Tier 2 driver, the corpus fetch, the candidate benchmark, the CLIP spike, the duplicate photo benchmark, and the turn classifier training.
 - `Docker/` holds the Dockerfile, the example `compose.yml`, and the Docker Hub README.
+- `DOMAIN.md` holds the research, its methods, and its results, and a new experiment's result goes there.
 - `docs/DESIGN.md` is the design, and the README's Configuration section documents the tool's configuration.
 
 ### Trusted and Untrusted Inputs

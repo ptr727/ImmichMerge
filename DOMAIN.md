@@ -1,0 +1,394 @@
+# ImmichMerge Domain Knowledge <!-- omit from toc -->
+
+This document records the science behind ImmichMerge: what was asked, how it was tested, what was found, and what was rejected.
+It explains why the tool works the way it does, and it keeps past results available for comparison.
+The [design document][design] is the specification, and it holds the full detail behind many of the results here.
+
+## Table of Contents <!-- omit from toc -->
+
+- [How to Read the Evidence](#how-to-read-the-evidence)
+- [Merging People](#merging-people)
+  - [The Problem](#the-problem)
+  - [Existing Tools](#existing-tools)
+  - [Comparing Two People](#comparing-two-people)
+  - [Searching Without Approximation](#searching-without-approximation)
+  - [Grouping Unnamed People](#grouping-unnamed-people)
+  - [Limits of the People Research](#limits-of-the-people-research)
+- [Finding Sideways Photos](#finding-sideways-photos)
+  - [The Detector](#the-detector)
+  - [A Classifier Trained on Public Photos](#a-classifier-trained-on-public-photos)
+  - [Limits of the Orientation Research](#limits-of-the-orientation-research)
+- [Finding Duplicate Photos](#finding-duplicate-photos)
+  - [What Counts as a Copy](#what-counts-as-a-copy)
+  - [What an Existing Tool Showed](#what-an-existing-tool-showed)
+  - [The Methods Compared](#the-methods-compared)
+  - [How the Pairs Were Labeled](#how-the-pairs-were-labeled)
+  - [Results](#results)
+  - [Running the Models](#running-the-models)
+  - [A Direction Not Yet Tested](#a-direction-not-yet-tested)
+  - [Limits of the Duplicate Research](#limits-of-the-duplicate-research)
+- [Tried and Not Used](#tried-and-not-used)
+- [Open Questions](#open-questions)
+- [Repeating the Experiments](#repeating-the-experiments)
+
+## How to Read the Evidence
+
+Each result here rests on one of these kinds of evidence, and the text says which.
+
+| Evidence | What it can show | What it cannot show |
+| --- | --- | --- |
+| Source reading | What Immich or another tool does, at the version read | How often it matters in practice |
+| Synthetic data | Whether an algorithm is correct, since every true answer is known | Accuracy on real photos |
+| Public photos | A result anyone can repeat | How one user's own library behaves |
+| A copy of a real library | Behavior on real photos | A general figure, since it is one library |
+| Judgment | A choice where no measurement decides | Anything beyond the reason given |
+
+These rules apply to every experiment.
+
+- **Measure before building.** A script measures a new detector before the feature that needs it is built.
+- **Read only.** An experiment writes nothing to Immich, and it runs against a disposable copy, never a live library.
+- **Publish rates, not contents.** A result from a real library enters this repository only as an aggregate, with no photo, name, path, or id.
+- **Prefer precision to recall.** A missed match leaves work for later, and a wrong match can cause a bad merge.
+- **Keep a person in the loop.** The tool proposes and the user decides, so a measured rate sets what is shown and never replaces the review.
+- **State what was not measured.** Each section ends with its limits.
+
+## Merging People
+
+### The Problem
+
+Immich turns each detected face into a vector of 512 numbers, and it groups faces whose vectors are close.
+The cosine distance between two vectors says how alike the faces are, and a smaller distance means more alike.
+
+A strict maximum distance, such as 0.3, rarely mixes two people.
+The cost is that it splits one real person into many Immich people.
+A loose maximum makes fewer splits and more mixed people, which are harder to repair.
+So ImmichMerge assumes a strict distance, and makes merging the splits fast and safe.
+
+### Existing Tools
+
+These findings come from reading each tool's source and documentation, and the design document's [survey][design-survey] holds the full list.
+
+- **Immich's merge view** allows a few people per merge, and ranks by one face per person.
+- **immich-power-tools** compares one face of the source person, and returns 12 matches that are not sorted by distance.
+- **Other face tools** lacked a candidate search by distance, a full view of the photo, or both.
+
+None offered every candidate at a chosen distance, checked against the real photo, and merged in one action.
+
+### Comparing Two People
+
+**Question:** what is the distance between two people who each have many faces?
+
+| Method | Result |
+| --- | --- |
+| Average each person's faces into one vector | Rejected. One average fails for a person whose photos span decades |
+| Compare one representative face | Rejected. This is the weakness found in the existing tools |
+| Take the closest pair of faces | Chosen. It is the test Immich's own recognition applies |
+
+With the closest pair, a candidate under Immich's limit is one that Immich would have joined, had its approximate search not missed it.
+The slider then means the same as Immich's own setting, so the tool shows the distance and never a percentage.
+
+One close pair can still mislead, so each candidate also carries evidence that does not come from the distance.
+
+- **Shared photos:** one person rarely appears twice in a photo, so a shared photo warns of two different people.
+- **Matching faces:** the number of the candidate's faces within the distance.
+- **Known companions:** the named people who appear in the candidate's photos.
+
+### Searching Without Approximation
+
+**Question:** can an exact search be fast enough for a person with tens of thousands of faces?
+
+An approximate index can miss matches, and missed matches are what the tool exists to find.
+So the search compares every face, and it skips work only where the result cannot change.
+
+For a large person, the search picks up to 256 spread-out faces as exemplars and records the radius each one covers.
+Cosine distance does not obey the triangle inequality.
+The bound therefore uses the Euclidean distance between unit vectors, which is `sqrt(2d)` for a cosine distance `d`.
+A face that cannot be within the limit is skipped, and every remaining face is compared exactly.
+
+On synthetic data, with 348,000 faces on a 64-core host:
+
+| Faces of the chosen person | Distance limit | Seconds |
+| --- | --- | --- |
+| 1,934 | 0.3 | 0.6 to 1.0 |
+| 1,934 | 0.6 | 0.9 to 1.0 |
+| 35,030 | 0.3 | 1.5 to 2.6 |
+| 35,030 | 0.6 | 13.5 to 18.6 |
+
+- **The saving comes at strict limits.** At 0.6, nearly every face remains after the first pass.
+- **More exemplars did not help.** With 1,024 of them the first pass took about 9 s and skipped nothing more.
+
+The whole result goes to the browser once, so moving the slider needs no new search.
+`scripts/bench_candidates.py` repeats the measurement, and the design document's [Candidate Engine][design-candidate] holds the detail.
+
+### Grouping Unnamed People
+
+**Question:** how can the tool find splits of a person nobody has named, with no person to start from?
+
+Two methods were compared on synthetic data, where every face's true identity is known.
+
+- **Single linkage:** two people share a group when a chain of close pairs joins them.
+- **Majority:** a person joins a group only when it is close to more than half of the members so far.
+
+| Distance limit | Method | Precision | Recall | Mixed groups |
+| --- | --- | --- | --- | --- |
+| 0.30 | Majority | 1.000 | 1.000 | 0 |
+| 0.30 | Single linkage | 1.000 | 1.000 | 0 |
+| 0.45 | Majority | 0.908 | 0.959 | 11 |
+| 0.45 | Single linkage | 0.722 | 1.000 | 15 |
+
+- **Single linkage chains look-alikes.** At 0.45, one person close to two others pulls strangers into one group.
+- **Majority is the default**, since it makes far fewer wrong pairs for a small loss of recall.
+- **The default limit is 0.30**, where both methods were exact on this data.
+- **The limit stops at 0.5**, since at 0.60 both methods merged look-alikes.
+
+The design document's [Groups of Unnamed People][design-groups] holds the method and its cost.
+
+### Limits of the People Research
+
+- The grouping figures come from generated vectors, so they compare the methods and do not predict accuracy on real faces.
+- No published measurement says how often a candidate at a given distance is the same real person.
+- The user's review is therefore a required step, and not a formality.
+
+## Finding Sideways Photos
+
+A sideways photo hides faces from detection, and it hides a copy from duplicate search.
+So orientation is fixed before people or photos are merged.
+
+### The Detector
+
+**Question:** can the image vectors Immich already stores show that a photo is sideways?
+
+Immich stores one CLIP vector per photo for its smart search.
+A small linear classifier on those vectors predicts the turn, which needs no new model in the image.
+It works in two stages, since one vector alone is a weak signal.
+
+1. Score every stored vector, and keep the photos that look turned.
+2. Encode each of those at all four quarter turns, and let the four answers choose the turn.
+
+On a copy of one real library, with photos turned on purpose:
+
+| Measure | Result |
+| --- | --- |
+| Right turn from one image, where chance is 25% | 70.3% |
+| Right turn from all four turns compared | 98.5% |
+| Turned photos kept by the first stage | 95.1% |
+| Upright photos kept by the first stage | 4.0% |
+
+**Comparing all four turns is what makes the detector usable.**
+Wrong proposals also had low confidence, with a median of 0.457 against 0.999 for the correct ones.
+
+An external script and a second model inside the image were both considered.
+The script would need manual work after every import, and the model would add a large runtime.
+Immich's own machine-learning service does the encoding instead, so the vectors match the stored ones.
+
+### A Classifier Trained on Public Photos
+
+**Question:** can one classifier ship with the tool, so that a user's library needs no training?
+
+Classifiers were trained on [Open Images][open-images-link] photos recorded as CC BY 2.0, one for each common CLIP model.
+The bar for shipping one was fixed before the test, so the result could not move it.
+
+| Measure | `ViT-B-32__openai` | `ViT-B-16-SigLIP2__webli` | `ViT-SO400M-16-SigLIP2-384__webli` |
+| --- | --- | --- | --- |
+| Right turn from one image | 56.8% | 60.0% | 62.1% |
+| Right turn from all four turns | 90.4% | 91.4% | 91.6% |
+| Turned photos kept by the first stage | 83.4% | 86.2% | 86.8% |
+| Upright photos kept by the first stage | 13.8% | 10.7% | 10.2% |
+
+- **No classifier ships yet.** The bar compares it with local training on a real library, and that test has not run.
+- **More training photos did not help much.** On the two smaller models, 4,000 photos gained less than 1 point over 1,000.
+- **The model files matter.** One model's two published revisions gave different vectors, so a classifier has to name the revision it was trained on.
+
+### Limits of the Orientation Research
+
+- The library test used upright photos turned on purpose, not photos that were really sideways.
+- It covered one CLIP model on one library.
+- Ready-made rotation models have not been compared yet, and [issue 311][issue-311] tracks that.
+
+The design document's [CLIP Detector][design-clip] and [Shipped Classifiers][design-shipped] hold the full method and results.
+
+## Finding Duplicate Photos
+
+This research is in progress, and no duplicate photo feature ships yet.
+The plan and its decisions are in [issue 326][issue-326], and the benchmark is [issue 327][issue-327].
+
+### What Counts as a Copy
+
+Copies of one photo differ in ways that need different tests, so the benchmark scores each kind separately.
+
+| Kind | Meaning |
+| --- | --- |
+| Identical | The same picture, with a different file or different metadata |
+| Resized | A smaller or recompressed version |
+| Graded | A version with changed color, tone, or crop |
+| Rotated | The same picture at another quarter turn |
+| Control | Two different photos that look alike, such as two shots seconds apart |
+
+The controls decide the result.
+Two shots of one scene can look more alike than a photo and its edited copy, and merging those two shots loses a photo.
+
+### What an Existing Tool Showed
+
+[Immich Deduper][deduper-link] compares whole-image vectors from ResNet152, a model trained to classify images.
+It was measured first, on known copies in a real library.
+Its vectors were recomputed from one image source and compared at all four quarter turns, with the cutoff above every control.
+
+| Kind | Caught |
+| --- | --- |
+| Identical | 97% |
+| Resized | 53% |
+| Graded | 12% |
+
+- **Turning matters.** Compared at one orientation, a sideways copy never pairs with its upright twin.
+- **The image source matters.** Vectors made from a thumbnail and from a larger preview of one photo pair poorly.
+- **One whole-image vector is not enough** for resized and graded copies.
+- **A vector database is not the missing part.** It finds near vectors quickly, and the model alone decides what is near.
+
+At this scale, comparing every vector directly takes minutes, so the design adds no vector database.
+
+### The Methods Compared
+
+| Method | What it compares |
+| --- | --- |
+| CLIP | The vector Immich already stores for smart search |
+| Hash | A 64-bit perceptual hash, at the best of four quarter turns |
+| Signature | A small gray version of the picture, at the best of four quarter turns |
+| Mean | The average of the hash and signature scores |
+| [SSCD][sscd-link] | A model trained to detect copies |
+| [DINOv2][dinov2-link] | A general vision model that is strong on near-duplicates |
+
+`scripts/duplicate_bench.py` scores a list of labeled pairs, and it reads Immich without writing to it.
+A method's cutoff is the highest score any control reaches, and a pair is caught only above it.
+That is strict on purpose, since it reports what a method catches with no wrong match in the set.
+
+### How the Pairs Were Labeled
+
+The labels must not come from a method under test, since that method would then look better than it is.
+
+1. **Candidates came from several sources:** capture time, file name, thumbnail hash, and Deduper's ResNet vectors.
+   No candidate was chosen by its CLIP distance.
+2. **Each pair was aligned.** Matching details were found in both previews with SIFT, and one picture was laid over the other.
+3. **The aligned pictures were compared tile by tile.** A copy agrees in nearly every tile, and a second shot does not.
+4. **Controls needed more evidence:** a capture time at least one second apart, a different file name, and clear disagreement in some tiles.
+5. **The pairs that set the cutoffs were checked by eye**, with the hardest graded pairs.
+
+The checked labels held, apart from two borderline pairs, and removing those two did not change the conclusions.
+
+### Results
+
+These come from a copy of one real library, measured on 2026-12-22.
+The first table allows no control through.
+Cropped pairs are shown apart from other graded pairs, because the two behave differently.
+
+| Method | Identical | Resized | Graded | Cropped | Rotated |
+| --- | --- | --- | --- | --- | --- |
+| CLIP | 100% | 27% | 0% | 0% | 0% |
+| Hash | 0% | 0% | 0% | 0% | 0% |
+| Signature | 100% | 65% | 13% | 0% | 100% |
+| Mean | 100% | 55% | 16% | 0% | 100% |
+| SSCD | 100% | 75% | 20% | 0% | 93% |
+| DINOv2 | 100% | 45% | 41% | 0% | 100% |
+
+The second table lets 1% of the controls through.
+
+| Method | Identical | Resized | Graded | Cropped | Rotated |
+| --- | --- | --- | --- | --- | --- |
+| CLIP | 100% | 49% | 8% | 0% | 0% |
+| Hash | 100% | 55% | 17% | 0% | 100% |
+| Signature | 100% | 91% | 74% | 0% | 100% |
+| Mean | 100% | 84% | 53% | 0% | 100% |
+| SSCD | 100% | 96% | 59% | 3% | 100% |
+| DINOv2 | 100% | 47% | 61% | 0% | 100% |
+
+- **CLIP finds candidates and cannot confirm them.**
+  A CLIP score of 0.90 or more includes 86% of the cropped copies and every other copy, and also 86% of the controls.
+- **The hash cannot stand alone.** Some pairs of different shots have the same hash, so no cutoff separates them.
+- **Quarter turns are solved** by comparing all four, as in the orientation work.
+- **The signature is the best simple check**, and it still misses many graded copies at a strict cutoff.
+- **The two models are not a clear gain.**
+  DINOv2 catches the most graded copies at the strict cutoff.
+  Once 1% of controls are let through, the signature catches more of them than either model.
+- **No method here catches crops reliably**, because each one compares the whole frame.
+- **The strict cutoff is sensitive.** One borderline control sets the signature's, and without it the graded rate rises from 13% to 26%.
+
+The script prints the strict cutoffs.
+The 1% cutoffs and the split between graded and cropped came from a one-off analysis of its scores, and no command repeats them.
+
+### Running the Models
+
+SSCD and DINOv2 were converted to OpenVINO and run on an amd64 CPU, at all four quarter turns.
+The recipe is on [issue 327][issue-327], and arm64 is not checked yet.
+Each model adds a large file and a slow pass over the library.
+So it has to beat the simple checks clearly to be worth adding.
+
+### A Direction Not Yet Tested
+
+The alignment used for labeling also handles crops, turns, and color changes, with no neural network.
+That makes it a promising way to confirm the candidates CLIP finds.
+**These pairs cannot test it**, because it made their labels.
+It needs pairs labeled in another way, such as a user's own answers while reviewing.
+
+### Limits of the Duplicate Research
+
+- The controls are deliberately hard, so the rates do not predict wrong matches across a whole library.
+- Pairs that the alignment could not settle were left out, so the hardest copies may be missing.
+- There are fewer rotated and cropped pairs than others, so those rates are less certain.
+- The previews were compared, not the original files.
+- It is one library.
+
+## Tried and Not Used
+
+| Idea | Why not |
+| --- | --- |
+| One average vector per person | Fails when a person's photos span decades |
+| Approximate search for candidates | Can miss the matches the tool exists to find |
+| Similarity shown as a percentage | Does not match the unit of Immich's own setting |
+| Single linkage as the grouping default | Chains look-alikes into one group |
+| An external script for sideways photos | Needs manual work after every import |
+| A machine-learning runtime for orientation | Large, and Immich's own service already encodes images |
+| A vector database for duplicates | Adds a container and no accuracy |
+| CLIP alone to confirm a duplicate | Cannot tell a copy from a second shot |
+| A perceptual hash alone | Different shots can share one hash |
+
+## Open Questions
+
+- Do the simple checks and a model catch more copies together than either does alone? See [issue 336][issue-336].
+- Does alignment confirm copies reliably on pairs it did not label?
+- Does a classifier trained on public photos match one trained on a user's library? See [issue 227][issue-227].
+- Does a ready-made rotation model do better? See [issue 311][issue-311].
+
+## Repeating the Experiments
+
+The [operations document][operations-tools] says how to run each script and what it needs.
+
+| Script | Experiment |
+| --- | --- |
+| `scripts/bench_candidates.py` | Candidate search speed on synthetic data |
+| `scripts/clip_spike.py` | Sideways photo detection on a library copy |
+| `scripts/turn_classifier.py` | Classifier training and scoring on public photos |
+| `scripts/duplicate_bench.py` | Duplicate detection on labeled pairs |
+
+When an experiment is repeated or a new one is run, add its date, its method, and its limits here.
+Keep a result that a later one replaces, and say what replaced it.
+
+<!-- Repo -->
+
+[design]: ./docs/DESIGN.md
+[design-candidate]: ./docs/DESIGN.md#candidate-engine
+[design-clip]: ./docs/DESIGN.md#clip-detector
+[design-groups]: ./docs/DESIGN.md#groups-of-unnamed-people
+[design-shipped]: ./docs/DESIGN.md#shipped-classifiers
+[design-survey]: ./docs/DESIGN.md#existing-tools-surveyed
+[operations-tools]: ./OPERATIONS.md#tool-usage
+
+<!-- External -->
+
+[deduper-link]: https://github.com/RazgrizHsu/immich-deduper
+[dinov2-link]: https://github.com/facebookresearch/dinov2
+[issue-227]: https://github.com/ptr727/ImmichMerge/issues/227
+[issue-311]: https://github.com/ptr727/ImmichMerge/issues/311
+[issue-326]: https://github.com/ptr727/ImmichMerge/issues/326
+[issue-327]: https://github.com/ptr727/ImmichMerge/issues/327
+[issue-336]: https://github.com/ptr727/ImmichMerge/issues/336
+[open-images-link]: https://storage.googleapis.com/openimages/web/index.html
+[sscd-link]: https://github.com/facebookresearch/sscd-copy-detection
