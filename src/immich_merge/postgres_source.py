@@ -16,7 +16,7 @@ import numpy as np
 import psycopg
 from numpy.typing import NDArray
 
-from immich_people_merge.face_store import (
+from immich_merge.face_store import (
     CHECKPOINT_ROWS,
     AssetEdit,
     AssetRecord,
@@ -26,8 +26,8 @@ from immich_people_merge.face_store import (
     FaceSnapshot,
     PersonRecord,
 )
-from immich_people_merge.immich_client import check_uuid
-from immich_people_merge.immich_schema import (
+from immich_merge.immich_client import check_uuid
+from immich_merge.immich_schema import (
     ASSET_EDITS_SQL,
     ASSIGNMENTS_SQL,
     EDIT_LISTS_SQL,

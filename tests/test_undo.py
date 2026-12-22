@@ -15,10 +15,10 @@ from support import ALL_PERMISSIONS
 from synthetic import Corpus
 from test_merge import Live, Pause, wait_done
 
-from immich_people_merge import state
-from immich_people_merge.immich_client import ImmichClient, ImmichError
-from immich_people_merge.merge import ANCHOR_GONE, EARLIER_FAILURE, MERGE, Halt, RunManager, RunRefused
-from immich_people_merge.undo import (
+from immich_merge import state
+from immich_merge.immich_client import ImmichClient, ImmichError
+from immich_merge.merge import ANCHOR_GONE, EARLIER_FAILURE, MERGE, Halt, RunManager, RunRefused
+from immich_merge.undo import (
     HOLDING_NAME,
     UNDO,
     DryRunUndoExecutor,
@@ -27,8 +27,8 @@ from immich_people_merge.undo import (
     classify,
     sweep_undo,
 )
-from immich_people_merge.undo import UNDO_KIND as MERGE_UNDO_KIND
-from immich_people_merge.workbench import MergeFace, MergePerson, MergeView
+from immich_merge.undo import UNDO_KIND as MERGE_UNDO_KIND
+from immich_merge.workbench import MergeFace, MergePerson, MergeView
 
 Doc = dict[str, Any]
 UNDO_KEYS = [*ALL_PERMISSIONS, "person.create", "person.update", "person.delete"]
@@ -936,7 +936,7 @@ def test_stop_ends_the_undo_between_people_and_leaves_the_rest_unattempted(undoe
 def test_stop_during_the_loose_phase_still_releases_the_moved_faces(
     undoer: Undoer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("immich_people_merge.undo.FACE_GROUP", 1)
+    monkeypatch.setattr("immich_merge.undo.FACE_GROUP", 1)
     merge, _ = undoer.merged(1, 3)
     gate = threading.Event()
     reached = threading.Event()
@@ -1060,7 +1060,7 @@ def test_the_journal_write_failing_before_the_first_write_ends_the_run_failed(
     def refuse(*_args: object) -> None:
         raise sqlite3.OperationalError("disk full")
 
-    monkeypatch.setattr("immich_people_merge.state.save_merge_results", refuse)
+    monkeypatch.setattr("immich_merge.state.save_merge_results", refuse)
     document = undoer.undo(merge)
     assert document["outcome"] == "failed"
     assert not undoer.created()
@@ -1074,7 +1074,7 @@ def test_the_executor_is_released_when_the_journal_cannot_be_started(
     def refuse(*_args: object) -> None:
         raise sqlite3.OperationalError("disk full")
 
-    monkeypatch.setattr("immich_people_merge.state.start_merge", refuse)
+    monkeypatch.setattr("immich_merge.state.start_merge", refuse)
     closed: list[bool] = []
     monkeypatch.setattr(ImmichClient, "close", lambda self: closed.append(True))
     with pytest.raises(sqlite3.OperationalError):

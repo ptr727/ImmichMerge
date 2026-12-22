@@ -16,6 +16,17 @@ from pydantic import BaseModel, Field
 MAX_DISTANCE_CAP = 1.0
 DEFAULT_SCAN_INTERVAL_HOURS = 6
 MAX_SCAN_INTERVAL_HOURS = 168
+ENV_PREFIX = "IMMICHMERGE_"
+OLD_ENV_PREFIX = "PEOPLEMERGE_"
+RENAMED_SETTINGS = (
+    "ALLOW_UNTESTED_VERSION",
+    "CACHE_DIR",
+    "CONFIG_DIR",
+    "ML_URL",
+    "PORT",
+    "SCAN_INTERVAL",
+    "STATIC_DIR",
+)
 
 
 def read_secret(env: Mapping[str, str], name: str) -> str | None:
@@ -66,42 +77,62 @@ def clean_url(value: str | None) -> str | None:
     return cleaned or None
 
 
+def read_old_prefix(env: Mapping[str, str]) -> tuple[dict[str, str], list[str]]:
+    """Return the environment with each old PEOPLEMERGE_ setting under its new name, and a warning for each one given.
+
+    A setting given under both prefixes keeps the new one. A blank value counts as not given.
+    """
+    merged = dict(env)
+    warnings: list[str] = []
+    for setting in RENAMED_SETTINGS:
+        old, new = OLD_ENV_PREFIX + setting, ENV_PREFIX + setting
+        if not env.get(old, "").strip():
+            continue
+        if env.get(new, "").strip():
+            warnings.append(f"{old} is ignored because {new} is set. Remove {old}.")
+        else:
+            merged[new] = env[old]
+            warnings.append(f"{old} is deprecated and stops working in version 0.4. Rename it to {new}.")
+    return merged, warnings
+
+
 def load_environment(env: Mapping[str, str] | None = None) -> Environment:
     """Read the environment.
 
-    A missing value never raises. An invalid PEOPLEMERGE_PORT or PEOPLEMERGE_SCAN_INTERVAL raises ValueError.
+    A setting given only under the old PEOPLEMERGE_ prefix still applies.
+    A missing value never raises. An invalid IMMICHMERGE_PORT or IMMICHMERGE_SCAN_INTERVAL raises ValueError.
     """
-    source = os.environ if env is None else env
-    raw_interval = source.get("PEOPLEMERGE_SCAN_INTERVAL", "").strip() or str(DEFAULT_SCAN_INTERVAL_HOURS)
+    source, _ = read_old_prefix(os.environ if env is None else env)
+    raw_interval = source.get("IMMICHMERGE_SCAN_INTERVAL", "").strip() or str(DEFAULT_SCAN_INTERVAL_HOURS)
     try:
         scan_interval_hours = int(raw_interval)
     except ValueError:
         scan_interval_hours = -1
     if not 0 <= scan_interval_hours <= MAX_SCAN_INTERVAL_HOURS:
         raise ValueError(
-            f"PEOPLEMERGE_SCAN_INTERVAL must be a whole number of hours from 0 to {MAX_SCAN_INTERVAL_HOURS}, "
+            f"IMMICHMERGE_SCAN_INTERVAL must be a whole number of hours from 0 to {MAX_SCAN_INTERVAL_HOURS}, "
             f"got {raw_interval!r}"
         )
-    raw_port = source.get("PEOPLEMERGE_PORT", "").strip() or "8080"
+    raw_port = source.get("IMMICHMERGE_PORT", "").strip() or "8080"
     try:
         port = int(raw_port)
     except ValueError:
         port = 0
     if not 1 <= port <= 65535:
-        raise ValueError(f"PEOPLEMERGE_PORT must be a port number from 1 to 65535, got {raw_port!r}")
+        raise ValueError(f"IMMICHMERGE_PORT must be a port number from 1 to 65535, got {raw_port!r}")
     return Environment(
         immich_url=clean_url(source.get("IMMICH_URL")),
         immich_external_url=clean_url(source.get("IMMICH_EXTERNAL_URL")),
         api_key=read_secret(source, "IMMICH_API_KEY"),
         admin_api_key=read_secret(source, "IMMICH_ADMIN_API_KEY"),
         database_url=read_secret(source, "DATABASE_URL"),
-        config_dir=Path(source.get("PEOPLEMERGE_CONFIG_DIR", "/config")),
-        cache_dir=Path(source.get("PEOPLEMERGE_CACHE_DIR", "/cache")),
+        config_dir=Path(source.get("IMMICHMERGE_CONFIG_DIR", "/config")),
+        cache_dir=Path(source.get("IMMICHMERGE_CACHE_DIR", "/cache")),
         port=port,
-        static_dir=Path(source.get("PEOPLEMERGE_STATIC_DIR", "/app/static")),
-        allow_untested_version=source.get("PEOPLEMERGE_ALLOW_UNTESTED_VERSION", "").strip().lower() == "true",
+        static_dir=Path(source.get("IMMICHMERGE_STATIC_DIR", "/app/static")),
+        allow_untested_version=source.get("IMMICHMERGE_ALLOW_UNTESTED_VERSION", "").strip().lower() == "true",
         scan_interval_hours=scan_interval_hours,
-        ml_url=clean_url(source.get("PEOPLEMERGE_ML_URL")),
+        ml_url=clean_url(source.get("IMMICHMERGE_ML_URL")),
     )
 
 

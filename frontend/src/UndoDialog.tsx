@@ -211,7 +211,7 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
       )}
       {holdingMayExist && (
         <p role="alert" data-testid="undo-holding-unknown" className="rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
-          A hidden person named &quot;ImmichPeopleMerge undo holding&quot; may have been created in Immich. Delete it there if it is present.
+          A hidden person whose name ends in &quot;undo holding&quot; may have been created in Immich. Delete it there if it is present.
         </p>
       )}
       <ReportList title="Restored people" rows={restored} testId="undo-restored" />

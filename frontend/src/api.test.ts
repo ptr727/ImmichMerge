@@ -56,9 +56,9 @@ describe("getJson", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("sends a plain GET and throws the server's detail", async () => {
-    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 503, text: () => Promise.resolve('{"detail":"PEOPLEMERGE_DATABASE_URL is not set"}') });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 503, text: () => Promise.resolve('{"detail":"IMMICHMERGE_DATABASE_URL is not set"}') });
     vi.stubGlobal("fetch", fetchMock);
-    await expect(getJson("/api/orientation/suspects")).rejects.toMatchObject({ status: 503, message: "PEOPLEMERGE_DATABASE_URL is not set" });
+    await expect(getJson("/api/orientation/suspects")).rejects.toMatchObject({ status: 503, message: "IMMICHMERGE_DATABASE_URL is not set" });
     expect(fetchMock.mock.calls[0][1]).toEqual({ signal: undefined });
   });
 

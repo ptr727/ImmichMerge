@@ -65,7 +65,7 @@ export default function App() {
   return (
     <div className="flex h-full flex-col bg-surface text-fg">
       <header className="flex h-11 shrink-0 items-center gap-6 border-b border-line bg-panel px-4">
-        <h1 className="text-base font-bold">ImmichPeopleMerge</h1>
+        <h1 className="text-base font-bold">ImmichMerge</h1>
         <nav aria-label="Pages" className="flex gap-1">
           {links.map((link) => {
             const current = link.page === page;

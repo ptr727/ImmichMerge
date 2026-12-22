@@ -5,10 +5,10 @@ import pytest
 from fastapi.testclient import TestClient
 from stub_immich import KeyRecord, StubImmich
 
-from immich_people_merge.api import Dependencies, create_app
-from immich_people_merge.config import Environment, Settings, SettingsStore, write_settings
-from immich_people_merge.immich_client import ImmichClient
-from immich_people_merge.immich_schema import DatabaseStatus
+from immich_merge.api import Dependencies, create_app
+from immich_merge.config import Environment, Settings, SettingsStore, write_settings
+from immich_merge.immich_client import ImmichClient
+from immich_merge.immich_schema import DatabaseStatus
 
 
 def make_env(tmp_path: Path, **overrides: Any) -> Environment:
@@ -150,7 +150,7 @@ def test_no_static_dir_still_serves_api(tmp_path: Path, path: str) -> None:
 
 
 def test_default_dependencies_wiring(tmp_path: Path) -> None:
-    from immich_people_merge.api import default_app_dependencies
+    from immich_merge.api import default_app_dependencies
 
     deps = default_app_dependencies(make_env(tmp_path))
     assert deps.settings.path == tmp_path / "cfg" / "settings.json"

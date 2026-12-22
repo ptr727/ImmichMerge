@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from immich_people_merge import interrupt
+from immich_merge import interrupt
 
 
 @pytest.fixture

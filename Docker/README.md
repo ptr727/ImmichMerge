@@ -1,8 +1,8 @@
-# ImmichPeopleMerge
+# ImmichMerge
 
 Find and merge similar people in Immich using face-embedding distance.
 
-See [GitHub][immichpeoplemerge-link] for installation, configuration, usage, and support.
+See [GitHub][immichmerge-link] for installation, configuration, usage, and support.
 
 ## Image Tags
 
@@ -15,12 +15,12 @@ See [GitHub][immichpeoplemerge-link] for installation, configuration, usage, and
 
 ## Links
 
-- Source, documentation, and issues: [GitHub][immichpeoplemerge-link]
+- Source, documentation, and issues: [GitHub][immichmerge-link]
 - Versioned releases: [GitHub Releases][releases-link]
 - License: [MIT][license-link]
 
 <!-- External -->
 
-[immichpeoplemerge-link]: https://github.com/ptr727/ImmichPeopleMerge
-[license-link]: https://github.com/ptr727/ImmichPeopleMerge/blob/main/LICENSE
-[releases-link]: https://github.com/ptr727/ImmichPeopleMerge/releases
+[immichmerge-link]: https://github.com/ptr727/ImmichMerge
+[license-link]: https://github.com/ptr727/ImmichMerge/blob/main/LICENSE
+[releases-link]: https://github.com/ptr727/ImmichMerge/releases

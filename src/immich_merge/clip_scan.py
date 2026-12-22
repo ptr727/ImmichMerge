@@ -23,8 +23,8 @@ import psycopg
 from numpy.typing import NDArray
 from PIL import Image
 
-from immich_people_merge import state
-from immich_people_merge.clip_detector import (
+from immich_merge import state
+from immich_merge.clip_detector import (
     ImageDecodeError,
     TurnClassifier,
     choose_turn,
@@ -35,8 +35,8 @@ from immich_people_merge.clip_detector import (
     turn_labels,
     turned_pngs,
 )
-from immich_people_merge.face_settings import lookup
-from immich_people_merge.immich_client import (
+from immich_merge.face_settings import lookup
+from immich_merge.immich_client import (
     ImageBytes,
     ImmichError,
     MachineLearningAssetError,
@@ -45,13 +45,13 @@ from immich_people_merge.immich_client import (
     MachineLearningServiceError,
     choose_ml_url,
 )
-from immich_people_merge.immich_schema import (
+from immich_merge.immich_schema import (
     SMART_SEARCH_GRANTED,
     SMART_SEARCH_MISSING,
     check_smart_search,
     connect_read_only,
 )
-from immich_people_merge.orientation import (
+from immich_merge.orientation import (
     Orientation,
     PostgresSuspectReads,
     ReadFailedError,
@@ -59,8 +59,8 @@ from immich_people_merge.orientation import (
     database_failure,
     resolve_owner_id,
 )
-from immich_people_merge.postgres_source import EmbeddingChunk, SmartSearchReads
-from immich_people_merge.state import Proposal
+from immich_merge.postgres_source import EmbeddingChunk, SmartSearchReads
+from immich_merge.state import Proposal
 
 CLASSIFIER_FLOOR = 0.40
 MODEL_CHECK_FLOOR = 0.98

@@ -14,13 +14,13 @@ from stub_immich import KeyRecord, StubAsset, StubImmich
 from support import KEY, make_env, wait_for
 from test_clip_scan import FakeReads, asset_id, embedding_of, photo, png
 
-from immich_people_merge import api, clip_scan
-from immich_people_merge.api import NO_DATABASE_URL, Dependencies, create_app
-from immich_people_merge.clip_scan import MachineLearningApi
-from immich_people_merge.config import SettingsStore
-from immich_people_merge.immich_client import ImmichClient
-from immich_people_merge.immich_schema import SMART_SEARCH_MISSING, DatabaseStatus
-from immich_people_merge.workbench import Workbench
+from immich_merge import api, clip_scan
+from immich_merge.api import NO_DATABASE_URL, Dependencies, create_app
+from immich_merge.clip_scan import MachineLearningApi
+from immich_merge.config import SettingsStore
+from immich_merge.immich_client import ImmichClient
+from immich_merge.immich_schema import SMART_SEARCH_MISSING, DatabaseStatus
+from immich_merge.workbench import Workbench
 
 ADMIN = "admin-key"
 URLS = ["http://ml.example.invalid:3003"]

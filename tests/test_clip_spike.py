@@ -11,9 +11,9 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from immich_people_merge import clip_scan
-from immich_people_merge.clip_detector import ImageDecodeError, TurnClassifier, train
-from immich_people_merge.immich_client import (
+from immich_merge import clip_scan
+from immich_merge.clip_detector import ImageDecodeError, TurnClassifier, train
+from immich_merge.immich_client import (
     ImmichError,
     MachineLearningAssetError,
     MachineLearningError,
@@ -158,7 +158,7 @@ def test_a_supplied_classifier_must_be_for_the_configured_model(
         monkeypatch.setenv(name, "synthetic")
     monkeypatch.setenv("IMMICH_URL", "http://immich.example")
     monkeypatch.setenv("DATABASE_URL", "postgresql://db.example/immich")
-    monkeypatch.delenv("PEOPLEMERGE_ML_URL", raising=False)
+    monkeypatch.delenv("IMMICHMERGE_ML_URL", raising=False)
     config = {"machineLearning": {"enabled": True, "clip": {"enabled": True, "modelName": configured}, "urls": []}}
     client = SimpleNamespace(admin_config=lambda: config, my_user=lambda: {"id": "u1"}, close=lambda: None)
     monkeypatch.setattr(spike, "ImmichClient", lambda _url, _key: client)
@@ -171,6 +171,29 @@ def test_a_supplied_classifier_must_be_for_the_configured_model(
     assert "is for the v2 model files" in capsys.readouterr().err
     assert spike.run(spike.build_parser().parse_args(["--classifier", str(path), "--revision", "v2"])) == 1
     assert message in capsys.readouterr().err
+
+
+def test_the_old_machine_learning_variable_still_overrides_the_config(
+    spike: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("IMMICH_API_KEY", "IMMICH_ADMIN_API_KEY"):
+        monkeypatch.setenv(name, "synthetic")
+    monkeypatch.setenv("IMMICH_URL", "http://immich.example")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://db.example/immich")
+    monkeypatch.delenv("IMMICHMERGE_ML_URL", raising=False)
+    monkeypatch.setenv("PEOPLEMERGE_ML_URL", "http://ml.example:3003")
+    config = {"machineLearning": {"enabled": True, "clip": {"enabled": True, "modelName": "ViT-Test"}, "urls": []}}
+    client = SimpleNamespace(admin_config=lambda: config, my_user=lambda: {"id": "u1"}, close=lambda: None)
+    monkeypatch.setattr(spike, "ImmichClient", lambda _url, _key: client)
+    overrides: list[str | None] = []
+
+    def record(_urls: list[str], override: str | None) -> str:
+        overrides.append(override)
+        raise MachineLearningError("no service here")
+
+    monkeypatch.setattr(spike, "choose_ml_url", record)
+    assert spike.run(spike.build_parser().parse_args([])) == 1
+    assert overrides == ["http://ml.example:3003"]
 
 
 def fakes(

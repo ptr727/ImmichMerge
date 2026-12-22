@@ -13,16 +13,16 @@ from support import KEY, make_env, run_end
 from synthetic import Corpus
 from synthetic_images import render_scene
 
-from immich_people_merge import api, orientation, state
-from immich_people_merge.api import NO_DATABASE_URL, NO_IMMICH_URL, NO_OWNER_KEY, Dependencies, create_app
-from immich_people_merge.api import default_app_dependencies as production
-from immich_people_merge.config import SettingsStore
-from immich_people_merge.fingerprint import edits_fingerprint
-from immich_people_merge.immich_client import ImmichClient
-from immich_people_merge.immich_schema import DatabaseStatus
-from immich_people_merge.orientation import NOT_ADMITTED, PostgresSuspectReads
-from immich_people_merge.state import open_state
-from immich_people_merge.workbench import Workbench
+from immich_merge import api, orientation, state
+from immich_merge.api import NO_DATABASE_URL, NO_IMMICH_URL, NO_OWNER_KEY, Dependencies, create_app
+from immich_merge.api import default_app_dependencies as production
+from immich_merge.config import SettingsStore
+from immich_merge.fingerprint import edits_fingerprint
+from immich_merge.immich_client import ImmichClient
+from immich_merge.immich_schema import DatabaseStatus
+from immich_merge.orientation import NOT_ADMITTED, PostgresSuspectReads
+from immich_merge.state import open_state
+from immich_merge.workbench import Workbench
 
 
 def asset_id(n: int) -> str:

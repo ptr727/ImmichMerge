@@ -20,12 +20,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
-from immich_people_merge import interrupt
+from immich_merge import interrupt
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "tests" / "tier2" / "corpus.json"
 # Wikimedia asks automated clients to name themselves, and a generic name is enough.
-USER_AGENT = "immich-people-merge-tier2-corpus/1.0 (test corpus fetch)"
+USER_AGENT = "immich-merge-tier2-corpus/1.0 (test corpus fetch)"
 # Wikimedia answers a burst of requests with 429, so each download waits this long after the last.
 PAUSE_SECONDS = 1.0
 MAX_ATTEMPTS = 6

@@ -33,8 +33,8 @@ import httpx
 import psycopg
 from PIL import ExifTags, Image
 
-from immich_people_merge import interrupt
-from immich_people_merge.immich_client import MachineLearningServiceError, choose_ml_url
+from immich_merge import interrupt
+from immich_merge.immich_client import MachineLearningServiceError, choose_ml_url
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tests"))
@@ -544,13 +544,13 @@ def run_suite(library: Library, pytest_args: list[str], state_path: Path, timeou
     )
     env = {
         **os.environ,
-        "PEOPLEMERGE_TEST_IMMICH_URL": library.url,
-        "PEOPLEMERGE_TEST_API_KEY": library.api_key,
-        "PEOPLEMERGE_TEST_DATABASE_URL": library.database_url,
-        "PEOPLEMERGE_TEST_ML_URL": library.ml_url,
-        "PEOPLEMERGE_TEST_IMMICH_VERSION": library.version.reported,
-        "PEOPLEMERGE_TEST_MIN_FACES": str(library.min_faces),
-        "PEOPLEMERGE_TEST_CORPUS_STATE": str(state_path),
+        "IMMICHMERGE_TEST_IMMICH_URL": library.url,
+        "IMMICHMERGE_TEST_API_KEY": library.api_key,
+        "IMMICHMERGE_TEST_DATABASE_URL": library.database_url,
+        "IMMICHMERGE_TEST_ML_URL": library.ml_url,
+        "IMMICHMERGE_TEST_IMMICH_VERSION": library.version.reported,
+        "IMMICHMERGE_TEST_MIN_FACES": str(library.min_faces),
+        "IMMICHMERGE_TEST_CORPUS_STATE": str(state_path),
     }
     command = [
         sys.executable,

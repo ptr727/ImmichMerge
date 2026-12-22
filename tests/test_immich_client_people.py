@@ -5,7 +5,7 @@ from collections.abc import Generator
 import httpx
 import pytest
 
-from immich_people_merge.immich_client import BulkIdResult, ImageBytes, ImmichClient, ImmichError, check_uuid
+from immich_merge.immich_client import BulkIdResult, ImageBytes, ImmichClient, ImmichError, check_uuid
 
 BASE = "http://immich-server.example.invalid:2283"
 A, B, C = (str(uuid.UUID(int=n, version=4)) for n in (1, 2, 3))

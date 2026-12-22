@@ -16,8 +16,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from immich_people_merge import face_settings, get_version
-from immich_people_merge.clip_scan import (
+from immich_merge import face_settings, get_version
+from immich_merge.clip_scan import (
     STOP_JOIN_SECONDS,
     ClipEnvironment,
     ClipReads,
@@ -26,10 +26,10 @@ from immich_people_merge.clip_scan import (
     PostgresClipReads,
     connect_machine_learning,
 )
-from immich_people_merge.config import MAX_DISTANCE_CAP, Environment, SettingsFileError, SettingsStore
-from immich_people_merge.face_settings import Gates, SettingsClient, WriteRefused
-from immich_people_merge.face_store import AssetEdit
-from immich_people_merge.grouping import (
+from immich_merge.config import MAX_DISTANCE_CAP, Environment, SettingsFileError, SettingsStore
+from immich_merge.face_settings import Gates, SettingsClient, WriteRefused
+from immich_merge.face_store import AssetEdit
+from immich_merge.grouping import (
     DEFAULT_GROUPING_CAP,
     DEFAULT_METHOD,
     MAX_GROUPING_CAP,
@@ -37,7 +37,7 @@ from immich_people_merge.grouping import (
     GroupingStatus,
     Method,
 )
-from immich_people_merge.immich_client import (
+from immich_merge.immich_client import (
     BulkIdResult,
     ImageBytes,
     ImmichClient,
@@ -45,8 +45,8 @@ from immich_people_merge.immich_client import (
     KeyInfo,
     has_permission,
 )
-from immich_people_merge.immich_schema import DatabaseStatus, check_database
-from immich_people_merge.media import (
+from immich_merge.immich_schema import DatabaseStatus, check_database
+from immich_merge.media import (
     CACHE_MAX_BYTES,
     ImageCache,
     check_image_size,
@@ -54,8 +54,8 @@ from immich_people_merge.media import (
     plan_crop,
     view_box,
 )
-from immich_people_merge.merge import MERGE, MergeEnvironment, MergeManager, RunManager, RunRefused
-from immich_people_merge.orientation import (
+from immich_merge.merge import MERGE, MergeEnvironment, MergeManager, RunManager, RunRefused
+from immich_merge.orientation import (
     APPLY,
     UNDO,
     Orientation,
@@ -66,10 +66,10 @@ from immich_people_merge.orientation import (
     database_failure,
     detection_running,
 )
-from immich_people_merge.orientation_api import build_router
-from immich_people_merge.orientation_schedule import ScanSchedule
-from immich_people_merge.postgres_source import OwnerLookupError, PostgresSource
-from immich_people_merge.state import (
+from immich_merge.orientation_api import build_router
+from immich_merge.orientation_schedule import ScanSchedule
+from immich_merge.postgres_source import OwnerLookupError, PostgresSource
+from immich_merge.state import (
     add_dismissal,
     clear_dismissal,
     clear_dismissals,
@@ -77,10 +77,10 @@ from immich_people_merge.state import (
     dismissed_for,
     record_settings_change,
 )
-from immich_people_merge.tested_versions import TESTED_HIGHEST, TESTED_LOWEST, format_version, judge, write_refusal
-from immich_people_merge.undo import UNDO as MERGE_UNDO
-from immich_people_merge.undo import UndoManager
-from immich_people_merge.workbench import (
+from immich_merge.tested_versions import TESTED_HIGHEST, TESTED_LOWEST, format_version, judge, write_refusal
+from immich_merge.undo import UNDO as MERGE_UNDO
+from immich_merge.undo import UndoManager
+from immich_merge.workbench import (
     AssetFace,
     NamedFilter,
     NotLoading,
@@ -646,7 +646,7 @@ class _ScheduledScans:
 
 def create_app(deps: Dependencies) -> FastAPI:
     """Build the app around injected dependencies."""
-    app = FastAPI(title="ImmichPeopleMerge", docs_url=None, redoc_url=None)
+    app = FastAPI(title="ImmichMerge", docs_url=None, redoc_url=None)
     app.add_middleware(_NoSniff)
     workbench = deps.workbench
     cache_holder: list[ImageCache] = []

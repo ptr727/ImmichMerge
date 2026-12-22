@@ -82,7 +82,7 @@ describe("Status page", () => {
     vi.stubGlobal("fetch", fetchAnswering(gated));
     render(<App />);
     await waitFor(() => expect(screen.getByText(/Immich 9\.9\.9 is outside the range this release was tested on/)).toBeTruthy());
-    expect(screen.getByText(/so live merging is refused\. Set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true/)).toBeTruthy();
+    expect(screen.getByText(/so live merging is refused\. Set IMMICHMERGE_ALLOW_UNTESTED_VERSION=true/)).toBeTruthy();
     expect(screen.queryByText("Merge refused")).toBeNull();
     expect(screen.getByText(/Dry run is on in Settings, This tool/)).toBeTruthy();
   });
@@ -121,7 +121,7 @@ describe("Status page", () => {
     const notes = screen.getAllByText(/Immich 9\.9\.9 is outside/);
     expect(notes.length).toBe(1);
     expect(notes[0].textContent).toBe(
-      "Immich 9.9.9 is outside the range this release was tested on (4.0.0 to 4.0.0), so live merging and settings changes are refused. Set PEOPLEMERGE_ALLOW_UNTESTED_VERSION=true to lift this.",
+      "Immich 9.9.9 is outside the range this release was tested on (4.0.0 to 4.0.0), so live merging and settings changes are refused. Set IMMICHMERGE_ALLOW_UNTESTED_VERSION=true to lift this.",
     );
   });
 
@@ -166,14 +166,14 @@ describe("Routing", () => {
       vi.fn((url: string) =>
         Promise.resolve(
           url.startsWith("/api/orientation/")
-            ? { ok: false, status: 503, text: () => Promise.resolve('{"detail":"PEOPLEMERGE_DATABASE_URL is not set"}') }
+            ? { ok: false, status: 503, text: () => Promise.resolve('{"detail":"IMMICHMERGE_DATABASE_URL is not set"}') }
             : { ok: true, status: 200, json: () => Promise.resolve(status) },
         ),
       ),
     );
     render(<App />);
     expect(screen.getByRole("link", { name: "Orientation" }).getAttribute("aria-current")).toBe("page");
-    await waitFor(() => expect(screen.getByTestId("suspects-error").textContent).toContain("PEOPLEMERGE_DATABASE_URL is not set"));
+    await waitFor(() => expect(screen.getByTestId("suspects-error").textContent).toContain("IMMICHMERGE_DATABASE_URL is not set"));
   });
 
   it("opens the apply confirmation from the Orientation tab with the accepted turns, and starts the run there", async () => {

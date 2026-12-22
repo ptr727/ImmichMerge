@@ -12,11 +12,11 @@ import pytest
 from stub_immich import StubImmich
 from test_orientation_runs import A, B, C, Harness, asset_id, make_stub, only
 
-from immich_people_merge import orientation, state
-from immich_people_merge.fingerprint import edits_fingerprint
-from immich_people_merge.merge import RunManager, RunRefused
-from immich_people_merge.orientation import APPLY, UNDO, SuspectError
-from immich_people_merge.workbench import NotReady
+from immich_merge import orientation, state
+from immich_merge.fingerprint import edits_fingerprint
+from immich_merge.merge import RunManager, RunRefused
+from immich_merge.orientation import APPLY, UNDO, SuspectError
+from immich_merge.workbench import NotReady
 
 FACE_1 = "0f0f0f0f-0f0f-4f0f-8f0f-000000000001"
 FACE_2 = "0f0f0f0f-0f0f-4f0f-8f0f-000000000002"

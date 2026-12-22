@@ -24,7 +24,7 @@ import hashlib, sys, time
 from pathlib import Path
 sys.path.insert(0, {scripts!r})
 import tier2_corpus
-from immich_people_merge import interrupt
+from immich_merge import interrupt
 
 content = b"image bytes"
 image = tier2_corpus.CorpusImage(
@@ -47,7 +47,7 @@ import signal, sys, time
 from pathlib import Path
 sys.path.insert(0, {scripts!r})
 import tier2, tier2_corpus
-from immich_people_merge import interrupt
+from immich_merge import interrupt
 
 marker = Path(sys.argv[1])
 
@@ -136,7 +136,7 @@ def test_a_signal_in_teardown_keeps_the_finished_run_in_the_summary(sent: signal
 def test_a_signal_during_teardown_is_held_and_raised_afterwards(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.syspath_prepend(str(SCRIPTS))
     tier2 = importlib.import_module("tier2")
-    from immich_people_merge import interrupt
+    from immich_merge import interrupt
 
     monkeypatch.setattr(interrupt, "received", [])
     finished: list[bool] = []
@@ -150,7 +150,7 @@ def test_a_signal_during_teardown_is_held_and_raised_afterwards(monkeypatch: pyt
 def test_a_signal_already_recorded_is_not_raised_again(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.syspath_prepend(str(SCRIPTS))
     tier2 = importlib.import_module("tier2")
-    from immich_people_merge import interrupt
+    from immich_merge import interrupt
 
     monkeypatch.setattr(interrupt, "received", [signal.SIGINT])
     with tier2.signal_guard():
