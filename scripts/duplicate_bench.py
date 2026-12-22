@@ -280,21 +280,28 @@ def extract(image: Image.Image, clip: Array, encoders: Mapping[str, Encoder]) ->
     )
 
 
+TURN_VIEWS = ((0, 0), (1, 0), (2, 0), (3, 0), (0, 1), (0, 2), (0, 3))
+"""The quarter turns of the first and the second image that a pair is compared at."""
+
+
 def score_pair(pair: Pair, first: Features, second: Features) -> PairScores:
-    """Every method's score, each the best over the turns of the first image against the upright second."""
-    hashes = [hash_similarity(first.hashes[r], second.hashes[0]) for r in range(4)]
-    signatures = [correlation(first.signatures[r], second.signatures[0]) for r in range(4)]
+    """Every method's score, each the best over the turns of either image against the other as it is.
+
+    A hash and a model answer a turned image a little differently, so turning one side alone would score by pair order.
+    """
+    hashes = [hash_similarity(first.hashes[a], second.hashes[b]) for a, b in TURN_VIEWS]
+    signatures = [correlation(first.signatures[a], second.signatures[b]) for a, b in TURN_VIEWS]
     scores = {
         "clip": float(cosine_rows(first.clip[np.newaxis], second.clip[np.newaxis])[0]),
         "hash": max(hashes),
         "signature": max(signatures),
         "mean": max((h + s) / 2 for h, s in zip(hashes, signatures, strict=True)),
     }
+    ours, theirs = (list(turns) for turns in zip(*TURN_VIEWS, strict=True))
     for name, vectors in first.models.items():
-        others = np.repeat(second.models[name][:1], 4, axis=0)
-        scores[name] = float(cosine_rows(vectors, others).max())
-    turn = int(np.argmax(signatures))
-    return PairScores(pair, scores, color_difference(first.colors[turn], second.colors[0]))
+        scores[name] = float(cosine_rows(vectors[ours], second.models[name][theirs]).max())
+    a, b = TURN_VIEWS[int(np.argmax(signatures))]
+    return PairScores(pair, scores, color_difference(first.colors[a], second.colors[b]))
 
 
 def collect(
