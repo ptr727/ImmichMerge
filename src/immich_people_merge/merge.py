@@ -406,8 +406,9 @@ class JournaledRun(Run):
     def _send_faces(self, target_id: str, faces: list[str], reassign: Callable[[str, str], object]) -> FaceSend:
         """Journal a group of faces as in flight and put each on the person, one at a time, in order.
 
-        A failure Immich answered ends the group as a hard one and records the face as failed.
-        A transport error may still have reached Immich, so that face counts as sent and the caller's re-read decides.
+        A refusal ends the group as a hard failure and records the face as failed.
+        A 5xx or a transport error may follow a move that landed, so that face counts as sent.
+        The caller's re-read then decides.
         """
         self._begin_write([{"id": face, "kind": "face"} for face in faces])
         sent: list[str] = []
@@ -419,11 +420,11 @@ class JournaledRun(Run):
                 reassign(target_id, face)
             except ImmichError as error:
                 send_error = str(error)
-                if error.status is None:
-                    sent.append(face)
-                else:
+                if error.refused:
                     hard = True
                     self._failed_with(face, "face", send_error)
+                else:
+                    sent.append(face)
                 break
             sent.append(face)
         return FaceSend(sent, send_error, hard)
@@ -675,7 +676,7 @@ class MergeRun(JournaledRun):
         """Name and hide the target in one update, once everything else has run and nothing stopped or halted it.
 
         The update is journaled as in flight before it is sent, as every write is.
-        An answer Immich refused ends it as failed, and a transport error leaves the re-read to decide.
+        A refusal ends it as failed, and a 5xx or a transport error leaves the re-read to decide.
         A live update is verified by a re-read, which also brings the workbench's store up to date.
         """
         with self._lock:
@@ -701,7 +702,7 @@ class MergeRun(JournaledRun):
         try:
             self._write_once(item, lambda: self._executor.update_person(self._anchor_id, fields))
         except ImmichError as error:
-            if error.status is not None and 400 <= error.status < 500:
+            if error.refused:
                 refused = str(error)
             else:
                 unknown = f"unverified: {error}"
@@ -857,7 +858,7 @@ class MergeRun(JournaledRun):
             raise Halt("failed", EARLIER_FAILURE, send_error)
         rest = loose[len(sent) :]
         if rest:
-            # A transport error that the re-read shows applied does not halt, so the unsent faces follow.
+            # A failed call that the re-read shows applied does not halt, so the unsent faces follow.
             self._assign_group(rest, self._require_anchor([face.id for face in rest]))
 
 

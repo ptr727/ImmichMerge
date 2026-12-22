@@ -85,7 +85,6 @@ DETECTION_PERMISSION = "job.create"
 DETECTION_KIND = "detection"
 DETECTION_WORK = "face detection request"
 DETECTION_CHUNK = 100
-CLIENT_ERRORS = range(400, 500)
 REFUSALS_NAMED = 20
 # Why step 1 refuses an asset, why steps 2 to 4 skip it, and why a stopped run never reached it.
 PENDING_REDRAW = "pending redraw"
@@ -985,8 +984,7 @@ class Orientation:
             try:
                 client.refresh_faces(chunk)
             except ImmichError as error:
-                answered_4xx = error.status in CLIENT_ERRORS
-                outcome = "refused" if answered_4xx else "unknown"
+                outcome = "refused" if error.refused else "unknown"
                 state.set_job_request_outcome(self._config_dir, request_id, outcome, str(error)[:500])
                 if outcome == "unknown":
                     break

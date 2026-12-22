@@ -444,14 +444,14 @@ def _initial_results(plan: UndoPlan) -> dict[str, Any]:
 
 
 def _failure_text(error: ImmichError) -> str:
-    """How a failed write reads: Immich's own answer, or `unverified` where the call may still have landed."""
-    return str(error) if error.status else f"unverified: {error}"
+    """How a failed write reads: Immich's own refusal, or `unverified` where the call may still have landed."""
+    return str(error) if error.refused else f"unverified: {error}"
 
 
 def _may_exist(error: ImmichError, label: str) -> str:
-    """The failure text of a create, which says where a transport error may have left a person Immich holds."""
+    """The failure text of a create, which says where a 5xx or a transport error may have left a person Immich holds."""
     text = _failure_text(error)
-    return text if error.status else f"{text}. {label} may have been created in Immich; delete it there if it exists"
+    return text if error.refused else f"{text}. {label} may have been created in Immich; delete it there if it exists"
 
 
 class UndoRun(JournaledRun):
@@ -668,7 +668,7 @@ class UndoRun(JournaledRun):
         try:
             self._write_once(item, lambda: self._executor.delete_person(new_id))
         except ImmichError as error:
-            removed = error.status is None and new_id not in self._workbench.merge_view([new_id], []).people
+            removed = not error.refused and new_id not in self._workbench.merge_view([new_id], []).people
             if not removed:
                 self._failed_with(
                     new_id, "person", f"The person was created empty and not removed: {_failure_text(error)}"
@@ -696,7 +696,7 @@ class UndoRun(JournaledRun):
     ) -> set[str]:
         """Send the faces of a group that a re-read shows on the anchor now, and verify each landed on the person.
 
-        A transport error on a face does not end the run when the re-read shows it landed.
+        A 5xx or a transport error on a face does not end the run when the re-read shows it landed.
         The faces after it then follow.
         A face that is elsewhere after its call is a mismatch that ends the run.
         A face that no longer exists is recorded as failed, as in a merge, and the run goes on.
@@ -764,22 +764,27 @@ class UndoRun(JournaledRun):
         self._land_saved()
 
     def _set_feature_face(self, person_id: str, face_id: str, asset_id: str) -> str:
-        """Set a person's cover and verify it, and settle the write at once; the status is `restored` or `failed`."""
+        """Set a person's cover and verify it, and settle the write at once; the status is `restored` or `failed`.
+
+        A 5xx or a transport error leaves the re-read to decide.
+        """
         item = {"id": person_id, "kind": "feature_face", "action": "update"}
+        refused = False
+        lead = "verification failed"
         try:
             self._write_once(item, lambda: self._executor.update_person(person_id, {"featureFaceAssetId": asset_id}))
         except ImmichError as error:
-            self._failed_with(person_id, "feature_face", _failure_text(error))
+            refused = error.refused
+            lead = _failure_text(error)
+        status = "restored"
+        if refused:
+            self._failed_with(person_id, "feature_face", lead)
             status = "failed"
-        else:
-            status = "restored"
-            if self._mode == "live":
-                person = self._workbench.merge_view([person_id], []).people.get(person_id)
-                if person is None or person.feature_face_id != face_id:
-                    self._failed_with(
-                        person_id, "feature_face", "verification failed: the feature face is not the recorded one"
-                    )
-                    status = "failed"
+        elif self._mode == "live":
+            person = self._workbench.merge_view([person_id], []).people.get(person_id)
+            if person is None or person.feature_face_id != face_id:
+                self._failed_with(person_id, "feature_face", f"{lead}: the feature face is not the recorded one")
+                status = "failed"
         self._land_saved()
         return status
 
@@ -812,7 +817,7 @@ class UndoRun(JournaledRun):
     def _delete_holding(self, holding_id: str) -> None:
         """Delete the holding person and verify its faces are unassigned; a failure is recorded.
 
-        A transport error on the delete leaves the re-read to decide whether the person is gone.
+        A 5xx or a transport error on the delete leaves the re-read to decide whether the person is gone.
         A re-read that fails after the delete was sent leaves `deleted` unknown, with `delete_sent` set.
         A face the store leaves out cannot be checked, and counts as released only once the person is confirmed gone.
         While the person still exists its faces still sit on it, so none counts.
@@ -820,10 +825,12 @@ class UndoRun(JournaledRun):
         item = {"id": holding_id, "kind": "holding", "action": "delete", "name": HOLDING_NAME}
         with self._lock:
             self._holding["delete_sent"] = True
+        lead = "verification failed"
         try:
             self._write_once(item, lambda: self._executor.delete_person(holding_id))
         except ImmichError as error:
-            if error.status is not None:
+            lead = _failure_text(error)
+            if error.refused:
                 self._failed_with(holding_id, "holding", f"The holding person was not deleted: {error}")
                 with self._lock:
                     self._holding["deleted"] = False
@@ -847,7 +854,7 @@ class UndoRun(JournaledRun):
         with self._lock:
             self._holding["deleted"] = gone
         if not gone:
-            self._failed_with(holding_id, "holding", "verification failed: the holding person still exists")
+            self._failed_with(holding_id, "holding", f"{lead}: the holding person still exists")
         for face in released:
             now = view.faces.get(face)
             if now is not None and now.person_id is not None:
@@ -923,7 +930,7 @@ class UndoRun(JournaledRun):
         try:
             self._write_once(item, lambda: self._executor.update_person(self._anchor_id, changes))
         except ImmichError as error:
-            if error.status is not None and 400 <= error.status < 500:
+            if error.refused:
                 self._failed_with(self._anchor_id, "anchor", _failure_text(error))
                 return _changed(changes, statuses, "failed")
             unknown = f"unverified: {error}"
