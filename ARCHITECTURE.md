@@ -3024,6 +3024,7 @@ It is the mean over the overlap of each pixel's Euclidean distance over the thre
 The queue mixes four strata: the engines disagree, any is unsure, all say same, and all say different.
 Each round takes one pair from each stratum that still has one.
 The order within a stratum follows a hash of the pair, and the order within a round a hash with another seed.
+No search uses either seed, since a search picks its pairs by the same hash and would leave its pattern in the queue.
 So a pair's place in a round does not tell its stratum, though a round's earlier answers narrow what is left in it.
 The queue answers ids and recorded sizes only.
 An engine's verdict, score, source, and stratum reach the browser only after the answer, so the answer is the user's own.

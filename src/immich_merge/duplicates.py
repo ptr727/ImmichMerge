@@ -71,8 +71,9 @@ STREAM_CHUNK = 1000
 """A chunk's similarities to every query are held at once, so it is what bounds the memory of the search."""
 CLIP_BANDS = (0.85, 0.90, 0.93, 0.96)
 """The lower edge of each band of CLIP cosine. A neighbor under the first is not a candidate."""
-ROUND_SEED = 1
-"""Shuffles a round of the queue apart from the order within a stratum, which takes seed 0."""
+STRATUM_SEED = -1
+ROUND_SEED = -2
+"""The queue's own shuffles. A search's seed is never negative, so neither repeats the order that chose its pairs."""
 
 PairKey = tuple[str, str]
 Checkpoint = Callable[[], None]
@@ -103,7 +104,7 @@ def pair_key(one: str, other: str) -> PairKey:
     return (one, other) if one < other else (other, one)
 
 
-def hash_order(*ids: str, seed: int = 0) -> bytes:
+def hash_order(*ids: str, seed: int) -> bytes:
     """A repeatable shuffle of photos or pairs, which follows neither the ids nor the scores."""
     return hashlib.sha256(" ".join((str(seed), *ids)).encode()).digest()
 
@@ -238,7 +239,7 @@ def queue_order(pairs: Iterable[tuple[DuplicatePair, str | None]]) -> list[Dupli
     for pair, answer in pairs:
         strata[_stratum(pair)].append((pair, answer))
     for stratum in strata:
-        stratum.sort(key=lambda entry: hash_order(entry[0].first, entry[0].second))
+        stratum.sort(key=lambda entry: hash_order(entry[0].first, entry[0].second, seed=STRATUM_SEED))
     rounds = (
         sorted(
             (entry for entry in turn if entry is not None),

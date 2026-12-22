@@ -336,6 +336,28 @@ def test_a_pairs_place_in_its_round_does_not_tell_its_stratum() -> None:
     assert [set(strata[place::4]) for place in range(4)] == [{0, 1, 2, 3}] * 4
 
 
+@pytest.mark.parametrize("seed", range(4))
+def test_the_search_that_chose_the_pairs_leaves_no_pattern_in_the_queue(seed: int) -> None:
+    low = {key(n, n + 50_000): 0.86 for n in range(8000)}
+    high = {key(n, n + 50_000): 0.97 for n in range(10_000, 10_150)}
+    chosen = duplicates.band_pairs(low | high, 300, seed)
+
+    def queued(outcome_of: Mapping[bool, str]) -> list[bool]:
+        """Whether each pair in the queue came from the low band, with the outcome its band is given."""
+        pairs = [
+            DuplicatePair(
+                *pair, "clip", 0.9, (1, 1), (1, 1), json.dumps({"a": {"outcome": outcome_of[pair in low]}}), "k"
+            )
+            for pair in chosen
+        ]
+        return [(pair.first, pair.second) in low for pair in duplicates.queue_order([(pair, None) for pair in pairs])]
+
+    by_band = queued({True: "different", False: "same"})
+    assert 50 < sum(by_band[::2]) < 100
+    one_stratum = queued({True: "same", False: "same"})
+    assert 50 < sum(one_stratum[:150]) < 100
+
+
 def test_the_export_holds_each_answer_but_a_skip_and_the_benchmark_reads_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
