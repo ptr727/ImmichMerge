@@ -8,11 +8,12 @@ from typing import Any
 
 import numpy as np
 import pytest
+from fake_reads import FakeReads
 from fastapi.testclient import TestClient
 from numpy.typing import NDArray
 from stub_immich import KeyRecord, StubAsset, StubImmich
 from support import KEY, make_env, wait_for
-from test_clip_scan import FakeReads, asset_id, embedding_of, photo, png
+from test_clip_scan import asset_id, embedding_of, photo, png
 
 from immich_merge import api, clip_scan
 from immich_merge.api import NO_DATABASE_URL, Dependencies, create_app

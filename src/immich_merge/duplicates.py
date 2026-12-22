@@ -52,7 +52,7 @@ from immich_merge.immich_schema import SMART_SEARCH_GRANTED, SMART_SEARCH_MISSIN
 from immich_merge.media import decode_rgb
 from immich_merge.orientation import DuplicateImage, ReadFailedError, SuspectError, SuspectReads
 from immich_merge.postgres_source import EmbeddingChunk
-from immich_merge.state import DuplicatePair
+from immich_merge.state import DuplicateAnswer, DuplicatePair
 
 ANSWER_SKIP = "skip"
 ANSWERS = (ANSWER_SAME, ANSWER_DIFFERENT, ANSWER_SKIP)
@@ -71,6 +71,9 @@ STREAM_CHUNK = 1000
 """A chunk's similarities to every query are held at once, so it is what bounds the memory of the search."""
 CLIP_BANDS = (0.85, 0.90, 0.93, 0.96)
 """The lower edge of each band of CLIP cosine. A neighbor under the first is not a candidate."""
+STRATUM_SEED = -1
+ROUND_SEED = -2
+"""The queue's own shuffles. A search's seed is never negative, so neither repeats the order that chose its pairs."""
 
 PairKey = tuple[str, str]
 Checkpoint = Callable[[], None]
@@ -101,7 +104,7 @@ def pair_key(one: str, other: str) -> PairKey:
     return (one, other) if one < other else (other, one)
 
 
-def hash_order(*ids: str, seed: int = 0) -> bytes:
+def hash_order(*ids: str, seed: int) -> bytes:
     """A repeatable shuffle of photos or pairs, which follows neither the ids nor the scores."""
     return hashlib.sha256(" ".join((str(seed), *ids)).encode()).digest()
 
@@ -210,6 +213,11 @@ def _category(answer: str, pair: DuplicatePair) -> str | None:
     return pair_category(answer, None if measured is None else measured["measures"], pair.first_size, pair.second_size)
 
 
+def _exported(held: DuplicateAnswer) -> bool:
+    """Whether the export holds the answer, which a skipped or a revised one is not."""
+    return not held.revised and held.answer != ANSWER_SKIP
+
+
 def _stratum(pair: DuplicatePair) -> int:
     """The queue's strata: the engines disagree, any is unsure, all say same, all say different."""
     outcomes = {verdict["outcome"] for verdict in json.loads(pair.verdicts_json).values()}
@@ -221,18 +229,25 @@ def _stratum(pair: DuplicatePair) -> int:
 
 
 def queue_order(pairs: Iterable[tuple[DuplicatePair, str | None]]) -> list[DuplicatePair]:
-    """The waiting pairs, one stratum after another in turn, so the queue is a mix and not a list of likely copies.
+    """The waiting pairs, one of each stratum a round, so the queue is a mix and not a list of likely copies.
 
-    An answered pair keeps its place in the rotation, so answering one does not restart the turn at the first stratum.
+    The order within a round is shuffled apart from the order within a stratum.
+    So a pair's place does not tell its stratum, which the verdicts shown after each answer would otherwise teach.
+    An answered pair keeps its place in its round, so answering one does not move those waiting.
     """
     strata: list[list[tuple[DuplicatePair, str | None]]] = [[], [], [], []]
     for pair, answer in pairs:
         strata[_stratum(pair)].append((pair, answer))
     for stratum in strata:
-        stratum.sort(key=lambda entry: hash_order(entry[0].first, entry[0].second))
-    return [
-        entry[0] for turn in itertools.zip_longest(*strata) for entry in turn if entry is not None and entry[1] is None
-    ]
+        stratum.sort(key=lambda entry: hash_order(entry[0].first, entry[0].second, seed=STRATUM_SEED))
+    rounds = (
+        sorted(
+            (entry for entry in turn if entry is not None),
+            key=lambda entry: hash_order(entry[0].first, entry[0].second, seed=ROUND_SEED),
+        )
+        for turn in itertools.zip_longest(*strata)
+    )
+    return [pair for pair, answer in itertools.chain.from_iterable(rounds) if answer is None]
 
 
 class _StoppedError(Exception):
@@ -280,7 +295,10 @@ class Duplicates:
         self._closed = False
 
     def document(self) -> dict[str, Any]:
-        """`{run, state, done, total, skipped, error, same, different, skip, revised, waiting}`."""
+        """`{run, state, done, total, skipped, error, same, different, skip, revised, exportable, waiting}`.
+
+        `exportable` counts the answers the export would hold, which the other counts cannot give.
+        """
         with self._guard:
             progress = self._progress
             document: dict[str, Any] = {
@@ -295,6 +313,7 @@ class Duplicates:
         answers = [held.answer for held in answered]
         document.update({answer: answers.count(answer) for answer in ANSWERS})
         document["revised"] = sum(held.revised for held in answered)
+        document["exportable"] = sum(map(_exported, answered))
         pairs = state.duplicate_pairs(self._config_dir, engine_key(self._engines))
         document["waiting"] = sum(answer is None for _, answer in pairs)
         return document
@@ -389,7 +408,7 @@ class Duplicates:
         lines = [
             json.dumps({"first": held.pair.first, "second": held.pair.second, "category": category})
             for held in state.duplicate_answers(self._config_dir)
-            if not held.revised and (category := _category(held.answer, held.pair)) is not None
+            if _exported(held) and (category := _category(held.answer, held.pair)) is not None
         ]
         return "".join(f"{line}\n" for line in lines)
 

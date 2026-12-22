@@ -11,18 +11,20 @@ from typing import Any
 
 import numpy as np
 import pytest
+import stub_server
+from fake_reads import FakeReads
 from fastapi.testclient import TestClient
 from numpy.typing import NDArray
 from PIL import Image
 from stub_immich import KeyRecord, StubAsset, StubImmich
 from support import KEY, make_env, wait_for
-from test_clip_scan import FakeImages, FakeReads, asset_id, png
+from test_clip_scan import FakeImages, asset_id, png
 from test_duplicate_engines import graded, textured_scene
 
 from immich_merge import duplicates, state
 from immich_merge.api import NO_DATABASE_URL, Dependencies, create_app
 from immich_merge.config import SettingsStore
-from immich_merge.duplicate_engines import Verdict
+from immich_merge.duplicate_engines import ENGINES, Verdict
 from immich_merge.duplicates import DuplicateEnvironment, Duplicates
 from immich_merge.immich_client import ImmichClient, ImmichError
 from immich_merge.immich_schema import SMART_SEARCH_MISSING, SMART_SEARCH_NOT_GRANTED, DatabaseStatus
@@ -67,21 +69,6 @@ class FakeEngine:
         return Verdict(self.outcome, 0.5, None, {"inliers": 0.0, "tiles": 0.0})
 
 
-class SeededReads(FakeReads):
-    def __init__(self, stored: dict[str, NDArray[np.float32]]) -> None:
-        super().__init__(stored)
-        self.seeds: list[int | str] = []
-
-    def sample(self, size: int, seed: int | str = 0) -> list[str]:
-        self.seeds.append(seed)
-        return super().sample(size, seed)
-
-    def read(self, asset_ids: Sequence[str]) -> EmbeddingChunk:
-        if not any(asset in self.stored for asset in asset_ids):
-            return EmbeddingChunk([], np.zeros((0, 0), dtype=np.float32))
-        return super().read(asset_ids)
-
-
 PREVIEW = png(textured_scene(1, 64, 48))
 
 
@@ -101,7 +88,7 @@ class Library:
         held = groups or {}
         self.config_dir = config_dir
         open_state(config_dir).close()
-        self.reads = SeededReads(dict(vectors))
+        self.reads = FakeReads(dict(vectors))
         self.stub = StubImmich(
             assets={asset: StubAsset(size=(64, 48), duplicate_id=held.get(asset)) for asset in vectors}
         )
@@ -331,14 +318,44 @@ def stored_pair(n: int, outcomes: tuple[str, str]) -> DuplicatePair:
 STRATA = [("same", "different"), ("unsure", "same"), ("same", "same"), ("different", "different")]
 
 
-def test_the_queue_takes_one_stratum_after_another_and_answering_keeps_the_order() -> None:
+def test_the_queue_takes_each_stratum_once_a_round_and_answering_keeps_the_order() -> None:
     pairs = [stored_pair(n, STRATA[n % 4]) for n in range(12)]
     waiting: list[tuple[DuplicatePair, str | None]] = [(pair, None) for pair in pairs]
     order = duplicates.queue_order(waiting)
-    strata = [STRATA.index(STRATA[pairs.index(pair) % 4]) for pair in order]
-    assert strata == [0, 1, 2, 3] * 3
+    strata = [pairs.index(pair) % 4 for pair in order]
+    assert [sorted(strata[start : start + 4]) for start in range(0, 12, 4)] == [[0, 1, 2, 3]] * 3
+    assert duplicates.queue_order(list(reversed(waiting))) == order
     answered = [(pair, "same" if pair == order[0] else None) for pair in pairs]
     assert duplicates.queue_order(answered) == order[1:]
+
+
+def test_a_pairs_place_in_its_round_does_not_tell_its_stratum() -> None:
+    pairs = [stored_pair(n, STRATA[n % 4]) for n in range(160)]
+    order = duplicates.queue_order([(pair, None) for pair in pairs])
+    strata = [pairs.index(pair) % 4 for pair in order]
+    assert [set(strata[place::4]) for place in range(4)] == [{0, 1, 2, 3}] * 4
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_the_search_that_chose_the_pairs_leaves_no_pattern_in_the_queue(seed: int) -> None:
+    low = {key(n, n + 50_000): 0.86 for n in range(8000)}
+    high = {key(n, n + 50_000): 0.97 for n in range(10_000, 10_150)}
+    chosen = duplicates.band_pairs(low | high, 300, seed)
+
+    def queued(outcome_of: Mapping[bool, str]) -> list[bool]:
+        """Whether each pair in the queue came from the low band, with the outcome its band is given."""
+        pairs = [
+            DuplicatePair(
+                *pair, "clip", 0.9, (1, 1), (1, 1), json.dumps({"a": {"outcome": outcome_of[pair in low]}}), "k"
+            )
+            for pair in chosen
+        ]
+        return [(pair.first, pair.second) in low for pair in duplicates.queue_order([(pair, None) for pair in pairs])]
+
+    by_band = queued({True: "different", False: "same"})
+    assert 50 < sum(by_band[::2]) < 100
+    one_stratum = queued({True: "same", False: "same"})
+    assert 50 < sum(one_stratum[:150]) < 100
 
 
 def test_the_export_holds_each_answer_but_a_skip_and_the_benchmark_reads_it(
@@ -352,6 +369,7 @@ def test_the_export_holds_each_answer_but_a_skip_and_the_benchmark_reads_it(
     assert library.search.answer(*key(5, 6), "different")["category"] == "control"
     document = library.search.document()
     assert [document[name] for name in ("same", "different", "skip", "revised", "waiting")] == [1, 1, 1, 0, 0]
+    assert document["exportable"] == 2
     path = tmp_path / "pairs.jsonl"
     path.write_text(library.search.export(), encoding="utf-8")
     monkeypatch.syspath_prepend(str(ROOT / "scripts"))
@@ -384,6 +402,7 @@ def test_a_changed_answer_is_revised_for_good_and_not_exported(tmp_path: Path, c
     library.search.answer(*key(1, 2), changed)
     assert library.search.document()["revised"] == 1
     assert library.search.export() == ""
+    assert library.search.document()["exportable"] == 0
     library.search.answer(*key(1, 2), given)
     assert library.search.document()["revised"] == 1
     assert library.search.export() == ""
@@ -415,7 +434,7 @@ def test_migration_upgrades_a_database_one_version_behind(tmp_path: Path) -> Non
     assert [state.take_duplicate_seed(tmp_path) for _ in range(3)] == [0, 1, 2]
 
 
-def make_client(tmp_path: Path, stub: StubImmich, reads: SeededReads) -> TestClient:
+def make_client(tmp_path: Path, stub: StubImmich, reads: FakeReads) -> TestClient:
     environment = make_env(tmp_path)
     transport = stub.transport()
     return TestClient(
@@ -433,14 +452,14 @@ def make_client(tmp_path: Path, stub: StubImmich, reads: SeededReads) -> TestCli
     )
 
 
-def stub_with_a_copy() -> tuple[StubImmich, SeededReads]:
+def stub_with_a_copy() -> tuple[StubImmich, FakeReads]:
     """A scene, its graded copy, and another scene, the first two with near vectors."""
     pictures = [textured_scene(1), graded(textured_scene(1)), textured_scene(2)]
     stub = StubImmich(
         assets={asset_id(n): StubAsset(size=picture.size, picture=picture) for n, picture in enumerate(pictures, 1)}
     )
     stub.keys[KEY] = KeyRecord(["all"], admin=False)
-    reads = SeededReads({**twins([0.95]), asset_id(3): unit((9, 1.0))})
+    reads = FakeReads({**twins([0.95]), asset_id(3): unit((9, 1.0))})
     return stub, reads
 
 
@@ -496,3 +515,31 @@ def test_the_routes_answer_their_refusals(tmp_path: Path) -> None:
         assert client.post("/api/duplicates/answers", json={**body, "answer": "maybe"}).status_code == 422
         assert client.get("/api/duplicates/queue?limit=0").status_code == 422
         assert client.get("/api/duplicates/export").text == ""
+
+
+def test_the_stub_library_proposes_pairs_on_which_the_engines_disagree(tmp_path: Path) -> None:
+    stub = StubImmich()
+    stub_server.seed_duplicates(stub)
+    open_state(tmp_path).close()
+
+    def client() -> ImmichClient:
+        return ImmichClient("http://immich.invalid", KEY, transport=stub.transport())
+
+    stub.keys[KEY] = KeyRecord(["asset.view"])
+    search = Duplicates(
+        tmp_path, DuplicateEnvironment(stub.clip_reads(), stub.suspect_reads(), client), "not configured"
+    )
+    search.find()
+    search.join(120)
+    assert search.document()["state"] == "finished"
+    outcomes = {
+        (pair.first, pair.second): {name: found["outcome"] for name, found in json.loads(pair.verdicts_json).items()}
+        for pair, _ in state.duplicate_pairs(tmp_path, duplicates.engine_key(ENGINES))
+    }
+    names = [(stub_server.duplicate_asset(n), stub_server.duplicate_asset(n + 1)) for n in (1, 3, 5, 7)]
+    assert [outcomes[name] for name in names] == [
+        {"signature": "same", "alignment": "same"},
+        {"signature": "different", "alignment": "same"},
+        {"signature": "different", "alignment": "different"},
+        {"signature": "same", "alignment": "same"},
+    ]

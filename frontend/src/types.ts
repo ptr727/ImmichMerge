@@ -620,3 +620,40 @@ export interface DetectionState {
   last_request_at: string | null;
   warn: boolean;
 }
+
+export type DuplicateChoice = "same" | "different" | "skip";
+
+export interface DuplicatesDocument {
+  run: string | null;
+  state: "idle" | "running" | "finished" | "stopped" | "failed";
+  done: number;
+  total: number;
+  skipped: Record<string, number>;
+  error: string | null;
+  same: number;
+  different: number;
+  skip: number;
+  revised: number;
+  exportable: number;
+  waiting: number;
+}
+
+export interface DuplicatePair {
+  first: string;
+  second: string;
+  first_size: [number, number];
+  second_size: [number, number];
+}
+
+export interface EngineVerdict {
+  outcome: "same" | "different" | "unsure";
+  score: number;
+}
+
+export interface DuplicateResult {
+  first: string;
+  second: string;
+  answer: DuplicateChoice;
+  category: string | null;
+  verdicts: Record<string, EngineVerdict> | null;
+}

@@ -40,6 +40,7 @@ A release is published weekly on Monday, or on demand.
 - Renames the `PEOPLEMERGE_` environment variables to `IMMICHMERGE_`. The old names still work in 0.3 with a warning in the log, and stop working in 0.4.
 - Keeps `settings.json` and the `state.db` journal as they are, so an upgrade needs no migration.
 - Adds a Groups page that finds unnamed people who resemble each other, with no person chosen first.
+- Adds a Duplicates page that records which proposed photo pairs are copies, and exports the answers. It changes nothing in Immich.
 - Can name or hide the person a merge from the Groups page keeps, and undo reverses it.
 - No longer reports a write as refused when Immich answers it with a server error, since the change may still have been applied.
 
@@ -89,6 +90,7 @@ See [Release History][history] for complete release notes and older versions.
   - [Undo](#undo)
   - [Detecting Faces Again](#detecting-faces-again)
   - [Where Face Crops Can Still Be Wrong](#where-face-crops-can-still-be-wrong)
+- [The Duplicates Page](#the-duplicates-page)
 - [How This Project Is Built](#how-this-project-is-built)
 - [Questions or Issues](#questions-or-issues)
 - [Contributing](#contributing)
@@ -137,8 +139,9 @@ GRANT SELECT ON face_search, asset_face, person, asset, asset_edit, asset_exif, 
 
 A role created for an earlier version of the tool also needs `GRANT SELECT ON asset_edit TO peoplemerge_ro;`, since the tool reads rotate edits to show faces upright.
 It also needs `GRANT SELECT ON asset_exif TO peoplemerge_ro;`, since the tool reads the original size of an asset with a crop, rotate, or mirror edit to place its faces.
-It also needs `GRANT SELECT ON smart_search TO peoplemerge_ro;`, since the CLIP detector reads the stored search embeddings.
-A role without that grant still passes the Status page's check, and only the CLIP scan is refused, naming the missing grant.
+It also needs `GRANT SELECT ON smart_search TO peoplemerge_ro;`, since the CLIP detector and the Duplicates page read the stored search embeddings.
+A role without that grant still passes the Status page's check.
+Only the CLIP scan and the duplicate search are refused, naming the missing grant.
 The Status page names any table the role cannot read, and says where `smart_search` is missing or not granted.
 
 ### 2. Create the API Key
@@ -467,6 +470,39 @@ These cases still crop wrong:
   It is also a crop to the turned shape followed by a quarter turn.
   The tool cannot tell its space from the sizes alone.
 
+## The Duplicates Page
+
+The Duplicates page proposes pairs of photos that may be copies of one another, and records what you say of each.
+It deletes and merges nothing, and it changes nothing in Immich, so dry run does not apply.
+The answers are for measuring how well a computer can find copies.
+They label pairs for `scripts/duplicate_bench.py`, which [OPERATIONS.md][operations] describes.
+
+Press Find pairs to start a search.
+It takes pairs from Immich's duplicate groups and from photos whose CLIP embeddings are close.
+It needs the database, with the `smart_search` grant from step 1, and it needs no admin key or machine-learning service.
+The search runs in the background, and each pair can be answered as soon as it is compared.
+
+The page shows the two photos side by side with their sizes.
+It does not show what the tool made of the pair until you have answered, so your answer is your own.
+
+| Key | Action |
+| --- | --- |
+| S | The same photo |
+| D | Different photos |
+| K | Skip the pair |
+| B | Go back to the previous pair |
+| Z | Zoom both photos, or fit them again |
+
+The mouse wheel zooms and a drag moves both photos together, and so do the arrow keys while zoomed.
+Same and Different wait until both pictures have loaded.
+
+After an answer the page shows the kind of pair and what each of the two comparison methods said.
+You can go back and change an answer.
+A changed Same or Different is kept, but the export leaves it out, since you had seen those results.
+
+Export downloads the answered pairs as JSON Lines, one line per pair with the two asset ids and the kind.
+Skipped and changed answers are not in it.
+
 ## How This Project Is Built
 
 ImmichMerge is built mostly by an AI coding agent, [Claude Code][claude-code-link], working under a human maintainer.
@@ -552,6 +588,7 @@ That package bundles FFmpeg libraries under the LGPL, and carries the license te
 
 [setup]: #setup
 [upgrading]: #upgrading-from-immichpeoplemerge
+[operations]: ./OPERATIONS.md
 
 <!-- Shields -->
 

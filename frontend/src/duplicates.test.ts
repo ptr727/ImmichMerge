@@ -1,0 +1,119 @@
+import { describe, expect, it } from "vitest";
+import {
+  EMPTY_MEMORY,
+  FIT,
+  answered,
+  clampView,
+  currentPair,
+  exportBlocked,
+  nextPair,
+  panBy,
+  placement,
+  refilled,
+  searchPhase,
+  skippedNote,
+  stepBack,
+  stepForward,
+  toggleZoom,
+  zoomAt,
+} from "./duplicates";
+import type { DuplicatePair, DuplicateResult, DuplicatesDocument } from "./types";
+
+const pair = (n: number): DuplicatePair => ({ first: `a${n}`, second: `b${n}`, first_size: [400, 300], second_size: [400, 300] });
+const result = (n: number, answer: DuplicateResult["answer"]): DuplicateResult => ({ first: `a${n}`, second: `b${n}`, answer, category: null, verdicts: null });
+const doc = (patch: Partial<DuplicatesDocument> = {}): DuplicatesDocument => ({
+  run: null,
+  state: "idle",
+  done: 0,
+  total: 0,
+  skipped: {},
+  error: null,
+  same: 0,
+  different: 0,
+  skip: 0,
+  revised: 0,
+  exportable: 0,
+  waiting: 0,
+  ...patch,
+});
+
+describe("the page's place", () => {
+  const start = refilled(EMPTY_MEMORY, [pair(1), pair(2), pair(3)]);
+
+  it("keeps the pair on screen first when the queue is read again in another order", () => {
+    const next = refilled(start, [pair(3), pair(1), pair(4)]);
+    expect(next.queue.map((item) => item.first)).toEqual(["a1", "a3", "a4"]);
+  });
+
+  it("moves an answered pair to the trail, and never queues it again", () => {
+    const next = answered(start, result(1, "same"));
+    expect(currentPair(next)?.first).toBe("a2");
+    expect(refilled(next, [pair(1), pair(2)]).queue.map((item) => item.first)).toEqual(["a2"]);
+  });
+
+  it("steps back through the trail and forward again, no further than its ends", () => {
+    const next = answered(answered(start, result(1, "same")), result(2, "skip"));
+    const one = stepBack(next);
+    expect(currentPair(one)?.first).toBe("a2");
+    expect(nextPair(one)?.first).toBe("a3");
+    const two = stepBack(stepBack(one));
+    expect(two.back).toBe(2);
+    expect(currentPair(two)?.first).toBe("a1");
+    expect(nextPair(two)?.first).toBe("a2");
+    expect(stepForward(stepForward(stepForward(two))).back).toBe(0);
+  });
+
+  it("marks a changed same or different answer revised for good, and a changed skip not", () => {
+    const given = answered(answered(start, result(1, "same")), result(2, "skip"));
+    const skipped = answered(stepBack(given), result(2, "different"));
+    expect(skipped.trail[1].revised).toBe(false);
+    expect(skipped.back).toBe(0);
+    const changed = answered(stepBack(stepBack(given)), result(1, "different"));
+    expect(changed.trail[0].revised).toBe(true);
+    expect(changed.back).toBe(1);
+    const restored = answered(stepBack(changed), result(1, "same"));
+    expect(restored.trail[0].revised).toBe(true);
+  });
+});
+
+describe("the synced view", () => {
+  const frame = { width: 400, height: 300 };
+  const shown = { width: 400, height: 300 };
+
+  it("draws the fitted picture where it is, and holds its middle while it fits", () => {
+    expect(placement(FIT, frame, shown)).toEqual({ left: 0, top: 0, width: 400, height: 300 });
+    expect(clampView({ scale: 1, x: 0.9, y: 0.1 })).toEqual(FIT);
+  });
+
+  it("keeps the point under the pointer in place while zooming", () => {
+    const zoomed = zoomAt(FIT, frame, shown, { x: 100, y: 75 }, 2);
+    const drawn = placement(zoomed, frame, shown);
+    expect(drawn.left + 0.25 * drawn.width).toBeCloseTo(100);
+    expect(drawn.top + 0.25 * drawn.height).toBeCloseTo(75);
+    expect(zoomAt(zoomed, frame, shown, { x: 100, y: 75 }, 1000).scale).toBe(8);
+    expect(zoomAt(zoomed, frame, shown, { x: 100, y: 75 }, 0.001)).toEqual(FIT);
+  });
+
+  it("drags no further than the picture's edge", () => {
+    const zoomed = toggleZoom(FIT);
+    expect(zoomed.scale).toBe(3);
+    expect(panBy(zoomed, shown, 10_000, 0).x).toBeCloseTo(1 / 6);
+    expect(toggleZoom(zoomed)).toEqual(FIT);
+  });
+});
+
+describe("the strip's words", () => {
+  it("words the progress and the failed pairs", () => {
+    expect(searchPhase(doc())).toBe("");
+    expect(searchPhase(doc({ state: "running" }))).toBe("Choosing pairs");
+    expect(searchPhase(doc({ state: "stopped", done: 2, total: 6 }))).toBe("Stopped, 2 of 6 pairs compared");
+    expect(skippedNote({})).toBe("");
+    expect(skippedNote({ "undecodable preview": 2 })).toBe("Pairs not compared: 2 (undecodable preview)");
+  });
+
+  it("says why there is nothing to export", () => {
+    expect(exportBlocked(doc())).toBe("There are no answers to export yet");
+    expect(exportBlocked(doc({ skip: 1 }))).toContain("skip or was changed");
+    expect(exportBlocked(doc({ same: 1, exportable: 1 }))).toBeNull();
+  });
+});

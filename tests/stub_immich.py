@@ -22,6 +22,8 @@ from typing import Any, cast
 
 import httpx
 import numpy as np
+from fake_reads import FakeReads
+from numpy.typing import NDArray
 from PIL import Image
 from synthetic import Corpus
 from synthetic_images import render_asset
@@ -431,6 +433,7 @@ class StubImmich:
     # Whether smart search is on, and the asset ids a smart search ranks, best first.
     smart_search_enabled: bool = True
     smart_results: list[str] = field(default_factory=list[str])
+    embeddings: dict[str, NDArray[np.float32]] = field(default_factory=dict[str, NDArray[np.float32]])
     # Each owner-scoped database read, as its name and the ids it was given.
     read_calls: list[tuple[str, list[str]]] = field(default_factory=list[tuple[str, list[str]]])
     # The reason every database read fails with, as an unreachable database's would.
@@ -459,6 +462,10 @@ class StubImmich:
     def suspect_reads(self) -> _StubSuspectReads:
         """The Orientation tab's owner-scoped database reads over `assets`."""
         return _StubSuspectReads(self)
+
+    def clip_reads(self) -> FakeReads:
+        """The stored embedding reads over `embeddings`."""
+        return FakeReads(self.embeddings)
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handle)
