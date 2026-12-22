@@ -169,7 +169,9 @@ Check those in Immich before merging them again.
   It needs `IMMICH_URL`, an API key, and `DATABASE_URL`, with no admin key and no machine-learning service.
   The database role needs `SELECT` on `smart_search`, beside the grants the README lists, `asset_edit` among them.
   `--pairs` is a JSON Lines file of labeled pairs, each line `{"first": "<asset id>", "second": "<asset id>", "category": "<category>"}`.
-  The category is `identical`, `resized`, `graded`, `rotated`, or `control`, where a control is two different photos.
+  The category is `identical`, `resized`, `graded`, `cropped`, `rotated`, `unaligned`, or `control`, where a control is two different photos.
+  `GET /api/duplicates/export` writes this format from the answers given in the tool.
+  The alignment engine is scored in a second pass over each pair's previews.
   The highest control score is each method's cutoff, so one mislabeled control sets it.
   A stored CLIP vector is read only for the key owner's image on the timeline that has one and has no Immich edit.
   An archived, hidden, locked, or trashed asset is left out, and so is a video, a live photo, a GIF, or an SVG.
