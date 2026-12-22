@@ -10,7 +10,7 @@ Find and merge similar people in Immich using face-embedding distance.
   - Keeps `settings.json` and the `state.db` journal as they are, so an upgrade needs no migration.
   - Adds a Groups page that finds unnamed people who resemble each other, with no person chosen first.
   - Can name or hide the person a merge from the Groups page keeps, and undo reverses it.
-  - Checks Immich again after a server error on a write, so the report says whether the change was applied.
+  - No longer reports a write as refused when Immich answers it with a server error, since the change may still have been applied.
 
 - Version 0.2:
   - Supports Immich 4.0.0 only, and drops support for Immich 3.x.
