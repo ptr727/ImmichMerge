@@ -171,7 +171,10 @@ Check those in Immich before merging them again.
   `--pairs` is a JSON Lines file of labeled pairs, each line `{"first": "<asset id>", "second": "<asset id>", "category": "<category>"}`.
   The category is `identical`, `resized`, `graded`, `rotated`, or `control`, where a control is two different photos.
   The highest control score is each method's cutoff, so one mislabeled control sets it.
-  The stored CLIP vectors are read only for assets with no Immich edit, so a pair holding an edited asset is left out.
+  A stored CLIP vector is read only for the key owner's image on the timeline that has one and has no Immich edit.
+  An archived, hidden, locked, or trashed asset is left out, and so is a video, a live photo, a GIF, or an SVG.
+  An image with no recorded dimensions is left out too.
+  A pair holding a left out asset is not scored.
   The report holds rates and cutoffs only, and the counts go to standard error.
   `--scores` writes every pair's scores with its asset ids, so keep that file outside the repository.
   `--model sscd=<path>` or `--model dinov2=<path>` also scores a model file, OpenVINO IR `.xml` or `.onnx`, on the CPU.

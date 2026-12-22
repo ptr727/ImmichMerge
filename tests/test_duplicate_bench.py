@@ -4,7 +4,9 @@ import csv
 import importlib
 import io
 import json
+import math
 import re
+import statistics
 import subprocess
 import sys
 import uuid
@@ -111,12 +113,25 @@ def test_each_scoring_function_on_known_arrays(bench: ModuleType) -> None:
     assert bench.correlation(ramp, ramp * 2 + 3) == pytest.approx(1.0)
     assert bench.correlation(ramp, -ramp) == pytest.approx(-1.0)
     assert bench.correlation(ramp, np.full((32, 32), 5, np.float32)) == 0.0
-    bits = bench.perceptual_hash(bench.gray_signature(scene()))
+    bits = bench.perceptual_hash(bench.gray_square(scene()))
     assert bits.shape == (63,)
     assert bench.hash_similarity(bits, bits) == 1.0
     assert bench.hash_similarity(bits, ~bits) == 0.0
     black, white = np.zeros((32, 32, 3), np.float32), np.full((32, 32, 3), 255, np.float32)
     assert bench.color_difference(black, white) == 1.0
+
+
+def test_the_hash_bits_match_the_double_sum_form_of_the_dct(bench: ModuleType) -> None:
+    signature = np.random.default_rng(3).integers(0, 256, (32, 32)).astype(np.float32)
+    values = signature.tolist()
+    waves = [[math.cos(math.pi * (2 * n + 1) * k / 64) for n in range(32)] for k in range(8)]
+    block = [
+        sum(values[y][x] * waves[u][y] * waves[v][x] for y in range(32) for x in range(32))
+        for u in range(8)
+        for v in range(8)
+    ][1:]
+    middle = statistics.median(block)
+    assert bench.perceptual_hash(signature).tolist() == [value > middle for value in block]
 
 
 def test_clip_is_the_cosine_of_the_stored_vectors(bench: ModuleType) -> None:
@@ -185,7 +200,20 @@ def test_with_no_control_left_every_pair_at_or_above_the_floor_is_caught(bench: 
     result = bench.catch(rows, "mean", 0.95)
     assert result.cutoff is None
     assert result.shares["identical"] == 0.5
-    assert "| mean | 0.95 | none | 50.0% |" in bench.render(rows)
+    assert "| mean | 0.95 | none (few) | 50.0% |" in bench.render(rows)
+
+
+@pytest.mark.parametrize(("at_floor", "marked"), [(100, False), (99, True), (0, True)])
+def test_a_floor_with_few_controls_is_marked_though_the_controls_are_many(
+    bench: ModuleType, at_floor: int, marked: bool
+) -> None:
+    rows = [row(bench, i, "control", 0.99 if i < at_floor else 0.5, 0.1) for i in range(200)]
+    rows.append(row(bench, 200, "resized", 0.99, 0.9))
+    text = bench.render(rows)
+    lines = [one for one in text.splitlines() if one.startswith("| hash | ")]
+    assert [bench.FEW_MARK in one for one in lines] == [False, *[marked] * len(bench.FLOORS)]
+    assert text.count("so the share may be optimistic") == int(marked)
+    assert "Every cutoff rests on few control pairs." not in text
 
 
 def test_the_share_of_graded_pairs_above_the_ungraded_color_differences(bench: ModuleType) -> None:
@@ -309,13 +337,40 @@ def test_preprocessing_gives_one_normalized_nchw_image(bench: ModuleType, name: 
         assert batch[0, channel] == pytest.approx(np.full((edge, edge), value), abs=1e-5)
 
 
-@pytest.mark.parametrize("size", [(512, 256), (256, 512)])
-def test_dinov2_takes_the_center_after_resizing_the_short_edge(bench: ModuleType, size: tuple[int, int]) -> None:
-    """White outside the center square, so any of it in the batch shows the crop is off center."""
-    image = Image.new("RGB", size, (255, 255, 255))
-    image.paste((0, 0, 0), ((size[0] - 256) // 2, (size[1] - 256) // 2, (size[0] + 256) // 2, (size[1] + 256) // 2))
-    batch = bench.preprocess_dinov2(image)
-    assert batch[0, 0].max() == pytest.approx((0.0 - 0.485) / 0.229, abs=1e-5)
+@pytest.mark.parametrize("portrait", [False, True])
+def test_dinov2_resizes_the_short_edge_to_256_and_takes_the_center(bench: ModuleType, portrait: bool) -> None:
+    """A 1000x500 image becomes 512x256, so the crop starts at (144, 16) and the block lands inside it.
+
+    The block spans x 400 to 500 and y 100 to 200.
+    In the crop that is x 61 to 112 and y 35 to 86.
+    """
+    image = Image.new("RGB", (1000, 500), (255, 255, 255))
+    image.paste((0, 0, 0), (400, 100, 500, 200))
+    if portrait:
+        image = image.transpose(Image.Transpose.TRANSPOSE)
+    red = bench.preprocess_dinov2(image)[0, 0]
+    if portrait:
+        red = red.T
+    black, white = (0.0 - 0.485) / 0.229, (1.0 - 0.485) / 0.229
+    for x, y in [(65, 40), (86, 61), (108, 82)]:
+        assert red[y, x] == pytest.approx(black, abs=1e-5)
+    for x, y in [(56, 61), (117, 61), (86, 30), (86, 91)]:
+        assert red[y, x] == pytest.approx(white, abs=1e-5)
+
+
+@pytest.mark.parametrize("portrait", [False, True])
+def test_sscd_resizes_the_whole_image_and_crops_nothing(bench: ModuleType, portrait: bool) -> None:
+    image = Image.new("RGB", (576, 288), (255, 255, 255))
+    image.paste((0, 0, 0), (0, 0, 40, 288))
+    image.paste((0, 0, 0), (536, 0, 576, 288))
+    if portrait:
+        image = image.transpose(Image.Transpose.TRANSPOSE)
+    red = bench.preprocess_sscd(image)[0, 0]
+    if portrait:
+        red = red.T
+    black, white = (0.0 - 0.485) / 0.229, (1.0 - 0.485) / 0.229
+    for x, value in [(8, black), (144, white), (280, black)]:
+        assert red[:, x] == pytest.approx(np.full(288, value), abs=1e-5)
 
 
 def stored(ids: Sequence[str]) -> dict[str, NDArray[np.float32]]:
@@ -339,7 +394,7 @@ def test_each_asset_is_fetched_once_and_one_that_fails_on_its_own_is_skipped(ben
     )
     assert fetched == ids[:4]
     assert list(features) == [ids[0], ids[3]]
-    assert skipped == {"immich refused the preview": 1, "undecodable preview": 1, "no stored row": 1}
+    assert skipped == {"immich refused the preview": 1, "undecodable preview": 1, bench.NOT_READ: 1}
     assert reported == [1, 2, 3, 4, 5]
 
 
@@ -366,13 +421,34 @@ def test_ten_skips_in_a_row_end_the_run_but_a_success_resets_the_count(bench: Mo
         bench.collect([*ids, asset(19)], stored, fetch, {})
 
 
+def test_assets_left_out_of_the_read_neither_end_the_run_nor_reset_the_count(bench: ModuleType) -> None:
+    preview = jpeg(scene())
+    left_out = [asset(i) for i in range(12)]
+    good = [asset(100), asset(101)]
+
+    def read_all_but_left_out(chunk: Sequence[str]) -> dict[str, NDArray[np.float32]]:
+        return stored([one for one in chunk if one not in left_out])
+
+    features, skipped = bench.collect([*left_out, *good], read_all_but_left_out, lambda _asset: preview, {})
+    assert list(features) == good
+    assert skipped == {bench.NOT_READ: 12}
+
+    def refuse(_asset_id: str) -> bytes:
+        raise ImmichError("gone", 404)
+
+    refused = [asset(i) for i in range(200, 210)]
+    with pytest.raises(bench.RunEndedError, match="in a row"):
+        bench.collect([*refused[:5], left_out[0], *refused[5:]], read_all_but_left_out, refuse, {})
+
+
 def test_the_report_holds_no_count_id_or_path(bench: ModuleType) -> None:
+    """Every CLIP score is above each floor, so no cutoff here rests on few controls."""
     sizes = {"identical": 41, "resized": 43, "graded": 47, "rotated": 53, "control": 137}
     rows: list[Any] = []
     for category, size in sizes.items():
         for _ in range(size):
             value = 0.2 if category == "control" else 0.9
-            rows.append(row(bench, len(rows), category, value, value))
+            rows.append(row(bench, len(rows), category, 0.99, value))
     text = bench.render(rows)
     for scored in rows:
         assert scored.pair.first not in text

@@ -11,7 +11,9 @@ Environment, read as the tool itself reads it:
 The category is one of identical, resized, graded, rotated, or control. A control pair is two different photos.
 One mislabeled control sets every cutoff, so `--scores` writes each pair's scores for finding it.
 
-A stored CLIP vector is read only for an asset with no Immich edit, so a pair holding an edited asset is left out.
+A stored CLIP vector is read only for the key owner's image on the timeline that has one and has no Immich edit.
+An archived, hidden, locked, or trashed asset is left out, and so is a video, a live photo, a GIF, or an SVG.
+An image with no recorded dimensions is left out too. A pair holding a left out asset is not scored.
 
 `--model` adds a copy detection model, run through OpenVINO, which the project does not depend on:
   uv run --with openvino python scripts/duplicate_bench.py --pairs pairs.jsonl --model sscd=model.onnx
@@ -41,6 +43,7 @@ from immich_merge.clip_scan import SKIP_RUN_LIMIT
 from immich_merge.config import load_environment
 from immich_merge.immich_client import ImmichClient, ImmichError, check_uuid
 from immich_merge.media import CLOCKWISE, decode_rgb
+from immich_merge.orientation import COMPARE_EDGE, gray_square
 from immich_merge.postgres_source import SmartSearchReads
 
 CATEGORIES = ("identical", "resized", "graded", "rotated", "control")
@@ -51,10 +54,12 @@ VERIFIED_METHODS = ("hash", "signature", "mean")
 FLOORS = (0.70, 0.80, 0.85, 0.90, 0.95)
 FEW_PAIRS = 30
 FEW_CONTROLS = 100
-SIDE = 32
+FEW_MARK = "(few)"
+SIDE = COMPARE_EDGE
 HASH_EDGE = 8
 DCT_NOISE = 1e-6
 """A flat image has no frequency content, and without this its hash bits would follow float noise."""
+NOT_READ = "no stored CLIP row, or left out of the read"
 MODEL_NAMES = ("sscd", "dinov2")
 MODEL_SUFFIXES = (".xml", ".onnx")
 SSCD_EDGE = 288
@@ -103,10 +108,14 @@ class PairScores:
 
 @dataclass(frozen=True)
 class Catch:
-    """A method's cutoff, None where no control was left, and the share of each category it catches."""
+    """A method's cutoff, None where no control was left, and the share of each category it catches.
+
+    `few_controls` says the cutoff rests on fewer than `FEW_CONTROLS` controls.
+    """
 
     cutoff: float | None
     shares: dict[str, float | None]
+    few_controls: bool
 
 
 def parse_pair(line: str) -> Pair:
@@ -156,10 +165,6 @@ def load_pairs(path: Path) -> list[Pair]:
     if not any(pair.category == CONTROL for pair in pairs):
         raise InputError("The pair file has no control pair, so there is no cutoff to set")
     return pairs
-
-
-def gray_signature(image: Image.Image) -> Array:
-    return np.asarray(image.convert("L").resize((SIDE, SIDE), Image.Resampling.BOX), dtype=np.float32)
 
 
 def color_square(image: Image.Image) -> Array:
@@ -261,7 +266,7 @@ def load_model(path: Path) -> Infer:
 
 def extract(image: Image.Image, clip: Array, encoders: Mapping[str, Encoder]) -> Features:
     """One asset's features at each turn. A negative count of `rot90` turns clockwise."""
-    gray = gray_signature(image)
+    gray = gray_square(image)
     color = color_square(image)
     signatures = np.stack([np.rot90(gray, -r) for r in range(4)])
     colors = np.stack([np.rot90(color, -r) for r in range(4)])
@@ -299,10 +304,12 @@ def collect(
     encoders: Mapping[str, Encoder],
     progress: Callable[[int, int], None] = lambda _done, _total: None,
 ) -> tuple[dict[str, Features], dict[str, int]]:
-    """Each usable asset's features, and how many were skipped for each reason, by the rules of `clip_spike.collect`.
+    """Each usable asset's features, and how many were skipped for each reason.
 
-    An asset is skipped on a 4xx or 5xx from Immich, or an undecodable preview.
-    Ten skips in a row end the run with `RunEndedError`, and so does a failure of Immich with no HTTP status.
+    An asset is skipped where the stored vectors hold none for it, on a 4xx or 5xx from Immich,
+    or on an undecodable preview.
+    Ten failed previews in a row end the run with `RunEndedError`, and so does a failure of Immich with no HTTP status.
+    An asset with no stored vector says nothing about a failing service, so it neither adds to that count nor resets it.
     """
     stored: dict[str, Array] = {}
     for start in range(0, len(ids), READ_CHUNK):
@@ -313,23 +320,24 @@ def collect(
     for done, asset_id in enumerate(ids, start=1):
         reason: str | None = None
         if asset_id not in stored:
-            reason = "no stored row"
-        else:
-            try:
-                features[asset_id] = extract(decode_rgb(fetch(asset_id)), stored[asset_id], encoders)
-            except ImmichError as error:
-                if error.status is None:
-                    raise RunEndedError(f"Immich failed: {error}") from error
-                reason = "immich refused the preview"
-            except OSError, ValueError, Image.DecompressionBombError:
-                reason = "undecodable preview"
+            skipped[NOT_READ] = skipped.get(NOT_READ, 0) + 1
+            progress(done, len(ids))
+            continue
+        try:
+            features[asset_id] = extract(decode_rgb(fetch(asset_id)), stored[asset_id], encoders)
+        except ImmichError as error:
+            if error.status is None:
+                raise RunEndedError(f"Immich failed: {error}") from error
+            reason = "immich refused the preview"
+        except OSError, ValueError, Image.DecompressionBombError:
+            reason = "undecodable preview"
         if reason is None:
             in_a_row = 0
         else:
             skipped[reason] = skipped.get(reason, 0) + 1
             in_a_row += 1
             if in_a_row >= SKIP_RUN_LIMIT:
-                raise RunEndedError(f"{SKIP_RUN_LIMIT} assets in a row were skipped, so the run ends")
+                raise RunEndedError(f"{SKIP_RUN_LIMIT} previews in a row failed, so the run ends")
         progress(done, len(ids))
     return features, skipped
 
@@ -348,6 +356,7 @@ def catch(rows: Sequence[PairScores], method: str, floor: float | None = None) -
     return Catch(
         cutoff,
         shares_of(rows, lambda row: considered(row) and (cutoff is None or row.scores[method] > cutoff)),
+        len(controls) < FEW_CONTROLS,
     )
 
 
@@ -379,8 +388,10 @@ def _table(headings: Sequence[str], rows: Sequence[Sequence[str]]) -> list[str]:
     return [f"| {' | '.join(line)} |" for line in lines] + [""]
 
 
-def _catch_cells(result: Catch) -> list[str]:
+def _catch_cells(result: Catch, *, mark_few: bool = False) -> list[str]:
     cutoff = "none" if result.cutoff is None else f"{result.cutoff:.4f}"
+    if mark_few and result.few_controls:
+        cutoff = f"{cutoff} {FEW_MARK}"
     return [cutoff, *(_share(result.shares[category]) for category in CATEGORIES)]
 
 
@@ -402,14 +413,16 @@ def render(rows: Sequence[PairScores], models: Sequence[str] = ()) -> str:
     out += _table(["method", "cutoff", *CATEGORIES], [["clip", *_catch_cells(catch(rows, "clip"))]])
     out += ["## Verified Methods", ""]
     out += ["A pair under the CLIP floor counts as missed, and only controls at or above it set the cutoff.", ""]
+    verified = [(method, floor, catch(rows, method, floor)) for method in VERIFIED_METHODS for floor in (None, *FLOORS)]
     out += _table(
         ["method", "CLIP floor", "cutoff", *CATEGORIES],
         [
-            [method, "none" if floor is None else f"{floor:.2f}", *_catch_cells(catch(rows, method, floor))]
-            for method in VERIFIED_METHODS
-            for floor in (None, *FLOORS)
+            [method, "none" if floor is None else f"{floor:.2f}", *_catch_cells(result, mark_few=True)]
+            for method, floor, result in verified
         ],
     )
+    if any(result.few_controls for _, _, result in verified):
+        out += [f"`{FEW_MARK}`: the cutoff rests on few control pairs, so the share may be optimistic.", ""]
     if models:
         out += ["## Models", ""]
         out += _table(["method", "cutoff", *CATEGORIES], [[name, *_catch_cells(catch(rows, name))] for name in models])
