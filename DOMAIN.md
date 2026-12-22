@@ -78,9 +78,11 @@ None offered every candidate at a chosen distance, checked against the real phot
 
 **Question:** what is the distance between two people who each have many faces?
 
-| Method | Result |
+This was decided by reasoning and by reading Immich's source, and the methods were not measured against each other.
+
+| Method | Decision |
 | --- | --- |
-| Average each person's faces into one vector | Rejected. One average fails for a person whose photos span decades |
+| Average each person's faces into one vector | Rejected. One average cannot represent a person whose photos span decades |
 | Compare one representative face | Rejected. This is the weakness found in the existing tools |
 | Take the closest pair of faces | Chosen. It is the test Immich's own recognition applies |
 
@@ -179,7 +181,8 @@ Wrong proposals also had low confidence, with a median of 0.457 against 0.999 fo
 
 An external script and a second model inside the image were both considered.
 The script would need manual work after every import, and the model would add a large runtime.
-Immich's own machine-learning service does the encoding instead, so the vectors match the stored ones.
+Immich's own machine-learning service does the encoding instead.
+Its vectors can still differ from the stored ones, so each scan first checks that they match.
 
 ### A Classifier Trained on Public Photos
 
@@ -201,7 +204,10 @@ The bar for shipping one was fixed before the test, so the result could not move
 
 ### Limits of the Orientation Research
 
-- The library test used upright photos turned on purpose, not photos that were really sideways.
+- **Public photos recorded as sideways scored lower than photos turned on purpose.**
+  The first stage kept 64% to 75% of them, and the detector gave 56% to 67% the recorded turn.
+  Some recorded turns look wrong, so these figures understate the detector by an unknown amount.
+- The library test used only photos turned on purpose, so accuracy on a library's own sideways photos is unknown.
 - It covered one CLIP model on one library.
 - Ready-made rotation models have not been compared yet, and [issue 311][issue-311] tracks that.
 
@@ -231,6 +237,7 @@ Two shots of one scene can look more alike than a photo and its edited copy, and
 
 [Immich Deduper][deduper-link] compares whole-image vectors from ResNet152, a model trained to classify images.
 It was measured first, on known copies in a real library.
+This was a separate set of labeled pairs, so these rates do not compare directly with the results below.
 Its vectors were recomputed from one image source and compared at all four quarter turns, with the cutoff above every control.
 
 | Kind | Caught |
@@ -263,16 +270,25 @@ That is strict on purpose, since it reports what a method catches with no wrong 
 
 ### How the Pairs Were Labeled
 
-The labels must not come from a method under test, since that method would then look better than it is.
+A label that comes from a method under test makes that method look better than it is.
+So the labels came from a separate comparison, although it shares one idea with the signature, as the limits below say.
 
 1. **Candidates came from several sources:** capture time, file name, thumbnail hash, and Deduper's ResNet vectors.
    No candidate was chosen by its CLIP distance.
 2. **Each pair was aligned.** Matching details were found in both previews with SIFT, and one picture was laid over the other.
 3. **The aligned pictures were compared tile by tile.** A copy agrees in nearly every tile, and a second shot does not.
-4. **Controls needed more evidence:** a capture time at least one second apart, a different file name, and clear disagreement in some tiles.
+4. **Controls needed more evidence:** a capture time at least one second apart and a different file name.
+   Their tiles also had to disagree clearly, or the two pictures could not be aligned at all.
 5. **The pairs that set the cutoffs were checked by eye**, with the hardest graded pairs.
 
-The checked labels held, apart from two borderline pairs, and removing those two did not change the conclusions.
+The checked labels held, apart from a few borderline ones.
+
+The results were then recomputed under stricter labels, to see how far they depend on the labeling.
+
+- **Without the controls that could not be aligned**, no rate moved by more than 8 points.
+- **With only copies taken in the same second**, no rate moved by more than 13 points, and the resized rates moved most.
+
+No conclusion below changed in either case.
 
 ### Results
 
@@ -303,13 +319,13 @@ The second table lets 1% of the controls through.
 - **CLIP finds candidates and cannot confirm them.**
   A CLIP score of 0.90 or more includes 86% of the cropped copies and every other copy, and also 86% of the controls.
 - **The hash cannot stand alone.** Some pairs of different shots have the same hash, so no cutoff separates them.
-- **Quarter turns are solved** by comparing all four, as in the orientation work.
-- **The signature is the best simple check**, and it still misses many graded copies at a strict cutoff.
+- **Comparing all four quarter turns finds rotated copies.** The rotated pairs here had no other change, so a copy both rotated and edited is untested.
+- **The signature scores best of the simple checks**, and it still misses many graded copies at a strict cutoff.
 - **The two models are not a clear gain.**
   DINOv2 catches the most graded copies at the strict cutoff.
   Once 1% of controls are let through, the signature catches more of them than either model.
-- **No method here catches crops reliably**, because each one compares the whole frame.
-- **The strict cutoff is sensitive.** One borderline control sets the signature's, and without it the graded rate rises from 13% to 26%.
+- **No method here catches crops reliably.** The likely reason is that each compares one summary of a whole view, and a crop changes that view.
+- **The strict cutoff is sensitive.** A borderline control sets the signature's, and without the borderline pairs its graded rate rises from 13% to 26%.
 
 The script prints the strict cutoffs.
 The 1% cutoffs and the split between graded and cropped came from a one-off analysis of its scores, and no command repeats them.
@@ -331,7 +347,11 @@ It needs pairs labeled in another way, such as a user's own answers while review
 ### Limits of the Duplicate Research
 
 - The controls are deliberately hard, so the rates do not predict wrong matches across a whole library.
-- Pairs that the alignment could not settle were left out, so the hardest copies may be missing.
+- **The labels favor the signature.** The alignment and the signature both compare gray levels.
+  So the signature's lead over the models may be partly an effect of the labeling.
+- **The hardest pairs are missing on both sides.** Pairs with middling agreement were left out, so the real rates are probably lower.
+- **A few labels may be wrong.** A second shot that matches in nearly every tile would be labeled a copy.
+  A copy that could not be aligned could be labeled a control.
 - There are fewer rotated and cropped pairs than others, so those rates are less certain.
 - The previews were compared, not the original files.
 - It is one library.
