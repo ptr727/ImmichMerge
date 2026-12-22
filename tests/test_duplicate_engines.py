@@ -1,5 +1,6 @@
 """The duplicate engines and the derived pair category, on synthetic pictures built with fixed seeds."""
 
+import io
 from collections.abc import Callable
 
 import numpy as np
@@ -10,6 +11,7 @@ from synthetic_images import render_scene
 from immich_merge.duplicate_engines import (
     CATEGORY_ENGINE,
     ENGINES,
+    GRADED_LAB,
     TURN_VIEWS,
     Verdict,
     pair_category,
@@ -31,6 +33,12 @@ def graded(image: Image.Image) -> Image.Image:
     return ImageEnhance.Color(ImageEnhance.Brightness(image).enhance(1.15)).enhance(0.5)
 
 
+def recompressed(image: Image.Image, quality: int) -> Image.Image:
+    buffer = io.BytesIO()
+    image.save(buffer, "JPEG", quality=quality)
+    return Image.open(buffer).convert("RGB")
+
+
 def compare(engine: str, copy: Image.Image, original: Image.Image) -> Verdict:
     return ENGINES[engine].compare(original, copy)
 
@@ -38,6 +46,7 @@ def compare(engine: str, copy: Image.Image, original: Image.Image) -> Verdict:
 COPIES: dict[str, tuple[Callable[[Image.Image], Image.Image], str, int]] = {
     "copy": (lambda image: image.copy(), "identical", 0),
     "resized": (lambda image: image.resize((320, 240), Image.Resampling.LANCZOS), "resized", 0),
+    "recompressed": (lambda image: recompressed(image, 60), "resized", 0),
     "regraded": (graded, "graded", 0),
     "cropped": (lambda image: image.crop((64, 48, 576, 432)), "cropped", 0),
     "turned 90": (lambda image: image.transpose(Image.Transpose.ROTATE_270), "rotated", 270),
@@ -88,6 +97,13 @@ def test_a_pair_scores_the_same_every_time(engine: str) -> None:
     copy = graded(original.crop((10, 10, 600, 440)))
     first, second = (compare(engine, copy, original) for _ in range(2))
     assert first == second
+
+
+@pytest.mark.parametrize("name", ["resized", "recompressed", "regraded"])
+def test_only_a_regrade_reaches_the_graded_color_difference(name: str) -> None:
+    original = textured_scene(1)
+    found = compare(CATEGORY_ENGINE, COPIES[name][0](original), original)
+    assert (found.measures["lab"] >= GRADED_LAB) == (name == "regraded")
 
 
 def test_a_large_picture_is_aligned_after_it_is_shrunk() -> None:

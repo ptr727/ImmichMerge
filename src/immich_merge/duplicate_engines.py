@@ -50,6 +50,7 @@ SIGNATURE_DIFFERENT = 0.90
 ALIGN_EDGE = 1000
 SIFT_FEATURES = 3000
 SIFT_CONTRAST = 0.02
+CLAHE_CLIP = 3.0
 RATIO_TEST = 0.75
 MINIMUM_MATCHES = 8
 RANSAC_THRESHOLD = 2.0
@@ -59,7 +60,8 @@ SCALE_RANGE = (0.2, 5.0)
 TILES_ACROSS = 16
 FIRST_TEXTURE = 5.0
 SECOND_TEXTURE = 3.0
-BLUR = (5, 5)
+TILE_SIGMA = 1.5
+COLOR_SIGMA = 3.0
 MINIMUM_INLIERS = 30
 SAME_LOW_TILE = 0.9
 SAME_MEDIAN_TILE = 0.97
@@ -171,25 +173,19 @@ class AlignmentEngine:
             return Verdict(DIFFERENT, 0.0, None, {"inliers": 0.0, "tiles": 0.0})
         matrix, inliers = found
         height, width = gray_one.shape
-        warped = _warp(two, matrix, (width, height))
-        covered = _warp(np.full(gray_two.shape, 255, np.uint8), matrix, (width, height)) == 255
-        back = cv2.invertAffineTransform(matrix)
-        used = _warp(np.full(gray_one.shape, 255, np.uint8), back, (gray_two.shape[1], gray_two.shape[0])) == 255
-        tiles = _tile_correlations(
-            _blurred(gray_one),
-            _blurred(_gray(warped)),
-            covered,
-        )
+        warped = _warp(two, matrix, (width, height), cv2.INTER_AREA)
+        covered = _warp(np.full(gray_two.shape, 255, np.uint8), matrix, (width, height), cv2.INTER_NEAREST) == 255
+        scale = math.hypot(float(matrix[0, 0]), float(matrix[1, 0]))
+        tiles = _tile_correlations(_blurred(gray_one, TILE_SIGMA), _blurred(_gray(warped), TILE_SIGMA), covered)
         measures = {
             "inliers": float(inliers),
             "tiles": float(len(tiles)),
             "cover": float(covered.mean()),
-            "area": float(used.mean()),
+            "area": float(np.count_nonzero(covered) / (gray_two.size * scale**2)),
         }
         if covered.any():
-            lab_one = cv2.cvtColor(one, cv2.COLOR_RGB2LAB).astype(np.float32)
-            lab_two = cv2.cvtColor(warped, cv2.COLOR_RGB2LAB).astype(np.float32)
-            measures["lab"] = float(np.abs(lab_one - lab_two)[covered].mean())
+            difference = _lab(one) - _lab(warped)
+            measures["lab"] = float(np.linalg.norm(difference[covered], axis=1).mean())
         low: float | None = None
         median = 0.0
         if tiles:
@@ -223,12 +219,17 @@ def _gray(pixels: NDArray[np.uint8]) -> NDArray[np.uint8]:
     return cast("NDArray[np.uint8]", cv2.cvtColor(pixels, cv2.COLOR_RGB2GRAY))
 
 
-def _blurred(gray: NDArray[np.uint8]) -> NDArray[np.uint8]:
-    return cast("NDArray[np.uint8]", cv2.GaussianBlur(gray, BLUR, 0))
+def _blurred(pixels: NDArray[np.uint8], sigma: float) -> NDArray[np.uint8]:
+    return cast("NDArray[np.uint8]", cv2.GaussianBlur(pixels, (0, 0), sigma))
 
 
-def _warp(pixels: NDArray[np.uint8], matrix: Any, size: tuple[int, int]) -> NDArray[np.uint8]:
-    return cast("NDArray[np.uint8]", cv2.warpAffine(pixels, matrix, size, flags=cv2.INTER_LINEAR))
+def _lab(pixels: NDArray[np.uint8]) -> Array:
+    """The blurred picture in 8 bit Lab, as floats so that two can be subtracted."""
+    return np.asarray(cv2.cvtColor(_blurred(pixels, COLOR_SIGMA), cv2.COLOR_RGB2LAB), dtype=np.float32)
+
+
+def _warp(pixels: NDArray[np.uint8], matrix: Any, size: tuple[int, int], flags: int) -> NDArray[np.uint8]:
+    return cast("NDArray[np.uint8]", cv2.warpAffine(pixels, matrix, size, flags=flags))
 
 
 def _transform(first: NDArray[np.uint8], second: NDArray[np.uint8]) -> tuple[NDArray[np.float64], int] | None:
@@ -237,7 +238,7 @@ def _transform(first: NDArray[np.uint8], second: NDArray[np.uint8]) -> tuple[NDA
     None where either picture holds no detail, too few details match, or no plausible transform fits them.
     """
     sift = cv2.SIFT.create(nfeatures=SIFT_FEATURES, contrastThreshold=SIFT_CONTRAST)
-    contrast = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    contrast = cv2.createCLAHE(clipLimit=CLAHE_CLIP, tileGridSize=(8, 8))
     points_one, details_one = sift.detectAndCompute(contrast.apply(first), None)
     points_two, details_two = sift.detectAndCompute(contrast.apply(second), None)
     if len(points_one) < 2 or len(points_two) < 2:

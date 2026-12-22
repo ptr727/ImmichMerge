@@ -2984,8 +2984,13 @@ No cutoff is validated on pairs labeled independently of the engine.
 | `alignment` | SIFT details matched, the second picture laid over the first, and the two compared tile by tile | 30 or more inliers, 5th percentile tile above 0.9, and median above 0.97 | Fewer than 30 inliers, or 5th percentile tile below 0.5 |
 
 The alignment engine shrinks each preview to 1000 pixels on its longer side.
-It matches details on contrast-equalized gray, fits a similarity transform with RANSAC from a fixed seed, and refuses a scale outside 0.2 to 5.
-It compares blurred gray in tiles a sixteenth of the longer side, and only fully covered tiles with texture in both pictures.
+It matches details on gray equalized by CLAHE, clip 3 and an 8 by 8 grid, which is used for matching only.
+It fits a similarity transform with RANSAC from a fixed seed, and refuses a scale outside 0.2 to 5.
+It lays the second picture over the first with area interpolation, and the coverage mask with nearest.
+It compares plain gray, blurred with sigma 1.5, in tiles a sixteenth of the longer side.
+Only fully covered tiles with texture in both pictures count.
+The coverage of the first picture is the mean of the mask over it.
+The area of the second is the covered pixels over its own pixel count times the fitted scale squared.
 It runs on one thread.
 
 ### Category
@@ -2993,12 +2998,14 @@ It runs on one thread.
 An answered pair's benchmark category is derived from the alignment engine's measures and never asked.
 A pair answered different is `control`.
 A pair answered same takes the first of these that fits.
+The Lab difference is taken on both color pictures blurred with sigma 3, in 8 bit OpenCV Lab.
+It is the mean over the overlap of each pixel's Euclidean distance over the three channels.
 
 | Category | Rule |
 | --- | --- |
 | `unaligned` | Fewer than 30 inliers, or no usable tile |
 | `cropped` | 97% or less of either picture is covered by the other |
-| `graded` | The mean difference of the 8 bit Lab channels over the overlap is 4 or more |
+| `graded` | The Lab difference is 4 or more |
 | `rotated` | The matching turn is not zero |
 | `resized` | The recorded sizes differ, or the Lab difference is 0.3 or more |
 | `identical` | Anything else |
