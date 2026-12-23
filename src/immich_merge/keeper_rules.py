@@ -1,0 +1,281 @@
+"""Which copy of a duplicate group to keep, and why (ARCHITECTURE.md section 15).
+
+This is pure code with no I/O, over a plain record of facts per copy.
+A rule is an ordered list of criteria, and each one breaks only the ties the one before it left.
+There are no weights, so the first criterion that tells two copies apart decides between them.
+Each preset is a `KeeperRule`, and a new one is a list of criteria with tests.
+"""
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import PurePosixPath
+from types import MappingProxyType
+from typing import Any
+
+RAW_FORMATS = frozenset(
+    (
+        "3fr",
+        "ari",
+        "arw",
+        "cap",
+        "cin",
+        "cr2",
+        "cr3",
+        "crw",
+        "dcr",
+        "dng",
+        "erf",
+        "fff",
+        "iiq",
+        "k25",
+        "kdc",
+        "mrw",
+        "nef",
+        "nrw",
+        "orf",
+        "ori",
+        "pef",
+        "raf",
+        "raw",
+        "rw2",
+        "rwl",
+        "sr2",
+        "srf",
+        "srw",
+        "x3f",
+    )
+)
+"""The raw formats Immich 4.0.0 reads, without `psd`, which it lists among them and no camera writes."""
+HEIF_FORMATS = frozenset(("heic", "heif", "hif"))
+JPEG_FORMATS = frozenset(("jpg", "jpeg", "jpe", "jfif", "mpo", "insp"))
+
+RAW, HEIF, JPEG, DERIVED = range(4)
+"""The format ranks, best first."""
+
+LARGE_ENOUGH = 0.5
+"""The share of the group's most pixels a copy needs before its format or its edit can outrank a larger copy."""
+
+
+@dataclass(frozen=True)
+class CopyFacts:
+    """What the rules may know of one copy. `None` is a value Immich does not hold."""
+
+    asset_id: str
+    path: str
+    width: int | None = None
+    height: int | None = None
+    size: int | None = None
+    """The file's bytes."""
+    camera: bool = False
+    """Whether the EXIF names a camera's make or model."""
+    edited: bool = False
+    """Whether this is an edited or graded version of the photo, whichever tool made it."""
+    exif_fields: int = 0
+    """How many EXIF fields hold a value."""
+    capture_date: datetime | None = None
+    """With its time zone, since a date without one cannot be compared with one that has it."""
+    favorite: bool = False
+    rating: int | None = None
+    albums: int = 0
+    tags: int = 0
+    faces: int = 0
+
+    @property
+    def format(self) -> str:
+        """The file's extension in lower case, with no dot."""
+        return PurePosixPath(self.path).suffix[1:].lower()
+
+    @property
+    def pixels(self) -> int | None:
+        return None if self.width is None or self.height is None else self.width * self.height
+
+
+@dataclass(frozen=True)
+class GroupFacts:
+    """What a criterion may know of the whole group, since some rules compare a copy with the best of the others."""
+
+    max_pixels: int | None
+    camera: bool
+    """Whether any copy names a camera, which makes the group a photo and not a screenshot or a drawing."""
+
+
+@dataclass(frozen=True)
+class Criterion:
+    """One line of a rule. The copy with the lowest key wins, and a key of `None` loses to any other.
+
+    `value` is how the breakdown shows the copy, and `reason` completes "Kept for" where this criterion decided.
+    """
+
+    name: str
+    key: Callable[[CopyFacts, GroupFacts], Any]
+    value: Callable[[CopyFacts, GroupFacts], str]
+    reason: str
+
+
+@dataclass(frozen=True)
+class KeeperRule:
+    """A named list of criteria. `choose_keeper` adds the tie-breakers, so a rule need not decide every group."""
+
+    name: str
+    criteria: tuple[Criterion, ...]
+
+
+@dataclass(frozen=True)
+class Decision:
+    """What one criterion did: the value of each copy still competing, and the ids it left."""
+
+    criterion: str
+    values: Mapping[str, str]
+    left: tuple[str, ...]
+
+    @property
+    def decided(self) -> bool:
+        """Whether the criterion ruled any copy out."""
+        return len(self.left) < len(self.values)
+
+
+@dataclass(frozen=True)
+class KeeperChoice:
+    """The copy to keep, the reason in one line, and every criterion consulted, in order."""
+
+    keeper_id: str
+    rule: str
+    reason: str
+    decisions: tuple[Decision, ...]
+
+
+def _large_enough(copy: CopyFacts, group: GroupFacts) -> bool:
+    """Whether the copy is no thumbnail beside the largest. An unknown size is not held against it."""
+    return copy.pixels is None or group.max_pixels is None or copy.pixels >= LARGE_ENOUGH * group.max_pixels
+
+
+def _format_rank(copy: CopyFacts, group: GroupFacts) -> int:
+    """How likely the format says the file is the camera's own.
+
+    A raw file keeps its rank at any size, since the size recorded for one can be that of its embedded preview.
+    A JPEG outranks a PNG only in a group that names a camera, since a screenshot's PNG is the original.
+    """
+    if copy.format in RAW_FORMATS:
+        return RAW
+    if not _large_enough(copy, group):
+        return DERIVED
+    if copy.format in HEIF_FORMATS:
+        return HEIF
+    return JPEG if copy.format in JPEG_FORMATS and group.camera else DERIVED
+
+
+def _format_value(copy: CopyFacts, group: GroupFacts) -> str:
+    name = copy.format.upper() or "unknown"
+    small = copy.format in HEIF_FORMATS | JPEG_FORMATS and not _large_enough(copy, group)
+    return f"{name}, too small" if small else name
+
+
+def _edited_value(copy: CopyFacts, group: GroupFacts) -> str:
+    return "yes, too small" if copy.edited and not _large_enough(copy, group) else _yes(copy.edited)
+
+
+def _most(count: int | None) -> int | None:
+    return None if count is None else -count
+
+
+def _yes(flag: bool) -> str:
+    return "yes" if flag else "no"
+
+
+FORMAT = Criterion("format", _format_rank, _format_value, "its camera format")
+PIXELS = Criterion(
+    "pixels",
+    lambda copy, _: _most(copy.pixels),
+    lambda copy, _: "unknown" if copy.pixels is None else f"{copy.width} x {copy.height}",
+    "the most pixels",
+)
+SIZE = Criterion(
+    "size",
+    lambda copy, _: _most(copy.size),
+    lambda copy, _: "unknown" if copy.size is None else f"{copy.size:,} bytes",
+    "the largest file",
+)
+EXIF = Criterion(
+    "exif", lambda copy, _: -copy.exif_fields, lambda copy, _: str(copy.exif_fields), "the most EXIF fields"
+)
+EDITED = Criterion(
+    "edited",
+    lambda copy, group: 0 if copy.edited and _large_enough(copy, group) else 1,
+    _edited_value,
+    "its edit",
+)
+CAPTURE_DATE = Criterion(
+    "capture_date",
+    lambda copy, _: copy.capture_date,
+    lambda copy, _: (
+        "unknown" if copy.capture_date is None else copy.capture_date.isoformat(sep=" ", timespec="seconds")
+    ),
+    "the earliest capture date",
+)
+FAVORITE = Criterion(
+    "favorite", lambda copy, _: not copy.favorite, lambda copy, _: _yes(copy.favorite), "being a favorite"
+)
+RATING = Criterion(
+    "rating",
+    lambda copy, _: _most(copy.rating),
+    lambda copy, _: "none" if copy.rating is None else str(copy.rating),
+    "the highest rating",
+)
+ALBUMS = Criterion("albums", lambda copy, _: -copy.albums, lambda copy, _: str(copy.albums), "being in the most albums")
+TAGS = Criterion("tags", lambda copy, _: -copy.tags, lambda copy, _: str(copy.tags), "the most tags")
+FACES = Criterion("faces", lambda copy, _: -copy.faces, lambda copy, _: str(copy.faces), "the most faces")
+PATH = Criterion("path", lambda copy, _: (len(copy.path), copy.path), lambda copy, _: copy.path, "the shortest path")
+ASSET_ID = Criterion("asset_id", lambda copy, _: copy.asset_id, lambda copy, _: copy.asset_id, "the first asset id")
+
+QUALITY = (FORMAT, PIXELS, SIZE, EXIF)
+TIE_BREAKERS = (FAVORITE, RATING, ALBUMS, TAGS, FACES, CAPTURE_DATE, PATH, ASSET_ID)
+"""What every rule ends with. The asset id is last, so a group always has one keeper."""
+
+BEST_QUALITY = KeeperRule("best_quality", QUALITY)
+KEEP_EDITED = KeeperRule("keep_edited", (EDITED, *QUALITY))
+KEEP_OLDEST = KeeperRule("keep_oldest", (CAPTURE_DATE, *QUALITY))
+
+PRESETS: Mapping[str, KeeperRule] = MappingProxyType(
+    {rule.name: rule for rule in (BEST_QUALITY, KEEP_EDITED, KEEP_OLDEST)}
+)
+DEFAULT_PRESET = BEST_QUALITY.name
+
+
+def _best(criterion: Criterion, copies: Sequence[CopyFacts], group: GroupFacts) -> list[CopyFacts]:
+    """The copies that share the criterion's lowest key, or all of them where none has one."""
+    keyed = [(key, copy) for copy in copies if (key := criterion.key(copy, group)) is not None]
+    if not keyed:
+        return list(copies)
+    lowest = min(key for key, _ in keyed)
+    return [copy for key, copy in keyed if key == lowest]
+
+
+def choose_keeper(copies: Sequence[CopyFacts], rule: KeeperRule = BEST_QUALITY) -> KeeperChoice:
+    """The copy the rule keeps, whatever order the copies come in.
+
+    A criterion after the one that left a single copy is not consulted, so it has no decision.
+    """
+    if len(copies) < 2 or len({copy.asset_id for copy in copies}) < len(copies):
+        raise ValueError("A duplicate group needs two or more different assets")
+    group = GroupFacts(
+        max_pixels=max((copy.pixels for copy in copies if copy.pixels is not None), default=None),
+        camera=any(copy.camera for copy in copies),
+    )
+    competing = sorted(copies, key=lambda copy: copy.asset_id)
+    decisions: list[Decision] = []
+    reasons: list[str] = []
+    for criterion in dict.fromkeys((*rule.criteria, *TIE_BREAKERS)):
+        left = _best(criterion, competing, group)
+        decision = Decision(
+            criterion.name,
+            {copy.asset_id: criterion.value(copy, group) for copy in competing},
+            tuple(copy.asset_id for copy in left),
+        )
+        decisions.append(decision)
+        if decision.decided:
+            reasons.append(criterion.reason)
+        competing = left
+        if len(competing) == 1:
+            break
+    return KeeperChoice(competing[0].asset_id, rule.name, f"Kept for {', then '.join(reasons)}", tuple(decisions))
