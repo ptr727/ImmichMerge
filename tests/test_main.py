@@ -45,20 +45,6 @@ def test_main_runs_server(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> No
     assert (tmp_path / "config" / "state.db").exists()
 
 
-def test_main_logs_a_warning_for_an_old_variable_name(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    calls: list[dict[str, Any]] = []
-    monkeypatch.setattr(os, "environ", isolated_environment(os.environ, tmp_path))
-    monkeypatch.setenv("PEOPLEMERGE_PORT", "9999")
-    monkeypatch.setattr(entry, "serve", lambda _app, **kwargs: calls.append(kwargs))  # pyright: ignore[reportUnknownLambdaType]
-    assert main([]) == 0
-    assert calls[0]["port"] == 9999
-    assert [record.getMessage() for record in caplog.records if record.name == entry.__name__] == [
-        "PEOPLEMERGE_PORT is deprecated and stops working in version 0.4. Rename it to IMMICHMERGE_PORT."
-    ]
-
-
 def test_interrupt_propagates_to_the_entry_point(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     def interrupt(_app: object, **_kwargs: object) -> None:
         raise KeyboardInterrupt

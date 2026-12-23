@@ -6,11 +6,9 @@ import pytest
 
 from immich_merge import get_version
 from immich_merge.config import (
-    RENAMED_SETTINGS,
     Settings,
     SettingsStore,
     load_environment,
-    read_old_prefix,
     read_secret,
     write_settings,
 )
@@ -145,47 +143,12 @@ def test_the_machine_learning_url_is_cleaned_and_empty_means_unset() -> None:
     assert load_environment({}).ml_url is None
 
 
-def test_every_setting_still_applies_under_the_old_prefix() -> None:
-    values = {
-        "ALLOW_UNTESTED_VERSION": "true",
-        "CACHE_DIR": "/old/cache",
-        "CONFIG_DIR": "/old/config",
-        "ML_URL": "http://ml.example.invalid:3003",
-        "PORT": "9000",
-        "SCAN_INTERVAL": "12",
-        "STATIC_DIR": "/old/static",
-    }
-    assert set(values) == set(RENAMED_SETTINGS)
-    old = load_environment({f"PEOPLEMERGE_{name}": value for name, value in values.items()})
-    assert old == load_environment({f"IMMICHMERGE_{name}": value for name, value in values.items()})
-    assert (old.port, old.scan_interval_hours, old.allow_untested_version) == (9000, 12, True)
-    assert (old.config_dir, old.cache_dir, old.static_dir) == (
-        Path("/old/config"),
-        Path("/old/cache"),
-        Path("/old/static"),
+def test_each_directory_comes_from_its_own_variable() -> None:
+    env = load_environment(
+        {
+            "IMMICHMERGE_CONFIG_DIR": "/a/config",
+            "IMMICHMERGE_CACHE_DIR": "/a/cache",
+            "IMMICHMERGE_STATIC_DIR": "/a/static",
+        }
     )
-    assert old.ml_url == "http://ml.example.invalid:3003"
-
-
-def test_an_old_name_warns_with_the_new_one() -> None:
-    _, warnings = read_old_prefix({"PEOPLEMERGE_PORT": "9000"})
-    assert warnings == [
-        "PEOPLEMERGE_PORT is deprecated and stops working in version 0.4. Rename it to IMMICHMERGE_PORT."
-    ]
-
-
-def test_the_new_name_wins_over_the_old_one_and_warns() -> None:
-    env = {"PEOPLEMERGE_PORT": "9000", "IMMICHMERGE_PORT": "9001"}
-    assert load_environment(env).port == 9001
-    _, warnings = read_old_prefix(env)
-    assert warnings == ["PEOPLEMERGE_PORT is ignored because IMMICHMERGE_PORT is set. Remove PEOPLEMERGE_PORT."]
-
-
-def test_a_blank_value_counts_as_not_given_under_either_prefix() -> None:
-    assert load_environment({"PEOPLEMERGE_PORT": "9000", "IMMICHMERGE_PORT": " "}).port == 9000
-    assert read_old_prefix({"PEOPLEMERGE_PORT": " "}) == ({"PEOPLEMERGE_PORT": " "}, [])
-
-
-def test_the_new_names_alone_warn_about_nothing() -> None:
-    env = {f"IMMICHMERGE_{name}": "1" for name in RENAMED_SETTINGS}
-    assert read_old_prefix(env) == (env, [])
+    assert (env.config_dir, env.cache_dir, env.static_dir) == (Path("/a/config"), Path("/a/cache"), Path("/a/static"))

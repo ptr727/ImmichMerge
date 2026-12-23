@@ -59,9 +59,7 @@ def default_signals() -> None:
 def isolated_environment(base: Mapping[str, str], tmp_path: Path) -> dict[str, str]:
     """A copy of base without the variables that configure the app, with its directories under tmp_path."""
     kept = {
-        name: value
-        for name, value in base.items()
-        if not name.startswith(("IMMICH_", "DATABASE_URL", "IMMICHMERGE_", "PEOPLEMERGE_"))
+        name: value for name, value in base.items() if not name.startswith(("IMMICH_", "DATABASE_URL", "IMMICHMERGE_"))
     }
     return {
         **kept,

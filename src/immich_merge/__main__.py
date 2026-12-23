@@ -1,8 +1,6 @@
 """Command line entry point: runs the web server."""
 
 import argparse
-import logging
-import os
 import sys
 import types
 from collections.abc import Sequence
@@ -12,10 +10,8 @@ from fastapi import FastAPI
 
 from immich_merge import get_version, interrupt
 from immich_merge.api import create_app, default_app_dependencies
-from immich_merge.config import load_environment, read_old_prefix
+from immich_merge.config import load_environment
 from immich_merge.state import open_state
-
-logger = logging.getLogger(__name__)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -53,9 +49,6 @@ def serve(app: FastAPI, *, host: str, port: int, log_level: str) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the server until it is stopped; an interrupt propagates to interrupt.run_interruptible."""
     build_parser().parse_args(argv)
-    _, warnings = read_old_prefix(os.environ)
-    for warning in warnings:
-        logger.warning("%s", warning)
     env = load_environment()
     open_state(env.config_dir).close()
     deps = default_app_dependencies(env)
