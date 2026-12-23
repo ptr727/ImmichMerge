@@ -292,17 +292,25 @@ class ViewReader(Protocol):
 
 
 @dataclass(frozen=True)
+class InFlight:
+    """The faces in flight when an undo run ended, in the order they were sent, and that run."""
+
+    run: int
+    faces: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class EarlierPerson:
     """The person an earlier undo recreated a merged person as.
 
     `landed` holds the faces a re-read showed on it.
-    `unsure` holds those in flight when a run ended, as one group for each such run, in the order they were sent.
+    `unsure` holds those in flight when a run ended, as one group for each such run.
     `cover` is the cover the runs last saw on it, None where none did, and `cover_settled` says its cover step ran.
     """
 
     new_id: str
     landed: frozenset[str] = frozenset()
-    unsure: tuple[tuple[str, ...], ...] = ()
+    unsure: tuple[InFlight, ...] = ()
     cover: str | None = None
     cover_settled: bool = False
 
@@ -333,7 +341,7 @@ class Earlier:
     lost: Mapping[str, LostCreate] = field(default_factory=lambda: {})
     holdings: tuple[str, ...] = ()
     released: frozenset[str] = frozenset()
-    loose_unsure: tuple[tuple[str, ...], ...] = ()
+    loose_unsure: tuple[InFlight, ...] = ()
     settled: frozenset[str] = frozenset()
     cover_moved: str | None = None
     anchor_cover: str | None = None
@@ -366,7 +374,7 @@ def _after_run(earlier: Earlier, row: state.UndoRow) -> Earlier:
             before = EarlierPerson(entry["new_id"])
         landed = before.landed | set(entry["face_ids"])
         flying = tuple(face for face in unsure if owner.get(face) == old_id)
-        left = _still_unsure(before.unsure, landed, flying)
+        left = _still_unsure(before.unsure, landed, InFlight(row.journal_id, flying))
         cover = entry.get("cover") or before.cover or (flying[0] if flying else None)
         settled = before.cover_settled or entry["feature_face"] not in ("pending", "failed")
         people[old_id] = EarlierPerson(entry["new_id"], landed, left, cover, settled)
@@ -396,20 +404,21 @@ def _after_run(earlier: Earlier, row: state.UndoRow) -> Earlier:
         lost,
         tuple(holdings),
         earlier.released | released,
-        _still_unsure(earlier.loose_unsure, released, loose),
+        _still_unsure(earlier.loose_unsure, released, InFlight(row.journal_id, loose)),
         earlier.settled | settled_fields,
         cover_moved,
         anchor_cover,
     )
 
 
-def _still_unsure(
-    before: tuple[tuple[str, ...], ...], landed: Collection[str], flying: tuple[str, ...]
-) -> tuple[tuple[str, ...], ...]:
+def _still_unsure(before: tuple[InFlight, ...], landed: Collection[str], flying: InFlight) -> tuple[InFlight, ...]:
     """The groups in flight before this run, without the faces it recorded or sent again, then its own group."""
-    known = {*landed, *flying}
-    groups = (*(tuple(face for face in group if face not in known) for group in before), flying)
-    return tuple(group for group in groups if group)
+    known = {*landed, *flying.faces}
+    groups = (
+        *(replace(sent, faces=tuple(face for face in sent.faces if face not in known)) for sent in before),
+        flying,
+    )
+    return tuple(sent for sent in groups if sent.faces)
 
 
 def newest_person(people: Iterable[PersonRecord]) -> str | None:
@@ -502,7 +511,7 @@ def _reached(results: dict[str, Any]) -> set[str]:
 
 
 def merged_later(merges: Iterable[state.LaterMerge]) -> frozenset[str]:
-    """The faces that later merges put on the anchor, which are theirs to undo."""
+    """The faces that later merges put on the anchor."""
     faces: set[str] = set()
     for merge in merges:
         done = _reached(merge.results)
@@ -542,15 +551,21 @@ def _hidden_later(merges: Iterable[state.LaterMerge]) -> bool:
     return False
 
 
-def _landed_by_order(groups: Iterable[Sequence[str]], there: Collection[str]) -> set[str]:
-    """The faces of the groups in flight that must have landed, since one sent after them in the same group did.
+def _landed_unrecorded(
+    groups: Iterable[InFlight], there: Collection[str], later: Sequence[state.LaterMerge]
+) -> set[str]:
+    """The faces in flight that count as landed, though the run that sent them never recorded it.
 
     A group is sent one face at a time, and a face follows only once the one before it was answered.
+    So one that is `there` shows that those sent before it in its own group landed.
     A face of one group proves nothing about another, since each went out in a run of its own.
+    A merge that put a face on the anchor after the run that sent it shows that the face had left the anchor.
+    That stays true once the merge is undone, and a merge from before that run shows nothing.
     """
     landed: set[str] = set()
     for sent in groups:
-        landed.update(sent[: max((index for index, face in enumerate(sent) if face in there), default=0)])
+        landed.update(sent.faces[: max((index for index, face in enumerate(sent.faces) if face in there), default=0)])
+        landed.update(merged_later(merge for merge in later if merge.journal_id > sent.run).intersection(sent.faces))
     return landed
 
 
@@ -574,13 +589,13 @@ def classify(
     Of the faces of a person that is gone, a face is restored only when the re-read shows it on the anchor now.
     Every other face is skipped with the reason the re-read gives.
     A face the re-read cannot place is never restored.
-    A face that one of the `later` merges put on the anchor is that merge's, and is skipped as `moved_since`.
+    A face that one of the `later` merges put on the anchor is that merge's until it is undone, and is `moved_since`.
     The fields such a merge found empty or hid are not this undo's to clear either.
     Where `earlier` undo runs exist, the plan holds only what they left.
     A person they recreated is reused, whatever its name is now.
     One that is gone, and that a face reached or may have, is not recreated, since the user deleted or merged it.
     Immich deletes a person with no faces by itself each night, so one that no face reached is created again.
-    That is one with no face recorded on it, whose faces in flight are all on the anchor and not put there by a merge.
+    That is one with no face that landed, recorded or not, whose faces in flight are all on the anchor.
     A face they restored that is on the anchor again was put back there since, so it is left.
     Raises `RunRefused` where the anchor no longer exists.
     """
@@ -599,7 +614,7 @@ def classify(
     if anchor is None:
         raise RunRefused(409, "The anchor person no longer exists in Immich, so nothing can be moved back from it")
     on_anchor = set(anchor.face_ids)
-    theirs = merged_later(later)
+    theirs = merged_later(merge for merge in later if not merge.undone)
 
     def skip_reason(face_id: str, *, loose: bool) -> str:
         if face_id in on_anchor:
@@ -630,10 +645,11 @@ def classify(
         prior = earlier.people.get(old_id)
         target = None if prior is None else view.people.get(prior.new_id)
         there = set[str]() if target is None else set(target.face_ids)
-        unsure = set[str]() if prior is None else {face for group in prior.unsure for face in group}
-        unreached = prior is not None and not prior.landed and not there and unsure <= on_anchor - theirs
+        unsure = set[str]() if prior is None else {face for sent in prior.unsure for face in sent.faces}
+        landed = set[str]() if prior is None else prior.landed | _landed_unrecorded(prior.unsure, there, later)
+        unreached = prior is not None and not landed and not there and unsure <= on_anchor
         gone = prior is not None and target is None and not unreached
-        kept = theirs if prior is None else theirs | prior.landed | _landed_by_order(prior.unsure, there)
+        kept = theirs | landed
         if not there.isdisjoint(faces):
             restored_before.add(old_id)
         left = tuple(face for face in faces if face in on_anchor and face not in kept)
@@ -664,13 +680,13 @@ def classify(
     loose_ids = {face["id"] for face in recorded_faces if face["id"] in done}
     holding = _left_holding(earlier.holdings, view, loose_ids)
     held = frozenset[str]() if holding is None else frozenset(holding.face_ids)
-    loose_unsure = {face for group in earlier.loose_unsure for face in group}
+    loose_unsure = {face for sent in earlier.loose_unsure for face in sent.faces}
     released = {
         face
         for face in earlier.released | loose_unsure
         if face not in on_anchor and ((known := view.faces.get(face)) is None or known.person_id is None)
     }
-    kept_loose = theirs | earlier.released | _landed_by_order(earlier.loose_unsure, held | released)
+    kept_loose = theirs | earlier.released | _landed_unrecorded(earlier.loose_unsure, held | released, later)
     loose = tuple(
         LooseFace(face["id"], face["asset_id"])
         for face in recorded_faces

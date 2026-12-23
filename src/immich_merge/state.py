@@ -537,6 +537,7 @@ def undo_created(config_dir: Path) -> frozenset[str]:
 class LaterMerge:
     """A live merge into the same anchor that ran after another one, and whether it has been undone since."""
 
+    journal_id: int
     payload: dict[str, Any]
     results: dict[str, Any]
     undone: bool = False
@@ -551,7 +552,12 @@ def later_merges(config_dir: Path, merge_id: int, anchor_id: str) -> list[LaterM
             (MERGE_KIND, anchor_id, merge_id),
         ).fetchall()
     return [
-        LaterMerge(json.loads(payload), json.loads(results), undo_state(config_dir, journal_id).finished is not None)
+        LaterMerge(
+            journal_id,
+            json.loads(payload),
+            json.loads(results),
+            undo_state(config_dir, journal_id).finished is not None,
+        )
         for journal_id, payload, results in rows
     ]
 

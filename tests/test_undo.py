@@ -6,6 +6,7 @@ import threading
 import time
 from collections.abc import Callable
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ from immich_merge.undo import (
     DryRunUndoExecutor,
     Earlier,
     EarlierPerson,
+    InFlight,
     PersonPlan,
     UndoRun,
     classify,
@@ -2513,6 +2515,85 @@ def test_an_undo_leaves_a_loose_face_a_later_merge_assigned(undoer: Undoer) -> N
     assert {"id": face, "kind": "face", "person_id": None, "reason": "moved_since"} in document["skipped"]
 
 
+def undone_later_merge(undoer: Undoer, sources: list[str], face: str) -> None:
+    """Move the face to another person, merge that person too, and undo that merge."""
+    other = other_person(undoer, *sources)
+    undoer.library.face_person[face] = other
+    later = undoer.run([other])
+    assert undoer.library.face_person[face] == undoer.anchor
+    assert undoer.undo(later)["outcome"] == "completed"
+    assert undoer.library.face_person[face] != undoer.anchor
+    assert undoer.post_undo(later).status_code == 409
+
+
+def test_an_undo_restores_a_face_put_back_by_hand_after_the_later_merge_was_undone(undoer: Undoer) -> None:
+    merge, sources = undoer.merged(1, 0)
+    face = undoer.faces[sources[0]][0]
+    undone_later_merge(undoer, sources, face)
+    undoer.library.face_person[face] = undoer.anchor
+    document = undoer.undo(merge)
+    assert document["skipped"] == []
+    assert undoer.library.face_person[face] == document["restored"][0]["new_id"]
+
+
+def test_an_undo_releases_a_face_immich_assigned_again_after_the_later_merge_was_undone(undoer: Undoer) -> None:
+    owners = undoer.library.face_person
+    face = undoer.loose[0]
+    merge = undoer.run([], [face])
+    owners[face] = None
+    assert undoer.undo(undoer.run([], [face]))["outcome"] == "completed"
+    assert owners[face] is None
+    owners[face] = undoer.anchor
+    document = undoer.undo(merge)
+    assert (document["skipped"], owners[face]) == ([], None)
+
+
+@pytest.mark.usefixtures("single")
+def test_a_face_belongs_to_a_later_merge_until_its_undo_ends_with_the_face_left(undoer: Undoer) -> None:
+    library = undoer.library
+    other, *sources = undoer.rich_sources(3)
+    merge = undoer.run(sources)
+    early, late = (undoer.faces[source][0] for source in sources)
+    library.face_person[early] = library.face_person[late] = other
+    later = undoer.run([other])
+    first = stopped(undoer, later, moves_face)
+    new_id, landed = first["restored"][0]["new_id"], first["restored"][0]["face_ids"]
+    assert landed == undoer.faces[other][:1]
+    stopped(undoer, merge, moves_face)
+    assert library.face_person[early] == undoer.anchor
+    library.face_person[landed[0]] = other_person(undoer, other, *sources)
+    del library.people[new_id]
+    ended = undoer.undo(later)
+    assert ended["outcome"] == "partial" and undoer.post_undo(later).status_code == 409
+    assert library.face_person[late] == undoer.anchor
+    assert undoer.undo(merge)["outcome"] == "completed"
+    assert undoer.anchor not in (library.face_person[early], library.face_person[late])
+
+
+def test_a_later_merge_undone_before_a_cut_off_run_does_not_show_that_its_face_landed(undoer: Undoer) -> None:
+    merge, sources = undoer.merged(1, 0)
+    face = undoer.faces[sources[0]][0]
+    undone_later_merge(undoer, sources, face)
+    undoer.library.face_person[face] = undoer.anchor
+    first = killed(undoer, merge, moves_face, landed=False)
+    del undoer.library.people[first["restored"][0]["new_id"]]
+    document = undoer.undo(merge)
+    assert document["skipped"] == []
+    assert set(undoer.faces_of(document["restored"][0]["new_id"])) == set(undoer.faces[sources[0]])
+
+
+def test_a_later_merge_after_a_cut_off_run_shows_that_its_face_landed_though_it_was_undone(undoer: Undoer) -> None:
+    merge, sources = undoer.merged(1, 0)
+    face = undoer.faces[sources[0]][0]
+    first = killed(undoer, merge, moves_face, landed=True)
+    assert undoer.library.face_person[face] == first["restored"][0]["new_id"]
+    undone_later_merge(undoer, sources, face)
+    undoer.library.face_person[face] = undoer.anchor
+    document = undoer.undo(merge)
+    assert undoer.library.face_person[face] == undoer.anchor
+    assert document["skipped"] == [{"id": face, "kind": "face", "person_id": sources[0], "reason": "moved_since"}]
+
+
 @pytest.mark.usefixtures("single")
 def test_a_restored_face_put_back_on_the_anchor_by_hand_stays_there(undoer: Undoer) -> None:
     merge, sources = undoer.merged(1, 0)
@@ -2922,19 +3003,20 @@ PERSON_MERGED: Doc = {"merged": [{"id": "old", "kind": "person"}]}
 
 def test_a_recreated_person_that_is_gone_is_made_again_only_where_no_face_reached_it() -> None:
     bench = FakeBench(view_of(("a", "b")))
-    in_flight = (("a", "b"),)
+    in_flight = (InFlight(1, ("a", "b")),)
     for empty in (EarlierPerson("new"), EarlierPerson("new", unsure=in_flight)):
         plan = classify(2, PERSON_PAYLOAD, PERSON_MERGED, bench, "anchor", Earlier((1,), {"old": empty}))
         assert [(person.new_id, person.faces) for person in plan.people] == [(None, ("a", "b"))]
-        assert plan.resent == {face for group in empty.unsure for face in group}
+        assert plan.resent == {face for sent in empty.unsure for face in sent.faces}
     absorbed = state.LaterMerge(
-        {"people": [{"id": "new", "face_ids": ["a"]}]}, {"merged": [{"id": "new", "kind": "person"}]}
+        3, {"people": [{"id": "new", "face_ids": ["a"]}]}, {"merged": [{"id": "new", "kind": "person"}]}
     )
     one_left = FakeBench(view_of(("b",)))
     for used, seen, later in (
         (EarlierPerson("new", frozenset({"a"})), bench, []),
         (EarlierPerson("new", unsure=in_flight), one_left, []),
         (EarlierPerson("new", unsure=in_flight), bench, [absorbed]),
+        (EarlierPerson("new", unsure=in_flight), bench, [replace(absorbed, undone=True)]),
     ):
         plan = classify(2, PERSON_PAYLOAD, PERSON_MERGED, seen, "anchor", Earlier((1,), {"old": used}), later)
         assert plan.people == ()
@@ -2944,11 +3026,27 @@ def test_a_recreated_person_that_is_gone_is_made_again_only_where_no_face_reache
 def test_a_face_that_landed_proves_only_the_faces_before_it_in_its_own_group() -> None:
     payload = {"payload_version": 2, "people": [{"id": "old", "face_ids": ["a", "b", "c", "d"]}]}
     bench = FakeBench(view_of(("a", "b", "c"), new=("d",)))
-    for groups, left in (((("a", "b"), ("c", "d")), ("a", "b")), ((("a", "b", "c", "d"),), ())):
+    apart = (InFlight(1, ("a", "b")), InFlight(2, ("c", "d")))
+    for groups, left in ((apart, ("a", "b")), ((InFlight(1, ("a", "b", "c", "d")),), ())):
         earlier = Earlier((1, 2), {"old": EarlierPerson("new", unsure=groups)})
         plan = classify(2, payload, PERSON_MERGED, bench, "anchor", earlier)
         assert tuple(face for person in plan.people for face in person.faces) == left
         assert plan.resent == set(left)
+
+
+@pytest.mark.parametrize(
+    ("later_id", "undone", "left"), [(4, True, ("a",)), (6, True, ()), (4, False, ()), (6, False, ())]
+)
+def test_a_loose_face_in_flight_is_sent_again_unless_a_merge_took_it_after_that_run_or_still_holds_it(
+    later_id: int, undone: bool, left: tuple[str, ...]
+) -> None:
+    payload: Doc = {"payload_version": 2, "faces": [{"id": "a", "asset_id": "asset"}]}
+    results: Doc = {"merged": [{"id": "a", "kind": "face"}]}
+    later = state.LaterMerge(later_id, payload, results, undone)
+    earlier = Earlier((5,), loose_unsure=(InFlight(5, ("a",)),))
+    plan = classify(2, payload, results, FakeBench(view_of(("a",))), "anchor", earlier, [later])
+    assert tuple(face.id for face in plan.loose) == left
+    assert plan.resent == set(left)
 
 
 def test_a_person_merged_away_after_two_cut_offs_is_not_made_again(undoer: Undoer) -> None:
@@ -2988,9 +3086,9 @@ def test_loose_faces_released_unrecorded_stay_released_after_a_second_cut_off(un
 
 def test_a_field_a_later_merge_found_empty_is_settled_whatever_version_recorded_it() -> None:
     held = {"name": "N", "birth_date": "1990-01-02", "is_hidden": True}
-    assert emptied_later([state.LaterMerge({"anchor": held}, {})]) == set()
-    assert emptied_later([state.LaterMerge({"anchor": {}}, {})]) == {"name", "birth_date", "hidden"}
-    assert emptied_later([state.LaterMerge({"anchor_name": None}, {})]) == {"name"}
-    assert emptied_later([state.LaterMerge({"anchor_name": "N"}, {}), state.LaterMerge({}, {})]) == set()
+    assert emptied_later([state.LaterMerge(2, {"anchor": held}, {})]) == set()
+    assert emptied_later([state.LaterMerge(2, {"anchor": {}}, {})]) == {"name", "birth_date", "hidden"}
+    assert emptied_later([state.LaterMerge(2, {"anchor_name": None}, {})]) == {"name"}
+    assert emptied_later([state.LaterMerge(2, {"anchor_name": "N"}, {}), state.LaterMerge(3, {}, {})]) == set()
     hid = {"anchor_update": {"status": "sent", "sent": {"hide": True}}}
-    assert emptied_later([state.LaterMerge({"anchor": held}, hid)]) == {"hidden"}
+    assert emptied_later([state.LaterMerge(2, {"anchor": held}, hid)]) == {"hidden"}
