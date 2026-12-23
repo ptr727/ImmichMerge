@@ -573,7 +573,6 @@ export interface StatusChange {
   skipped: { asset_id: string; status: SuspectStatus | null }[];
 }
 
-// The unpair route's answer: a skipped id had no pair link.
 // One accepted turn as the server stores it, with its suspect as a listing answers it.
 export interface StoredTurn {
   turn: Turn;
@@ -581,6 +580,7 @@ export interface StoredTurn {
   suspect: Suspect;
 }
 
+// The unpair route's answer: a skipped id had no pair link.
 export interface UnpairResult {
   changed: string[];
   skipped: string[];

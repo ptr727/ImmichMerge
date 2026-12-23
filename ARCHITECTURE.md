@@ -2788,6 +2788,7 @@ Dismissing a card drops its pick and its accepted turn.
 So does a fresh read of the queue that shows the suspect no longer pending, or with another edit fingerprint.
 So does the end of a live apply, for each of its photos except one where nothing was written and the card is still current.
 Those photos, left as read failed, pending redraw, detection pending, not attempted, refused, or not applied, keep their turns.
+A photo left as taken back keeps whatever turn is accepted on it now.
 A dry run keeps every turn.
 A turn is relative to the edits it was picked against.
 The tab counts the accepted turns and offers to clear them.
@@ -2842,6 +2843,9 @@ Its control reads "Accept all proposed turns at or above...", sits beside the ap
   It pages the suspects route, 500 at a time, until a suspect falls below the threshold, which the route's sort makes the last one needed.
   It sends the turns to one route, which stores them in one transaction, and closes once that answers.
   That route passes over a turn another browser accepted meanwhile, and a photo whose suspect or edits moved on.
+  Cancel and Esc end the read with nothing changed, and are off while the turns are being stored, since that cannot be taken back.
+  A failure to store them keeps the dialog open with the reason.
+  The tab shows it too, for a user who left the tab meanwhile.
   No route applies in bulk.
   It reports what it took and skipped in the tab's note.
   Nothing is sent until the user applies the accepted turns, all at once, by selection, or one card at a time.
@@ -2880,12 +2884,20 @@ Its control reads "Accept all proposed turns at or above...", sits beside the ap
   That is a turn whose suspect no longer shows pending, whose photo the owner-scoped read no longer admits, or whose edits have another fingerprint.
   A turn once dropped stays dropped, even where the photo or its edits come back.
   A read of the database that fails deletes nothing.
+  Nor does one that admits none of the stored turns' photos.
+  Another API key or a restored database is likelier than every photo leaving at once.
+  Those turns are then neither shown nor applied, and a bulk accept that finds nothing to store leaves them too.
+  They show again once a photo of theirs is admitted, and only then is a turn whose photo is still missing deleted.
 - **An accept is checked too.**
   It is refused with 409 where the suspect no longer shows pending or the photo's edits have another fingerprint.
   So a photo another browser's apply already turned takes no second turn.
 - **An apply takes only stored turns.**
   The route refuses the whole request with 422 where a turn is not stored as sent.
   So a browser that is behind never applies a turn another removed or changed.
+- **A turn can be taken back while its run is going.**
+  The run looks for each photo's stored turn again just before it journals the change, the last step before the write.
+  An un-accept, another turn, or a dismissal made by then in any browser skips the photo as `taken back` (Apply below).
+  One made after that look comes too late, so the write stands and the photo's undo is the way back.
 - **A landed change spends its turn.**
   The turn is deleted in the transaction that records a landed outcome (Apply below).
   The startup sweep deletes that of each change it marks `interrupted`.
@@ -2944,6 +2956,9 @@ Each asset is applied in order:
 2. GET its edits, and skip it as `changed` where their fingerprint differs from the one the review showed.
 3. Fetch its edited preview, `size=preview` with `edited=true`, and keep its SHA-256, the readiness baseline.
 4. Read the ids of its faces that are not deleted from `asset_face`, owner-scoped, rather than from the store, which can lag.
+   Then skip an apply as `taken back` where its turn is no longer stored as accepted.
+   It is looked for last, so a photo that moved on is named for that rather than for a turn a read dropped.
+   It is no failure, so a run whose other photos all landed still ends `completed`.
 5. Journal the before and after edit lists, the baseline, and those face ids in `asset_edit_changes`, with outcome `sent`, and clear the suspect's proposal.
 6. PUT the after list, or DELETE where it is empty.
 7. GET the edits again and compare their fingerprint with the after list's.

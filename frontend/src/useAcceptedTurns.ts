@@ -22,6 +22,8 @@ export interface AcceptedTurns {
   settled: () => Promise<void>;
   // Why the last write for a card failed, by asset.
   failed: ReadonlyMap<string, string>;
+  // Why the last bulk accept could not be stored, which outlives its dialog.
+  bulkFailed: string | null;
   dismissFailed: () => void;
   readError: string | null;
 }
@@ -32,6 +34,7 @@ const NO_FAILURES: ReadonlyMap<string, string> = new Map();
 export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => void): AcceptedTurns {
   const [review, setReview] = useState<Review>(EMPTY_REVIEW);
   const [failed, setFailed] = useState(NO_FAILURES);
+  const [bulkFailed, setBulkFailed] = useState<string | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
   const reviewRef = useRef(review);
   // The accepted turns as the server last answered them, which a failed write puts back.
@@ -183,7 +186,9 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
       const taken = acceptedEntries(result.review).filter((entry) => entry.bulk === true);
       const earlier = acceptedEntries(reviewRef.current).filter((entry) => entry.bulk === true);
       const touched = [...new Set([...earlier, ...taken].map((entry) => entry.suspect.asset_id))];
+      setBulkFailed(null);
       const { turns } = await send(touched, () => acceptBulkTurns(taken)).catch((error: unknown) => {
+        setBulkFailed(messageOf(error));
         void read();
         throw error;
       });
@@ -210,9 +215,12 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
 
   const current = useCallback(() => reviewRef.current, []);
   const settled = useCallback(() => tail.current, []);
-  const dismissFailed = useCallback(() => setFailed(NO_FAILURES), []);
+  const dismissFailed = useCallback(() => {
+    setFailed(NO_FAILURES);
+    setBulkFailed(null);
+  }, []);
   return useMemo(
-    () => ({ review, current, edit, match, forget, storeBulk, read, settled, failed, dismissFailed, readError }),
-    [review, current, edit, match, forget, storeBulk, read, settled, failed, dismissFailed, readError],
+    () => ({ review, current, edit, match, forget, storeBulk, read, settled, failed, bulkFailed, dismissFailed, readError }),
+    [review, current, edit, match, forget, storeBulk, read, settled, failed, bulkFailed, dismissFailed, readError],
   );
 }

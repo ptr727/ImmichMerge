@@ -422,6 +422,7 @@ An apply or undo also refuses a photo, with its reason shown, in these cases:
 - `detection pending`, while a detection request for it may still run, for up to an hour where the admin key cannot read queues.
 - `partner fixed`, for an apply to a duplicate whose partner already has a fix.
 - `not a suspect`, where the photo is no longer queued.
+- `taken back`, where you un-accepted its turn, changed it, or dismissed the photo while the run was going.
 
 The tool turns a photo only if its edits are still what the review showed, and it re-reads them afterwards to check the write.
 Each change is recorded in the journal, and only one merge or orientation run is active at a time.

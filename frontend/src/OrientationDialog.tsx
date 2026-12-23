@@ -365,6 +365,7 @@ const OUTCOMES: Record<string, string> = {
   changed: "Edits changed",
   "read failed": "Read failed",
   "not attempted": "Not attempted",
+  "taken back": "Taken back during the run",
 };
 
 export function outcomeLabel(item: OrientationRunItem, kind: OrientationRun["kind"]): string {
@@ -383,6 +384,9 @@ export const outcomeDetail = (item: OrientationRunItem): string | null =>
   item.detail === null ? null : item.outcome === "not attempted" ? (NOT_ATTEMPTED[item.detail] ?? reasonText(item.detail)) : item.detail;
 
 const isGood = (item: OrientationRunItem): boolean => item.outcome === "verified" || item.outcome === "simulated";
+// The user took its turn back while the run was going, so it is neither done nor a failure.
+const isTakenBack = (item: OrientationRunItem): boolean => item.outcome === "taken back";
+const needsLook = (item: OrientationRunItem): boolean => !isGood(item) && !isTakenBack(item);
 const isSettled = (item: OrientationRunItem): boolean => item.outcome !== null && item.outcome !== "sent";
 
 export const runningRun = (run: OrientationRun | null): boolean => run !== null && run.state === "running";
@@ -396,11 +400,14 @@ export function runHeadline(run: OrientationRun): string {
     return `${verb}: ${formatCount(run.done)} of ${plural(total, "photo", "photos")}`;
   }
   const good = run.items.filter(isGood).length;
+  const back = run.items.filter(isTakenBack).length;
+  const skipped = back === 0 ? "" : `, ${formatCount(back)} taken back during the run`;
   const did = simulated ? (apply ? "Simulated turning" : "Simulated undoing the fix of") : apply ? "Turned" : "Undid the fix of";
   const sent = simulated ? ", nothing was sent to Immich" : "";
   switch (run.outcome) {
     case "completed":
     case "simulated":
+      if (back > 0) return `${did} ${formatCount(good)} of ${plural(total, "photo", "photos")}${sent}${skipped}`;
       return `${did} ${total === 1 ? "the photo" : `all ${plural(total, "photo", "photos")}`}${sent}`;
     case "stopped":
       return `Stopped: ${did.toLowerCase()} ${formatCount(good)} of ${plural(total, "photo", "photos")}${sent}`;
@@ -409,7 +416,7 @@ export function runHeadline(run: OrientationRun): string {
     case "failed":
       return `Failed: ${did.toLowerCase()} ${formatCount(good)} of ${plural(total, "photo", "photos")}${sent}`;
     default:
-      return `${did} ${formatCount(good)} of ${plural(total, "photo", "photos")}${sent}, ${plural(total - good, "needs", "need")} a look`;
+      return `${did} ${formatCount(good)} of ${plural(total, "photo", "photos")}${sent}${skipped}, ${plural(total - good - back, "needs", "need")} a look`;
   }
 }
 
@@ -426,18 +433,19 @@ export function outcomeCounts(run: OrientationRun): string {
   return [...counts].map(([label, count]) => `${formatCount(count)} ${phrase(label)}`).join(", ");
 }
 
-// The outcomes after which an accepted turn can be sent again as it stands: nothing was written, and its card is still current.
-const RETRYABLE = new Set(["read failed", "pending redraw", "detection pending", "not attempted", "refused", "not applied"]);
+// The outcomes that leave the card's accepted turn as it is: nothing was written, and its card is still current.
+// A turn taken back may have another accepted in its place, which the server holds.
+const UNSPENT = new Set(["taken back", "read failed", "pending redraw", "detection pending", "not attempted", "refused", "not applied"]);
 
 // The assets whose accepted turn a live apply that ended has spent, by landing or by finding the card out of date.
 export function spentTurns(run: OrientationRun): string[] {
   if (run.kind !== "apply" || run.mode !== "live" || run.state !== "done") return [];
-  return run.items.filter((item) => item.outcome === null || !RETRYABLE.has(item.outcome)).map((item) => item.asset_id);
+  return run.items.filter((item) => item.outcome === null || !UNSPENT.has(item.outcome)).map((item) => item.asset_id);
 }
 
 // The items to list: those needing attention first once the run ended, in run order within each.
 export function shownItems(run: OrientationRun): OrientationRunItem[] {
-  const items = run.state === "running" ? run.items : [...run.items.filter((item) => !isGood(item)), ...run.items.filter(isGood)];
+  const items = run.state === "running" ? run.items : [...run.items.filter(needsLook), ...run.items.filter((item) => !needsLook(item))];
   return items.slice(0, RESULTS_SHOWN);
 }
 
@@ -551,7 +559,7 @@ export function RunPanel({ run, externalUrl, onState, onClose }: PanelProps) {
                 </span>
                 <span
                   className={`shrink-0 rounded px-1.5 text-xs font-medium ${
-                    isGood(item) ? "bg-ok-bg text-ok-fg" : isSettled(item) ? "bg-warn-bg text-warn-fg" : "bg-raised text-muted"
+                    isGood(item) ? "bg-ok-bg text-ok-fg" : isSettled(item) && needsLook(item) ? "bg-warn-bg text-warn-fg" : "bg-raised text-muted"
                   }`}
                 >
                   {outcomeLabel(item, run.kind)}

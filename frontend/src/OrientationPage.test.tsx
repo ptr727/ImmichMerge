@@ -1067,6 +1067,45 @@ describe("OrientationPage", () => {
       expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted");
     });
 
+    it("cannot be cancelled while the turns are saved, and can be closed once that failed", async () => {
+      const server = serve([suspect(1, { source: "clip" })]);
+      render(<Harness />);
+      const dialog = await openBulk("0.5");
+      let open = () => {};
+      server.turns.gate = new Promise((resolve) => (open = resolve));
+      server.turns.refuse = "the database is away";
+      fireEvent.click(accept(dialog));
+      expect((await within(dialog).findByTestId("bulk-saving")).textContent).toBe("Saving the accepted turns, which cannot be cancelled");
+      expect(within(dialog).queryByTestId("busy")).toBeNull();
+      const cancel = within(dialog).getByRole<HTMLButtonElement>("button", { name: "Cancel" });
+      expect([cancel.disabled, accept(dialog).disabled]).toEqual([true, true]);
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(screen.getByRole("dialog")).toBe(dialog);
+      await act(async () => open());
+      await waitFor(() => expect(within(dialog).getByRole("alert").textContent).toBe("The turns could not be accepted: the database is away"));
+      expect(cancel.disabled).toBe(false);
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("says on the page that a bulk accept failed after the tab was left, until it is dismissed", async () => {
+      const server = serve([suspect(1, { source: "clip" })]);
+      render(<Toggle />);
+      const dialog = await openBulk("0.5");
+      let open = () => {};
+      server.turns.gate = new Promise((resolve) => (open = resolve));
+      server.turns.refuse = "the database is away";
+      fireEvent.click(accept(dialog));
+      await within(dialog).findByTestId("bulk-saving");
+      fireEvent.click(screen.getByRole("button", { name: "toggle" }));
+      await act(async () => open());
+      fireEvent.click(screen.getByRole("button", { name: "toggle" }));
+      const message = await screen.findByTestId("turns-failed");
+      expect(message.textContent).toContain("The turns of the last bulk accept could not be saved: the database is away");
+      fireEvent.click(within(message).getByRole("button", { name: "Dismiss" }));
+      expect(screen.queryByTestId("turns-failed")).toBeNull();
+    });
+
     it("accepts nothing when it is closed while the proposals are read", async () => {
       const server = serve([suspect(1, { source: "clip" })]);
       const onApply = vi.fn();

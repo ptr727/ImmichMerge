@@ -884,6 +884,12 @@ def accepted_turns(config_dir: Path) -> list[AcceptedTurn]:
     return [AcceptedTurn(str(row[0]), int(row[1]), str(row[2]), int(row[3]), bool(row[4])) for row in rows]
 
 
+def stored_turns(config_dir: Path, items: Sequence[TurnItem]) -> set[TurnItem]:
+    """The items stored as accepted now, each with the same turn and fingerprint."""
+    stored = {_turn_key(turn) for turn in accepted_turns(config_dir)}
+    return {item for item in items if _turn_key(item) in stored}
+
+
 def accept_turn(config_dir: Path, item: TurnItem) -> bool:
     """Store a turn the user accepted, replacing the asset's earlier one, and return False where it is not pending.
 

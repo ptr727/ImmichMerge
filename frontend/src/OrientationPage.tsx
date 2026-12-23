@@ -449,7 +449,7 @@ interface Props {
 
 export default function OrientationPage({ session, externalUrl, status, onApply, onUndo }: Props) {
   const { query, setQuery, turns, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected } = session;
-  const { review, current: currentReview, edit, match, forget, storeBulk, read: readStored, settled, failed, dismissFailed } = turns;
+  const { review, current: currentReview, edit, match, forget, storeBulk, read: readStored, settled, failed, bulkFailed, dismissFailed } = turns;
   const runActive = runningRun(run);
   const [version, setVersion] = useState(0);
   const refreshedAt = useRef(0);
@@ -1092,12 +1092,15 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
             {note}
           </p>
         )}
-        {failed.size > 0 && (
+        {(failed.size > 0 || bulkFailed !== null) && (
           <div role="alert" data-testid="turns-failed" className="flex flex-wrap items-center gap-2 text-sm text-bad-fg">
-            <span>
-              {failed.size === 1 ? `The turn of ${photoLabel({ asset_id: [...failed.keys()][0] })}` : `The turns of ${failed.size} photos`} could not be saved, so what shows is the server&apos;s last
-              answer: {[...failed.values()].pop()}
-            </span>
+            {failed.size > 0 && (
+              <span>
+                {failed.size === 1 ? `The turn of ${photoLabel({ asset_id: [...failed.keys()][0] })}` : `The turns of ${failed.size} photos`} could not be saved, so what shows is the server&apos;s last
+                answer: {[...failed.values()].pop()}
+              </span>
+            )}
+            {bulkFailed !== null && <span>The turns of the last bulk accept could not be saved: {bulkFailed}</span>}
             <button type="button" className={buttonClass} title="Hide this message" onClick={dismissFailure}>
               Dismiss
             </button>

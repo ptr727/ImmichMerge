@@ -95,6 +95,7 @@ DETECTION_PENDING = "detection pending"
 CHANGED = "changed"
 READ_FAILED = "read failed"
 NOT_ATTEMPTED = "not attempted"
+TAKEN_BACK = "taken back"
 NOT_A_FIX = "not a fix"
 REDRAW_EXPIRED = "redraw expired"
 
@@ -473,6 +474,8 @@ class EditWork:
     mode: Mode
     can_get: bool
     client: OrientationClient
+    # Whether an item is sent only while its turn is still stored as accepted.
+    accepted_only: bool = False
     # The queue status, read once a run first needs it; empty until then.
     detection: list[bool | None] = field(default_factory=lambda: [])
 
@@ -572,6 +575,8 @@ class Orientation:
 
         A turn whose suspect no longer shows pending, or whose photo has other edits now, is deleted rather than
         answered. The turns are read before the photos, so one accepted meanwhile is never judged by an older read.
+        Where the read admits none of their photos, it answers none and deletes none.
+        Another API key or a restored database is likelier than every photo leaving at once.
         """
         stored = state.accepted_turns(self._config_dir)
         if not stored:
@@ -582,9 +587,11 @@ class Orientation:
         by_id = {row.asset_id: row for row in rows if row.asset_id in wanted}
         with self._reads.open() as session:
             admitted, shown = self._shown(session, list(by_id.values()), partners)
+            if not admitted:
+                return {"turns": []}
             ids = sorted(admitted)
-            edits = session.edits(ids) if ids else {}
-            face_counts = session.face_counts(ids) if ids else {}
+            edits = session.edits(ids)
+            face_counts = session.face_counts(ids)
         held: list[dict[str, Any]] = []
         stale: list[int] = []
         for turn in stored:
@@ -619,11 +626,21 @@ class Orientation:
         """Replace the turns an earlier bulk accept took with these, and answer every accepted turn.
 
         It passes over an asset the user accepted a turn on, and one whose suspect or edits moved on meanwhile.
+        With none to store, it keeps the earlier ones where `turns` would keep them, the read admitting no photo.
         """
         turns = _turn_items(items)
         taken = self._open_items(turns, state.suspects(self._config_dir)) if turns else []
-        state.replace_bulk_turns(self._config_dir, taken)
+        if taken or self._admits_a_turn():
+            state.replace_bulk_turns(self._config_dir, taken)
         return self.turns()
+
+    def _admits_a_turn(self) -> bool:
+        """Whether the owner-scoped read admits the photo of any stored turn."""
+        ids = [turn.asset_id for turn in state.accepted_turns(self._config_dir)]
+        if not ids:
+            return False
+        with self._reads.open() as session:
+            return bool(session.admitted(ids))
 
     def _open_items(self, items: Sequence[TurnItem], rows: Sequence[Suspect]) -> list[TurnItem]:
         """The items whose suspect shows pending and whose photo has the edits the item names."""
@@ -738,6 +755,7 @@ class Orientation:
         """Start an apply run of each asset's turn, checked against the edit fingerprint its card showed.
 
         With `accepted_only`, as the route asks, it refuses the run where any of the turns is no longer accepted.
+        The run then skips each photo whose turn is taken back before its change is journaled.
         """
         environment = self._run_environment()
         turns = _turn_items(items)
@@ -745,14 +763,14 @@ class Orientation:
         def begin() -> EditRun:
             if accepted_only:
                 self._require_accepted(turns)
-            return self._begin(APPLY_KIND, [asdict(turn) for turn in turns])
+            return self._begin(APPLY_KIND, [asdict(turn) for turn in turns], accepted_only)
 
         return environment.runs.launch(begin)
 
     def _require_accepted(self, turns: Sequence[TurnItem]) -> None:
         """Refuse turns another browser removed, changed, or applied since this one read them."""
-        stored = {(turn.asset_id, turn.turn, turn.edits_fingerprint) for turn in state.accepted_turns(self._config_dir)}
-        gone = sum((turn.asset_id, turn.turn, turn.edits_fingerprint) not in stored for turn in turns)
+        stored = state.stored_turns(self._config_dir, turns)
+        gone = sum(turn not in stored for turn in turns)
         if gone:
             raise SuspectError(
                 422, f"The accepted turns changed, so no run was started. No longer accepted: {gone} of {len(turns)}."
@@ -769,7 +787,7 @@ class Orientation:
             raise SuspectError(503, "The apply and undo runs are not configured")
         return self._environment
 
-    def _begin(self, kind: str, work: list[dict[str, Any]]) -> EditRun:
+    def _begin(self, kind: str, work: list[dict[str, Any]], accepted_only: bool = False) -> EditRun:
         """Decide the mode, read the version, and journal the run, under the run manager's lock.
 
         A live run is refused before anything is journaled where the key's permissions are unreported or the version
@@ -819,7 +837,7 @@ class Orientation:
             mode=mode,
             config_dir=self._config_dir,
             orientation=self,
-            work=EditWork(kind, journal_id, mode, has_permission(permissions, "asset.edit.get"), client),
+            work=EditWork(kind, journal_id, mode, has_permission(permissions, "asset.edit.get"), client, accepted_only),
             items=items,
             dry_run_reason=reason,
             after_run=environment.after_run,
@@ -831,6 +849,7 @@ class Orientation:
         """Take one asset's steps 1 to 8 (section 14, Apply) and answer its outcome, detail, and journaled change.
 
         Steps 1 to 4 send nothing, so a failed call in them skips the asset as `read failed` with nothing journaled.
+        A turn taken back since the run began is looked for last, so a photo that moved on is named for that instead.
         """
         asset_id: str = item["asset_id"]
         checked = self._refusal(work, asset_id)
@@ -859,6 +878,10 @@ class Orientation:
                 face_ids = [face.face_id for face in session.faces([asset_id]).get(asset_id, [])]
         except ReadFailedError as error:
             return READ_FAILED, f"Reading its faces: {error}", None
+        turn = _applied_turn(item)
+        if work.accepted_only and turn is not None and not state.stored_turns(self._config_dir, [turn]):
+            what = "You took this turn back, changed it, or dismissed the photo while the run was going"
+            return TAKEN_BACK, f"{what}, so nothing was sent", None
         live_run = work.mode == "live"
         change_id = state.journal_change(
             self._config_dir,
@@ -879,7 +902,7 @@ class Orientation:
             return "simulated", None, change_id
         sent(change_id)
         outcome, detail = _write(work.client, asset_id, before, after)
-        state.set_change_outcome(self._config_dir, change_id, outcome, detail, _applied_turn(item))
+        state.set_change_outcome(self._config_dir, change_id, outcome, detail, turn)
         return outcome, detail, change_id
 
     def _refusal(self, work: EditWork, asset_id: str) -> tuple[str, str] | _Admitted:
@@ -1481,8 +1504,9 @@ class EditRun(Run):
             self._set(index, outcome, detail, change_id)
 
     def _ended(self) -> str:
+        """The outcome over the items the user did not take back, since skipping one of those is no failure."""
         with self._lock:
-            outcomes = {item["outcome"] for item in self._items}
+            outcomes = {item["outcome"] for item in self._items} - {TAKEN_BACK}
         if self._mode == "dry_run":
             return "simulated" if outcomes <= {"simulated"} else "partial"
         return "completed" if outcomes <= {"verified"} else "partial"

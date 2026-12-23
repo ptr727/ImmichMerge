@@ -1,5 +1,6 @@
 """The Orientation tab's apply and undo runs, their change journal, and readiness, against the stub."""
 
+from collections.abc import Callable
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -623,6 +624,100 @@ def test_a_failed_read_drops_no_turn(tmp_path: Path, monkeypatch: pytest.MonkeyP
         with pytest.raises(ReadFailedError):
             harness.queue.turns()
     assert held(harness) == [(A, 90)]
+
+
+def test_a_read_that_admits_none_of_the_photos_keeps_every_turn_and_shows_and_applies_none(tmp_path: Path) -> None:
+    stub = make_stub(A, B, C)
+    harness = Harness(tmp_path, stub)
+    harness.suspect(A, B, C)
+    items = accept(harness, (B, 270))
+    harness.queue.accept_bulk([(A, 90, edits_fingerprint([]))])
+    away = {asset: stub.assets.pop(asset) for asset in (A, B)}
+    assert held(harness) == []
+    assert harness.queue.accept_bulk([]) == {"turns": []}
+    document = harness.finish(harness.queue.apply(items, accepted_only=True))
+    assert [item["outcome"] for item in document["items"]] == ["not a suspect"]
+    assert harness.writes() == []
+    stub.assets.update(away)
+    assert held(harness) == [(B, 270), (A, 90)]
+    # With one of them admitted the read tells the photos apart, so the other's turn is dropped.
+    del stub.assets[A]
+    assert held(harness) == [(B, 270)]
+    stub.assets.update(away)
+    assert held(harness) == [(B, 270)]
+
+
+class Interrupting(httpx.BaseTransport):
+    """The stub's transport, which runs `act` once, just after it answers the first request `when` matches."""
+
+    def __init__(self, stub: StubImmich, when: Callable[[httpx.Request], bool], act: Callable[[], object]) -> None:
+        self.stub, self.when, self.act = stub, when, act
+        self.fired = False
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        answer = self.stub.handle(request)
+        if not self.fired and self.when(request):
+            self.fired = True
+            self.act()
+        return answer
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_a_run_skips_each_turn_taken_back_changed_or_dismissed_while_it_goes(tmp_path: Path, dry_run: bool) -> None:
+    stub = make_stub(A, B, C, D, E)
+    harnesses: list[Harness] = []
+
+    def act() -> None:
+        queue = harnesses[0].queue
+        queue.remove_turns([B])
+        queue.accept(C, 180, edits_fingerprint([]))
+        queue.dismiss([D])
+
+    def previews_a(request: httpx.Request) -> bool:
+        return A in request.url.path and request.url.path.endswith("/thumbnail")
+
+    harness = Harness(tmp_path, stub, Interrupting(stub, previews_a, act))
+    harnesses.append(harness)
+    harness.dry_run = dry_run
+    harness.suspect(A, B, C, D, E)
+    items = accept(harness, *((each, 90) for each in (A, B, C, D, E)))
+    document = harness.finish(harness.queue.apply(items, accepted_only=True))
+    done = "simulated" if dry_run else "verified"
+    assert [item["outcome"] for item in document["items"]] == [done, "taken back", "taken back", "taken back", done]
+    assert document["outcome"] == ("simulated" if dry_run else "completed")
+    assert "while the run was going, so nothing was sent" in document["items"][1]["detail"]
+    assert [asset for asset in (B, C, D) if harness.changes(asset)] == []
+    assert [asset for asset in (B, C, D) if stub.assets[asset].edits] == []
+    assert held(harness) == ([(A, 90), (E, 90), (C, 180)] if dry_run else [(C, 180)])
+
+
+def test_a_turn_taken_back_while_its_own_photo_is_checked_is_not_sent(tmp_path: Path) -> None:
+    stub = make_stub()
+    harnesses: list[Harness] = []
+    transport = Interrupting(
+        stub, lambda request: request.url.path.endswith("/thumbnail"), lambda: harnesses[0].queue.remove_turns([A])
+    )
+    harness = Harness(tmp_path, stub, transport)
+    harnesses.append(harness)
+    harness.suspect(A)
+    document = harness.finish(harness.queue.apply(accept(harness, (A, 90)), accepted_only=True))
+    assert only(document)["outcome"] == "taken back"
+    assert (harness.writes(), harness.changes(A)) == ([], [])
+
+
+def test_a_photo_that_moved_on_is_named_for_that_though_a_read_dropped_its_turn(tmp_path: Path) -> None:
+    stub = make_stub(A, B)
+    harnesses: list[Harness] = []
+
+    def act() -> None:
+        stub.assets[B].edits = [{"id": "e1", **rotate(90)}]
+        assert held(harnesses[0]) == [(A, 90)]
+
+    harness = Harness(tmp_path, stub, Interrupting(stub, lambda request: "/thumbnail" in request.url.path, act))
+    harnesses.append(harness)
+    harness.suspect(A, B)
+    document = harness.finish(harness.queue.apply(accept(harness, (A, 90), (B, 90)), accepted_only=True))
+    assert [item["outcome"] for item in document["items"]] == ["verified", "changed"]
 
 
 def test_a_dry_run_keeps_every_turn_and_a_live_run_spends_only_what_landed(tmp_path: Path) -> None:

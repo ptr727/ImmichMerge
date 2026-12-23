@@ -203,6 +203,17 @@ describe("run results", () => {
     expect(spentTurns({ ...ended, state: "running" })).toEqual([]);
   });
 
+  it("names the turns taken back during the run without counting them as a failure or as spent", () => {
+    const completed = run({ items: [item(1, "taken back", "You took this turn back"), item(2, "verified")] });
+    expect(runHeadline(completed)).toBe("Turned 1 of 2 photos, 1 taken back during the run");
+    expect(outcomeCounts(completed)).toBe("1 taken back during the run, 1 turned");
+    expect(outcomeDetail(completed.items[0])).toBe("You took this turn back");
+    expect(spentTurns(completed)).toEqual([id(2)]);
+    const partial = run({ outcome: "partial", items: [item(1, "taken back"), item(2, "verified"), item(3, "changed")] });
+    expect(runHeadline(partial)).toBe("Turned 1 of 3 photos, 1 taken back during the run, 1 needs a look");
+    expect(shownItems(partial).map((entry) => entry.asset_id)).toEqual([id(3), id(1), id(2)]);
+  });
+
   it("lists the photos needing a look first once the run ended, and caps the list", () => {
     const ended = run({ outcome: "partial", items: [item(1, "verified"), item(2, "changed")] });
     expect(shownItems(ended).map((entry) => entry.asset_id)).toEqual([id(2), id(1)]);
