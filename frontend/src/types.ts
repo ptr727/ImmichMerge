@@ -239,12 +239,18 @@ export type MergeMode = "live" | "dry_run";
 export type MergeOutcome = "completed" | "partial" | "stopped" | "failed" | "simulated" | "interrupted";
 export type MergeKind = "person" | "face" | "anchor";
 
+export interface FoundBy {
+  source: "candidates" | "groups";
+  cap: number;
+}
+
 export interface MergeRequest {
   anchor_id: string;
   person_ids: string[];
   face_ids: string[];
   name?: string;
   hide?: boolean;
+  found_by?: FoundBy;
 }
 
 export type GroupingState = "idle" | "running" | "done" | "error" | "cancelled";

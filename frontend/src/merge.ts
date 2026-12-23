@@ -1,5 +1,5 @@
 import { isNamed } from "./logic";
-import type { ActiveRun, Candidate, DetectionState, HeldRun, MergeKind, MergeOutcome, MergeRequest, MergeRun, RunPerson, ScanResult, SearchResult, Status } from "./types";
+import type { ActiveRun, Candidate, DetectionState, FoundBy, HeldRun, MergeKind, MergeOutcome, MergeRequest, MergeRun, RunPerson, ScanResult, SearchResult, Status } from "./types";
 
 const number = new Intl.NumberFormat("en-US");
 const SHOWN_ITEMS = 5;
@@ -136,7 +136,7 @@ export interface AnchorChange {
   hide: boolean;
 }
 
-export function buildRequest(anchorId: string, chosen: readonly Candidate[], mode: MergeModeInfo, change?: AnchorChange): MergeRequest {
+export function buildRequest(anchorId: string, chosen: readonly Candidate[], mode: MergeModeInfo, change?: AnchorChange, foundBy?: FoundBy): MergeRequest {
   const { people, faces } = split(chosen);
   const request: MergeRequest = {
     anchor_id: anchorId,
@@ -146,6 +146,7 @@ export function buildRequest(anchorId: string, chosen: readonly Candidate[], mod
   const name = change?.name?.trim() ?? "";
   if (name !== "") request.name = name;
   if (change?.hide === true) request.hide = true;
+  if (foundBy !== undefined) request.found_by = foundBy;
   return request;
 }
 

@@ -912,3 +912,19 @@ def test_a_face_set_that_never_settles_ends_in_the_error_state(corpus: Corpus) -
     assert status.error is not None
     assert "kept changing" in status.error
     assert source.face_loads == 3
+
+
+def test_the_closest_faces_are_the_ones_a_search_shows(corpus: Corpus) -> None:
+    bench = loaded(corpus)
+    anchor = corpus.largest_person[0]
+    shown = bench.search(anchor, 1.0).result.candidates[0]
+    people, faces = ([shown.id], []) if shown.kind == "person" else ([], [shown.id])
+    closest = bench.closest_faces(anchor, people, faces)[shown.kind, shown.id]
+    assert closest.distance == pytest.approx(shown.best_distance, abs=1e-6)
+    assert (closest.face.id, closest.anchor_face.id) == (shown.best_face.id, shown.anchor_face_id)
+    assert closest.face == bench.face(shown.best_face.id)
+
+
+def test_the_closest_faces_need_a_ready_store() -> None:
+    with pytest.raises(NotReady):
+        Workbench(None, "no source here").closest_faces("a", ["b"], [])

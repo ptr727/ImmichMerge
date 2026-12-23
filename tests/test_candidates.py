@@ -377,3 +377,28 @@ def test_known_companions_count_named_people_once_and_skip_the_anchor() -> None:
     assert by_id["C"].known_companions == 2
     assert by_id["N"].known_companions == 1
     assert by_id["U"].known_companions == 1
+
+
+def test_a_match_is_the_searchs_own_best_pair_whatever_the_distance() -> None:
+    corpus, store = build()
+    engine = CandidateEngine(store)
+    for anchor_id in anchors_of(corpus):
+        found = engine.search(anchor_id, 2.0).candidates
+        people = [each.id for each in found if each.kind == "person"]
+        faces = [each.id for each in found if each.kind == "face"]
+        matches = engine.match(anchor_id, people, faces)
+        assert set(matches) == {(each.kind, each.id) for each in found}
+        for each in found:
+            match = matches[each.kind, each.id]
+            assert match.distance == pytest.approx(each.best_distance, abs=1e-6)
+            assert (match.face_id, match.anchor_face_id) == (each.best_face.id, each.anchor_face_id)
+
+
+def test_a_match_leaves_out_what_the_store_cannot_compare() -> None:
+    corpus, store = build()
+    engine = CandidateEngine(store)
+    anchor, other = corpus.largest_person[0], corpus.largest_person[1]
+    own = store.face_ids[int(np.flatnonzero(store.face_person == store.person_index[anchor])[0])]
+    assert engine.match("nobody", [other], []) == {}
+    assert engine.match(anchor, [], []) == {}
+    assert set(engine.match(anchor, [anchor, "nobody", other], [own, "no-face"])) == {("person", other)}

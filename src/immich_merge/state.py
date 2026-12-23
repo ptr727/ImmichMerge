@@ -4,7 +4,7 @@ import json
 import sqlite3
 from collections.abc import Callable, Collection, Generator, Mapping, Sequence
 from contextlib import closing, contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -277,6 +277,107 @@ MIGRATIONS: list[str] = [
     DROP TABLE applied_items;
     CREATE INDEX decisions_asset ON decisions (json_extract(detail_json, '$.asset_id'), id);
     """,
+    # The people decisions made before this migration are taken in once, with null for what they lack.
+    # Each payload is read into the temporary tables, since reading it for each item grows with the square of its size.
+    """
+    CREATE TEMP TABLE merge_runs AS
+    SELECT id AS run_id,
+        coalesce(json_array_length(payload_json, '$.people'), 0)
+        + coalesce(json_array_length(payload_json, '$.faces'), 0)
+        + coalesce(json_array_length(payload_json, '$.not_attempted'), 0) > 1 AS bulk
+    FROM merge_journal WHERE kind = 'merge';
+    CREATE TEMP TABLE merge_items (
+        place INTEGER PRIMARY KEY, run_id INTEGER, candidate_kind TEXT, candidate_id TEXT, asset_id TEXT
+    );
+    INSERT INTO merge_items (run_id, candidate_kind, candidate_id, asset_id)
+    SELECT j.id, 'person', json_extract(i.value, '$.id'), NULL
+    FROM merge_journal j, json_each(j.payload_json, '$.people') i WHERE j.kind = 'merge';
+    INSERT INTO merge_items (run_id, candidate_kind, candidate_id, asset_id)
+    SELECT j.id, 'face', json_extract(i.value, '$.id'), json_extract(i.value, '$.asset_id')
+    FROM merge_journal j, json_each(j.payload_json, '$.faces') i WHERE j.kind = 'merge';
+    CREATE TEMP TABLE recreated_people (run_id INTEGER, new_id TEXT, old_id TEXT, PRIMARY KEY (run_id, new_id));
+    INSERT OR IGNORE INTO recreated_people
+    SELECT j.id, json_extract(i.value, '$.new_id'), json_extract(i.value, '$.old_id')
+    FROM merge_journal j, json_each(j.results_json, '$.restored') i WHERE j.kind = 'merge_undo';
+    CREATE TEMP TABLE not_landed (
+        place INTEGER PRIMARY KEY, run_id INTEGER, id TEXT, kind TEXT, why TEXT, reason TEXT,
+        UNIQUE (run_id, kind, id)
+    );
+    -- The rule of `_not_landed`: the first entry of an item stands, in this order.
+    INSERT OR IGNORE INTO not_landed (run_id, id, kind, why, reason)
+    SELECT b.run_id, coalesce(r.old_id, b.id), b.kind, b.why, b.reason FROM (
+        SELECT j.id AS run_id, w.step AS step, i.key AS place, json_extract(i.value, '$.id') AS id,
+            json_extract(i.value, '$.kind') AS kind,
+            CASE WHEN w.why = 'failed' AND json_extract(i.value, '$.error') GLOB 'unverified*' THEN 'unverified'
+                ELSE w.why END AS why,
+            json_extract(i.value, '$.reason') AS reason
+        FROM merge_journal j
+        JOIN (
+            SELECT 0 AS step, 'failed' AS why UNION ALL SELECT 1, 'not_attempted' UNION ALL SELECT 2, 'skipped'
+            UNION ALL SELECT 3, 'in_flight' UNION ALL SELECT 4, 'unsent'
+        ) w
+        JOIN json_each(j.results_json, '$.' || w.why) i
+        WHERE j.kind IN ('merge', 'merge_undo') AND j.outcome IS NOT NULL
+            AND NOT (
+                w.why = 'skipped'
+                AND coalesce(json_extract(i.value, '$.reason'), '') IN ('not_merged', 'already_restored')
+            )
+        UNION ALL
+        SELECT j.id, 5, i.key, i.value, 'face', 'held', NULL
+        FROM merge_journal j, json_each(j.results_json, '$.holding.face_ids') i
+        WHERE j.kind = 'merge_undo' AND j.outcome IS NOT NULL
+            AND NOT coalesce(json_extract(j.results_json, '$.holding.deleted'), 0)
+    ) b LEFT JOIN recreated_people r ON b.kind = 'person' AND r.run_id = b.run_id AND r.new_id = b.id
+    WHERE b.kind IN ('person', 'face') ORDER BY b.run_id, b.step, b.place;
+    INSERT INTO decisions (decided_at, kind, action, client, bulk, mode, run_id, detail_json)
+    SELECT decided_at, 'person', action, client, bulk, mode, run_id, detail FROM (
+        SELECT j.created_at AS decided_at, 0 AS step, i.place AS place, 'merge' AS action, 'journal' AS client,
+            r.bulk AS bulk, j.mode AS mode, j.id AS run_id,
+            CASE i.candidate_kind
+                WHEN 'person' THEN json_object(
+                    'anchor_id', j.anchor_person_id, 'candidate_kind', 'person', 'candidate_id', i.candidate_id,
+                    'proposed', NULL
+                )
+                ELSE json_object(
+                    'anchor_id', j.anchor_person_id, 'candidate_kind', 'face', 'candidate_id', i.candidate_id,
+                    'candidate_asset_id', i.asset_id, 'proposed', NULL
+                )
+            END AS detail
+        FROM merge_items i JOIN merge_runs r ON r.run_id = i.run_id JOIN merge_journal j ON j.id = i.run_id
+        UNION ALL
+        SELECT j.created_at, 1, j.id, 'undo_merge', 'journal', 0, j.mode, j.id,
+            json_object('anchor_id', j.anchor_person_id, 'merge_id', json_extract(j.payload_json, '$.merge_id'))
+        FROM merge_journal j WHERE j.kind = 'merge_undo'
+        UNION ALL
+        SELECT coalesce(j.finished_at, j.created_at), 2, j.id, 'ended', 'journal', NULL, j.mode, j.id,
+            json_object(
+                'run_kind', j.kind, 'outcome', j.outcome, 'not_landed', json((
+                    SELECT json_group_array(
+                        json_object('id', n.id, 'kind', n.kind, 'why', n.why, 'reason', n.reason)
+                    )
+                    FROM (SELECT id, kind, why, reason FROM not_landed WHERE run_id = j.id ORDER BY place) n
+                ))
+            )
+        FROM merge_journal j WHERE j.kind IN ('merge', 'merge_undo') AND j.outcome IS NOT NULL
+        UNION ALL
+        SELECT d.created_at, 3, d.id, 'not_same', 'journal', 0, NULL, NULL,
+            json_object(
+                'anchor_id', d.anchor_person_id, 'candidate_kind', d.candidate_kind, 'candidate_id', d.candidate_id,
+                'proposed', NULL
+            )
+        FROM dismissals d WHERE d.candidate_kind != 'person' OR NOT EXISTS (
+            SELECT 1 FROM dismissals e
+            WHERE e.anchor_person_id = d.candidate_id AND e.candidate_kind = 'person'
+                AND e.candidate_id = d.anchor_person_id AND (e.created_at, e.id) < (d.created_at, d.id)
+        )
+    ) WHERE decided_at IS NOT NULL ORDER BY decided_at, step, place;
+    DROP TABLE not_landed;
+    DROP TABLE recreated_people;
+    DROP TABLE merge_items;
+    DROP TABLE merge_runs;
+    CREATE INDEX decisions_candidate ON decisions (json_extract(detail_json, '$.candidate_id'), id)
+    WHERE kind = 'person';
+    """,
 ]
 
 
@@ -348,6 +449,14 @@ MERGE_KIND = "merge"
 """The kind of a merge run, which migration 3 gives every row written before it."""
 MERGE_UNDO_KIND = "merge_undo"
 """The kind of a run that undoes a merge. The kind `undo` is the Orientation tab's own."""
+PEOPLE_KINDS = (MERGE_KIND, MERGE_UNDO_KIND)
+"""The kinds of run whose end the decision record holds as a people outcome."""
+NOT_MERGED = "not_merged"
+"""The reason an undo skips a person or a face that the merge did not merge."""
+ALREADY_RESTORED = "already_restored"
+"""The reason a resumed undo skips a person whom an earlier undo restored."""
+NOTHING_LEFT_TO_UNDO = (NOT_MERGED, ALREADY_RESTORED)
+"""The reasons of a skip that leaves no decision undone, which the end of an undo does not list."""
 
 
 def start_merge(
@@ -357,10 +466,12 @@ def start_merge(
     mode: str,
     results: dict[str, Any],
     kind: str = MERGE_KIND,
+    decisions: Sequence[Decision] = (),
 ) -> tuple[int, str]:
     """Insert a journal row of a run of the kind with no outcome and return its id and creation time.
 
     A run of a kind with no anchor gives None.
+    `decisions` are what the user decided by starting it, recorded in the same transaction with its mode and id.
     """
     created = now()
     with closing(open_state(config_dir)) as conn, conn:
@@ -369,7 +480,9 @@ def start_merge(
             "VALUES (?, ?, ?, NULL, ?, ?, ?)",
             (created, anchor_id, json.dumps(payload), mode, json.dumps(results), kind),
         )
-        return int(cursor.lastrowid or 0), created
+        journal_id = int(cursor.lastrowid or 0)
+        record_decisions(conn, [replace(decision, mode=mode, run_id=journal_id) for decision in decisions])
+        return journal_id, created
 
 
 def save_merge_results(config_dir: Path, journal_id: int, results: dict[str, Any]) -> None:
@@ -379,14 +492,52 @@ def save_merge_results(config_dir: Path, journal_id: int, results: dict[str, Any
 
 
 def finish_merge(config_dir: Path, journal_id: int, outcome: str, results: dict[str, Any]) -> str:
-    """Set a journal row's outcome and final results and return its finish time."""
+    """Set a journal row's outcome and final results and return its finish time.
+
+    The end of a merge or of its undo is recorded with it.
+    """
     finished = now()
-    with closing(open_state(config_dir)) as conn, conn:
+    with _writing(config_dir) as conn:
         conn.execute(
             "UPDATE merge_journal SET outcome = ?, finished_at = ?, results_json = ? WHERE id = ?",
             (outcome, finished, json.dumps(results), journal_id),
         )
+        row = conn.execute("SELECT kind, mode FROM merge_journal WHERE id = ?", (journal_id,)).fetchone()
+        if row is not None and row[0] in PEOPLE_KINDS:
+            record_decisions(conn, [_ended(journal_id, row[0], row[1], outcome, results)])
     return finished
+
+
+def _not_landed(results: dict[str, Any]) -> list[dict[str, str | None]]:
+    """Each person and face that a finished run left undone or cannot tell about, once, with why.
+
+    `reason` is the code the entry holds, or None, and never its error, whose text can hold a name.
+    An item with nothing left to undo is not listed.
+    A person an undo recreated is listed as the merged one.
+    A loose face still on the holding person is `held`, unless the run knows that person is gone.
+    Any other kind of entry is a step that decides nothing about who is who, and is left out.
+    Migration 12 holds the same rule in SQL.
+    """
+    merged_as = {entry["new_id"]: entry["old_id"] for entry in results.get("restored", [])}
+    holding: dict[str, Any] = results.get("holding", {})
+    held = [] if holding.get("deleted") else [{"id": face, "kind": "face"} for face in holding.get("face_ids", [])]
+    buckets = {why: results.get(why, []) for why in ("failed", "not_attempted", "skipped", "in_flight", "unsent")}
+    missed: dict[tuple[str, str], dict[str, str | None]] = {}
+    for bucket, entries in {**buckets, "held": held}.items():
+        for entry in entries:
+            kind, reason = entry["kind"], entry.get("reason")
+            if kind not in ("person", "face") or (bucket == "skipped" and reason in NOTHING_LEFT_TO_UNDO):
+                continue
+            item = merged_as.get(entry["id"], entry["id"]) if kind == "person" else entry["id"]
+            why = "unverified" if bucket == "failed" and is_unverified(entry) else bucket
+            missed.setdefault((kind, item), {"id": item, "kind": kind, "why": why, "reason": reason})
+    return list(missed.values())
+
+
+def _ended(journal_id: int, kind: str, mode: str | None, outcome: str, results: dict[str, Any]) -> Decision:
+    """The record of what a merge or its undo came to, with each item it does not know to have landed, and why."""
+    detail = {"run_kind": kind, "outcome": outcome, "not_landed": _not_landed(results)}
+    return Decision("person", "ended", detail, mode=mode, run_id=journal_id)
 
 
 def unsent_ids(
@@ -448,6 +599,7 @@ def interrupt_open_merges(config_dir: Path, sweeps: Mapping[str, SweepHook] | No
 
     `sweeps` maps a kind to the hook that amends its rows' results, and None maps merge alone to `sweep_merge`.
     A row of a kind with no hook keeps its results as they are.
+    The end of a merge or of its undo is recorded with it.
     A missing state.db has nothing to sweep and is left uncreated.
     """
     if not (config_dir / "state.db").exists():
@@ -455,10 +607,10 @@ def interrupt_open_merges(config_dir: Path, sweeps: Mapping[str, SweepHook] | No
     hooks: Mapping[str, SweepHook] = {MERGE_KIND: sweep_merge} if sweeps is None else sweeps
     with closing(open_state(config_dir)) as conn, conn:
         open_rows = conn.execute(
-            "SELECT id, kind, payload_json, results_json FROM merge_journal WHERE outcome IS NULL"
+            "SELECT id, kind, mode, payload_json, results_json FROM merge_journal WHERE outcome IS NULL"
         ).fetchall()
         finished = now()
-        for journal_id, kind, payload_json, results_json in open_rows:
+        for journal_id, kind, mode, payload_json, results_json in open_rows:
             results: dict[str, Any] = json.loads(results_json)
             hook = hooks.get(kind)
             if hook is not None:
@@ -467,6 +619,8 @@ def interrupt_open_merges(config_dir: Path, sweeps: Mapping[str, SweepHook] | No
                 "UPDATE merge_journal SET outcome = 'interrupted', finished_at = ?, results_json = ? WHERE id = ?",
                 (finished, json.dumps(results), journal_id),
             )
+            if kind in PEOPLE_KINDS:
+                record_decisions(conn, [_ended(journal_id, kind, mode, "interrupted", results)])
         return len(open_rows)
 
 
@@ -675,8 +829,20 @@ Client = Literal["page", "script", "replay"]
 DismissAnswer = Literal["upright", "unclear"]
 """What a dismissal says of the photo: that it is already the right way up, or that it has no clear way up."""
 
-DecisionKind = Literal["turn"]
-DecisionAction = Literal["accept", "take_back", "dismiss", "restore", "flag", "applied", "undone"]
+DecisionKind = Literal["turn", "person"]
+DecisionAction = Literal[
+    "accept",
+    "take_back",
+    "dismiss",
+    "restore",
+    "flag",
+    "applied",
+    "undone",
+    "merge",
+    "not_same",
+    "undo_merge",
+    "ended",
+]
 
 
 @dataclass(frozen=True)
@@ -703,7 +869,7 @@ class Seen:
 
 @dataclass(frozen=True)
 class Decision:
-    """One record to add: a user's decision, or with no client its outcome for one photo."""
+    """One record to add: a user's decision, or with no client its outcome for one photo or one run."""
 
     kind: DecisionKind
     action: DecisionAction
@@ -1669,39 +1835,85 @@ def last_detection_request(config_dir: Path) -> str | None:
     return None if row is None or row[0] is None else str(row[0])
 
 
-def add_dismissal(config_dir: Path, anchor_id: str, kind: str, candidate_id: str) -> None:
-    """Store one dismissed candidate for an anchor; a pair already stored stays as it is."""
-    with closing(open_state(config_dir)) as conn, conn:
+def pair_detail(anchor_id: str, kind: str, candidate_id: str) -> dict[str, Any]:
+    """How a record names the anchor and the person or face that a decision is about."""
+    return {"anchor_id": anchor_id, "candidate_kind": kind, "candidate_id": candidate_id}
+
+
+_DISMISSED_PAIR = (
+    "candidate_kind = ?1 AND ((anchor_person_id = ?2 AND candidate_id = ?3) OR "
+    "(?1 = 'person' AND anchor_person_id = ?3 AND candidate_id = ?2))"
+)
+"""The stored rows of one pair. A person pair holds both ways, so it matches in either orientation."""
+_RECORDED_PAIR = (
+    "kind = 'person' AND json_extract(detail_json, '$.candidate_id') IN (?2, ?3) "
+    "AND json_extract(detail_json, '$.candidate_kind') = ?1 "
+    "AND (json_extract(detail_json, '$.anchor_id') = ?2 AND json_extract(detail_json, '$.candidate_id') = ?3 OR "
+    "?1 = 'person' AND json_extract(detail_json, '$.anchor_id') = ?3 "
+    "AND json_extract(detail_json, '$.candidate_id') = ?2)"
+)
+"""The records of one pair, matched the same way as its stored rows."""
+
+
+def add_dismissal(
+    config_dir: Path,
+    anchor_id: str,
+    kind: str,
+    candidate_id: str,
+    client: Client = "script",
+    proposed: Mapping[str, Any] | None = None,
+) -> None:
+    """Store one dismissed candidate for an anchor; a pair already stored stays as it is.
+
+    It is recorded with what was proposed, unless the pair is stored either way and that is still its last answer.
+    """
+    pair = (kind, anchor_id, candidate_id)
+    with _writing(config_dir) as conn:
+        stored = conn.execute(f"SELECT 1 FROM dismissals WHERE {_DISMISSED_PAIR}", pair).fetchone()
+        last = conn.execute(
+            f"SELECT action FROM decisions WHERE {_RECORDED_PAIR} ORDER BY id DESC LIMIT 1", pair
+        ).fetchone()
         conn.execute(
             "INSERT OR IGNORE INTO dismissals (created_at, anchor_person_id, candidate_kind, candidate_id) "
             "VALUES (?, ?, ?, ?)",
             (now(), anchor_id, kind, candidate_id),
         )
+        if stored is None or last != ("not_same",):
+            detail = {**pair_detail(anchor_id, kind, candidate_id), "proposed": proposed}
+            record_decisions(conn, [Decision("person", "not_same", detail, client, bulk=False)])
 
 
-def clear_dismissal(config_dir: Path, anchor_id: str, kind: str, candidate_id: str) -> int:
-    """Delete one stored pair and return how many rows went.
+def _delete_dismissals(config_dir: Path, where: str, parameters: tuple[str, ...], client: Client, *, bulk: bool) -> int:
+    """Delete the matching pairs, record each as taken back, once where it is stored both ways, and count the rows."""
+    with _writing(config_dir) as conn:
+        rows = conn.execute(
+            f"DELETE FROM dismissals WHERE {where} RETURNING id, anchor_person_id, candidate_kind, candidate_id",
+            parameters,
+        ).fetchall()
+        records: dict[tuple[str, ...], Decision] = {}
+        for _, anchor_id, kind, candidate_id in sorted(rows):
+            sides = sorted((anchor_id, candidate_id)) if kind == "person" else (anchor_id, candidate_id)
+            detail = pair_detail(anchor_id, kind, candidate_id)
+            records.setdefault((kind, *sides), Decision("person", "take_back", detail, client, bulk))
+        record_decisions(conn, list(records.values()))
+        return len(rows)
+
+
+def clear_dismissal(config_dir: Path, anchor_id: str, kind: str, candidate_id: str, client: Client = "script") -> int:
+    """Delete one pair the user takes back, record that, and return how many rows went.
 
     A person pair holds both ways, so it is deleted in both orientations.
     """
-    with closing(open_state(config_dir)) as conn, conn:
-        cursor = conn.execute(
-            "DELETE FROM dismissals WHERE candidate_kind = ? AND "
-            "((anchor_person_id = ? AND candidate_id = ?) OR "
-            "(? = 'person' AND anchor_person_id = ? AND candidate_id = ?))",
-            (kind, anchor_id, candidate_id, kind, candidate_id, anchor_id),
-        )
-        return cursor.rowcount
+    return _delete_dismissals(config_dir, _DISMISSED_PAIR, (kind, anchor_id, candidate_id), client, bulk=False)
 
 
-def clear_dismissals(config_dir: Path, anchor_id: str) -> int:
-    """Delete every pair that hides something under an anchor, the person pairs stored the other way round included."""
-    with closing(open_state(config_dir)) as conn, conn:
-        cursor = conn.execute(
-            "DELETE FROM dismissals WHERE anchor_person_id = ? OR (candidate_kind = 'person' AND candidate_id = ?)",
-            (anchor_id, anchor_id),
-        )
-        return cursor.rowcount
+def clear_dismissals(config_dir: Path, anchor_id: str, client: Client = "script") -> int:
+    """Delete every pair that hides something under an anchor, the person pairs stored the other way round included.
+
+    The user asked for all of them at once, so each is recorded as taken back, in bulk.
+    """
+    where = "anchor_person_id = ?1 OR (candidate_kind = 'person' AND candidate_id = ?1)"
+    return _delete_dismissals(config_dir, where, (anchor_id,), client, bulk=True)
 
 
 def dismissed_for(config_dir: Path, anchor_id: str) -> list[tuple[str, str]]:

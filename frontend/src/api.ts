@@ -1,4 +1,4 @@
-import type { ActiveRun, AssetFaces, ClipScanState, DetectionState, DuplicateChoice, DuplicatePair, DuplicateResult, DuplicatesDocument, FixedAsset, FixedPage, GroupingResult, GroupingStatus, JobRequest, StoredTurn, StoreState, Suspect, SuspectQuery, Turn } from "./types";
+import type { ActiveRun, AssetFaces, ClipScanState, DetectionState, DuplicateChoice, DuplicatePair, DuplicateResult, DuplicatesDocument, FixedAsset, FixedPage, FoundBy, GroupingResult, GroupingStatus, JobRequest, StoredTurn, StoreState, Suspect, SuspectQuery, Turn } from "./types";
 
 // Gets past the face crops 0.1 served as immutable, and is never raised again.
 // A later crop-rule change raises the server's CROP_RULES_VERSION instead.
@@ -121,7 +121,8 @@ export interface DismissalPair {
   id: string;
 }
 
-export const dismissCandidate = (pair: DismissalPair, signal?: AbortSignal): Promise<DismissalPair> => postJson<DismissalPair>("/api/dismissals", pair, signal);
+export const dismissCandidate = (pair: DismissalPair, foundBy: FoundBy, signal?: AbortSignal): Promise<DismissalPair> =>
+  postJson<DismissalPair>("/api/dismissals", { ...pair, found_by: foundBy }, signal);
 
 export const restoreCandidate = (pair: DismissalPair, signal?: AbortSignal): Promise<unknown> => postJson<unknown>("/api/dismissals/clear", pair, signal);
 

@@ -32,6 +32,8 @@ const primaryAction =
 
 interface Props {
   group: PersonGroup;
+  // The distance cap of the grouping that found the group.
+  cap: number;
   status: Status | null;
   externalUrl: string | null;
   onBack: () => void;
@@ -39,7 +41,7 @@ interface Props {
   onUndone: () => void;
 }
 
-export default function GroupView({ group, status, externalUrl, onBack, onFinished, onUndone }: Props) {
+export default function GroupView({ group, cap, status, externalUrl, onBack, onFinished, onUndone }: Props) {
   const target = groupTarget(group);
   const candidates = useMemo(() => groupCandidates(group), [group]);
   const visible = useMemo(() => sortCandidates(candidates, "faces"), [candidates]);
@@ -245,6 +247,7 @@ export default function GroupView({ group, status, externalUrl, onBack, onFinish
           hiddenSelected: [],
           mode: mergeInfo,
           change: dialog.change,
+          foundBy: { source: "groups", cap },
         };
   const confirmLookup = useMemo(() => (dialog?.kind === "confirm" ? new Map(dialog.chosen.map((candidate) => [candidate.id, candidate])) : NO_LOOKUP), [dialog]);
   const lookup = useMemo(() => new Map(candidates.map((candidate) => [candidate.id, candidate])), [candidates]);

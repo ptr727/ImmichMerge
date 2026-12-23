@@ -8,11 +8,15 @@ from synthetic import Corpus
 
 from immich_merge.state import (
     MIGRATIONS,
+    Decision,
     add_dismissal,
     clear_dismissal,
     clear_dismissals,
     dismissed_for,
+    list_decisions,
     open_state,
+    pair_detail,
+    start_merge,
 )
 
 
@@ -217,3 +221,92 @@ def test_a_dismissal_ignores_dry_run_and_works_with_no_key(tmp_path: Path, corpu
     anchor = corpus.largest_person[0]
     assert client.post("/api/dismissals", json={"anchor_id": anchor, "kind": "face", "id": "face-1"}).status_code == 200
     assert client.post("/api/dismissals/clear-all", json={"anchor_id": anchor}).json() == {"cleared": 1}
+
+
+def recorded(config_dir: Path) -> list[tuple[str, str | None, bool | None, str, str]]:
+    found, _ = list_decisions(config_dir, 0, 100)
+    return [
+        (
+            each["action"],
+            each["client"],
+            each["bulk"],
+            each["detail"].get("anchor_id"),
+            each["detail"].get("candidate_id"),
+        )
+        for each in found
+    ]
+
+
+def test_the_same_answer_again_is_recorded_once_either_way_round(tmp_path: Path) -> None:
+    add_dismissal(tmp_path, "a", "person", "b", "page")
+    add_dismissal(tmp_path, "a", "person", "b", "page")
+    add_dismissal(tmp_path, "b", "person", "a", "page")
+    add_dismissal(tmp_path, "a", "face", "b", "page")
+    assert recorded(tmp_path) == [("not_same", "page", False, "a", "b"), ("not_same", "page", False, "a", "b")]
+
+
+def test_an_answer_given_again_after_another_is_recorded(tmp_path: Path) -> None:
+    add_dismissal(tmp_path, "a", "person", "b", "page")
+    clear_dismissal(tmp_path, "b", "person", "a", "page")
+    add_dismissal(tmp_path, "a", "person", "b", "page")
+    merge = Decision("person", "merge", pair_detail("b", "person", "a"), "page", bulk=False)
+    start_merge(tmp_path, "b", {}, "live", {}, decisions=[merge])
+    add_dismissal(tmp_path, "a", "person", "b", "page")
+    assert [each[0] for each in recorded(tmp_path)] == ["not_same", "take_back", "not_same", "merge", "not_same"]
+
+
+def test_a_take_back_is_recorded_only_where_a_pair_was_stored(tmp_path: Path) -> None:
+    clear_dismissal(tmp_path, "a", "person", "b", "page")
+    clear_dismissals(tmp_path, "a", "page")
+    assert recorded(tmp_path) == []
+
+
+def test_clearing_all_takes_each_pair_back_once_in_bulk(tmp_path: Path) -> None:
+    for anchor, kind, candidate in (
+        ("a", "person", "b"),
+        ("b", "person", "a"),
+        ("c", "person", "a"),
+        ("a", "face", "f"),
+    ):
+        add_dismissal(tmp_path, anchor, kind, candidate, "page")
+    assert clear_dismissals(tmp_path, "a", "page") == 4
+    assert recorded(tmp_path)[-3:] == [
+        ("take_back", "page", True, "a", "b"),
+        ("take_back", "page", True, "c", "a"),
+        ("take_back", "page", True, "a", "f"),
+    ]
+
+
+def test_the_routes_record_who_sent_the_decision(tmp_path: Path, corpus: Corpus) -> None:
+    client, _ = make_app(tmp_path, library_stub(corpus))
+    anchor, other = corpus.largest_person[0], corpus.largest_person[1]
+    page = {"ImmichMerge-Client": "page"}
+    pair = {"anchor_id": anchor, "kind": "person", "id": other}
+    found_by = {"source": "candidates", "cap": 0}
+    assert client.post("/api/dismissals", json={**pair, "found_by": found_by}, headers=page).status_code == 200
+    assert client.post("/api/dismissals/clear", json=pair, headers=page).status_code == 200
+    assert client.post("/api/dismissals", json=pair).status_code == 200
+    assert client.post("/api/dismissals/clear-all", json={"anchor_id": anchor}, headers=page).status_code == 200
+    assert recorded(tmp_path / "cfg") == [
+        ("not_same", "page", False, anchor, other),
+        ("take_back", "page", False, anchor, other),
+        ("not_same", "script", False, anchor, other),
+        ("take_back", "page", True, anchor, other),
+    ]
+    first, _, second, _ = list_decisions(tmp_path / "cfg", 0, 100)[0]
+    assert first["detail"]["proposed"]["found_by"] == found_by
+    assert second["detail"]["proposed"]["found_by"] is None
+
+
+def test_a_dismissal_of_what_the_store_does_not_hold_has_no_proposal(tmp_path: Path, corpus: Corpus) -> None:
+    client, _ = make_app(tmp_path, library_stub(corpus))
+    pair = {"anchor_id": corpus.largest_person[0], "kind": "face", "id": "no-such-face"}
+    assert client.post("/api/dismissals", json=pair).status_code == 200
+    assert list_decisions(tmp_path / "cfg", 0, 100)[0][0]["detail"]["proposed"] is None
+
+
+@pytest.mark.parametrize("found_by", [{"source": "elsewhere", "cap": 0.3}, {"source": "groups", "cap": 1.1}])
+def test_an_unknown_origin_is_refused(tmp_path: Path, corpus: Corpus, found_by: dict[str, object]) -> None:
+    client, _ = make_app(tmp_path, library_stub(corpus))
+    pair = {"anchor_id": corpus.largest_person[0], "kind": "face", "id": "f", "found_by": found_by}
+    assert client.post("/api/dismissals", json=pair).status_code == 422

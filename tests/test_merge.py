@@ -13,12 +13,15 @@ from typing import Any
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from stub_immich import StubImmich
-from support import KEY, URL, library_stub, make_app, run_end
+from stub_immich import KeyRecord, StubAsset, StubImmich
+from support import KEY, URL, library_stub, make_app, make_env, run_end
 from synthetic import Corpus
 
 from immich_merge import state
+from immich_merge.api import Dependencies, create_app
+from immich_merge.config import SettingsStore
 from immich_merge.immich_client import ImmichClient, ImmichError
+from immich_merge.immich_schema import DatabaseStatus
 from immich_merge.merge import (
     MERGE,
     DryRunExecutor,
@@ -1379,3 +1382,169 @@ def test_work_holding_the_slot_and_a_run_exclude_each_other_with_409(tmp_path: P
         pass
     merge = kinds.merges.start(kinds.anchor, kinds.sources[:2], [])
     assert kinds.finished(merge["run_id"])["outcome"] == "completed"
+
+
+ADMIN_KEY = "admin-key"
+PAGE = {"ImmichMerge-Client": "page"}
+
+
+class Recorder:
+    """An app that reads every kind of evidence, over a stub that knows each photo of the corpus."""
+
+    def __init__(self, tmp_path: Path, corpus: Corpus, *, dry_run: bool = False, admin: bool = True) -> None:
+        self.stub = library_stub(corpus)
+        self.stub.keys[ADMIN_KEY] = KeyRecord(["all"], admin=admin)
+        for asset in corpus.faces.assets:
+            self.stub.assets[asset.id] = StubAsset(size=(400, 300), sha1=f"sha-{asset.id}", exif_orientation="6")
+        environment = make_env(tmp_path, admin_api_key=ADMIN_KEY)
+        self.config = environment.config_dir
+        transport = self.stub.transport()
+        self.opened: list[ImmichClient] = []
+
+        def factory(url: str, key: str | None) -> ImmichClient:
+            self.opened.append(ImmichClient(url, key, transport=transport))
+            return self.opened[-1]
+
+        self.workbench = Workbench(self.stub.face_source())
+        self.workbench.load()
+        deps = Dependencies(
+            env=environment,
+            settings=SettingsStore(environment.config_dir),
+            client_factory=factory,
+            database_check=lambda _url: DatabaseStatus(reachable=True, schema_ok=True),
+            workbench=self.workbench,
+            orientation_reads=self.stub.suspect_reads(),
+        )
+        self.client = TestClient(create_app(deps))
+        assert self.client.put("/api/settings", json={"dry_run": dry_run}).status_code == 200
+        self.anchor = corpus.largest_person[0]
+        found = self.workbench.search(self.anchor, 1.0).result.candidates
+        self.person = next(each for each in found if each.kind == "person")
+        self.face = next(each for each in found if each.kind == "face")
+
+    def post(self, people: list[str], faces: list[str], **extra: object) -> httpx.Response:
+        """The request the page sends."""
+        body = {"anchor_id": self.anchor, "person_ids": people, "face_ids": faces, **extra}
+        return self.client.post("/api/merge", json=body, headers=PAGE)
+
+    def records(self) -> list[Doc]:
+        return state.list_decisions(self.config, 0, 1000)[0]
+
+
+@pytest.fixture
+def recorder(tmp_path: Path, corpus: Corpus) -> Recorder:
+    return Recorder(tmp_path, corpus)
+
+
+def test_a_merge_records_each_item_with_what_was_proposed(recorder: Recorder) -> None:
+    found_by = {"source": "candidates", "cap": 0.45}
+    response = recorder.post([recorder.person.id], [recorder.face.id], found_by=found_by)
+    assert response.status_code == 202, response.text
+    document = wait_done(recorder.client, response.json()["run_id"])
+    first, second, ended = recorder.records()
+
+    for record, shown in ((first, recorder.person), (second, recorder.face)):
+        assert (record["kind"], record["action"], record["client"], record["bulk"]) == ("person", "merge", "page", True)
+        assert (record["mode"], record["run_id"]) == ("live", document["journal_id"])
+        detail = record["detail"]
+        named = (detail["anchor_id"], detail["candidate_kind"], detail["candidate_id"])
+        assert named == (recorder.anchor, shown.kind, shown.id)
+        proposed = detail["proposed"]
+        row = recorder.workbench.face(shown.best_face.id)
+        assert proposed["distance"] == pytest.approx(shown.best_distance, abs=1e-6)
+        assert (proposed["model"], proposed["default_distance_cap"]) == ("buffalo_l", 0.6)
+        assert proposed["found_by"] == found_by
+        assert proposed["face"] == {
+            "face_id": shown.best_face.id,
+            "asset_id": shown.best_face.asset_id,
+            "sha1": f"sha-{shown.best_face.asset_id}",
+            "exif_orientation": 6,
+            "original_width": 400,
+            "original_height": 300,
+            "box": list(shown.best_face.box),
+            "image_width": row.image_width,
+            "image_height": row.image_height,
+        }
+        assert proposed["anchor_face"]["face_id"] == shown.anchor_face_id
+    assert ended["detail"] == {"run_kind": "merge", "outcome": document["outcome"], "not_landed": []}
+    assert [call for call, _ in recorder.stub.read_calls].count("photos") == 1
+
+
+def test_bulk_counts_what_the_request_named_and_not_what_was_eligible(recorder: Recorder) -> None:
+    gone = str(uuid.uuid4())
+    response = recorder.post([recorder.person.id], [])
+    wait_done(recorder.client, response.json()["run_id"])
+    response = recorder.post([gone], [recorder.face.id])
+    wait_done(recorder.client, response.json()["run_id"])
+    merges = [each for each in recorder.records() if each["action"] == "merge"]
+    assert [(each["detail"]["candidate_id"], each["bulk"]) for each in merges] == [
+        (recorder.person.id, False),
+        (recorder.face.id, True),
+    ]
+
+
+def test_a_dry_run_is_recorded_as_one(tmp_path: Path, corpus: Corpus) -> None:
+    recorder = Recorder(tmp_path, corpus, dry_run=True)
+    wait_done(recorder.client, recorder.post([recorder.person.id], []).json()["run_id"])
+    assert [(each["action"], each["mode"]) for each in recorder.records()] == [
+        ("merge", "dry_run"),
+        ("ended", "dry_run"),
+    ]
+
+
+def test_a_photo_or_model_that_cannot_be_known_is_recorded_as_unknown(tmp_path: Path, corpus: Corpus) -> None:
+    recorder = Recorder(tmp_path, corpus, admin=False)
+    recorder.stub.assets.clear()
+    wait_done(recorder.client, recorder.post([recorder.person.id], []).json()["run_id"])
+    proposed = recorder.records()[0]["detail"]["proposed"]
+    assert proposed["model"] is None
+    assert (proposed["face"]["sha1"], proposed["face"]["original_width"]) == (None, None)
+    assert proposed["face"]["face_id"] == recorder.person.best_face.id
+
+
+@pytest.mark.parametrize("broken", ["photos", "model"])
+def test_evidence_that_cannot_be_read_refuses_the_decision_before_anything_is_written(
+    recorder: Recorder, broken: str
+) -> None:
+    if broken == "photos":
+        recorder.stub.reads_fail = "the database is gone"
+    else:
+        recorder.stub.fail_routes.add("/api/admin/config")
+    assert recorder.post([recorder.person.id], []).status_code == 502
+    pair = {"anchor_id": recorder.anchor, "kind": "person", "id": recorder.person.id}
+    assert recorder.client.post("/api/dismissals", json=pair, headers=PAGE).status_code == 502
+    assert recorder.records() == []
+    assert list_merges(recorder.config, 10) == []
+    assert state.dismissed_for(recorder.config, recorder.anchor) == []
+    assert merge_calls(recorder.stub) == []
+    assert recorder.client.get("/api/merge/current").status_code == 404
+
+
+@pytest.mark.parametrize("broken", ["photos", "model"])
+def test_a_merge_refused_for_its_evidence_leaves_the_next_one_free_to_start(recorder: Recorder, broken: str) -> None:
+    if broken == "photos":
+        recorder.stub.reads_fail = "the database is gone"
+    else:
+        recorder.stub.fail_routes.add("/api/admin/config")
+    assert recorder.post([recorder.person.id], []).status_code == 502
+    assert recorder.opened != []
+    assert all(client._http.is_closed for client in recorder.opened)  # pyright: ignore[reportPrivateUsage]
+    recorder.stub.reads_fail = None
+    recorder.stub.fail_routes.clear()
+
+    response = recorder.post([recorder.person.id], [])
+
+    assert response.status_code == 202, response.text
+    assert wait_done(recorder.client, response.json()["run_id"])["outcome"] == "completed"
+    assert [each["action"] for each in recorder.records()] == ["merge", "ended"]
+
+
+def test_a_dismissal_records_what_was_proposed(recorder: Recorder) -> None:
+    pair = {"anchor_id": recorder.anchor, "kind": "face", "id": recorder.face.id}
+    found_by = {"source": "candidates", "cap": 0.5}
+    response = recorder.client.post("/api/dismissals", json={**pair, "found_by": found_by}, headers=PAGE)
+    assert response.status_code == 200
+    (record,) = recorder.records()
+    assert (record["action"], record["mode"], record["run_id"]) == ("not_same", None, None)
+    proposed = record["detail"]["proposed"]
+    assert (proposed["face"]["face_id"], proposed["found_by"]) == (recorder.face.id, found_by)

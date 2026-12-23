@@ -802,7 +802,7 @@
                 "type": "object"
             },
             "Decision": {
-                "description": "One recorded review decision, or with no `client` its outcome for one photo.\n\n`kind`, `action`, and the fields of `detail` are listed in ARCHITECTURE.md section 5, Decision Record.",
+                "description": "One recorded review decision, or with no `client` its outcome for one photo or one run.\n\n`kind`, `action`, and the fields of `detail` are listed in ARCHITECTURE.md section 5, Decision Record.",
                 "properties": {
                     "action": {
                         "title": "Action",
@@ -1484,6 +1484,32 @@
                 "title": "Flagged",
                 "type": "object"
             },
+            "FoundBy": {
+                "additionalProperties": false,
+                "description": "Where the candidates of a decision were found, and the distance cap they were shown at, for its record.",
+                "properties": {
+                    "cap": {
+                        "maximum": 1.0,
+                        "minimum": 0.0,
+                        "title": "Cap",
+                        "type": "number"
+                    },
+                    "source": {
+                        "enum": [
+                            "candidates",
+                            "groups"
+                        ],
+                        "title": "Source",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "source",
+                    "cap"
+                ],
+                "title": "FoundBy",
+                "type": "object"
+            },
             "GroupMember": {
                 "properties": {
                     "face": {
@@ -2023,6 +2049,16 @@
                         },
                         "title": "Face Ids",
                         "type": "array"
+                    },
+                    "found_by": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/FoundBy"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
                     },
                     "hide": {
                         "default": false,
@@ -2585,6 +2621,47 @@
                     "settings_writable"
                 ],
                 "title": "Modes",
+                "type": "object"
+            },
+            "NewDismissalBody": {
+                "additionalProperties": false,
+                "description": "One candidate to dismiss, and where it was found.",
+                "properties": {
+                    "anchor_id": {
+                        "minLength": 1,
+                        "title": "Anchor Id",
+                        "type": "string"
+                    },
+                    "found_by": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/FoundBy"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
+                    },
+                    "id": {
+                        "minLength": 1,
+                        "title": "Id",
+                        "type": "string"
+                    },
+                    "kind": {
+                        "enum": [
+                            "person",
+                            "face"
+                        ],
+                        "title": "Kind",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "anchor_id",
+                    "kind",
+                    "id"
+                ],
+                "title": "NewDismissalBody",
                 "type": "object"
             },
             "Outcome": {
@@ -4320,7 +4397,7 @@
     },
     "info": {
         "title": "ImmichMerge",
-        "version": "3"
+        "version": "4"
     },
     "openapi": "3.1.0",
     "paths": {
@@ -4466,11 +4543,30 @@
         "/api/dismissals": {
             "post": {
                 "operationId": "add_dismissals_api_dismissals_post",
+                "parameters": [
+                    {
+                        "description": "Who sends the decision, which the decision record holds.",
+                        "in": "header",
+                        "name": "ImmichMerge-Client",
+                        "required": false,
+                        "schema": {
+                            "default": "script",
+                            "description": "Who sends the decision, which the decision record holds.",
+                            "enum": [
+                                "page",
+                                "script",
+                                "replay"
+                            ],
+                            "title": "Immichmerge-Client",
+                            "type": "string"
+                        }
+                    }
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
                             "schema": {
-                                "$ref": "#/components/schemas/DismissalBody"
+                                "$ref": "#/components/schemas/NewDismissalBody"
                             }
                         }
                     },
@@ -4496,6 +4592,26 @@
                             }
                         },
                         "description": "Unprocessable Content"
+                    },
+                    "502": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        },
+                        "description": "Bad Gateway"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Unavailable"
+                                }
+                            }
+                        },
+                        "description": "Service Unavailable"
                     }
                 },
                 "summary": "Add Dismissals"
@@ -4504,6 +4620,25 @@
         "/api/dismissals/clear": {
             "post": {
                 "operationId": "clear_one_dismissal_api_dismissals_clear_post",
+                "parameters": [
+                    {
+                        "description": "Who sends the decision, which the decision record holds.",
+                        "in": "header",
+                        "name": "ImmichMerge-Client",
+                        "required": false,
+                        "schema": {
+                            "default": "script",
+                            "description": "Who sends the decision, which the decision record holds.",
+                            "enum": [
+                                "page",
+                                "script",
+                                "replay"
+                            ],
+                            "title": "Immichmerge-Client",
+                            "type": "string"
+                        }
+                    }
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -4542,6 +4677,25 @@
         "/api/dismissals/clear-all": {
             "post": {
                 "operationId": "clear_all_dismissals_api_dismissals_clear_all_post",
+                "parameters": [
+                    {
+                        "description": "Who sends the decision, which the decision record holds.",
+                        "in": "header",
+                        "name": "ImmichMerge-Client",
+                        "required": false,
+                        "schema": {
+                            "default": "script",
+                            "description": "Who sends the decision, which the decision record holds.",
+                            "enum": [
+                                "page",
+                                "script",
+                                "replay"
+                            ],
+                            "title": "Immichmerge-Client",
+                            "type": "string"
+                        }
+                    }
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -4782,6 +4936,25 @@
         "/api/merge": {
             "post": {
                 "operationId": "start_merge_api_merge_post",
+                "parameters": [
+                    {
+                        "description": "Who sends the decision, which the decision record holds.",
+                        "in": "header",
+                        "name": "ImmichMerge-Client",
+                        "required": false,
+                        "schema": {
+                            "default": "script",
+                            "description": "Who sends the decision, which the decision record holds.",
+                            "enum": [
+                                "page",
+                                "script",
+                                "replay"
+                            ],
+                            "title": "Immichmerge-Client",
+                            "type": "string"
+                        }
+                    }
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -5013,6 +5186,23 @@
                         "required": true,
                         "schema": {
                             "title": "Run Id",
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Who sends the decision, which the decision record holds.",
+                        "in": "header",
+                        "name": "ImmichMerge-Client",
+                        "required": false,
+                        "schema": {
+                            "default": "script",
+                            "description": "Who sends the decision, which the decision record holds.",
+                            "enum": [
+                                "page",
+                                "script",
+                                "replay"
+                            ],
+                            "title": "Immichmerge-Client",
                             "type": "string"
                         }
                     }

@@ -28,7 +28,7 @@ import {
   type MergeModeInfo,
 } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
-import type { ActiveRun, Candidate, DetectionState, MergeKind, MergeRun, OtherRun, RunPerson } from "./types";
+import type { ActiveRun, Candidate, DetectionState, FoundBy, MergeKind, MergeRun, OtherRun, RunPerson } from "./types";
 import UndoDialog from "./UndoDialog";
 import { isResumable, isUndoable } from "./undo";
 import { ROW_HEIGHT, RowList, RunProgress } from "./RunParts";
@@ -47,6 +47,7 @@ export interface ConfirmInfo {
   mode: MergeModeInfo;
   // The name or hide the groups view asks for, sent with the merge.
   change?: AnchorChange;
+  foundBy?: FoundBy;
 }
 
 interface Props {
@@ -85,7 +86,7 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
     setSending(true);
     setRefusal(null);
     setHeld(false);
-    postJson<MergeRun>("/api/merge", buildRequest(info.anchorId, chosen, mode, info.change)).then(onStarted, (error: unknown) => {
+    postJson<MergeRun>("/api/merge", buildRequest(info.anchorId, chosen, mode, info.change, info.foundBy)).then(onStarted, (error: unknown) => {
       setSending(false);
       setRefusal(error instanceof ApiError ? { status: error.status, detail: error.detail } : { status: null, detail: messageOf(error) });
       if (error instanceof ApiError && error.status === 503) onNotReady?.();

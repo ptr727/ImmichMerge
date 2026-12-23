@@ -22,6 +22,8 @@ afterEach(() => {
 
 const LARGE = personGroup([["big", 30], ["mid", 12], ["small", 3]]);
 const PAIR = personGroup([["solo", 5], ["twin", 4]]);
+// Where a merge of a group of the server's default result says it came from.
+const FOUND_BY = { source: "groups", cap: 0.3 };
 
 const person = (id: string): Person => ({ id, name: null, is_hidden: false, face_count: 30, thumbnail_face_id: `${id}-face` });
 
@@ -289,7 +291,7 @@ describe("an open group", () => {
     fireEvent.click(mergeButton());
     fireEvent.click(await screen.findByRole("button", { name: "Merge 1 person" }));
     await waitFor(() => expect(bodiesTo(served, "/api/merge")).toHaveLength(1));
-    expect(bodiesTo(served, "/api/merge")[0]).toEqual({ anchor_id: "big", person_ids: ["mid"], face_ids: [] });
+    expect(bodiesTo(served, "/api/merge")[0]).toEqual({ anchor_id: "big", person_ids: ["mid"], face_ids: [], found_by: FOUND_BY });
   });
 
   it("disables every action with nothing selected, and says why", async () => {
@@ -382,7 +384,38 @@ describe("Merge, Merge and name, Merge and hide", () => {
     expect(screen.queryByTestId("merge-change")).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: "Merge 2 people" }));
     await waitFor(() => expect(bodiesTo(served, "/api/merge")).toHaveLength(1));
-    expect(bodiesTo(served, "/api/merge")[0]).toEqual({ anchor_id: "big", person_ids: ["mid", "small"], face_ids: [] });
+    expect(bodiesTo(served, "/api/merge")[0]).toEqual({ anchor_id: "big", person_ids: ["mid", "small"], face_ids: [], found_by: FOUND_BY });
+  });
+
+  it("says the cap the group was found at, not the one the control was moved to since", async () => {
+    const served = server({ mergeAnswer: { code: 202, body: mergeRun() } });
+    await open(served);
+    fireEvent.change(screen.getByLabelText("Distance cap"), { target: { value: "0.45" } });
+    expect(screen.getByTestId("group-cap-value").textContent).toBe("0.45");
+    fireEvent.click(screen.getAllByTestId("group-row")[0]);
+    await screen.findByTestId("group-view");
+    fireEvent.click(mergeButton());
+    fireEvent.click(await screen.findByRole("button", { name: "Merge 2 people" }));
+    await waitFor(() => expect(bodiesTo(served, "/api/merge")).toHaveLength(1));
+    expect(bodiesTo(served, "/api/merge")[0]).toMatchObject({ found_by: FOUND_BY });
+  });
+
+  it("keeps the open group's cap when a grouping at another cap replaces the list behind it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const served = server({ mergeAnswer: { code: 202, body: mergeRun() } });
+      await openLarge(served);
+      served.status = groupingStatus({ state: "done", cap: 0.45, assignment_generation: 1, groups: 1 });
+      served.result = groupingResult([PAIR], 0.45);
+      await act(() => vi.advanceTimersByTimeAsync(SCAN_IDLE_POLL_MS));
+      await waitFor(() => expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url))).toContain("/api/groups?cap=0.45"));
+      fireEvent.click(mergeButton());
+      fireEvent.click(await screen.findByRole("button", { name: "Merge 2 people" }));
+      await waitFor(() => expect(bodiesTo(served, "/api/merge")).toHaveLength(1));
+      expect(bodiesTo(served, "/api/merge")[0]).toMatchObject({ anchor_id: "big", found_by: FOUND_BY });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps Merge and name off until a name is typed, then sends it stripped and names it in the confirmation", async () => {
@@ -398,7 +431,7 @@ describe("Merge, Merge and name, Merge and hide", () => {
     expect((await screen.findByTestId("merge-change")).textContent).toBe('Afterwards the target will be named "Sam Example".');
     fireEvent.click(screen.getByRole("button", { name: "Merge 2 people" }));
     await waitFor(() => expect(bodiesTo(served, "/api/merge")).toHaveLength(1));
-    expect(bodiesTo(served, "/api/merge")[0]).toEqual({ anchor_id: "big", person_ids: ["mid", "small"], face_ids: [], name: "Sam Example" });
+    expect(bodiesTo(served, "/api/merge")[0]).toEqual({ anchor_id: "big", person_ids: ["mid", "small"], face_ids: [], name: "Sam Example", found_by: FOUND_BY });
   });
 
   it("sends hide and says in the confirmation that the target is hidden in Immich too", async () => {
@@ -408,7 +441,7 @@ describe("Merge, Merge and name, Merge and hide", () => {
     expect((await screen.findByTestId("merge-change")).textContent).toBe("Afterwards the target will be hidden in Immich too.");
     fireEvent.click(screen.getByRole("button", { name: "Merge 2 people" }));
     await waitFor(() => expect(bodiesTo(served, "/api/merge")).toHaveLength(1));
-    expect(bodiesTo(served, "/api/merge")[0]).toEqual({ anchor_id: "big", person_ids: ["mid", "small"], face_ids: [], hide: true });
+    expect(bodiesTo(served, "/api/merge")[0]).toEqual({ anchor_id: "big", person_ids: ["mid", "small"], face_ids: [], hide: true, found_by: FOUND_BY });
   });
 
   it("says a simulated naming in a dry run, which needs no person.update", async () => {

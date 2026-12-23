@@ -4,7 +4,7 @@ import asyncio
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Iterator, MutableMapping
+from collections.abc import Callable, Iterator, Mapping, MutableMapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -59,7 +59,7 @@ from immich_merge.media import (
     plan_crop,
     view_box,
 )
-from immich_merge.merge import MERGE, MergeEnvironment, MergeManager, RunManager, RunRefused
+from immich_merge.merge import MERGE, MergeEnvironment, MergeManager, ProposalReader, RunManager, RunRefused
 from immich_merge.orientation import (
     APPLY,
     UNDO,
@@ -71,10 +71,11 @@ from immich_merge.orientation import (
     database_failure,
     detection_running,
 )
-from immich_merge.orientation_api import build_router
+from immich_merge.orientation_api import ClientHeader, build_router
 from immich_merge.orientation_schedule import ScanSchedule
 from immich_merge.postgres_source import OwnerLookupError, PostgresSource
 from immich_merge.state import (
+    Photo,
     add_dismissal,
     clear_dismissal,
     clear_dismissals,
@@ -104,6 +105,7 @@ NO_OWNER_KEY = "No Immich API key is configured, so the owner of the faces canno
 KEY_CANNOT_READ_USER = (
     "The API key cannot read its user, so the owner of the faces is unknown (the key needs user.read)"
 )
+FACE_MODEL_PATH = ("machineLearning", "facialRecognition", "modelName")
 FACE_SIZES = (160, 320)
 # Only raster types a browser displays safely are relayed, so a proxied image can never carry script.
 DISPLAYABLE_TYPES = ("image/jpeg", "image/png", "image/webp", "image/avif", "image/gif")
@@ -485,6 +487,15 @@ def update_tool_settings(deps: Dependencies, changes: dict[str, Any]) -> dict[st
     return after.model_dump()
 
 
+class FoundBy(BaseModel):
+    """Where the candidates of a decision were found, and the distance cap they were shown at, for its record."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source: Literal["candidates", "groups"]
+    cap: float = Field(ge=0, le=MAX_DISTANCE_CAP)
+
+
 class MergeBody(BaseModel):
     """A merge request. A model, never a raw body, so a non-JSON content type is refused (version 1 has no login)."""
 
@@ -495,6 +506,7 @@ class MergeBody(BaseModel):
     face_ids: list[str] = []
     name: str | None = None
     hide: bool = False
+    found_by: FoundBy | None = None
 
 
 class DismissalBody(BaseModel):
@@ -505,6 +517,12 @@ class DismissalBody(BaseModel):
     anchor_id: str = Field(min_length=1)
     kind: Literal["person", "face"]
     id: str = Field(min_length=1)
+
+
+class NewDismissalBody(DismissalBody):
+    """One candidate to dismiss, and where it was found."""
+
+    found_by: FoundBy | None = None
 
 
 class DismissalsBody(BaseModel):
@@ -734,7 +752,30 @@ def create_app(deps: Dependencies) -> FastAPI:
         lambda: _server_version_or_none(deps.env, deps.client_factory),
         deps.env.allow_untested_version,
     )
-    merges = MergeManager(workbench, merge_environment, runs)
+
+    def original_photos(asset_ids: Sequence[str]) -> Mapping[str, Photo]:
+        """What identifies each asset's original file, from the reads that are configured with the face store's."""
+        if deps.orientation_reads is None:
+            return {}
+        try:
+            with deps.orientation_reads.open() as session:
+                return session.photos(asset_ids)
+        except ReadFailedError as error:
+            raise HTTPException(status_code=502, detail=str(error)) from error
+
+    def face_model() -> str | None:
+        """The face model Immich is set to now, None where no admin key is set or Immich refuses it the config."""
+        try:
+            config = admin_config()
+        except ImmichError as error:
+            if error.refused:
+                return None
+            raise HTTPException(status_code=502, detail=f"Reading Immich's face model: {error}") from error
+        model = None if config is None else face_settings.lookup(config, FACE_MODEL_PATH)
+        return model if isinstance(model, str) else None
+
+    proposals = ProposalReader(workbench, original_photos, face_model, lambda: deps.settings.get().default_distance_cap)
+    merges = MergeManager(workbench, merge_environment, runs, proposals)
     undos = UndoManager(workbench, merge_environment, runs)
 
     def queue_status() -> list[dict[str, Any]] | None:
@@ -930,16 +971,26 @@ def create_app(deps: Dependencies) -> FastAPI:
         return _status_json(workbench.refresh())
 
     @app.post("/api/merge", status_code=202, **answers(models.MergeRun, 403, 404, 409, 422, 502, 503))
-    def start_merge(body: MergeBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def start_merge(body: MergeBody, client: ClientHeader = "script") -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         try:
-            return merges.start(body.anchor_id, body.person_ids, body.face_ids, body.name, hide=body.hide)
+            return merges.start(
+                body.anchor_id,
+                body.person_ids,
+                body.face_ids,
+                body.name,
+                hide=body.hide,
+                client=client,
+                found_by=None if body.found_by is None else body.found_by.model_dump(),
+            )
         except RunRefused as error:
             raise HTTPException(status_code=error.status, detail=error.detail) from error
 
     @app.post("/api/merge/{run_id}/undo", status_code=202, **answers(models.MergeUndoRun, 403, 404, 409, 422, 502, 503))
-    def start_merge_undo(run_id: str, _body: EmptyBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def start_merge_undo(  # pyright: ignore[reportUnusedFunction]
+        run_id: str, _body: EmptyBody, client: ClientHeader = "script"
+    ) -> dict[str, Any]:
         try:
-            return undos.start(run_id)
+            return undos.start(run_id, client)
         except RunRefused as error:
             raise HTTPException(status_code=error.status, detail=error.detail) from error
 
@@ -1089,19 +1140,24 @@ def create_app(deps: Dependencies) -> FastAPI:
             raise HTTPException(status_code=404, detail="no grouping result for this cap, method, and library state")
         return _grouping_json(result)
 
-    @app.post("/api/dismissals", **answers(models.StoredDismissal, 422))
-    def add_dismissals(body: DismissalBody) -> dict[str, str]:  # pyright: ignore[reportUnusedFunction]
-        add_dismissal(deps.env.config_dir, body.anchor_id, body.kind, body.id)
+    @app.post("/api/dismissals", **answers(models.StoredDismissal, 422, 502, 503))
+    def add_dismissals(body: NewDismissalBody, client: ClientHeader = "script") -> dict[str, str]:  # pyright: ignore[reportUnusedFunction]
+        people, faces = ([body.id], []) if body.kind == "person" else ([], [body.id])
+        found_by = None if body.found_by is None else body.found_by.model_dump()
+        proposed = proposals.read(body.anchor_id, people, faces, found_by).get((body.kind, body.id))
+        add_dismissal(deps.env.config_dir, body.anchor_id, body.kind, body.id, client, proposed)
         return {"anchor_id": body.anchor_id, "kind": body.kind, "id": body.id}
 
     @app.post("/api/dismissals/clear", **answers(models.ClearedDismissal, 422))
-    def clear_one_dismissal(body: DismissalBody) -> dict[str, str | int]:  # pyright: ignore[reportUnusedFunction]
-        cleared = clear_dismissal(deps.env.config_dir, body.anchor_id, body.kind, body.id)
+    def clear_one_dismissal(  # pyright: ignore[reportUnusedFunction]
+        body: DismissalBody, client: ClientHeader = "script"
+    ) -> dict[str, str | int]:
+        cleared = clear_dismissal(deps.env.config_dir, body.anchor_id, body.kind, body.id, client)
         return {"anchor_id": body.anchor_id, "kind": body.kind, "id": body.id, "cleared": cleared}
 
     @app.post("/api/dismissals/clear-all", **answers(models.Cleared, 422))
-    def clear_all_dismissals(body: DismissalsBody) -> dict[str, int]:  # pyright: ignore[reportUnusedFunction]
-        return {"cleared": clear_dismissals(deps.env.config_dir, body.anchor_id)}
+    def clear_all_dismissals(body: DismissalsBody, client: ClientHeader = "script") -> dict[str, int]:  # pyright: ignore[reportUnusedFunction]
+        return {"cleared": clear_dismissals(deps.env.config_dir, body.anchor_id, client)}
 
     @app.get("/api/assets/{asset_id}/faces", include_in_schema=False)
     def get_asset_faces(asset_id: str) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
