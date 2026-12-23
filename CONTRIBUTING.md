@@ -2,7 +2,7 @@
 
 Issues are welcome from people and from AI agents.
 Only a collaborator opens a pull request, per [GOVERNANCE.md "PR Review Etiquette"][governance-pr-review].
-Issues and pull requests are held to the same bar, and the guidance below applies to both.
+People and AI agents are held to the same bar, and the guidance below applies to both.
 The sections for agents add what an agent most often gets wrong.
 
 This project is itself built mostly by an AI coding agent under a human maintainer, as the [README][readme-built] explains.
