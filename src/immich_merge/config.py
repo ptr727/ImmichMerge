@@ -16,17 +16,6 @@ from pydantic import BaseModel, Field
 MAX_DISTANCE_CAP = 1.0
 DEFAULT_SCAN_INTERVAL_HOURS = 6
 MAX_SCAN_INTERVAL_HOURS = 168
-ENV_PREFIX = "IMMICHMERGE_"
-OLD_ENV_PREFIX = "PEOPLEMERGE_"
-RENAMED_SETTINGS = (
-    "ALLOW_UNTESTED_VERSION",
-    "CACHE_DIR",
-    "CONFIG_DIR",
-    "ML_URL",
-    "PORT",
-    "SCAN_INTERVAL",
-    "STATIC_DIR",
-)
 
 
 def read_secret(env: Mapping[str, str], name: str) -> str | None:
@@ -77,32 +66,12 @@ def clean_url(value: str | None) -> str | None:
     return cleaned or None
 
 
-def read_old_prefix(env: Mapping[str, str]) -> tuple[dict[str, str], list[str]]:
-    """Return the environment with each old PEOPLEMERGE_ setting under its new name, and a warning for each one given.
-
-    A setting given under both prefixes keeps the new one. A blank value counts as not given.
-    """
-    merged = dict(env)
-    warnings: list[str] = []
-    for setting in RENAMED_SETTINGS:
-        old, new = OLD_ENV_PREFIX + setting, ENV_PREFIX + setting
-        if not env.get(old, "").strip():
-            continue
-        if env.get(new, "").strip():
-            warnings.append(f"{old} is ignored because {new} is set. Remove {old}.")
-        else:
-            merged[new] = env[old]
-            warnings.append(f"{old} is deprecated and stops working in version 0.4. Rename it to {new}.")
-    return merged, warnings
-
-
 def load_environment(env: Mapping[str, str] | None = None) -> Environment:
     """Read the environment.
 
-    A setting given only under the old PEOPLEMERGE_ prefix still applies.
     A missing value never raises. An invalid IMMICHMERGE_PORT or IMMICHMERGE_SCAN_INTERVAL raises ValueError.
     """
-    source, _ = read_old_prefix(os.environ if env is None else env)
+    source = os.environ if env is None else env
     raw_interval = source.get("IMMICHMERGE_SCAN_INTERVAL", "").strip() or str(DEFAULT_SCAN_INTERVAL_HOURS)
     try:
         scan_interval_hours = int(raw_interval)

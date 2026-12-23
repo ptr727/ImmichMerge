@@ -173,15 +173,12 @@ def test_a_supplied_classifier_must_be_for_the_configured_model(
     assert message in capsys.readouterr().err
 
 
-def test_the_old_machine_learning_variable_still_overrides_the_config(
-    spike: ModuleType, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_machine_learning_variable_overrides_the_config(spike: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("IMMICH_API_KEY", "IMMICH_ADMIN_API_KEY"):
         monkeypatch.setenv(name, "synthetic")
     monkeypatch.setenv("IMMICH_URL", "http://immich.example")
     monkeypatch.setenv("DATABASE_URL", "postgresql://db.example/immich")
-    monkeypatch.delenv("IMMICHMERGE_ML_URL", raising=False)
-    monkeypatch.setenv("PEOPLEMERGE_ML_URL", "http://ml.example:3003")
+    monkeypatch.setenv("IMMICHMERGE_ML_URL", "http://ml.example:3003")
     config = {"machineLearning": {"enabled": True, "clip": {"enabled": True, "modelName": "ViT-Test"}, "urls": []}}
     client = SimpleNamespace(admin_config=lambda: config, my_user=lambda: {"id": "u1"}, close=lambda: None)
     monkeypatch.setattr(spike, "ImmichClient", lambda _url, _key: client)

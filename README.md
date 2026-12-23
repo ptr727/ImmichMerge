@@ -37,7 +37,7 @@ A release is published weekly on Monday, or on demand.
 **Summary**:
 
 - Renames ImmichPeopleMerge to ImmichMerge. The Docker image is now `ptr727/immichmerge`, and the old image has been removed from Docker Hub.
-- Renames the `PEOPLEMERGE_` environment variables to `IMMICHMERGE_`. The old names still work in 0.3 with a warning in the log, and stop working in 0.4.
+- Renames the `PEOPLEMERGE_` environment variables to `IMMICHMERGE_`. The old names no longer work.
 - Keeps `settings.json` and the `state.db` journal as they are, so an upgrade needs no migration.
 - Adds a Groups page that finds unnamed people who resemble each other, with no person chosen first.
 - Adds a Duplicates page that records which proposed photo pairs are copies, and exports the answers. It changes nothing in Immich.
@@ -276,8 +276,7 @@ The old image has been removed from Docker Hub, so a deployment that still names
 1. Change the image in your compose file from `ptr727/immichpeoplemerge` to `ptr727/immichmerge`.
    The new image starts at version 0.3, so change a pinned tag from an earlier version too.
 2. Rename each `PEOPLEMERGE_` variable you set to `IMMICHMERGE_`, such as `PEOPLEMERGE_PORT` to `IMMICHMERGE_PORT`.
-   Version 0.3 still reads the old names and logs a warning for each one, and version 0.4 ignores them.
-   Where both names are set, the new one applies.
+   The old names are ignored, with no warning.
 3. Start it again with the same `docker compose` command.
 
 Everything else stays as it is: the `config` and `cache` directories, the secret files, and the `peoplemerge_ro` database role.

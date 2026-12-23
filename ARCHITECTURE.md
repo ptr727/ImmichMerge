@@ -327,9 +327,6 @@ Process configuration comes from environment variables.
 `load_environment` never raises for a missing value.
 An empty or unset `IMMICHMERGE_PORT` means 8080. Any other value must be a port from 1 to 65535, or startup stops with an error naming the variable.
 The container health check probes the port `load_environment` returns.
-Version 0.3 also reads each `IMMICHMERGE_` variable below under its old `PEOPLEMERGE_` prefix, and the server logs a warning at startup for each one given.
-A variable given under both prefixes uses the new one, and a blank value counts as not given.
-Version 0.4 drops the old prefix.
 
 | Variable | Meaning | Default |
 | --- | --- | --- |
