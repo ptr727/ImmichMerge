@@ -1,5 +1,5 @@
 // The Orientation tab's apply and undo confirmations, and the panel that follows their run (ARCHITECTURE.md section 14, Apply).
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, immichLink, messageOf, postJson, readCurrentRun, suspectImageUrl } from "./api";
 import { TILE, TileBadge, TileSheet } from "./ContactSheet";
 import { useCurrentRunPolling } from "./hooks";
@@ -234,7 +234,8 @@ export function EditConfirm({ request, status, onStarted, onCancel }: ConfirmPro
   const confirmable = !sending && mode !== null && mode.blocked === null && queueRead;
   const sendRef = useRef(send);
   const confirmableRef = useRef(confirmable);
-  useEffect(() => {
+  // A layout effect, so an Enter pressed as soon as the button is enabled finds it enabled here too.
+  useLayoutEffect(() => {
     sendRef.current = send;
     confirmableRef.current = confirmable;
   });

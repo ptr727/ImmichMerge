@@ -152,12 +152,11 @@ The key belongs to your account, and the tool reads and merges that account's pe
 | Permission | What it is for |
 | --- | --- |
 | `user.read` | Finds the account the key belongs to |
-| `person.read`, `face.read` | Read people and faces |
-| `asset.read`, `asset.view` | Show the face crops and photos |
+| `asset.view` | Show the face crops and photos |
+| `asset.read` | Smart search on the Orientation tab |
 | `person.merge` | Merges people. Without it every merge is a dry run |
-| `face.update` | Puts a loose face on a person. Without it loose faces are view-only |
+| `face.update` | Puts a loose face on a person. Without it loose faces are view-only, and an undo is refused |
 | `person.create`, `person.update`, `person.delete` | Undo a merge, together with `face.update`. Undo recreates each merged person, sets its fields, and deletes a temporary person that returns loose faces to unassigned. A key lacking any of the four is refused before anything changes |
-| `asset.download` | Zooms to the original resolution |
 | `asset.edit.get`, `asset.edit.create`, `asset.edit.delete` | Read, add, and remove the rotate edit of the Orientation tab. Without all three every fix and undo is a dry run |
 | `job.create` | Asks Immich to detect faces again on a photo the tool fixed. Without it that request is off |
 | `userPreference.read`, `userPreference.update` | Show and change your People preferences on the Settings page |
@@ -209,6 +208,9 @@ docker compose -f docker-compose.yml -f immich-merge.yml up -d
 ```
 
 Open `http://127.0.0.1:8080`, or the address your reverse proxy gives it.
+The Pipeline page opens first.
+It checks the setup, shows Immich's job queues, and lists each step with its outstanding work.
+The workbench is at `#/workbench`.
 The Status page shows whether the tool reached Immich and the database, which permissions the key carries, and whether merges are live.
 
 ### 5. Turn Off Dry Run

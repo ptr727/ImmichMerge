@@ -29,7 +29,7 @@ import synthetic
 import uvicorn
 from numpy.typing import NDArray
 from PIL import Image, ImageEnhance
-from stub_immich import KeyRecord, Library, StubAsset, StubImmich
+from stub_immich import KeyRecord, Library, StubAsset, StubImmich, queue_row
 from synthetic_images import render_scene, textured_scene
 
 from immich_merge import state
@@ -38,6 +38,7 @@ from immich_merge.config import Environment, Settings, SettingsStore
 from immich_merge.fingerprint import edits_fingerprint
 from immich_merge.immich_schema import DatabaseStatus
 from immich_merge.interrupt import run_interruptible
+from immich_merge.pipeline import PIPELINE_QUEUES
 from immich_merge.workbench import Workbench
 
 MAIN_KEY = "stub-main-key"
@@ -48,6 +49,9 @@ MAIN_PERMISSIONS = [
     "person.merge",
     "face.read",
     "face.update",
+    "person.create",
+    "person.update",
+    "person.delete",
     "asset.read",
     "asset.view",
     "asset.download",
@@ -351,6 +355,7 @@ def build_stub(corpus_name: str, seed: int) -> StubImmich:
     stub = StubImmich(version=(4, 0, 0), library=Library.from_corpus(corpus))
     stub.keys[MAIN_KEY] = KeyRecord(MAIN_PERMISSIONS, admin=False)
     stub.keys[ADMIN_KEY] = KeyRecord(ADMIN_PERMISSIONS)
+    stub.queues = [queue_row(name) for name in PIPELINE_QUEUES]
     return stub
 
 
@@ -400,7 +405,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         deps = Dependencies(
             env=env,
             settings=settings,
-            database_check=lambda _url: DatabaseStatus(reachable=True, schema_ok=True, counts=counts),
+            database_check=lambda _url: DatabaseStatus(
+                reachable=True, schema_ok=True, counts=counts, smart_search="granted"
+            ),
             workbench=workbench,
             orientation_reads=stub.suspect_reads(),
             duplicate_reads=stub.clip_reads(),

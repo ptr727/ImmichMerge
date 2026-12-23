@@ -74,6 +74,8 @@ class StoreStatus:
     faces: int = 0
     people: int = 0
     named_people: int = 0
+    unnamed_people: int = 0
+    """People with no name who are not hidden, since hiding one finishes with them."""
     loose_faces: int = 0
     dimension: int = 0
     assignment_generation: int = 0
@@ -368,6 +370,7 @@ class Workbench:
             faces=len(store.face_ids),
             people=len(store.people),
             named_people=sum(1 for person in store.people if person.name is not None),
+            unnamed_people=sum(1 for person in store.people if person.name is None and not person.is_hidden),
             loose_faces=int((store.face_person == LOOSE).sum()),
             dimension=store.dimension,
             assignment_generation=store.assignment_generation,

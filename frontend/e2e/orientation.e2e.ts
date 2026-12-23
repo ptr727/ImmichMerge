@@ -407,7 +407,7 @@ test.describe("Orientation tab", () => {
     // The workbench names the run and offers no merge until it ends.
     await page.getByRole("link", { name: "Workbench" }).click();
     await page.evaluate((id) => {
-      window.location.hash = `#/?anchor=${id}`;
+      window.location.hash = `#/workbench?anchor=${id}`;
     }, anchor);
     await expect(page.getByTestId("other-run-note")).toHaveText("An Orientation tab apply run is active, so no merge can start until it ends.");
     await page.getByRole("link", { name: "Orientation" }).click();

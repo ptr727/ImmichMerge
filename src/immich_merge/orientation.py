@@ -14,7 +14,7 @@ import json
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Collection, Generator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -337,14 +337,14 @@ def detection_running(queues: list[dict[str, Any]]) -> bool:
     return any(row["running"] for row in queue_rows(queues) if row["name"] == "faceDetection")
 
 
-def busy_queues(queues: list[dict[str, Any]]) -> list[str]:
-    """The names of the queues whose work a scheduled scan waits for, active, waiting, or held by a pause."""
+def busy_queues(queues: list[dict[str, Any]], names: Collection[str] = BUSY_QUEUES) -> list[str]:
+    """The queues in `names` with active, waiting, or paused work. The default is those a scheduled scan waits for."""
     held: set[object] = set()
     for queue in queues:
         stats = cast("dict[str, Any]", queue.get("statistics") or {})
         if stats.get("paused"):
             held.add(queue.get("name"))
-    return [row["name"] for row in queue_rows(queues, BUSY_QUEUES) if row["running"] or row["name"] in held]
+    return [row["name"] for row in queue_rows(queues, names) if row["running"] or row["name"] in held]
 
 
 def gray_square(image: Image.Image) -> NDArray[np.float32]:

@@ -174,7 +174,7 @@ test("Matching faces orders by the faces within the slider and follows it", asyn
   test.skip(LARGE === "", "needs the large stub");
   const anchor = await pickAnchor(BASE, 30);
   const all = await candidatesOf(BASE, anchor);
-  await page.goto(`${BASE}/#/?anchor=${anchor}&mode=add`);
+  await page.goto(`${BASE}/#/workbench?anchor=${anchor}&mode=add`);
   await cards(page).first().waitFor();
   await page.getByLabel("Sort").selectOption("matching");
   const expected = async () => {
@@ -210,7 +210,7 @@ test("Known people in photo orders by the companion count, and the card shows it
   const anchor = await pickAnchor(BASE, 30);
   const all = await candidatesOf(BASE, anchor);
   expect(all.some((c) => c.known_companions > 0)).toBe(true);
-  await page.goto(`${BASE}/#/?anchor=${anchor}&mode=add`);
+  await page.goto(`${BASE}/#/workbench?anchor=${anchor}&mode=add`);
   await cards(page).first().waitFor();
   await page.getByLabel("Sort").selectOption("companions");
   const limit = Number(await page.locator("#distance-slider").inputValue());
@@ -237,13 +237,13 @@ test("Cancel during a candidate search stops waiting and returns to the people b
   page.on("requestfailed", (request) => {
     if (request.url().includes("/api/candidates") && request.failure()?.errorText.includes("ABORTED")) aborted = true;
   });
-  await page.goto(`${BASE}/#/?anchor=${anchor}&mode=add`);
+  await page.goto(`${BASE}/#/workbench?anchor=${anchor}&mode=add`);
   const busy = page.getByTestId("candidates-busy");
   await expect(busy).toContainText("Finding candidates for");
   await expect(busy.getByRole("progressbar")).toHaveCount(0);
   await busy.getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByTestId("people-browser")).toBeVisible();
-  await expect(page).toHaveURL(/#\/$/);
+  await expect(page).toHaveURL(/#\/workbench$/);
   await expect.poll(() => aborted).toBe(true);
 });
 
@@ -262,7 +262,7 @@ test("Cancel during the store load posts an empty JSON object, then Load restart
     calls.push({ url: route.request().url(), body: route.request().postData(), type: route.request().headers()["content-type"] });
     return route.fulfill({ json: { state: "loading", error: null } });
   });
-  await page.goto(`${SMALL}/#/`);
+  await page.goto(`${SMALL}/#/workbench`);
   await expect(page.getByTestId("store-panel").getByRole("progressbar")).toHaveCount(0);
   await page.getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByText("Loading was cancelled")).toBeVisible();

@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import type { GroupingResult, GroupingStatus, PersonGroup, Status, StoreStatus } from "./types";
+import type { GroupingResult, GroupingStatus, PersonGroup, Pipeline, Status, StoreStatus } from "./types";
 
 export class IdleObserver {
   observe(): void {}
@@ -155,3 +155,5 @@ export function serveGroups(server: GroupsServer): GroupsServer {
   );
   return server;
 }
+
+export const quietPipeline: Pipeline = { checks: [], queues: [], queues_error: null, queues_url: null, steps: [] };

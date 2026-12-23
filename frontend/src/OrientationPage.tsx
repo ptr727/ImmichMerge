@@ -488,7 +488,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   const restored = useRef(false);
   // The callbacks read the review through this, so a pick does not hand every card new ones.
   const reviewRef = useRef(review);
-  useEffect(() => {
+  useLayoutEffect(() => {
     reviewRef.current = review;
     busyRef.current = busyIds;
     versionRef.current = version;
@@ -647,7 +647,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     }
   });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (help) {

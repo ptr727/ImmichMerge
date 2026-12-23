@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { faceUrl, readCurrentRun } from "./api";
 import CandidateGrid, { DENSITIES, GAP, PAD, type Reveal } from "./CandidateGrid";
 import { GROUP_CARD_HINT, groupCandidates, groupSummary, groupTarget } from "./groups";
@@ -188,7 +188,7 @@ export default function GroupView({ group, status, externalUrl, onBack, onFinish
   const nameOff = offFor(true) ?? (trimmed === "" ? "Type the name first" : null);
   const hideOff = offFor(true);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (dialog !== null) return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
