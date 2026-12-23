@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict
 
 from immich_merge.duplicates import Duplicates
 from immich_merge.orientation import SuspectError
+from immich_merge.orientation_api import ClientHeader
 
 QUEUE_LIMIT = 20
 QUEUE_MAX = 200
@@ -59,8 +60,8 @@ def build_router(duplicates: Duplicates) -> APIRouter:
         return {"pairs": run(lambda: duplicates.queue(limit))}
 
     @router.post("/answers")
-    def answers(body: AnswerBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
-        return run(lambda: duplicates.answer(body.first, body.second, body.answer))
+    def answers(body: AnswerBody, client: ClientHeader = "script") -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        return run(lambda: duplicates.answer(body.first, body.second, body.answer, client))
 
     @router.get("/export")
     def export() -> Response:  # pyright: ignore[reportUnusedFunction]

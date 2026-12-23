@@ -7,7 +7,7 @@ import threading
 from collections.abc import Mapping, Sequence
 from contextlib import closing
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pytest
@@ -98,7 +98,11 @@ class Library:
 
     def build(self) -> Duplicates:
         environment = DuplicateEnvironment(self.reads, self.stub.suspect_reads(), lambda: self.images)
-        return Duplicates(self.config_dir, environment, "not configured", self.engines)
+        return Duplicates(self.config_dir, environment, "not configured", self.engines, photos=self.photos)
+
+    def photos(self, asset_ids: Sequence[str]) -> Mapping[str, state.Photo]:
+        with self.stub.suspect_reads().open() as session:
+            return session.photos(asset_ids)
 
     def run(self) -> dict[str, Any]:
         self.search.find()
@@ -290,7 +294,7 @@ def test_an_unreadable_smart_search_is_the_documents_error(tmp_path: Path, table
 
 
 def test_a_search_with_no_database_says_what_is_missing(tmp_path: Path) -> None:
-    search = Duplicates(tmp_path, None, NO_DATABASE_URL)
+    search = Duplicates(tmp_path, None, NO_DATABASE_URL, photos=lambda _ids: {})
     document = search.find()
     assert (document["state"], document["error"]) == ("failed", NO_DATABASE_URL)
     assert search.find()["state"] == "failed"
@@ -394,10 +398,12 @@ def test_a_skip_shows_nothing_and_the_answer_after_it_is_still_blind(tmp_path: P
 
 
 @pytest.mark.parametrize("changed", ["same", "different", "skip"])
-def test_a_changed_answer_is_revised_for_good_and_not_exported(tmp_path: Path, changed: str) -> None:
+def test_a_changed_answer_is_revised_for_good_and_not_exported(
+    tmp_path: Path, changed: Literal["same", "different", "skip"]
+) -> None:
     library = Library(tmp_path, twins([0.9]))
     library.run()
-    given = "different" if changed == "same" else "same"
+    given: Literal["same", "different"] = "different" if changed == "same" else "same"
     library.search.answer(*key(1, 2), given)
     library.search.answer(*key(1, 2), changed)
     assert library.search.document()["revised"] == 1
@@ -406,6 +412,69 @@ def test_a_changed_answer_is_revised_for_good_and_not_exported(tmp_path: Path, c
     library.search.answer(*key(1, 2), given)
     assert library.search.document()["revised"] == 1
     assert library.search.export() == ""
+
+
+def records(config_dir: Path) -> list[dict[str, Any]]:
+    return state.list_decisions(config_dir, 0, 100)[0]
+
+
+def answered_blind(config_dir: Path) -> list[tuple[str, bool]]:
+    return [(record["action"], record["detail"]["blind"]) for record in records(config_dir)]
+
+
+def test_an_answer_is_recorded_with_both_photos_and_what_the_engines_said(tmp_path: Path) -> None:
+    library = Library(tmp_path, twins([0.9]))
+    library.run()
+    library.stub.assets[asset_id(1)].sha1 = "ab" * 20
+    del library.stub.assets[asset_id(2)]
+    library.search.answer(*key(1, 2), "same", "page")
+    (record,) = records(tmp_path)
+    (pair,) = library.pairs()
+    assert (record["kind"], record["action"], record["client"]) == ("duplicate", "same", "page")
+    assert (record["bulk"], record["mode"], record["run_id"]) == (False, None, None)
+    assert record["detail"] == {
+        "first": {"asset_id": asset_id(1), "sha1": "ab" * 20, "width": 64, "height": 48},
+        "second": {"asset_id": asset_id(2), "sha1": None, "width": 64, "height": 48},
+        "blind": True,
+        "proposed": {
+            "source": pair.source,
+            "clip_score": pair.clip_score,
+            "engine_key": pair.engine_key,
+            "verdicts": json.loads(pair.verdicts_json),
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("given", "recorded"),
+    [
+        (["same", "same"], [("same", True)]),
+        (["same", "different", "same", "same"], [("same", True), ("different", False), ("same", False)]),
+        (["skip", "skip", "different"], [("skip", True), ("different", True)]),
+        (["same", "skip", "same"], [("same", True), ("skip", False), ("same", False)]),
+    ],
+)
+def test_each_answer_unlike_the_last_is_recorded(
+    tmp_path: Path, given: list[Literal["same", "different", "skip"]], recorded: list[tuple[str, bool]]
+) -> None:
+    library = Library(tmp_path, twins([0.9]))
+    library.run()
+    for answer in given:
+        library.search.answer(*key(1, 2), answer)
+    assert answered_blind(tmp_path) == recorded
+
+
+def test_an_answer_that_cannot_be_recorded_is_not_stored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    library = Library(tmp_path, twins([0.9]))
+    library.run()
+
+    def refuse(*_args: object) -> None:
+        raise sqlite3.OperationalError("disk is full")
+
+    monkeypatch.setattr(state, "record_decisions", refuse)
+    with pytest.raises(sqlite3.OperationalError):
+        library.search.answer(*key(1, 2), "same")
+    assert state.duplicate_answers(tmp_path) == []
 
 
 def test_an_unknown_pair_is_not_answered(tmp_path: Path) -> None:
@@ -434,7 +503,7 @@ def test_migration_upgrades_a_database_one_version_behind(tmp_path: Path) -> Non
     assert [state.take_duplicate_seed(tmp_path) for _ in range(3)] == [0, 1, 2]
 
 
-def make_client(tmp_path: Path, stub: StubImmich, reads: FakeReads) -> TestClient:
+def make_client(tmp_path: Path, stub: StubImmich, reads: FakeReads, *, photo_reads: bool = True) -> TestClient:
     environment = make_env(tmp_path)
     transport = stub.transport()
     return TestClient(
@@ -445,7 +514,7 @@ def make_client(tmp_path: Path, stub: StubImmich, reads: FakeReads) -> TestClien
                 client_factory=lambda url, api_key: ImmichClient(url, api_key, transport=transport),
                 database_check=lambda _url: DatabaseStatus(reachable=True, schema_ok=True),
                 workbench=Workbench(None, unconfigured_reason=NO_DATABASE_URL),
-                orientation_reads=stub.suspect_reads(),
+                orientation_reads=stub.suspect_reads() if photo_reads else None,
                 clip_reads=reads,
             )
         )
@@ -517,6 +586,44 @@ def test_the_routes_answer_their_refusals(tmp_path: Path) -> None:
         assert client.get("/api/duplicates/export").text == ""
 
 
+def test_an_answer_whose_photos_cannot_be_read_is_refused_and_not_stored(tmp_path: Path) -> None:
+    stub, reads = stub_with_a_copy()
+    body = {"first": asset_id(1), "second": asset_id(2), "answer": "same"}
+    with make_client(tmp_path, stub, reads) as client:
+        find_and_wait(client)
+        stub.reads_fail = "Reading Immich's database failed: OperationalError"
+        refused = client.post("/api/duplicates/answers", json=body)
+        assert (refused.status_code, refused.json()) == (502, {"detail": stub.reads_fail})
+        assert client.get("/api/duplicates").json()["same"] == 0
+        assert client.get("/api/decisions").json()["decisions"] == []
+        stub.reads_fail = None
+        assert client.post("/api/duplicates/answers", json=body).status_code == 200
+        (record,) = client.get("/api/decisions").json()["decisions"]
+        assert (record["client"], record["detail"]["blind"]) == ("script", True)
+
+
+def test_an_answer_names_its_sender_and_no_other_value_is_taken(tmp_path: Path) -> None:
+    stub, reads = stub_with_a_copy()
+    body = {"first": asset_id(1), "second": asset_id(2), "answer": "same"}
+    with make_client(tmp_path, stub, reads) as client:
+        find_and_wait(client)
+        journal = client.post("/api/duplicates/answers", json=body, headers={"ImmichMerge-Client": "journal"})
+        assert journal.status_code == 422
+        client.post("/api/duplicates/answers", json=body, headers={"ImmichMerge-Client": "page"})
+        assert [record["client"] for record in client.get("/api/decisions").json()["decisions"]] == ["page"]
+
+
+def test_an_answer_with_no_photo_reads_configured_is_recorded_without_a_sha1(tmp_path: Path) -> None:
+    stub, reads = stub_with_a_copy()
+    with make_client(tmp_path, stub, reads) as client:
+        find_and_wait(client)
+    with make_client(tmp_path, stub, reads, photo_reads=False) as client:
+        body = {"first": asset_id(1), "second": asset_id(2), "answer": "different"}
+        assert client.post("/api/duplicates/answers", json=body).status_code == 200
+        (record,) = client.get("/api/decisions").json()["decisions"]
+        assert (record["detail"]["first"]["sha1"], record["detail"]["second"]["sha1"]) == (None, None)
+
+
 def test_the_stub_library_proposes_pairs_on_which_the_engines_disagree(tmp_path: Path) -> None:
     stub = StubImmich()
     stub_server.seed_duplicates(stub)
@@ -527,7 +634,10 @@ def test_the_stub_library_proposes_pairs_on_which_the_engines_disagree(tmp_path:
 
     stub.keys[KEY] = KeyRecord(["asset.view"])
     search = Duplicates(
-        tmp_path, DuplicateEnvironment(stub.clip_reads(), stub.suspect_reads(), client), "not configured"
+        tmp_path,
+        DuplicateEnvironment(stub.clip_reads(), stub.suspect_reads(), client),
+        "not configured",
+        photos=lambda _ids: {},
     )
     search.find()
     search.join(120)

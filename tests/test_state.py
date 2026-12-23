@@ -1013,3 +1013,38 @@ def test_a_decision_that_cannot_be_recorded_leaves_no_journal_row(tmp_path: Path
     with pytest.raises(TypeError):
         start_merge(tmp_path, "a", {}, "live", {}, decisions=[broken])
     assert list_merges(tmp_path, 10) == []
+
+
+def test_the_duplicate_migration_takes_in_each_stored_answer_once(tmp_path: Path) -> None:
+    with closing(sqlite3.connect(tmp_path / "state.db")) as conn:
+        conn.execute("CREATE TABLE schema_version (version INTEGER NOT NULL)")
+        for version, script in enumerate(MIGRATIONS[:12], start=1):
+            conn.executescript(f"BEGIN;{script}INSERT INTO schema_version (version) VALUES ({version});COMMIT;")
+        insert = (
+            "INSERT INTO duplicate_answers (first, second, answer, answered_at, source, clip_score, first_width, "
+            "first_height, second_width, second_height, verdicts_json, engine_key, revised) "
+            "VALUES (?, ?, ?, ?, 'clip', 0.97, 40, 30, 20, 10, ?, 'key', ?)"
+        )
+        verdicts = {"signature": {"outcome": "same", "turn": None}}
+        conn.execute(insert, ("c", "d", "skip", "2026-01-02T00:00:00+00:00", "not json", 1))
+        conn.execute(insert, ("a", "b", "same", "2026-01-01T00:00:00+00:00", json.dumps(verdicts), 0))
+        conn.commit()
+
+    open_state(tmp_path).close()
+    open_state(tmp_path).close()
+    found, _ = state.list_decisions(tmp_path, 0, 100)
+
+    assert [(each["decided_at"], each["kind"], each["action"], each["client"]) for each in found] == [
+        ("2026-01-01T00:00:00+00:00", "duplicate", "same", "journal"),
+        ("2026-01-02T00:00:00+00:00", "duplicate", "skip", "journal"),
+    ]
+    assert [(each["bulk"], each["mode"], each["run_id"], each["app_version"]) for each in found] == [
+        (False, None, None, None)
+    ] * 2
+    assert found[0]["detail"] == {
+        "first": {"asset_id": "a", "sha1": None, "width": 40, "height": 30},
+        "second": {"asset_id": "b", "sha1": None, "width": 20, "height": 10},
+        "blind": True,
+        "proposed": {"source": "clip", "clip_score": 0.97, "engine_key": "key", "verdicts": verdicts},
+    }
+    assert (found[1]["detail"]["blind"], found[1]["detail"]["proposed"]["verdicts"]) == (False, "not json")
