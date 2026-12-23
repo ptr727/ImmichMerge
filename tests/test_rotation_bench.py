@@ -1,16 +1,18 @@
 """The rotation model benchmark: its preprocessing, methods, report, and command line, on synthetic photos."""
 
 import gzip
+import hashlib
 import importlib
 import io
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import numpy as np
 import pytest
@@ -103,6 +105,12 @@ def store(bench: ModuleType, cache: Path, photos: list, contents: list[bytes]) -
     for entry, content in zip(photos, contents, strict=True):
         (cache / "photos" / f"{entry.image_id}.jpg").write_bytes(content)
     return listed
+
+
+def write_table(table: Path, *files: Path) -> None:
+    """A table of known downloads that lists these files as they are now."""
+    rows = [{"file": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()} for path in files]
+    table.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
 
 
 def fake_environment(folder: Path, **extra: str) -> dict[str, str]:
@@ -271,12 +279,14 @@ def test_the_matched_row_allows_no_more_upright_photos_than_asked(bench: ModuleT
     assert (copies, turned) == ("100.0%", "100.0%")
 
 
-def test_a_manifest_names_a_photo_by_either_id(bench: ModuleType) -> None:
+def test_a_manifest_names_a_photo_by_either_id_or_as_replaced(bench: ModuleType) -> None:
     photos = [
         photo(bench, "aa", source="https://www.flickr.com/photos/someone/111"),
         photo(bench, "bb", source="https://www.flickr.com/photos/someone/222"),
         photo(bench, "cc", source="https://www.flickr.com/photos/someone/333"),
         photo(bench, "ee", source="https://www.flickr.com/photos/someone/444"),
+        photo(bench, "ff"),
+        photo(bench, "gg"),
     ]
     rows = [
         {"locator": {"openimages_id": "aa"}},
@@ -284,8 +294,11 @@ def test_a_manifest_names_a_photo_by_either_id(bench: ModuleType) -> None:
         {"used_in_training": False, "locator": {"openimages_id": "cc"}},
         {"locator": {"openimages_id": "dd"}, "attribution": {}},
         {"attribution": {"source_url": "https://live.example/333/444_0ab1_b.jpg"}},
+        {"locator": {"openimages_id": "dd"}, "replaces": "openimages_test:ff"},
+        {"used_in_training": False, "replaces": "openimages_train:gg"},
+        {"replaces": None},
     ]
-    assert bench.named_photos([json.dumps(row) for row in rows], photos) == {"aa", "bb", "ee"}
+    assert bench.named_photos([json.dumps(row) for row in rows], photos) == {"aa", "bb", "ee", "ff", "gg"}
     with pytest.raises(bench.StepError, match="not a row"):
         bench.named_photos(["[1]"], photos)
 
@@ -300,8 +313,48 @@ def test_a_runtime_that_is_missing_says_how_to_add_it(
         bench.load_model(model, "openvino", 1)
     with pytest.raises(bench.StepError, match="opencv cannot load"):
         bench.load_model(model, "opencv", 1)
-    with pytest.raises(bench.StepError, match="no model file"):
-        bench.load_model(tmp_path / "none.onnx", "opencv", 1)
+
+
+def test_openvino_runs_the_model_at_the_thread_count_given(
+    bench: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: list[tuple[str, str, dict[str, object]]] = []
+
+    def compile_model(model: str, device: str, options: dict[str, object]) -> SimpleNamespace:
+        seen.append((model, device, options))
+        return SimpleNamespace(create_infer_request=lambda: SimpleNamespace(infer=lambda inputs: [inputs[0] * 2]))
+
+    core = SimpleNamespace(read_model=lambda path: path, compile_model=compile_model)
+    monkeypatch.setitem(sys.modules, "openvino", SimpleNamespace(Core=lambda: core))
+    model = tmp_path / "model.xml"
+    infer = bench.load_model(model, "openvino", 3)
+    assert infer(np.ones((1, 2), np.float32)).tolist() == [[2, 2]]
+    assert seen == [(str(model), "CPU", {"INFERENCE_NUM_THREADS": 3})]
+
+
+def test_a_file_the_table_does_not_list_is_refused(bench: ModuleType, tmp_path: Path) -> None:
+    model, table = tmp_path / "model.onnx", tmp_path / "files.jsonl"
+    model.write_bytes(b"one")
+    write_table(table, model)
+    assert bench.check_listed(model, table) == hashlib.sha256(b"one").hexdigest()
+    model.write_bytes(b"two")
+    with pytest.raises(bench.StepError, match="does not list"):
+        bench.check_listed(model, table)
+    with pytest.raises(bench.StepError, match="no file at"):
+        bench.check_listed(tmp_path / "none.onnx", table)
+    table.write_text("[1]\n", encoding="utf-8")
+    with pytest.raises(bench.StepError, match="not a file entry"):
+        bench.check_listed(model, table)
+
+
+def test_the_committed_table_says_where_each_file_came_from(bench: ModuleType) -> None:
+    rows = [json.loads(line) for line in bench.FILES.read_text(encoding="utf-8").splitlines()]
+    for row in rows:
+        assert set(row) == {"source", "revision", "file", "sha256"}
+        assert re.fullmatch(r"https://(huggingface\.co|github\.com)/[^/]+/[^/]+", row["source"])
+        assert re.fullmatch(r"[0-9a-f]{40}", row["revision"])
+        assert re.fullmatch(r"[0-9a-f]{64}", row["sha256"])
+    assert len({row["sha256"] for row in rows}) == len(rows)
 
 
 def test_predict_then_report_from_the_command_line(bench: ModuleType, tmp_path: Path) -> None:
@@ -312,9 +365,12 @@ def test_predict_then_report_from_the_command_line(bench: ModuleType, tmp_path: 
     listed = store(bench, cache, photos, contents)
     model = tmp_path / "model.onnx"
     model.write_bytes(b"one")
+    table = tmp_path / "files.jsonl"
+    write_table(table, model)
     env = fake_environment(tmp_path / "fake")
     common = ["--photos", str(listed), "--cache-dir", str(cache)]
-    predict = ["predict", *common, "--kind", "tinylens", "--model", str(model), "--run"]
+    using = ["--kind", "tinylens", "--model", str(model), "--files", str(table)]
+    predict = ["predict", *common, *using, "--run"]
 
     done = run_script(*predict, "whole", env=env)
     assert done.returncode == 0, done.stderr
@@ -333,11 +389,16 @@ def test_predict_then_report_from_the_command_line(bench: ModuleType, tmp_path: 
     assert "and 1 recorded as needing a turn." in fewer.stdout
 
     model.write_bytes(b"two")
+    for command in ([*predict, "other"], ["time", *common, *using]):
+        unlisted = run_script(*command, env=env)
+        assert unlisted.returncode == 1
+        assert "does not list" in unlisted.stderr
+    write_table(table, model)
     refused = run_script(*predict, "whole", env=env)
     assert refused.returncode == 1
     assert "holds another model or setting" in refused.stderr
 
-    timed = run_script("time", *common, "--kind", "tinylens", "--model", str(model), "--threads", "1", env=env)
+    timed = run_script("time", *common, *using, "--threads", "1", env=env)
     assert "onnxruntime, 1 threads, one run:" in timed.stdout
 
 
@@ -371,8 +432,13 @@ def test_seen_reads_plain_and_compressed_manifests(bench: ModuleType, tmp_path: 
     plain.write_text(json.dumps({"locator": {"openimages_id": "t1"}}) + "\n", encoding="utf-8")
     with gzip.open(compressed, "wt", encoding="utf-8") as handle:
         handle.write(json.dumps({"locator": {"openimages_id": "t2"}}) + "\n")
-    out = tmp_path / "seen.txt"
-    done = run_script("seen", str(plain), str(compressed), "--photos", str(listed), "--out", str(out))
+    out, table = tmp_path / "seen.txt", tmp_path / "files.jsonl"
+    seen = ["seen", str(plain), str(compressed), "--photos", str(listed), "--out", str(out), "--files", str(table)]
+    write_table(table, plain)
+    assert "does not list" in run_script(*seen).stderr
+    assert not out.exists()
+    write_table(table, plain, compressed)
+    done = run_script(*seen)
     assert done.stdout == "2 of 2 tested photos are named: 0 upright, 2 turned\n", done.stderr
     assert out.read_text(encoding="utf-8") == "t1\nt2\n"
 
@@ -414,8 +480,9 @@ def test_a_signal_during_a_run_leaves_no_partial_file(bench: ModuleType, tmp_pat
     listed = store(bench, cache, photos, [scene(90)] * 60)
     model = tmp_path / "model.onnx"
     model.write_bytes(b"one")
-    started = tmp_path / "started"
-    arguments = ["predict", "--photos", str(listed), "--cache-dir", str(cache), "--run", "slow"]
+    started, table = tmp_path / "started", tmp_path / "files.jsonl"
+    write_table(table, model)
+    arguments = ["predict", "--photos", str(listed), "--cache-dir", str(cache), "--run", "slow", "--files", str(table)]
     process = subprocess.Popen(
         [sys.executable, str(SCRIPT), *arguments, "--kind", "tinylens", "--model", str(model)],
         stderr=subprocess.PIPE,

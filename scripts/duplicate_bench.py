@@ -200,14 +200,15 @@ def turned(image: Image.Image) -> list[Image.Image]:
     return [image, *(image.transpose(CLOCKWISE[degrees]) for degrees in (90, 180, 270))]
 
 
-def _batch(image: Image.Image) -> Array:
+def normalized_batch(image: Image.Image, mean: Sequence[float] = MEAN, std: Sequence[float] = STD) -> Array:
+    """The picture as a batch of one in channel, row, and column order, normalized for each channel."""
     pixels = np.asarray(image, dtype=np.float32) / 255.0
-    pixels = (pixels - np.array(MEAN, dtype=np.float32)) / np.array(STD, dtype=np.float32)
+    pixels = (pixels - np.array(mean, dtype=np.float32)) / np.array(std, dtype=np.float32)
     return pixels.transpose(2, 0, 1)[np.newaxis].astype(np.float32)
 
 
 def preprocess_sscd(image: Image.Image) -> Array:
-    return _batch(image.convert("RGB").resize((SSCD_EDGE, SSCD_EDGE), Image.Resampling.BILINEAR))
+    return normalized_batch(image.convert("RGB").resize((SSCD_EDGE, SSCD_EDGE), Image.Resampling.BILINEAR))
 
 
 def preprocess_dinov2(image: Image.Image) -> Array:
@@ -216,7 +217,7 @@ def preprocess_dinov2(image: Image.Image) -> Array:
     size = (DINO_RESIZE * width // short, DINO_RESIZE * height // short)
     resized = image.convert("RGB").resize(size, Image.Resampling.BICUBIC)
     left, top = round((size[0] - DINO_CROP) / 2), round((size[1] - DINO_CROP) / 2)
-    return _batch(resized.crop((left, top, left + DINO_CROP, top + DINO_CROP)))
+    return normalized_batch(resized.crop((left, top, left + DINO_CROP, top + DINO_CROP)))
 
 
 PREPROCESS: dict[str, Callable[[Image.Image], Array]] = {"sscd": preprocess_sscd, "dinov2": preprocess_dinov2}
@@ -238,6 +239,13 @@ def make_encoder(name: str, infer: Infer) -> Encoder:
     return encode
 
 
+def compile_openvino(openvino, path: Path, options: Mapping[str, object] | None = None) -> Infer:
+    """Compile a model for the CPU. Each call makes its own request, so threads can share the model."""
+    core = openvino.Core()
+    compiled = core.compile_model(core.read_model(str(path)), "CPU", dict(options or {}))
+    return lambda batch: np.array(compiled.create_infer_request().infer([batch])[0])
+
+
 def load_model(path: Path) -> Infer:
     """Compile a model for the CPU. OpenVINO is loaded here, since the project does not depend on it."""
     try:
@@ -249,14 +257,13 @@ def load_model(path: Path) -> Infer:
     if not path.is_file():
         raise InputError(f"There is no model file at {path}")
     try:
-        core = openvino.Core()
-        compiled = core.compile_model(core.read_model(str(path)), "CPU")
+        run = compile_openvino(openvino, path)
     except RuntimeError as error:
         raise InputError(f"OpenVINO cannot load {path}: {error}") from error
 
     def infer(batch: Array) -> NDArray[np.floating]:
         try:
-            return np.asarray(compiled(batch)[0])
+            return run(batch)
         except RuntimeError as error:
             raise RunEndedError(f"OpenVINO failed on {path}: {error}") from error
 

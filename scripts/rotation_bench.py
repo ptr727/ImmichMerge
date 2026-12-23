@@ -15,6 +15,7 @@ A run is a folder of answers under the cache, named by `--run`. A run holds one 
 `--runtime opencv` uses the OpenCV the project already holds, which cannot run every model.
 
 It reads no Immich library and calls no service but the photo host. Model files are downloaded by hand.
+`rotation_bench_files.jsonl` names the source, revision, and SHA-256 of each one. A file it does not list is refused.
 Use an ONNX file, since a pickled checkpoint can run code when it is loaded.
 """
 
@@ -36,6 +37,7 @@ from pathlib import Path
 import httpx
 import numpy as np
 from clip_spike import load_classifier, percent, write_report
+from duplicate_bench import MEAN, STD, Array, Infer, compile_openvino, normalized_batch, turned
 from numpy.typing import NDArray
 from PIL import Image
 from tier2_corpus import cache_dir, replace_file, sha256_of
@@ -55,16 +57,13 @@ from turn_classifier import (
 from immich_merge import interrupt
 from immich_merge.clip_detector import split_assets, turn_labels, turn_probabilities
 from immich_merge.clip_scan import STAGE1_THRESHOLD, AssetSkippedError, ScanEndedError
-from immich_merge.media import CLOCKWISE, decode_rgb
+from immich_merge.media import decode_rgb
 
-Array = NDArray[np.float32]
 Answers = NDArray[np.float64]
 """P(turn needed) for each photo at each turn applied, as (photo, turn applied, turn needed)."""
 Turns = NDArray[np.int64]
-Infer = Callable[[Array], NDArray[np.floating]]
 
-IMAGENET_MEAN = (0.485, 0.456, 0.406)
-IMAGENET_STD = (0.229, 0.224, 0.225)
+FILES = Path(__file__).resolve().with_name("rotation_bench_files.jsonl")
 RUNTIMES = ("onnxruntime", "openvino", "opencv")
 NEEDED_FROM_APPLIED = [0, 3, 2, 1]
 REVIEW = -1
@@ -94,8 +93,8 @@ class ModelKind:
     applied: bool
     resize: int = 0
     fill: tuple[int, int, int] = (0, 0, 0)
-    mean: tuple[float, float, float] = IMAGENET_MEAN
-    std: tuple[float, float, float] = IMAGENET_STD
+    mean: tuple[float, float, float] = MEAN
+    std: tuple[float, float, float] = STD
 
 
 def tinylens() -> ModelKind:
@@ -130,9 +129,7 @@ def prepare(image: Image.Image, kind: ModelKind) -> Array:
         resized = image.resize((kind.resize, kind.resize) if kind.fit == "squash" else short, Image.Resampling.BILINEAR)
         left, top = (resized.width - kind.size) // 2, (resized.height - kind.size) // 2
         square = resized.crop((left, top, left + kind.size, top + kind.size))
-    mean, std = np.array(kind.mean), np.array(kind.std)
-    pixels = (np.asarray(square, dtype=np.float32) / 255 - mean) / std
-    return pixels.astype(np.float32).transpose(2, 0, 1)[np.newaxis]
+    return normalized_batch(square, kind.mean, kind.std)
 
 
 def needed_probabilities(output: NDArray[np.floating], kind: ModelKind) -> Array:
@@ -149,6 +146,20 @@ def needed_probabilities(output: NDArray[np.floating], kind: ModelKind) -> Array
     return np.asarray(row[NEEDED_FROM_APPLIED] if kind.applied else row, dtype=np.float32)
 
 
+def check_listed(path: Path, table: Path) -> str:
+    """The file's SHA-256, or a refusal where the table does not say where a file with that hash came from."""
+    if not path.is_file():
+        raise StepError(f"there is no file at {path}")
+    digest = sha256_of(path)
+    try:
+        listed = {json.loads(line)["sha256"] for line in table.read_text(encoding="utf-8").splitlines()}
+    except (ValueError, KeyError, TypeError) as error:
+        raise StepError(f"{table} holds a line that is not a file entry: {error}") from error
+    if digest not in listed:
+        raise StepError(f"{table} does not list {path}. Add its source, revision, name, and SHA-256: {digest}")
+    return digest
+
+
 def load_runtime(name: str) -> object:
     """Import a runtime here, since the project depends on neither ONNX Runtime nor OpenVINO."""
     module = "cv2" if name == "opencv" else name
@@ -162,8 +173,6 @@ def load_runtime(name: str) -> object:
 
 def load_model(path: Path, runtime: str, threads: int) -> Infer:
     """Load a model file for the CPU with a fixed thread count. The answer is its first output."""
-    if not path.is_file():
-        raise StepError(f"there is no model file at {path}")
     loaders = {"onnxruntime": load_onnxruntime, "openvino": load_openvino, "opencv": load_opencv}
     module = load_runtime(runtime)
     try:
@@ -190,9 +199,7 @@ def load_onnxruntime(runtime, path: Path, threads: int) -> Infer:
 
 
 def load_openvino(runtime, path: Path, threads: int) -> Infer:
-    core = runtime.Core()
-    compiled = core.compile_model(core.read_model(str(path)), "CPU", {"INFERENCE_NUM_THREADS": threads})
-    return lambda batch: np.array(compiled.create_infer_request().infer([batch])[0])
+    return compile_openvino(runtime, path, {"INFERENCE_NUM_THREADS": threads})
 
 
 def load_opencv(runtime, path: Path, threads: int) -> Infer:
@@ -255,7 +262,7 @@ def answer_photos(
             image = decode_rgb(content)
         except (OSError, ValueError, Image.DecompressionBombError) as error:
             raise AssetSkippedError("undecodable photo") from error
-        answers = np.stack([answer(image), *(answer(image.transpose(CLOCKWISE[turn])) for turn in (90, 180, 270))])
+        answers = np.stack([answer(view) for view in turned(image)])
         replace_file(path_of(photo.image_id), lambda path: save_array(path, answers))
 
     waiting = [photo for photo in photos if not path_of(photo.image_id).is_file()]
@@ -460,7 +467,8 @@ def named_photos(lines: Iterable[str], photos: Sequence[Photo]) -> set[str]:
 
     One Flickr photo can sit in several datasets, so its Flickr ID finds it where another dataset names it.
     A manifest gives the photo's page, or its image file, whose name opens with the same ID.
-    A row the manifest marks as not used in training is passed over.
+    A row can also name the photo it `replaces`, which trained the weights that the released model started from.
+    A row the manifest marks as not used in training counts only for the photo it replaces.
     """
     listed = {photo.image_id for photo in photos}
     flickr = {found[1]: photo.image_id for photo in photos if (found := FLICKR_ID.search(photo.source))}
@@ -468,6 +476,9 @@ def named_photos(lines: Iterable[str], photos: Sequence[Photo]) -> set[str]:
     for line in lines:
         try:
             row = json.loads(line)
+            replaced = (row.get("replaces") or "").rpartition(":")[2]
+            if replaced in listed:
+                named.add(replaced)
             if not row.get("used_in_training", True):
                 continue
             image_id = (row.get("locator") or {}).get("openimages_id")
@@ -488,8 +499,8 @@ def runs_dir(args: argparse.Namespace) -> Path:
 def run_predict(args: argparse.Namespace) -> None:
     kind = KINDS[args.kind]
     photos = tested_photos(read_photos(args.photos), args.seed)[: args.limit]
+    settings = {"kind": args.kind, "runtime": args.runtime, "sha256": check_listed(args.model, args.files)}
     infer = load_model(args.model, args.runtime, args.threads)
-    settings = {"kind": args.kind, "runtime": args.runtime, "sha256": sha256_of(args.model)}
     claim_run(runs_dir(args) / args.run_name, settings | {"input": "thumbnail" if args.thumbnail else "photo"})
 
     def answer(image: Image.Image) -> Array:
@@ -535,6 +546,7 @@ def run_seen(args: argparse.Namespace) -> None:
     photos = tested_photos(read_photos(args.photos), args.seed)
     named: set[str] = set()
     for path in args.manifest:
+        check_listed(path, args.files)
         opener = gzip.open if path.suffix == ".gz" else open
         with opener(path, "rt", encoding="utf-8") as lines:
             named |= named_photos(lines, photos)
@@ -578,6 +590,7 @@ def median_milliseconds[Given, Made](work: Callable[[Given], Made], items: Seque
 def run_time(args: argparse.Namespace) -> None:
     """Time decoding and resizing one photo, and one run of the model on it, each as the median over the photos."""
     kind = KINDS[args.kind]
+    check_listed(args.model, args.files)
     photos = tested_photos(read_photos(args.photos), args.seed)[: args.limit]
     with httpx.Client(timeout=60.0, transport=httpx.HTTPTransport(retries=3)) as http:
         images = [fetch_photo(http, photo, args.cache_dir / "photos") for photo in photos]
@@ -616,7 +629,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     named = argparse.ArgumentParser(add_help=False)
     named.add_argument("--run", dest="run_name", type=run_name, required=True, help="the name of the run to write")
-    model = argparse.ArgumentParser(add_help=False)
+    sourced = argparse.ArgumentParser(add_help=False)
+    sourced.add_argument(
+        "--files", type=Path, default=FILES, help="the table of known downloads, by SHA-256 (default %(default)s)"
+    )
+    model = argparse.ArgumentParser(add_help=False, parents=[sourced])
     model.add_argument("--kind", choices=KINDS, required=True, help="how the model takes a picture and answers")
     model.add_argument("--model", type=Path, required=True, help="the model file, an .onnx or an OpenVINO .xml")
     model.add_argument("--runtime", choices=RUNTIMES, default=RUNTIMES[0], help="what runs it (default %(default)s)")
@@ -638,7 +655,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     clip.set_defaults(run=run_clip)
 
-    seen = commands.add_parser("seen", parents=[listing], help="list the photos a training manifest names")
+    seen = commands.add_parser("seen", parents=[listing, sourced], help="list the photos a training manifest names")
     seen.add_argument("manifest", type=Path, nargs="+", help="JSON Lines files, plain or .gz")
     seen.add_argument("--out", type=Path, required=True, help="write the photo ids here, one a line")
     seen.set_defaults(run=run_seen)

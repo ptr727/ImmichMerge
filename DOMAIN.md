@@ -18,6 +18,7 @@ The [architecture document][architecture] is the specification, and it holds the
   - [The Detector](#the-detector)
   - [A Classifier Trained on Public Photos](#a-classifier-trained-on-public-photos)
   - [Ready-Made Rotation Models](#ready-made-rotation-models)
+  - [A Test Before Replacing Local Training](#a-test-before-replacing-local-training)
   - [Limits of the Orientation Research](#limits-of-the-orientation-research)
 - [Finding Duplicate Photos](#finding-duplicate-photos)
   - [What Counts as a Copy](#what-counts-as-a-copy)
@@ -206,13 +207,15 @@ The bar for shipping one was fixed before the test, so the result could not move
 
 ### Ready-Made Rotation Models
 
-**Question:** can a published rotation model replace a classifier the project trains and keeps up to date?
+**Question:** does a published rotation model do better than shipping a classifier trained on public photos?
 
 Tested on 2026-12-22, for [issue 311][issue-311].
+It does not answer whether such a model beats what the tool does today, which is to train a classifier on the user's own library.
 A rotation model reads the picture itself, so one model serves every install, whatever CLIP model Immich runs.
 The cost is a fetch and a model run for every photo, where the classifier's first stage reads vectors Immich already stores.
 
 These models were run from their published ONNX files, on the CPU.
+`scripts/rotation_bench_files.jsonl` records the source, revision, name, and SHA-256 of every model file and training list used.
 
 | Model | License of the weights | Training photos | File |
 | --- | --- | --- | --- |
@@ -225,57 +228,76 @@ These models were run from their published ONNX files, on the CPU.
 
 - **Every one of these licenses allows shipping the weights**, as long as the license text and any notice go with them.
 - **The training photos differ more than the licenses do.**
-  Most COCO photos forbid commercial use or changes, and whether that reaches a trained model is unsettled.
+  In COCO's own [list of its 2017 test photos][coco-list-link], 30,437 of 40,670 carry a license that forbids commercial use or changes.
+  Whether such a license reaches a trained model is unsettled.
   TinyLens has to credit the manga set it used.
+- **RightWayUp and TinyLens both start from Meta's [DINOv2][dinov2-link] weights, under Apache-2.0.**
+  Both projects' model cards name weights trained on LVD-142M, the training set that Meta's model card gives.
+  RightWayUp's cards add that the set was curated from crawled web data, and that Meta does not warrant the rights to it.
 - **Only RightWayUp publishes the list of its training photos.**
-  It names 283 of the photos tested here, so the results below leave those out for every method.
+  The results below leave out 333 tested photos for every method: 283 it lists as trained on, and 50 it lists as replaced.
+  A replaced photo trained the earlier weights that the released model started from.
 
-The test photos are the ones the classifiers were scored on: 775 held out as upright, and 1,917 recorded as needing a turn.
-"Turned copies" are the upright photos at all four quarter turns.
+The test photos are the ones the public-photo classifiers were scored on: 725 held out as upright, and 1,917 recorded as needing a turn.
+"Turned copies" are the upright photos turned 90, 180, and 270 degrees on purpose.
 "One look" takes the model's answer for the photo as stored, and "four looks" compares all four quarter turns.
 The RightWayUp and TinyLens Base scores are from 8-bit files, and the rest are from full-precision files.
 
 | Method | Turned copies, right turn | Upright, turn proposed | Needing a turn, recorded turn proposed |
 | --- | --- | --- | --- |
-| Classifier for `ViT-B-32__openai`, both stages | 76.3% | 5.5% | 55.7% |
-| Classifier for `ViT-B-16-SigLIP2__webli`, both stages | 78.7% | 5.8% | 45.8% |
-| Classifier for `ViT-SO400M-16-SigLIP2-384__webli`, both stages | 79.7% | 5.3% | 43.7% |
+| Trained on public photos, `ViT-B-32__openai`, both stages | 76.6% | 5.2% | 55.7% |
+| Trained on public photos, `ViT-B-32__openai`, four looks, no first stage | 90.6% | 9.4% | 66.9% |
+| Trained on public photos, `ViT-B-16-SigLIP2__webli`, both stages | 78.7% | 5.7% | 45.8% |
+| Trained on public photos, `ViT-B-16-SigLIP2__webli`, four looks, no first stage | 90.3% | 9.7% | 56.9% |
+| Trained on public photos, `ViT-SO400M-16-SigLIP2-384__webli`, both stages | 80.6% | 5.0% | 43.7% |
+| Trained on public photos, `ViT-SO400M-16-SigLIP2-384__webli`, four looks, no first stage | 91.7% | 8.3% | 55.9% |
+| **RightWayUp Fast, one look at the thumbnail, by OpenCV** | 94.6% | 5.1% | 83.6% |
 | RightWayUp Fast, one look | 94.5% | 4.3% | 83.8% |
 | RightWayUp Fast, four looks | 94.8% | 5.2% | 84.7% |
-| RightWayUp Fast, one look at the thumbnail, by OpenCV | 94.6% | 5.0% | 83.6% |
 | RightWayUp Max, one look | 96.5% | 3.0% | 86.7% |
-| TinyLens Small, one look | 92.0% | 8.1% | 73.7% |
-| TinyLens Small, four looks | 93.0% | 7.0% | 74.2% |
-| TinyLens Base, one look | 93.1% | 6.5% | 75.1% |
-| DuarteBarbosa v2, one look | 91.3% | 8.9% | 78.3% |
-| DuarteBarbosa v2, four looks | 92.3% | 7.7% | 78.0% |
-| PaddleOCR, one look | 63.6% | 32.8% | 49.2% |
+| TinyLens Small, one look | 92.1% | 8.0% | 73.7% |
+| TinyLens Small, four looks | 93.1% | 6.9% | 74.2% |
+| TinyLens Base, one look | 93.4% | 6.2% | 75.1% |
+| DuarteBarbosa v2, one look | 91.3% | 8.8% | 78.3% |
+| DuarteBarbosa v2, four looks | 92.1% | 7.9% | 78.0% |
+| PaddleOCR, one look | 63.2% | 32.7% | 49.2% |
 
-- **One look by a photo model finds many more turned photos than both stages of the classifier.**
-  The first stage loses the photo before the second stage can compare its turns.
-- **Only RightWayUp Fast and Max also proposed fewer turns on upright photos.**
-  For RightWayUp Fast that gain is about 1 point, which 775 photos cannot confirm.
+The bold row is the setup recommended below.
+
+- **None of these rows is the tool as it runs today.**
+  No classifier trained on public photos ships, and every scan trains on the user's own library.
+  For local training, only the figures under [The Detector](#the-detector) exist, such as 98.5% for the right turn from all four turns.
+  Those cover one library, one CLIP model, and photos turned on purpose, so they are not comparable with this table.
+- **One look by a photo model finds many more turned photos than a classifier trained on public photos.**
+  Most of the gap is the classifier's own answers, since four looks with no first stage still give only 56% to 67% the recorded turn.
+  The first stage then loses another 11 to 12 points.
+- **The recommended setup shows no gain on upright photos.**
+  It proposes a turn on 5.1% of them, against 5.0% to 5.7% for the classifiers with both stages.
+  RightWayUp Max was the lowest, at 3.0%.
 - **Four looks add little to a rotation model**, so its cost is one run for each photo.
 - **The small stored thumbnail is enough.**
   RightWayUp Fast, TinyLens Small, and DuarteBarbosa v2 each scored within 1 point of their result on the larger photo.
 - **PaddleOCR reads documents, not photos**, as its description says.
 
-Combinations were scored on the same photos, with one look by each model.
+Combinations were scored on the same photos, with one look at the thumbnail by each model.
+RightWayUp Fast ran by OpenCV here, as recommended.
 A pair proposes a turn where both models name the same one, and sends a disagreement to review.
 
 | Combination | Upright, turn proposed | Upright, sent to review | Needing a turn, recorded turn proposed | Needing a turn, sent to review |
 | --- | --- | --- | --- | --- |
-| DuarteBarbosa v2 and TinyLens Small | 3.9% | 7.1% | 69.0% | 19.3% |
-| DuarteBarbosa v2 and RightWayUp Fast | 2.3% | 7.7% | 74.5% | 16.2% |
-| `ViT-B-32__openai` first stage, then RightWayUp Fast | 2.5% | none | 65.5% | none |
-| `ViT-SO400M-16-SigLIP2-384__webli` first stage, then RightWayUp Fast | 2.2% | none | 56.6% | none |
+| DuarteBarbosa v2 and TinyLens Small | 3.7% | 7.6% | 67.7% | 20.9% |
+| DuarteBarbosa v2 and RightWayUp Fast | 2.6% | 8.1% | 73.8% | 17.6% |
+| Public-photo `ViT-B-32__openai` first stage, then RightWayUp Fast | 2.5% | none | 65.2% | none |
+| Public-photo `ViT-B-16-SigLIP2__webli` first stage, then RightWayUp Fast | 2.6% | none | 57.7% | none |
+| Public-photo `ViT-SO400M-16-SigLIP2-384__webli` first stage, then RightWayUp Fast | 2.2% | none | 56.4% | none |
 
 - **Two models that agree are wrong less often.**
-  The price is a second model run, and a review queue of about 7% of the upright photos.
-- **The classifier as a first pass saves model runs and loses turned photos.**
+  The price is a second model run, and a review queue of about 8% of the upright photos.
+- **A public-photo classifier as a first pass saves model runs and loses turned photos.**
   It passes only 65% to 75% of the photos recorded as needing a turn.
 
 Cost was timed on one amd64 server CPU, as the median over 40 photos, without reading the photo.
+**These times are rough**, since the server was not idle: its load average was 9 to 12.
 
 | Model | Runtime | One thread | Four threads |
 | --- | --- | --- | --- |
@@ -290,16 +312,51 @@ Cost was timed on one amd64 server CPU, as the median over 40 photos, without re
 | PaddleOCR | OpenCV | 5 ms | 3 ms |
 
 - **The image needs no new runtime.**
-  OpenCV is already in it for both platforms, and it ran RightWayUp Fast from the 24 MB file with matching scores.
+  OpenCV is already in it for both platforms, and it runs RightWayUp Fast from the 24 MB file.
+  On the thumbnail, its three scores were within 0.4 points of ONNX Runtime's.
 - ONNX Runtime would add about 75 MB to the image, and OpenVINO about 180 MB.
 - Both publish wheels for amd64 and arm64 on Python 3.14.
-- At one thread, RightWayUp Fast takes about 1.8 hours of model time for 100,000 photos.
+- At one thread, RightWayUp Fast takes roughly 1.8 hours of model time for 100,000 photos.
 
-**Recommendation:** replace the classifier with RightWayUp Fast, with one look at the stored thumbnail, run by OpenCV.
-Of the models under 100 MB, it found the most turned photos and proposed the fewest turns on upright ones.
-It also ends the work of training a classifier for each CLIP model and revision.
-Two checks come before adopting it: a read-only test on a copy of a real library, and a timing on arm64.
-The maintainer has not decided yet, and [issue 227][issue-227] stays open until then.
+**Recommendation:** prefer RightWayUp Fast to shipping a classifier trained on public photos.
+Use one look at the stored thumbnail, run by OpenCV.
+It gave 84% of the photos needing a turn the recorded one, against 44% to 56%.
+It proposed a turn on about the same share of upright photos.
+One file would serve every CLIP model and revision.
+
+**Do not replace local training on this evidence.**
+The test below decides that, and the maintainer decides what becomes of [issue 227][issue-227].
+
+### A Test Before Replacing Local Training
+
+**Question:** does RightWayUp Fast match the classifier a scan trains on the user's own library?
+
+This test has not run, and it needs the maintainer's approval.
+The bar is a proposal, to settle before the test so that the result cannot move it.
+
+- **Photos.** Use at least 1,000 photos of one real library, read-only and on a copy, that the local classifier did not train on.
+  Score each one as stored, and turned 90, 180, and 270 degrees on purpose.
+  Score photos already known to be sideways apart from those, where the library has any.
+- **Methods.** Score both on the same photos, each as it would run.
+  One is the classifier trained on that library, with both stages.
+  The other is RightWayUp Fast, with one look at the stored thumbnail, by OpenCV.
+- **Measures.** Report the right turn over all four turns, where the classifier compares four looks and the model takes one.
+  Report the turned copies caught and the upright photos made candidates, both at the 0.25 threshold.
+  Report the upright photos given a turn, and the time for one photo at one thread on an arm64 machine.
+
+The first three limits come from the match bar settled on [issue 227][issue-227], and the last two are new.
+That bar's 40% floor on the right turn from one image still holds, for both methods.
+
+| Measure for RightWayUp Fast | Limit |
+| --- | --- |
+| Right turn chosen | At most 2 points below the local classifier |
+| Turned copies caught | At most 5 points below the local classifier |
+| Upright photos made candidates | At most 8% |
+| Upright photos given a turn | At most 1 point above the local classifier |
+| Time on arm64 | 100,000 photos within 24 hours at one thread, or about 860 ms each, reading included |
+
+Within every limit, replacing local training is worth deciding on.
+Outside any limit, local training stays.
 
 ### Limits of the Orientation Research
 
@@ -309,11 +366,14 @@ The maintainer has not decided yet, and [issue 227][issue-227] stays open until 
 - The library test used only photos turned on purpose, so accuracy on a library's own sideways photos is unknown.
 - It covered one CLIP model on one library.
 - The ready-made rotation models were tested on public photos only, with no photo from a real library.
-- They learned from photos of the same kind as the test photos, so a family library can score lower.
+- The photo models learned from photos of the same kind as the test photos, so a family library can score lower.
   The authors of RightWayUp also tuned and tested on photos from the same Open Images sets.
-- Where TinyLens Small and DuarteBarbosa v2 agree, 12.5% of the photos recorded as needing a turn go against the record.
-  A look at 96 of those found many recorded turns that seem wrong, so every method is understated.
-- The model timings are from one shared amd64 server, and arm64 was not timed.
+- **Overlap with training photos could be checked only for RightWayUp**, and not fully there.
+  TinyLens, DuarteBarbosa v2, and PaddleOCR publish no list, so their scores can include photos they trained on.
+  RightWayUp replaced 194,297 photos of the PASS set, and names them only by a hash that could not be traced to a photo here.
+- TinyLens Small and DuarteBarbosa v2, with four looks each, agree against the record on 239 of the 1,917 photos needing a turn.
+  A look at 96 such photos, picked before any were left out, found many recorded turns that seem wrong, so every method is understated.
+- The model timings are rough and from one amd64 server, and arm64 was not timed.
 
 The architecture document's [CLIP Detector][architecture-clip] and [Shipped Classifiers][architecture-shipped] hold the full method and results.
 
@@ -492,7 +552,7 @@ No result from these pairs is recorded yet.
 - Do the simple checks and a model catch more copies together than either does alone? See [issue 336][issue-336].
 - Does alignment confirm copies reliably on pairs it did not label?
 - Does a classifier trained on public photos match one trained on a user's library? See [issue 227][issue-227].
-- Does RightWayUp Fast do as well on a real library, and how fast is it on arm64? See [issue 311][issue-311].
+- Does RightWayUp Fast match local training on one real library, and how fast is it on arm64? See [the test](#a-test-before-replacing-local-training).
 
 ## Repeating the Experiments
 
@@ -521,6 +581,7 @@ Keep a result that a later one replaces, and say what replaced it.
 
 <!-- External -->
 
+[coco-list-link]: http://images.cocodataset.org/annotations/image_info_test2017.zip
 [deduper-link]: https://github.com/RazgrizHsu/immich-deduper
 [dinov2-link]: https://github.com/facebookresearch/dinov2
 [duarte-link]: https://huggingface.co/DuarteBarbosa/deep-image-orientation-detection

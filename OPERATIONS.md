@@ -198,11 +198,12 @@ Check those in Immich before merging them again.
   It names the model's way of taking a picture with `--kind`, the file with `--model`, and the folder of answers with `--run`.
   A run refuses a second model file, runtime, or picture size, and a stopped one resumes.
   Download each model file by hand, as an ONNX file or an OpenVINO `.xml`.
+  `scripts/rotation_bench_files.jsonl` lists the known downloads by SHA-256, so add a row with its source for a new one.
   `--runtime` picks ONNX Runtime, OpenVINO, or OpenCV, and only the last is a dependency of the project.
   OpenCV uses one network for every photo, so it answers one photo at a time.
   `clip` turns the encodes `scripts/turn_classifier.py encode` kept into the same answers, with no service.
   `report` scores the runs, `--pair` compares two of them, and `--first` names the one that picks the candidates.
-  `seen` reads the training manifests a model publishes and lists the tested photos they name, for `report --exclude`.
+  `seen` reads the training manifests a model publishes and lists the tested photos they name or replaced, for `report --exclude`.
   `time` times a model on the CPU at each thread count, so run it on an idle machine.
   It calls no Immich server, and its photos and answers stay in a cache outside the repository.
 - **`tests/stub_server.py`** serves the stub Immich and the app, for the browser specs and manual review.
@@ -260,7 +261,8 @@ Each untrusted input below names the check it gets where it enters, or says it g
 - **A model file given to `scripts/duplicate_bench.py --model` is an untrusted download.**
   OpenVINO parses it, with no hash or other check of its own.
 - **A model file and a training manifest given to `scripts/rotation_bench.py` are untrusted downloads.**
-  The chosen runtime parses the model file, with no hash or other check of its own.
+  A file whose SHA-256 is not in `scripts/rotation_bench_files.jsonl` is refused before anything parses it.
+  An OpenVINO `.xml` keeps its weights in a `.bin` file beside it, which that check does not cover.
   An answer that is not the expected numbers ends the run.
   A manifest line that is not a JSON row stops the command, and only photo ids on the list are taken from it.
 
