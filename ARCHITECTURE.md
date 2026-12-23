@@ -200,7 +200,7 @@ Ideas worth borrowing are the audit log and backup discipline of Face Workbench,
   The build stages are a Node frontend stage and a Python builder stage on the build platform, then a slim final stage.
 - **The Dockerfile sets the toolchain versions.**
   Dependabot's Docker updates rewrite only the Dockerfile, so its uv version, Python image, and Node major are the ones that count.
-  `frontend/e2e/run.sh` repeats the uv version and the Python image, and the pull request workflow repeats the Node major.
+  `frontend/e2e/run.sh` repeats the uv version and the Python image, and the frontend test workflow repeats the Node major.
   `.python-version`, the `requires-python` floor, and the workflows' `python-versions` repeat the Python minor, the line the tests run on.
   `tests/test_image_build.py` fails when a copy disagrees with the Dockerfile.
 - **Settings and state live in `/config`.**
