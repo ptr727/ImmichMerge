@@ -75,6 +75,7 @@ THUMBNAIL_QUALITY = 80
 DEFAULT_WORKERS = 4
 DEFAULT_THREADS = 4
 WARM_UP = 5
+FLICKR_ID = re.compile(r"/(\d+)(?:/?|_\w+\.\w+)$")
 
 
 @dataclass(frozen=True)
@@ -458,10 +459,11 @@ def named_photos(lines: Iterable[str], photos: Sequence[Photo]) -> set[str]:
     """The listed photos a training manifest names, by Open Images ID or by Flickr photo ID.
 
     One Flickr photo can sit in several datasets, so its Flickr ID finds it where another dataset names it.
+    A manifest gives the photo's page, or its image file, whose name opens with the same ID.
     A row the manifest marks as not used in training is passed over.
     """
     listed = {photo.image_id for photo in photos}
-    flickr = {found[1]: photo.image_id for photo in photos if (found := re.search(r"/(\d+)/?$", photo.source))}
+    flickr = {found[1]: photo.image_id for photo in photos if (found := FLICKR_ID.search(photo.source))}
     named: set[str] = set()
     for line in lines:
         try:
@@ -474,7 +476,7 @@ def named_photos(lines: Iterable[str], photos: Sequence[Photo]) -> set[str]:
             raise StepError(f"the manifest holds a line that is not a row: {error}") from error
         if image_id in listed:
             named.add(image_id)
-        if (found := re.search(r"/(\d+)/?$", source)) and found[1] in flickr:
+        if (found := FLICKR_ID.search(source)) and found[1] in flickr:
             named.add(flickr[found[1]])
     return named
 

@@ -276,14 +276,16 @@ def test_a_manifest_names_a_photo_by_either_id(bench: ModuleType) -> None:
         photo(bench, "aa", source="https://www.flickr.com/photos/someone/111"),
         photo(bench, "bb", source="https://www.flickr.com/photos/someone/222"),
         photo(bench, "cc", source="https://www.flickr.com/photos/someone/333"),
+        photo(bench, "ee", source="https://www.flickr.com/photos/someone/444"),
     ]
     rows = [
         {"locator": {"openimages_id": "aa"}},
         {"locator": None, "attribution": {"source_url": "https://www.flickr.com/photos/other-name/222/"}},
         {"used_in_training": False, "locator": {"openimages_id": "cc"}},
         {"locator": {"openimages_id": "dd"}, "attribution": {}},
+        {"attribution": {"source_url": "https://live.example/333/444_0ab1_b.jpg"}},
     ]
-    assert bench.named_photos([json.dumps(row) for row in rows], photos) == {"aa", "bb"}
+    assert bench.named_photos([json.dumps(row) for row in rows], photos) == {"aa", "bb", "ee"}
     with pytest.raises(bench.StepError, match="not a row"):
         bench.named_photos(["[1]"], photos)
 
