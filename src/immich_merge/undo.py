@@ -510,14 +510,11 @@ def _reached(results: dict[str, Any]) -> set[str]:
     }
 
 
-def merged_later(merges: Iterable[state.LaterMerge], existing: Collection[str] = ()) -> frozenset[str]:
-    """The faces that later merges put on the anchor, or tried to.
-
-    A person in `existing` is still in Immich, so no merge took its faces, and they are left out.
-    """
+def merged_later(merges: Iterable[state.LaterMerge]) -> frozenset[str]:
+    """The faces that later merges put on the anchor."""
     faces: set[str] = set()
     for merge in merges:
-        done = _reached(merge.results) - set(existing)
+        done = _reached(merge.results)
         for person in merge.payload.get("people", []):
             if person["id"] in done:
                 faces.update(person.get("face_ids", []))
@@ -562,9 +559,8 @@ def _landed_unrecorded(
     A group is sent one face at a time, and a face follows only once the one before it was answered.
     So one that is `there` shows that those sent before it in its own group landed.
     A face of one group proves nothing about another, since each went out in a run of its own.
-    A merge moves only faces that are not on the anchor as it starts.
-    So one that ran after the group's run, and sent one of its faces, shows that the face had left the anchor.
-    That stays true where the merge failed or was undone, and a merge from before that run shows nothing.
+    A merge that put a face on the anchor after the run that sent it shows that the face had left the anchor.
+    That stays true once the merge is undone, and a merge from before that run shows nothing.
     """
     landed: set[str] = set()
     for sent in groups:
@@ -594,7 +590,6 @@ def classify(
     Every other face is skipped with the reason the re-read gives.
     A face the re-read cannot place is never restored.
     A face that one of the `later` merges put on the anchor is that merge's until it is undone, and is `moved_since`.
-    A person of such a merge whose id still exists was never merged, so that merge has no claim on its faces.
     The fields such a merge found empty or hid are not this undo's to clear either.
     Where `earlier` undo runs exist, the plan holds only what they left.
     A person they recreated is reused, whatever its name is now.
@@ -614,13 +609,12 @@ def classify(
     face_ids = [face for person in recorded_people if person["id"] in done for face in person.get("face_ids", [])]
     face_ids += [face["id"] for face in recorded_faces if face["id"] in done]
     whole = [anchor_id, *(person.new_id for person in earlier.people.values()), *earlier.holdings]
-    person_ids += [person["id"] for merge in later for person in merge.payload.get("people", [])]
     view = workbench.merge_view([*whole, *person_ids], face_ids, every_face_of=whole)
     anchor = view.people.get(anchor_id)
     if anchor is None:
         raise RunRefused(409, "The anchor person no longer exists in Immich, so nothing can be moved back from it")
     on_anchor = set(anchor.face_ids)
-    theirs = merged_later((merge for merge in later if not merge.undone), view.people)
+    theirs = merged_later(merge for merge in later if not merge.undone)
 
     def skip_reason(face_id: str, *, loose: bool) -> str:
         if face_id in on_anchor:

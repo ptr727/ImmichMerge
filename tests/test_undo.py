@@ -2548,38 +2548,6 @@ def test_an_undo_releases_a_face_immich_assigned_again_after_the_later_merge_was
     assert (document["skipped"], owners[face]) == ([], None)
 
 
-def failed_later_merge(undoer: Undoer, sources: list[str], face: str) -> Doc:
-    """Move the face to another person, whose merge Immich then refuses, and put the face back on the anchor."""
-    other = other_person(undoer, *sources)
-    undoer.library.face_person[face] = other
-    undoer.stub.merge_fail_ids = {other}
-    later = undoer.run([other])
-    assert [item["id"] for item in later["failed"]] == [other] and other in undoer.library.people
-    undoer.library.face_person[face] = undoer.anchor
-    return later
-
-
-def test_a_later_merge_that_failed_has_no_claim_on_the_faces_of_a_person_it_left(undoer: Undoer) -> None:
-    merge, sources = undoer.merged(1, 0)
-    face = undoer.faces[sources[0]][0]
-    later = failed_later_merge(undoer, sources, face)
-    undoer.undo(later)
-    assert undoer.library.face_person[face] == undoer.anchor and undo_marks(undoer, later) == (None, None)
-    document = undoer.undo(merge)
-    assert document["skipped"] == []
-    assert undoer.library.face_person[face] == document["restored"][0]["new_id"]
-
-
-def test_a_failed_merge_after_a_cut_off_run_still_shows_that_its_face_landed(undoer: Undoer) -> None:
-    merge, sources = undoer.merged(1, 0)
-    face = undoer.faces[sources[0]][0]
-    killed(undoer, merge, moves_face, landed=True)
-    failed_later_merge(undoer, sources, face)
-    document = undoer.undo(merge)
-    assert undoer.library.face_person[face] == undoer.anchor
-    assert document["skipped"] == [{"id": face, "kind": "face", "person_id": sources[0], "reason": "moved_since"}]
-
-
 @pytest.mark.usefixtures("single")
 def test_a_face_belongs_to_a_later_merge_until_its_undo_ends_with_the_face_left(undoer: Undoer) -> None:
     library = undoer.library
