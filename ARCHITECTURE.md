@@ -488,13 +488,17 @@ The Groups page sends the cap its group was found at.
 The `merge` and `undo_merge` records are written in the transaction that adds the run's journal row, before the first write to Immich.
 The evidence is read before that, and a read that fails refuses the merge or the dismissal with 502.
 `ended` is written with the run's outcome, by the startup sweep for a run cut off by a restart.
-`not_landed` lists `{id, kind, why}` once for each person and face whose decision the run left undone, or cannot tell.
+`not_landed` lists `{id, kind, why, reason}` once for each person and face whose decision the run left undone, or cannot tell.
 `why` is `failed`, `unverified` for a call whose result could not be read, `not_attempted`, `skipped`, `in_flight`, `unsent`, or `held`.
 `held` is a loose face left on the holding person of an undo, unless the run knows that person is gone.
 Where two apply, the first in this order stands, with `unverified` in the place of `failed`.
+`reason` is the code the run gave for the item, such as `stopped` or `moved_since`, and null where it gave none.
+The text of an error is not recorded here, as it can hold a name.
+On a resumed undo, `moved_since` can also be a face that an earlier undo restored and that was moved again since.
 A person is listed by the id it was merged under, also where the undo failed on the one it recreated.
 A face that belonged to a merged person is listed by itself, as an undo moves each face back by itself.
-A person that an earlier undo restored has landed, so a resumed undo does not list it.
+An undo does not list what it skipped as `not_merged` or `already_restored`, since nothing was left to undo there.
+The first is a person or face the merge did not merge, and the second a person an earlier undo restored.
 The anchor's name, hiding, and birth date, a cover, and the holding person itself are not listed.
 So a `partial` run with an empty `not_landed` means that only such a step failed.
 A `merge` record is the decision and `ended` the result.

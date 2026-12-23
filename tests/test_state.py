@@ -941,9 +941,9 @@ def test_the_people_migration_takes_in_the_decisions_made_before_it(tmp_path: Pa
             "run_kind": "merge",
             "outcome": "partial",
             "not_landed": [
-                {"id": "p", "kind": "person", "why": "unverified"},
-                {"id": "x", "kind": "face", "why": "failed"},
-                {"id": "f", "kind": "face", "why": "not_attempted"},
+                {"id": "p", "kind": "person", "why": "unverified", "reason": None},
+                {"id": "x", "kind": "face", "why": "failed", "reason": None},
+                {"id": "f", "kind": "face", "why": "not_attempted", "reason": "stopped"},
             ],
         },
     ]
@@ -989,7 +989,7 @@ def test_a_run_records_its_decisions_and_its_end_with_its_mode_and_id(tmp_path: 
         ("merge", "page", "dry_run", journal_id),
         ("ended", None, "dry_run", journal_id),
     ]
-    missed = [{"id": "p", "kind": "person", "why": "unsent"}]
+    missed = [{"id": "p", "kind": "person", "why": "unsent", "reason": None}]
     assert found[1]["detail"] == {"run_kind": "merge", "outcome": "simulated", "not_landed": missed}
 
 

@@ -3019,7 +3019,7 @@ def test_an_undo_records_what_it_skipped_without_a_name(undoer: Undoer) -> None:
     ended = state.list_decisions(undoer.tmp_path / "cfg", 0, 100)[0][-1]
     assert ended["action"] == "ended"
     assert ended["detail"]["not_landed"] != []
-    assert all(set(each) == {"id", "kind", "why"} for each in ended["detail"]["not_landed"])
+    assert all(set(each) == {"id", "kind", "why", "reason"} for each in ended["detail"]["not_landed"])
 
 
 def test_a_refused_undo_records_nothing(undoer: Undoer) -> None:
@@ -3028,7 +3028,7 @@ def test_a_refused_undo_records_nothing(undoer: Undoer) -> None:
     assert state.list_decisions(undoer.tmp_path / "cfg", 0, 100)[1] == before
 
 
-Missed = list[tuple[str, str, str]]
+Missed = list[tuple[str, str, str, str | None]]
 
 
 def ends(undoer: Undoer) -> list[Doc]:
@@ -3052,27 +3052,27 @@ def ended_partial_merge(undoer: Undoer) -> Missed:
     sources = undoer.rich_sources(2)
     undoer.stub.merge_fail_ids = {sources[0]}
     assert undoer.run(sources, undoer.loose[:1])["outcome"] == "partial"
-    return [(sources[0], "person", "failed"), (undoer.loose[0], "face", "not_attempted")]
+    return [(sources[0], "person", "failed", None), (undoer.loose[0], "face", "not_attempted", EARLIER_FAILURE)]
 
 
 def ended_unverified_merge(undoer: Undoer) -> Missed:
     sources = undoer.rich_sources(1)
     undoer.stub.merge_anchor_result = "missing"
     undoer.run(sources)
-    return [(sources[0], "person", "unverified")]
+    return [(sources[0], "person", "unverified", None)]
 
 
 def ended_with_a_refused_holding_delete(undoer: Undoer) -> Missed:
     merge, _ = undoer.merged(1, 2)
     undoer.stub.person_fail_methods = {"DELETE"}
     assert undoer.undo(merge)["holding"]["deleted"] is False
-    return [(face, "face", "held") for face in undoer.loose[:2]]
+    return [(face, "face", "held", None) for face in undoer.loose[:2]]
 
 
 def ended_at_the_holding_delete(undoer: Undoer) -> Missed:
     merge, _ = undoer.merged(1, 2)
     assert killed(undoer, merge, deletes_person, landed=True)["holding"]["deleted"] is None
-    return [(face, "face", "held") for face in undoer.loose[:2]]
+    return [(face, "face", "held", None) for face in undoer.loose[:2]]
 
 
 def ended_with_faces_failed_and_held(undoer: Undoer) -> Missed:
@@ -3082,7 +3082,7 @@ def ended_with_faces_failed_and_held(undoer: Undoer) -> Missed:
     )
     document = undoer.undo(merge)
     assert set(document["holding"]["face_ids"]) == set(undoer.loose[:2])
-    return [(face, "face", "failed") for face in undoer.loose[:2]]
+    return [(face, "face", "failed", None) for face in undoer.loose[:2]]
 
 
 def ended_resumed(undoer: Undoer) -> Missed:
@@ -3111,10 +3111,10 @@ def ended_by_a_restart(undoer: Undoer) -> Missed:
     killed(undoer, merge, nth(moves_face, 1), landed=False)
     first, second = (undoer.faces[source] for source in sources)
     return [
-        *((face, "face", "in_flight") for face in first),
-        (sources[1], "person", "unsent"),
-        *((face, "face", "unsent") for face in second),
-        (undoer.loose[0], "face", "unsent"),
+        *((face, "face", "in_flight", None) for face in first),
+        (sources[1], "person", "unsent", None),
+        *((face, "face", "unsent", None) for face in second),
+        (undoer.loose[0], "face", "unsent", None),
     ]
 
 
@@ -3129,7 +3129,20 @@ def ended_with_an_empty_person_left(undoer: Undoer) -> Missed:
     undoer.stub.person_fail_methods = {"DELETE"}
     document = undoer.undo(merge)
     assert entry(document["failed"], "kind", "person")["id"] == document["restored"][0]["new_id"]
-    return [(sources[0], "person", "failed"), *((face, "face", "skipped") for face in undoer.faces[sources[0]])]
+    moved = ((face, "face", "skipped", "moved_since") for face in undoer.faces[sources[0]])
+    return [(sources[0], "person", "failed", None), *moved]
+
+
+def ended_with_items_the_merge_never_merged(undoer: Undoer) -> Missed:
+    sources = undoer.rich_sources(2)
+    undoer.stub.merge_fail_ids = {sources[1]}
+    merge = undoer.run(sources, undoer.loose[:1])
+    moved = undoer.faces[sources[0]][0]
+    undoer.library.face_person[moved] = other_person(undoer, *sources)
+    document = undoer.undo(merge)
+    reasons = {each["id"]: each["reason"] for each in document["skipped"]}
+    assert reasons == {sources[1]: "not_merged", undoer.loose[0]: "not_merged", moved: "moved_since"}
+    return [(moved, "face", "skipped", "moved_since")]
 
 
 @pytest.mark.parametrize(
@@ -3144,6 +3157,7 @@ def ended_with_an_empty_person_left(undoer: Undoer) -> Missed:
         ended_with_a_failed_anchor_step,
         ended_by_a_restart,
         ended_with_an_empty_person_left,
+        ended_with_items_the_merge_never_merged,
     ],
 )
 def test_a_run_ends_with_each_item_left_undone_once_live_and_taken_in(
@@ -3151,7 +3165,7 @@ def test_a_run_ends_with_each_item_left_undone_once_live_and_taken_in(
 ) -> None:
     expected = scenario(undoer)
     live = ends(undoer)
-    shown = [(each["id"], each["kind"], each["why"]) for each in live[-1]["detail"]["not_landed"]]
-    assert sorted(shown) == sorted(expected)
+    shown = [tuple(each[key] for key in ("id", "kind", "why", "reason")) for each in live[-1]["detail"]["not_landed"]]
+    assert sorted(shown, key=str) == sorted(expected, key=str)
     assert len(live) == len(undoer.rows())
     assert taken_in_again(undoer) == live
