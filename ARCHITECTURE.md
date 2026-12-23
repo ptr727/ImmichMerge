@@ -1609,12 +1609,14 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
 7. **The anchor comes last.**
    Its cover is restored only where the undo moved the cover face away.
    Immich picks a random replacement when a cover face moves away.
-   The status is `unchanged` where the starting cover face is not one the undo moved.
+   The status is `unchanged` where the starting cover face is not one the undo moved, or the cover is the recorded one already.
    A cover the user picks during the run, when the starting cover was a face the undo moves back, is overwritten.
    That cannot be told apart from Immich's own replacement.
    Otherwise the cover goes to the cover the merge recorded, if that face is still on the anchor.
    That uses `PATCH featureFaceAssetId` and a re-read, and the write is settled as soon as it is verified.
    With the recorded face not on the anchor the cover is left and the status is `not_restored`.
+   A resume can also find that an earlier run moved the cover, and that the anchor shows another cover than that run left.
+   It leaves that cover, with the status `changed_since` or `maybe_moved` (Resuming, below).
    A merge that named or hid the anchor is reversed by the same step, from the merge's `anchor_update`, and only for what the run set.
    An update Immich refused, dropped, or never sent set nothing.
    One that is `unverified`, or `pending` with the anchor in `in_flight`, counts as set for the fields it carried, and the current values decide.
@@ -1623,6 +1625,14 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    The hidden flag goes back to `false`, its value when the update was sent.
    That happens only where the anchor is hidden now and the run sent the flag.
    A name changed since is `changed_since` and a flag changed since is `unchanged`, and neither is written.
+   A field that a later live merge into the same anchor set is that merge's, as a face is.
+   That merge's journal records the anchor as it began.
+   So a name or birth date that was empty then, or a flag that was off, was not left by this merge.
+   A value there now is kept, whether the later merge sent it, copied it, or the user set it since.
+   A later merge that was asked to hide an anchor already hidden sent nothing, but it wants the anchor hidden too.
+   While a later merge that hid the anchor or was asked to is not undone, the flag stays, with the status `later_merge`.
+   So undo such merges newest first to get the anchor back.
+   Undoing the older one first leaves the anchor hidden, since the newer one sent no flag to reverse.
    The report's `hidden` status uses the same words as the others.
    A merge copies only the first merged person's name, and the first birth date, onto an anchor that has none.
    The undo therefore clears the anchor's name or birth date only in one case.
@@ -1671,19 +1681,22 @@ Such a person is listed as `already_restored`.
   That person takes the rest of the faces, and nothing is created.
   It keeps the name and fields it has now, so a rename made meanwhile stays.
 - **A recreated person that is gone.**
-  The user deleted it, or merged it into someone.
-  Where a face reached it, or may have, it is not created again.
+  Where a face reached it, the user deleted it or merged it into someone, so it is not created again.
   That would split the merged person or reverse the user's choice.
   Its faces still on the anchor stay there, with the reason `restored_person_gone`.
   The report counts them, says why, and lists each one, so the user can reassign them in Immich.
-  Where no face can have reached it, it is created again.
+  Where no face reached it, it is created again, since Immich deletes a person with no faces each night (section 12).
+  A run cut off before the first face landed leaves such a person, and it is normally gone the next day.
+  No face reached it where none is recorded on it and every face in flight to it is on the anchor now.
+  A face in flight that a later merge put on the anchor had reached it, so that person is not created again.
 - **A create that was never answered.**
   A crash, a 5xx answer, or a transport error can leave a person whose id is unknown.
   Faces move only after the answer, so such a person holds no face, and it was made after the run's `newest_person`.
-  The resume looks among the people made since then that no undo run knows.
+  The resume looks among the people made since then that no undo run, of this merge or another, has journaled.
   It takes the one that holds no face and has every field the create sent.
-  With no match the create never landed, and the person is created.
-  Several matches answer 409 with their ids, and the user deletes them in Immich and resumes.
+  With no match the create never landed, or Immich deleted the empty person since, and the person is created.
+  Merged people with equal fields send equal creates, so any match does for each of them, and none is taken twice.
+  More matches than there are such creates answer 409 with their ids, and the user deletes them in Immich and resumes.
   A new person of the same name that holds some of the merged person's faces answers 409 too.
   Someone moved them there by hand, so the user moves them back to the anchor and resumes.
   A merged person with no face left on the anchor is not looked for, since nothing would be created for it.
@@ -1691,6 +1704,10 @@ Such a person is listed as `already_restored`.
   A face an earlier run restored that is on the anchor again was put back there since, so it is skipped with `moved_since`.
   An anchor field that an earlier run cleared, or found empty, is settled, and a value there now is the user's.
   A cover is set only where it is still the one the earlier run last saw, on the anchor and on a recreated person.
+  The anchor may show another cover while the one the run last saw is still among its faces.
+  The user picked that cover, so it is `changed_since`.
+  A run cut off within a group can also move the cover away before it reads what Immich put in its place.
+  That cannot be told from the user's pick, so the cover is left and its status is `maybe_moved`.
   A name or birth date copied from a person that an earlier run restored is cleared too.
   That person must still hold one of its own faces.
 - **The faces in flight when a run ended.**
@@ -1706,6 +1723,7 @@ Such a person is listed as `already_restored`.
   The resume uses it for the rest of the loose faces and then deletes it.
   It does so only where the person still has the holding name and holds none but this merge's loose faces.
   Any other is the user's by now, and is left alone with its faces.
+  One that was left empty may be gone, since Immich deletes it, and the resume then creates another for the faces left.
   One whose create was never answered is not looked for, since an empty hidden person splits nobody.
 
 ### Quality Bar
@@ -1966,6 +1984,11 @@ No `v4.0.0` tag existed yet.
   The API sets no maximum on the number of ids, so the chunk size is the tool's own choice.
   A merge never writes the target's `faceAssetId`, so merging into a named person keeps its feature photo.
   It copies a source's name and birth date only where the target has none.
+- **Immich deletes a person with no faces by itself.**
+  Read at `v4.0.0` on 2026-12-22 (`services/queue.service.ts`, `services/person.service.ts`, `repositories/person.repository.ts`).
+  The nightly jobs queue `PersonCleanup` while the `nightlyTasks.databaseCleanup` setting is on, which is its default.
+  That job deletes every person that no face points at, a named or hidden one included.
+  So a person the undo created and no face reached is normally gone the next day (section 7, Undo Flow).
 - **`GET /assets/{id}/thumbnail?size=thumbnail|preview|fullsize&edited=true|false`** needs `asset.view`.
   `edited` defaults to false and returns the unedited image, and true returns the image with the asset's edits applied.
   With `edited=true`, `fullsize` never redirects to the original: it gets the stored edited full-size file, or a redirect to `preview` where none is stored.

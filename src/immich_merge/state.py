@@ -503,15 +503,43 @@ def undo_state(config_dir: Path, merge_id: int) -> UndoState:
     return UndoState(None, unfinished)
 
 
-def later_merges(config_dir: Path, merge_id: int, anchor_id: str) -> list[tuple[dict[str, Any], dict[str, Any]]]:
-    """The payload and results of each live merge into the anchor that ran after the given one, oldest first."""
+def undo_created(config_dir: Path) -> frozenset[str]:
+    """The id of every person that a live undo run of any merge journaled as made, its holding persons included."""
     with closing(open_state(config_dir)) as conn:
         rows = conn.execute(
-            "SELECT payload_json, results_json FROM merge_journal WHERE kind = ? AND mode = 'live' "
+            "SELECT results_json FROM merge_journal WHERE kind = ? AND mode = 'live'", (MERGE_UNDO_KIND,)
+        ).fetchall()
+    created: set[str] = set()
+    for (results_json,) in rows:
+        results: dict[str, Any] = json.loads(results_json)
+        created.update(entry["new_id"] for entry in results.get("restored", []))
+        holding_id = results.get("holding", {}).get("id")
+        if holding_id is not None:
+            created.add(holding_id)
+    return frozenset(created)
+
+
+@dataclass(frozen=True)
+class LaterMerge:
+    """A live merge into the same anchor that ran after another one, and whether it has been undone since."""
+
+    payload: dict[str, Any]
+    results: dict[str, Any]
+    undone: bool = False
+
+
+def later_merges(config_dir: Path, merge_id: int, anchor_id: str) -> list[LaterMerge]:
+    """Each live merge into the anchor that ran after the given one, oldest first."""
+    with closing(open_state(config_dir)) as conn:
+        rows = conn.execute(
+            "SELECT id, payload_json, results_json FROM merge_journal WHERE kind = ? AND mode = 'live' "
             "AND anchor_person_id = ? AND id > ? ORDER BY id",
             (MERGE_KIND, anchor_id, merge_id),
         ).fetchall()
-    return [(json.loads(payload), json.loads(results)) for payload, results in rows]
+    return [
+        LaterMerge(json.loads(payload), json.loads(results), undo_state(config_dir, journal_id).finished is not None)
+        for journal_id, payload, results in rows
+    ]
 
 
 def person_summary(person_id: str, name: str | None, feature_face_id: str | None) -> dict[str, Any]:

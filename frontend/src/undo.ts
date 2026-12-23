@@ -98,6 +98,8 @@ const ANCHOR_STATUS: Record<string, string> = {
   unchanged: "unchanged",
   kept: "kept, the anchor had its own before the merge",
   changed_since: "kept, it has changed since the merge",
+  later_merge: "kept, a later merge set it too",
+  maybe_moved: "left as it is, an earlier undo may have changed it",
   not_restored: "left as Immich set it, no recorded cover is still on the anchor",
   not_recorded: "not restored, the merge's journal did not record it",
   failed: "could not be restored",

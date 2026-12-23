@@ -178,6 +178,8 @@ describe("the report words", () => {
   it("states the anchor and feature face outcomes", () => {
     expect(anchorStatusText("restored")).toBe("restored");
     expect(anchorStatusText("changed_since")).toContain("changed since");
+    expect(anchorStatusText("later_merge")).toBe("kept, a later merge set it too");
+    expect(anchorStatusText("maybe_moved")).toBe("left as it is, an earlier undo may have changed it");
     expect(anchorStatusText("custom")).toBe("custom");
     expect(anchorStatusText(undefined)).toBe("unknown");
     expect(featureStatusText("restored")).toBe("feature face restored");
