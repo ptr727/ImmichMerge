@@ -298,6 +298,7 @@ One container, one process.
 | `immich_schema` | exists | The only module containing SQL. Names every table and column read, checks on request that each exists, and reports counts. It also holds the face, count, assignment, people, and person-faces queries that `postgres_source` runs, all scoped to one owner. The Orientation tab's image, edit, and face count reads live there too, scoped the same way. The CLIP detector's `smart_search` count, training sample, model-check sample, and stage-1 reads live there as well (section 14). The schema check and `postgres_source` both read through the read-only session it opens. |
 | `immich_client` | exists | REST client: server version, current user, key permissions, admin config, user preferences, and queues. It also makes the writes of a merge and an undo, `merge_people`, `reassign_face`, `create_person`, `update_person`, and `delete_person`, and reads `asset_image` with a streaming variant. It also holds the Orientation tab's calls: an asset's edits read, replaced, and cleared, the face detection request, and smart search. A second client there calls Immich's machine-learning service for the CLIP detector, with no key (section 14, CLIP Detector). Each id it puts in a path is checked where it enters. `merge` checks a merge's ids as UUIDs. An asset route serves only an asset of the face store, the orientation queue, or a duplicate pair. |
 | `api` | exists | FastAPI routes: `/healthz`, `/api/status`, `/api/pipeline`, `/api/settings`, the `/api/face-settings` routes, the workbench routes, the merge routes, and the `/img` routes (HTTP API below). It serves the built frontend after them |
+| `api_models` | exists | The answers of the supported routes, their version, and how a route declares them (Scripts below) |
 | `pipeline` | exists | Pure functions that turn already-read inputs into the pipeline document: the setup checks, the job queues, and the six steps (section 16) |
 | `face_settings` | exists | The Face Settings explorer (section 6): the covered settings and their text, the document the page shows, and the gated batch write |
 | `face_store` | exists | Embeddings in memory as one L2-normalized float32 matrix (N x D, with D taken from the data and 512 in Immich today). The matrix is indexed by face id, with per-face asset id, person id, and box alongside. A `FaceSource` protocol has a `FixtureSource` for tests and the Postgres source below, so most tests need no database. The store adopts a float32 C-contiguous matrix as it is, with spare rows after the used ones. New faces are appended into the spare rows, and vanished faces are swap-removed. The last used row moves into the gap across every per-row array. |
@@ -811,6 +812,7 @@ A failed read of Immich's database answers 502 with its reason on every route th
 
 | Route | Answer |
 | --- | --- |
+| `GET /api/status` | `{api_version, tool, settings, immich, key, admin_key, modes, version_check, database}`. `api_version` is the version of the supported API (Scripts) |
 | `GET /api/store` | The workbench state (`unconfigured`, `loading`, `ready`, `error`, or `cancelled`), its error, and the counts: faces, people, named people, loose faces, dimension, and assignment generation. While loading, `expected_faces` is the number of faces the load reads, once the source has counted them, and `null` before that and outside `loading` |
 | `POST /api/store/cancel` | Body `{}`, a JSON object with no fields, so a cross-site form post is refused with 422. Sets a flag that the load thread checks between its steps (faces, assignments, the store, publishing). It returns the document, which still reads `loading` until the thread notices. A load that saw the flag publishes nothing and the state becomes `cancelled`. Outside `loading` it answers 409. |
 | `POST /api/refresh` | Body `{}`, the same empty JSON object as the cancel request, so a cross-site form post is refused with 422. Re-reads assignments and returns the same document. In the `error` and `cancelled` states it restarts the background load instead and returns the document, which then reads `loading`. In `loading` and `unconfigured` it answers 503. |
@@ -847,6 +849,34 @@ The `/img` routes are registered before the frontend's catch-all route.
 The store loads on a background thread at startup.
 Face and asset lookups read an immutable snapshot and never wait for a search.
 Production wiring uses `PostgresSource` once a database URL, an Immich URL, and an API key are set, at startup, and the workbench is `unconfigured` otherwise.
+
+### Scripts
+
+A script may rely on the routes one full pass needs, and on nothing else.
+They are the status, the settings, the store and its refresh, people, candidates, groups, and dismissals.
+A merge, its undo, the run routes, and the Orientation tab's routes are the rest.
+Every other route is internal and can change at any time.
+Those are `/healthz`, the pipeline, the face settings, an asset's faces, the `/img` routes, and the duplicate pair routes.
+
+- **The contract is `openapi.json`**, committed at the root of the repository and served at `/openapi.json`.
+  An internal route is declared with `include_in_schema=False`, so it is in neither.
+- **Its version is one whole number**, `API_VERSION` in `api_models`, which `GET /api/status` answers as `api_version` and the document holds as its version.
+  Any change to the contract raises it by one, an added field included.
+  A change of wording alone does not.
+- **A test holds the file, the app, and the version together.**
+  It fails when the file does not match the app, and its message gives the command that writes the file.
+  The command refuses while the contract differs and the version does not.
+- **The answers are described and not checked while the app serves.**
+  Each supported route names a model of `api_models` through `answers`, which gives OpenAPI the schema and leaves the answer as the route built it.
+  Checking them made writing an answer to JSON two to three times as long, and put the keys of some answers in another order.
+  On the large synthetic corpus it added 5 percent to a whole candidate request at the default cap.
+  At a cap of 1 it added 14 percent.
+- **The tests check them instead.**
+  A fixture around every test reads each answer of a supported route through its model, for every status it declares.
+  It fails the test for a field that is missing, added, or of another type, and for a status or a route with no model.
+  One test calls every supported route, so none goes unchecked.
+
+An apply takes only turns that are stored as accepted (section 14), so a script accepts a turn before it applies it.
 
 ### Security
 
@@ -1780,6 +1810,7 @@ Its output is generated at test time rather than committed.
   It passes those embeddings as `duplicate_reads`, so the CLIP scan stays unconfigured there.
 - **Covers:** engine exactness against brute force, exemplar-path recall, and chunking and verification.
   It also covers partial failure, stale-response races, the settings write flow, and every browser test in section 9.
+  Every answer a test gets from a supported route is checked against its model (section 5, Scripts).
 
 ### Tier 2: Real Immich, Public-Domain Photos
 
@@ -1805,6 +1836,8 @@ It is torn down after the run.
   It also reads the deleted holding person, and the loose faces left unassigned and still present.
   That flow writes a real config and real user preferences.
   It also covers the Orientation tab's apply and undo, with the direction Immich draws each turn in and the stored size it leaves (section 14).
+  It also covers one full pass over HTTP alone, with the tool as its own process.
+  That pass turns a photo and merges a person, and undoes both.
 - **Version matrix:** the same run against each supported Immich version, the ones `tests/tier2/versions.json` lists.
   Each run uses the database image that version's Compose file names, except the PostgreSQL 14 twin.
   This catches schema drift and removed endpoints, and it sets the tested range the version gate on writes enforces.
@@ -2161,6 +2194,8 @@ The README explains the settings below, what each does to the data, and the reas
   Document the key permissions it adds, and that the tool starts a face detection job only for assets it fixed.
 - **The CLIP detector:** that it needs the admin key, the `smart_search` grant, and the tool's container on Immich's Docker network.
   Document `IMMICHMERGE_ML_URL`, an upgrade note giving the grant for a role created before the detector, and the known limits.
+- **Scripts:** one full pass over the HTTP API with `curl`, each command run against the stub server before it is committed.
+  Document `openapi.json` and its version, how to turn `dry_run` and the scheduled scan off, and that the API has no login.
 - **Screenshots** from the synthetic corpus only.
 
 ## 14. Orientation Tab

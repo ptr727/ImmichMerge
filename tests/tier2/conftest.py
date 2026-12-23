@@ -25,7 +25,7 @@ import psycopg
 import pytest
 from numpy.typing import NDArray
 from PIL import Image
-from support import run_end
+from support import run_end, wait_for
 
 from immich_merge.immich_client import ImmichClient
 from immich_merge.postgres_source import PostgresSource
@@ -154,6 +154,11 @@ def workbench(tier2: Tier2) -> Workbench:
 def finished(get: Callable[[str], dict[str, Any] | None], run_id: str) -> dict[str, Any]:
     """A run's last document, waiting for it as long as a real Immich may take."""
     return run_end(lambda: get(run_id), WAIT_SECONDS, WAIT_INTERVAL)
+
+
+def settled(what: str, condition: Callable[[], bool]) -> None:
+    """Wait for something the tool or Immich does in the background, for as long as a real Immich may take."""
+    wait_for(condition, WAIT_SECONDS, what, WAIT_INTERVAL)
 
 
 def pixels(image: Image.Image) -> NDArray[np.float64]:

@@ -16,6 +16,7 @@ Find and merge similar people in Immich using face-embedding distance.
   - No longer reports a write as refused when Immich answers it with a server error, since the change may still have been applied.
   - Keeps the Orientation tab's accepted turns on the server, so a reload no longer drops them and another browser shows them.
   - Opens on a Pipeline page with a setup check, Immich's job queues, and each step's outstanding work. The workbench is at `#/workbench`.
+  - Documents the HTTP API for scripts in `openapi.json`, with one full pass in the README. `GET /api/status` answers `api_version`, which rises when the API changes.
 
 - Version 0.2:
   - Supports Immich 4.0.0 only, and drops support for Immich 3.x.

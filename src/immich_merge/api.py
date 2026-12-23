@@ -8,16 +8,18 @@ from collections.abc import Callable, Iterator, MutableMapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Literal, Protocol
+from typing import Annotated, Any, Literal, Protocol
 
 import psycopg
 from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, WithJsonSchema
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from immich_merge import api_models as models
 from immich_merge import face_settings, get_version, pipeline
+from immich_merge.api_models import EmptyBody, answers
 from immich_merge.clip_scan import (
     STOP_JOIN_SECONDS,
     ClipEnvironment,
@@ -263,6 +265,7 @@ def build_status(deps: Dependencies) -> dict[str, Any]:
     database = deps.database_check(env.database_url)
     verdict = judge(immich["version"], env.allow_untested_version)
     return {
+        "api_version": models.API_VERSION,
         "tool": {"version": get_version(), "config_dir": str(env.config_dir), "settings_error": deps.settings.error},
         "settings": settings.model_dump(),
         "immich": immich,
@@ -333,12 +336,6 @@ def build_pipeline(
         suspects_waiting() if database["reachable"] and database["schema_ok"] else None,
         loaded.unnamed_people if loaded.state == "ready" else None,
     )
-
-
-class EmptyBody(BaseModel):
-    """A JSON body that must be an empty object, so a cross-site form post, which cannot send JSON, is refused."""
-
-    model_config = ConfigDict(extra="forbid")
 
 
 class GroupingBody(BaseModel):
@@ -694,8 +691,11 @@ class _ScheduledScans:
 
 
 def create_app(deps: Dependencies) -> FastAPI:
-    """Build the app around injected dependencies."""
-    app = FastAPI(title="ImmichMerge", docs_url=None, redoc_url=None)
+    """Build the app around injected dependencies.
+
+    A route described with `answers` is supported for scripts, and `/openapi.json` lists those alone.
+    """
+    app = FastAPI(title="ImmichMerge", version=str(models.API_VERSION), docs_url=None, redoc_url=None)
     app.add_middleware(_NoSniff)
     workbench = deps.workbench
     cache_holder: list[ImageCache] = []
@@ -844,7 +844,7 @@ def create_app(deps: Dependencies) -> FastAPI:
 
     app.router.lifespan_context = lambda _app: _ScheduledScans(schedule, clip, duplicates)
     app.include_router(build_router(orientation, schedule, clip))
-    app.include_router(build_duplicates_router(duplicates))
+    app.include_router(build_duplicates_router(duplicates), include_in_schema=False)
 
     @app.exception_handler(NotReady)
     def not_ready(_request: Request, error: NotReady) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
@@ -854,11 +854,11 @@ def create_app(deps: Dependencies) -> FastAPI:
     def database_read_failed(_request: Request, error: psycopg.Error) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
         return JSONResponse(status_code=502, content={"detail": str(database_failure(error))})
 
-    @app.get("/healthz")
+    @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict[str, str]:  # pyright: ignore[reportUnusedFunction]
         return {"status": "ok"}
 
-    @app.get("/api/status")
+    @app.get("/api/status", **answers(models.StatusAnswer))
     def status() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         return build_status(deps)
 
@@ -871,88 +871,92 @@ def create_app(deps: Dependencies) -> FastAPI:
         except ReadFailedError, psycopg.Error, sqlite3.Error:
             return None
 
-    @app.get("/api/pipeline")
+    @app.get("/api/pipeline", include_in_schema=False)
     def get_pipeline(work: bool = True) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         """`work=false` leaves out the orientation count, whose cost grows with the queue, for the banner's poll."""
         return build_pipeline(deps, suspects_waiting if work else lambda: None, workbench.status)
 
-    @app.get("/api/face-settings")
+    @app.get("/api/face-settings", include_in_schema=False)
     def get_face_settings() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         return build_face_settings(deps)
 
-    @app.post("/api/face-settings/preview")
+    @app.post("/api/face-settings/preview", include_in_schema=False)
     def preview_face_settings(batch: SettingsChange) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         try:
             return change_settings(deps, batch, confirm=False)
         except WriteRefused as error:
             raise HTTPException(status_code=error.status, detail=str(error)) from error
 
-    @app.post("/api/face-settings/apply")
+    @app.post("/api/face-settings/apply", include_in_schema=False)
     def apply_face_settings(batch: SettingsChange) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         try:
             return change_settings(deps, batch, confirm=True)
         except WriteRefused as error:
             raise HTTPException(status_code=error.status, detail=str(error)) from error
 
-    @app.get("/api/face-settings/changes")
+    @app.get("/api/face-settings/changes", include_in_schema=False)
     def face_setting_changes() -> list[dict[str, Any]]:  # pyright: ignore[reportUnusedFunction]
         return config_changes(deps.env.config_dir)
 
-    @app.put("/api/settings")
-    def put_settings(changes: dict[str, Any] = Body(...)) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]  # noqa: B008
+    @app.put("/api/settings", **answers(models.ToolSettings, 409, 422))
+    def put_settings(  # pyright: ignore[reportUnusedFunction]
+        changes: Annotated[
+            dict[str, Any], Body(), WithJsonSchema(TypeAdapter(models.SettingsUpdate).json_schema(), mode="validation")
+        ],
+    ) -> dict[str, Any]:
         return update_tool_settings(deps, changes)
 
-    @app.get("/api/store")
+    @app.get("/api/store", **answers(models.StoreAnswer))
     def store_status() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         return _status_json(workbench.status())
 
-    @app.post("/api/store/cancel")
+    @app.post("/api/store/cancel", **answers(models.StoreAnswer, 409, 422))
     def cancel_store_load(_body: EmptyBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         try:
             return _status_json(workbench.cancel())
         except NotLoading as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
 
-    @app.post("/api/refresh")
+    @app.post("/api/refresh", **answers(models.StoreAnswer, 422, 502, 503))
     def refresh(_body: EmptyBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         return _status_json(workbench.refresh())
 
-    @app.post("/api/merge", status_code=202)
+    @app.post("/api/merge", status_code=202, **answers(models.MergeRun, 403, 404, 409, 422, 502, 503))
     def start_merge(body: MergeBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         try:
             return merges.start(body.anchor_id, body.person_ids, body.face_ids, body.name, hide=body.hide)
         except RunRefused as error:
             raise HTTPException(status_code=error.status, detail=error.detail) from error
 
-    @app.post("/api/merge/{run_id}/undo", status_code=202)
+    @app.post("/api/merge/{run_id}/undo", status_code=202, **answers(models.MergeUndoRun, 403, 404, 409, 422, 502, 503))
     def start_merge_undo(run_id: str, _body: EmptyBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         try:
             return undos.start(run_id)
         except RunRefused as error:
             raise HTTPException(status_code=error.status, detail=error.detail) from error
 
-    @app.get("/api/merge/current")
+    @app.get("/api/merge/current", **answers(models.ActiveRun, 404))
     def current_merge() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         document = runs.current()
         if document is None:
             raise HTTPException(status_code=404, detail="No run is active")
         return document
 
-    @app.get("/api/merge/{run_id}")
+    @app.get("/api/merge/{run_id}", **answers(models.Run, 404, 422))
     def get_merge_run(run_id: str) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         document = runs.get(run_id)
         if document is None:
             raise HTTPException(status_code=404, detail=f"{run_id} is not a run")
         return document
 
-    @app.post("/api/merge/{run_id}/stop")
+    @app.post("/api/merge/{run_id}/stop", **answers(models.Run, 404, 422))
     def stop_merge_run(run_id: str, _body: EmptyBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         document = runs.stop(run_id)
         if document is None:
             raise HTTPException(status_code=404, detail=f"{run_id} is not a run")
         return document
 
-    @app.get("/api/merges")
+    @app.get("/api/merges", **answers(list[models.Run], 422))
     def list_merges(  # pyright: ignore[reportUnusedFunction]
         limit: int = Query(50, ge=1, le=500), kind: str = MERGE.name
     ) -> list[dict[str, Any]]:
@@ -960,7 +964,7 @@ def create_app(deps: Dependencies) -> FastAPI:
             raise HTTPException(status_code=422, detail=f"{kind} is not a run kind")
         return runs.history(limit, kind)
 
-    @app.get("/api/people")
+    @app.get("/api/people", **answers(models.PeoplePage, 422, 503))
     def list_people(  # pyright: ignore[reportUnusedFunction]
         q: str = "",
         limit: int = Query(50, ge=1, le=500),
@@ -973,14 +977,14 @@ def create_app(deps: Dependencies) -> FastAPI:
         page = workbench.people(q, limit, offset=offset, named=named, hidden=hidden, min_faces=min_faces, sort=sort)
         return {"total": page.total, "people": [_person_json(person) for person in page.people]}
 
-    @app.get("/api/people/{person_id}")
+    @app.get("/api/people/{person_id}", **answers(models.Person, 404, 422, 503))
     def get_person(person_id: str) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         try:
             return _person_json(workbench.person(person_id))
         except UnknownIdError as error:
             raise _not_found(error) from error
 
-    @app.get("/api/people/{person_id}/faces")
+    @app.get("/api/people/{person_id}/faces", **answers(models.PersonFaces, 404, 422, 503))
     def get_person_faces(  # pyright: ignore[reportUnusedFunction]
         person_id: str, near: datetime | None = None, limit: int = Query(100, ge=1, le=1000)
     ) -> dict[str, Any]:
@@ -1010,7 +1014,7 @@ def create_app(deps: Dependencies) -> FastAPI:
             raise HTTPException(status_code=422, detail=f"cap must be above 0 and at most {maximum:g}")
         return default if cap is None else cap
 
-    @app.get("/api/candidates")
+    @app.get("/api/candidates", **answers(models.CandidatesAnswer, 404, 422, 502, 503))
     def get_candidates(anchor: str, cap: float | None = None) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         used = _cap(cap, MAX_DISTANCE_CAP, deps.settings.get().default_distance_cap)
         try:
@@ -1054,21 +1058,21 @@ def create_app(deps: Dependencies) -> FastAPI:
             ],
         }
 
-    @app.post("/api/groups", status_code=202)
+    @app.post("/api/groups", status_code=202, **answers(models.GroupingAnswer, 422, 502, 503))
     def start_groups(body: GroupingBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         return _grouping_status_json(
             workbench.start_grouping(_cap(body.cap, MAX_GROUPING_CAP, DEFAULT_GROUPING_CAP), body.method)
         )
 
-    @app.get("/api/groups/status")
+    @app.get("/api/groups/status", **answers(models.GroupingAnswer))
     def groups_status() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         return _grouping_status_json(workbench.grouping_status())
 
-    @app.post("/api/groups/stop")
+    @app.post("/api/groups/stop", **answers(models.GroupingAnswer, 422))
     def stop_groups(_body: EmptyBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         return _grouping_status_json(workbench.stop_grouping())
 
-    @app.get("/api/groups")
+    @app.get("/api/groups", **answers(models.GroupsAnswer, 404, 422, 502, 503))
     def get_groups(  # pyright: ignore[reportUnusedFunction]
         cap: float | None = None, method: Method = DEFAULT_METHOD
     ) -> dict[str, Any]:
@@ -1077,21 +1081,21 @@ def create_app(deps: Dependencies) -> FastAPI:
             raise HTTPException(status_code=404, detail="no grouping result for this cap, method, and library state")
         return _grouping_json(result)
 
-    @app.post("/api/dismissals")
+    @app.post("/api/dismissals", **answers(models.StoredDismissal, 422))
     def add_dismissals(body: DismissalBody) -> dict[str, str]:  # pyright: ignore[reportUnusedFunction]
         add_dismissal(deps.env.config_dir, body.anchor_id, body.kind, body.id)
         return {"anchor_id": body.anchor_id, "kind": body.kind, "id": body.id}
 
-    @app.post("/api/dismissals/clear")
+    @app.post("/api/dismissals/clear", **answers(models.ClearedDismissal, 422))
     def clear_one_dismissal(body: DismissalBody) -> dict[str, str | int]:  # pyright: ignore[reportUnusedFunction]
         cleared = clear_dismissal(deps.env.config_dir, body.anchor_id, body.kind, body.id)
         return {"anchor_id": body.anchor_id, "kind": body.kind, "id": body.id, "cleared": cleared}
 
-    @app.post("/api/dismissals/clear-all")
+    @app.post("/api/dismissals/clear-all", **answers(models.Cleared, 422))
     def clear_all_dismissals(body: DismissalsBody) -> dict[str, int]:  # pyright: ignore[reportUnusedFunction]
         return {"cleared": clear_dismissals(deps.env.config_dir, body.anchor_id)}
 
-    @app.get("/api/assets/{asset_id}/faces")
+    @app.get("/api/assets/{asset_id}/faces", include_in_schema=False)
     def get_asset_faces(asset_id: str) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         try:
             result = workbench.asset_faces(asset_id)
@@ -1105,7 +1109,7 @@ def create_app(deps: Dependencies) -> FastAPI:
             "faces": [_asset_face_json(face, result.edit) for face in result.faces],
         }
 
-    @app.get("/img/face/{face_id}")
+    @app.get("/img/face/{face_id}", include_in_schema=False)
     def face_image(request: Request, face_id: str, s: int = 160) -> Response:  # pyright: ignore[reportUnusedFunction]
         if s not in FACE_SIZES:
             raise HTTPException(status_code=422, detail="s must be 160 or 320")
@@ -1142,7 +1146,7 @@ def create_app(deps: Dependencies) -> FastAPI:
         cache.put(key, crop)
         return Response(crop, media_type="image/jpeg", headers=headers)
 
-    @app.get("/img/asset/{asset_id}")
+    @app.get("/img/asset/{asset_id}", include_in_schema=False)
     def asset_image(  # pyright: ignore[reportUnusedFunction]
         asset_id: str, size: Literal["preview", "fullsize"] = "preview", edited: bool = False
     ) -> Response:

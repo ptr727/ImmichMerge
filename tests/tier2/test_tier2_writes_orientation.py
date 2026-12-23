@@ -5,26 +5,19 @@ Each undoes its edit through the app before it ends.
 """
 
 import io
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import psycopg
 import pytest
-from conftest import WAIT_INTERVAL, WAIT_SECONDS, Tier2, finished, turn_errors
+from conftest import Tier2, finished, settled, turn_errors
 from PIL import Image
-from support import wait_for
 
 from immich_merge import state
 from immich_merge.fingerprint import edits_fingerprint
 from immich_merge.immich_client import ImmichClient
 from immich_merge.merge import RunManager
 from immich_merge.orientation import APPLY, TURNS, UNDO, Orientation, PostgresSuspectReads, RunEnvironment
-
-
-def settled(what: str, condition: Callable[[], bool]) -> None:
-    """Wait for something Immich does in the background."""
-    wait_for(condition, WAIT_SECONDS, what, WAIT_INTERVAL)
 
 
 def preview(client: ImmichClient, asset_id: str, *, edited: bool) -> Image.Image:
