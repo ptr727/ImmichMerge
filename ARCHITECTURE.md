@@ -1914,7 +1914,7 @@ No `v4.0.0` tag existed yet.
   **With Immich's trash turned off, it marks the other copies for permanent deletion,** which no undo can restore.
   A `duplicateId` that was set stays in Immich's duplicates list until the group is resolved or dismissed.
   Immich's own detection skips an asset it already scanned, so only a forced run over all assets revisits it.
-  A merge that sets one therefore has to clear it again where the resolve fails.
+  A merge that sets one therefore has to put back what each asset had before, null included, where the resolve fails.
 - **An asset's edit list is a crop, rotate edits, and mirror edits, ordered by `sequence`.**
   Read at `v3.4.2` and `v4.0.0-rc.3`, on 2026-12-17.
   An asset holds at most one crop, one rotate, and one mirror per axis, and Immich refuses a list whose crop is not first.
