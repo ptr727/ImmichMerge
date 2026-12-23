@@ -374,6 +374,7 @@ Migration 3 adds `kind` to `merge_journal` and the Orientation tab's three table
 Migrations 4 to 6 belong to the Orientation tab too (section 14, State and Routes).
 Migration 7 adds the `dismissals` table.
 Migration 9 adds the Orientation tab's `accepted_turns` table (section 14, State and Routes), and an index on `dismissals` for the candidate's side of a pair.
+Migration 10 adds `acceptances` to `accepted_turns` (section 14, State and Routes).
 
 | Table | Columns |
 | --- | --- |
@@ -3136,15 +3137,16 @@ Migration 5 adds the CLIP detector's two tables.
 Migration 6 adds `proposal_fingerprint` to `orientation_suspects`.
 It gives each `clip` row with a proposed turn the fingerprint of an empty edit list, since the scan scores only assets with no edits.
 Every other row keeps none.
-Migration 9 adds `accepted_turns`.
-Its ids are never given twice, so a read that deletes the turns it found out of date never deletes a later one.
+Migration 9 adds `accepted_turns`, and migration 10 adds its `acceptances`, which each acceptance of the same turn raises.
+An id is never given twice.
+A read deletes an out-of-date turn only where its `id` and `acceptances` still match, so a later acceptance stays.
 One turn to an asset is a rule of its index rather than its table.
 So a later migration can add a column to the key.
 
 | Table | Columns |
 | --- | --- |
 | `orientation_suspects` | `asset_id` (primary key), `source`, `pair_asset_id`, `proposed_turn`, `confidence`, `status` (`pending` or `dismissed`, with `fixed` and `partner fixed` read rather than stored), `created_at`, `updated_at`, `proposal_fingerprint` |
-| `accepted_turns` | `id` (the order of acceptance), `asset_id` (unique), `turn`, `edits_fingerprint`, `bulk` (whether a bulk accept took it), `accepted_at` |
+| `accepted_turns` | `id` (the order of acceptance), `asset_id` (unique), `turn`, `edits_fingerprint`, `bulk` (whether a bulk accept took it), `accepted_at`, `acceptances` (how often the row's turn was accepted) |
 | `asset_edit_changes` | `id`, `run_id` (a `merge_journal` row), `created_at`, `asset_id`, `mode`, `before_json`, `after_json`, `baseline_sha256`, `ready_at`, `face_ids_json`, `outcome`, `detail`, `undo_of` |
 | `immich_job_requests` | `id`, `created_at`, `name`, `asset_ids_json`, `mode`, `immich_version`, `outcome`, `detail` |
 | `orientation_schedule` | `id` (always 1), `watermark` (the newest asset creation time covered, in UTC, stored only after a tick that ran with no step failed), `updated_at` |

@@ -574,7 +574,8 @@ class Orientation:
         """The accepted turns in the order they were accepted, each with its suspect as a listing answers it.
 
         A turn whose suspect no longer shows pending, or whose photo has other edits now, is deleted rather than
-        answered. The turns are read before the photos, so one accepted meanwhile is never judged by an older read.
+        answered. The turns are read before the photos, and one accepted since, the same turn again included, is never
+        deleted by this read.
         Where the read admits none of their photos, it answers none and deletes none.
         Another API key or a restored database is likelier than every photo leaving at once.
         """
@@ -593,11 +594,11 @@ class Orientation:
             edits = session.edits(ids)
             face_counts = session.face_counts(ids)
         held: list[dict[str, Any]] = []
-        stale: list[int] = []
+        stale: list[state.AcceptedTurn] = []
         for turn in stored:
             live = edits.get(turn.asset_id, [])
             if shown.get(turn.asset_id) != "pending" or edits_fingerprint(live) != turn.edits_fingerprint:
-                stale.append(turn.id)
+                stale.append(turn)
                 continue
             row = by_id[turn.asset_id]
             suspect = {

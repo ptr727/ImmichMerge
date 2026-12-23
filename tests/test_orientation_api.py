@@ -307,6 +307,27 @@ def test_a_turn_is_refused_with_409_where_its_card_is_out_of_date(tmp_path: Path
     assert turns(client) == []
 
 
+def test_a_turn_accepted_again_while_a_read_finds_it_out_of_date_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub = make_stub()
+    client = make_client(tmp_path, stub)
+    client.post("/api/orientation/flags", json={"asset_id": A})
+    accept(client, A)
+    stub.assets[A].edits = [{"action": "rotate", "parameters": {"angle": 180}}]
+    drop = state.drop_turns
+
+    def accepted_again_first(config_dir: Path, stale: list[state.AcceptedTurn]) -> None:
+        stub.assets[A].edits = []
+        accept(client, A)
+        drop(config_dir, stale)
+
+    monkeypatch.setattr(state, "drop_turns", accepted_again_first)
+    assert turns(client) == []
+    monkeypatch.setattr(state, "drop_turns", drop)
+    assert turns(client) == [(A, 90, False)]
+
+
 def test_the_bulk_route_replaces_its_own_turns_and_answers_every_accepted_one(tmp_path: Path) -> None:
     client = make_client(tmp_path, make_stub())
     for asset in (A, B):
