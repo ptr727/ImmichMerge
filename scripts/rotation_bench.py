@@ -75,6 +75,8 @@ THUMBNAIL_EDGE = 250
 THUMBNAIL_QUALITY = 80
 DEFAULT_WORKERS = 4
 DEFAULT_THREADS = 4
+ROUNDING = 0.02
+"""How far from 1 a row of probabilities may sum, since a quantized model rounds each one."""
 WARM_UP = 5
 FLICKR_ID = re.compile(r"/(\d+)(?:/?|_\w+\.\w+)$")
 
@@ -140,7 +142,7 @@ def needed_probabilities(output: NDArray[np.floating], kind: ModelKind) -> Array
     expected = 360 if kind.answer == "degrees" else 4
     if row.shape != (expected,) or not np.isfinite(row).all():
         raise StepError(f"the model did not answer with {expected} numbers")
-    if kind.answer != "logits" and (row.min() < 0 or row.sum() <= 0):
+    if kind.answer != "logits" and (row.min() < 0 or abs(row.sum() - 1) > ROUNDING):
         raise StepError(f"the model did not answer with {expected} numbers that are probabilities")
     if kind.answer == "degrees":
         row = np.roll(row, 45).reshape(4, 90).sum(axis=1)
