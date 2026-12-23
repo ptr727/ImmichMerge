@@ -1,7 +1,8 @@
 # Contributing to ImmichMerge <!-- omit from toc -->
 
-Issues and pull requests are welcome from people and from AI agents.
-Both are held to the same bar, and the guidance below applies to both.
+Issues are welcome from people and from AI agents.
+Only a collaborator opens a pull request, per [GOVERNANCE.md "PR Review Etiquette"][governance-pr-review].
+Issues and pull requests are held to the same bar, and the guidance below applies to both.
 The sections for agents add what an agent most often gets wrong.
 
 This project is itself built mostly by an AI coding agent under a human maintainer, as the [README][readme-built] explains.
@@ -84,5 +85,6 @@ Use constructed examples instead, such as `immich-server` and `example.invalid`.
 [agents]: ./AGENTS.md
 [architecture]: ./ARCHITECTURE.md
 [domain]: ./DOMAIN.md
+[governance-pr-review]: ./GOVERNANCE.md#pr-review-etiquette
 [readme]: ./README.md
 [readme-built]: ./README.md#how-this-project-is-built
