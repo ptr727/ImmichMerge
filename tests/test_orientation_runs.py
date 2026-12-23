@@ -19,6 +19,7 @@ from immich_merge.orientation import (
     APPLY,
     UNDO,
     Orientation,
+    ReadFailedError,
     RunEnvironment,
     SuspectError,
     current_change,
@@ -43,7 +44,7 @@ def asset_id(n: int) -> str:
     return f"00000000-0000-4000-8000-{n:012d}"
 
 
-A, B, C = asset_id(1), asset_id(2), asset_id(3)
+A, B, C, D, E = (asset_id(n) for n in range(1, 6))
 
 
 def rotate(angle: int) -> dict[str, Any]:
@@ -573,6 +574,116 @@ def test_the_startup_sweep_marks_a_sent_change_interrupted(tmp_path: Path) -> No
     assert state.asset_changes(tmp_path, [A])[A][0].id == change_id
 
 
+def accept(harness: Harness, *turns: tuple[str, int]) -> list[tuple[str, int, str]]:
+    """Accept each turn against its photo's live edits, and answer the items that apply them."""
+    items = [(asset, turn, edits_fingerprint(harness.stub.assets[asset].edits)) for asset, turn in turns]
+    for item in items:
+        harness.queue.accept(*item)
+    return items
+
+
+def held(harness: Harness) -> list[tuple[str, int]]:
+    return [(each["suspect"]["asset_id"], each["turn"]) for each in harness.queue.turns()["turns"]]
+
+
+def test_a_read_drops_a_turn_whose_suspect_or_edits_moved_on_and_keeps_the_rest_in_order(tmp_path: Path) -> None:
+    stub = make_stub(A, B, C, D, E)
+    harness = Harness(tmp_path, stub)
+    harness.suspect(A, B, C, D, E)
+    accept(harness, (E, 180), (A, 90), (B, 90), (C, 90), (D, 270))
+    harness.queue.dismiss([A])
+    stub.assets[B].edits = [*ROTATE_90]
+    del stub.assets[C]
+    assert held(harness) == [(E, 180), (D, 270)]
+    stub.assets[B].edits = []
+    harness.queue.restore([A])
+    assert held(harness) == [(E, 180), (D, 270)]
+
+
+def test_a_partner_fixed_copy_loses_its_turn(tmp_path: Path) -> None:
+    harness = Harness(tmp_path, make_stub(A, B))
+    harness.suspect(A, pair=B)
+    harness.suspect(B, pair=A)
+    items = accept(harness, (A, 90), (B, 270))
+    document = harness.finish(harness.queue.apply(items, accepted_only=True))
+    assert [item["outcome"] for item in document["items"]] == ["verified", "partner fixed"]
+    assert held(harness) == []
+
+
+def test_a_failed_read_drops_no_turn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    harness = Harness(tmp_path, make_stub())
+    harness.suspect(A)
+    accept(harness, (A, 90))
+    with monkeypatch.context() as patch:
+
+        def fail(*_args: object) -> None:
+            raise ReadFailedError("the database is away")
+
+        patch.setattr(harness.queue, "_shown", fail)
+        with pytest.raises(ReadFailedError):
+            harness.queue.turns()
+    assert held(harness) == [(A, 90)]
+
+
+def test_a_dry_run_keeps_every_turn_and_a_live_run_spends_only_what_landed(tmp_path: Path) -> None:
+    stub = make_stub(A, B, C)
+
+    def refusing(request: httpx.Request) -> httpx.Response:
+        if request.method == "PUT" and B in request.url.path:
+            return httpx.Response(400, json={"message": "no"})
+        return stub.handle(request)
+
+    harness = Harness(tmp_path, stub, httpx.MockTransport(refusing))
+    harness.suspect(A, B, C)
+    items = accept(harness, (A, 90), (B, 90), (C, 180))
+    harness.dry_run = True
+    assert harness.finish(harness.queue.apply(items, accepted_only=True))["outcome"] == "simulated"
+    assert held(harness) == [(A, 90), (B, 90), (C, 180)]
+    harness.dry_run = False
+    document = harness.finish(harness.queue.apply(items[:2], accepted_only=True))
+    assert [item["outcome"] for item in document["items"]] == ["verified", "refused"]
+    assert held(harness) == [(B, 90), (C, 180)]
+    with pytest.raises(SuspectError, match="No longer accepted: 1 of 2"):
+        harness.queue.apply(items[:2], accepted_only=True)
+
+
+def test_an_undo_spends_no_turn(tmp_path: Path) -> None:
+    harness = Harness(tmp_path, make_stub(A, B))
+    harness.suspect(A, B)
+    items = accept(harness, (A, 90), (B, 90))
+    harness.finish(harness.queue.apply(items[:1], accepted_only=True))
+    harness.undo(A)
+    assert held(harness) == [(B, 90)]
+
+
+def test_a_bulk_accept_passes_over_the_users_own_turn_and_a_photo_whose_edits_moved_on(tmp_path: Path) -> None:
+    stub = make_stub(A, B, C)
+    harness = Harness(tmp_path, stub)
+    harness.suspect(A, B, C)
+    accept(harness, (A, 270))
+    items = [(each, 90, edits_fingerprint([])) for each in (A, B, C)]
+    stub.assets[C].edits = [*ROTATE_90]
+    answer = harness.queue.accept_bulk(items)
+    assert [(each["suspect"]["asset_id"], each["turn"], each["bulk"]) for each in answer["turns"]] == [
+        (A, 270, False),
+        (B, 90, True),
+    ]
+
+
+def test_the_startup_sweep_spends_the_turn_of_an_interrupted_apply(tmp_path: Path) -> None:
+    harness = Harness(tmp_path, make_stub(A, B))
+    harness.suspect(A, B)
+    items = [
+        {"asset_id": asset, "turn": turn, "edits_fingerprint": fingerprint, "outcome": None}
+        for asset, turn, fingerprint in accept(harness, (A, 90), (B, 90))
+    ]
+    journal_id, _ = state.start_merge(tmp_path, None, {"items": items}, "live", {"items": items}, "apply")
+    change = NewChange(journal_id, A, "live", [], ROTATE_90, "x", [], "sent")
+    state.journal_change(tmp_path, change, clear_proposal=True)
+    RunManager(tmp_path, [APPLY, UNDO])
+    assert [turn.asset_id for turn in state.accepted_turns(tmp_path)] == [B]
+
+
 def test_the_changes_listing_names_the_assets_fix(tmp_path: Path) -> None:
     harness = Harness(tmp_path, make_stub())
     harness.suspect(A)
@@ -600,9 +711,10 @@ def test_a_stop_leaves_the_rest_not_attempted(tmp_path: Path) -> None:
     harness = Harness(tmp_path, stub, httpx.MockTransport(stopping))
     runs.append(harness.runs)
     harness.suspect(A, B)
-    document = harness.finish(harness.queue.apply([(A, 90, edits_fingerprint([])), (B, 90, edits_fingerprint([]))]))
+    document = harness.finish(harness.queue.apply(accept(harness, (A, 90), (B, 90)), accepted_only=True))
     assert document["outcome"] == "stopped"
     assert [item["outcome"] for item in document["items"]] == ["verified", "not attempted"]
+    assert held(harness) == [(B, 90)]
 
 
 def test_a_failure_mid_write_records_the_sent_change_as_unknown(tmp_path: Path) -> None:
@@ -615,9 +727,10 @@ def test_a_failure_mid_write_records_the_sent_change_as_unknown(tmp_path: Path) 
 
     harness = Harness(tmp_path, stub, httpx.MockTransport(crash))
     harness.suspect(A, B)
-    document = harness.finish(harness.queue.apply([(A, 90, edits_fingerprint([])), (B, 90, edits_fingerprint([]))]))
+    document = harness.finish(harness.queue.apply(accept(harness, (A, 90), (B, 90)), accepted_only=True))
     assert document["outcome"] == "failed"
     assert [item["outcome"] for item in document["items"]] == ["unknown", "not attempted"]
+    assert held(harness) == [(B, 90)]
     (journaled,) = harness.changes(A)
     assert journaled.outcome == "unknown"
     assert "the transport broke" in (journaled.detail or "")

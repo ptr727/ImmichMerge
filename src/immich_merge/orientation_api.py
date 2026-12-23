@@ -6,7 +6,7 @@ The apply and undo routes start runs, which the merge run routes read.
 The face detection request holds the run slot while it sends, which `GET /api/merge/current` answers then.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
@@ -51,12 +51,12 @@ class FlagBody(_Body):
 
 
 class AssetIdsBody(_Body):
-    """The assets a dismiss, a restore, an unpair, an undo, or a face detection request acts on."""
+    """The assets a dismiss, a restore, an unpair, an undo, a face detection request, or a turn's removal acts on."""
 
     asset_ids: Annotated[list[str], Field(min_length=1, max_length=ASSET_IDS_MAX)]
 
 
-class ApplyItem(_Body):
+class TurnBody(_Body):
     """One accepted turn, with the edit fingerprint its card showed."""
 
     asset_id: str
@@ -67,7 +67,17 @@ class ApplyItem(_Body):
 class ApplyBody(_Body):
     """The accepted turns an apply run sends, in the order they were accepted."""
 
-    items: Annotated[list[ApplyItem], Field(min_length=1, max_length=ASSET_IDS_MAX)]
+    items: Annotated[list[TurnBody], Field(min_length=1, max_length=ASSET_IDS_MAX)]
+
+
+class BulkBody(_Body):
+    """The proposed turns a bulk accept takes, which may be none, since they replace those of an earlier one."""
+
+    items: Annotated[list[TurnBody], Field(max_length=ASSET_IDS_MAX)]
+
+
+def _items(items: Sequence[TurnBody]) -> list[tuple[str, int, str]]:
+    return [(item.asset_id, item.turn, item.edits_fingerprint) for item in items]
 
 
 def build_router(orientation: Callable[[], Orientation], schedule: ScanSchedule, clip: ClipScan) -> APIRouter:
@@ -137,10 +147,25 @@ def build_router(orientation: Callable[[], Orientation], schedule: ScanSchedule,
     def unpair(body: AssetIdsBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         return run(lambda queue: queue.unpair(body.asset_ids))
 
+    @router.get("/turns")
+    def turns() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        return run(lambda queue: queue.turns())
+
+    @router.post("/turns")
+    def accept(body: TurnBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        return run(lambda queue: queue.accept(body.asset_id, body.turn, body.edits_fingerprint))
+
+    @router.post("/turns/bulk")
+    def accept_bulk(body: BulkBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        return run(lambda queue: queue.accept_bulk(_items(body.items)))
+
+    @router.post("/turns/remove")
+    def remove_turns(body: AssetIdsBody) -> dict[str, int]:  # pyright: ignore[reportUnusedFunction]
+        return run(lambda queue: queue.remove_turns(body.asset_ids))
+
     @router.post("/apply", status_code=202)
     def apply(body: ApplyBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
-        items = [(item.asset_id, item.turn, item.edits_fingerprint) for item in body.items]
-        return run(lambda queue: queue.apply(items))
+        return run(lambda queue: queue.apply(_items(body.items), accepted_only=True))
 
     @router.post("/undo", status_code=202)
     def undo(body: AssetIdsBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
