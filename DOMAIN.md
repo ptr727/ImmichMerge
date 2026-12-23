@@ -218,7 +218,7 @@ These models were run from their published ONNX files, on the CPU.
 | --- | --- | --- | --- |
 | [RightWayUp][rightwayup-link] Fast | Apache-2.0 | Listed one by one, nearly all CC BY | 24 MB |
 | RightWayUp Max | Apache-2.0 | The same lists | 312 MB |
-| [TinyLens Small][tinylens-small-link] | Apache-2.0 | Open Images, document pages, manga, and generated pictures | 22 MB |
+| [TinyLens Small][tinylens-small-link] | Apache-2.0 | Open Images, document pages, manga, and generated pictures | 88 MB, or 22 MB in 8-bit |
 | [TinyLens Base][tinylens-base-link] | Apache-2.0 | The same sources | 90 MB |
 | [DuarteBarbosa v2][duarte-link] | MIT | COCO, two Kaggle sets, and undisclosed personal photos | 81 MB |
 | [PaddleOCR][paddle-link] document orientation | Apache-2.0 | Not stated | 7 MB |
@@ -233,6 +233,7 @@ These models were run from their published ONNX files, on the CPU.
 The test photos are the ones the classifiers were scored on: 775 held out as upright, and 1,917 recorded as needing a turn.
 "Turned copies" are the upright photos at all four quarter turns.
 "One look" takes the model's answer for the photo as stored, and "four looks" compares all four quarter turns.
+The RightWayUp and TinyLens Base scores are from 8-bit files, and the rest are from full-precision files.
 
 | Method | Turned copies, right turn | Upright, turn proposed | Needing a turn, recorded turn proposed |
 | --- | --- | --- | --- |
