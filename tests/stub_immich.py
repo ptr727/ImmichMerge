@@ -1005,7 +1005,7 @@ class StubImmich:
 
 def _fullsize_redirect(asset_id: str, edited: bool) -> httpx.Response:
     """Where Immich sends a `fullsize` request it has no file for: with `edited`, never to the original."""
-    target = "thumbnail?size=preview" if edited else "original"
+    target = "thumbnail?size=preview&edited=true" if edited else "original"
     return httpx.Response(302, headers={"location": f"/api/assets/{asset_id}/{target}"})
 
 

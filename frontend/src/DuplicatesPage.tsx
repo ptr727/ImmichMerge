@@ -2,9 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Keyboar
 import {
   DUPLICATES_EXPORT_URL,
   answerDuplicate,
-  duplicateImageUrl,
+  assetUrl,
   findDuplicates,
-  fullDuplicateImageUrl,
+  fullAssetUrl,
   immichLink,
   isAbort,
   isNotFound,
@@ -143,8 +143,8 @@ function Pane({ label, assetId, size, view, onView, onLoaded, externalUrl, advic
         className={`relative min-h-56 flex-1 touch-none overflow-hidden rounded border border-line bg-raised ${view.scale > 1 ? "cursor-grab" : ""}`}
       >
         <ZoomPicture
-          src={duplicateImageUrl(assetId)}
-          fullSrc={fullDuplicateImageUrl(assetId)}
+          src={assetUrl(assetId)}
+          fullSrc={fullAssetUrl(assetId)}
           drawnWidth={shown.width * view.scale}
           alt={`${label} of the pair`}
           draggable={false}
@@ -458,7 +458,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
         </div>
       )}
       {upcoming !== null &&
-        [upcoming.first, upcoming.second].map((assetId) => <img key={assetId} src={duplicateImageUrl(assetId)} alt="" aria-hidden="true" data-testid="preload" className="hidden" />)}
+        [upcoming.first, upcoming.second].map((assetId) => <img key={assetId} src={assetUrl(assetId)} alt="" aria-hidden="true" data-testid="preload" className="hidden" />)}
 
       <div className="space-y-2 border-t border-line bg-panel px-3 py-2 text-sm" data-testid="answer-bar">
         {note !== null && <p data-testid="revisit-note">{note}</p>}

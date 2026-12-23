@@ -220,7 +220,7 @@ def test_edited_fullsize_of_an_unedited_asset_redirects_to_the_preview(corpus: C
     url = f"{URL}/api/assets/{asset}/thumbnail?size=fullsize&edited=true"
     response = stub.handle(httpx.Request("GET", url, headers={"x-api-key": KEY}))
     assert response.status_code == 302
-    assert response.headers["location"] == f"/api/assets/{asset}/thumbnail?size=preview"
+    assert response.headers["location"] == f"/api/assets/{asset}/thumbnail?size=preview&edited=true"
     assert max(decode(client(stub).asset_image(asset, "fullsize", edited=True).content).size) == 1440
 
 

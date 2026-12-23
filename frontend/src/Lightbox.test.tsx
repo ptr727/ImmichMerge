@@ -248,6 +248,41 @@ describe("Lightbox zoom", () => {
     expect(photo().style.transform).toMatch(/^translate\(0px, /);
   });
 
+  it("leaves no empty margin after the window is resized", async () => {
+    const callbacks: ResizeObserverCallback[] = [];
+    const Sized = sizedObserver(() => stageSize);
+    vi.stubGlobal(
+      "ResizeObserver",
+      class extends Sized {
+        constructor(callback: ResizeObserverCallback) {
+          super(callback);
+          callbacks.push(callback);
+        }
+      },
+    );
+    await open();
+    wheel(-500);
+    drag(stage(), 10_000);
+    expect(photo().style.transform).toMatch(/^translate\(0px, /);
+    stageSize = { width: 800, height: 300 };
+    act(() => callbacks.forEach((callback) => callback([{ contentRect: stageSize } as ResizeObserverEntry], {} as ResizeObserver)));
+    expect(photo().style.left).toBe("200px");
+    expect(photo().style.transform).toMatch(/^translate\(-200px, /);
+  });
+
+  it("zooms a photo with no face to measure it by, once its preview has loaded", async () => {
+    stageSize = { width: 400, height: 300 };
+    serve({ ...asset, faces: [] });
+    render(lightbox("plain"));
+    await waitFor(() => expect(photo()).toBeTruthy());
+    wheel(-500);
+    expect(stage().dataset.scale).toBe("1.00");
+    sizeImage(photo(), 500, 375);
+    wheel(-500);
+    expect(stage().dataset.scale).toBe(Math.exp(1).toFixed(2));
+    expect(full().getAttribute("src")).toBe("/img/asset/plain?size=fullsize");
+  });
+
   it("drops the wheel view on Z, for good", async () => {
     const view = await open();
     wheel(-500);

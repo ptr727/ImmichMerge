@@ -20,12 +20,6 @@ export interface Point {
 
 const between = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 
-export function clampView({ scale, x, y }: View): View {
-  const held = between(scale, 1, MAX_SCALE);
-  const edge = 0.5 / held;
-  return { scale: held, x: between(x, edge, 1 - edge), y: between(y, edge, 1 - edge) };
-}
-
 export function clampToFrame(view: View, frame: Box, shown: Box): View {
   const scale = between(view.scale, 1, MAX_SCALE);
   const axis = (middle: number, space: number, length: number) => {
@@ -36,6 +30,10 @@ export function clampToFrame(view: View, frame: Box, shown: Box): View {
   };
   return { scale, x: axis(view.x, frame.width, shown.width), y: axis(view.y, frame.height, shown.height) };
 }
+
+const WHOLE: Box = { width: 1, height: 1 };
+
+export const clampView = (view: View): View => clampToFrame(view, WHOLE, WHOLE);
 
 export function zoomAt(view: View, frame: Box, shown: Box, pointer: Point, factor: number): View {
   if (shown.width <= 0 || shown.height <= 0) return view;

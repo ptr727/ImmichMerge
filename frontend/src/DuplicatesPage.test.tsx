@@ -112,8 +112,8 @@ describe("Duplicates page", () => {
     await shows(1);
     expect(screen.getAllByTestId("pair-size").map((size) => size.textContent)).toEqual(["400 x 300 pixels", "200 x 150 pixels"]);
     expect(screen.getAllByRole("link", { name: "Open in Immich" })[1].getAttribute("href")).toBe(`http://immich.example.invalid/photos/${pair(1).second}`);
-    expect(screen.getByRole("img", { name: "Photo A of the pair" }).getAttribute("src")).toBe(`/img/asset/${pair(1).first}?size=preview&edited=true`);
-    expect(screen.getAllByTestId("preload").map((image) => image.getAttribute("src"))).toEqual([pair(2).first, pair(2).second].map((asset) => `/img/asset/${asset}?size=preview&edited=true`));
+    expect(screen.getByRole("img", { name: "Photo A of the pair" }).getAttribute("src")).toBe(`/img/asset/${pair(1).first}?size=preview`);
+    expect(screen.getAllByTestId("preload").map((image) => image.getAttribute("src"))).toEqual([pair(2).first, pair(2).second].map((asset) => `/img/asset/${asset}?size=preview`));
     expect(screen.getByTestId("duplicates-page").textContent).not.toMatch(/engine|score|kind:|signature|alignment|unsure|immich group|clip/i);
     expect(screen.getByTestId("duplicates-page").innerHTML).not.toMatch(/signature|alignment|cropped/i);
     expect(strip()).toBe("");

@@ -168,10 +168,6 @@ export const stopClipScan = (signal?: AbortSignal): Promise<ClipScanState> => po
 const DUPLICATES_URL = "/api/duplicates";
 export const DUPLICATES_EXPORT_URL = `${DUPLICATES_URL}/export`;
 
-export const duplicateImageUrl = (assetId: string): string => previewUrl(assetId, true, null);
-
-export const fullDuplicateImageUrl = (assetId: string): string => imageUrl(assetId, "fullsize", false, null);
-
 export const readDuplicates = (signal?: AbortSignal): Promise<DuplicatesDocument> => getJson<DuplicatesDocument>(DUPLICATES_URL, signal);
 
 export const findDuplicates = (signal?: AbortSignal): Promise<DuplicatesDocument> => postJson<DuplicatesDocument>(`${DUPLICATES_URL}/find`, {}, signal);

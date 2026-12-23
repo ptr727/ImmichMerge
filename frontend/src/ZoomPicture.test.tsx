@@ -47,21 +47,6 @@ describe("ZoomPicture", () => {
     expect(full().style.opacity).toBe("0");
   });
 
-  it("shows no full picture of another shape", () => {
-    zoomed();
-    sizeImage(full(), 3000, 4000);
-    expect(full().getAttribute("src")).toBeNull();
-    expect(full().style.opacity).toBe("0");
-    expect(note()).toBeUndefined();
-  });
-
-  it("takes a shape within 2 percent, and a picture no larger than the preview", () => {
-    zoomed();
-    sizeImage(full(), 1440, 1090);
-    expect(full().style.opacity).toBe("1");
-    expect(note()).toBeUndefined();
-  });
-
   it("keeps the preview and says so where the full picture fails", () => {
     zoomed();
     fireEvent.error(full());

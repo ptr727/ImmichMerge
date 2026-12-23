@@ -32,18 +32,19 @@ export default function Lightbox({ candidate, position, total, zoomed, selected,
   const assetId = candidate.best_face.asset_id;
   const asset = useJson<AssetFaces>(`/api/assets/${encodeURIComponent(assetId)}/faces`);
   const { src, faces } = verifyPhoto(assetId, asset.data, asset.error !== null);
+  const [loaded, setLoaded] = useState<{ src: string; width: number; height: number } | null>(null);
   const reference = faces?.[0];
-  const shown = reference ? fitRect(size.width, size.height, reference.image_width, reference.image_height) : null;
+  const pixels = reference ? { width: reference.image_width, height: reference.image_height } : loaded?.src === src ? loaded : null;
+  const shown = pixels ? fitRect(size.width, size.height, pixels.width, pixels.height) : null;
   const target = faces?.find((face) => face.id === candidate.best_face.id);
   const faceRect = target && shown ? boxRect(target.box, target.image_width, target.image_height, shown) : null;
   const picture = { width: shown?.w ?? 0, height: shown?.h ?? 0 };
   const base = zoomed && shown && faceRect ? faceView(size, shown, faceRect) : FIT;
 
-  // A wheel or drag view lasts until another candidate is shown or Z is pressed.
   const viewKey = `${candidate.id}:${assetId}:${zoomed}`;
   const [moved, setMoved] = useState<{ key: string; view: View } | null>(null);
   if (moved !== null && moved.key !== viewKey) setMoved(null);
-  const override = moved?.key === viewKey ? moved.view : null;
+  const override = moved?.key === viewKey ? clampToFrame(moved.view, size, picture) : null;
   const view = override ?? base;
   const drawn = placement(view, size, picture);
   const transform = shown ? { scale: view.scale, x: drawn.left - shown.x, y: drawn.top - shown.y } : { scale: 1, x: 0, y: 0 };
@@ -128,6 +129,7 @@ export default function Lightbox({ candidate, position, total, zoomed, selected,
             draggable={false}
             data-testid="lightbox-photo"
             data-zoomed={zoomed}
+            onLoad={(event) => setLoaded({ src, width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
             className={`absolute max-w-none ${glide}`}
             style={{
               left: shown?.x ?? 0,

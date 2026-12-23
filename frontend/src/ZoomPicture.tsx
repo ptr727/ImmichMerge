@@ -9,12 +9,11 @@ interface Props extends Omit<ImgHTMLAttributes<HTMLImageElement>, "src"> {
 
 interface Full {
   src: string;
-  outcome: "loaded" | "discarded" | "failed" | null;
+  outcome: "loaded" | "failed" | null;
 }
 
-// A preview, with the full-resolution picture drawn over it once the zoom asks for more pixels than the preview has.
 export default function ZoomPicture({ src, fullSrc, drawnWidth, onLoad, ...image }: Props) {
-  const [preview, setPreview] = useState<{ src: string; width: number; height: number } | null>(null);
+  const [preview, setPreview] = useState<{ src: string; width: number } | null>(null);
   const [full, setFull] = useState<Full | null>(null);
   const current = full?.src === fullSrc ? full : null;
   const wanted = preview?.src === src && preview.width > 0 && drawnWidth * window.devicePixelRatio > preview.width;
@@ -29,26 +28,20 @@ export default function ZoomPicture({ src, fullSrc, drawnWidth, onLoad, ...image
         {...image}
         src={src}
         onLoad={(event) => {
-          setPreview({ src, width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight });
+          setPreview({ src, width: event.currentTarget.naturalWidth });
           onLoad?.(event);
         }}
       />
       {/* Always mounted, so a CSS transition moves it in step with the preview. */}
       <img
-        src={current === null || current.outcome === "discarded" || current.outcome === "failed" ? undefined : fullSrc}
+        src={current === null || current.outcome === "failed" ? undefined : fullSrc}
         alt=""
         aria-hidden="true"
         draggable={false}
         data-testid="full-picture"
         className={image.className}
         style={{ ...image.style, opacity: current?.outcome === "loaded" ? 1 : 0 }}
-        onLoad={(event) => {
-          if (preview === null) return;
-          const { naturalWidth, naturalHeight } = event.currentTarget;
-          // Another shape means the asset was edited since the preview was made.
-          const drift = Math.abs((naturalWidth * preview.height) / (naturalHeight * preview.width) - 1);
-          settle(drift <= 0.02 ? "loaded" : "discarded");
-        }}
+        onLoad={() => settle("loaded")}
         onError={() => settle("failed")}
       />
       {current?.outcome === "failed" && (

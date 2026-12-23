@@ -798,7 +798,7 @@ This mode finds those splits, so the whole set merges in one action.
   They keep the preview where that request fails.
   Without `edited`, an asset whose original a browser cannot display gets no larger picture than its preview unless Immich generates full-size files.
   `edited=true` is sent only for an asset with edits, since Immich answers it for an unedited one with the preview.
-  A full picture whose aspect ratio differs from the preview's by more than 2 percent is not shown.
+  Immich keeps `edited` through its redirects, so a full picture always shows the same edits as the preview under it.
 
 ### HTTP API
 
@@ -1900,7 +1900,8 @@ No `v4.0.0` tag existed yet.
   It copies a source's name and birth date only where the target has none.
 - **`GET /assets/{id}/thumbnail?size=thumbnail|preview|fullsize&edited=true|false`** needs `asset.view`.
   `edited` defaults to false and returns the unedited image, and true returns the image with the asset's edits applied.
-  With `edited=true`, `fullsize` never redirects to the original: an asset with edits gets its edited full-size file, and one without gets a redirect to `preview`.
+  With `edited=true`, `fullsize` never redirects to the original: it gets the stored edited full-size file, or a redirect to `preview` where none is stored.
+  An asset with no edits has none stored.
   Which of the two a face box maps onto by scaling depends on the asset's edit list (section 5 Images).
   `fullsize` may answer with a redirect to `/assets/{id}/original`, which needs `asset.download`.
   The original keeps its EXIF orientation, which a reader of its pixels has to apply.
@@ -3149,8 +3150,10 @@ The page lives at `#/duplicates`, and `DuplicatesPage.tsx` draws it.
 Its top strip holds Find pairs, Stop, the progress, the counts, and Export.
 Export is disabled with its reason while `exportable` is 0.
 
-The two photos are the edited previews the engines judged, in two frames of equal size, stacked on a narrow window.
-A zoom past a preview's own pixels draws the full-size picture over it, asked for without `edited`, since a proposed pair is unedited.
+The two photos sit in two frames of equal size, stacked on a narrow window.
+They are the unedited previews, which are what the engines judged, since a proposed pair has no edits.
+A zoom past a preview's own pixels draws the full-size picture over it, also unedited.
+So a pair keeps the pictures it was judged on where one photo is edited later.
 The answers wait for the previews only.
 Stacked frames keep their height and the page scrolls, so they never cover the answers.
 Each frame shows the recorded size and, where an external URL is set, a link to the photo in Immich.
