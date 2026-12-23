@@ -44,12 +44,13 @@ export default function Lightbox({ candidate, position, total, zoomed, selected,
   const viewKey = `${candidate.id}:${assetId}:${zoomed}`;
   const [moved, setMoved] = useState<{ key: string; view: View } | null>(null);
   if (moved !== null && moved.key !== viewKey) setMoved(null);
-  const override = moved?.key === viewKey ? clampToFrame(moved.view, size, picture) : null;
+  const held = (from: typeof moved) => (from?.key === viewKey ? clampToFrame(from.view, size, picture) : null);
+  const override = held(moved);
   const view = override ?? base;
   const drawn = placement(view, size, picture);
   const transform = shown ? { scale: view.scale, x: drawn.left - shown.x, y: drawn.top - shown.y } : { scale: 1, x: 0, y: 0 };
   const move = (next: (previous: View) => View) =>
-    setMoved((previous) => ({ key: viewKey, view: clampToFrame(next(previous?.key === viewKey ? previous.view : base), size, picture) }));
+    setMoved((previous) => ({ key: viewKey, view: clampToFrame(next(held(previous) ?? base), size, picture) }));
   const gestures = useZoomGestures(
     stage,
     (pointer: Point, factor: number) => shown && move((previous) => zoomAt(previous, size, picture, pointer, factor)),

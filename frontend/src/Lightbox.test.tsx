@@ -268,6 +268,8 @@ describe("Lightbox zoom", () => {
     act(() => callbacks.forEach((callback) => callback([{ contentRect: stageSize } as ResizeObserverEntry], {} as ResizeObserver)));
     expect(photo().style.left).toBe("200px");
     expect(photo().style.transform).toMatch(/^translate\(-200px, /);
+    drag(stage(), -10);
+    expect(parseFloat(photo().style.transform.slice("translate(".length))).toBeCloseTo(-210);
   });
 
   it("zooms a photo with no face to measure it by, once its preview has loaded", async () => {

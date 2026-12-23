@@ -798,7 +798,7 @@ This mode finds those splits, so the whole set merges in one action.
   They keep the preview where that request fails.
   Without `edited`, an asset whose original a browser cannot display gets no larger picture than its preview unless Immich generates full-size files.
   `edited=true` is sent only for an asset with edits, since Immich answers it for an unedited one with the preview.
-  Immich keeps `edited` through its redirects, so a full picture always shows the same edits as the preview under it.
+  Immich keeps `edited` through its redirects, so a full picture shows the same edits as the preview under it.
 
 ### HTTP API
 
