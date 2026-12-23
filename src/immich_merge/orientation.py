@@ -515,6 +515,19 @@ class EditWork:
     detection: list[bool | None] = field(default_factory=lambda: [])
 
 
+@dataclass(frozen=True)
+class _JudgedTurns:
+    """The stored turns as one read judges them.
+
+    `held` answers each current one, `stale` lists those out of date, and `admits` says whether the read admits the
+    photo of any.
+    """
+
+    held: list[dict[str, Any]]
+    stale: list[state.AcceptedTurn]
+    admits: bool
+
+
 class Orientation:
     """The tab's routes' work: the listing, the four sources, dismiss and restore, the runs, and the face phase."""
 
@@ -614,9 +627,16 @@ class Orientation:
         Where the read admits none of their photos, it answers none and deletes none.
         Another API key or a restored database is likelier than every photo leaving at once.
         """
+        judged = self._judge()
+        if judged.admits and judged.stale:
+            state.drop_turns(self._config_dir, judged.stale)
+        return {"turns": judged.held}
+
+    def _judge(self) -> _JudgedTurns:
+        """Read the stored turns and judge each as current or out of date, deleting none."""
         stored = state.accepted_turns(self._config_dir)
         if not stored:
-            return {"turns": []}
+            return _JudgedTurns([], [], False)
         wanted = {turn.asset_id for turn in stored}
         rows = state.suspects(self._config_dir)
         partners = pair_partners(rows)
@@ -624,7 +644,7 @@ class Orientation:
         with self._reads.open() as session:
             admitted, shown = self._shown(session, list(by_id.values()), partners)
             if not admitted:
-                return {"turns": []}
+                return _JudgedTurns([], stored, False)
             ids = sorted(admitted)
             edits = session.edits(ids)
             face_counts = session.face_counts(ids)
@@ -642,9 +662,7 @@ class Orientation:
                 "undo": None,
             }
             held.append({"turn": turn.turn, "bulk": turn.bulk, "suspect": suspect})
-        if stale:
-            state.drop_turns(self._config_dir, stale)
-        return {"turns": held}
+        return _JudgedTurns(held, stale, True)
 
     def accept(self, asset_id: str, turn: int, fingerprint: str, client: Client = "script") -> dict[str, Any]:
         """Store the turn the user accepted, unless its suspect or its edits moved on since the card showed them."""
@@ -665,17 +683,10 @@ class Orientation:
         """
         turns = _turn_items(items)
         taken, seen = self._open_items(turns, state.suspects(self._config_dir)) if turns else ([], {})
-        if taken or self._admits_a_turn():
-            state.replace_bulk_turns(self._config_dir, taken, client, seen, turns)
+        judged = self._judge()
+        if taken or judged.admits:
+            state.replace_bulk_turns(self._config_dir, taken, client, seen, turns, judged.stale)
         return self.turns()
-
-    def _admits_a_turn(self) -> bool:
-        """Whether the owner-scoped read admits the photo of any stored turn."""
-        ids = [turn.asset_id for turn in state.accepted_turns(self._config_dir)]
-        if not ids:
-            return False
-        with self._reads.open() as session:
-            return bool(session.admitted(ids))
 
     def _open_items(self, items: Sequence[TurnItem], rows: Sequence[Suspect]) -> tuple[list[TurnItem], dict[str, Seen]]:
         """The items whose suspect shows pending and whose photo has the edits the item names, and their photos."""

@@ -415,7 +415,7 @@ It holds turn decisions only, so `kind` is `turn`.
 | Action | When | `detail` |
 | --- | --- | --- |
 | `accept` | A turn accepted, one by one or in bulk. A held turn accepted again adds one only where it is not the photo's last answer | The photo, `turn`, `edits`, `edits_fingerprint`, `proposed` |
-| `take_back` | A turn removed, or one a bulk accept drops that its request no longer names | `asset_id`, `turn` |
+| `take_back` | A turn removed, or a current one that a bulk accept drops and its request no longer names | `asset_id`, `turn` |
 | `dismiss` | A suspect dismissed | The photo, `answer`, `edits`, `edits_fingerprint`, `proposed` |
 | `restore` | A dismissed suspect returned to pending | `asset_id` |
 | `flag` | A workbench flag, unless the same flag still stands | The photo, `edits`, `edits_fingerprint`, `proposed` |
@@ -439,7 +439,7 @@ A row from before the migration has a detector only for a CLIP turn.
 
 A record is written in the same transaction as its decision, so neither exists without the other.
 A decision that changes nothing adds none, and neither does an unpair or a turn the tool drops as out of date.
-That includes a turn a bulk accept names and the tool finds stale.
+That includes a turn that is out of date when a bulk accept drops it, and one the request still names.
 A photo the database read does not find is recorded with a null identity, `edits`, and fingerprint.
 The photo is read from Immich's database just before that transaction, and a failed read refuses the decision with 502.
 A write to Immich cannot share the transaction.
@@ -451,6 +451,7 @@ The migration takes in the applies and undos of the edit change journal, the acc
 A taken-in accept's `proposed` is the CLIP detector's last check before it, which the user may not have been shown.
 It is null where a change that landed since that check had cleared the proposal.
 Such a row has no `sha1`, orientation, or size, and a dismissal no `answer`, `edits`, or time of its own.
+A waiting accepted turn keeps its `edits_fingerprint`, and its `edits` are null.
 A field such a row lacks is null or absent.
 
 ### Compatibility Rules

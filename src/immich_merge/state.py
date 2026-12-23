@@ -254,7 +254,8 @@ MIGRATIONS: list[str] = [
         SELECT a.accepted_at, 2, a.id, 'accept', a.bulk, NULL, NULL,
             json_object(
                 'asset_id', a.asset_id, 'sha1', NULL, 'exif_orientation', NULL, 'original_width', NULL,
-                'original_height', NULL, 'turn', a.turn, 'edits', NULL, 'proposed',
+                'original_height', NULL, 'turn', a.turn, 'edits', NULL,
+                'edits_fingerprint', a.edits_fingerprint, 'proposed',
                 CASE WHEN s.proposed_turn IS NOT NULL THEN json_object(
                     'source', s.source, 'turn', s.proposed_turn, 'confidence', s.confidence,
                     'edits_fingerprint', s.proposal_fingerprint, 'detector', json(s.detector_json)
@@ -1216,12 +1217,14 @@ def replace_bulk_turns(
     client: Client = "script",
     seen: Mapping[str, Seen] | None = None,
     named: Sequence[TurnItem] | None = None,
+    stale: Sequence[TurnItem] = (),
 ) -> None:
     """Replace the turns an earlier bulk accept took with these, in one transaction, leaving each of the user's own.
 
     One of the user's own named again counts as accepted again.
     `named` holds every turn the request named, those the server found stale among them, and None takes `items`.
-    A turn the request no longer names is recorded as taken back where it is dropped.
+    `stale` holds the stored turns that are out of date, which are dropped with no record.
+    Any other turn the request no longer names is recorded as taken back where it is dropped.
     Then each one new to the set, or no longer the photo's last answer, is recorded as accepted.
     """
     stamp = now()
@@ -1239,7 +1242,10 @@ def replace_bulk_turns(
             f"{_INSERT_TURN} AND NOT EXISTS (SELECT 1 FROM accepted_turns WHERE asset_id = ?1)",
             [(*_turn_key(item), 1, stamp) for item in items],
         )
-        records = [_taken_back(key[0], key[1], client, True) for key in before if key[:2] not in wanted]
+        outdated = {_turn_key(item) for item in stale}
+        records = [
+            _taken_back(key[0], key[1], client, True) for key in before if key[:2] not in wanted and key not in outdated
+        ]
         added = {(str(row[0]), int(row[1]), str(row[2])) for row in conn.execute(held).fetchall()} - set(before)
         for item in items:
             if conn.execute(f"SELECT 1 FROM accepted_turns WHERE {_TURN_MATCH}", _turn_key(item)).fetchone() is None:

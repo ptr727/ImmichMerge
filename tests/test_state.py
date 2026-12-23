@@ -757,7 +757,15 @@ def test_the_record_migration_takes_in_the_turns_made_before_it(tmp_path: Path) 
     assert (journaled["turn"], journaled["sha1"], journaled["edits"]) == (90, None, [])
     assert journaled["proposed"]["detector"]["classifier_id"] == 1
     assert applied["after"] == ROTATE_90
-    assert (waiting["turn"], waiting["proposed"]) == (90, None)
+    assert (waiting["turn"], waiting["edits"], waiting["edits_fingerprint"], waiting["proposed"]) == (
+        90,
+        None,
+        "f",
+        None,
+    )
+    # The same bulk accept sent again after the upgrade is the same answer.
+    replace_bulk_turns(tmp_path, [TurnItem(ASSET_C, 90, "f")])
+    assert state.list_decisions(tmp_path, 0, 100)[0] == found
     assert (dismissed["answer"], dismissed["proposed"]["turn"]) == (None, 180)
     assert dismissed["proposed"]["detector"]["holdout_accuracy"] == 0.8
     with closing(open_state(tmp_path)) as conn:

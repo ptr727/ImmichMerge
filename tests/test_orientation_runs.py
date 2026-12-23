@@ -1070,6 +1070,23 @@ def test_a_bulk_accept_takes_back_only_a_turn_it_no_longer_names(tmp_path: Path)
     assert actions(harness, first) == [("take_back", C, "script", True, None)]
 
 
+@pytest.mark.parametrize("still_current", [True, False])
+def test_a_bulk_accept_takes_back_no_turn_that_was_out_of_date(tmp_path: Path, still_current: bool) -> None:
+    stub = make_stub(A, B, C, D)
+    harness = Harness(tmp_path, stub)
+    harness.suspect(A, B, C, D, turn=90)
+    unedited = edits_fingerprint([])
+    harness.queue.accept_bulk([(A, 90, unedited), (B, 90, unedited), *([(D, 90, unedited)] if still_current else [])])
+    first = records(harness)[-1]["id"]
+    stub.assets[A].edits = [*ROTATE_90]
+    stub.assets[B].trashed = True
+    # The page leaves a card that went stale out of its request, so neither A nor B is named.
+    harness.queue.accept_bulk([(C, 90, unedited)])
+    taken_back = [("take_back", D, "script", True, None)] if still_current else []
+    assert actions(harness, first) == [*taken_back, ("accept", C, "script", True, None)]
+    assert held(harness) == [(C, 90)]
+
+
 @pytest.mark.parametrize("bulk", [False, True])
 def test_an_accept_of_a_held_turn_is_recorded_again_after_another_answer(tmp_path: Path, bulk: bool) -> None:
     harness = Harness(tmp_path, make_stub(A))
