@@ -479,10 +479,10 @@ export interface Suspect {
   updated_at: string;
 }
 
-// A fixed suspect's undo offer: its fix's change.
 // Whether a dismissed photo is already the right way up, or has no clear way up.
 export type DismissAnswer = "upright" | "unclear";
 
+// A fixed suspect's undo offer: its fix's change.
 export interface SuspectUndo {
   change_id: number;
 }
