@@ -7,6 +7,15 @@ export function isUndoable(run: MergeRun): boolean {
   return run.kind === "merge" && run.mode === "live" && run.state === "done" && (run.undo_run_id ?? null) === null;
 }
 
+export const isResumable = (run: MergeRun): boolean => isUndoable(run) && (run.unfinished_undo_id ?? null) !== null;
+
+const REPEATABLE_KINDS = ["holding", "anchor", "feature_face"];
+
+export function leftToResume(run: UndoRun): boolean {
+  if (run.mode !== "live" || run.state !== "done") return false;
+  return run.outcome !== "completed" && (run.outcome !== "partial" || run.failed.some((item) => REPEATABLE_KINDS.includes(item.kind)));
+}
+
 export interface UndoScope {
   people: number;
   faces: number;
@@ -66,6 +75,8 @@ const REASONS: Record<string, string> = {
   unverifiable: "Could not be placed in Immich, so it was left alone",
   nothing_to_restore: "None of its faces are still on the anchor",
   run_ended: "The run ended before any of its faces moved back",
+  already_restored: "An earlier undo already restored it",
+  restored_person_gone: "The person an earlier undo recreated was deleted or merged since, so the rest was left on the target",
   gone: "No longer exists",
 };
 
@@ -98,6 +109,8 @@ const FEATURE_STATUS: Record<string, string> = {
   not_restored: "feature face left to Immich, its recorded face was not restored",
   not_recorded: "feature face left to Immich, the journal did not record it",
   failed: "feature face could not be restored",
+  unchanged: "feature face unchanged",
+  changed_since: "feature face kept, it has changed since the earlier undo",
   pending: "feature face not reached",
 };
 

@@ -5,8 +5,10 @@ import {
   anchorStatusText,
   featureStatusText,
   flightText,
+  isResumable,
   isUndoable,
   isUnverified,
+  leftToResume,
   limitsText,
   reasonText,
   scopeText,
@@ -210,5 +212,22 @@ describe("the report words", () => {
     expect(undoFraction({ ...undo, done: { people_restored: 2, faces_restored: 99, loose_faces_released: 3 } })).toBe(1);
     expect(undoCounts(undo)).toBe("2 of 2 people, 3 of 3 loose faces");
     expect(undoCounts({ ...undo, totals: { people: 1, faces: 1, loose_faces: 0 } })).toBe("2 of 1 person");
+  });
+});
+
+describe("resuming an undo", () => {
+  it("is offered where a live undo did not finish and none did", () => {
+    expect(isResumable(merge)).toBe(false);
+    expect(isResumable({ ...merge, unfinished_undo_id: 5 })).toBe(true);
+    expect(isResumable({ ...merge, undo_run_id: 6, unfinished_undo_id: 5 })).toBe(false);
+  });
+
+  it("is left by an undo that ended early, or whose failed write can be made again", () => {
+    const failed = (kind: string) => [{ id: "x", kind, error: "refused" }];
+    expect(leftToResume({ ...undo, outcome: "completed" })).toBe(false);
+    expect(leftToResume({ ...undo, outcome: "stopped" })).toBe(true);
+    expect(leftToResume({ ...undo, outcome: "stopped", mode: "dry_run" })).toBe(false);
+    expect(leftToResume({ ...undo, outcome: "partial", failed: failed("face") })).toBe(false);
+    for (const kind of ["holding", "anchor", "feature_face"]) expect(leftToResume({ ...undo, outcome: "partial", failed: failed(kind) })).toBe(true);
   });
 });

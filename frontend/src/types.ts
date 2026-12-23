@@ -326,6 +326,7 @@ export interface MergeRun {
   people?: RunPerson[];
   payload_version?: number;
   undo_run_id?: number | null;
+  unfinished_undo_id?: number | null;
   started_at: string;
   finished_at: string | null;
 }
@@ -334,6 +335,7 @@ export interface UndoRestored {
   old_id: string;
   new_id: string;
   name: string | null;
+  resumed?: boolean;
   faces_restored: number;
   feature_face: string;
 }
@@ -388,6 +390,8 @@ export interface UndoRun {
   anchor: UndoAnchor;
   holding: UndoHolding;
   limits: string[];
+  resumes?: number[];
+  faces_resent?: number;
   error: string | null;
   started_at: string;
   finished_at: string | null;

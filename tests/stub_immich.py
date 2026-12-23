@@ -826,6 +826,7 @@ class StubImmich:
                 fields.get("birthDate"),
                 bool(fields.get("isFavorite", False)),
                 fields.get("color"),
+                datetime.now(UTC),
             )
         return httpx.Response(201, json={"id": person_id, "name": fields.get("name") or "", "isHidden": False})
 

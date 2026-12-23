@@ -428,21 +428,90 @@ def undo_wrote(results: dict[str, Any]) -> bool:
     )
 
 
-def undo_run_for_merge(config_dir: Path, merge_id: int, undo_kind: str) -> int | None:
-    """The journal id of the oldest live undo run of the kind that names the merge and wrote something, or None.
+REPEATABLE_KINDS = ("holding", "anchor", "feature_face")
+"""The failed writes of an undo that a resume makes again: a holding person's delete, an anchor field, and a cover."""
 
-    A dry run moved nothing, and a live run that wrote nothing left the merge undoable again, so neither counts.
+
+def undo_ended(outcome: str | None, results: dict[str, Any]) -> bool:
+    """Whether an undo run took every step and left no failed write that a resume makes again.
+
+    A `partial` run took every step, so only what failed in it decides.
+    A stopped, failed, interrupted, or running one did not.
     """
+    repeatable = any(entry.get("kind") in REPEATABLE_KINDS for entry in results.get("failed", []))
+    return outcome in ("completed", "partial") and not repeatable
+
+
+@dataclass(frozen=True)
+class UndoRow:
+    """One live undo run of a merge, as its journal row holds it."""
+
+    journal_id: int
+    outcome: str | None
+    payload: dict[str, Any]
+    results: dict[str, Any]
+
+
+def _live_undos(config_dir: Path, merge_id: int) -> list[tuple[int, str | None, str, str]]:
+    """The id, outcome, payload, and results of each live undo row that names the merge, oldest first."""
+    with closing(open_state(config_dir)) as conn:
+        return conn.execute(
+            "SELECT id, outcome, payload_json, results_json FROM merge_journal WHERE kind = ? AND mode = 'live' "
+            "AND json_extract(payload_json, '$.merge_id') = ? ORDER BY id",
+            (MERGE_UNDO_KIND, merge_id),
+        ).fetchall()
+
+
+def live_undo_rows(config_dir: Path, merge_id: int) -> list[UndoRow]:
+    """The live undo runs of a merge that wrote something, oldest first.
+
+    A dry run moved nothing, and a live run that wrote nothing left the merge as it was, so neither is listed.
+    """
+    rows = _live_undos(config_dir, merge_id)
+    found = [UndoRow(row[0], row[1], json.loads(row[2]), json.loads(row[3])) for row in rows]
+    return [row for row in found if undo_wrote(row.results)]
+
+
+@dataclass(frozen=True)
+class UndoState:
+    """How far a merge is undone.
+
+    `finished` is the live undo run that ended the undo, and `unfinished` the newest one that left it to resume.
+    At most one of them is set, and neither is where no live undo wrote anything.
+    """
+
+    finished: int | None
+    unfinished: int | None
+
+    def as_json(self) -> dict[str, int | None]:
+        """The fields a merge's state document carries."""
+        return {"undo_run_id": self.finished, "unfinished_undo_id": self.unfinished}
+
+
+def undo_state(config_dir: Path, merge_id: int) -> UndoState:
+    """How far a merge is undone, from its live undo runs in order.
+
+    A run that ends the undo may itself write nothing, where an earlier one already did it all.
+    """
+    unfinished: int | None = None
+    for journal_id, outcome, _payload, results_json in _live_undos(config_dir, merge_id):
+        results: dict[str, Any] = json.loads(results_json)
+        if undo_wrote(results):
+            unfinished = journal_id
+        if unfinished is not None and undo_ended(outcome, results):
+            return UndoState(journal_id, None)
+    return UndoState(None, unfinished)
+
+
+def later_merges(config_dir: Path, merge_id: int, anchor_id: str) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """The payload and results of each live merge into the anchor that ran after the given one, oldest first."""
     with closing(open_state(config_dir)) as conn:
         rows = conn.execute(
-            "SELECT id, results_json FROM merge_journal WHERE kind = ? AND mode = 'live' "
-            "AND json_extract(payload_json, '$.merge_id') = ? ORDER BY id",
-            (undo_kind, merge_id),
+            "SELECT payload_json, results_json FROM merge_journal WHERE kind = ? AND mode = 'live' "
+            "AND anchor_person_id = ? AND id > ? ORDER BY id",
+            (MERGE_KIND, anchor_id, merge_id),
         ).fetchall()
-    for journal_id, results_json in rows:
-        if undo_wrote(json.loads(results_json)):
-            return int(journal_id)
-    return None
+    return [(json.loads(payload), json.loads(results)) for payload, results in rows]
 
 
 def person_summary(person_id: str, name: str | None, feature_face_id: str | None) -> dict[str, Any]:

@@ -821,6 +821,26 @@ def test_a_merge_view_lists_every_face_the_source_holds_for_a_person(corpus: Cor
     assert bench.merge_view([person], []).people[person].face_ids == tuple(store_faces)
 
 
+def test_every_person_is_re_read_with_those_that_hold_no_face(corpus: Corpus) -> None:
+    source = FixtureSource(corpus.faces, corpus.assignments)
+    bench = Workbench(source)
+    assert bench.load().state == "ready"
+    made = PersonRecord("f0f0f0f0-0000-4000-8000-000000000002", None, False, created_at=datetime(2030, 1, 1))
+    source.assignments = replace(corpus.assignments, people=[*corpus.assignments.people, made])
+    assert bench.every_person() == (*corpus.assignments.people, made)
+    assert made.id not in {person.id for person in bench.people(limit=1000).people}
+
+
+def test_exhausted_capacity_on_every_person_answers_not_ready(corpus: Corpus) -> None:
+    ids = list(corpus.faces.face_ids)
+    bench, source = churn_bench(corpus, {ids[-1]}, spare=0)
+    source.assignments = corpus.assignments
+    with pytest.raises(NotReady) as caught:
+        bench.every_person()
+    assert caught.value.state == "loading"
+    assert bench.wait(10)
+
+
 def test_exhausted_capacity_on_a_merge_view_answers_not_ready(corpus: Corpus) -> None:
     ids = list(corpus.faces.face_ids)
     bench, source = churn_bench(corpus, {ids[-1]}, spare=0)

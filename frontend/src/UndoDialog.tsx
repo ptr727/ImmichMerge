@@ -13,7 +13,9 @@ import {
   anchorStatusText,
   featureStatusText,
   flightText,
+  isResumable,
   isUndoRunning,
+  leftToResume,
   limitsText,
   reasonText,
   scopeText,
@@ -36,6 +38,7 @@ function Confirm({ merge, onStarted, onCancel }: { merge: MergeRun; onStarted: (
   const [refusal, setRefusal] = useState<string | null>(null);
   const scope = undoScope(merge);
   const older = (merge.payload_version ?? 2) < 2;
+  const resuming = isResumable(merge);
   const send = () => {
     setSending(true);
     setRefusal(null);
@@ -46,7 +49,7 @@ function Confirm({ merge, onStarted, onCancel }: { merge: MergeRun; onStarted: (
   };
   return (
     <Modal
-      title="Undo this merge"
+      title={resuming ? "Resume this undo" : "Undo this merge"}
       onEscape={sending ? undefined : onCancel}
       footer={
         <>
@@ -60,18 +63,26 @@ function Confirm({ merge, onStarted, onCancel }: { merge: MergeRun; onStarted: (
             title={
               sending
                 ? "The undo is being started"
-                : "Restore the people this merge absorbed, in Immich. When dry run is on in Settings, the undo is only simulated and nothing is sent to Immich."
+                : resuming
+                  ? "Restore what the earlier undo left, in Immich. When dry run is on in Settings, the undo is only simulated and nothing is sent to Immich."
+                  : "Restore the people this merge absorbed, in Immich. When dry run is on in Settings, the undo is only simulated and nothing is sent to Immich."
             }
             className={primaryClass}
           >
-            {sending ? "Starting..." : "Undo merge"}
+            {sending ? "Starting..." : resuming ? "Resume undo" : "Undo merge"}
           </button>
         </>
       }
     >
-      <p data-testid="undo-summary">
-        Undoing will {scopeText(scope)}. A face that was moved or deleted since the merge is left where it is.
-      </p>
+      {resuming ? (
+        <p data-testid="undo-summary">
+          Undo run {merge.unfinished_undo_id} did not finish. Resuming restores what is left of this merge. A person that is already recreated takes the rest of its faces and is not created again. What you changed in Immich since then is left as it is.
+        </p>
+      ) : (
+        <p data-testid="undo-summary">
+          Undoing will {scopeText(scope)}. A face that was moved or deleted since the merge is left where it is.
+        </p>
+      )}
       <p data-testid="undo-new-ids" className="flex items-start gap-2 rounded bg-warn-bg px-3 py-2 text-warn-fg">
         <WarnIcon className="mt-0.5 h-4 w-4 shrink-0" />
         <span>
@@ -103,7 +114,7 @@ function Progress({ run, onState }: { run: UndoRun; onState: (run: UndoRun) => v
       stopTitle={
         run.mode === "dry_run"
           ? "Stop this simulated undo after the person or face group in progress. Nothing is sent to Immich, so stopping changes nothing."
-          : "Stop the undo after the person or face group in progress. Once it has restored anything, this merge cannot be undone again from this tool."
+          : "Stop the undo after the person or face group in progress. The merge's report then offers to resume the undo and restore the rest."
       }
       testPrefix="undo"
       label="Undo progress"
@@ -112,7 +123,7 @@ function Progress({ run, onState }: { run: UndoRun; onState: (run: UndoRun) => v
       note={
         run.mode === "dry_run"
           ? "The undo keeps running if this page is closed. Stopping ends it after the person or face group in progress. Nothing is sent to Immich, so stopping changes nothing."
-          : "The undo keeps running if this page is closed. Stopping ends it after the person or face group in progress. Once it has restored anything, this merge cannot be undone again from this tool."
+          : "The undo keeps running if this page is closed. Stopping ends it after the person or face group in progress. The merge's report then offers to resume the undo and restore the rest."
       }
     />
   );
@@ -153,7 +164,7 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
     key: item.old_id,
     id: item.new_id,
     label: personLabel(item.name),
-    detail: `was ${shortId(item.old_id)}, ${plural(item.faces_restored, "face", "faces")}, ${featureStatusText(item.feature_face)}`,
+    detail: `was ${shortId(item.old_id)}, ${item.resumed ? "recreated by an earlier undo, " : ""}${plural(item.faces_restored, "face", "faces")}, ${featureStatusText(item.feature_face)}`,
   }));
   const skipped = run.skipped.map((item, index) => ({
     key: `${item.id}-${index}`,
@@ -179,6 +190,7 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
     run.holding.id === null &&
     (run.failed.some((item) => item.id === "holding" && item.kind === "holding" && isUnverified(item.error)) ||
       (run.in_flight ?? []).some((item) => item.id === "holding" && item.kind === "holding"));
+  const resent = run.faces_resent ?? 0;
   return (
     <Modal
       title="Undo report"
@@ -205,13 +217,23 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
       {stranded && (
         <p role="alert" data-testid="undo-holding" className="rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
           {unknownDelete
-            ? `The request to delete the holding person ${run.holding.id} was sent, but whether it took effect could not be checked. Look for that person in Immich, and delete it if it is still there.`
-            : `The holding person ${run.holding.id} was not deleted in Immich, so its ${plural(run.holding.faces, "face", "faces")} stay assigned to it. Delete that person in Immich to leave them unassigned.`}
+            ? `The request to delete the holding person ${run.holding.id} was sent, but whether it took effect could not be checked. Look for that person in Immich, and delete it if it is still there. Resuming the undo also deletes it.`
+            : `The holding person ${run.holding.id} was not deleted in Immich, so its ${plural(run.holding.faces, "face", "faces")} stay assigned to it. Resume the undo, or delete that person in Immich, to leave them unassigned.`}
         </p>
       )}
       {holdingMayExist && (
         <p role="alert" data-testid="undo-holding-unknown" className="rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
           A hidden person whose name ends in &quot;undo holding&quot; may have been created in Immich. Delete it there if it is present.
+        </p>
+      )}
+      {leftToResume(run) && (
+        <p data-testid="undo-left" className="rounded bg-warn-bg px-3 py-2 text-warn-fg">
+          This undo left something to restore. Unless a later undo finished it, the report of merge {run.merge_id} offers to undo the rest.
+        </p>
+      )}
+      {resent > 0 && (
+        <p data-testid="undo-resent" className="text-xs text-muted">
+          {plural(resent, "face was", "faces were")} on the way when the earlier undo ended, and still on the target, so this undo sent {resent === 1 ? "it" : "them"} again.
         </p>
       )}
       <ReportList title="Restored people" rows={restored} testId="undo-restored" />
