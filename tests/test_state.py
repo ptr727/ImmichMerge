@@ -692,6 +692,29 @@ def test_the_record_pages_by_id_and_names_its_newest(tmp_path: Path) -> None:
     assert state.list_decisions(tmp_path, newest, 2) == ([], 3)
 
 
+def test_the_newest_dismissal_of_each_photo_gives_its_answer_in_one_read(tmp_path: Path) -> None:
+    def dismissal(asset_id: str, answer: str | None, action: state.DecisionAction = "dismiss") -> state.Decision:
+        return state.Decision("turn", action, {"asset_id": asset_id, "answer": answer}, "page")
+
+    with state._writing(tmp_path) as conn:  # pyright: ignore[reportPrivateUsage]
+        state.record_decisions(
+            conn,
+            [
+                dismissal(ASSET_A, "upright"),
+                dismissal(ASSET_A, None, "restore"),
+                dismissal(ASSET_A, "unclear"),
+                dismissal(ASSET_B, "upright"),
+                dismissal(ASSET_B, None, "restore"),
+                dismissal(ASSET_C, None),
+            ],
+        )
+
+    found = state.dismiss_answers(tmp_path, [ASSET_A, ASSET_B, ASSET_C, ASSET_A])
+
+    assert found == {ASSET_A: "unclear", ASSET_B: "upright"}
+    assert state.dismiss_answers(tmp_path, []) == {}
+
+
 def at_version_ten(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE TABLE schema_version (version INTEGER NOT NULL)")
     for version, script in enumerate(MIGRATIONS[:10], start=1):

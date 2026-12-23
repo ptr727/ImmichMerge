@@ -379,6 +379,7 @@ def test_the_listing_sorts_by_confidence_within_a_source_and_counts_every_source
         "updated_at": entry["updated_at"],
         "paired": False,
         "undo": None,
+        "dismiss_answer": None,
     }
 
 

@@ -2878,10 +2878,16 @@ With a turn picked it queues that turn for an apply.
 With nothing picked, the button is disabled, and Enter says to pick the upright option first.
 There is no separate Dismiss button.
 D is a shortcut for keeping the photo as is, which dismisses the suspect whatever the pick.
-On a dismissed suspect D restores it, as X does in the workbench.
+Both say that the photo is already the right way up, and the dismissal is recorded as `upright`.
+**Can't tell**, or X, dismisses a photo with no clear way up, and is recorded as `unclear`.
+A queued card drops that button to make room for Apply, and X still works there.
+On a dismissed suspect D or X restores it, as X does in the workbench.
 A dismissed card offers Restore in place of Accept, and Enter restores it too.
 A status line beside Accept says what it will do for the current pick, and the button's label follows the pick.
-A queued card reads, for example, "Turn 180° queued", and a dismissed one reads "Kept as is".
+A queued card reads, for example, "Turn 180° queued".
+A dismissed one reads "Kept as is" or "Can't tell", from its newest dismissal record.
+It reads "Dismissed" where that record holds no answer.
+The listing answers this as `dismiss_answer`, read in one query for the page.
 The apply route takes only 90, 180, or 270.
 Turns are accepted one card at a time, or in bulk as below, and the user sees each preview before its turn is sent.
 A picked turn is held in the browser, in the tab's state, which the app keeps while the user visits another tab.

@@ -1028,6 +1028,20 @@ def _shown_detail(
     }
 
 
+def dismiss_answers(config_dir: Path, asset_ids: Collection[str]) -> dict[str, DismissAnswer]:
+    """What each photo's newest dismissal record says of it, for those whose record holds an answer."""
+    if not asset_ids:
+        return {}
+    with closing(open_state(config_dir)) as conn:
+        rows = conn.execute(
+            "SELECT json_extract(detail_json, '$.asset_id'), json_extract(detail_json, '$.answer'), MAX(id) "
+            "FROM decisions WHERE json_extract(detail_json, '$.asset_id') IN (SELECT value FROM json_each(?)) "
+            "AND kind = 'turn' AND action = 'dismiss' GROUP BY 1",
+            (json.dumps(sorted(set(asset_ids))),),
+        ).fetchall()
+    return {asset_id: answer for asset_id, answer, _ in rows if answer is not None}
+
+
 def _last_answer(conn: sqlite3.Connection, asset_id: str) -> tuple[str, int | None, int | None, str | None] | None:
     """The newest answer recorded of the photo, as its action, bulk, turn, and edit fingerprint, outcomes aside."""
     row = conn.execute(

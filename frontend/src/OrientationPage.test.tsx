@@ -22,6 +22,7 @@ function suspect(n: number, patch: Partial<Suspect> = {}): Suspect {
     confidence: 0.9 - n / 100,
     status: "pending",
     undo: null,
+    dismiss_answer: null,
     created_at: "2026-01-01T00:00:00+00:00",
     updated_at: "2026-01-01T00:00:00+00:00",
     ...patch,
@@ -60,7 +61,7 @@ function serve(queue: Suspect[]): Server {
       const stored = server.turns.answer(url, init);
       if (stored !== null) return stored;
       if (init?.method === "POST") {
-        const body = JSON.parse(String(init.body)) as { asset_ids: string[] };
+        const body = JSON.parse(String(init.body)) as { asset_ids: string[]; answer?: "upright" | "unclear" };
         server.posts.push({ url: parsed.pathname, body });
         if (parsed.pathname === "/api/orientation/unpair") {
           const changed = body.asset_ids.filter((id) => server.queue.some((item) => item.asset_id === id && item.pair_asset_id !== null));
@@ -74,7 +75,7 @@ function serve(queue: Suspect[]): Server {
             return answer({ changed: [], skipped });
           }
           const changed = body.asset_ids.filter((id) => server.queue.some((item) => item.asset_id === id));
-          server.queue = server.queue.map((item) => (changed.includes(item.asset_id) ? { ...item, status: target } : item));
+          server.queue = server.queue.map((item) => (changed.includes(item.asset_id) ? { ...item, status: target, dismiss_answer: target === "dismissed" ? (body.answer ?? "upright") : null } : item));
           return answer({ changed, skipped: [] });
         };
         return server.postGate === null ? answerPost() : server.postGate.then(answerPost);
@@ -381,7 +382,7 @@ describe("OrientationPage", () => {
   });
 
   it("has no Dismiss button, and a dismissed card offers Restore in place of Accept, naming Kept as is", async () => {
-    const server = serve([suspect(1, { status: "dismissed" }), suspect(2)]);
+    const server = serve([suspect(1, { status: "dismissed", dismiss_answer: "upright" }), suspect(2)]);
     render(<Harness />);
     await waitFor(() => expect(card(2)).toBeTruthy());
     expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
@@ -404,6 +405,42 @@ describe("OrientationPage", () => {
     await waitFor(() => expect(card(1)?.dataset.status).toBe("dismissed"));
     press(1, "Enter");
     await waitFor(() => expect(server.posts).toEqual([{ url: "/api/orientation/restore", body: { asset_ids: [suspect(1).asset_id] } }]));
+  });
+
+  it.each(["the button", "x", "X"])("dismisses as Can't tell with %s, and the dismissed card says so", async (how) => {
+    const server = serve([suspect(1), suspect(2)]);
+    render(<Harness />);
+    await waitFor(() => expect(card(2)).toBeTruthy());
+    const button = within(card(2)).getByRole("button", { name: "Can't tell" }) as HTMLButtonElement;
+    expect(button.title).toBe("X: the photo has no clear way up, such as a floor or the sky.");
+    if (how === "the button") fireEvent.click(button);
+    else press(2, how);
+    await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("1 suspect"));
+    expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { asset_ids: [suspect(2).asset_id], answer: "unclear" } }]);
+
+    fireEvent.click(screen.getByRole("radio", { name: "Dismissed 1" }));
+    await waitFor(() => expect(card(2)?.dataset.status).toBe("dismissed"));
+    expect(within(card(2)).getByTestId("accept-status").textContent).toBe("Can't tell");
+    expect(within(card(2)).queryByRole("button", { name: "Can't tell" })).toBeNull();
+    press(2, "x");
+    await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("0 suspects"));
+    expect(server.posts[1]).toEqual({ url: "/api/orientation/restore", body: { asset_ids: [suspect(2).asset_id] } });
+  });
+
+  it("takes the Can't tell button off a queued card, where X still dismisses it", async () => {
+    const server = serve([suspect(1)]);
+    render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    press(1, "2");
+    press(1, "Enter");
+    expect(screen.getByTestId("accepted-count").textContent).toBe("1 turn accepted");
+    expect(within(card(1)).queryByRole("button", { name: "Can't tell" })).toBeNull();
+    press(1, "x");
+    await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("0 suspects"));
+    expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { asset_ids: [suspect(1).asset_id], answer: "unclear" } }]);
+    expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted");
+    // The dismiss route drops the stored turn, so the page sends no removal of its own, which would record a second answer.
+    expect(server.turns.writes.map((write) => write.url)).toEqual(["/api/orientation/turns"]);
   });
 
   it("dismisses with D whatever the pick, as a shortcut for Keep as is", async () => {

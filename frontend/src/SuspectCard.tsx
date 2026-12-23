@@ -170,9 +170,12 @@ export interface AcceptPlan {
   kind: "none" | "keep" | "queue" | "queued" | "restore";
 }
 
+const dismissedStatus = (suspect: Suspect): string =>
+  suspect.dismiss_answer === "upright" ? "Kept as is" : suspect.dismiss_answer === "unclear" ? "Can't tell" : "Dismissed";
+
 // `queued` is the number of turns accepted on every card, this one included when it is accepted.
 export function acceptPlan(suspect: Suspect, entry: ReviewEntry | undefined, queued: number): AcceptPlan {
-  if (suspect.status === "dismissed") return { label: "Restore", status: "Kept as is", kind: "restore" };
+  if (suspect.status === "dismissed") return { label: "Restore", status: dismissedStatus(suspect), kind: "restore" };
   if (entry === undefined) return { label: "Accept", status: "Pick the upright option", kind: "none" };
   if (entry.turn === 0) return { label: "Keep as is", status: "Keep as is: dismisses this suspect", kind: "keep" };
   if (entry.accepted) return { label: `Turn ${entry.turn}° queued`, status: `Turn ${entry.turn}° clockwise: queued for apply (${queued} queued)`, kind: "queued" };
@@ -227,6 +230,8 @@ interface Props {
   onPick: (suspect: Suspect, angle: 0 | Turn) => void;
   // Accept does what the card's pick calls for: keeps it as is, queues the turn, un-accepts it, or restores a dismissed card.
   onAccept: (suspect: Suspect) => void;
+  // Dismisses a pending card as a photo with no clear way up.
+  onCannotTell: (suspect: Suspect) => void;
   // Opens the undo confirmation for a fixed card.
   onUndo: (suspect: Suspect) => void;
   onUnpair: (suspect: Suspect) => void;
@@ -281,7 +286,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
       data-selected={selected}
       aria-selected={selected}
       aria-label={describeSuspect(suspect, entry)}
-      aria-keyshortcuts="1 2 3 4 Enter D Space"
+      aria-keyshortcuts="1 2 3 4 Enter D X Space"
       onFocus={(event) => {
         if (event.target === event.currentTarget) props.onFocus(index);
       }}
@@ -429,6 +434,21 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
               className={`${small} bg-raised text-fg hover:bg-line`}
             >
               Apply
+            </button>
+          )}
+          {undo === null && suspect.status === "pending" && !accepted && (
+            <button
+              type="button"
+              tabIndex={reachable}
+              disabled={busy}
+              title={busy ? SETTLING_TITLE : "X: the photo has no clear way up, such as a floor or the sky."}
+              onClick={(event) => {
+                props.onCannotTell(suspect);
+                refocus(event);
+              }}
+              className={`${small} text-muted hover:bg-raised hover:text-fg`}
+            >
+              Can&apos;t tell
             </button>
           )}
           {link !== null && (

@@ -293,6 +293,40 @@ def test_the_turns_routes_store_list_and_remove_what_a_second_browser_then_sees(
     assert turns(client) == [(A, 90, False)]
 
 
+def test_a_dismissed_suspect_lists_the_newest_answer_its_record_holds(tmp_path: Path) -> None:
+    client = make_client(tmp_path, make_stub())
+    for asset in (A, B):
+        client.post("/api/orientation/flags", json={"asset_id": asset})
+
+    def answers() -> dict[str, str | None]:
+        listing = client.get("/api/orientation/suspects").json()
+        return {row["asset_id"]: row["dismiss_answer"] for row in listing["suspects"]}
+
+    assert answers() == {A: None, B: None}
+    client.post("/api/orientation/dismiss", json={"asset_ids": [A]})
+    client.post("/api/orientation/dismiss", json={"asset_ids": [B], "answer": "unclear"})
+    assert answers() == {A: "upright", B: "unclear"}
+    client.post("/api/orientation/restore", json={"asset_ids": [A]})
+    assert answers() == {A: None, B: "unclear"}
+    client.post("/api/orientation/dismiss", json={"asset_ids": [A], "answer": "unclear"})
+    assert answers() == {A: "unclear", B: "unclear"}
+    # A suspect dismissed before the record existed has a record with no answer, or none at all.
+    with closing(open_state(tmp_path / "cfg")) as conn, conn:
+        conn.execute("UPDATE decisions SET detail_json = json_set(detail_json, '$.answer', NULL)")
+    assert answers() == {A: None, B: None}
+
+
+def test_a_cannot_tell_on_a_queued_photo_drops_its_turn_and_records_one_dismissal(tmp_path: Path) -> None:
+    client = make_client(tmp_path, make_stub())
+    client.post("/api/orientation/flags", json={"asset_id": A})
+    accept(client, A)
+    before = client.get("/api/decisions").json()["newest"]
+    client.post("/api/orientation/dismiss", json={"asset_ids": [A], "answer": "unclear"})
+    assert turns(client) == []
+    made = client.get("/api/decisions", params={"after": before}).json()["decisions"]
+    assert [(each["action"], each["detail"]["answer"]) for each in made] == [("dismiss", "unclear")]
+
+
 def test_a_turn_is_refused_with_409_where_its_card_is_out_of_date(tmp_path: Path) -> None:
     client = make_client(tmp_path, make_stub())
     client.post("/api/orientation/flags", json={"asset_id": A})

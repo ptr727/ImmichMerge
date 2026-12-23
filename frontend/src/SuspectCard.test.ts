@@ -35,6 +35,7 @@ function suspect(id: string, patch: Partial<Suspect> = {}): Suspect {
     confidence: 0.8,
     status: "pending",
     undo: null,
+    dismiss_answer: null,
     created_at: "2026-01-01T00:00:00+00:00",
     updated_at: "2026-01-01T00:00:00+00:00",
     ...patch,
@@ -73,7 +74,9 @@ describe("the review", () => {
     expect(plain(pick(EMPTY_REVIEW, a, 0))).toEqual({ label: "Keep as is", status: "Keep as is: dismisses this suspect", kind: "keep" });
     expect(plain(pick(EMPTY_REVIEW, a, 90))).toEqual({ label: "Turn 90°", status: "Turn 90° clockwise: queued for apply (3 queued)", kind: "queue" });
     expect(plain(toggleAccept(pick(EMPTY_REVIEW, a, 180), a))).toEqual({ label: "Turn 180° queued", status: "Turn 180° clockwise: queued for apply (2 queued)", kind: "queued" });
-    expect(acceptPlan(suspect("a", { status: "dismissed" }), undefined, 0)).toEqual({ label: "Restore", status: "Kept as is", kind: "restore" });
+    for (const [dismiss_answer, status] of [["upright", "Kept as is"], ["unclear", "Can't tell"], [null, "Dismissed"]] as const) {
+      expect(acceptPlan(suspect("a", { status: "dismissed", dismiss_answer }), undefined, 0)).toEqual({ label: "Restore", status, kind: "restore" });
+    }
   });
 
   it("cannot accept a card with no turn picked", () => {
