@@ -1,0 +1,645 @@
+"""Compare ready-made image rotation models with the turn classifier, on the public photos it was scored on.
+
+Run it as `uv run --with onnxruntime python scripts/rotation_bench.py COMMAND`, one command per step:
+
+  predict  run a model file on the held-out upright photos and the ones recorded as needing a turn.
+           Each photo is answered at all four quarter turns, and a stopped run goes on where it ended.
+  clip     turn the CLIP encodes that `turn_classifier.py encode` kept into the same answers.
+  seen     list the photos a training manifest names, so the report can leave them out.
+  report   score the answers, one method a row, for one or more models and for models combined.
+  time     time a model on the CPU at each thread count.
+
+A run is a folder of answers under the cache, named by `--run`. A run holds one model file, one runtime, and one size.
+
+`--runtime onnxruntime` and `--runtime openvino` need that package, which the project does not depend on.
+`--runtime opencv` uses the OpenCV the project already holds, which cannot run every model.
+
+It reads no Immich library and calls no service but the photo host. Model files are downloaded by hand.
+Use an ONNX file, since a pickled checkpoint can run code when it is loaded.
+"""
+
+import argparse
+import gzip
+import importlib
+import io
+import itertools
+import json
+import re
+import sys
+import time
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+import httpx
+import numpy as np
+from clip_spike import load_classifier, percent, write_report
+from numpy.typing import NDArray
+from PIL import Image
+from tier2_corpus import cache_dir, replace_file, sha256_of
+from turn_classifier import (
+    PROGRESS_EVERY,
+    Photo,
+    StepError,
+    check_orientation,
+    embedding_path,
+    encode_photos,
+    fetch_photo,
+    load_turns,
+    positive,
+    read_photos,
+    save_array,
+)
+
+from immich_merge import interrupt
+from immich_merge.clip_detector import split_assets, turn_labels, turn_probabilities
+from immich_merge.clip_scan import STAGE1_THRESHOLD, ScanEndedError
+from immich_merge.media import decode_rgb
+
+Array = NDArray[np.float32]
+Answers = NDArray[np.float64]
+"""P(turn needed) for each photo at each turn applied, as (photo, turn applied, turn needed)."""
+Turns = NDArray[np.int64]
+Infer = Callable[[Array], NDArray[np.floating]]
+
+IMAGENET_MEAN = (0.485, 0.456, 0.406)
+IMAGENET_STD = (0.229, 0.224, 0.225)
+RUNTIMES = ("onnxruntime", "openvino", "opencv")
+NEEDED_FROM_APPLIED = [0, 3, 2, 1]
+REVIEW = -1
+"""The answer of two models that disagree."""
+UPRIGHT_SHARES = (0.01, 0.04, 0.08)
+THUMBNAIL_EDGE = 250
+THUMBNAIL_QUALITY = 80
+DEFAULT_WORKERS = 4
+DEFAULT_THREADS = 4
+WARM_UP = 5
+
+
+@dataclass(frozen=True)
+class ModelKind:
+    """How one published model takes a picture and states its answer.
+
+    `fit` is `letterbox`, padding with `fill`, `squash`, which ignores the aspect ratio, or `short`, which keeps it.
+    The last two resize to `resize` and then cut the central `size` square.
+    `answer` is `probabilities`, `logits`, or `degrees`, which is one probability per clockwise degree.
+    `applied` says that a class names the turn the picture was given, rather than the one it needs.
+    """
+
+    size: int
+    fit: str
+    answer: str
+    applied: bool
+    resize: int = 0
+    fill: tuple[int, int, int] = (0, 0, 0)
+    mean: tuple[float, float, float] = IMAGENET_MEAN
+    std: tuple[float, float, float] = IMAGENET_STD
+
+
+def tinylens() -> ModelKind:
+    return ModelKind(224, "letterbox", "probabilities", True, fill=(128, 128, 128), mean=(0, 0, 0), std=(1, 1, 1))
+
+
+def rightwayup(size: int) -> ModelKind:
+    return ModelKind(size, "letterbox", "degrees", True, fill=(124, 116, 104))
+
+
+KINDS = {
+    "tinylens": tinylens(),
+    "duarte": ModelKind(384, "squash", "logits", False, resize=416),
+    "paddle": ModelKind(224, "short", "probabilities", True, resize=256),
+    "rightwayup-nano": rightwayup(112),
+    "rightwayup-fast": rightwayup(224),
+    "rightwayup-max": rightwayup(280),
+}
+
+
+def prepare(image: Image.Image, kind: ModelKind) -> Array:
+    """The picture as the model takes it, a batch of one in channel, row, and column order."""
+    if kind.fit == "letterbox":
+        scale = kind.size / max(image.size)
+        width, height = (max(1, round(edge * scale)) for edge in image.size)
+        square = Image.new("RGB", (kind.size, kind.size), kind.fill)
+        resized = image.resize((width, height), Image.Resampling.BICUBIC)
+        square.paste(resized, ((kind.size - width) // 2, (kind.size - height) // 2))
+    else:
+        scale = kind.resize / min(image.size)
+        short = (round(image.width * scale), round(image.height * scale))
+        resized = image.resize((kind.resize, kind.resize) if kind.fit == "squash" else short, Image.Resampling.BILINEAR)
+        left, top = (resized.width - kind.size) // 2, (resized.height - kind.size) // 2
+        square = resized.crop((left, top, left + kind.size, top + kind.size))
+    mean, std = np.array(kind.mean), np.array(kind.std)
+    pixels = (np.asarray(square, dtype=np.float32) / 255 - mean) / std
+    return pixels.astype(np.float32).transpose(2, 0, 1)[np.newaxis]
+
+
+def needed_probabilities(output: NDArray[np.floating], kind: ModelKind) -> Array:
+    """P(turn needed) for clockwise turns of 0, 90, 180, and 270 degrees, from the model's one row of output."""
+    row = np.asarray(output, dtype=np.float64).reshape(-1)
+    expected = 360 if kind.answer == "degrees" else 4
+    if row.shape != (expected,) or not np.isfinite(row).all():
+        raise ScanEndedError(f"the model did not answer with {expected} numbers")
+    if kind.answer == "degrees":
+        row = np.roll(row, 45).reshape(4, 90).sum(axis=1)
+    elif kind.answer == "logits":
+        row = np.exp(row - row.max())
+    row = row / row.sum()
+    return np.asarray(row[NEEDED_FROM_APPLIED] if kind.applied else row, dtype=np.float32)
+
+
+def load_runtime(name: str) -> object:
+    """Import a runtime here, since the project depends on neither ONNX Runtime nor OpenVINO."""
+    module = "cv2" if name == "opencv" else name
+    try:
+        return importlib.import_module(module)
+    except ImportError as error:
+        raise StepError(
+            f"--runtime {name} needs a package. Run it as `uv run --with {name} python scripts/rotation_bench.py`"
+        ) from error
+
+
+def load_model(path: Path, runtime: str, threads: int) -> Infer:
+    """Load a model file for the CPU with a fixed thread count. The answer is its first output."""
+    if not path.is_file():
+        raise StepError(f"there is no model file at {path}")
+    loaders = {"onnxruntime": load_onnxruntime, "openvino": load_openvino, "opencv": load_opencv}
+    try:
+        return loaders[runtime](load_runtime(runtime), path, threads)
+    except StepError:
+        raise
+    except Exception as error:
+        raise StepError(f"{runtime} cannot load {path}: {error}") from error
+
+
+def load_onnxruntime(runtime, path: Path, threads: int) -> Infer:
+    options = runtime.SessionOptions()
+    options.intra_op_num_threads = threads
+    options.inter_op_num_threads = 1
+    session = runtime.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
+    name = session.get_inputs()[0].name
+    return lambda batch: session.run(None, {name: batch})[0]
+
+
+def load_openvino(runtime, path: Path, threads: int) -> Infer:
+    core = runtime.Core()
+    compiled = core.compile_model(core.read_model(str(path)), "CPU", {"INFERENCE_NUM_THREADS": threads})
+    return lambda batch: np.array(compiled.create_infer_request().infer([batch])[0])
+
+
+def load_opencv(runtime, path: Path, threads: int) -> Infer:
+    """OpenCV's thread count is one setting for the process, and a network answers one caller at a time."""
+    runtime.setNumThreads(threads)
+    network = runtime.dnn.readNetFromONNX(str(path))
+
+    def infer(batch: Array) -> NDArray[np.floating]:
+        network.setInput(batch)
+        return np.array(network.forward())
+
+    return infer
+
+
+def tested_photos(photos: Sequence[Photo], seed: int) -> list[Photo]:
+    """The upright photos `turn_classifier.py train` holds out at this seed, and every one needing a turn."""
+    _, held = split_assets([photo.image_id for photo in photos if photo.turn == 0], seed)
+    wanted = set(held)
+    return [photo for photo in photos if photo.turn != 0 or photo.image_id in wanted]
+
+
+def thumbnail(image: bytes) -> bytes:
+    """The picture as Immich makes a thumbnail by default, a WebP with a short edge of 250 pixels."""
+    picture = decode_rgb(image)
+    scale = min(1.0, THUMBNAIL_EDGE / min(picture.size))
+    small = picture.resize(
+        (max(1, round(picture.width * scale)), max(1, round(picture.height * scale))), Image.Resampling.LANCZOS
+    )
+    buffer = io.BytesIO()
+    small.save(buffer, format="WEBP", quality=THUMBNAIL_QUALITY)
+    return buffer.getvalue()
+
+
+def claim_run(folder: Path, settings: dict[str, str]) -> None:
+    """Record what a run holds, or refuse one that holds something else, so no run mixes two models."""
+    record = folder / "run.json"
+    text = json.dumps(settings, sort_keys=True) + "\n"
+    if not record.is_file():
+        replace_file(record, lambda path: path.write_text(text, encoding="utf-8"))
+    elif record.read_text(encoding="utf-8") != text:
+        raise StepError(f"the run {folder.name} holds another model or setting. Give this one another --run")
+
+
+def load_answers(photos: Sequence[Photo], runs: Path, names: Sequence[str]) -> tuple[list[Photo], dict[str, Answers]]:
+    """The photos every named run answered, in one order, and each run's answers for them."""
+    shared = list(photos)
+    for name in names:
+        shared = [photo for photo in shared if embedding_path(runs, name, photo.image_id).is_file()]
+    if not shared:
+        raise StepError("no photo is answered by every run named")
+    answers: dict[str, Answers] = {}
+    for name in names:
+        _, turns = load_turns(shared, lambda image_id, name=name: embedding_path(runs, name, image_id))
+        if turns.shape[1:] != (4, 4):
+            raise StepError(f"the run {name} does not hold four answers of four turns")
+        answers[name] = turns.astype(np.float64)
+    return shared, answers
+
+
+def views(answers: Answers, turn: int) -> Answers:
+    """The answers for the same photos had each been stored turned clockwise by `turn` quarter turns."""
+    return answers[:, [(turn + r) % 4 for r in range(4)], :]
+
+
+def one_look(answers: Answers) -> Turns:
+    """The turn chosen from the picture as it is stored."""
+    return answers[:, 0].argmax(axis=1)
+
+
+def four_looks(answers: Answers) -> Turns:
+    """The turn chosen from all four quarter turns compared, as the app's second stage chooses it."""
+    return turn_probabilities(answers).argmax(axis=1)
+
+
+def first_pass(first: Answers, then: Turns, threshold: float) -> Turns:
+    """The second method's answer for each photo the first one doubts is upright, and no turn for the rest."""
+    return np.where(first[:, 0, 0] < threshold, then, 0)
+
+
+def agreement(left: Turns, right: Turns) -> Turns:
+    """The answer both methods give, or `REVIEW` where they differ."""
+    return np.where(left == right, left, REVIEW)
+
+
+@dataclass(frozen=True)
+class Method:
+    """One way to answer a photo. `decide` takes each run's answers, and `cost` says what a photo costs."""
+
+    name: str
+    cost: str
+    decide: Callable[[dict[str, Answers]], Turns]
+
+
+def single_methods(name: str) -> list[Method]:
+    return [
+        Method(f"{name}, one look", "1", lambda runs: one_look(runs[name])),
+        Method(f"{name}, four looks", "4", lambda runs: four_looks(runs[name])),
+    ]
+
+
+def behind(first: str, method: Method, threshold: float) -> Method:
+    """The first run picks the photos, and the method answers each picked one."""
+    return Method(
+        f"{first} first, then {method.name}",
+        f"{method.cost} on a candidate",
+        lambda runs: first_pass(runs[first], method.decide(runs), threshold),
+    )
+
+
+def pair_methods(left: str, right: str) -> list[Method]:
+    """Two runs compared, by one look and by four."""
+    looks = (("one look", 2, one_look), ("four looks", 8, four_looks))
+    return [
+        Method(
+            f"{left} and {right}, {label}",
+            str(count),
+            lambda runs, look=look: agreement(look(runs[left]), look(runs[right])),
+        )
+        for label, count, look in looks
+    ]
+
+
+@dataclass(frozen=True)
+class Sample:
+    """The tested photos in one order, split into the held-out upright rows and the ones needing a turn."""
+
+    upright: NDArray[np.bool_]
+    needed: Turns
+
+    @classmethod
+    def of(cls, photos: Sequence[Photo]) -> Sample:
+        needed = np.array([photo.turn // 90 for photo in photos], dtype=np.int64)
+        return cls(needed == 0, needed)
+
+
+def share(mask: NDArray[np.bool_]) -> str:
+    return percent(float(mask.mean())) if mask.size else "none"
+
+
+def method_row(method: Method, runs: dict[str, Answers], sample: Sample) -> str:
+    """What a method does to upright photos, to copies of them turned on purpose, and to photos needing a turn."""
+    rows = {name: answers[sample.upright] for name, answers in runs.items()}
+    level = method.decide(rows)
+    copies = [method.decide({name: views(answers, t) for name, answers in rows.items()}) for t in (1, 2, 3)]
+    right = np.concatenate([decided == 4 - t for t, decided in enumerate(copies, start=1)])
+    turned = method.decide({name: answers[~sample.upright] for name, answers in runs.items()})
+    needed = sample.needed[~sample.upright]
+    cells = [
+        share(level > 0),
+        share(level == REVIEW),
+        share(right),
+        share(np.concatenate(copies) == REVIEW),
+        share(turned == needed),
+        share((turned > 0) & (turned != needed)),
+        share(turned == REVIEW),
+    ]
+    return f"| {method.name} | {method.cost} | " + " | ".join(cells) + " |"
+
+
+def classifier_row(name: str, answers: Answers, sample: Sample, threshold: float) -> str:
+    """The measures `turn_classifier.py train` reports, so a model's row reads beside the classifier's."""
+    level = answers[sample.upright]
+    turned = answers[~sample.upright]
+    needed = sample.needed[~sample.upright]
+    chosen = np.concatenate([four_looks(views(level, t)) == (4 - t) % 4 for t in range(4)])
+    cells = [
+        share(level.reshape(-1, 4).argmax(axis=1) == turn_labels(len(level))),
+        share(chosen),
+        share(level[:, 1:, 0].reshape(-1) < threshold),
+        share(level[:, 0, 0] < threshold),
+        share(turned[:, 0, 0] < threshold),
+        share(four_looks(turned) == needed),
+    ]
+    return f"| {name} | " + " | ".join(cells) + " |"
+
+
+def matched_row(name: str, answers: Answers, sample: Sample, allowed: float) -> str:
+    """The turned photos caught at the threshold that makes this share of upright photos candidates."""
+    level = answers[sample.upright]
+    cut = float(np.quantile(level[:, 0, 0], allowed, method="lower"))
+    return (
+        f"| {name} | {percent(allowed)} | {cut:.4f} | {share(level[:, 1:, 0].reshape(-1) < cut)} "
+        f"| {share(answers[~sample.upright][:, 0, 0] < cut)} |"
+    )
+
+
+def render(
+    runs: dict[str, Answers],
+    sample: Sample,
+    first: str | None = None,
+    pairs: Sequence[tuple[str, str]] = (),
+    threshold: float = STAGE1_THRESHOLD,
+) -> str:
+    """The Markdown report."""
+    upright, turned = int(sample.upright.sum()), int((~sample.upright).sum())
+    out = ["# Rotation Model Report", ""]
+    out.append(f"Photos: {upright} upright, held out, and {turned} recorded as needing a turn.")
+    out += ["", f"## Classifier Measures at {threshold:.2f}", ""]
+    out.append(
+        "| run | four-class accuracy | right turn chosen | turned copies made candidates "
+        "| upright made candidates | needing a turn, made candidates | needing a turn, given the recorded turn |"
+    )
+    out.append("| --- | --- | --- | --- | --- | --- | --- |")
+    out += [classifier_row(name, answers, sample, threshold) for name, answers in runs.items()]
+    out += ["", "## Turned Photos Caught at One Share of Upright Candidates", ""]
+    out.append("| run | upright made candidates | P(upright) below | turned copies caught | needing a turn, caught |")
+    out.append("| --- | --- | --- | --- | --- |")
+    out += [matched_row(name, answers, sample, cut) for cut in UPRIGHT_SHARES for name, answers in runs.items()]
+    methods = [method for name in runs for method in single_methods(name)]
+    methods += [method for left, right in pairs for method in pair_methods(left, right)]
+    if first is not None:
+        methods += [behind(first, method, threshold) for method in methods]
+    out += ["", "## Methods", ""]
+    out.append(
+        "| method | model runs per photo | upright, turn proposed | upright, review "
+        "| turned copies, right turn | turned copies, review "
+        "| needing a turn, recorded turn | needing a turn, another turn | needing a turn, review |"
+    )
+    out.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    out += [method_row(method, runs, sample) for method in methods]
+    return "\n".join(out) + "\n"
+
+
+def named_photos(lines: Iterable[str], photos: Sequence[Photo]) -> set[str]:
+    """The listed photos a training manifest names, by Open Images ID or by Flickr photo ID.
+
+    One Flickr photo can sit in several datasets, so its Flickr ID finds it where another dataset names it.
+    A row the manifest marks as not used in training is passed over.
+    """
+    listed = {photo.image_id for photo in photos}
+    flickr = {found[1]: photo.image_id for photo in photos if (found := re.search(r"/(\d+)/?$", photo.source))}
+    named: set[str] = set()
+    for line in lines:
+        try:
+            row = json.loads(line)
+            if not row.get("used_in_training", True):
+                continue
+            image_id = (row.get("locator") or {}).get("openimages_id")
+            source = (row.get("attribution") or {}).get("source_url") or ""
+        except (ValueError, AttributeError) as error:
+            raise StepError(f"the manifest holds a line that is not a row: {error}") from error
+        if image_id in listed:
+            named.add(image_id)
+        if (found := re.search(r"/(\d+)/?$", source)) and found[1] in flickr:
+            named.add(flickr[found[1]])
+    return named
+
+
+def runs_dir(args: argparse.Namespace) -> Path:
+    return args.cache_dir / "predictions"
+
+
+def run_predict(args: argparse.Namespace) -> None:
+    kind = KINDS[args.kind]
+    photos = tested_photos(read_photos(args.photos), args.seed)[: args.limit]
+    infer = load_model(args.model, args.runtime, args.threads)
+    settings = {"kind": args.kind, "runtime": args.runtime, "sha256": sha256_of(args.model)}
+    claim_run(runs_dir(args) / args.run_name, settings | {"input": "thumbnail" if args.thumbnail else "photo"})
+
+    def encode(image: bytes) -> Array:
+        try:
+            return needed_probabilities(infer(prepare(decode_rgb(image), kind)), kind)
+        except (RuntimeError, ValueError) as error:
+            raise ScanEndedError(f"the model failed: {error}") from error
+
+    def progress(done: int, total: int) -> None:
+        if done % PROGRESS_EVERY == 0 or done == total:
+            print(f"{done}/{total} photos", file=sys.stderr)
+
+    workers = 1 if args.runtime == "opencv" else args.workers
+    with httpx.Client(timeout=60.0, transport=httpx.HTTPTransport(retries=3)) as http:
+
+        def fetch(photo: Photo) -> bytes:
+            image = fetch_photo(http, photo, args.cache_dir / "photos")
+            if not args.thumbnail:
+                return image
+            check_orientation(image)
+            return thumbnail(image)
+
+        def path_of(image_id: str) -> Path:
+            return embedding_path(runs_dir(args), args.run_name, image_id)
+
+        skipped = encode_photos(photos, fetch, encode, path_of, workers, progress)
+    reasons = ", ".join(f"{reason} {count}" for reason, count in sorted(skipped.items())) or "none"
+    print(f"{len(photos)} photos listed, skipped: {reasons}")
+
+
+def run_clip(args: argparse.Namespace) -> None:
+    try:
+        supplied = load_classifier(args.classifier)
+    except ValueError as error:
+        raise StepError(str(error)) from error
+    encodes = args.encodes / supplied.revision
+    photos, turns = load_turns(
+        tested_photos(read_photos(args.photos), args.seed),
+        lambda image_id: embedding_path(encodes, supplied.model, image_id),
+    )
+    if not photos:
+        raise StepError(f"no tested photo is encoded for {supplied.model} under {encodes}")
+    answers = supplied.classifier.predict_proba(turns.reshape(-1, turns.shape[2])).reshape(len(photos), 4, 4)
+    claim_run(runs_dir(args) / args.run_name, {"kind": supplied.model, "sha256": sha256_of(args.classifier)})
+    for photo, answer in zip(photos, answers.astype(np.float32), strict=True):
+        target = embedding_path(runs_dir(args), args.run_name, photo.image_id)
+        replace_file(target, lambda path, answer=answer: save_array(path, answer))
+    print(f"{len(photos)} photos answered by {supplied.model}, {supplied.revision}")
+
+
+def run_seen(args: argparse.Namespace) -> None:
+    photos = tested_photos(read_photos(args.photos), args.seed)
+    named: set[str] = set()
+    for path in args.manifest:
+        opener = gzip.open if path.suffix == ".gz" else open
+        with opener(path, "rt", encoding="utf-8") as lines:
+            named |= named_photos(lines, photos)
+    text = "".join(f"{image_id}\n" for image_id in sorted(named))
+    replace_file(args.out, lambda path: path.write_text(text, encoding="utf-8"))
+    upright = sum(photo.turn == 0 for photo in photos if photo.image_id in named)
+    print(f"{len(named)} of {len(photos)} tested photos are named: {upright} upright, {len(named) - upright} turned")
+
+
+def run_report(args: argparse.Namespace) -> None:
+    pairs: list[tuple[str, str]] = [(left, right) for left, right in args.pair]
+    first: list[str] = [] if args.first is None else [args.first]
+    names = list(dict.fromkeys([*first, *args.run_name, *itertools.chain.from_iterable(pairs)]))
+    if not names:
+        raise StepError("name at least one run with --run")
+    photos = tested_photos(read_photos(args.photos), args.seed)
+    left_out = set(args.exclude.read_text(encoding="utf-8").split()) if args.exclude else set()
+    kept = [photo for photo in photos if photo.image_id not in left_out]
+    shared, runs = load_answers(kept, runs_dir(args), names)
+    sample = Sample.of(shared)
+    if sample.upright.all() or not sample.upright.any():
+        raise StepError("the runs share no upright photo, or none needing a turn")
+    report = render(runs, sample, args.first, pairs, args.threshold)
+    if args.out:
+        write_report(args.out, report)
+    else:
+        sys.stdout.write(report)
+
+
+def median_milliseconds[Given, Made](work: Callable[[Given], Made], items: Sequence[Given]) -> tuple[float, list[Made]]:
+    """The median time of the work on one item, and what it made of each."""
+    taken: list[float] = []
+    made: list[Made] = []
+    for item in items:
+        started = time.perf_counter()
+        made.append(work(item))
+        taken.append((time.perf_counter() - started) * 1000)
+    return float(np.median(taken)), made
+
+
+def run_time(args: argparse.Namespace) -> None:
+    """Time decoding and resizing one photo, and one run of the model on it, each as the median over the photos."""
+    kind = KINDS[args.kind]
+    photos = tested_photos(read_photos(args.photos), args.seed)[: args.limit]
+    with httpx.Client(timeout=60.0, transport=httpx.HTTPTransport(retries=3)) as http:
+        images = [fetch_photo(http, photo, args.cache_dir / "photos") for photo in photos]
+    ready, batches = median_milliseconds(lambda image: prepare(decode_rgb(image), kind), images)
+    print(f"{len(images)} photos, decode and resize: {ready:.1f} ms")
+    for threads in args.threads:
+        infer = load_model(args.model, args.runtime, threads)
+        median_milliseconds(infer, batches[:WARM_UP])
+        taken, _ = median_milliseconds(infer, batches)
+        print(f"{args.runtime}, {threads} threads, one run: {taken:.1f} ms")
+
+
+def share_of_one(text: str) -> float:
+    value = float(text)
+    if not 0 < value < 1:
+        raise argparse.ArgumentTypeError("must be between 0 and 1")
+    return value
+
+
+def run_name(text: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", text):
+        raise argparse.ArgumentTypeError("must be letters, digits, dots, dashes, and underscores")
+    return text
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    listing = argparse.ArgumentParser(add_help=False)
+    listing.add_argument("--photos", type=Path, required=True, help="the photo list turn_classifier.py selected")
+    listing.add_argument("--seed", type=int, default=0, help="seed of the held-out split")
+    cached = argparse.ArgumentParser(add_help=False, parents=[listing])
+    cached.add_argument(
+        "--cache-dir", type=Path, default=cache_dir("rotation-bench"), help="the cache (default %(default)s)"
+    )
+    named = argparse.ArgumentParser(add_help=False)
+    named.add_argument("--run", dest="run_name", type=run_name, required=True, help="the name of the run to write")
+    model = argparse.ArgumentParser(add_help=False)
+    model.add_argument("--kind", choices=KINDS, required=True, help="how the model takes a picture and answers")
+    model.add_argument("--model", type=Path, required=True, help="the model file, an .onnx or an OpenVINO .xml")
+    model.add_argument("--runtime", choices=RUNTIMES, default=RUNTIMES[0], help="what runs it (default %(default)s)")
+
+    predict = commands.add_parser("predict", parents=[cached, named, model], help="run a model on the photos")
+    predict.add_argument("--threads", type=positive, default=DEFAULT_THREADS, help="threads for one model run")
+    predict.add_argument("--workers", type=positive, default=DEFAULT_WORKERS, help="photos answered at once")
+    predict.add_argument("--limit", type=positive, help="stop after this many of the tested photos")
+    predict.add_argument("--thumbnail", action="store_true", help="shrink each photo to Immich's thumbnail first")
+    predict.set_defaults(run=run_predict)
+
+    clip = commands.add_parser("clip", parents=[cached, named], help="answer from the CLIP encodes already kept")
+    clip.add_argument("--classifier", type=Path, required=True, help="a file turn_classifier.py train wrote")
+    clip.add_argument(
+        "--encodes",
+        type=Path,
+        default=cache_dir("turn-classifier") / "embeddings",
+        help="the encodes, by revision (default %(default)s)",
+    )
+    clip.set_defaults(run=run_clip)
+
+    seen = commands.add_parser("seen", parents=[listing], help="list the photos a training manifest names")
+    seen.add_argument("manifest", type=Path, nargs="+", help="JSON Lines files, plain or .gz")
+    seen.add_argument("--out", type=Path, required=True, help="write the photo ids here, one a line")
+    seen.set_defaults(run=run_seen)
+
+    report = commands.add_parser("report", parents=[cached], help="score the runs")
+    report.add_argument(
+        "--run", dest="run_name", type=run_name, action="append", default=[], help="a run to score; repeatable"
+    )
+    report.add_argument("--first", type=run_name, help="the run that picks the candidates the others confirm")
+    report.add_argument(
+        "--pair",
+        type=run_name,
+        nargs=2,
+        action="append",
+        default=[],
+        metavar="RUN",
+        help="two runs to compare with each other; repeatable",
+    )
+    report.add_argument("--exclude", type=Path, help="leave out the photo ids in this file, one a line")
+    report.add_argument(
+        "--threshold", type=share_of_one, default=STAGE1_THRESHOLD, help="the candidate threshold (default %(default)s)"
+    )
+    report.add_argument("--out", type=Path, help="write the Markdown report here, else print it")
+    report.set_defaults(run=run_report)
+
+    timing = commands.add_parser("time", parents=[cached, model], help="time a model on the CPU")
+    timing.add_argument("--threads", type=positive, nargs="+", default=[1, 4], help="thread counts to time")
+    timing.add_argument("--limit", type=positive, default=100, help="photos to time (default %(default)s)")
+    timing.set_defaults(run=run_time)
+    return parser
+
+
+def main() -> int:
+    args = build_parser().parse_args()
+    try:
+        args.run(args)
+    except (StepError, ScanEndedError, OSError) as error:
+        print(f"rotation_bench: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(interrupt.run_interruptible(main, "rotation_bench"))
