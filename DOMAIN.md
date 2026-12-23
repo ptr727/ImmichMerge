@@ -373,11 +373,11 @@ One failed measure fails the test, however good the others are.
 An undecided measure is not a pass, so in both cases local training stays.
 
 **The known sideways photos are the case this feature exists for.**
-A worse result there fails the test on its own.
+A result outside that limit fails the test on its own.
 With fewer than 210 of them, that measure is undecided whatever its interval says, so the test does not pass.
 
 **The photo counts.** The smallest count for a limit is `n = (1.96 + 1.28)^2 * v / m^2`, where `(1.96 + 1.28)^2` is 10.5.
-It gives a 90% chance of a pass when the true difference is the one assumed.
+It gives that one measure a 90% chance of a pass when the true difference is the one assumed.
 Here `m` is the distance from that assumed difference to the limit, and `v` is the variance of the difference between the methods.
 The variance is at most the share of photos where only one method is right, and that is at most the two error rates added.
 
@@ -391,6 +391,7 @@ The variance is at most the share of photos where only one method is right, and 
   RightWayUp Fast was wrong on 5.4% of the public ones, which adds up to 11.8%.
 - **Upright photos:** the first stage kept 4.0% in that library, so no more can be given a turn.
   RightWayUp Fast gave 5.1% of the public ones a turn, which adds up to 9.1%.
+  If both rates held on one library, the difference would be at least 1.1 points, and this measure would not pass.
 - **Known sideways photos:** no library figure exists, so this uses the public photos needing a turn.
   There only one method was right on up to 44% of them, and RightWayUp Fast was 28 to 40 points better.
   With no true difference it would take about 1,850 such photos, so a small gain can stay undecided.
