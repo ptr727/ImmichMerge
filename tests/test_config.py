@@ -141,3 +141,14 @@ def test_the_machine_learning_url_is_cleaned_and_empty_means_unset() -> None:
     )
     assert load_environment({"IMMICHMERGE_ML_URL": "  "}).ml_url is None
     assert load_environment({}).ml_url is None
+
+
+def test_each_directory_comes_from_its_own_variable() -> None:
+    env = load_environment(
+        {
+            "IMMICHMERGE_CONFIG_DIR": "/a/config",
+            "IMMICHMERGE_CACHE_DIR": "/a/cache",
+            "IMMICHMERGE_STATIC_DIR": "/a/static",
+        }
+    )
+    assert (env.config_dir, env.cache_dir, env.static_dir) == (Path("/a/config"), Path("/a/cache"), Path("/a/static"))
