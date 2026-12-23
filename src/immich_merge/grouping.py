@@ -8,6 +8,7 @@ A grouping method then turns the links into groups.
 import math
 import threading
 import time
+import uuid
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -98,6 +99,7 @@ class GroupingStatus:
     seconds: float = 0.0
     error: str | None = None
     groups: int | None = None
+    run: str | None = None
 
 
 @dataclass(frozen=True)
@@ -396,11 +398,12 @@ class Grouper:
             data = build()
             self._cancel.set()
             cancel = self._cancel = threading.Event()
-            self._status = status = GroupingStatus("running", cap, method, generation)
+            run = uuid.uuid4().hex
+            self._status = status = GroupingStatus("running", cap, method, generation, run=run)
             predecessor = self._thread
             self._thread = threading.Thread(
                 target=self._run,
-                args=(data, cap, method, cancel, self._epoch, predecessor),
+                args=(data, cap, method, run, cancel, self._epoch, predecessor),
                 name="grouping",
                 daemon=True,
             )
@@ -437,7 +440,7 @@ class Grouper:
         return not any(thread.is_alive() for thread in threads)
 
     @staticmethod
-    def _done(result: GroupingResult) -> GroupingStatus:
+    def _done(result: GroupingResult, run: str | None = None) -> GroupingStatus:
         return GroupingStatus(
             "done",
             result.cap,
@@ -445,6 +448,7 @@ class Grouper:
             result.assignment_generation,
             seconds=result.seconds,
             groups=len(result.groups),
+            run=run,
         )
 
     def _run(
@@ -452,6 +456,7 @@ class Grouper:
         data: GroupingInput,
         cap: float,
         method: Method,
+        run: str,
         cancel: threading.Event,
         epoch: int,
         predecessor: threading.Thread | None,
@@ -467,7 +472,7 @@ class Grouper:
             with self._lock:
                 if self._cancel is cancel:
                     self._status = GroupingStatus(
-                        "running", cap, method, data.generation, done, total, time.perf_counter() - started
+                        "running", cap, method, data.generation, done, total, time.perf_counter() - started, run=run
                     )
 
         try:
@@ -478,9 +483,9 @@ class Grouper:
             if cancel.is_set():
                 raise GroupingCancelled
         except GroupingCancelled:
-            self._settle(cancel, GroupingStatus("cancelled", cap, method, data.generation))
+            self._settle(cancel, GroupingStatus("cancelled", cap, method, data.generation, run=run))
         except Exception as error:
-            self._settle(cancel, GroupingStatus("error", cap, method, data.generation, error=str(error)))
+            self._settle(cancel, GroupingStatus("error", cap, method, data.generation, error=str(error), run=run))
         else:
             self._before_store()
             with self._lock:
@@ -488,7 +493,7 @@ class Grouper:
                     self._cache[(cap, method, data.generation)] = result
                     while len(self._cache) > self._cache_size:
                         self._cache.popitem(last=False)
-            self._settle(cancel, self._done(result))
+            self._settle(cancel, self._done(result, run))
         finally:
             with self._lock:
                 self._threads.discard(threading.current_thread())

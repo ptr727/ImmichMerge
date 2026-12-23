@@ -250,6 +250,7 @@ export interface MergeRequest {
 export type GroupingState = "idle" | "running" | "done" | "error" | "cancelled";
 
 export interface GroupingStatus {
+  run: string | null;
   state: GroupingState;
   cap: number | null;
   method: string | null;
