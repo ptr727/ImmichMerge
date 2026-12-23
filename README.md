@@ -545,6 +545,13 @@ A photo of an external library has no SHA-1 in it.
 The record stays in `state.db` in the config directory, is never changed, and is sent nowhere.
 Decisions made before this record existed are taken in once, with what is known of them.
 
+The record has limits for whoever measures a method against it.
+
+- It covers only what the tool showed. A new detector's extra finds still need one answer each.
+- You see the proposal before you decide about a turn or a merge, so accepting it is not a blind answer.
+- A turn or merge made in Immich itself is not in it.
+- Answers used to train or tune a method cannot also measure it, so keep the two apart.
+
 A script reads it with `GET /api/decisions?after=0`, oldest first and up to 1,000 at a time with `limit`.
 Ask again with `after` set to the last `id` you read until the list is empty.
 A `newest` below that `id` means `state.db` was replaced, so start again from 0.
