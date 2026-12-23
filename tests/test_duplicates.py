@@ -614,15 +614,17 @@ def test_an_answer_names_its_sender_and_no_other_value_is_taken(tmp_path: Path) 
         assert [record["client"] for record in client.get("/api/decisions").json()["decisions"]] == ["page"]
 
 
-def test_an_answer_with_no_photo_reads_configured_is_recorded_without_a_sha1(tmp_path: Path) -> None:
+@pytest.mark.parametrize("answer", ["same", "different", "skip"])
+def test_an_answer_with_no_photo_reads_configured_is_refused_and_not_stored(tmp_path: Path, answer: str) -> None:
     stub, reads = stub_with_a_copy()
     with make_client(tmp_path, stub, reads) as client:
         find_and_wait(client)
     with make_client(tmp_path, stub, reads, photo_reads=False) as client:
-        body = {"first": asset_id(1), "second": asset_id(2), "answer": "different"}
-        assert client.post("/api/duplicates/answers", json=body).status_code == 200
-        (record,) = client.get("/api/decisions").json()["decisions"]
-        assert (record["detail"]["first"]["sha1"], record["detail"]["second"]["sha1"]) == (None, None)
+        body = {"first": asset_id(1), "second": asset_id(2), "answer": answer}
+        refused = client.post("/api/duplicates/answers", json=body)
+        assert (refused.status_code, refused.json()) == (503, {"detail": NO_DATABASE_URL})
+        assert client.get("/api/decisions").json()["decisions"] == []
+    assert state.duplicate_answers(tmp_path / "cfg") == []
 
 
 def test_the_stub_library_proposes_pairs_on_which_the_engines_disagree(tmp_path: Path) -> None:

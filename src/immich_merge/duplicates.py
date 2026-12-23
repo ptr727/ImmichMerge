@@ -16,7 +16,7 @@ from collections.abc import Callable, Collection, Generator, Iterable, Mapping, 
 from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import cv2
 import numpy as np
@@ -53,7 +53,7 @@ from immich_merge.immich_schema import SMART_SEARCH_GRANTED, SMART_SEARCH_MISSIN
 from immich_merge.media import decode_rgb
 from immich_merge.orientation import DuplicateImage, ReadFailedError, SuspectError, SuspectReads
 from immich_merge.postgres_source import EmbeddingChunk
-from immich_merge.state import Client, DuplicateAnswer, DuplicatePair
+from immich_merge.state import Client, DuplicateAnswer, DuplicateChoice, DuplicatePair
 
 ANSWER_SKIP = "skip"
 ANSWERS = (ANSWER_SAME, ANSWER_DIFFERENT, ANSWER_SKIP)
@@ -385,17 +385,18 @@ class Duplicates:
             for pair in pairs[:limit]
         ]
 
-    def answer(
-        self, one: str, other: str, answer: Literal["same", "different", "skip"], client: Client = "script"
-    ) -> dict[str, Any]:
+    def answer(self, one: str, other: str, answer: DuplicateChoice, client: Client = "script") -> dict[str, Any]:
         """Store an answer, then say what the engines made of the pair and which category it is.
 
         A skip says neither, so a pair skipped and answered later is still answered blind.
+        While unconfigured it raises `SuspectError` with 503 and stores nothing, as no record could identify the files.
         """
         try:
             key = pair_key(check_uuid(one, "an asset id"), check_uuid(other, "an asset id"))
         except ValueError as error:
             raise SuspectError(422, str(error)) from error
+        if self._environment is None:
+            raise SuspectError(503, self._unconfigured)
         pair = state.answer_duplicate_pair(self._config_dir, *key, answer, client, self._photos(key))
         if pair is None:
             raise SuspectError(404, "That pair is not one the tool proposed")

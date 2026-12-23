@@ -845,6 +845,9 @@ Client = Literal["page", "script", "replay"]
 DismissAnswer = Literal["upright", "unclear"]
 """What a dismissal says of the photo: that it is already the right way up, or that it has no clear way up."""
 
+DuplicateChoice = Literal["same", "different", "skip"]
+"""The user's answer on a pair of photos."""
+
 DecisionKind = Literal["turn", "person", "duplicate"]
 DecisionAction = Literal[
     "accept",
@@ -2194,7 +2197,7 @@ def answer_duplicate_pair(
     config_dir: Path,
     first: str,
     second: str,
-    answer: Literal["same", "different", "skip"],
+    answer: DuplicateChoice,
     client: Client = "script",
     photos: Mapping[str, Photo] | None = None,
 ) -> DuplicatePair | None:
