@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DuplicatesPage, { useDuplicatesSession } from "./DuplicatesPage";
-import { sizedObserver } from "./testStubs";
+import { sizeImage, sizedObserver } from "./testStubs";
 import type { DuplicateChoice, DuplicatePair, DuplicatesDocument } from "./types";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -258,6 +258,19 @@ describe("Duplicates page", () => {
     expect(scales()).toEqual(["1.00", "1.00"]);
     fireEvent.wheel(screen.getAllByTestId("pair-frame")[0], { deltaY: -200, clientX: 50, clientY: 50 });
     expect(scales()).toEqual(["1.49", "1.49"]);
+  });
+
+  it("asks for both full pictures unedited past the preview, and takes an answer without them", async () => {
+    const server = serve(2);
+    render(<DuplicatesPage externalUrl={null} />);
+    await waitFor(() => expect(shownPair()).toBe(keyOf(1)));
+    screen.getAllByRole("img").forEach((image) => sizeImage(image, 500, 375));
+    const full = () => screen.getAllByTestId("full-picture").map((image) => image.getAttribute("src"));
+    expect(full()).toEqual([null, null]);
+    press("z");
+    expect(full()).toEqual([pair(1).first, pair(1).second].map((asset) => `/img/asset/${asset}?size=fullsize`));
+    press("s");
+    await waitFor(() => expect(answers(server)).toEqual(["same"]));
   });
 
   it("keeps its place over a visit to another page", async () => {

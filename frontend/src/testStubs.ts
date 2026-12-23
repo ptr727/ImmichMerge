@@ -1,3 +1,4 @@
+import { fireEvent } from "@testing-library/react";
 import { vi } from "vitest";
 import type { GroupingResult, GroupingStatus, PersonGroup, Pipeline, Status, StoreStatus } from "./types";
 
@@ -27,6 +28,12 @@ export function sizedObserver(size: () => ReportedSize): typeof ResizeObserver {
     unobserve(): void {}
     disconnect(): void {}
   };
+}
+
+export function sizeImage(image: Element, width: number, height: number): void {
+  Object.defineProperty(image, "naturalWidth", { value: width, configurable: true });
+  Object.defineProperty(image, "naturalHeight", { value: height, configurable: true });
+  fireEvent.load(image);
 }
 
 export interface FlagServer {

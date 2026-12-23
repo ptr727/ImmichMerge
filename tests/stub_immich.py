@@ -50,7 +50,6 @@ _ASSET_ROUTE = re.compile(r"/api/assets/([^/]+)/(thumbnail|original)")
 _FACE_ROUTE = re.compile(r"/api/faces/([^/]+)")
 _PERSON_ROUTE = re.compile(r"/api/people/([^/]+)")
 _EDITS_ROUTE = re.compile(r"/api/assets/([^/]+)/edits")
-_THUMBNAIL_ROUTE = re.compile(r"/api/assets/([^/]+)/thumbnail")
 _EDIT_PARAMETERS: dict[str, dict[str, Callable[[object], bool]]] = {
     "crop": {
         "x": lambda value: _is_int(value) and cast("int", value) >= 0,
@@ -562,11 +561,13 @@ class StubImmich:
             return self._perm(record, "job.create", lambda: self._asset_job(request))
         if (method, path) == ("POST", "/api/search/smart"):
             return self._perm(record, "asset.read", lambda: self._smart_search(request))
-        thumbnail_route = _THUMBNAIL_ROUTE.fullmatch(path)
-        if method == "GET" and thumbnail_route:
-            pictured = self.assets.get(thumbnail_route[1])
+        image_route = _ASSET_ROUTE.fullmatch(path)
+        if method == "GET" and image_route:
+            asset_id, route = image_route[1], image_route[2]
+            pictured = self.assets.get(asset_id)
             if pictured is not None and pictured.picture is not None:
-                return self._perm(record, "asset.view", lambda: self._picture(pictured, request))
+                permission = "asset.view" if route == "thumbnail" else "asset.download"
+                return self._perm(record, permission, lambda: self._picture(pictured, asset_id, route, request))
         edits_route = _EDITS_ROUTE.fullmatch(path)
         if edits_route is None:
             return None
@@ -579,16 +580,19 @@ class StubImmich:
             return self._perm(record, "asset.edit.delete", lambda: self._delete_edits(asset_id))
         return None
 
-    def _picture(self, asset: StubAsset, request: httpx.Request) -> httpx.Response:
-        """An asset's own picture at a thumbnail size, with its rotate and mirror edits applied where asked."""
+    def _picture(self, asset: StubAsset, asset_id: str, route: str, request: httpx.Request) -> httpx.Response:
+        """An asset's own picture at one size, with its rotate and mirror edits applied where asked."""
         assert asset.picture is not None
         size = request.url.params.get("size", "thumbnail")
-        if size not in THUMBNAIL_EDGES:
+        if route == "thumbnail" and size not in (*THUMBNAIL_EDGES, "fullsize"):
             return _error(400, "Validation failed")
         with self.lock:
             image = asset.picture.copy()
             edits = copy.deepcopy(asset.edits if asset.drawn is None else asset.drawn)
-        if request.url.params.get("edited") == "true":
+        edited = route == "thumbnail" and request.url.params.get("edited") == "true"
+        if route == "thumbnail" and size == "fullsize" and not (edited and edits):
+            return _fullsize_redirect(asset_id, edited)
+        if edited:
             for edit in edits:
                 if edit["action"] == "rotate":
                     image = image.rotate(-edit["parameters"]["angle"], expand=True)
@@ -597,8 +601,9 @@ class StubImmich:
                     image = image.transpose(
                         Image.Transpose.FLIP_TOP_BOTTOM if vertical else Image.Transpose.FLIP_LEFT_RIGHT
                     )
-        scale = THUMBNAIL_EDGES[size] / max(image.size)
-        image = image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))))
+        if route == "thumbnail" and size != "fullsize":
+            scale = THUMBNAIL_EDGES[size] / max(image.size)
+            image = image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))))
         out = io.BytesIO()
         image.convert("RGB").save(out, "JPEG", quality=80)
         return httpx.Response(200, content=out.getvalue(), headers={"content-type": IMAGE_TYPE})
@@ -923,14 +928,15 @@ class StubImmich:
             return _error(400, "Not found or no asset.view access")
         if asset_id in self.image_fail_ids:
             return _error(500, "Internal server error")
-        if route == "thumbnail" and size == "fullsize":
-            return httpx.Response(302, headers={"location": f"/api/assets/{asset_id}/original"})
+        edited = request.url.params.get("edited") == "true"
+        if route == "thumbnail" and size == "fullsize" and not (edited and edit is not None):
+            return _fullsize_redirect(asset_id, edited)
         width, height = dimensions
-        if route == "thumbnail":
+        if route == "thumbnail" and size != "fullsize":
             scale = THUMBNAIL_EDGES[size] / max(width, height)
             width, height = max(1, round(width * scale)), max(1, round(height * scale))
         image = render_asset(self.library.corpus, row, width, height)
-        if edit is not None and request.url.params.get("edited") == "true":
+        if edit is not None and edited:
             image = edited_render(image, edit)
         out = io.BytesIO()
         image.save(out, "JPEG", quality=80)
@@ -995,6 +1001,12 @@ class StubImmich:
         for key, value in _flatten(cast("dict[str, Any]", body)).items():
             _set(record.preferences, key, value)
         return _ok(record.preferences)
+
+
+def _fullsize_redirect(asset_id: str, edited: bool) -> httpx.Response:
+    """Where Immich sends a `fullsize` request it has no file for: with `edited`, never to the original."""
+    target = "thumbnail?size=preview" if edited else "original"
+    return httpx.Response(302, headers={"location": f"/api/assets/{asset_id}/{target}"})
 
 
 def edited_render(image: Image.Image, edit: AssetEdit) -> Image.Image:

@@ -1,5 +1,6 @@
 import { assetUrl } from "./api";
 import type { AssetFace, AssetFaces, Candidate, FaceSettingsDocument } from "./types";
+import { FIT, clampToFrame, type View } from "./zoom";
 
 export const BAND_WIDTH = 0.05;
 export const IMMICH_DEFAULT_DISTANCE = 0.5;
@@ -331,23 +332,12 @@ export function boxRect(box: readonly [number, number, number, number], imageWid
 }
 
 // Scales so the face fills about 0.4 of the viewport's short side (at most 12x, at least 1x), and centers it.
-export function zoomTransform(
-  viewport: { width: number; height: number },
-  shown: Rect,
-  face: Rect,
-): { scale: number; x: number; y: number } {
-  const longest = Math.max(face.w, face.h, 1);
-  const scale = Math.min(12, Math.max(1, (Math.min(viewport.width, viewport.height) * 0.4) / longest));
-  const cx = face.x + face.w / 2;
-  const cy = face.y + face.h / 2;
-  const axis = (view: number, origin: number, length: number, centre: number) => {
-    const scaled = length * scale;
-    // A photo larger than the viewport never leaves an empty margin, and a smaller one stays centered.
-    if (scaled <= view) return (view - scaled) / 2 - origin;
-    const wanted = view / 2 - origin - (centre - origin) * scale;
-    return Math.min(-origin, Math.max(view - scaled - origin, wanted));
-  };
-  return { scale, x: axis(viewport.width, shown.x, shown.w, cx), y: axis(viewport.height, shown.y, shown.h, cy) };
+export function faceView(viewport: { width: number; height: number }, shown: Rect, face: Rect): View {
+  if (shown.w <= 0 || shown.h <= 0) return FIT;
+  const scale = (Math.min(viewport.width, viewport.height) * 0.4) / Math.max(face.w, face.h, 1);
+  const x = (face.x + face.w / 2 - shown.x) / shown.w;
+  const y = (face.y + face.h / 2 - shown.y) / shown.h;
+  return clampToFrame({ scale, x, y }, viewport, { width: shown.w, height: shown.h });
 }
 
 export const LABEL_HEIGHT = 16;

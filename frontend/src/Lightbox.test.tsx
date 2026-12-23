@@ -3,7 +3,7 @@ import { cloneElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearJsonCache } from "./hooks";
 import Lightbox from "./Lightbox";
-import { serveFlag, sizedObserver } from "./testStubs";
+import { serveFlag, sizeImage, sizedObserver } from "./testStubs";
 import type { AssetFace, AssetFaces, Box, Candidate } from "./types";
 
 let stageSize = { width: 0, height: 0 };
@@ -200,6 +200,77 @@ describe("Lightbox flag", () => {
     served.release();
     await screen.findByRole("status");
     expect(flagButton().textContent).toBe("Photo is sideways");
+  });
+});
+
+describe("Lightbox zoom", () => {
+  const asset: AssetFaces = { asset_id: "plain", photo_date: "2020-01-01T00:00:00", edited: false, edits_key: "", faces: [face("before", before, 400, 300, false)] };
+  const stage = () => screen.getByTestId("lightbox-stage");
+  const photo = () => screen.getByTestId("lightbox-photo");
+  const full = () => screen.getByTestId("full-picture");
+  const wheel = (deltaY: number, clientX = 200, clientY = 150) => fireEvent.wheel(stage(), { deltaY, clientX, clientY });
+  const drag = (from: Element, dx: number) => {
+    fireEvent.pointerDown(from, { button: 0, clientX: 200, clientY: 150, pointerId: 1 });
+    fireEvent.pointerMove(from, { clientX: 200 + dx, clientY: 150, pointerId: 1 });
+    fireEvent.pointerUp(from, { pointerId: 1 });
+  };
+
+  async function open(document: AssetFaces = asset, props: { zoomed?: boolean; total?: number } = {}) {
+    stageSize = { width: 400, height: 300 };
+    serve(document);
+    const view = render(cloneElement(lightbox("plain"), props));
+    await waitFor(() => expect(screen.getAllByTestId("face-box")).toHaveLength(1));
+    return view;
+  }
+
+  it("zooms at the pointer and moves the face boxes with the photo", async () => {
+    await open();
+    wheel(-500, 100, 75);
+    const scale = Math.exp(1);
+    expect(stage().dataset.scale).toBe(scale.toFixed(2));
+    const [x, y, drawn] = photo().style.transform.match(/-?[\d.]+/g)!.map(Number);
+    expect(drawn).toBeCloseTo(scale, 3);
+    expect(x).toBeCloseTo(100 - 100 * scale, 2);
+    expect(y).toBeCloseTo(75 - 75 * scale, 2);
+    const overlay = screen.getByTestId("face-box").parentElement!;
+    expect(overlay.style.transform).toBe(photo().style.transform);
+    expect(Number(overlay.style.getPropertyValue("--s"))).toBeCloseTo(scale, 3);
+    expect(photo().className).not.toContain("transition");
+  });
+
+  it("drags no further than the frame's edge, and not from a button over the photo", async () => {
+    await open(asset, { total: 2 });
+    wheel(-500);
+    const centred = photo().style.transform;
+    drag(screen.getByRole("button", { name: /^Next/ }), 50);
+    expect(photo().style.transform).toBe(centred);
+    drag(stage(), 10_000);
+    expect(photo().style.transform).toMatch(/^translate\(0px, /);
+  });
+
+  it("drops the wheel view on Z, for good", async () => {
+    const view = await open();
+    wheel(-500);
+    view.rerender(cloneElement(lightbox("plain"), { zoomed: true }));
+    expect(stage().dataset.scale).toBe("1.50");
+    expect(photo().className).toContain("transition");
+    view.rerender(lightbox("plain"));
+    expect(stage().dataset.scale).toBe("1.00");
+  });
+
+  it("asks for the full picture once the zoom passes the preview", async () => {
+    await open();
+    sizeImage(photo(), 500, 375);
+    expect(full().getAttribute("src")).toBeNull();
+    wheel(-500);
+    expect(full().getAttribute("src")).toBe("/img/asset/plain?size=fullsize");
+    expect(full().style.transform).toBe(photo().style.transform);
+  });
+
+  it("asks for an edited asset's edited full picture", async () => {
+    await open({ ...asset, edited: true, edits_key: "k1" }, { zoomed: true });
+    sizeImage(photo(), 500, 375);
+    expect(full().getAttribute("src")).toBe("/img/asset/plain?size=fullsize&edited=true&e=k1");
   });
 });
 

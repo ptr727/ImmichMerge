@@ -29,10 +29,12 @@ import {
   verifyPhoto,
   withIds,
   withoutIds,
-  zoomTransform,
+  faceView,
   type Filters,
+  type Rect,
 } from "./logic";
 import type { AssetFaces, Candidate, FaceSetting, FaceSettingsDocument } from "./types";
+import { placement } from "./zoom";
 
 function candidate(id: string, distance: number, extra: Partial<Candidate> = {}): Candidate {
   return {
@@ -243,6 +245,12 @@ describe("photo geometry", () => {
     const second = verifyPhoto("a", { asset_id: "a", photo_date: "", edited: true, edits_key: "two", faces: [] }, false).src;
     expect(first).not.toBe(second);
   });
+
+  const zoomTransform = (view: { width: number; height: number }, shown: Rect, face: Rect) => {
+    const zoomed = faceView(view, shown, face);
+    const drawn = placement(zoomed, view, { width: shown.w, height: shown.h });
+    return { scale: zoomed.scale, x: drawn.left - shown.x, y: drawn.top - shown.y };
+  };
 
   it("centres the zoomed face in the viewport when the photo has room", () => {
     const shown = { x: 0, y: 0, w: 2000, h: 1600 };

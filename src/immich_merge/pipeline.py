@@ -34,6 +34,14 @@ PERMISSION_GROUPS: tuple[tuple[str, str, tuple[str, ...], tuple[StepId, ...], tu
         "Finds your account and shows photos.",
     ),
     (
+        "permissions_full_photos",
+        "Permission to zoom to full resolution",
+        ("asset.download",),
+        ("duplicates", "people"),
+        (),
+        "Without it a zoomed photo stays at preview resolution.",
+    ),
+    (
         "permissions_search",
         "Permission to search photos",
         ("asset.read",),
