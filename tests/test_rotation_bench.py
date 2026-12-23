@@ -169,7 +169,7 @@ def test_an_answer_becomes_the_turn_needed(bench: ModuleType, answer: str, appli
 @pytest.mark.parametrize("output", [[0.5, 0.5], [np.nan, 0, 0, 1]])
 def test_an_answer_of_another_shape_ends_the_run(bench: ModuleType, output: list[float]) -> None:
     kind = bench.ModelKind(8, "letterbox", "probabilities", True)
-    with pytest.raises(bench.ScanEndedError, match="4 numbers"):
+    with pytest.raises(bench.StepError, match="4 numbers"):
         bench.needed_probabilities(np.array([output]), kind)
 
 

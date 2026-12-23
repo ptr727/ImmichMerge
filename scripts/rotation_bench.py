@@ -27,7 +27,9 @@ import json
 import re
 import sys
 import time
+from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -43,7 +45,6 @@ from turn_classifier import (
     StepError,
     check_orientation,
     embedding_path,
-    encode_photos,
     fetch_photo,
     load_turns,
     positive,
@@ -53,8 +54,8 @@ from turn_classifier import (
 
 from immich_merge import interrupt
 from immich_merge.clip_detector import split_assets, turn_labels, turn_probabilities
-from immich_merge.clip_scan import STAGE1_THRESHOLD, ScanEndedError
-from immich_merge.media import decode_rgb
+from immich_merge.clip_scan import STAGE1_THRESHOLD, AssetSkippedError, ScanEndedError
+from immich_merge.media import CLOCKWISE, decode_rgb
 
 Array = NDArray[np.float32]
 Answers = NDArray[np.float64]
@@ -138,7 +139,7 @@ def needed_probabilities(output: NDArray[np.floating], kind: ModelKind) -> Array
     row = np.asarray(output, dtype=np.float64).reshape(-1)
     expected = 360 if kind.answer == "degrees" else 4
     if row.shape != (expected,) or not np.isfinite(row).all():
-        raise ScanEndedError(f"the model did not answer with {expected} numbers")
+        raise StepError(f"the model did not answer with {expected} numbers")
     if kind.answer == "degrees":
         row = np.roll(row, 45).reshape(4, 90).sum(axis=1)
     elif kind.answer == "logits":
@@ -163,12 +164,19 @@ def load_model(path: Path, runtime: str, threads: int) -> Infer:
     if not path.is_file():
         raise StepError(f"there is no model file at {path}")
     loaders = {"onnxruntime": load_onnxruntime, "openvino": load_openvino, "opencv": load_opencv}
+    module = load_runtime(runtime)
     try:
-        return loaders[runtime](load_runtime(runtime), path, threads)
-    except StepError:
-        raise
+        run = loaders[runtime](module, path, threads)
     except Exception as error:
         raise StepError(f"{runtime} cannot load {path}: {error}") from error
+
+    def infer(batch: Array) -> NDArray[np.floating]:
+        try:
+            return run(batch)
+        except Exception as error:
+            raise StepError(f"{runtime} failed on {path}: {error}") from error
+
+    return infer
 
 
 def load_onnxruntime(runtime, path: Path, threads: int) -> Infer:
@@ -225,6 +233,45 @@ def claim_run(folder: Path, settings: dict[str, str]) -> None:
         replace_file(record, lambda path: path.write_text(text, encoding="utf-8"))
     elif record.read_text(encoding="utf-8") != text:
         raise StepError(f"the run {folder.name} holds another model or setting. Give this one another --run")
+
+
+def answer_photos(
+    photos: Sequence[Photo],
+    fetch: Callable[[Photo], bytes],
+    answer: Callable[[Image.Image], Array],
+    path_of: Callable[[str], Path],
+    workers: int,
+) -> dict[str, int]:
+    """Answer each photo that has no file yet, turned 0, 90, 180, and 270 degrees, and return the skips by reason.
+
+    A photo that fails on its own is skipped, and a failure of the host or the model ends the run.
+    `turn_classifier.py` turns through a PNG for its service, which here would cost more than the model does.
+    """
+
+    def work(photo: Photo) -> None:
+        content = fetch(photo)
+        try:
+            image = decode_rgb(content)
+        except (OSError, ValueError, Image.DecompressionBombError) as error:
+            raise AssetSkippedError("undecodable photo") from error
+        answers = np.stack([answer(image), *(answer(image.transpose(CLOCKWISE[turn])) for turn in (90, 180, 270))])
+        replace_file(path_of(photo.image_id), lambda path: save_array(path, answers))
+
+    waiting = [photo for photo in photos if not path_of(photo.image_id).is_file()]
+    skipped: Counter[str] = Counter()
+    pool = ThreadPoolExecutor(workers)
+    try:
+        futures = [pool.submit(work, photo) for photo in waiting]
+        for done, future in enumerate(as_completed(futures), start=1):
+            try:
+                future.result()
+            except AssetSkippedError as skip:
+                skipped[skip.reason] += 1
+            if done % PROGRESS_EVERY == 0 or done == len(waiting):
+                print(f"{done}/{len(waiting)} photos", file=sys.stderr)
+    finally:
+        pool.shutdown(cancel_futures=True)
+    return dict(skipped)
 
 
 def load_answers(photos: Sequence[Photo], runs: Path, names: Sequence[str]) -> tuple[list[Photo], dict[str, Answers]]:
@@ -443,30 +490,21 @@ def run_predict(args: argparse.Namespace) -> None:
     settings = {"kind": args.kind, "runtime": args.runtime, "sha256": sha256_of(args.model)}
     claim_run(runs_dir(args) / args.run_name, settings | {"input": "thumbnail" if args.thumbnail else "photo"})
 
-    def encode(image: bytes) -> Array:
-        try:
-            return needed_probabilities(infer(prepare(decode_rgb(image), kind)), kind)
-        except (RuntimeError, ValueError) as error:
-            raise ScanEndedError(f"the model failed: {error}") from error
-
-    def progress(done: int, total: int) -> None:
-        if done % PROGRESS_EVERY == 0 or done == total:
-            print(f"{done}/{total} photos", file=sys.stderr)
+    def answer(image: Image.Image) -> Array:
+        return needed_probabilities(infer(prepare(image, kind)), kind)
 
     workers = 1 if args.runtime == "opencv" else args.workers
     with httpx.Client(timeout=60.0, transport=httpx.HTTPTransport(retries=3)) as http:
 
         def fetch(photo: Photo) -> bytes:
             image = fetch_photo(http, photo, args.cache_dir / "photos")
-            if not args.thumbnail:
-                return image
             check_orientation(image)
-            return thumbnail(image)
+            return thumbnail(image) if args.thumbnail else image
 
         def path_of(image_id: str) -> Path:
             return embedding_path(runs_dir(args), args.run_name, image_id)
 
-        skipped = encode_photos(photos, fetch, encode, path_of, workers, progress)
+        skipped = answer_photos(photos, fetch, answer, path_of, workers)
     reasons = ", ".join(f"{reason} {count}" for reason, count in sorted(skipped.items())) or "none"
     print(f"{len(photos)} photos listed, skipped: {reasons}")
 
