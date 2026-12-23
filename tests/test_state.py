@@ -487,14 +487,50 @@ def test_accepted_turns_keep_their_order_and_a_new_turn_moves_its_asset_last(tmp
     assert accept_turn(tmp_path, TurnItem(ASSET_B, 180, "f"))
     assert accept_turn(tmp_path, TurnItem(ASSET_A, 90, "f"))
     assert held_turns(tmp_path) == [(ASSET_A, 90, False), (ASSET_B, 180, False)]
-    first = accepted_turns(tmp_path)[0].id
+    first = accepted_turns(tmp_path)[0]
     assert accept_turn(tmp_path, TurnItem(ASSET_A, 270, "f"))
     assert held_turns(tmp_path) == [(ASSET_B, 180, False), (ASSET_A, 270, False)]
     state.drop_turns(tmp_path, [first])
     assert held_turns(tmp_path) == [(ASSET_B, 180, False), (ASSET_A, 270, False)]
     assert remove_turns(tmp_path, [ASSET_A, ASSET_B]) == 2
     assert accept_turn(tmp_path, TurnItem(ASSET_A, 90, "f"))
-    assert accepted_turns(tmp_path)[0].id > first + 2
+    assert accepted_turns(tmp_path)[0].id > first.id + 2
+
+
+@pytest.mark.parametrize(("bulk", "bulk_again"), [(False, False), (True, False), (False, True)])
+def test_a_turn_accepted_again_since_a_read_outlives_that_reads_drop(
+    tmp_path: Path, bulk: bool, bulk_again: bool
+) -> None:
+    add_suspects(tmp_path, [Proposal(ASSET_A, "search"), Proposal(ASSET_B, "search")], set(), no_changes())
+    if bulk:
+        replace_bulk_turns(tmp_path, [TurnItem(ASSET_A, 90, "f"), TurnItem(ASSET_B, 90, "f")])
+    else:
+        assert accept_turn(tmp_path, TurnItem(ASSET_A, 90, "f"))
+        assert accept_turn(tmp_path, TurnItem(ASSET_B, 90, "f"))
+    read = accepted_turns(tmp_path)
+    if bulk_again:
+        replace_bulk_turns(tmp_path, [TurnItem(ASSET_A, 90, "f")])
+    else:
+        assert accept_turn(tmp_path, TurnItem(ASSET_A, 90, "f"))
+    state.drop_turns(tmp_path, read)
+    assert held_turns(tmp_path) == [(ASSET_A, 90, False)]
+    assert accepted_turns(tmp_path)[0].id == read[0].id
+    state.drop_turns(tmp_path, accepted_turns(tmp_path))
+    assert held_turns(tmp_path) == []
+
+
+def test_migration_ten_keeps_each_accepted_turn_and_counts_it_once(tmp_path: Path) -> None:
+    with closing(sqlite3.connect(tmp_path / "state.db")) as conn:
+        conn.execute("CREATE TABLE schema_version (version INTEGER NOT NULL)")
+        for version, script in enumerate(MIGRATIONS[:9], start=1):
+            conn.executescript(f"BEGIN;{script}INSERT INTO schema_version (version) VALUES ({version});COMMIT;")
+        conn.execute(
+            "INSERT INTO accepted_turns (asset_id, turn, edits_fingerprint, bulk, accepted_at) "
+            "VALUES (?, 90, 'f', 1, 'then')",
+            (ASSET_A,),
+        )
+        conn.commit()
+    assert accepted_turns(tmp_path) == [state.AcceptedTurn(ASSET_A, 90, "f", 1, True, 1)]
 
 
 def test_a_turn_needs_a_pending_row_and_a_dismissal_takes_it_away(tmp_path: Path) -> None:

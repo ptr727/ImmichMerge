@@ -164,7 +164,7 @@ MIGRATIONS: list[str] = [
         next_seed INTEGER NOT NULL
     );
     """,
-    # An id is never given twice, so a read that drops the rows it found stale never drops a later acceptance.
+    # An id is never given twice, so a later row is never taken for one that a read found stale.
     # The asset's uniqueness is an index of its own, since SQLite can replace an index but not a table's constraint.
     """
     CREATE TABLE accepted_turns (
@@ -177,6 +177,9 @@ MIGRATIONS: list[str] = [
     );
     CREATE UNIQUE INDEX accepted_turns_asset ON accepted_turns (asset_id);
     CREATE INDEX dismissals_candidate ON dismissals (candidate_kind, candidate_id);
+    """,
+    """
+    ALTER TABLE accepted_turns ADD COLUMN acceptances INTEGER NOT NULL DEFAULT 1;
     """,
 ]
 
@@ -861,6 +864,7 @@ class AcceptedTurn(TurnItem):
 
     id: int
     bulk: bool
+    acceptances: int
 
 
 _TURN_MATCH = "asset_id = ? AND turn = ? AND edits_fingerprint = ?"
@@ -879,9 +883,9 @@ def accepted_turns(config_dir: Path) -> list[AcceptedTurn]:
     """Every stored accepted turn, in the order they were accepted."""
     with closing(open_state(config_dir)) as conn:
         rows = conn.execute(
-            "SELECT asset_id, turn, edits_fingerprint, id, bulk FROM accepted_turns ORDER BY id"
+            "SELECT asset_id, turn, edits_fingerprint, id, bulk, acceptances FROM accepted_turns ORDER BY id"
         ).fetchall()
-    return [AcceptedTurn(str(row[0]), int(row[1]), str(row[2]), int(row[3]), bool(row[4])) for row in rows]
+    return [AcceptedTurn(str(row[0]), int(row[1]), str(row[2]), int(row[3]), bool(row[4]), int(row[5])) for row in rows]
 
 
 def stored_turns(config_dir: Path, items: Sequence[TurnItem]) -> set[TurnItem]:
@@ -896,7 +900,9 @@ def accept_turn(config_dir: Path, item: TurnItem) -> bool:
     The same turn accepted again keeps its place, and one a bulk accept took becomes the user's own.
     """
     with closing(open_state(config_dir)) as conn, conn:
-        kept = conn.execute(f"UPDATE accepted_turns SET bulk = 0 WHERE {_TURN_MATCH}", _turn_key(item))
+        kept = conn.execute(
+            f"UPDATE accepted_turns SET bulk = 0, acceptances = acceptances + 1 WHERE {_TURN_MATCH}", _turn_key(item)
+        )
         if kept.rowcount:
             return True
         conn.execute("DELETE FROM accepted_turns WHERE asset_id = ?", (item.asset_id,))
@@ -904,10 +910,17 @@ def accept_turn(config_dir: Path, item: TurnItem) -> bool:
 
 
 def replace_bulk_turns(config_dir: Path, items: Sequence[TurnItem]) -> None:
-    """Replace the turns an earlier bulk accept took with these, in one transaction, leaving each of the user's own."""
+    """Replace the turns an earlier bulk accept took with these, in one transaction, leaving each of the user's own.
+
+    One of the user's own named again counts as accepted again.
+    """
     stamp = now()
     with closing(open_state(config_dir)) as conn, conn:
         conn.execute("DELETE FROM accepted_turns WHERE bulk = 1")
+        conn.executemany(
+            f"UPDATE accepted_turns SET acceptances = acceptances + 1 WHERE {_TURN_MATCH}",
+            [_turn_key(item) for item in items],
+        )
         conn.executemany(
             f"{_INSERT_TURN} AND NOT EXISTS (SELECT 1 FROM accepted_turns WHERE asset_id = ?1)",
             [(*_turn_key(item), 1, stamp) for item in items],
@@ -924,10 +937,13 @@ def remove_turns(config_dir: Path, asset_ids: Sequence[str]) -> int:
         return cursor.rowcount
 
 
-def drop_turns(config_dir: Path, turn_ids: Sequence[int]) -> None:
-    """Delete these acceptances by id, so one made since they were read stays."""
+def drop_turns(config_dir: Path, turns: Sequence[AcceptedTurn]) -> None:
+    """Delete each turn as it was read, so one accepted since, the same turn again included, stays."""
     with closing(open_state(config_dir)) as conn, conn:
-        conn.executemany("DELETE FROM accepted_turns WHERE id = ?", [(turn_id,) for turn_id in turn_ids])
+        conn.executemany(
+            "DELETE FROM accepted_turns WHERE id = ? AND acceptances = ?",
+            [(turn.id, turn.acceptances) for turn in turns],
+        )
 
 
 def spend_turn(conn: sqlite3.Connection, item: TurnItem) -> None:
