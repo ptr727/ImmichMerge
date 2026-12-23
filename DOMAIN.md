@@ -390,6 +390,8 @@ With fewer than 210 of them, that measure is undecided whatever its interval say
 It gives that one measure a 90% chance of a pass when the true difference is the one assumed.
 Here `m` is the distance from that assumed difference to the limit, and `v` is the variance of the difference between the methods.
 The variance is at most the share of photos where only one method is right, and that is at most the two error rates added.
+All three counts are for the model with no threshold.
+They are worked out again from the chosen threshold's row before the test.
 
 | Measure | Assumed | Sum | Photos |
 | --- | --- | --- | --- |
