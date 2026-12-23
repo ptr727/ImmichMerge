@@ -39,7 +39,8 @@ interface GroupsProps {
 
 function Groups({ status, refresh, memory, change }: GroupsProps) {
   const [chosenCap, setChosenCap] = useState<number | null>(null);
-  const [stopAsked, setStopAsked] = useState(false);
+  const [stopSent, setStopSent] = useState(false);
+  const [stoppedRun, setStoppedRun] = useState<string | null>(null);
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [shown, setShown] = useState(SHOWN_STEP);
   const [opening, setOpening] = useState<string | null>(null);
@@ -103,7 +104,7 @@ function Groups({ status, refresh, memory, change }: GroupsProps) {
   const loading = key !== null && current === null;
 
   const start = (at: number) => {
-    setStopAsked(false);
+    setStopSent(false);
     setOpening(null);
     setOpenError(null);
     setShown(SHOWN_STEP);
@@ -111,11 +112,16 @@ function Groups({ status, refresh, memory, change }: GroupsProps) {
     void act(() => startGrouping(at), "Starting the grouping", true);
   };
   const stop = () => {
-    setStopAsked(true);
-    void act(stopGrouping, "Stopping the grouping", false);
+    setStopSent(true);
+    const call = async () => {
+      const accepted = await stopGrouping();
+      setStoppedRun(accepted.run);
+      return accepted;
+    };
+    void act(call, "Stopping the grouping", false);
   };
-  const stopping = running && stopAsked;
-  const starting = acting && !stopAsked;
+  const stopping = running && ((acting && stopSent) || (stoppedRun !== null && doc.run === stoppedRun));
+  const starting = acting && !stopSent;
 
   const reread = () => {
     void refresh().then(() => {

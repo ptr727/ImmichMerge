@@ -812,7 +812,7 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `GET /api/people/{id}/faces?near=&limit=` | `{person_id, total, faces}`, each face with `id`, `asset_id`, `box`, `image_width`, `image_height`, and `photo_date`. Faces are ordered by distance in time from `near`, else by date ascending. |
 | `GET /api/candidates?anchor=&cap=` | The engine's result for the anchor. `cap` defaults to `default_distance_cap` and an explicit one outside 0 to 1 answers 422. The document holds `anchor_id`, `cap`, `method`, `anchor_faces`, `candidate_faces`, `survivors`, `seconds`, `assignment_generation`, `dismissed`, and `candidates`. `dismissed` lists `{kind, id}` for every stored dismissal of the anchor, people before faces. It is read from `state.db` on each request and never held with the cached result. A pair that matches no candidate is listed too. Each candidate is as in the candidate engine's output with ISO 8601 dates, including `in_cap_distances` and `known_companions`. |
 | `POST /api/groups` | Body `{cap?, method?}`, with `cap` defaulting to 0.30 (0 to 0.5, else 422) and `method` `single` or `majority` (default, else 422). Starts grouping the unnamed, visible people (Groups of Unnamed People) and answers 202 with the status document. A cached result for the settings and the current assignment generation answers `done` at once. A run already going for them is reported as it is. 503 until the store is ready. |
-| `GET /api/groups/status` | `{state, cap, method, assignment_generation, done, total, seconds, error, groups}`. `state` is `idle`, `running`, `done`, `error`, or `cancelled`, `done` and `total` count face blocks, and `groups` is the group count once done. It answers while the store loads. |
+| `GET /api/groups/status` | `{run, state, cap, method, assignment_generation, done, total, seconds, error, groups}`. `run` names the started run, and is null for a cached result. `state` is `idle`, `running`, `done`, `error`, or `cancelled`, `done` and `total` count face blocks, and `groups` is the group count once done. It answers while the store loads. |
 | `POST /api/groups/stop` | Body `{}`. Asks the run to stop at its next block and answers the status document, which a finished run answers unchanged. |
 | `GET /api/groups?cap=&method=` | The cached result for the settings, with the same `cap` default and limit, at the current assignment generation, else 404 with no result to show. The document holds `cap`, `method`, `assignment_generation`, `eligible_people`, `eligible_faces`, `links`, `seconds`, and `groups`. Each group has `target_id`, `total_faces`, `max_distance`, and `people`, each with `id`, `face_count`, and `face` (`id`, `asset_id`, `box`). |
 | `POST /api/dismissals` | Body `{anchor_id, kind, id}`, with `kind` `person` or `face`. Stores the dismissal, which is idempotent, and answers the entry. 422 for an empty id, an unknown kind, or an extra field. It never answers 404, since a stored pair may name a person that is gone. |
@@ -1896,6 +1896,24 @@ No `v4.0.0` tag existed yet.
   The original keeps its EXIF orientation, which a reader of its pixels has to apply.
   `thumbnail` and `preview` are already upright.
   An unknown asset answers 400.
+- **The bulk asset update accepts `duplicateId`.**
+  Read at `v4.0.0` on 2026-12-22, and `v4.0.1` has the same files.
+  `PATCH /assets` takes `{ids, duplicateId}` and needs `asset.update`.
+  One id the key's owner cannot update refuses the whole request with 400.
+  `PUT /assets` does the same, but 4.0 leaves it undocumented and marks it for removal in v5.
+  3.4.2 documents the `PUT` and hides the `PATCH`.
+  The body takes any string or null, but the column is a `uuid` and resolve takes only a version 4 UUID.
+  So the tool has to make one.
+  The write replaces any group the asset was in.
+- **`POST /duplicates/resolve` needs `duplicate.delete` alone,** and takes `{groups: [{duplicateId, keepAssetIds, trashAssetIds}]}` with no choice of which metadata moves.
+  A group id that no asset of the key's owner carries refuses the whole request with 400.
+  Otherwise it answers one `{id, success, error?, errorMessage?}` per group, with status 200 even where a group failed.
+  It reads the group's assets afresh and refuses the group unless each one is listed to keep or to trash.
+  An asset that is trashed, stacked, hidden, or locked is not in the group, so an id for one is ignored without an error.
+  Metadata moves only where exactly one asset is kept.
+  **With Immich's trash turned off, it marks the other copies for permanent deletion,** which no undo can restore.
+  An unresolved group does not last, since Immich's own duplicate detection clears the `duplicateId` of an asset it finds no duplicate for.
+  So the tool resolves a group right after setting it.
 - **An asset's edit list is a crop, rotate edits, and mirror edits, ordered by `sequence`.**
   Read at `v3.4.2` and `v4.0.0-rc.3`, on 2026-12-17.
   An asset holds at most one crop, one rotate, and one mirror per axis, and Immich refuses a list whose crop is not first.
