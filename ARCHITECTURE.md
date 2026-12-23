@@ -1552,6 +1552,8 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    A person with no face to restore is not recreated, with reason `nothing_to_restore`.
    A face that a later live merge into the same anchor put there is that merge's, so it is skipped with `moved_since`.
    The later merge's own journal entry shows it, and undoing that merge returns it.
+   That merge keeps its claim after it is undone.
+   So a face of both merges that is on the anchor then stays there, and the user reassigns it in Immich.
    A loose face the merge assigned is restored when it is on the anchor now.
    One that is on another person or unassigned now is `moved_since`, and one the store no longer holds is `gone`.
    A loose face the merge did not assign is `not_merged`.

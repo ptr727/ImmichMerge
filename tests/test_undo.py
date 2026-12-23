@@ -35,7 +35,8 @@ from immich_merge.undo import UNDO_KIND as MERGE_UNDO_KIND
 from immich_merge.workbench import MergeFace, MergePerson, MergeView
 
 pytestmark = pytest.mark.filterwarnings(
-    "ignore:Exception in thread merge_undo:pytest.PytestUnhandledThreadExceptionWarning"
+    "error::pytest.PytestUnhandledThreadExceptionWarning",
+    r"ignore:(?s)Exception in thread merge_undo.*\nSystemExit\n:pytest.PytestUnhandledThreadExceptionWarning",
 )
 
 Doc = dict[str, Any]

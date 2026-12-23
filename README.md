@@ -755,7 +755,9 @@ merge_people && people="[]"
 ```
 
 Each run ends with the mode `live`.
-A new scan or another choice is a new pass, and begins with a rehearsal, so turn dry run on again first.
+A new scan or another choice is a new pass, and begins with a rehearsal.
+Begin every new pass at the block in [Set Up the Script](#set-up-the-script) that turns dry run on, even where it is on already.
+That block also clears the run ids, so an undo in the new pass never takes back a run of this one.
 
 ### Undo a Run
 
