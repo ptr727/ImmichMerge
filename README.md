@@ -670,13 +670,13 @@ Apply the turns that the script accepted and the tool still holds.
 
 ```shell
 apply_turns() {
-  apply=""
   stored_turns || return 1
   jq -c --slurpfile stored stored.jsonl --slurpfile accepted accepted.jsonl \
     'select(IN($stored[]) and IN($accepted[]))' turns.jsonl > apply.jsonl
   start /api/orientation/apply "$(jq -cs '{items: .}' apply.jsonl)"
+  [ -n "$RUN" ] || return 1
   apply="$RUN"
-  [ -z "$apply" ] || get "/api/merge/$apply" | jq -c '.items[]? | {asset_id, turn, outcome, detail}'
+  get "/api/merge/$apply" | jq -c '.items[]? | {asset_id, turn, outcome, detail}'
 }
 apply_turns
 ```
@@ -722,7 +722,7 @@ Merge them.
 merge_people() {
   start /api/merge "$(jq -n --arg anchor "$ANCHOR" --argjson people "$people" \
     '{anchor_id: $anchor, person_ids: $people}')"
-  merge="$RUN"
+  [ -n "$RUN" ] && merge="$RUN"
 }
 merge_people
 ```
@@ -744,11 +744,12 @@ It prints `false`.
 Now apply the turns and merge the people of the rehearsal, and nothing else.
 A turn you changed or took back on the Orientation page since is left out.
 A person you dismissed since is still merged, so choose and rehearse again first.
+The last command empties `people` once the merge has started, so a second paste starts no other merge.
 
 ```shell
 apply_turns
 send POST /api/refresh '{}' | jq -c '.state // .detail'
-merge_people
+merge_people && people="[]"
 ```
 
 Each run ends with the mode `live`.
@@ -767,7 +768,7 @@ This undoes the turns of the last apply.
 The tool always takes back a photo's latest turn, so a photo turned again since is left out.
 
 ```shell
-get "/api/merge/$apply" | jq -r '.items[]? | select(.outcome == "verified") | .asset_id' |
+get "/api/merge/$apply" | jq -r '.items[]? | .asset_id' |
   while read -r photo; do
     get "/api/orientation/changes?asset_id=$photo" |
       jq --argjson run "$apply" '.[] | select(.is_fix and .run_id == $run) | .asset_id'
