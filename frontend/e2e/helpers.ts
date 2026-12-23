@@ -39,7 +39,7 @@ export async function clearDismissals(page: Page, base: string, anchor: string):
 }
 
 export async function openWorkbench(page: Page, base: string, anchor: string): Promise<void> {
-  await page.goto(`${base}/#/?anchor=${anchor}`);
+  await page.goto(`${base}/#/workbench?anchor=${anchor}`);
   await page.locator('[role="gridcell"][data-index]').first().waitFor();
 }
 
@@ -61,7 +61,7 @@ export const cards = (page: Page) => page.locator('[role="gridcell"][data-index]
 export const personCards = (page: Page) => page.locator('[data-testid="people-grid"] [data-person-id]');
 
 export async function openBrowser(page: Page, base: string): Promise<void> {
-  await page.goto(`${base}/#/`);
+  await page.goto(`${base}/#/workbench`);
   await personCards(page).first().waitFor();
 }
 

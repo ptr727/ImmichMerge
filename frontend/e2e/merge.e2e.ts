@@ -271,7 +271,7 @@ test.describe("merge flow on the dry-run stub", () => {
     await expect(page.getByTestId("people-browser")).toBeHidden();
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("people-browser")).toBeVisible();
-    await expect(page).toHaveURL(/#\/$/);
+    await expect(page).toHaveURL(/#\/workbench$/);
   });
 });
 
@@ -437,7 +437,7 @@ test.describe("merge flow on the live stub", () => {
       if (route.request().method() === "POST") posts += 1;
       await route.continue();
     });
-    await page.goto(`${MERGE}/#/?anchor=${second}`);
+    await page.goto(`${MERGE}/#/workbench?anchor=${second}`);
     await page.reload();
     await expect(page.getByTestId("merge-progress-text")).toContainText("Merging");
     await expect(page.getByTestId("merge-progress-bar")).toBeVisible();

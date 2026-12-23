@@ -47,8 +47,8 @@ services:
           create_host_path: false
 
 # The files are plain text, one value each, readable by uid 1000.
-# The API key file holds an Immich API key with user.read, person.read, face.read, asset.read, and asset.view.
-# Zooming to the original resolution also needs asset.download.
+# The API key file holds an Immich API key with user.read and asset.view.
+# The Orientation tab's smart search also needs asset.read.
 # The userPreference.read and userPreference.update permissions let the Settings page show and change your People preferences.
 # Merging later also needs person.merge, and assigning a loose face needs face.update.
 # An optional admin's key, given as IMMICH_ADMIN_API_KEY_FILE, shows Immich's settings with adminConfig.read and its job queues with queue.read.

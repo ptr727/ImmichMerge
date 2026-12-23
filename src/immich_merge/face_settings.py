@@ -395,6 +395,16 @@ def _attempt[T](call: Callable[[], T], errors: list[str], what: str) -> T | None
         return None
 
 
+def immich_admin_links(external_url: str | None) -> dict[str, str] | None:
+    """Immich's machine learning settings and job queues pages, None without an external URL."""
+    if external_url is None:
+        return None
+    return {
+        "settings": f"{external_url}/admin/system-settings?isOpen=machine-learning",
+        "queues": f"{external_url}/admin/queues",
+    }
+
+
 def build_document(
     admin: SettingsClient | None,
     user: SettingsClient | None,
@@ -452,12 +462,7 @@ def build_document(
                 "write_block": block,
             }
         )
-    links = None
-    if external_url is not None:
-        links = {
-            "settings": f"{external_url}/admin/system-settings?isOpen=machine-learning",
-            "queues": f"{external_url}/admin/queues",
-        }
+    links = immich_admin_links(external_url)
     rows = None if queues is None else queue_rows(queues)
     return {
         "settings": settings,

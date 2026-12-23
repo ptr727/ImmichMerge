@@ -10,6 +10,7 @@ import {
   orientationAsset,
   orientationFilter,
   orientationRun,
+  people,
   personCards,
   pickAnchor,
   revealAndSelect,
@@ -108,21 +109,21 @@ for (const size of sizes) {
 
       // Startup states come from interception, because the stub is ready before a page can load.
       await page.route("**/api/store", (route) => route.fulfill({ json: storeBody("loading", null) }));
-      await page.goto(`${SMALL}/#/`);
+      await page.goto(`${SMALL}/#/workbench`);
       await page.getByTestId("store-panel").waitFor();
       await settle(page, problems);
       await take("01-startup-indexing");
       await page.unroute("**/api/store");
 
       await page.route("**/api/store", (route) => route.fulfill({ json: storeBody("unconfigured", "No face source is wired into this build.") }));
-      await page.goto(`${SMALL}/#/`);
+      await page.goto(`${SMALL}/#/workbench`);
       await page.getByText("The face store is not configured").waitFor();
       await settle(page, problems);
       await take("02-unconfigured");
       await page.unroute("**/api/store");
 
       await page.route("**/api/store", (route) => route.fulfill({ json: storeBody("error", "Could not connect to the database: connection refused") }));
-      await page.goto(`${SMALL}/#/`);
+      await page.goto(`${SMALL}/#/workbench`);
       await page.getByText("Loading the face store failed").waitFor();
       await settle(page, problems);
       await take("03-store-error");
@@ -148,7 +149,7 @@ for (const size of sizes) {
         await new Promise((resolve) => setTimeout(resolve, 2500));
         await route.continue().catch(() => undefined);
       });
-      await page.goto(`${BASE}/#/?anchor=${anchor}&mode=add`);
+      await page.goto(`${BASE}/#/workbench?anchor=${anchor}&mode=add`);
       await page.getByTestId("candidates-busy").waitFor();
       await take("05-busy-search");
       await page.unroute("**/api/candidates?anchor=**");
@@ -212,7 +213,7 @@ for (const size of sizes) {
         body.candidates = [];
         await route.fulfill({ response, json: body });
       });
-      await page.goto(`${BASE}/#/?anchor=${anchor}&mode=add`);
+      await page.goto(`${BASE}/#/workbench?anchor=${anchor}&mode=add`);
       await page.reload();
       await page.getByTestId("empty").waitFor();
       await settle(page, problems);
@@ -229,7 +230,7 @@ for (const size of sizes) {
       // The merge flow.
       // A real dry run gives the simulated report and banner.
       // The live pieces are served from fabricated state documents built from real candidate ids, since a live run would change the shared library.
-      await page.goto(`${BASE}/#/?anchor=${anchor}&mode=add`);
+      await page.goto(`${BASE}/#/workbench?anchor=${anchor}&mode=add`);
       await page.reload();
       await cards(page).first().waitFor();
       await setSlider(page, 1);
@@ -340,7 +341,7 @@ for (const size of sizes) {
       await take("26-status-recent-merges");
 
       await page.route("**/api/store", (route) => route.fulfill({ json: storeBody("cancelled", null) }));
-      await page.goto(`${SMALL}/#/`);
+      await page.goto(`${SMALL}/#/workbench`);
       await page.getByText("Loading was cancelled").waitFor();
       await settle(page, problems);
       await take("18-store-cancelled");
@@ -571,6 +572,56 @@ for (const size of sizes) {
       await page.keyboard.press("?");
       await page.getByRole("dialog", { name: "Keyboard shortcuts" }).waitFor();
       await take("45-duplicates-shortcut-help");
+      expect(problems, "image problems during the run").toEqual([]);
+    });
+  }
+}
+
+for (const size of sizes) {
+  for (const theme of themes) {
+    test(`pipeline screenshots ${size.name} ${theme}`, async ({ page }) => {
+      test.skip(LARGE === "", "run.sh skips every screenshot without the large corpus");
+      await page.setViewportSize({ width: size.width, height: size.height });
+      await useTheme(page, theme);
+      const problems = watchImages(page);
+      const take = (state: string) => shot(page, size.name, theme, state);
+
+      await page.goto(`${SMALL}/#/`);
+      await page.getByTestId("step-work").first().waitFor();
+      await settle(page, problems);
+      await take("46-pipeline");
+
+      await page.route("**/api/pipeline*", async (route) => {
+        const response = await route.fetch();
+        const body = (await response.json()) as {
+          checks: { key: string; state: string; detail: string }[];
+          queues: unknown[];
+          steps: { id: string; state: string; detail: string }[];
+        };
+        for (const step of body.steps) {
+          if (step.id === "jobs") Object.assign(step, { state: "busy", detail: "2 queues have work left." });
+        }
+        for (const check of body.checks) {
+          if (check.key === "clip") Object.assign(check, { state: "fail", detail: "Turned off in Immich." });
+          if (check.key === "smart_search") Object.assign(check, { state: "unknown", detail: "Whether the role can read smart_search could not be checked." });
+        }
+        body.queues = [
+          { name: "thumbnailGeneration", active: 3, waiting: 12480, held: 0, paused: false, busy: true },
+          { name: "faceDetection", active: 0, waiting: 0, held: 310, paused: true, busy: true },
+        ];
+        await route.fulfill({ response, json: body });
+      });
+      await page.reload();
+      await page.locator('[data-queue="faceDetection"]').waitFor();
+      await settle(page, problems);
+      await take("47-pipeline-busy");
+
+      const [person] = await people(SMALL, 1);
+      await page.goto(`${SMALL}/#/workbench?anchor=${person.id}`);
+      await page.getByTestId("step-banner").waitFor();
+      await page.locator('[role="gridcell"][data-index]').first().waitFor();
+      await settle(page, problems);
+      await take("48-workbench-banner");
       expect(problems, "image problems during the run").toEqual([]);
     });
   }

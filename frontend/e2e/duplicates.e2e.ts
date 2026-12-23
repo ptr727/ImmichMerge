@@ -3,11 +3,14 @@ import { expect, test, type Page } from "@playwright/test";
 import { SMALL } from "./env";
 
 const same = (page: Page) => page.getByRole("button", { name: /^Same/ });
+const different = (page: Page) => page.getByRole("button", { name: /^Different/ });
 const strip = (page: Page) => page.getByTestId("last-answer");
 const shownPair = (page: Page) => page.getByTestId("pair").getAttribute("data-pair");
 
+// A revisited pair's stored answer is enabled before its pictures load, so only both answers together say they have.
 async function ready(page: Page): Promise<string> {
   await expect(same(page)).toHaveAttribute("aria-disabled", "false");
+  await expect(different(page)).toHaveAttribute("aria-disabled", "false");
   return (await shownPair(page)) ?? "";
 }
 

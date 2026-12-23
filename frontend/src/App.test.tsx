@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App, { pageFromHash } from "./App";
-import { IdleObserver, fetchAnswering, sizedObserver } from "./testStubs";
+import { IdleObserver, fetchAnswering, quietPipeline, sizedObserver } from "./testStubs";
 import type { Status, Suspect } from "./types";
 
 const status: Status = {
@@ -149,10 +149,13 @@ describe("Status page", () => {
 });
 
 describe("Routing", () => {
-  it("maps hashes to pages and defaults to the workbench", () => {
-    expect(pageFromHash("")).toBe("workbench");
-    expect(pageFromHash("#/")).toBe("workbench");
-    expect(pageFromHash("#/?anchor=abc")).toBe("workbench");
+  it("maps hashes to pages and defaults to the pipeline", () => {
+    expect(pageFromHash("")).toBe("pipeline");
+    expect(pageFromHash("#/")).toBe("pipeline");
+    expect(pageFromHash("#/nowhere")).toBe("pipeline");
+    expect(pageFromHash("#/nowhere?anchor=abc")).toBe("pipeline");
+    expect(pageFromHash("#/workbench")).toBe("workbench");
+    expect(pageFromHash("#/workbench?anchor=abc&mode=add")).toBe("workbench");
     expect(pageFromHash("#/status")).toBe("status");
     expect(pageFromHash("#/settings")).toBe("settings");
     expect(pageFromHash("#/orientation")).toBe("orientation");
@@ -167,7 +170,7 @@ describe("Routing", () => {
         Promise.resolve(
           url.startsWith("/api/orientation/")
             ? { ok: false, status: 503, text: () => Promise.resolve('{"detail":"IMMICHMERGE_DATABASE_URL is not set"}') }
-            : { ok: true, status: 200, json: () => Promise.resolve(status) },
+            : { ok: true, status: 200, json: () => Promise.resolve(url.startsWith("/api/pipeline") ? quietPipeline : status) },
         ),
       ),
     );
@@ -235,6 +238,7 @@ describe("Routing", () => {
         if (url.startsWith("/api/merges")) return reply(200, []);
         if (url.startsWith("/api/merge/")) return reply(404, { detail: "No run is active" });
         if (url === "/api/face-settings") return reply(200, { queues: null });
+        if (url.startsWith("/api/pipeline")) return reply(200, quietPipeline);
         return reply(200, status);
       }),
     );
@@ -290,7 +294,8 @@ describe("Routing", () => {
     expect(posts[0]).toEqual({ url: "/api/orientation/apply", body: { items: [{ asset_id: pending.asset_id, turn: 90, edits_fingerprint: "fp-1" }] } });
   });
 
-  it("shows the workbench at the root and applies the theme from the settings", async () => {
+  it("shows the workbench at its address and applies the theme from the settings", async () => {
+    window.location.hash = "#/workbench";
     const light = { ...status, settings: { ...status.settings, theme: "light" as const } };
     vi.stubGlobal(
       "fetch",
@@ -312,7 +317,9 @@ describe("Routing", () => {
                     assignment_generation: 0,
                     expected_faces: null,
                   }
-                : light,
+                : url.startsWith("/api/pipeline")
+                  ? quietPipeline
+                  : light,
             ),
         }),
       ),
@@ -338,12 +345,14 @@ describe("Routing", () => {
     };
     vi.stubGlobal(
       "fetch",
-      vi.fn((url: string) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(url === "/api/store" ? unconfigured : status) })),
+      vi.fn((url: string) =>
+        Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(url === "/api/store" ? unconfigured : url.startsWith("/api/pipeline") ? quietPipeline : status) }),
+      ),
     );
     render(<App />);
     expect(screen.getByRole("link", { name: "Status" }).getAttribute("aria-current")).toBe("page");
     act(() => {
-      window.history.replaceState(null, "", "#/");
+      window.history.replaceState(null, "", "#/workbench");
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
     expect(screen.getByRole("link", { name: "Workbench" }).getAttribute("aria-current")).toBe("page");
@@ -354,6 +363,9 @@ describe("Routing", () => {
     window.location.hash = "#/status";
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
     render(<App />);
+    expect(screen.getAllByRole("link")[0].textContent).toBe("Pipeline");
+    expect(screen.getByRole("link", { name: "Pipeline" }).getAttribute("href")).toBe("#/");
+    expect(screen.getByRole("link", { name: "Workbench" }).getAttribute("href")).toBe("#/workbench");
     expect(screen.getByRole("link", { name: "Workbench" }).getAttribute("title")).toBe("Find the people and loose faces that look like one person, and merge them");
     expect(screen.getByRole("link", { name: "Orientation" }).getAttribute("title")).toBe("Find photos shown sideways or upside down, and turn them");
     expect(screen.getByRole("link", { name: "Status" }).getAttribute("title")).toContain("whether merging is allowed");

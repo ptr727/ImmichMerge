@@ -1,0 +1,478 @@
+"""The pipeline document, built from already-read inputs, and the route that reads them."""
+
+import copy
+import threading
+from pathlib import Path
+from typing import Any
+
+import httpx
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+from stub_immich import KeyRecord, StepSource, StubAsset, StubImmich, queue_row
+from support import KEY, make_env
+from synthetic_images import render_scene
+
+from immich_merge import pipeline
+from immich_merge.api import Dependencies, create_app
+from immich_merge.config import SettingsStore
+from immich_merge.face_store import AssignmentSnapshot, FaceSnapshot, FixtureSource, PersonRecord
+from immich_merge.immich_client import ImmichClient
+from immich_merge.immich_schema import DatabaseStatus
+from immich_merge.orientation import BUSY_QUEUES, DETECTION_PERMISSION, EDIT_PERMISSIONS, busy_queues
+from immich_merge.undo import UNDO_PERMISSIONS
+from immich_merge.workbench import Workbench
+
+ADMIN = "admin-key"
+EXTERNAL = "http://immich.example.invalid"
+ADMIN_PERMISSIONS = ["adminConfig.read", "queue.read"]
+EVERY_PERMISSION = [name for group in pipeline.PERMISSION_GROUPS for name in group[2]]
+STEP_IDS = ["setup", "jobs", "analyze", "orientation", "duplicates", "people"]
+GOOD_DATABASE = DatabaseStatus(reachable=True, schema_ok=True, smart_search="granted")
+
+
+def make_stub(permissions: list[str] | None = None, admin: list[str] | None = None) -> StubImmich:
+    stub = StubImmich()
+    stub.keys[KEY] = KeyRecord(EVERY_PERMISSION if permissions is None else permissions, admin=False)
+    stub.keys[ADMIN] = KeyRecord(ADMIN_PERMISSIONS if admin is None else admin)
+    stub.queues = [queue_row(name) for name in pipeline.PIPELINE_QUEUES]
+    return stub
+
+
+def make_client(
+    tmp_path: Path,
+    stub: StubImmich,
+    database: DatabaseStatus = GOOD_DATABASE,
+    workbench: Workbench | None = None,
+    **env: Any,
+) -> TestClient:
+    environment = make_env(tmp_path, **{"admin_api_key": ADMIN, "immich_external_url": EXTERNAL, **env})
+    transport = stub.transport()
+
+    def factory(url: str, key: str | None) -> ImmichClient:
+        return ImmichClient(url, key, transport=transport)
+
+    deps = Dependencies(
+        env=environment,
+        settings=SettingsStore(environment.config_dir),
+        client_factory=factory,
+        database_check=lambda _url: database,
+        workbench=workbench or Workbench(),
+        orientation_reads=stub.suspect_reads(),
+    )
+    return TestClient(create_app(deps))
+
+
+def read(client: TestClient) -> dict[str, Any]:
+    response = client.get("/api/pipeline")
+    assert response.status_code == 200
+    return response.json()
+
+
+def checks(document: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {check["key"]: check for check in document["checks"]}
+
+
+def steps(document: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {step["id"]: step for step in document["steps"]}
+
+
+def failing(document: dict[str, Any]) -> set[str]:
+    return {check["key"] for check in document["checks"] if check["state"] == "fail"}
+
+
+def test_every_item_passes_on_a_complete_setup(tmp_path: Path) -> None:
+    document = read(make_client(tmp_path, make_stub()))
+    assert {key: check["state"] for key, check in checks(document).items()} == {
+        "immich": "pass",
+        "version": "pass",
+        "api_key": "pass",
+        "permissions_photos": "pass",
+        "permissions_search": "pass",
+        "permissions_merge": "pass",
+        "permissions_loose_faces": "pass",
+        "permissions_undo": "pass",
+        "permissions_rotate": "pass",
+        "permissions_detect": "pass",
+        "permissions_duplicates": "later",
+        "database": "pass",
+        "smart_search": "pass",
+        "machine_learning": "pass",
+        "clip": "pass",
+        "face_recognition": "pass",
+    }
+    assert [step["id"] for step in document["steps"]] == STEP_IDS
+    assert {step["id"]: step["state"] for step in document["steps"]} == {
+        "setup": "ready",
+        "jobs": "ready",
+        "analyze": "not_built",
+        "orientation": "ready",
+        "duplicates": "not_built",
+        "people": "ready",
+    }
+    assert [row["name"] for row in document["queues"]] == list(pipeline.PIPELINE_QUEUES)
+    assert document["queues_url"] == f"{EXTERNAL}/admin/queues"
+    assert all(check["fix"] is None for check in document["checks"] if check["state"] == "pass")
+    assert KEY not in str(document) and ADMIN not in str(document)
+
+
+def test_the_photo_permissions_are_later_and_named_while_missing(tmp_path: Path) -> None:
+    item = checks(read(make_client(tmp_path, make_stub())))["permissions_duplicates"]
+    assert item["state"] == "later"
+    assert item["needed_by"] == ["duplicates"]
+    for name in pipeline.PHOTO_PERMISSIONS:
+        assert name in item["detail"]
+    assert "albumAsset.create" in pipeline.PHOTO_PERMISSIONS
+    assert item["fix"]["href"] == f"{EXTERNAL}/user-settings?isOpen=api-keys"
+
+
+def test_full_access_grants_every_permission(tmp_path: Path) -> None:
+    document = read(make_client(tmp_path, make_stub(["all"])))
+    assert not failing(document)
+    later = checks(document)["permissions_duplicates"]
+    assert later["state"] == "later"
+    assert later["detail"].startswith("All granted")
+    assert later["fix"] is None
+
+
+def test_a_missing_permission_fails_only_the_steps_that_use_it(tmp_path: Path) -> None:
+    permissions = [name for name in EVERY_PERMISSION if name != "job.create"]
+    document = read(make_client(tmp_path, make_stub(permissions)))
+    assert failing(document) == {"permissions_detect"}
+    assert "job.create" in checks(document)["permissions_detect"]["detail"]
+    assert steps(document)["setup"]["state"] == "attention"
+    assert steps(document)["orientation"]["state"] == "attention"
+    assert steps(document)["people"]["state"] == "ready"
+
+
+def test_the_items_name_only_permissions_the_code_uses() -> None:
+    named = {key: wanted for key, _title, wanted, *_ in pipeline.PERMISSION_GROUPS}
+    assert named == {
+        "permissions_photos": ("user.read", "asset.view"),
+        "permissions_search": ("asset.read",),
+        "permissions_merge": ("person.merge",),
+        "permissions_loose_faces": ("face.update",),
+        "permissions_undo": UNDO_PERMISSIONS,
+        "permissions_rotate": EDIT_PERMISSIONS,
+        "permissions_detect": (DETECTION_PERMISSION,),
+    }
+
+
+@pytest.mark.parametrize(("permission", "refused"), [("person.create", False), ("person.update", True)])
+def test_undo_says_naming_is_refused_only_without_person_update(tmp_path: Path, permission: str, refused: bool) -> None:
+    permissions = [name for name in EVERY_PERMISSION if name != permission]
+    detail = checks(read(make_client(tmp_path, make_stub(permissions))))["permissions_undo"]["detail"]
+    assert ("names or hides" in detail) is refused
+
+
+def test_loose_face_permission_also_stops_an_undo(tmp_path: Path) -> None:
+    permissions = [name for name in EVERY_PERMISSION if name != "face.update"]
+    found = checks(read(make_client(tmp_path, make_stub(permissions))))
+    assert "view-only, and an undo is refused" in found["permissions_loose_faces"]["detail"]
+    assert found["permissions_undo"]["state"] == "fail"
+
+
+CONFIG_KEYS = ("machine_learning", "clip", "face_recognition")
+
+
+def unread_settings(document: dict[str, Any]) -> set[str]:
+    """The one detail the three config items share, each of them unknown and linked to the Status page."""
+    found = [checks(document)[key] for key in CONFIG_KEYS]
+    assert {(check["state"], check["fix"]["href"]) for check in found} == {("unknown", "#/status")}
+    return {check["detail"] for check in found}
+
+
+def answering(status: int) -> StubImmich:
+    stub = make_stub()
+    stub.before = lambda request: httpx.Response(status) if request.url.path == "/api/admin/config" else None
+    return stub
+
+
+def test_a_missing_admin_key_is_named(tmp_path: Path) -> None:
+    (detail,) = unread_settings(read(make_client(tmp_path, make_stub(), admin_api_key=None)))
+    assert detail == f"No admin API key is configured. {pipeline.ADMIN_KEY_HINT}"
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_refused_admin_key_is_named_after_the_error(tmp_path: Path, status: int) -> None:
+    (detail,) = unread_settings(read(make_client(tmp_path, answering(status))))
+    assert detail.startswith("Reading Immich's config failed: ")
+    assert detail.endswith(f". {pipeline.ADMIN_KEY_HINT}")
+    assert ".." not in detail
+
+
+def test_a_server_error_shows_only_the_error(tmp_path: Path) -> None:
+    (detail,) = unread_settings(read(make_client(tmp_path, answering(500))))
+    assert detail.startswith("Reading Immich's config failed: ")
+    assert detail.endswith(".")
+    assert "admin key" not in detail
+
+
+def test_an_unreachable_immich_names_no_key(tmp_path: Path) -> None:
+    stub = make_stub()
+    stub.unreachable = True
+    assert unread_settings(read(make_client(tmp_path, stub))) == {"Immich is not reachable."}
+
+
+def test_a_setting_the_config_does_not_report_names_no_key(tmp_path: Path) -> None:
+    stub = make_stub()
+    stub.config = {}
+    assert unread_settings(read(make_client(tmp_path, stub))) == {"Immich's config does not report this setting."}
+
+
+@pytest.mark.parametrize(
+    ("external_url", "href"),
+    [(EXTERNAL, f"{EXTERNAL}/admin/system-settings?isOpen=machine-learning"), (None, "#/status")],
+)
+def test_a_setting_turned_off_links_to_it(tmp_path: Path, external_url: str | None, href: str) -> None:
+    stub = make_stub()
+    stub.config = copy.deepcopy(stub.config)
+    stub.config["machineLearning"]["enabled"] = False
+    document = read(make_client(tmp_path, stub, immich_external_url=external_url))
+    assert checks(document)["machine_learning"]["fix"]["href"] == href
+
+
+@pytest.mark.parametrize("env", [{}, {"admin_api_key": None}, {"immich_url": None}, {"api_key": None}])
+def test_every_failed_or_unread_item_has_a_link(tmp_path: Path, env: dict[str, Any]) -> None:
+    stub = make_stub(["user.read"])
+    document = read(make_client(tmp_path, stub, DatabaseStatus(), immich_external_url=None, **env))
+    assert failing(document)
+    for check in document["checks"]:
+        if check["state"] in ("fail", "unknown"):
+            assert check["fix"] is not None, check["key"]
+
+
+def test_unreachable_immich_fails_that_item_and_leaves_the_rest_unread(tmp_path: Path) -> None:
+    stub = make_stub()
+    stub.unreachable = True
+    document = read(make_client(tmp_path, stub))
+    found = checks(document)
+    assert failing(document) == {"immich"}
+    for key in ("version", "api_key", "permissions_merge", "machine_learning", "clip", "face_recognition"):
+        assert found[key]["state"] == "unknown", key
+    assert document["queues"] is None
+    assert steps(document)["jobs"]["state"] == "unknown"
+    assert steps(document)["jobs"]["detail"] == "Immich is not reachable."
+
+
+def test_a_missing_immich_url_is_reported(tmp_path: Path) -> None:
+    document = read(make_client(tmp_path, make_stub(), immich_url=None, immich_external_url=None))
+    assert checks(document)["immich"]["detail"] == "IMMICH_URL is not set"
+    assert document["queues_url"] is None
+    assert steps(document)["jobs"]["link"] is None
+
+
+def test_an_untested_version_fails_and_the_override_passes(tmp_path: Path) -> None:
+    stub = make_stub()
+    stub.version = (4, 1, 0)
+    refused = read(make_client(tmp_path, stub))
+    assert failing(refused) == {"version"}
+    assert "4.1.0" in checks(refused)["version"]["detail"]
+    allowed = read(make_client(tmp_path / "other", stub, allow_untested_version=True))
+    assert checks(allowed)["version"]["state"] == "pass"
+    assert "override" in checks(allowed)["version"]["detail"]
+
+
+def test_a_missing_api_key_fails(tmp_path: Path) -> None:
+    document = read(make_client(tmp_path, make_stub(), api_key=None))
+    assert checks(document)["api_key"]["state"] == "fail"
+    assert checks(document)["permissions_photos"]["state"] == "unknown"
+
+
+@pytest.mark.parametrize("reported", [False, True])
+def test_unreadable_permissions_fail_the_key_and_leave_the_groups_unknown(tmp_path: Path, reported: bool) -> None:
+    stub = make_stub()
+    if reported:
+        stub.before = lambda request: httpx.Response(403) if request.url.path == "/api/api-keys/me" else None
+    else:
+        stub.report_permissions = False
+    document = read(make_client(tmp_path, stub))
+    assert checks(document)["api_key"]["state"] == "fail"
+    assert checks(document)["permissions_merge"]["state"] == "unknown"
+    assert checks(document)["permissions_duplicates"]["state"] == "later"
+
+
+@pytest.mark.parametrize(
+    ("database", "key", "word"),
+    [
+        (DatabaseStatus(error="connection refused"), "database", "connection refused"),
+        (DatabaseStatus(reachable=True, missing=["asset_face.personGroupId"]), "database", "personGroupId"),
+        (DatabaseStatus(reachable=True, schema_ok=True, smart_search="not_granted"), "smart_search", "cannot read"),
+        (DatabaseStatus(reachable=True, schema_ok=True, smart_search="missing"), "smart_search", "missing"),
+    ],
+)
+def test_each_database_failure(tmp_path: Path, database: DatabaseStatus, key: str, word: str) -> None:
+    document = read(make_client(tmp_path, make_stub(), database))
+    assert key in failing(document)
+    assert word in checks(document)[key]["detail"]
+
+
+@pytest.mark.parametrize(
+    ("path", "key"),
+    [
+        (("machineLearning", "enabled"), "machine_learning"),
+        (("machineLearning", "clip", "enabled"), "clip"),
+        (("machineLearning", "facialRecognition", "enabled"), "face_recognition"),
+    ],
+)
+def test_each_setting_turned_off_in_immich(tmp_path: Path, path: tuple[str, ...], key: str) -> None:
+    stub = make_stub()
+    stub.config = copy.deepcopy(stub.config)
+    node = stub.config
+    for part in path[:-1]:
+        node = node[part]
+    node[path[-1]] = False
+    document = read(make_client(tmp_path, stub))
+    assert failing(document) == {key}
+    assert steps(document)["people"]["state"] == "ready"
+
+
+def test_no_admin_key_leaves_the_config_and_queues_unknown(tmp_path: Path) -> None:
+    document = read(make_client(tmp_path, make_stub(), admin_api_key=None))
+    for key in ("machine_learning", "clip", "face_recognition"):
+        assert checks(document)[key]["state"] == "unknown"
+    assert document["queues"] is None
+    assert document["queues_error"] == "No admin API key is configured."
+    assert steps(document)["jobs"]["state"] == "unknown"
+    assert steps(document)["setup"]["state"] == "ready"
+    assert "3 items could not be read" in steps(document)["setup"]["detail"]
+
+
+def test_a_failed_admin_read_is_reported(tmp_path: Path) -> None:
+    document = read(make_client(tmp_path, make_stub(admin=["server.about"])))
+    assert checks(document)["clip"]["state"] == "unknown"
+    assert "Reading Immich's config failed" in checks(document)["clip"]["detail"]
+    assert document["queues"] is None
+    assert "Reading Immich's job queues failed" in document["queues_error"]
+
+
+def test_a_paused_queue_holding_work_is_busy_and_recognition_counts_here() -> None:
+    queues = [queue_row("smartSearch", held=4, paused=True), queue_row("facialRecognition", waiting=2)]
+    rows = {row["name"]: row for row in pipeline.queue_table(queues)}
+    assert rows["smartSearch"] == {
+        "name": "smartSearch",
+        "active": 0,
+        "waiting": 0,
+        "held": 4,
+        "paused": True,
+        "busy": True,
+    }
+    assert rows["facialRecognition"]["busy"] is True
+    assert "facialRecognition" not in BUSY_QUEUES
+    assert busy_queues(queues) == ["smartSearch"]
+
+
+def test_a_busy_queue_makes_the_jobs_step_busy(tmp_path: Path) -> None:
+    stub = make_stub()
+    stub.queues = [queue_row("thumbnailGeneration", active=1), queue_row("faceDetection")]
+    document = read(make_client(tmp_path, stub))
+    assert steps(document)["jobs"]["state"] == "busy"
+    assert steps(document)["jobs"]["detail"] == "1 queue has work left."
+    assert {request.method for request in stub.requests} == {"GET"}
+
+
+def test_the_queued_orientation_photos_still_to_review_are_counted(tmp_path: Path) -> None:
+    stub = make_stub(["all"])
+    upright = render_scene(1, 400, 300)
+    first, second = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"
+    stub.assets[first] = StubAsset(size=(300, 400), duplicate_id="g1", picture=upright.rotate(90, expand=True))
+    stub.assets[second] = StubAsset(size=(400, 300), duplicate_id="g1", picture=upright)
+    client = make_client(tmp_path, stub)
+    assert steps(read(client))["orientation"]["work"] == "0 queued photos to review"
+    assert client.post("/api/orientation/scan", json={"source": "duplicates"}).json()["added"] == 2
+    assert client.post("/api/orientation/dismiss", json={"asset_ids": [first]}).status_code == 200
+    assert steps(read(client))["orientation"]["work"] == "1 queued photo to review"
+    stub.reads_fail = "the database is away"
+    assert steps(read(client))["orientation"]["work"] is None
+
+
+def faceless_source(people: list[PersonRecord]) -> FixtureSource:
+    faces = FaceSnapshot(
+        face_ids=[],
+        embeddings=np.zeros((0, 4), dtype=np.float32),
+        face_asset=np.zeros(0, dtype=np.int32),
+        boxes=np.zeros((0, 4), dtype=np.int32),
+        image_sizes=np.zeros((0, 2), dtype=np.int32),
+        assets=[],
+    )
+    return FixtureSource(faces, AssignmentSnapshot(people, {}))
+
+
+def test_the_route_answers_while_the_store_loads_and_never_starts_a_load(tmp_path: Path) -> None:
+    release = threading.Event()
+    source = StepSource(faceless_source([]), release, after_count=True)
+    workbench = Workbench(source)
+    client = make_client(tmp_path, make_stub(), workbench=workbench)
+    assert steps(read(client))["people"]["work"] is None
+    assert source.calls == []
+    workbench.start()
+    try:
+        assert source.counted.wait(10)
+        document = read(client)
+        assert workbench.status().state == "loading"
+        assert steps(document)["people"]["work"] is None
+        assert source.calls == ["faces"]
+    finally:
+        release.set()
+        workbench.wait(30)
+
+
+def test_each_item_names_the_steps_that_cannot_work_without_it(tmp_path: Path) -> None:
+    everywhere = ["orientation", "duplicates", "people"]
+    found = checks(read(make_client(tmp_path, make_stub())))
+    assert {key: check["required_by"] for key, check in found.items()} == {
+        "immich": everywhere,
+        "version": ["orientation", "people"],
+        "api_key": everywhere,
+        "permissions_photos": everywhere,
+        "permissions_search": [],
+        "permissions_merge": ["people"],
+        "permissions_loose_faces": [],
+        "permissions_undo": [],
+        "permissions_rotate": ["orientation"],
+        "permissions_detect": [],
+        "permissions_duplicates": [],
+        "database": everywhere,
+        "smart_search": ["duplicates"],
+        "machine_learning": [],
+        "clip": [],
+        "face_recognition": [],
+    }
+    for check in found.values():
+        assert set(check["required_by"]) <= set(check["needed_by"]), check["key"]
+
+
+@pytest.mark.parametrize(
+    ("permission", "key", "optional"),
+    [
+        ("job.create", "permissions_detect", True),
+        ("face.update", "permissions_loose_faces", True),
+        ("person.merge", "permissions_merge", False),
+    ],
+)
+def test_a_failed_item_no_step_requires_reads_optional(
+    tmp_path: Path, permission: str, key: str, optional: bool
+) -> None:
+    permissions = [name for name in EVERY_PERMISSION if name != permission]
+    item = checks(read(make_client(tmp_path, make_stub(permissions))))[key]
+    assert item["state"] == "fail"
+    assert item["detail"].startswith("Optional: ") is optional
+
+
+def test_the_people_with_no_name_are_counted_without_the_hidden_ones(tmp_path: Path) -> None:
+    people = [PersonRecord("a", "Named", False), PersonRecord("b", None, False), PersonRecord("c", None, True)]
+    source = faceless_source(people)
+    workbench = Workbench(source)
+    client = make_client(tmp_path, make_stub(), workbench=workbench)
+    workbench.load()
+    assert steps(read(client))["people"]["work"] == "1 person with no name"
+    source.assignments = AssignmentSnapshot([people[0], PersonRecord("b", None, True), people[2]], {})
+    workbench.refresh()
+    assert steps(read(client))["people"]["work"] == "0 people with no name"
+
+
+def test_the_banner_read_leaves_the_orientation_count_out(tmp_path: Path) -> None:
+    client = make_client(tmp_path, make_stub(["all"]))
+    assert steps(read(client))["orientation"]["work"] == "0 queued photos to review"
+    brief = client.get("/api/pipeline", params={"work": "false"}).json()
+    assert steps(brief)["orientation"]["work"] is None
