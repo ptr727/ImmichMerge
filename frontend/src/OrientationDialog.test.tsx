@@ -279,6 +279,23 @@ describe("EditConfirm", () => {
       expect(calls.find((call) => call.url === "/api/orientation/apply")?.body).toEqual({ items: [{ asset_id: id(1), turn: 90, edits_fingerprint: "fp-1" }] });
     });
 
+    it("takes an Enter pressed the moment the confirm button is enabled", async () => {
+      const calls = serve((url) => (url === "/api/orientation/apply" ? answer(202, run({ state: "running", outcome: null })) : null));
+      render(<EditConfirm request={compactly(suspect(1))} status={status()} onStarted={vi.fn()} onCancel={vi.fn()} />);
+      const dialog = screen.getByRole("dialog", { name: "Confirm this turn" });
+      const confirm = screen.getByRole("button", { name: "Reading the queue..." }) as HTMLButtonElement;
+      let pressed = false;
+      const observer = new MutationObserver(() => {
+        if (pressed || confirm.disabled) return;
+        pressed = true;
+        dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      });
+      observer.observe(confirm, { attributes: true });
+      await waitFor(() => expect(pressed).toBe(true));
+      observer.disconnect();
+      await waitFor(() => expect(calls.filter((call) => call.url === "/api/orientation/apply")).toHaveLength(1));
+    });
+
     it("sends nothing on Esc, and Enter waits for the mode and the queue read", async () => {
       const calls = serve(() => null);
       const onCancel = vi.fn();

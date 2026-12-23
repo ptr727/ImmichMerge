@@ -338,7 +338,7 @@ def detection_running(queues: list[dict[str, Any]]) -> bool:
 
 
 def busy_queues(queues: list[dict[str, Any]], names: Collection[str] = BUSY_QUEUES) -> list[str]:
-    """The named queues with work, active, waiting, or held by a pause, a scheduled scan's where no names are given."""
+    """The queues in `names` with active, waiting, or paused work. The default is those a scheduled scan waits for."""
     held: set[object] = set()
     for queue in queues:
         stats = cast("dict[str, Any]", queue.get("statistics") or {})

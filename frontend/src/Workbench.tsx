@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Busy from "./Busy";
 import CandidateGrid, { DENSITIES, GAP, PAD, type Density, type Reveal } from "./CandidateGrid";
 import DistanceSlider from "./DistanceSlider";
@@ -566,7 +566,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
     else afterRun(finished, onScreen, view);
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (dialog !== null || clearAsk !== null) return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
