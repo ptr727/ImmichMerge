@@ -387,7 +387,9 @@ It warns about photos that have other edits and about face detection running in 
 An accepted card also has **Apply** (apply this turn), which opens a compact confirmation for that one photo.
 It shows the photo before and after the turn, the mode, and the same warnings.
 Enter confirms it, and Esc cancels it and keeps the turn accepted.
-Accepted turns live in the browser, so a reload drops them.
+Accepted turns are stored on the server, so they survive a reload, and another browser shows them once it reads the suspects.
+A turn you picked but did not accept stays in the browser, so a reload drops it.
+The tool drops an accepted turn once its photo is fixed, dismissed, or edited in Immich.
 
 Space toggles the focused card's selection, so a second press deselects it.
 Shift with the arrows or a click selects a range, and a click on a card's body toggles it.
@@ -420,6 +422,7 @@ An apply or undo also refuses a photo, with its reason shown, in these cases:
 - `detection pending`, while a detection request for it may still run, for up to an hour where the admin key cannot read queues.
 - `partner fixed`, for an apply to a duplicate whose partner already has a fix.
 - `not a suspect`, where the photo is no longer queued.
+- `taken back`, where you un-accepted its turn, changed it, or dismissed the photo while the run was going.
 
 The tool turns a photo only if its edits are still what the review showed, and it re-reads them afterwards to check the write.
 Each change is recorded in the journal, and only one merge or orientation run is active at a time.

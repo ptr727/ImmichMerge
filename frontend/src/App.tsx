@@ -55,7 +55,7 @@ export default function App() {
     if (next !== "orientation") setEdit(null);
   }, []);
   const status = useStatus();
-  // The tab's filters and its picked and accepted turns outlive a visit to another page.
+  // The tab's filters, its picks, and the writes of its accepted turns outlive a visit to another page.
   const orientation = useOrientationSession();
   const groups = useGroupsSession();
   const duplicates = useDuplicatesSession();
@@ -121,7 +121,7 @@ export default function App() {
                 onApply={onApply}
                 onUndo={onUndo}
               />
-              {edit !== null && <EditConfirm request={edit} status={status.data ?? null} onStarted={onAttach} onCancel={closeEdit} />}
+              {edit !== null && <EditConfirm request={edit} status={status.data ?? null} turns={orientation.turns} onStarted={onAttach} onCancel={closeEdit} />}
             </>
           ) : page === "duplicates" ? (
             <DuplicatesPage externalUrl={status.data?.immich.external_url ?? null} session={duplicates} />

@@ -158,8 +158,9 @@ export function acceptProposals(review: Review, suspects: readonly Suspect[]): B
   return { review: next, accepted, skipped };
 }
 
-export const acceptedEntries = (review: Review): AcceptedEntry[] =>
-  [...review.values()].filter((entry): entry is AcceptedEntry => entry.accepted && entry.turn !== 0);
+export const isAccepted = (entry: ReviewEntry): entry is AcceptedEntry => entry.accepted && entry.turn !== 0;
+
+export const acceptedEntries = (review: Review): AcceptedEntry[] => [...review.values()].filter(isAccepted);
 
 // What Accept does for a card, as its button label and the status line beside it.
 export interface AcceptPlan {

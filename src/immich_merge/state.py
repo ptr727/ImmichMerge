@@ -164,6 +164,20 @@ MIGRATIONS: list[str] = [
         next_seed INTEGER NOT NULL
     );
     """,
+    # An id is never given twice, so a read that drops the rows it found stale never drops a later acceptance.
+    # The asset's uniqueness is an index of its own, since SQLite can replace an index but not a table's constraint.
+    """
+    CREATE TABLE accepted_turns (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        asset_id TEXT NOT NULL,
+        turn INTEGER NOT NULL CHECK (turn IN (90, 180, 270)),
+        edits_fingerprint TEXT NOT NULL,
+        bulk INTEGER NOT NULL CHECK (bulk IN (0, 1)),
+        accepted_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX accepted_turns_asset ON accepted_turns (asset_id);
+    CREATE INDEX dismissals_candidate ON dismissals (candidate_kind, candidate_id);
+    """,
 ]
 
 
@@ -804,6 +818,7 @@ def set_suspect_status(
 ) -> list[str]:
     """Set the stored status of each queued asset, in one transaction, and return those it changed, in order.
 
+    An asset it changes loses its accepted turn.
     An asset in `blocked` is left as it is.
     So is one that a change journaled since `mark` is for, or one of its `partners`, since its status may be read
     before that change.
@@ -823,11 +838,104 @@ def set_suspect_status(
                 )
                 if cursor.rowcount:
                     changed.append(asset_id)
+                    conn.execute("DELETE FROM accepted_turns WHERE asset_id = ?", (asset_id,))
             conn.execute("COMMIT")
         except BaseException:
             conn.execute("ROLLBACK")
             raise
     return changed
+
+
+@dataclass(frozen=True)
+class TurnItem:
+    """A turn of one asset, with the fingerprint of the edits its card showed."""
+
+    asset_id: str
+    turn: int
+    edits_fingerprint: str
+
+
+@dataclass(frozen=True)
+class AcceptedTurn(TurnItem):
+    """One stored accepted turn. Ids follow the order of acceptance, and `bulk` marks one a bulk accept took."""
+
+    id: int
+    bulk: bool
+
+
+_TURN_MATCH = "asset_id = ? AND turn = ? AND edits_fingerprint = ?"
+_INSERT_TURN = (
+    "INSERT INTO accepted_turns (asset_id, turn, edits_fingerprint, bulk, accepted_at) "
+    "SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS "
+    "(SELECT 1 FROM orientation_suspects WHERE asset_id = ?1 AND status = 'pending')"
+)
+
+
+def _turn_key(item: TurnItem) -> tuple[str, int, str]:
+    return item.asset_id, item.turn, item.edits_fingerprint
+
+
+def accepted_turns(config_dir: Path) -> list[AcceptedTurn]:
+    """Every stored accepted turn, in the order they were accepted."""
+    with closing(open_state(config_dir)) as conn:
+        rows = conn.execute(
+            "SELECT asset_id, turn, edits_fingerprint, id, bulk FROM accepted_turns ORDER BY id"
+        ).fetchall()
+    return [AcceptedTurn(str(row[0]), int(row[1]), str(row[2]), int(row[3]), bool(row[4])) for row in rows]
+
+
+def stored_turns(config_dir: Path, items: Sequence[TurnItem]) -> set[TurnItem]:
+    """The items stored as accepted now, each with the same turn and fingerprint."""
+    stored = {_turn_key(turn) for turn in accepted_turns(config_dir)}
+    return {item for item in items if _turn_key(item) in stored}
+
+
+def accept_turn(config_dir: Path, item: TurnItem) -> bool:
+    """Store a turn the user accepted, replacing the asset's earlier one, and return False where it is not pending.
+
+    The same turn accepted again keeps its place, and one a bulk accept took becomes the user's own.
+    """
+    with closing(open_state(config_dir)) as conn, conn:
+        kept = conn.execute(f"UPDATE accepted_turns SET bulk = 0 WHERE {_TURN_MATCH}", _turn_key(item))
+        if kept.rowcount:
+            return True
+        conn.execute("DELETE FROM accepted_turns WHERE asset_id = ?", (item.asset_id,))
+        return bool(conn.execute(_INSERT_TURN, (*_turn_key(item), 0, now())).rowcount)
+
+
+def replace_bulk_turns(config_dir: Path, items: Sequence[TurnItem]) -> None:
+    """Replace the turns an earlier bulk accept took with these, in one transaction, leaving each of the user's own."""
+    stamp = now()
+    with closing(open_state(config_dir)) as conn, conn:
+        conn.execute("DELETE FROM accepted_turns WHERE bulk = 1")
+        conn.executemany(
+            f"{_INSERT_TURN} AND NOT EXISTS (SELECT 1 FROM accepted_turns WHERE asset_id = ?1)",
+            [(*_turn_key(item), 1, stamp) for item in items],
+        )
+
+
+def remove_turns(config_dir: Path, asset_ids: Sequence[str]) -> int:
+    """Delete the accepted turn of each asset, and return how many had one."""
+    with closing(open_state(config_dir)) as conn, conn:
+        cursor = conn.execute(
+            "DELETE FROM accepted_turns WHERE asset_id IN (SELECT value FROM json_each(?))",
+            (json.dumps(list(asset_ids)),),
+        )
+        return cursor.rowcount
+
+
+def drop_turns(config_dir: Path, turn_ids: Sequence[int]) -> None:
+    """Delete these acceptances by id, so one made since they were read stays."""
+    with closing(open_state(config_dir)) as conn, conn:
+        conn.executemany("DELETE FROM accepted_turns WHERE id = ?", [(turn_id,) for turn_id in turn_ids])
+
+
+def spend_turn(conn: sqlite3.Connection, item: TurnItem) -> None:
+    """Delete the accepted turn an apply has landed, in the transaction that records its outcome.
+
+    Another turn accepted for the asset meanwhile is not the one applied, so it stays for the next read to judge.
+    """
+    conn.execute(f"DELETE FROM accepted_turns WHERE {_TURN_MATCH}", _turn_key(item))
 
 
 DETECTION_JOB = "refresh-faces"
@@ -952,10 +1060,17 @@ def _clear_proposal(conn: sqlite3.Connection, asset_id: str) -> None:
     )
 
 
-def set_change_outcome(config_dir: Path, change_id: int, outcome: str, detail: str | None) -> None:
-    """Record a change's outcome in place, on the row step 5 journaled, which `change_mark`'s race guard relies on."""
+def set_change_outcome(
+    config_dir: Path, change_id: int, outcome: str, detail: str | None, applied: TurnItem | None = None
+) -> None:
+    """Record a change's outcome in place, on the row step 5 journaled, which `change_mark`'s race guard relies on.
+
+    `applied` is the accepted turn an apply sent, which is spent where the outcome is a landed one.
+    """
     with closing(open_state(config_dir)) as conn, conn:
         conn.execute("UPDATE asset_edit_changes SET outcome = ?, detail = ? WHERE id = ?", (outcome, detail, change_id))
+        if applied is not None and outcome in LANDED_OUTCOMES:
+            spend_turn(conn, applied)
 
 
 def set_ready(config_dir: Path, change_id: int, *, expired: bool = False) -> tuple[str, bool]:
