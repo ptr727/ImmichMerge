@@ -125,9 +125,12 @@ describe("the grouping job", () => {
     expect(stop().disabled).toBe(false);
     expect(screen.getByTestId("grouping-state").textContent).toBe("Running");
     served.stopAnswer = { code: 200, body: running };
+    const polls = () => vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/groups/status").length;
+    const before = polls();
     fireEvent.click(stop());
-    await waitFor(() => expect(bodiesTo(served, "/api/groups/stop")).toHaveLength(2));
-    await waitFor(() => expect(screen.getByTestId("grouping-state").textContent).toBe("Stopping"));
+    await waitFor(() => expect(polls()).toBeGreaterThan(before));
+    expect(bodiesTo(served, "/api/groups/stop")).toHaveLength(2);
+    expect(screen.getByTestId("grouping-state").textContent).toBe("Stopping");
     expect(stop().disabled).toBe(true);
   });
 

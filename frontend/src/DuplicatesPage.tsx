@@ -45,7 +45,7 @@ import { fitRect } from "./logic";
 import { buttonClass } from "./Modal";
 import ShortcutHelp from "./ShortcutHelp";
 import type { DuplicateChoice, DuplicatesDocument } from "./types";
-import { useScanPoll } from "./useScanPoll";
+import { useScanRun } from "./useScanPoll";
 
 // What the saves have come to, which a page mounted while one was under way has to hear of too.
 export interface Saves {
@@ -222,14 +222,11 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
   const own = useDuplicatesSession();
   const { memory, change, saves, setSaves, busyRef } = session ?? own;
   const { saving, finished, failure } = saves;
-  const [stopAsked, setStopAsked] = useState(false);
-  const [stoppedRun, setStoppedRun] = useState<string | null>(null);
   const [help, setHelp] = useState(false);
-  const { data: doc, error: pollError, actionError, acting, act, refresh } = useScanPoll<DuplicatesDocument>({
+  const { data: doc, error: pollError, actionError, running, starting, stopping, start, stop, refresh } = useScanRun<DuplicatesDocument>({
     read: readDuplicates,
-    isRunning: (next) => next.state === "running",
-    ended: (before, next) => before.state === "running" && next.state !== "running",
-    onChanged: () => undefined,
+    stop: stopDuplicates,
+    stopLabel: "Stopping the search",
   });
 
   const pair = currentPair(memory);
@@ -352,22 +349,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const running = doc?.state === "running";
-  const stopping = running && ((acting && stopAsked) || (stoppedRun !== null && doc.run === stoppedRun));
-  const starting = acting && !stopAsked;
-  const find = () => {
-    setStopAsked(false);
-    void act(findDuplicates, "Finding pairs", true);
-  };
-  const stop = () => {
-    setStopAsked(true);
-    const call = async () => {
-      const accepted = await stopDuplicates();
-      setStoppedRun(accepted.run);
-      return accepted;
-    };
-    void act(call, "Stopping the search", false);
-  };
+  const find = () => start(findDuplicates, "Finding pairs");
 
   const blocked = exportBlocked(doc);
   const skipped = doc === null ? "" : skippedNote(doc.skipped);
@@ -423,7 +405,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
           <span role="status" className="text-muted" data-testid="duplicates-state">
             {starting ? "Starting" : stopping ? "Stopping" : doc === null ? "" : searchPhase(doc)}
           </span>
-          {running && doc.total > 0 && <progress aria-label="Pairs compared" value={doc.done} max={doc.total} className="w-40" />}
+          {running && doc !== null && doc.total > 0 && <progress aria-label="Pairs compared" value={doc.done} max={doc.total} className="w-40" />}
           {doc !== null && (
             <dl className="ml-auto flex flex-wrap gap-x-3 tabular-nums" data-testid="duplicates-counts">
               {(

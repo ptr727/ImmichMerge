@@ -1906,14 +1906,15 @@ No `v4.0.0` tag existed yet.
   So the tool has to make one.
   The write replaces any group the asset was in.
 - **`POST /duplicates/resolve` needs `duplicate.delete` alone,** and takes `{groups: [{duplicateId, keepAssetIds, trashAssetIds}]}` with no choice of which metadata moves.
-  A group id that no asset of the key's owner carries refuses the whole request with 400.
+  A group id that no untrashed asset of the key's owner carries refuses the whole request with 400, so one stale group stops every other.
   Otherwise it answers one `{id, success, error?, errorMessage?}` per group, with status 200 even where a group failed.
   It reads the group's assets afresh and refuses the group unless each one is listed to keep or to trash.
   An asset that is trashed, stacked, hidden, or locked is not in the group, so an id for one is ignored without an error.
   Metadata moves only where exactly one asset is kept.
   **With Immich's trash turned off, it marks the other copies for permanent deletion,** which no undo can restore.
-  An unresolved group does not last, since Immich's own duplicate detection clears the `duplicateId` of an asset it finds no duplicate for.
-  So the tool resolves a group right after setting it.
+  A `duplicateId` that was set stays in Immich's duplicates list until the group is resolved or dismissed.
+  Immich's own detection skips an asset it already scanned, so only a forced run over all assets revisits it.
+  A merge that sets one therefore has to clear it again where the resolve fails.
 - **An asset's edit list is a crop, rotate edits, and mirror edits, ordered by `sequence`.**
   Read at `v3.4.2` and `v4.0.0-rc.3`, on 2026-12-17.
   An asset holds at most one crop, one rotate, and one mirror per axis, and Immich refuses a list whose crop is not first.
