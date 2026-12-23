@@ -26,7 +26,8 @@ case "$1 $2" in
 "rm -f" | "network rm") [[ -z "${FAKE_RM_FAIL:-}" ]] || exit 1 ;;
 "logs "*) echo "app: up" ;;
 "run --rm")
-    touch "$FAKE_DIR/ready"
+    # Not touch: a SIGINT that lands while bash waits for a child which then exits normally is ignored.
+    : > "$FAKE_DIR/ready"
     if [[ -n "${FAKE_RUN_IGNORES_TERM:-}" ]]; then
         trap '' TERM
         while :; do sleep 1; done
