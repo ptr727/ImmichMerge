@@ -331,32 +331,77 @@ The test below decides that, and the maintainer decides what becomes of [issue 2
 
 **Question:** does RightWayUp Fast match the classifier a scan trains on the user's own library?
 
-This test has not run, and it needs the maintainer's approval.
-The bar is a proposal, to settle before the test so that the result cannot move it.
+This test has not run.
+Whether to run it is the maintainer's open decision, and so is the bar proposed here.
+The bar is settled before the test, so that the result cannot move it.
 
-- **Photos.** Use at least 1,000 photos of one real library, read-only and on a copy, that the local classifier did not train on.
-  Score each one as stored, and turned 90, 180, and 270 degrees on purpose.
-  Score photos already known to be sideways apart from those, where the library has any.
-- **Methods.** Score both on the same photos, each as it would run.
-  One is the classifier trained on that library, with both stages.
-  The other is RightWayUp Fast, with one look at the stored thumbnail, by OpenCV.
-- **Measures.** Report the right turn over all four turns, where the classifier compares four looks and the model takes one.
-  Report the turned copies caught and the upright photos made candidates, both at the 0.25 threshold.
-  Report the upright photos given a turn, and the time for one photo at one thread on an arm64 machine.
+**Methods.** Both answer the same photos, each as it would run.
 
-The first three limits come from the match bar settled on [issue 227][issue-227], and the last two are new.
-That bar's 40% floor on the right turn from one image still holds, for both methods.
+- The classifier trained on that library, with both stages.
+- RightWayUp Fast, with one look at the stored thumbnail, by OpenCV.
 
-| Measure for RightWayUp Fast | Limit |
+**Scope.** The test covers one library, read-only and on a copy, and the one CLIP model that library uses.
+The result names that model, since a classifier fits only the model it was trained on.
+A pass does not speak for the other CLIP models, and local training stays for each of them until it is tested.
+
+**Photos.** None of them trained the classifier.
+
+- **Upright photos** are 9,600 photos stored upright, scored as they are.
+  A person looks at each one that either method gives a turn, and one that is really sideways is left out.
+- **Turned copies** are 3,100 of those photos, turned 90, 180, and 270 degrees on purpose.
+- **Known sideways photos** are ones a person recorded with the turn they need before the test.
+  A photo that either method finds during the test does not join them, since that would favor the method that found it.
+
+**Measures and limits.** The difference is RightWayUp Fast minus the classifier, on the same photos.
+
+| Measure | Limit on the difference |
 | --- | --- |
-| Right turn chosen | At most 2 points below the local classifier |
-| Turned copies caught | At most 5 points below the local classifier |
-| Upright photos made candidates | At most 8% |
-| Upright photos given a turn | At most 1 point above the local classifier |
-| Time on arm64 | 100,000 photos within 24 hours at one thread, or about 860 ms each, reading included |
+| Turned copies given the right turn | No more than 2 points lower |
+| Upright photos given a turn | No more than 1 point higher |
+| Known sideways photos given the recorded turn | No more than 5 points lower |
 
-Within every limit, replacing local training is worth deciding on.
-Outside any limit, local training stays.
+**Rule.** Each photo gives one difference, and a turned photo's is the mean over its three copies.
+The 95% confidence interval is the mean difference plus or minus 1.96 standard errors.
+
+- A measure **passes** when its whole interval is inside the limit.
+- It **fails** when its whole interval is outside the limit.
+- It is **undecided** when the interval crosses the limit.
+
+RightWayUp Fast passes the test only when all three measures pass and it meets the speed limit below.
+Replacing local training is then worth deciding on.
+One failed measure fails the test, however good the others are.
+An undecided measure is not a pass, so in both cases local training stays.
+
+**The known sideways photos are the case this feature exists for.**
+A worse result there fails the test on its own.
+With fewer than 210 of them, that measure is undecided whatever its interval says, so the test does not pass.
+
+**The photo counts.** The smallest count for a limit is `n = (1.96 + 1.28)^2 * v / m^2`, where `(1.96 + 1.28)^2` is 10.5.
+It gives a 90% chance of a pass when the true difference is the one assumed.
+Here `m` is the distance from that assumed difference to the limit, and `v` is the variance of the difference between the methods.
+The variance is at most the share of photos where only one method is right, and that is at most the two error rates added.
+
+| Measure | Assumed | Sum | Photos |
+| --- | --- | --- | --- |
+| Turned copies | No true difference, `v` = 0.118 | 10.5 * 0.118 / 0.02^2 | 3,100 |
+| Upright photos | No true difference, `v` = 0.091 | 10.5 * 0.091 / 0.01^2 | 9,600 |
+| Known sideways photos | 10 points better, `v` = 0.44 | 10.5 * 0.44 / 0.15^2 | 210 |
+
+- **Turned copies:** in the one library measured, the first stage lost 4.9%, and the second chose wrongly on 1.5%.
+  RightWayUp Fast was wrong on 5.4% of the public ones, which adds up to 11.8%.
+- **Upright photos:** the first stage kept 4.0% in that library, so no more can be given a turn.
+  RightWayUp Fast gave 5.1% of the public ones a turn, which adds up to 9.1%.
+- **Known sideways photos:** no library figure exists, so this uses the public photos needing a turn.
+  There only one method was right on up to 44% of them, and RightWayUp Fast was 28 to 40 points better.
+  With no true difference it would take about 1,850 such photos, so a small gain can stay undecided.
+
+A library whose rates differ can need more photos, and the interval then shows it as undecided.
+
+**Speed is a separate limit.** On an arm64 machine at one thread, 100,000 photos take at most 24 hours, or about 860 ms each, reading included.
+A slower result fails the test too.
+
+**Reported only.** The measures of the match bar on [issue 227][issue-227] are reported beside these, and they decide nothing here.
+They are the right turn from four looks with no first stage, and the candidate shares at the 0.25 threshold.
 
 ### Limits of the Orientation Research
 
