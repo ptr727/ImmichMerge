@@ -647,7 +647,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     }
   });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (help) {
