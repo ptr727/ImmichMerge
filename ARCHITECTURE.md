@@ -3043,7 +3043,7 @@ A value Immich does not hold loses to any other.
 
 | Preset | Criteria, in order |
 | --- | --- |
-| `best_quality`, the default | Camera format, most pixels, largest file, most EXIF fields |
+| `best_quality`, the default | Full size, format, most pixels, largest file, most EXIF fields |
 | `keep_edited` | An edited copy, then as `best_quality` |
 | `keep_oldest` | Earliest capture date, then as `best_quality` |
 
@@ -3051,26 +3051,38 @@ Every rule ends with the same tie-breakers, which the engine adds itself.
 They are favorite, highest rating, most albums, most tags, most faces, earliest capture date, shortest path, and lowest asset id.
 So a group always has one keeper, and the order its copies come in does not matter.
 
-**Camera format.**
-The file's extension ranks a copy as raw, then HEIF, then JPEG, then anything else.
-So an HEIC original beats the JPEG made from it, even where the JPEG is the larger file.
+**Full size.**
+A full-size copy has at least 95% of the pixels of the group's largest.
+An original is not smaller than its copy, so a format counts only among the full-size copies.
 
-- A JPEG outranks a PNG only where some copy's EXIF names a camera, since otherwise the PNG may be an original screenshot.
-- An HEIF or a JPEG with under half the pixels of the group's largest copy ranks with anything else.
-  So a small export does not beat its original.
-- A raw file keeps its rank at any size, since the size recorded for one can be that of its embedded preview.
+**Format.**
+The file's extension ranks a copy by how likely it is the original.
+A group is a camera's photo where any copy's EXIF names a camera.
+
+| Group | Rank, best first |
+| --- | --- |
+| A camera's photo | Raw, then HEIF, then JPEG and TIFF alike, then anything else |
+| Anything else, such as a screenshot | Raw, then the lossless PNG, TIFF, and BMP, then HEIF, then anything else |
+
+So an HEIC original beats the JPEG made from it, even where the JPEG is the larger file.
 
 **Edited copy.**
 An edited copy wins only with at least half the pixels of the group's largest.
 The caller says which copies are edited, and detection ([#331][issue-331]) is to supply it.
 
+Neither share is asked of a raw file, since the size recorded for one can be that of its embedded preview.
+
 **Capture date.**
-Immich fills `asset_exif."dateTimeOriginal"` from the file's own dates where the EXIF holds none (`getDates` in `metadata.service.ts` at `v4.0.0`).
-So that column alone does not tell a missing date, and a re-exported copy without EXIF can carry a file date there.
+`capture_date` is the local time where the photo was taken, as Immich's `asset."localDateTime"` holds it.
+`asset_exif."dateTimeOriginal"` does not serve, since Immich stores a time with no UTC offset there as though it were UTC.
+A copy that lost its offset would then look hours older or newer than its original.
+
+Immich fills both columns from the file's own dates where the EXIF holds none (`getDates` in `metadata.service.ts` at `v4.0.0`).
+So neither column tells a missing date, and a re-exported copy without EXIF can carry a file date there.
 The code that reads the facts has to deal with that before it fills `capture_date`.
 
 `choose_keeper` answers the keeper's id, a reason in one line, and a decision for each criterion consulted.
-A reason reads "Kept for its camera format, then the most pixels", naming each criterion that ruled a copy out.
+A reason reads "Kept for its full size, then its format", naming each criterion that ruled a copy out.
 A decision holds the value of each copy still competing and the ids it left.
 A criterion after the one that left a single copy is not consulted.
 

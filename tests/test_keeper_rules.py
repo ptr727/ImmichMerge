@@ -2,7 +2,7 @@
 
 import itertools
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import datetime
 
 import pytest
 
@@ -18,8 +18,8 @@ from immich_merge.keeper_rules import (
     choose_keeper,
 )
 
-EARLY = datetime(2020, 5, 1, 12, 0, tzinfo=UTC)
-LATE = datetime(2021, 5, 1, 12, 0, tzinfo=UTC)
+EARLY = datetime(2020, 5, 1, 12, 0)
+LATE = datetime(2021, 5, 1, 12, 0)
 
 
 def photo(asset_id: str, extension: str = "jpg", width: int = 4000, height: int = 3000, **facts: object) -> CopyFacts:
@@ -33,8 +33,9 @@ def test_an_heic_original_beats_a_larger_jpeg() -> None:
     jpeg = photo("jpeg", size=6_000_000)
     choice = choose_keeper([jpeg, heic])
     assert (choice.keeper_id, choice.rule) == ("heic", "best_quality")
-    assert choice.reason == "Kept for its camera format"
-    (decision,) = choice.decisions
+    assert choice.reason == "Kept for its format"
+    size, decision = choice.decisions
+    assert (size.criterion, size.decided) == ("full_size", False)
     assert decision.criterion == "format"
     assert decision.values == {"heic": "HEIC", "jpeg": "JPG"}
     assert decision.left == ("heic",)
@@ -44,12 +45,15 @@ def test_an_heic_original_beats_a_larger_jpeg() -> None:
 @pytest.mark.parametrize(
     ("kept", "other", "reason"),
     [
-        (photo("a", "dng", 160, 120), photo("b", "heic"), "its camera format"),
-        (photo("a"), photo("b", "png", size=20_000_000), "its camera format"),
-        (photo("a", "png", camera=False), photo("b", size=1, camera=False), "the largest file"),
-        (photo("a"), photo("b", "heic", 1000, 750), "its camera format"),
-        (photo("a", "png"), photo("b", "jpg", 1000, 750), "the most pixels"),
-        (photo("a", exif_fields=0, camera=False), photo("b", width=3000), "the most pixels"),
+        (photo("a", "dng", 160, 120), photo("b", "heic"), "its format"),
+        (photo("a"), photo("b", "png", size=20_000_000), "its format"),
+        (photo("a", "png", size=300_000, camera=False), photo("b", size=600_000, camera=False), "its format"),
+        (photo("a", "tif", size=60_000_000), photo("b"), "the largest file"),
+        (photo("a", "png", camera=False), photo("b", "heic", camera=False), "its format"),
+        (photo("a", "heic", 3900, 2925), photo("b"), "its format"),
+        (photo("a"), photo("b", "heic", 3896, 2922), "its full size"),
+        (photo("a", "png"), photo("b", "jpg", 2900, 2175), "its full size"),
+        (photo("a", exif_fields=0, camera=False), photo("b", width=3000), "its full size"),
         (photo("a"), photo("b", width=3999), "the most pixels"),
         (photo("a"), photo("b", size=2_999_999), "the largest file"),
         (photo("a"), photo("b", exif_fields=3), "the most EXIF fields"),
@@ -57,9 +61,12 @@ def test_an_heic_original_beats_a_larger_jpeg() -> None:
     ids=[
         "raw at its preview's size",
         "jpeg over its png export",
-        "png screenshot over its jpeg",
-        "jpeg over a small heic export",
-        "png over a small jpeg",
+        "png screenshot over its larger jpeg",
+        "tiff over its jpeg export",
+        "png screenshot over its heic",
+        "heic just above the floor",
+        "jpeg over an heic just below the floor",
+        "png over a smaller jpeg",
         "larger jpeg without its exif",
         "pixels",
         "bytes",
@@ -72,12 +79,12 @@ def test_best_quality(kept: CopyFacts, other: CopyFacts, reason: str) -> None:
     assert choice.reason == f"Kept for {reason}"
 
 
-def test_a_copy_too_small_for_its_format_or_edit_says_so() -> None:
+def test_an_edited_copy_too_small_to_count_says_so() -> None:
     small = photo("small", "heic", 1000, 750, edited=True)
     choice = choose_keeper([small, photo("large")], KEEP_EDITED)
     assert choice.keeper_id == "large"
     values = {decision.criterion: decision.values["small"] for decision in choice.decisions}
-    assert values == {"edited": "yes, too small", "format": "HEIC, too small"}
+    assert values == {"edited": "yes, too small", "full_size": "1000 x 750"}
 
 
 @pytest.mark.parametrize(("width", "keeper"), [(2000, "edited"), (1999, "original")], ids=["half", "under half"])
@@ -94,6 +101,14 @@ def test_keep_edited_ranks_two_edits_and_no_edit_by_quality() -> None:
     assert choose_keeper([photo("jpeg"), photo("raw", "dng")], KEEP_EDITED).keeper_id == "raw"
 
 
+def test_an_edited_raw_file_is_not_judged_by_its_preview_size() -> None:
+    raw = photo("raw", "dng", 160, 120, edited=True)
+    choice = choose_keeper([raw, photo("jpeg", edited=True)], KEEP_EDITED)
+    assert choice.keeper_id == "raw"
+    assert choice.decisions[0].values == {"jpeg": "yes", "raw": "yes"}
+    assert choose_keeper([raw, photo("original", "dng")], KEEP_EDITED).keeper_id == "raw"
+
+
 def test_keep_oldest_takes_the_earliest_known_date() -> None:
     oldest = photo("oldest", width=800, height=600)
     copies = [photo("later", capture_date=LATE), photo("undated", "dng", capture_date=None), oldest]
@@ -101,8 +116,8 @@ def test_keep_oldest_takes_the_earliest_known_date() -> None:
     assert choice.keeper_id == "oldest"
     assert choice.reason == "Kept for the earliest capture date"
     assert choice.decisions[0].values == {
-        "later": "2021-05-01 12:00:00+00:00",
-        "oldest": "2020-05-01 12:00:00+00:00",
+        "later": "2021-05-01 12:00:00",
+        "oldest": "2020-05-01 12:00:00",
         "undated": "unknown",
     }
 
@@ -120,7 +135,7 @@ def test_a_missing_value_loses_to_a_known_one() -> None:
     sized = replace(known, width=None, height=None)
     choice = choose_keeper([unknown, sized])
     assert choice.keeper_id == "known"
-    assert [decision.decided for decision in choice.decisions] == [False, False, True]
+    assert [decision.decided for decision in choice.decisions] == [False, False, False, True]
 
 
 @pytest.mark.parametrize(
@@ -131,7 +146,7 @@ def test_a_missing_value_loses_to_a_known_one() -> None:
         ({"albums": 1}, "being in the most albums"),
         ({"tags": 1}, "the most tags"),
         ({"faces": 1}, "the most faces"),
-        ({"capture_date": datetime(2019, 1, 1, tzinfo=UTC)}, "the earliest capture date"),
+        ({"capture_date": datetime(2019, 1, 1)}, "the earliest capture date"),
         ({"path": "/photos/z.jpg"}, "the shortest path"),
     ],
     ids=["favorite", "rating", "albums", "tags", "faces", "date", "path"],
@@ -150,11 +165,16 @@ def test_the_asset_id_settles_a_full_tie() -> None:
 
 
 def test_the_reason_names_every_criterion_that_ruled_a_copy_out() -> None:
-    copies = [photo("jpeg", width=8000), photo("small", "heic", width=5000), photo("kept", "heic", width=6000)]
+    copies = [
+        photo("jpeg", width=4100),
+        photo("tiny", "heic", 400, 300),
+        photo("small", "heic", width=3950),
+        photo("kept", "heic"),
+    ]
     choice = choose_keeper(copies)
     assert choice.keeper_id == "kept"
-    assert choice.reason == "Kept for its camera format, then the most pixels"
-    assert [decision.left for decision in choice.decisions] == [("kept", "small"), ("kept",)]
+    assert choice.reason == "Kept for its full size, then its format, then the most pixels"
+    assert [decision.left for decision in choice.decisions] == [("jpeg", "kept", "small"), ("kept", "small"), ("kept",)]
 
 
 @pytest.mark.parametrize("rule", PRESETS.values(), ids=PRESETS)

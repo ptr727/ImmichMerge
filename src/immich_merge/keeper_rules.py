@@ -49,12 +49,21 @@ RAW_FORMATS = frozenset(
 """The raw formats Immich 4.0.0 reads, without `psd`, which it lists among them and no camera writes."""
 HEIF_FORMATS = frozenset(("heic", "heif", "hif"))
 JPEG_FORMATS = frozenset(("jpg", "jpeg", "jpe", "jfif", "mpo", "insp"))
+TIFF_FORMATS = frozenset(("tif", "tiff"))
+LOSSLESS_FORMATS = TIFF_FORMATS | {"png", "bmp"}
 
-RAW, HEIF, JPEG, DERIVED = range(4)
-"""The format ranks, best first."""
+CAMERA_RANKS = (RAW_FORMATS, HEIF_FORMATS, JPEG_FORMATS | TIFF_FORMATS)
+"""The formats of a camera's photo, likeliest original first. Any other format ranks after them.
 
-LARGE_ENOUGH = 0.5
-"""The share of the group's most pixels a copy needs before its format or its edit can outrank a larger copy."""
+A TIFF ties with a JPEG, since either can be the one the other was made from.
+"""
+OTHER_RANKS = (RAW_FORMATS, LOSSLESS_FORMATS, HEIF_FORMATS)
+"""The same for a group that names no camera, such as a screenshot, whose original is the lossless copy."""
+
+FULL_SIZE_FLOOR = 0.95
+"""The share of the group's most pixels a full-size copy has. An original is not smaller than its copy."""
+EDIT_FLOOR = 0.5
+"""The share an edit needs to count, which is lower because an edit is often exported smaller."""
 
 
 @dataclass(frozen=True)
@@ -74,7 +83,7 @@ class CopyFacts:
     exif_fields: int = 0
     """How many EXIF fields hold a value."""
     capture_date: datetime | None = None
-    """With its time zone, since a date without one cannot be compared with one that has it."""
+    """The local time where the photo was taken, so a copy that lost its UTC offset still ties with its original."""
     favorite: bool = False
     rating: int | None = None
     albums: int = 0
@@ -145,51 +154,43 @@ class KeeperChoice:
     decisions: tuple[Decision, ...]
 
 
-def _large_enough(copy: CopyFacts, group: GroupFacts) -> bool:
-    """Whether the copy is no thumbnail beside the largest. An unknown size is not held against it."""
-    return copy.pixels is None or group.max_pixels is None or copy.pixels >= LARGE_ENOUGH * group.max_pixels
+def _holds(copy: CopyFacts, group: GroupFacts, floor: float) -> bool:
+    """Whether the copy has at least that share of the group's most pixels.
+
+    An unknown size is not held against a copy. Nor is a raw file's, which can be that of its embedded preview.
+    """
+    if copy.format in RAW_FORMATS or copy.pixels is None or group.max_pixels is None:
+        return True
+    return copy.pixels >= floor * group.max_pixels
 
 
 def _format_rank(copy: CopyFacts, group: GroupFacts) -> int:
-    """How likely the format says the file is the camera's own.
-
-    A raw file keeps its rank at any size, since the size recorded for one can be that of its embedded preview.
-    A JPEG outranks a PNG only in a group that names a camera, since a screenshot's PNG is the original.
-    """
-    if copy.format in RAW_FORMATS:
-        return RAW
-    if not _large_enough(copy, group):
-        return DERIVED
-    if copy.format in HEIF_FORMATS:
-        return HEIF
-    return JPEG if copy.format in JPEG_FORMATS and group.camera else DERIVED
-
-
-def _format_value(copy: CopyFacts, group: GroupFacts) -> str:
-    name = copy.format.upper() or "unknown"
-    small = copy.format in HEIF_FORMATS | JPEG_FORMATS and not _large_enough(copy, group)
-    return f"{name}, too small" if small else name
+    """How likely the format says the file is the original."""
+    ranks = CAMERA_RANKS if group.camera else OTHER_RANKS
+    return next((rank for rank, formats in enumerate(ranks) if copy.format in formats), len(ranks))
 
 
 def _edited_value(copy: CopyFacts, group: GroupFacts) -> str:
-    return "yes, too small" if copy.edited and not _large_enough(copy, group) else _yes(copy.edited)
+    return "yes, too small" if copy.edited and not _holds(copy, group, EDIT_FLOOR) else _yes(copy.edited)
 
 
 def _most(count: int | None) -> int | None:
     return None if count is None else -count
 
 
+def _dimensions(copy: CopyFacts, _: GroupFacts) -> str:
+    return "unknown" if copy.pixels is None else f"{copy.width} x {copy.height}"
+
+
 def _yes(flag: bool) -> str:
     return "yes" if flag else "no"
 
 
-FORMAT = Criterion("format", _format_rank, _format_value, "its camera format")
-PIXELS = Criterion(
-    "pixels",
-    lambda copy, _: _most(copy.pixels),
-    lambda copy, _: "unknown" if copy.pixels is None else f"{copy.width} x {copy.height}",
-    "the most pixels",
+FULL_SIZE = Criterion(
+    "full_size", lambda copy, group: not _holds(copy, group, FULL_SIZE_FLOOR), _dimensions, "its full size"
 )
+FORMAT = Criterion("format", _format_rank, lambda copy, _: copy.format.upper() or "unknown", "its format")
+PIXELS = Criterion("pixels", lambda copy, _: _most(copy.pixels), _dimensions, "the most pixels")
 SIZE = Criterion(
     "size",
     lambda copy, _: _most(copy.size),
@@ -201,7 +202,7 @@ EXIF = Criterion(
 )
 EDITED = Criterion(
     "edited",
-    lambda copy, group: 0 if copy.edited and _large_enough(copy, group) else 1,
+    lambda copy, group: not (copy.edited and _holds(copy, group, EDIT_FLOOR)),
     _edited_value,
     "its edit",
 )
@@ -228,7 +229,7 @@ FACES = Criterion("faces", lambda copy, _: -copy.faces, lambda copy, _: str(copy
 PATH = Criterion("path", lambda copy, _: (len(copy.path), copy.path), lambda copy, _: copy.path, "the shortest path")
 ASSET_ID = Criterion("asset_id", lambda copy, _: copy.asset_id, lambda copy, _: copy.asset_id, "the first asset id")
 
-QUALITY = (FORMAT, PIXELS, SIZE, EXIF)
+QUALITY = (FULL_SIZE, FORMAT, PIXELS, SIZE, EXIF)
 TIE_BREAKERS = (FAVORITE, RATING, ALBUMS, TAGS, FACES, CAPTURE_DATE, PATH, ASSET_ID)
 """What every rule ends with. The asset id is last, so a group always has one keeper."""
 
