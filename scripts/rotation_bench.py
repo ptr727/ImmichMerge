@@ -140,6 +140,8 @@ def needed_probabilities(output: NDArray[np.floating], kind: ModelKind) -> Array
     expected = 360 if kind.answer == "degrees" else 4
     if row.shape != (expected,) or not np.isfinite(row).all():
         raise StepError(f"the model did not answer with {expected} numbers")
+    if kind.answer != "logits" and (row.min() < 0 or row.sum() <= 0):
+        raise StepError(f"the model did not answer with {expected} numbers that are probabilities")
     if kind.answer == "degrees":
         row = np.roll(row, 45).reshape(4, 90).sum(axis=1)
     elif kind.answer == "logits":
@@ -152,6 +154,8 @@ def check_listed(path: Path, table: Path) -> str:
     """The file's SHA-256, or a refusal where the table does not say where a file with that hash came from."""
     if not path.is_file():
         raise StepError(f"there is no file at {path}")
+    if path.suffix == ".xml":
+        raise StepError(f"{path} is an OpenVINO model, whose weights are in a second file. Give the ONNX file instead")
     digest = sha256_of(path)
     try:
         listed = {json.loads(line)["sha256"] for line in table.read_text(encoding="utf-8").splitlines()}
@@ -663,7 +667,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     model = argparse.ArgumentParser(add_help=False, parents=[sourced])
     model.add_argument("--kind", choices=KINDS, required=True, help="how the model takes a picture and answers")
-    model.add_argument("--model", type=Path, required=True, help="the model file, an .onnx or an OpenVINO .xml")
+    model.add_argument("--model", type=Path, required=True, help="the model file, an .onnx")
     model.add_argument("--runtime", choices=RUNTIMES, default=RUNTIMES[0], help="what runs it (default %(default)s)")
 
     predict = commands.add_parser("predict", parents=[cached, named, model], help="run a model on the photos")

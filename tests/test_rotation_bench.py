@@ -174,8 +174,8 @@ def test_an_answer_becomes_the_turn_needed(bench: ModuleType, answer: str, appli
     assert row.sum() == pytest.approx(1)
 
 
-@pytest.mark.parametrize("output", [[0.5, 0.5], [np.nan, 0, 0, 1]])
-def test_an_answer_of_another_shape_ends_the_run(bench: ModuleType, output: list[float]) -> None:
+@pytest.mark.parametrize("output", [[0.5, 0.5], [np.nan, 0, 0, 1], [0, 0, 0, 0], [-0.5, 0.5, 0.5, 0.5]])
+def test_an_answer_that_is_not_four_probabilities_ends_the_run(bench: ModuleType, output: list[float]) -> None:
     kind = bench.ModelKind(8, "letterbox", "probabilities", True)
     with pytest.raises(bench.StepError, match="4 numbers"):
         bench.needed_probabilities(np.array([output]), kind)
@@ -339,7 +339,7 @@ def test_openvino_runs_the_model_at_the_thread_count_given(
 
     core = SimpleNamespace(read_model=lambda path: path, compile_model=compile_model)
     monkeypatch.setitem(sys.modules, "openvino", SimpleNamespace(Core=lambda: core))
-    model = tmp_path / "model.xml"
+    model = tmp_path / "model.onnx"
     infer = bench.load_model(model, "openvino", 3)
     assert infer(np.ones((1, 2), np.float32)).tolist() == [[2, 2]]
     assert seen == [(str(model), "CPU", {"INFERENCE_NUM_THREADS": 3})]
@@ -355,6 +355,10 @@ def test_a_file_the_table_does_not_list_is_refused(bench: ModuleType, tmp_path: 
         bench.check_listed(model, table)
     with pytest.raises(bench.StepError, match="no file at"):
         bench.check_listed(tmp_path / "none.onnx", table)
+    split = tmp_path / "model.xml"
+    split.write_bytes(b"one")
+    with pytest.raises(bench.StepError, match="second file"):
+        bench.check_listed(split, table)
     table.write_text("[1]\n", encoding="utf-8")
     with pytest.raises(bench.StepError, match="not a file entry"):
         bench.check_listed(model, table)

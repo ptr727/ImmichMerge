@@ -197,7 +197,7 @@ Check those in Immich before merging them again.
   `predict` downloads the held-out upright photos and the ones recorded as needing a turn, and keeps a model's answers for each.
   It names the model's way of taking a picture with `--kind`, the file with `--model`, and the folder of answers with `--run`.
   A run refuses a second model file, runtime, or picture size, and a stopped one resumes.
-  Download each model file by hand, as an ONNX file or an OpenVINO `.xml`.
+  Download each model file by hand, as an ONNX file.
   `scripts/rotation_bench_files.jsonl` lists the known downloads by SHA-256, so add a row with its source for a new one.
   `--runtime` picks ONNX Runtime, OpenVINO, or OpenCV, and only the last is a dependency of the project.
   OpenCV uses one network for every photo, so it answers one photo at a time.
@@ -262,8 +262,8 @@ Each untrusted input below names the check it gets where it enters, or says it g
   OpenVINO parses it, with no hash or other check of its own.
 - **A model file and a training manifest given to `scripts/rotation_bench.py` are untrusted downloads.**
   A file whose SHA-256 is not in `scripts/rotation_bench_files.jsonl` is refused before anything parses it.
-  An OpenVINO `.xml` keeps its weights in a `.bin` file beside it, which that check does not cover.
-  An answer that is not the expected numbers ends the run.
+  An OpenVINO `.xml` is refused too, since its weights are in a second file that no hash would cover.
+  An answer that is not the expected numbers, or not probabilities where the model states them, ends the run.
   A manifest line that is not a JSON row stops the command, and only photo ids on the list are taken from it.
 
 The rest is trusted, so it is guarded only against a realistic mistake that would fail silently or destructively.
