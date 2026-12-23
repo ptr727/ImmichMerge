@@ -1399,12 +1399,18 @@ class Recorder:
         environment = make_env(tmp_path, admin_api_key=ADMIN_KEY)
         self.config = environment.config_dir
         transport = self.stub.transport()
+        self.opened: list[ImmichClient] = []
+
+        def factory(url: str, key: str | None) -> ImmichClient:
+            self.opened.append(ImmichClient(url, key, transport=transport))
+            return self.opened[-1]
+
         self.workbench = Workbench(self.stub.face_source())
         self.workbench.load()
         deps = Dependencies(
             env=environment,
             settings=SettingsStore(environment.config_dir),
-            client_factory=lambda url, key: ImmichClient(url, key, transport=transport),
+            client_factory=factory,
             database_check=lambda _url: DatabaseStatus(reachable=True, schema_ok=True),
             workbench=self.workbench,
             orientation_reads=self.stub.suspect_reads(),
@@ -1512,6 +1518,25 @@ def test_evidence_that_cannot_be_read_refuses_the_decision_before_anything_is_wr
     assert state.dismissed_for(recorder.config, recorder.anchor) == []
     assert merge_calls(recorder.stub) == []
     assert recorder.client.get("/api/merge/current").status_code == 404
+
+
+@pytest.mark.parametrize("broken", ["photos", "model"])
+def test_a_merge_refused_for_its_evidence_leaves_the_next_one_free_to_start(recorder: Recorder, broken: str) -> None:
+    if broken == "photos":
+        recorder.stub.reads_fail = "the database is gone"
+    else:
+        recorder.stub.fail_routes.add("/api/admin/config")
+    assert recorder.post([recorder.person.id], []).status_code == 502
+    assert recorder.opened != []
+    assert all(client._http.is_closed for client in recorder.opened)  # pyright: ignore[reportPrivateUsage]
+    recorder.stub.reads_fail = None
+    recorder.stub.fail_routes.clear()
+
+    response = recorder.post([recorder.person.id], [])
+
+    assert response.status_code == 202, response.text
+    assert wait_done(recorder.client, response.json()["run_id"])["outcome"] == "completed"
+    assert [each["action"] for each in recorder.records()] == ["merge", "ended"]
 
 
 def test_a_dismissal_records_what_was_proposed(recorder: Recorder) -> None:

@@ -535,7 +535,7 @@ A candidate you say is not the same person is recorded too, and so is taking tha
 Each record of a turn holds what was proposed at the time and the photo's edits.
 It identifies the photo by its Immich id, its file's SHA-1, and its EXIF orientation and size.
 Each record of a merge or a "not the same person" holds the two closest faces, how far apart they are, and their photos in the same way.
-It also holds the face model where an admin key is set, and the distance the page was set to.
+It also holds the face model where an admin key is set, and the distance cap the page had found them at.
 The record holds no names, no search text of your own, no file paths, and no pictures.
 A photo of an external library has no SHA-1 in it.
 The record stays in `state.db` in the config directory, is never changed, and is sent nowhere.

@@ -648,6 +648,30 @@ describe("Stored dismissals", () => {
     expect(screen.queryByTestId("dismiss-note")).toBeNull();
   });
 
+  it("says the slider's cap at the time of each dismissal, not the one it moves to before the request goes out", async () => {
+    const first = deferred<void>();
+    const { dismissals } = await open({
+      people,
+      candidates: { "anchor-a": result("anchor-a", ["c0", "c1"]) },
+      dismissReply: (_posted, before) => ({ code: 200, body: {}, after: before === 0 ? first.promise : undefined }),
+    });
+    showChip();
+    press("ArrowRight");
+    press("x");
+    press("x");
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "0.3" } });
+    press("x");
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "0.5" } });
+    await act(async () => first.resolve());
+    await waitFor(() => expect(dismissals).toHaveLength(3));
+    const pair = { anchor_id: "anchor-a", kind: "person", id: "c0" };
+    expect(dismissals.map((posted) => posted.body)).toEqual([
+      { ...pair, found_by: FOUND_BY },
+      pair,
+      { ...pair, found_by: { source: "candidates", cap: 0.3 } },
+    ]);
+  });
+
   it("puts the card back and shows the error when the dismissal is refused", async () => {
     await open({ people, candidates: { "anchor-a": result("anchor-a", ["c0", "c1"]) }, dismissAnswer: { code: 500, body: { detail: "state.db is read-only" } } });
     press("ArrowRight");

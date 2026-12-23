@@ -478,15 +478,19 @@ They are computed again for the chosen items alone, as a merge deletes the perso
 Each holds `face_id`, the fields of its photo, its `box`, and the `image_width` and `image_height` the box is measured in.
 `model` is the face model Immich is set to, null without an admin key or where Immich refuses it the config.
 `default_distance_cap` is the tool's setting.
-`found_by` is what the request said, `{source, cap}`, with `source` `candidates` or `groups` and `cap` the distance shown, and null where it said nothing.
+`found_by` is what the request said, `{source, cap}`, and null where it said nothing.
+`source` is `candidates` or `groups`, and `cap` is the one the shown candidates came from.
+The workbench sends its slider's value when the card is dismissed or the confirmation opens.
+The Groups page sends the cap its group was found at.
 `proposed` is null where the face store holds no face to compare, as for a dismissed id that is gone.
 
-The `merge` and `undo_merge` records are written in the transaction that adds the run's journal row, before the first call to Immich.
+The `merge` and `undo_merge` records are written in the transaction that adds the run's journal row, before the first write to Immich.
 The evidence is read before that, and a read that fails refuses the merge or the dismissal with 502.
 `ended` is written with the run's outcome, by the startup sweep for a run cut off by a restart.
 `not_landed` lists `{id, kind, why}` for each item the run does not know to have landed.
 `why` is `failed`, `unverified` for a call whose result could not be read, `not_attempted`, `skipped`, `in_flight`, or `unsent`.
-A merge record says what the user decided, so it stands where the run failed, and `ended` says which items did not follow.
+A `merge` record is the decision and `ended` the result.
+So the decision stands where the run failed, and `ended` says which items did not follow.
 
 Migration 12 takes in every merge and undo of the journal and every stored dismissal, with `proposed` null.
 A dismissal cleared before it left nothing to take in.
@@ -1946,6 +1950,7 @@ It is torn down after the run.
   It also covers the Orientation tab's apply and undo, with the direction Immich draws each turn in and the stored size it leaves (section 14).
   It also covers one full pass over HTTP alone, with the tool as its own process.
   That pass turns a photo and merges a person, and undoes both.
+  It checks the merge's decision records against the uploaded files, Immich's own face boxes, and the admin config.
 - **Version matrix:** the same run against each supported Immich version, the ones `tests/tier2/versions.json` lists.
   Each run uses the database image that version's Compose file names, except the PostgreSQL 14 twin.
   This catches schema drift and removed endpoints, and it sets the tested range the version gate on writes enforces.
