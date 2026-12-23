@@ -372,6 +372,7 @@ Migration 1 creates three tables, and migration 2 adds `mode`, `finished_at`, an
 Migration 3 adds `kind` to `merge_journal` and the Orientation tab's three tables (section 14, State and Routes).
 Migrations 4 to 6 belong to the Orientation tab too (section 14, State and Routes).
 Migration 7 adds the `dismissals` table.
+Migration 9 adds the Orientation tab's `accepted_turns` table (section 14, State and Routes), and an index on `dismissals` for the candidate's side of a pair.
 
 | Table | Columns |
 | --- | --- |
@@ -2767,7 +2768,7 @@ A card starts with nothing picked.
 Accept, which is Enter or the card's button, does what the pick calls for.
 With the current picture picked it keeps the photo as is.
 That dismisses the suspect at once through the dismiss route, drops the pick, and adds no queue entry.
-With a turn picked it queues that turn in the browser.
+With a turn picked it queues that turn for an apply.
 With nothing picked, the button is disabled, and Enter says to pick the upright option first.
 There is no separate Dismiss button.
 D is a shortcut for keeping the photo as is, which dismisses the suspect whatever the pick.
@@ -2777,12 +2778,13 @@ A status line beside Accept says what it will do for the current pick, and the b
 A queued card reads, for example, "Turn 180° queued", and a dismissed one reads "Kept as is".
 The apply route takes only 90, 180, or 270.
 Turns are accepted one card at a time, or in bulk as below, and the user sees each preview before its turn is sent.
-The picked and accepted turns are held in the browser, in the tab's state, which the app keeps while the user visits another tab.
-A reload of the page drops them, since nothing has been sent.
-Each holds the asset, the turn, and the suspect as its card showed it, edit fingerprint included.
+A picked turn is held in the browser, in the tab's state, which the app keeps while the user visits another tab.
+A reload of the page drops it.
+An accepted turn is stored in `state.db`, so it survives a reload, and every browser sees it (Accepted Turns below).
+Each holds the asset, the turn, and the edit fingerprint its card showed.
 Enter on an accepted card un-accepts it.
 Picking another angle, the current picture included, drops the card's acceptance, so an accepted turn is always the one its card shows.
-Dismissing a card drops its pick.
+Dismissing a card drops its pick and its accepted turn.
 So does a fresh read of the queue that shows the suspect no longer pending, or with another edit fingerprint.
 So does the end of a live apply, for each of its photos except one where nothing was written and the card is still current.
 Those photos, left as read failed, pending redraw, detection pending, not attempted, refused, or not applied, keep their turns.
@@ -2810,7 +2812,7 @@ A click on a card's body, not on a tile or a button, toggles it, and a Shift cli
 "Select visible" selects the cards the current filter shows that the grid has read so far, and the tab says how many remain unread.
 Esc clears the selection, after a dialog or the shortcut help has taken its own Esc.
 A selected card shows a ring and a check mark, and carries `aria-selected`.
-The selection is held in the browser with the picks.
+The selection is held in the browser with the picks, so a reload drops it.
 A dismiss or a restore drops the card from it.
 A fresh read that drops a card's pick drops its selection too.
 A live apply drops the cards it spent from it.
@@ -2838,18 +2840,57 @@ Its control reads "Accept all proposed turns at or above...", sits beside the ap
   The tab names how many it skipped for a pair, for changed edits, and for a pick.
 - **Selection in the browser.**
   It pages the suspects route, 500 at a time, until a suspect falls below the threshold, which the route's sort makes the last one needed.
-  It adds the turns to the accepted ones and closes, so no route applies in bulk.
+  It sends the turns to one route, which stores them in one transaction, and closes once that answers.
+  That route passes over a turn another browser accepted meanwhile, and a photo whose suspect or edits moved on.
+  No route applies in bulk.
   It reports what it took and skipped in the tab's note.
   Nothing is sent until the user applies the accepted turns, all at once, by selection, or one card at a time.
   The confirmation's contact sheet then shows every photo the run will turn, and the apply checks each fingerprint again at its step 2.
 - **Running it again.**
   It first drops the turns an earlier bulk accept took, so a higher threshold narrows what is accepted.
+  The stored turn records that a bulk accept took it, so this holds after a reload and in another browser.
   A card the user accepted, un-accepted, or picked again since counts as the user's own, and stays.
+  An un-accepted card holds only a pick, so after a reload a bulk accept can take it again.
   A card on which the user picked the current picture with 1 holds that pick.
   So the next bulk accept leaves it, as it leaves a picked turn.
   Keeping the photo as is dismisses the suspect, which keeps it out for good.
 - **Waiting.**
   It is off while a run is active, and while a dismiss, restore, or unpair is still settling.
+
+**Accepted turns** are stored one to an asset, in the order they were accepted, which is the order an apply sends them in.
+
+- **The card never waits.**
+  An accept, an un-accept, or a new pick shows at once, and its write follows.
+  A browser sends one write at a time, over every card, in the order the user made them.
+  A dismiss, a restore, or an unpair, and the start of an apply or undo run, wait for the writes before them.
+  The browser asks before the page is left while a write is unanswered, since leaving would lose it.
+- **A failed write shows.**
+  The card goes back to what the server last answered, the tab names the photo and the reason, and the turns are read again.
+  A later write for the same card, already waiting, decides what the card shows instead.
+- **The last write to reach the server wins.**
+  An accept replaces the asset's stored turn, whichever browser stored it, and a removal deletes it.
+  Every write is an act of the user, since a browser never sends the turns it holds on its own.
+  So a browser that is behind never brings back a turn another removed.
+  "Clear" removes only the turns this browser shows.
+- **A read replaces what the browser shows.**
+  The turns are read with every read of the queue, so another browser's changes show then.
+  A read says nothing about a card the user changed after it started.
+  A stored turn takes the place of a pick on the same card, since an apply would send it.
+- **Out of date turns are deleted on a read.**
+  That is a turn whose suspect no longer shows pending, whose photo the owner-scoped read no longer admits, or whose edits have another fingerprint.
+  A turn once dropped stays dropped, even where the photo or its edits come back.
+  A read of the database that fails deletes nothing.
+- **An accept is checked too.**
+  It is refused with 409 where the suspect no longer shows pending or the photo's edits have another fingerprint.
+  So a photo another browser's apply already turned takes no second turn.
+- **An apply takes only stored turns.**
+  The route refuses the whole request with 422 where a turn is not stored as sent.
+  So a browser that is behind never applies a turn another removed or changed.
+- **A landed change spends its turn.**
+  The turn is deleted in the transaction that records a landed outcome (Apply below).
+  The startup sweep deletes that of each change it marks `interrupted`.
+  So a run that stops, fails, or loses its process clears only what landed, whether or not a browser follows it.
+  Only the turn as applied is deleted, so another one accepted meanwhile is left for the next read to judge.
 
 A card names the asset's other edits, which the suspects route reads from `asset_edit` in `sequence` order.
 A turn is added to them rather than replacing them:
@@ -2907,6 +2948,7 @@ Each asset is applied in order:
 6. PUT the after list, or DELETE where it is empty.
 7. GET the edits again and compare their fingerprint with the after list's.
 8. Record the outcome with the vocabulary of a settings write (section 6, Write Flow): `verified`, `refused` with Immich's reason, `not applied`, `unknown`, or `mismatch`.
+   An apply that landed deletes its accepted turn with it.
 
 A call that fails in steps 1 to 4 skips the asset as `read failed`, with the error.
 That covers an error Immich answered, a timeout, and a missing edited preview.
@@ -3038,10 +3080,15 @@ Migration 5 adds the CLIP detector's two tables.
 Migration 6 adds `proposal_fingerprint` to `orientation_suspects`.
 It gives each `clip` row with a proposed turn the fingerprint of an empty edit list, since the scan scores only assets with no edits.
 Every other row keeps none.
+Migration 9 adds `accepted_turns`.
+Its ids are never given twice, so a read that deletes the turns it found out of date never deletes a later one.
+One turn to an asset is a rule of its index rather than its table.
+So a later migration can add a column to the key.
 
 | Table | Columns |
 | --- | --- |
 | `orientation_suspects` | `asset_id` (primary key), `source`, `pair_asset_id`, `proposed_turn`, `confidence`, `status` (`pending` or `dismissed`, with `fixed` and `partner fixed` read rather than stored), `created_at`, `updated_at`, `proposal_fingerprint` |
+| `accepted_turns` | `id` (the order of acceptance), `asset_id` (unique), `turn`, `edits_fingerprint`, `bulk` (whether a bulk accept took it), `accepted_at` |
 | `asset_edit_changes` | `id`, `run_id` (a `merge_journal` row), `created_at`, `asset_id`, `mode`, `before_json`, `after_json`, `baseline_sha256`, `ready_at`, `face_ids_json`, `outcome`, `detail`, `undo_of` |
 | `immich_job_requests` | `id`, `created_at`, `name`, `asset_ids_json`, `mode`, `immich_version`, `outcome`, `detail` |
 | `orientation_schedule` | `id` (always 1), `watermark` (the newest asset creation time covered, in UTC, stored only after a tick that ran with no step failed), `updated_at` |
@@ -3059,10 +3106,14 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only.
 | `GET /api/orientation/schedule` | `{interval_hours, next_run_at, running, last}`. `next_run_at` is `null` when the interval is 0, and `last` is `null` before any tick. Otherwise `last` is `{started_at, finished_at, outcome, reason, busy_check, steps}`, with `outcome` one of `ran`, `skipped`, or `failed`. `steps` is `{duplicates, search, clip}` for a tick that ran. It is `{}` for a skipped tick. A tick failed by a duplicate scan, search, database read, or Immich error holds each step and search preset that finished. The `clip` step never fails a tick. Any other failure holds `{}`. `duplicates` is the scan's answer or `{skipped: reason}`. `search` lists `{prompt, results, rejected, added, updated, kept}` for each preset. `clip` is the CLIP scan's state document or `{skipped: reason}`. Times are ISO 8601 in UTC. It answers while the tab is unconfigured |
 | `POST /api/orientation/schedule/run` | `{}` starts one tick in the background, with the same busy check, and answers the schedule document. It works while the interval is 0, and answers 409 while a tick runs |
 | `POST /api/orientation/flags` | `{asset_id}` adds a workbench flag and answers `{asset_id, added}`. 422 for an id that is not a UUID or an asset the owner-scoped read rejects |
-| `POST /api/orientation/dismiss` | `{asset_ids}` dismisses suspects and answers `{changed, skipped}`, each skipped id with the status it shows, `null` where it is not queued |
+| `GET /api/orientation/turns` | `{turns}`, the accepted turns in the order they were accepted, each `{turn, bulk, suspect}` with the suspect as the listing answers it. It deletes each turn that is out of date rather than answering it |
+| `POST /api/orientation/turns` | `{asset_id, turn, edits_fingerprint}` accepts a turn and answers `{asset_id, turn}`. It replaces the asset's earlier turn. The same turn again keeps its place, and one a bulk accept took becomes the user's own. 409 where the suspect no longer shows pending or the photo's edits have another fingerprint |
+| `POST /api/orientation/turns/bulk` | `{items}`, each an accept's body, replaces the turns an earlier bulk accept took and answers as `GET /api/orientation/turns` does. `items` may be empty. It passes over an asset the user accepted a turn on, and one an accept would refuse |
+| `POST /api/orientation/turns/remove` | `{asset_ids}` deletes each asset's accepted turn and answers `{removed}`, their number |
+| `POST /api/orientation/dismiss` | `{asset_ids}` dismisses suspects, deletes their accepted turns, and answers `{changed, skipped}`, each skipped id with the status it shows, `null` where it is not queued |
 | `POST /api/orientation/restore` | `{asset_ids}` returns dismissed suspects to pending, with the same answer as dismiss |
 | `POST /api/orientation/unpair` | `{asset_ids}` clears the pair link on both rows of each asset's pair, with any turn the duplicate scan proposed, and answers `{changed, skipped}`. A skipped id had no link |
-| `POST /api/orientation/apply` | `{items: [{asset_id, turn, edits_fingerprint}]}` starts an apply run and answers 202 with its state document. 403 for a live run on an untested version, 409 while any run is active |
+| `POST /api/orientation/apply` | `{items: [{asset_id, turn, edits_fingerprint}]}` starts an apply run and answers 202 with its state document. 422 where a turn is not stored as accepted. 403 for a live run on an untested version, 409 while any run is active |
 | `POST /api/orientation/undo` | `{asset_ids}` starts an undo run of each asset's fix, with the same answers as apply |
 | `GET /api/orientation/changes?asset_id=&limit=` | Journal rows newest first, with their ids, outcomes, and whether each is an asset's fix. Each also carries its before and after lists, its face ids, `undo_of`, `ready_at`, and whether its redraw expired. `limit` is 1 to 500 with a default of 50 |
 | `GET /api/orientation/fixed?limit=&offset=` | `{total, assets}`, the fixed assets newest fix first, each with its size, edit fingerprint, fix's `change_id`, and `current_change_id`. `edited` says whether any edit remains, which decides whether its preview is the edited one. Each also has its current change's `ready_at` and `redraw_expired`, and `ready`, which says whether the detection request would take it. `faces` lists each face with `named` and `journaled`, beside `face_count`, `named_face_count`, and `journaled_face_count`. `limit` is 1 to 500 with a default of 100. Only assets the owner-scoped read still admits are listed. 503 until the store is ready |

@@ -216,6 +216,8 @@ describe("run results", () => {
 });
 
 describe("EditConfirm", () => {
+  const turns = { settled: () => Promise.resolve(), read: vi.fn(() => Promise.resolve()) };
+
   function serve(handler: (url: string, init?: RequestInit) => Promise<unknown> | null) {
     const calls: { url: string; body: unknown }[] = [];
     vi.stubGlobal(
@@ -238,8 +240,8 @@ describe("EditConfirm", () => {
       <EditConfirm
         request={applying(suspect(1, { edits: [{ action: "crop", parameters: {} }] }), suspect(2))}
         status={status()}
+        turns={turns}
         onStarted={onStarted}
-
         onCancel={vi.fn()}
       />,
     );
@@ -265,7 +267,7 @@ describe("EditConfirm", () => {
     it("shows the photo before and after the turn with the mode and warnings, and starts the run on Enter", async () => {
       const calls = serve((url) => (url === "/api/orientation/apply" ? answer(202, run({ state: "running", outcome: null })) : null));
       const onStarted = vi.fn();
-      render(<EditConfirm request={compactly(suspect(1, { edits: [{ action: "crop", parameters: {} }], face_count: 2 }))} status={status({ dryRun: true })} onStarted={onStarted} onCancel={vi.fn()} />);
+      render(<EditConfirm request={compactly(suspect(1, { edits: [{ action: "crop", parameters: {} }], face_count: 2 }))} turns={turns} status={status({ dryRun: true })} onStarted={onStarted} onCancel={vi.fn()} />);
       const dialog = screen.getByRole("dialog", { name: "Confirm this turn" });
       expect(within(dialog).getByTestId("edit-mode").dataset.mode).toBe("dry_run");
       const tiles = within(dialog).getByTestId("before-after").querySelectorAll<HTMLElement>('[data-testid="sheet-tile"] img');
@@ -281,7 +283,7 @@ describe("EditConfirm", () => {
 
     it("takes an Enter pressed the moment the confirm button is enabled", async () => {
       const calls = serve((url) => (url === "/api/orientation/apply" ? answer(202, run({ state: "running", outcome: null })) : null));
-      render(<EditConfirm request={compactly(suspect(1))} status={status()} onStarted={vi.fn()} onCancel={vi.fn()} />);
+      render(<EditConfirm request={compactly(suspect(1))} turns={turns} status={status()} onStarted={vi.fn()} onCancel={vi.fn()} />);
       const dialog = screen.getByRole("dialog", { name: "Confirm this turn" });
       const confirm = screen.getByRole("button", { name: "Reading the queue..." }) as HTMLButtonElement;
       let pressed = false;
@@ -299,7 +301,7 @@ describe("EditConfirm", () => {
     it("sends nothing on Esc, and Enter waits for the mode and the queue read", async () => {
       const calls = serve(() => null);
       const onCancel = vi.fn();
-      render(<EditConfirm request={compactly(suspect(1))} status={null} onStarted={vi.fn()} onCancel={onCancel} />);
+      render(<EditConfirm request={compactly(suspect(1))} turns={turns} status={null} onStarted={vi.fn()} onCancel={onCancel} />);
       const dialog = screen.getByRole("dialog", { name: "Confirm this turn" });
       fireEvent.keyDown(dialog, { key: "Enter" });
       expect(calls.filter((call) => call.url === "/api/orientation/apply")).toEqual([]);
@@ -311,9 +313,9 @@ describe("EditConfirm", () => {
 
   it("holds the confirmation back while the mode is unknown or a live run is refused", async () => {
     serve(() => null);
-    const { rerender } = render(<EditConfirm request={applying(suspect(1))} status={null} onStarted={vi.fn()} onCancel={vi.fn()} />);
+    const { rerender } = render(<EditConfirm request={applying(suspect(1))} turns={turns} status={null} onStarted={vi.fn()} onCancel={vi.fn()} />);
     expect((screen.getByRole("button", { name: "Reading the mode..." }) as HTMLButtonElement).disabled).toBe(true);
-    rerender(<EditConfirm request={applying(suspect(1))} status={status({ allowed: false })} onStarted={vi.fn()} onCancel={vi.fn()} />);
+    rerender(<EditConfirm request={applying(suspect(1))} turns={turns} status={status({ allowed: false })} onStarted={vi.fn()} onCancel={vi.fn()} />);
     expect(screen.getByTestId("edit-blocked").textContent).toContain("Turning photos is off.");
     expect((screen.getByRole("button", { name: "Reading the queue..." }) as HTMLButtonElement).disabled).toBe(true);
     await waitFor(() => expect((screen.getByRole("button", { name: "Apply 1 turn" }) as HTMLButtonElement).disabled).toBe(true));
@@ -321,7 +323,7 @@ describe("EditConfirm", () => {
 
   it("waits for the queue read, so a running detection is warned of before the run starts", async () => {
     serve(() => null);
-    render(<EditConfirm request={applying(suspect(1))} status={status()} onStarted={vi.fn()} onCancel={vi.fn()} />);
+    render(<EditConfirm request={applying(suspect(1))} turns={turns} status={status()} onStarted={vi.fn()} onCancel={vi.fn()} />);
     expect((screen.getByRole("button", { name: "Reading the queue..." }) as HTMLButtonElement).disabled).toBe(true);
     await waitFor(() => expect((screen.getByRole("button", { name: "Apply 1 turn" }) as HTMLButtonElement).disabled).toBe(false));
     expect(document.querySelector('[data-warning="detection"]')).not.toBeNull();
@@ -331,7 +333,7 @@ describe("EditConfirm", () => {
     const active = run({ kind: "undo", state: "running", outcome: null });
     serve((url) => (url === "/api/orientation/undo" ? answer(409, { detail: "A undo run is active" }) : url === "/api/merge/current" ? answer(200, active) : null));
     const onAttach = vi.fn();
-    render(<EditConfirm request={{ kind: "undo", suspects: [suspect(1, { status: "fixed" })] }} status={status()} onStarted={onAttach} onCancel={vi.fn()} />);
+    render(<EditConfirm request={{ kind: "undo", suspects: [suspect(1, { status: "fixed" })] }} turns={turns} status={status()} onStarted={onAttach} onCancel={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Undo 1 fix" }));
     await waitFor(() => expect(screen.getByTestId("edit-refusal").textContent).toContain("An Orientation tab undo run is active"));
     fireEvent.click(screen.getByRole("button", { name: "Show its progress" }));
@@ -350,7 +352,7 @@ describe("EditConfirm", () => {
             : answer(404, { detail: "No run is active" })
           : null,
     );
-    render(<EditConfirm request={applying(suspect(1))} status={status()} onStarted={vi.fn()} onCancel={vi.fn()} />);
+    render(<EditConfirm request={applying(suspect(1))} turns={turns} status={status()} onStarted={vi.fn()} onCancel={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Apply 1 turn" }));
     await waitFor(() => expect(screen.getByTestId("edit-refusal").textContent).toBe("A face detection request is active, so no photo can be turned until it ends."));
     expect(screen.queryByRole("button", { name: "Show its progress" })).toBeNull();
@@ -370,7 +372,7 @@ describe("EditConfirm", () => {
           : null,
     );
     const onCancel = vi.fn();
-    render(<EditConfirm request={applying(suspect(1))} status={status()} onStarted={vi.fn()} onCancel={onCancel} />);
+    render(<EditConfirm request={applying(suspect(1))} turns={turns} status={status()} onStarted={vi.fn()} onCancel={onCancel} />);
     fireEvent.click(await screen.findByRole("button", { name: "Apply 1 turn" }));
     await waitFor(() => expect(screen.getByTestId("edit-refusal").textContent).toBe("A workbench merge is running, so no photo can be turned until it ends."));
     expect(screen.queryByRole("button", { name: "Show its progress" })).toBeNull();
@@ -382,6 +384,20 @@ describe("EditConfirm", () => {
       fireEvent.keyDown(document, { key: "Escape" });
       expect(onCancel).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("waits for the accepted turns to be stored before it starts the run, and reads them again when it is refused", async () => {
+    const calls = serve((url) => (url === "/api/orientation/apply" ? answer(422, { detail: "The accepted turns changed, so no run was started." }) : null));
+    let store = () => {};
+    const stored = new Promise<void>((resolve) => (store = resolve));
+    const read = vi.fn(() => Promise.resolve());
+    render(<EditConfirm request={applying(suspect(1))} turns={{ settled: () => stored, read }} status={status()} onStarted={vi.fn()} onCancel={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Apply 1 turn" }));
+    await act(async () => Promise.resolve());
+    expect(calls.filter((call) => call.url === "/api/orientation/apply")).toEqual([]);
+    store();
+    await waitFor(() => expect(screen.getByTestId("edit-refusal").textContent).toBe("The accepted turns changed, so no run was started."));
+    expect(read).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -40,7 +40,51 @@ const tileTransform = (page: Page, n: number, key: number) =>
 
 const SUSPECT_CARD_WIDTH_MINIMUM = 296;
 
+const storedTurns = async (page: Page, base: string): Promise<string[]> => {
+  const response = await page.request.get(`${base}/api/orientation/turns`);
+  const { turns } = (await response.json()) as { turns: { suspect: { asset_id: string } }[] };
+  return turns.map((turn) => turn.suspect.asset_id);
+};
+
 test.describe("Orientation tab", () => {
+  // The server keeps an accepted turn, so each spec takes back what it left.
+  test.afterEach(async ({ page }) => {
+    for (const base of [SMALL, MERGE]) {
+      const left = base === "" ? [] : await storedTurns(page, base);
+      if (left.length > 0) await page.request.post(`${base}/api/orientation/turns/remove`, { data: { asset_ids: left } });
+    }
+  });
+
+  test("keeps the accepted turns across a reload, shows them in a second browser, and drops there what this one removed", async ({ page, browser }) => {
+    await openOrientation(page, SMALL);
+    await acceptTurn(page, 3, "4");
+    await acceptTurn(page, 1, "2");
+    await expect.poll(() => storedTurns(page, SMALL)).toEqual([orientationAsset(3), orientationAsset(1)]);
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Apply 2 accepted" })).toBeEnabled();
+    await expect(suspectCard(page, 3)).toHaveAttribute("data-shown-turn", "270");
+    await expect(suspectCard(page, 1)).toHaveAttribute("data-accepted", "true");
+
+    const other = await browser.newPage();
+    try {
+      await openOrientation(other, SMALL);
+      await expect(other.getByTestId("accepted-count")).toHaveText("2 turns accepted");
+      await suspectCard(page, 3).focus();
+      await page.keyboard.press("Enter");
+      await expect.poll(() => storedTurns(page, SMALL)).toEqual([orientationAsset(1)]);
+      // The other browser has not read the queue since, so its run is refused rather than turning the removed one.
+      await other.getByRole("button", { name: "Apply 2 accepted" }).click();
+      const dialog = other.getByRole("dialog", { name: "Confirm turns" });
+      await dialog.getByRole("button", { name: "Simulate 2 turns" }).click();
+      await expect(dialog.getByTestId("edit-refusal")).toHaveText("The accepted turns changed, so no run was started. No longer accepted: 1 of 2.");
+      await other.keyboard.press("Escape");
+      await expect(other.getByTestId("accepted-count")).toHaveText("1 turn accepted");
+      await expect(suspectCard(other, 3)).toHaveAttribute("data-accepted", "false");
+    } finally {
+      await other.close();
+    }
+  });
+
   test("keeps an accepted card's button row inside the card at its minimum width, with the longest queued label", async ({ page }) => {
     await openOrientation(page, SMALL);
     await acceptTurn(page, 2, "4");
@@ -177,7 +221,7 @@ test.describe("Orientation tab", () => {
     await page.keyboard.press("Enter");
     await expect(card).toHaveAttribute("data-accepted", "true");
 
-    // The accepted turns survive a visit to another tab.
+    // The picks and the accepted turns survive a visit to another tab.
     await page.getByRole("link", { name: "Status" }).click();
     await page.getByRole("link", { name: "Orientation" }).click();
     await expect(suspectCard(page, 2)).toHaveAttribute("data-accepted", "true");
@@ -412,8 +456,11 @@ test.describe("Orientation tab", () => {
     await expect(page.getByTestId("other-run-note")).toHaveText("An Orientation tab apply run is active, so no merge can start until it ends.");
     await page.getByRole("link", { name: "Orientation" }).click();
 
+    // A reload during the run follows it to the end, and leaves none of the turns it applied.
+    await page.reload();
     await expect(run).toHaveAttribute("data-state", "done", { timeout: 30_000 });
     await expect(run.getByTestId("run-headline")).toHaveText("Turned all 5 photos");
+    await expect(page.getByTestId("accepted-count")).toHaveText("0 turns accepted");
     for (const n of [1, 2, 3, 4, 5]) await expect(runItem(page, n)).toHaveAttribute("data-outcome", "verified");
     await run.getByRole("button", { name: "Close" }).click();
     // Closing the panel removes the focused button, so the grid's card takes the focus back.

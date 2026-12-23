@@ -362,7 +362,9 @@ for (const size of sizes) {
 
 // The Orientation tab's photos live in the small stub, but these shots still skip without the large corpus, as run.sh's --no-large says.
 // They run after orientation.e2e.ts, so the grid shows what its source actions queued.
-// They pick and accept turns in the page only, and their one import rejects every row, so the queue is left as it was.
+// They take back each turn they accept, so the queue is left as it was.
+const removeTurns = (page: Page, ...photos: number[]) => page.request.post(`${SMALL}/api/orientation/turns/remove`, { data: { asset_ids: photos.map(orientationAsset) } });
+
 for (const size of sizes) {
   for (const theme of themes) {
     test(`orientation screenshots ${size.name} ${theme}`, async ({ page }) => {
@@ -408,7 +410,8 @@ for (const size of sizes) {
         route.fulfill({ json: { settings: [], queues: [{ name: "faceDetection", active: 1, waiting: 12, paused: false, running: true }], recognition_running: true, links: null, errors: [] } }),
       );
       await useTheme(page, theme, { live: true });
-      // A reload drops the turns accepted above, and reads the status again in live mode.
+      // The reload reads the status again in live mode.
+      await removeTurns(page, 1);
       await page.reload();
       await suspectCards(page).first().waitFor();
       await acceptTurn(page, 1, "2");
@@ -440,6 +443,8 @@ for (const size of sizes) {
       await orientationRun(page).waitFor();
       await settle(page, problems);
       await take("35-orientation-apply-progress");
+      // The run document is made up, so the turns a real run would have spent are taken back here.
+      await removeTurns(page, 1, 2);
       served = ended;
       await expect(orientationRun(page)).toHaveAttribute("data-state", "done", { timeout: 10_000 });
       await settle(page, problems);
@@ -457,7 +462,8 @@ for (const size of sizes) {
       await orientationFilter(page, "Status", /^Pending/);
       await page.unroute("**/api/face-settings");
 
-      // A reload drops the note and the turns the shots above left, and reads the status again in dry-run mode.
+      // The reload drops the note, and reads the status again in dry-run mode.
+      await removeTurns(page, 3, 6);
       await useTheme(page, theme);
       const anchor = (await (await fetch(`${SMALL}/api/people?limit=1`)).json()) as { people: { id: string }[] };
       const found = (await (await fetch(`${SMALL}/api/candidates?anchor=${anchor.people[0].id}`)).json()) as { candidates: { best_face: { id: string } }[] };
@@ -510,6 +516,7 @@ for (const size of sizes) {
       await page.getByTestId("suspects-empty").waitFor();
       await expect(page.getByTestId("orientation-note")).toHaveCount(0);
       await expect(page.getByTestId("accepted-count")).toHaveText("0 turns accepted");
+      await settle(page, problems);
       await take("32-orientation-empty");
       await page.unroute("**/api/orientation/suspects?**");
 
@@ -518,6 +525,7 @@ for (const size of sizes) {
       await page.goto(`${SMALL}/#/orientation`);
       await page.reload();
       await page.getByTestId("suspects-error").waitFor();
+      await settle(page, problems);
       await take("33-orientation-unconfigured");
       await page.unroute("**/api/orientation/suspects?**");
       expect(problems, "image problems during the run").toEqual([]);

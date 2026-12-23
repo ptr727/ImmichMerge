@@ -54,7 +54,8 @@ interface Props {
   // The picks as they are when the read ends, which the bulk accept never overrides.
   review: () => Review;
   // Called with every result, one that accepted nothing included, since it still drops an earlier bulk accept's turns.
-  onResult: (result: BulkResult) => void;
+  // The dialog waits for it, and shows why where it fails.
+  onResult: (result: BulkResult) => Promise<void> | void;
   onClose: () => void;
 }
 
@@ -70,14 +71,16 @@ export default function BulkAccept({ faces, threshold, onThreshold, review, onRe
     controller.current = read;
     setReading(true);
     setNote(null);
+    let failure = "The proposals could not be read";
     try {
       const suspects = await readProposals(faces, least, read.signal);
       if (read.signal.aborted) return;
       const result = acceptProposals(review(), suspects);
-      onResult(result);
+      failure = "The turns could not be accepted";
+      await onResult(result);
       if (result.accepted === 0) setNote({ text: `No turn was accepted at ${least} or above.${skipNote(result.skipped)}`, failed: false });
     } catch (error) {
-      if (!isAbort(error)) setNote({ text: `The proposals could not be read: ${messageOf(error)}`, failed: true });
+      if (!isAbort(error)) setNote({ text: `${failure}: ${messageOf(error)}`, failed: true });
     } finally {
       setReading(false);
     }

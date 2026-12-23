@@ -3,7 +3,7 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SUSPECT_QUERY, type ReviewEntry } from "./SuspectCard";
 import OrientationPage, { suspectAt, useOrientationSession, useSuspects } from "./OrientationPage";
-import { sizedObserver } from "./testStubs";
+import { TurnsServer, sizedObserver } from "./testStubs";
 import type { OrientationRun, Suspect, SuspectSource, SuspectStatus } from "./types";
 
 function suspect(n: number, patch: Partial<Suspect> = {}): Suspect {
@@ -44,18 +44,21 @@ interface Server {
   run: OrientationRun | null;
   clip: Record<string, unknown>;
   schedule: Record<string, unknown>;
+  turns: TurnsServer;
 }
 
 const IDLE_CLIP = { run: null, state: "idle", phase: null, done: 0, total: 0, added: 0, updated: 0, kept: 0, unscored: 0, error: null, classifier: null, model_check: null };
 const IDLE_SCHEDULE = { interval_hours: 6, next_run_at: null, running: false, last: null };
 
 function serve(queue: Suspect[]): Server {
-  const server: Server = { queue, gets: [], posts: [], failReads: null, gate: null, postGate: null, refuse: false, run: null, clip: IDLE_CLIP, schedule: IDLE_SCHEDULE };
+  const server: Server = { queue, gets: [], posts: [], failReads: null, gate: null, postGate: null, refuse: false, run: null, clip: IDLE_CLIP, schedule: IDLE_SCHEDULE, turns: new TurnsServer(() => server.queue) };
   const answer = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
       const parsed = new URL(url, "http://app.example.invalid");
+      const stored = server.turns.answer(url, init);
+      if (stored !== null) return stored;
       if (init?.method === "POST") {
         const body = JSON.parse(String(init.body)) as { asset_ids: string[] };
         server.posts.push({ url: parsed.pathname, body });
@@ -1054,6 +1057,16 @@ describe("OrientationPage", () => {
       expect(onApply).not.toHaveBeenCalled();
     });
 
+    it("stays open and says why when the turns could not be stored", async () => {
+      const server = serve([suspect(1, { source: "clip" })]);
+      render(<Harness />);
+      const dialog = await openBulk("0.5");
+      server.turns.refuse = "the database is away";
+      fireEvent.click(accept(dialog));
+      await waitFor(() => expect(within(dialog).getByRole("alert").textContent).toBe("The turns could not be accepted: the database is away"));
+      expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted");
+    });
+
     it("accepts nothing when it is closed while the proposals are read", async () => {
       const server = serve([suspect(1, { source: "clip" })]);
       const onApply = vi.fn();
@@ -1194,6 +1207,65 @@ describe("OrientationPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "toggle" }));
     await waitFor(() => expect(card(1)?.dataset.accepted).toBe("true"));
     expect(card(1).dataset.shownTurn).toBe("180");
+  });
+
+  it("shows the accepted turns again after a reload, and hands them to the apply action in order", async () => {
+    const server = serve([suspect(1), suspect(2), suspect(3)]);
+    const { unmount } = render(<Harness />);
+    await waitFor(() => expect(card(3)).toBeTruthy());
+    for (const n of [3, 1]) {
+      press(n, "4");
+      press(n, "Enter");
+    }
+    press(2, "2");
+    await waitFor(() => expect(server.turns.held).toHaveLength(2));
+    unmount();
+    const onApply = vi.fn();
+    render(<Harness onApply={onApply} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Apply 2 accepted" }));
+    expect((onApply.mock.calls[0][0] as ReviewEntry[]).map((entry) => entry.suspect.asset_id)).toEqual([suspect(3).asset_id, suspect(1).asset_id]);
+    expect(card(1).dataset.accepted).toBe("true");
+    expect(card(2).dataset.shownTurn).toBe("0");
+  });
+
+  it("says a turn could not be saved, un-accepts its card, and gives the focus back when the message is dismissed", async () => {
+    const server = serve([suspect(1)]);
+    render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    server.turns.refuse = "The photo no longer shows pending.";
+    press(1, "2");
+    press(1, "Enter");
+    expect(card(1).dataset.accepted).toBe("true");
+    const message = await screen.findByTestId("turns-failed");
+    expect(message.textContent).toContain("could not be saved, so what shows is the server's last answer: The photo no longer shows pending.");
+    expect(card(1).dataset.accepted).toBe("false");
+    fireEvent.click(within(message).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByTestId("turns-failed")).toBeNull();
+    expect(document.activeElement).toBe(card(1));
+  });
+
+  it("sends a card's dismiss only after its accept is answered", async () => {
+    const server = serve([suspect(1)]);
+    render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    let open = () => {};
+    server.turns.gate = new Promise((resolve) => (open = resolve));
+    press(1, "2");
+    press(1, "Enter");
+    press(1, "d");
+    await act(async () => Promise.resolve());
+    expect(server.turns.writes).toHaveLength(1);
+    expect(server.posts).toEqual([]);
+    open();
+    await waitFor(() => expect(server.posts).toHaveLength(1));
+    await waitFor(() => expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted"));
+  });
+
+  it("says the accepted turns could not be read over the grid it shows", async () => {
+    const server = serve([suspect(1)]);
+    server.turns.failReads = "the database is away";
+    render(<Harness />);
+    expect((await screen.findByTestId("turns-error")).textContent).toContain("the database is away");
   });
 
   it("switches to the fixed photos and back, keeping the view and the accepted turns while another page is shown", async () => {

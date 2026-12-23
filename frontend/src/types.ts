@@ -574,6 +574,13 @@ export interface StatusChange {
 }
 
 // The unpair route's answer: a skipped id had no pair link.
+// One accepted turn as the server stores it, with its suspect as a listing answers it.
+export interface StoredTurn {
+  turn: Turn;
+  bulk: boolean;
+  suspect: Suspect;
+}
+
 export interface UnpairResult {
   changed: string[];
   skipped: string[];

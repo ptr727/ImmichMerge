@@ -18,7 +18,6 @@ import ShortcutHelp from "./ShortcutHelp";
 import SuspectCard, {
   CARD_WIDTH,
   DEFAULT_SUSPECT_QUERY,
-  EMPTY_REVIEW,
   FACE_FILTERS,
   SOURCES,
   STATUSES,
@@ -28,20 +27,19 @@ import SuspectCard, {
   cardHeight,
   canTurn,
   clearAccepted,
-  drop,
+  photoLabel,
   pick,
   queryKey,
-  reconcile,
   sourceLabel,
   sourceTitle,
   statusLabel,
   statusTitle,
   toggleAccept,
   type BulkResult,
-  type Review,
   type AcceptedEntry,
 } from "./SuspectCard";
 import { missingPages, pagesForRange } from "./people";
+import { useAcceptedTurns, type AcceptedTurns } from "./useAcceptedTurns";
 import type {
   ActiveRun,
   FaceFilter,
@@ -73,12 +71,11 @@ const NO_SELECTION: ReadonlySet<string> = new Set();
 export const selectedEntries = (accepted: readonly AcceptedEntry[], selected: ReadonlySet<string>): AcceptedEntry[] => accepted.filter((entry) => selected.has(entry.suspect.asset_id));
 
 // What the tab keeps across a visit to another tab lives in the app: its filters, its place in the grid, and its turns.
-// The picked and accepted turns are held here and nowhere else, so a reload of the page drops them, and nothing was sent.
+// A reload of the page drops all of it but the accepted turns, which the server stores.
 export interface OrientationSession {
   query: SuspectQuery;
   setQuery: (patch: Partial<SuspectQuery>) => void;
-  review: Review;
-  setReview: Dispatch<SetStateAction<Review>>;
+  turns: AcceptedTurns;
   focusIndex: number;
   setFocusIndex: (index: number) => void;
   // The grid's scroll offset, so coming back finds the same place.
@@ -98,12 +95,14 @@ export interface OrientationSession {
 
 export function useOrientationSession(): OrientationSession {
   const [query, setQueryState] = useState<SuspectQuery>(DEFAULT_SUSPECT_QUERY);
-  const [review, setReview] = useState<Review>(EMPTY_REVIEW);
   const [focusIndex, setFocusIndex] = useState(0);
   const [run, setRun] = useState<OrientationRun | null>(null);
   const [view, setView] = useState<OrientationView>("suspects");
   const [threshold, setThreshold] = useState("");
   const [selected, setSelected] = useState<ReadonlySet<string>>(NO_SELECTION);
+  // A card leaves the selection with its dropped turn.
+  const deselect = useCallback((ids: readonly string[]) => setSelected((previous) => (ids.some((id) => previous.has(id)) ? withoutIds(previous, ids) : previous)), []);
+  const turns = useAcceptedTurns(deselect);
   const scroll = useRef(0);
   const queryRef = useRef(query);
   const setQuery = useCallback((patch: Partial<SuspectQuery>) => {
@@ -116,7 +115,7 @@ export function useOrientationSession(): OrientationSession {
     setFocusIndex(0);
     setQueryState(next);
   }, []);
-  return { query, setQuery, review, setReview, focusIndex, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected };
+  return { query, setQuery, turns, focusIndex, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected };
 }
 
 interface Listing {
@@ -449,7 +448,8 @@ interface Props {
 }
 
 export default function OrientationPage({ session, externalUrl, status, onApply, onUndo }: Props) {
-  const { query, setQuery, review, setReview, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected } = session;
+  const { query, setQuery, turns, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected } = session;
+  const { review, current: currentReview, edit, match, forget, storeBulk, read: readStored, settled, failed, dismissFailed } = turns;
   const runActive = runningRun(run);
   const [version, setVersion] = useState(0);
   const refreshedAt = useRef(0);
@@ -486,26 +486,16 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   const holds = useRef(new Map<string, number>());
   const versionRef = useRef(version);
   const restored = useRef(false);
-  // The callbacks read the review through this, so a pick does not hand every card new ones.
-  const reviewRef = useRef(review);
   useLayoutEffect(() => {
-    reviewRef.current = review;
     busyRef.current = busyIds;
     versionRef.current = version;
   });
 
   // A fresh read drops the picks of suspects that no longer show pending or whose edits changed.
-  // The cards whose picks it drops leave the selection too.
-  useEffect(() => {
-    const read = [...pages.values()].flat();
-    if (read.length === 0) return;
-    const before = reviewRef.current;
-    const after = reconcile(before, read);
-    if (after === before) return;
-    setReview((previous) => reconcile(previous, read));
-    const gone = [...before.keys()].filter((id) => !after.has(id));
-    if (gone.length > 0) setSelected((previous) => (gone.some((id) => previous.has(id)) ? withoutIds(previous, gone) : previous));
-  }, [pages, setReview, setSelected]);
+  useEffect(() => match([...pages.values()].flat()), [pages, match]);
+
+  // Every read of the queue reads the stored turns too, which another browser may have changed.
+  useEffect(() => void readStored(), [version, readStored]);
 
   // A run started before this visit, or before a reload, is followed here too.
   const runRef = useRef(run);
@@ -536,13 +526,10 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     const ended = runRef.current;
     if (ended !== null) {
       const spent = spentTurns(ended);
-      if (spent.length > 0) {
-        setReview((previous) => drop(previous, spent));
-        setSelected((previous) => (spent.some((id) => previous.has(id)) ? withoutIds(previous, spent) : previous));
-      }
+      if (spent.length > 0) forget(spent);
     }
     refresh();
-  }, [runState, refresh, setReview, setSelected]);
+  }, [runState, refresh, forget]);
 
   const { width } = useSize(scrollEl);
   const columns = width > 0 ? columnsFor(width - PAD * 2, CARD_WIDTH, GAP) : 4;
@@ -692,9 +679,9 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         return;
       }
       setNote(null);
-      setReview((previous) => pick(previous, suspect, angle));
+      edit([suspect.asset_id], (previous) => pick(previous, suspect, angle));
     },
-    [setReview, refusedWhileBusy],
+    [edit, refusedWhileBusy],
   );
 
   // Sends one card's dismiss, restore, or unpair. The card stays busy until the read that shows the answer lands, and
@@ -704,7 +691,9 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       busyRef.current = new Set(busyRef.current).add(id);
       setBusyIds((previous) => new Set(previous).add(id));
       setNote(null);
-      postJson<T>(url, { asset_ids: [id] })
+      // The card's own accept may still be on its way, and reaches the server first.
+      settled()
+        .then(() => postJson<T>(url, { asset_ids: [id] }))
         .then(
           (result) => {
             // The read that refresh() below starts, the first one to show the answered status.
@@ -727,7 +716,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
           if (!holds.current.has(id)) release(id);
         });
     },
-    [refresh, release, scrollEl],
+    [refresh, release, scrollEl, settled],
   );
 
   const onDismiss = useCallback(
@@ -742,8 +731,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       sendForCard<StatusChange>(id, `/api/orientation/${restoring ? "restore" : "dismiss"}`, restoring ? "Restore" : "Dismiss", (result) => {
         if (result.changed.includes(id)) {
           patch(id, restoring ? "pending" : "dismissed");
-          setReview((previous) => drop(previous, [id]));
-          setSelected((previous) => (previous.has(id) ? withoutIds(previous, [id]) : previous));
+          forget([id]);
           setNote(restoring ? "Restored to pending." : "Dismissed. The dismissed filter can restore it.");
           return;
         }
@@ -757,7 +745,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         );
       });
     },
-    [setReview, setSelected, patch, refusedWhileBusy, sendForCard],
+    [forget, patch, refusedWhileBusy, sendForCard],
   );
 
   // Accept does what the card's pick calls for.
@@ -775,7 +763,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         setNote(`A suspect showing ${statusLabel(suspect.status).toLowerCase()} cannot be accepted.`);
         return;
       }
-      const entry = reviewRef.current.get(suspect.asset_id);
+      const entry = currentReview().get(suspect.asset_id);
       if (entry === undefined) {
         setNote("Pick the upright option first, with 1, 2, 3, or 4.");
         return;
@@ -785,9 +773,9 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         return;
       }
       setNote(null);
-      setReview((previous) => toggleAccept(previous, suspect));
+      edit([suspect.asset_id], (previous) => toggleAccept(previous, suspect));
     },
-    [setReview, refusedWhileBusy, onDismiss],
+    [edit, currentReview, refusedWhileBusy, onDismiss],
   );
 
   const onUnpair = useCallback(
@@ -923,27 +911,32 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     [setFocusIndex, anchorAt],
   );
 
+  // The button leaves with the message, so the focused card takes the focus and its keys keep working.
+  const dismissFailure = () => {
+    dismissFailed();
+    (scrollEl?.querySelector<HTMLElement>(`[data-index="${focusIndex}"]`) ?? scrollEl)?.focus({ preventScroll: true });
+  };
   const accepted = acceptedEntries(review);
   const selectedAccepted = selectedEntries(accepted, selected);
   // Selected cards the filter does not list stay selected and are counted apart, once the whole listing is read to tell.
   const listed = [...pages.values()].flat();
   const hiddenSelected = total !== null && listed.length === total ? selected.size - listed.filter((item) => selected.has(item.asset_id)).length : 0;
   // Bulk accept only queues, so the turns it takes join the accepted ones and the apply controls send them.
-  const onBulkResult = (result: BulkResult) => {
-    setReview(result.review);
+  const onBulkResult = async (result: BulkResult) => {
+    const taken = await storeBulk(result);
     if (result.accepted === 0) return;
     setBulk(false);
-    setNote(`Accepted ${plural(result.accepted, "turn", "turns")} in bulk.${skipNote(result.skipped)}`);
+    setNote(`Accepted ${plural(taken.accepted, "turn", "turns")} in bulk.${skipNote(taken.skipped)}`);
   };
   // One card's own apply, from its button, over the turn the card has accepted.
   const onApplyCard = useCallback(
     (suspect: Suspect) => {
       if (refusedWhileBusy(suspect)) return;
-      const entry = reviewRef.current.get(suspect.asset_id);
+      const entry = currentReview().get(suspect.asset_id);
       if (entry === undefined || !entry.accepted || entry.turn === 0) return;
       onApply([{ ...entry, turn: entry.turn, accepted: true }], true);
     },
-    [onApply, refusedWhileBusy],
+    [onApply, currentReview, refusedWhileBusy],
   );
   const sourceTotal = counts === null ? null : SOURCES.reduce((sum, source) => sum + counts.source[source], 0);
   const withCount = (label: string, value: number | undefined) => (value === undefined ? label : `${label} ${value}`);
@@ -1051,7 +1044,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
               className={buttonClass}
               disabled={accepted.length === 0}
               title={accepted.length === 0 ? "No turn has been accepted yet" : "Take every accepted turn out of the queue"}
-              onClick={() => setReview((previous) => clearAccepted(previous))}
+              onClick={() => edit(accepted.map((entry) => entry.suspect.asset_id), clearAccepted)}
             >
               Clear
             </button>
@@ -1097,6 +1090,22 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         {note !== null && (
           <p role="status" data-testid="orientation-note" className="text-sm text-muted">
             {note}
+          </p>
+        )}
+        {failed.size > 0 && (
+          <div role="alert" data-testid="turns-failed" className="flex flex-wrap items-center gap-2 text-sm text-bad-fg">
+            <span>
+              {failed.size === 1 ? `The turn of ${photoLabel({ asset_id: [...failed.keys()][0] })}` : `The turns of ${failed.size} photos`} could not be saved, so what shows is the server&apos;s last
+              answer: {[...failed.values()].pop()}
+            </span>
+            <button type="button" className={buttonClass} title="Hide this message" onClick={dismissFailure}>
+              Dismiss
+            </button>
+          </div>
+        )}
+        {turns.readError !== null && total !== null && (
+          <p role="alert" data-testid="turns-error" className="text-sm text-bad-fg">
+            The accepted turns could not be read ({turns.readError}), so some may be missing here. Refresh to try again.
           </p>
         )}
         {listing.error !== null && total !== null && (
@@ -1201,7 +1210,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
           faces={query.faces}
           threshold={threshold}
           onThreshold={setThreshold}
-          review={() => reviewRef.current}
+          review={currentReview}
           onResult={onBulkResult}
           onClose={() => setBulk(false)}
         />

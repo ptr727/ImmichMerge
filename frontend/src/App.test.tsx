@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App, { pageFromHash } from "./App";
-import { IdleObserver, fetchAnswering, quietPipeline, sizedObserver } from "./testStubs";
+import { IdleObserver, TurnsServer, fetchAnswering, quietPipeline, sizedObserver } from "./testStubs";
 import type { Status, Suspect } from "./types";
 
 const status: Status = {
@@ -224,11 +224,14 @@ describe("Routing", () => {
       finished_at: "2026-01-01T00:00:01+00:00",
     };
     const posts: { url: string; body: unknown }[] = [];
+    const turns = new TurnsServer(() => [pending]);
     const reply = (code: number, body: unknown) =>
       Promise.resolve({ ok: code < 300, status: code, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string, init?: RequestInit) => {
+        const stored = turns.answer(url, init);
+        if (stored !== null) return stored;
         if (init?.method === "POST") {
           posts.push({ url, body: JSON.parse(String(init.body)) });
           return reply(202, started);

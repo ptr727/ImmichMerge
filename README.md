@@ -387,7 +387,9 @@ It warns about photos that have other edits and about face detection running in 
 An accepted card also has **Apply** (apply this turn), which opens a compact confirmation for that one photo.
 It shows the photo before and after the turn, the mode, and the same warnings.
 Enter confirms it, and Esc cancels it and keeps the turn accepted.
-Accepted turns live in the browser, so a reload drops them.
+Accepted turns are stored on the server, so they survive a reload, and another browser shows them once it reads the suspects.
+A turn you picked but did not accept stays in the browser, so a reload drops it.
+The tool drops an accepted turn once its photo is fixed, dismissed, or edited in Immich.
 
 Space toggles the focused card's selection, so a second press deselects it.
 Shift with the arrows or a click selects a range, and a click on a card's body toggles it.

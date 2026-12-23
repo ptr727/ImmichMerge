@@ -1,6 +1,6 @@
 // The Orientation tab's apply and undo confirmations, and the panel that follows their run (ARCHITECTURE.md section 14, Apply).
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ApiError, immichLink, messageOf, postJson, readCurrentRun, suspectImageUrl } from "./api";
+import { ApiError, immichLink, messageOf, postJson, readCurrentRun, suspectImageUrl, turnItem } from "./api";
 import { TILE, TileBadge, TileSheet } from "./ContactSheet";
 import { useCurrentRunPolling } from "./hooks";
 import { CheckIcon, WarnIcon } from "./icons";
@@ -8,6 +8,7 @@ import { DRY_RUN_REASON, formatCount, grants, activeRunName, isHeldRun, keyUnkno
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import { useStoppableRun } from "./RunParts";
 import { describeEdits, photoLabel, rotation, type AcceptedEntry } from "./SuspectCard";
+import type { AcceptedTurns } from "./useAcceptedTurns";
 import { useFaceSettings } from "./useFaceSettings";
 import type { ActiveRun, OrientationRun, OrientationRunItem, Status, Suspect, Turn } from "./types";
 import { WarningList } from "./ui";
@@ -139,7 +140,7 @@ export function confirmTitle(request: EditRequest, mode: EditModeInfo | null, se
 
 export function requestBody(request: EditRequest): unknown {
   if (request.kind === "undo") return { asset_ids: requestIds(request) };
-  return { items: request.entries.map((entry) => ({ asset_id: entry.suspect.asset_id, turn: entry.turn, edits_fingerprint: entry.suspect.edits_fingerprint })) };
+  return { items: request.entries.map(turnItem) };
 }
 
 export const isOrientationRun = (run: ActiveRun): run is OrientationRun => run.kind === "apply" || run.kind === "undo";
@@ -191,12 +192,14 @@ interface ConfirmProps {
   request: EditRequest;
   // Null while the status is still being read, which holds the confirmation back.
   status: Status | null;
+  // The stored turns, whose writes a run waits for, and which are read again when a run is refused.
+  turns: Pick<AcceptedTurns, "settled" | "read">;
   // The run to follow: the one the request started, or an Orientation tab run that already held the slot.
   onStarted: (run: OrientationRun) => void;
   onCancel: () => void;
 }
 
-export function EditConfirm({ request, status, onStarted, onCancel }: ConfirmProps) {
+export function EditConfirm({ request, status, turns, onStarted, onCancel }: ConfirmProps) {
   const [sending, setSending] = useState(false);
   const [refusal, setRefusal] = useState<SlotRefusal | null>(null);
   const onCurrent = useCallback((run: ActiveRun | null) => setRefusal(slotRefusal(run, onStarted)), [onStarted]);
@@ -214,7 +217,9 @@ export function EditConfirm({ request, status, onStarted, onCancel }: ConfirmPro
   const send = () => {
     setSending(true);
     setRefusal(null);
-    postJson<OrientationRun>(`/api/orientation/${request.kind}`, requestBody(request)).then(onStarted, (error: unknown) => {
+    const started = turns.settled().then(() => postJson<OrientationRun>(`/api/orientation/${request.kind}`, requestBody(request)));
+    started.then(onStarted, (error: unknown) => {
+      void turns.read();
       if (error instanceof ApiError && error.status === 409) {
         void activeRunText(onStarted).then((found) => {
           setSending(false);
