@@ -5,8 +5,10 @@ import {
   anchorStatusText,
   featureStatusText,
   flightText,
+  isResumable,
   isUndoable,
   isUnverified,
+  leftToResume,
   limitsText,
   reasonText,
   scopeText,
@@ -161,7 +163,7 @@ describe("the confirmation text", () => {
 
 describe("the report words", () => {
   it("states each skip reason in plain words, falling back to the merge's reasons", () => {
-    expect(reasonText("moved_since")).toContain("moved to another person");
+    expect(reasonText("moved_since")).toContain("moved since the merge");
     expect(reasonText("unverifiable")).toContain("Could not be placed");
     expect(reasonText("run_ended")).toContain("run ended before any of its faces moved back");
     expect(reasonText("not_merged")).toContain("never merged");
@@ -176,6 +178,8 @@ describe("the report words", () => {
   it("states the anchor and feature face outcomes", () => {
     expect(anchorStatusText("restored")).toBe("restored");
     expect(anchorStatusText("changed_since")).toContain("changed since");
+    expect(anchorStatusText("later_merge")).toBe("kept, a later merge set it too");
+    expect(anchorStatusText("maybe_moved")).toBe("left as it is, an earlier undo may have changed it");
     expect(anchorStatusText("custom")).toBe("custom");
     expect(anchorStatusText(undefined)).toBe("unknown");
     expect(featureStatusText("restored")).toBe("feature face restored");
@@ -210,5 +214,22 @@ describe("the report words", () => {
     expect(undoFraction({ ...undo, done: { people_restored: 2, faces_restored: 99, loose_faces_released: 3 } })).toBe(1);
     expect(undoCounts(undo)).toBe("2 of 2 people, 3 of 3 loose faces");
     expect(undoCounts({ ...undo, totals: { people: 1, faces: 1, loose_faces: 0 } })).toBe("2 of 1 person");
+  });
+});
+
+describe("resuming an undo", () => {
+  it("is offered where a live undo did not finish and none did", () => {
+    expect(isResumable(merge)).toBe(false);
+    expect(isResumable({ ...merge, unfinished_undo_id: 5 })).toBe(true);
+    expect(isResumable({ ...merge, undo_run_id: 6, unfinished_undo_id: 5 })).toBe(false);
+  });
+
+  it("is left by an undo that ended early, or whose failed write can be made again", () => {
+    const failed = (kind: string) => [{ id: "x", kind, error: "refused" }];
+    expect(leftToResume({ ...undo, outcome: "completed" })).toBe(false);
+    expect(leftToResume({ ...undo, outcome: "stopped" })).toBe(true);
+    expect(leftToResume({ ...undo, outcome: "stopped", mode: "dry_run" })).toBe(false);
+    expect(leftToResume({ ...undo, outcome: "partial", failed: failed("face") })).toBe(false);
+    for (const kind of ["holding", "anchor", "feature_face"]) expect(leftToResume({ ...undo, outcome: "partial", failed: failed(kind) })).toBe(true);
   });
 });

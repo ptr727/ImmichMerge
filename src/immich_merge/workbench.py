@@ -532,6 +532,15 @@ class Workbench:
                 faces[face_id] = MergeFace(face_id, store.assets[int(store.face_asset[found])].id, owner)
             return MergeView(store.assignment_generation, people, faces)
 
+    def every_person(self) -> tuple[PersonRecord, ...]:
+        """Re-read assignments, then every person's record, those with no face included, which `people` leaves out."""
+        with self._lock:
+            store, _ = self._ready()
+            if self._reread(store):
+                del store
+                raise NotReady(self._state, self._error)
+            return tuple(store.people)
+
     def search(self, anchor_id: str, cap: float) -> Searched:
         """Re-read assignments and search, as one step, so the answer matches Immich as of this call."""
         with self._lock:

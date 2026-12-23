@@ -7,6 +7,17 @@ export function isUndoable(run: MergeRun): boolean {
   return run.kind === "merge" && run.mode === "live" && run.state === "done" && (run.undo_run_id ?? null) === null;
 }
 
+export const isResumable = (run: MergeRun): boolean => isUndoable(run) && (run.unfinished_undo_id ?? null) !== null;
+
+export const leftOnTarget = (run: UndoRun): number => run.skipped.filter((item) => item.kind === "face" && item.reason === "restored_person_gone").length;
+
+const REPEATABLE_KINDS = ["holding", "anchor", "feature_face"];
+
+export function leftToResume(run: UndoRun): boolean {
+  if (run.mode !== "live" || run.state !== "done") return false;
+  return run.outcome !== "completed" && (run.outcome !== "partial" || run.failed.some((item) => REPEATABLE_KINDS.includes(item.kind)));
+}
+
 export interface UndoScope {
   people: number;
   faces: number;
@@ -62,10 +73,12 @@ export function scopeText(scope: UndoScope): string {
 
 const REASONS: Record<string, string> = {
   not_merged: "Was never merged, so it is where it was",
-  moved_since: "Was moved to another person or unassigned since the merge, so it was left alone",
+  moved_since: "Was moved since the merge, so it was left where it is",
   unverifiable: "Could not be placed in Immich, so it was left alone",
   nothing_to_restore: "None of its faces are still on the anchor",
   run_ended: "The run ended before any of its faces moved back",
+  already_restored: "An earlier undo already restored it",
+  restored_person_gone: "The person an earlier undo recreated was deleted or merged since, so its faces still on the target were left there",
   gone: "No longer exists",
 };
 
@@ -85,6 +98,8 @@ const ANCHOR_STATUS: Record<string, string> = {
   unchanged: "unchanged",
   kept: "kept, the anchor had its own before the merge",
   changed_since: "kept, it has changed since the merge",
+  later_merge: "kept, a later merge set it too",
+  maybe_moved: "left as it is, an earlier undo may have changed it",
   not_restored: "left as Immich set it, no recorded cover is still on the anchor",
   not_recorded: "not restored, the merge's journal did not record it",
   failed: "could not be restored",
@@ -98,6 +113,8 @@ const FEATURE_STATUS: Record<string, string> = {
   not_restored: "feature face left to Immich, its recorded face was not restored",
   not_recorded: "feature face left to Immich, the journal did not record it",
   failed: "feature face could not be restored",
+  unchanged: "feature face unchanged",
+  changed_since: "feature face kept, it has changed since the earlier undo",
   pending: "feature face not reached",
 };
 

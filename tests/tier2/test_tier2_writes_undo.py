@@ -4,14 +4,16 @@ The test changes the library, so like the other write tests it runs after the re
 It puts the anchor's name and birth date back before it ends.
 """
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import psycopg
+import pytest
 from conftest import Tier2, finished
 
 from immich_merge import state
-from immich_merge.immich_client import ImmichClient
+from immich_merge.immich_client import ImmichClient, ImmichError
 from immich_merge.merge import MergeEnvironment, MergeManager
 from immich_merge.undo import HOLDING_NAME, UNDO_KIND, UndoManager
 from immich_merge.workbench import Workbench
@@ -150,6 +152,95 @@ def test_undoing_a_real_merge_restores_each_person_its_faces_and_the_loose_faces
         assert unassigned(db, loose) == len(loose)
         row = state.get_merge(tmp_path, document["journal_id"])
         assert row is not None and row["outcome"] == "completed"
-        assert state.undo_run_for_merge(tmp_path, merged["journal_id"], UNDO_KIND) == document["journal_id"]
+        assert state.undo_state(tmp_path, merged["journal_id"]).finished == document["journal_id"]
     finally:
         client.update_person(anchor, {"name": anchor_before[0], "birthDate": anchor_before[1]})
+
+
+class LostAnswerClient(ImmichClient):
+    """Makes a person for real and then reports a server error, as when the answer to a create is lost."""
+
+    def create_person(self, fields: dict[str, Any]) -> str:
+        super().create_person(fields)
+        raise ImmichError("Immich answered HTTP 502", 502)
+
+
+class StoppingClient(ImmichClient):
+    """Calls `stop` after each face it moves."""
+
+    stop: Callable[[], None] = staticmethod(lambda: None)
+
+    def reassign_face(self, person_id: str, face_id: str) -> dict[str, Any]:
+        answer = super().reassign_face(person_id, face_id)
+        self.stop()
+        return answer
+
+
+def test_an_undo_cut_off_twice_is_resumed_onto_the_people_it_already_recreated(
+    db: psycopg.Connection[Any],
+    tier2: Tier2,
+    tmp_path: Path,
+    workbench: Workbench,
+    client: ImmichClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first undo loses the answer to its first create, and the second is stopped after one face."""
+    monkeypatch.setattr("immich_merge.undo.FACE_GROUP", 1)
+    anchor = next(identity["person_id"] for identity in tier2.identities.values() if identity["person_id"] is not None)
+    taken = spare_faces(db, {anchor}, 5)
+    loose = taken[:1]
+    make_loose(db, client, loose)
+    sources = [make_source(db, client, taken[1:3]), make_source(db, client, taken[3:5])]
+    client.update_person(sources[0], {"name": "Undo Source B", "birthDate": FIRST_BIRTH, "color": FIRST_COLOR})
+    workbench.refresh()
+    anchor_before = person_rows(db, [anchor])[anchor]
+    before = person_rows(db, sources)
+    faces_before = {person: faces_of(db, person) for person in (anchor, *sources)}
+    executor: list[type[ImmichClient]] = [ImmichClient]
+    environment = MergeEnvironment(
+        config_dir=tmp_path,
+        settings=lambda: (False, 50),
+        permissions=lambda: tier2.key_permissions,
+        live_executor=lambda: executor[0](tier2.url, tier2.api_key),
+        server_version=client.server_version_or_none,
+        allow_untested_version=False,
+    )
+    manager = MergeManager(workbench, environment)
+    undo = UndoManager(workbench, environment, manager.runs)
+
+    def stop() -> None:
+        running = manager.runs.current()
+        assert running is not None
+        manager.runs.stop(running["run_id"])
+
+    monkeypatch.setattr(StoppingClient, "stop", staticmethod(stop))
+    merged = finished(manager.get, manager.start(anchor, sources, loose)["run_id"])
+    assert merged["outcome"] == "completed", merged
+    merge_id = merged["journal_id"]
+    outcomes: list[str] = []
+    documents: list[dict[str, Any]] = []
+    for kind in (LostAnswerClient, StoppingClient, ImmichClient):
+        executor[0] = kind
+        documents.append(finished(manager.get, undo.start(str(merge_id))["run_id"]))
+        outcomes.append(documents[-1]["outcome"])
+        if kind is not ImmichClient:
+            assert state.undo_state(tmp_path, merge_id) == state.UndoState(None, documents[-1]["journal_id"])
+    assert outcomes == ["failed", "stopped", "completed"], documents
+    last = documents[-1]
+    assert last["resumes"] == [document["journal_id"] for document in documents[:-1]]
+    pairs = {(item["old_id"], item["new_id"]) for document in documents for item in document["restored"]}
+    restored = dict(pairs)
+    assert len(pairs) == 2 and set(restored) == set(sources)
+    after = person_rows(db, list(restored.values()))
+    for source in sources:
+        assert faces_of(db, restored[source]) == faces_before[source]
+        assert after[restored[source]] == before[source]
+    with db.cursor() as cur:
+        cur.execute("SELECT count(*) FROM person WHERE name = ANY(%s)", (["Undo Source B"],))
+        assert cur.fetchone() == (1,)
+        cur.execute("SELECT count(*) FROM person WHERE name = %s", (HOLDING_NAME,))
+        assert cur.fetchone() == (0,)
+    assert faces_of(db, anchor) == faces_before[anchor]
+    assert person_rows(db, [anchor])[anchor] == anchor_before
+    assert unassigned(db, loose) == len(loose)
+    assert state.undo_state(tmp_path, merge_id) == state.UndoState(last["journal_id"], None)

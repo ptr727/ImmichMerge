@@ -873,7 +873,8 @@ def test_store_reports_the_count_the_load_reads_while_loading(tmp_path: Path, co
 
 def test_store_cancel_reports_cancelled_and_refresh_restarts(tmp_path: Path, corpus: Corpus) -> None:
     release = threading.Event()
-    bench = Workbench(HeldSource(FixtureSource(corpus.faces, corpus.assignments), release))
+    source = HeldSource(FixtureSource(corpus.faces, corpus.assignments), release)
+    bench = Workbench(source)
     client, _ = make_app(tmp_path, library_stub(corpus), bench)
     bench.start()
     assert client.get("/api/store").json()["state"] == "loading"
@@ -883,7 +884,8 @@ def test_store_cancel_reports_cancelled_and_refresh_restarts(tmp_path: Path, cor
     body = client.get("/api/store").json()
     assert (body["state"], body["error"]) == ("cancelled", None)
     assert client.get("/api/people").json() == {"detail": {"state": "cancelled", "error": None}}
-    assert client.post("/api/refresh", json={}).json()["state"] == "loading"
+    with source.holding():
+        assert client.post("/api/refresh", json={}).json()["state"] == "loading"
     assert bench.wait(10)
     assert client.get("/api/store").json()["state"] == "ready"
     assert client.get("/api/people").status_code == 200
