@@ -407,15 +407,15 @@ It holds turn decisions only, so `kind` is `turn`.
 | `decided_at` | When it was decided, which for a row a migration took in is older than its order |
 | `kind`, `action` | What was decided. Python types limit them rather than a CHECK, since SQLite cannot change one |
 | `client` | `page`, `script`, `replay`, or `journal` for a row a migration took in, and null for an outcome |
-| `bulk` | Whether one request decided more than one item, or a bulk accept took it, null for an outcome |
+| `bulk` | Whether the request named more than one photo, and always for a bulk accept and what it drops. Null for an outcome |
 | `mode`, `run_id` | For an outcome, `live` or `dry_run` and the run's `merge_journal` row |
 | `app_version` | The tool's version, null for a row taken in |
 | `detail_json` | The fields below |
 
 | Action | When | `detail` |
 | --- | --- | --- |
-| `accept` | A turn accepted, one by one or in bulk, and a bulk turn the user then accepts. The same single accept again adds none | The photo, `turn`, `edits`, `edits_fingerprint`, `proposed` |
-| `take_back` | A turn removed, or dropped by a bulk accept that replaces an earlier one | `asset_id`, `turn` |
+| `accept` | A turn accepted, one by one or in bulk. A held turn accepted again adds one only where it is not the photo's last answer | The photo, `turn`, `edits`, `edits_fingerprint`, `proposed` |
+| `take_back` | A turn removed, or one a bulk accept drops that its request no longer names | `asset_id`, `turn` |
 | `dismiss` | A suspect dismissed | The photo, `answer`, `edits`, `edits_fingerprint`, `proposed` |
 | `restore` | A dismissed suspect returned to pending | `asset_id` |
 | `flag` | A workbench flag, unless the same flag still stands | The photo, `edits`, `edits_fingerprint`, `proposed` |
@@ -439,6 +439,8 @@ A row from before the migration has a detector only for a CLIP turn.
 
 A record is written in the same transaction as its decision, so neither exists without the other.
 A decision that changes nothing adds none, and neither does an unpair or a turn the tool drops as out of date.
+That includes a turn a bulk accept names and the tool finds stale.
+A photo the database read does not find is recorded with a null identity, `edits`, and fingerprint.
 The photo is read from Immich's database just before that transaction, and a failed read refuses the decision with 502.
 A write to Immich cannot share the transaction.
 So the accept is recorded before the run and the outcome after the write, and the startup sweep records `interrupted`.
@@ -446,6 +448,8 @@ An accept with no `applied` record never reached Immich.
 The last answer for a photo is the one that stands.
 
 The migration takes in the applies and undos of the edit change journal, the accepted turns still waiting, and the dismissed suspects.
+A taken-in accept's `proposed` is the CLIP detector's last check before it, which the user may not have been shown.
+It is null where a change that landed since that check had cleared the proposal.
 Such a row has no `sha1`, orientation, or size, and a dismissal no `answer`, `edits`, or time of its own.
 A field such a row lacks is null or absent.
 

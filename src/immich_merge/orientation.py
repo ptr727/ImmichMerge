@@ -666,7 +666,7 @@ class Orientation:
         turns = _turn_items(items)
         taken, seen = self._open_items(turns, state.suspects(self._config_dir)) if turns else ([], {})
         if taken or self._admits_a_turn():
-            state.replace_bulk_turns(self._config_dir, taken, client, seen)
+            state.replace_bulk_turns(self._config_dir, taken, client, seen, turns)
         return self.turns()
 
     def _admits_a_turn(self) -> bool:
@@ -1266,7 +1266,7 @@ class Orientation:
             seen = _seen(session, [canonical] if canonical in admitted else [])
         if canonical not in admitted:
             raise SuspectError(422, f"{canonical} is {NOT_ADMITTED}")
-        added = state.flag_suspect(self._config_dir, canonical, "flag", client, seen[canonical])
+        added = state.flag_suspect(self._config_dir, canonical, "flag", client, seen.get(canonical))
         return {"asset_id": canonical, "added": added}
 
     def dismiss(
@@ -1310,6 +1310,7 @@ class Orientation:
             client,
             seen,
             answer,
+            len(ids) > 1,
         )
         moved = set(changed)
         return {
@@ -1321,16 +1322,15 @@ class Orientation:
 
 
 def _seen(session: SuspectSession, asset_ids: Sequence[str]) -> dict[str, Seen]:
-    """Each asset's identity and live edits, as a record of a decision about it holds them."""
+    """The identity and live edits of each asset the read finds, as a record of a decision about it holds them."""
     if not asset_ids:
         return {}
     edits = session.edits(asset_ids)
     photos = session.photos(asset_ids)
     return {
-        asset_id: Seen(
-            photos.get(asset_id, Photo()), edits.get(asset_id, []), edits_fingerprint(edits.get(asset_id, []))
-        )
+        asset_id: Seen(photos[asset_id], edits.get(asset_id, []), edits_fingerprint(edits.get(asset_id, [])))
         for asset_id in asset_ids
+        if asset_id in photos
     }
 
 

@@ -209,13 +209,18 @@ MIGRATIONS: list[str] = [
         WHERE k.asset_id = orientation_suspects.asset_id AND k.best_turn = orientation_suspects.proposed_turn
         ORDER BY k.checked_at DESC LIMIT 1
     ) WHERE source = 'clip' AND proposed_turn IS NOT NULL;
+    -- Each run's payload is read once, since reading it for each of its changes grows with the square of its size.
+    CREATE TEMP TABLE applied_items (run_id INTEGER, asset_id TEXT, turn INTEGER, PRIMARY KEY (run_id, asset_id));
+    INSERT OR IGNORE INTO applied_items
+    SELECT j.id, json_extract(i.value, '$.asset_id'), json_extract(i.value, '$.turn')
+    FROM merge_journal j, json_each(j.payload_json, '$.items') i WHERE j.kind = 'apply';
     INSERT INTO decisions (decided_at, kind, action, client, bulk, mode, run_id, detail_json)
     SELECT decided_at, 'turn', action, 'journal', bulk, mode, run_id, detail FROM (
         SELECT c.created_at AS decided_at, 0 AS step, c.id AS place, 'accept' AS action, NULL AS bulk,
             NULL AS mode, NULL AS run_id,
             json_object(
                 'asset_id', c.asset_id, 'sha1', NULL, 'exif_orientation', NULL, 'original_width', NULL,
-                'original_height', NULL, 'turn', json_extract(i.value, '$.turn'), 'edits', json(c.before_json),
+                'original_height', NULL, 'turn', i.turn, 'edits', json(c.before_json),
                 'proposed', json((
                     SELECT json_object(
                         'source', 'clip', 'turn', k.best_turn, 'confidence', k.confidence, 'edits_fingerprint', NULL,
@@ -226,12 +231,17 @@ MIGRATIONS: list[str] = [
                     )
                     FROM clip_checks k JOIN clip_classifiers f ON f.id = k.classifier_id
                     WHERE k.asset_id = c.asset_id AND k.best_turn <> 0 AND k.checked_at <= c.created_at
+                        -- A change landed since the check had cleared its proposal.
+                        AND NOT EXISTS (
+                            SELECT 1 FROM asset_edit_changes p
+                            WHERE p.asset_id = c.asset_id AND p.id < c.id AND p.mode = 'live'
+                                AND p.outcome IN ('verified', 'unknown', 'interrupted') AND p.created_at >= k.checked_at
+                        )
                     ORDER BY k.checked_at DESC LIMIT 1
                 ))
             ) AS detail
-        FROM asset_edit_changes c JOIN merge_journal j ON j.id = c.run_id
-        JOIN json_each(j.payload_json, '$.items') i ON json_extract(i.value, '$.asset_id') = c.asset_id
-        WHERE j.kind = 'apply' AND c.mode = 'live' AND c.outcome IN ('verified', 'unknown', 'interrupted')
+        FROM asset_edit_changes c JOIN applied_items i ON i.run_id = c.run_id AND i.asset_id = c.asset_id
+        WHERE c.mode = 'live' AND c.outcome IN ('verified', 'unknown', 'interrupted')
         UNION ALL
         SELECT c.created_at, 1, c.id, CASE WHEN c.undo_of IS NULL THEN 'applied' ELSE 'undone' END, NULL, c.mode,
             c.run_id,
@@ -263,6 +273,8 @@ MIGRATIONS: list[str] = [
             )
         FROM orientation_suspects s WHERE s.status = 'dismissed'
     ) ORDER BY decided_at, step, place;
+    DROP TABLE applied_items;
+    CREATE INDEX decisions_asset ON decisions (json_extract(detail_json, '$.asset_id'), id);
     """,
 ]
 
@@ -1015,16 +1027,23 @@ def _shown_detail(
     }
 
 
+def _last_answer(conn: sqlite3.Connection, asset_id: str) -> tuple[str, int | None, int | None, str | None] | None:
+    """The newest answer recorded of the photo, as its action, bulk, turn, and edit fingerprint, outcomes aside."""
+    row = conn.execute(
+        "SELECT action, bulk, json_extract(detail_json, '$.turn'), json_extract(detail_json, '$.edits_fingerprint') "
+        "FROM decisions WHERE json_extract(detail_json, '$.asset_id') = ? AND kind = 'turn' "
+        "AND action NOT IN ('applied', 'undone') ORDER BY id DESC LIMIT 1",
+        (asset_id,),
+    ).fetchone()
+    return None if row is None else tuple(row)
+
+
 def _flag_stands(conn: sqlite3.Connection, row: Suspect, seen: Seen) -> bool:
-    """Whether the row is as a flag left it and that flag is still the last thing recorded of the photo."""
+    """Whether the row is as a flag left it and that flag is still the photo's last answer."""
     if row.status != "pending" or _proposed(row) is not None:
         return False
-    last = conn.execute(
-        "SELECT action, json_extract(detail_json, '$.edits_fingerprint') FROM decisions "
-        "WHERE kind = 'turn' AND json_extract(detail_json, '$.asset_id') = ? ORDER BY id DESC LIMIT 1",
-        (row.asset_id,),
-    ).fetchone()
-    return last is not None and tuple(last) == ("flag", seen.edits_fingerprint)
+    last = _last_answer(conn, row.asset_id)
+    return last is not None and (last[0], last[3]) == ("flag", seen.edits_fingerprint)
 
 
 def flag_suspect(
@@ -1068,10 +1087,12 @@ def set_suspect_status(
     client: Client = "script",
     seen: Mapping[str, Seen] | None = None,
     answer: DismissAnswer = "upright",
+    bulk: bool | None = None,
 ) -> list[str]:
     """Set the stored status of each queued asset, in one transaction, and return those it changed, in order.
 
     An asset it changes loses its accepted turn, and is recorded as dismissed, with the answer, or restored.
+    `bulk` says whether the request named more than one photo, where None takes that from `asset_ids`.
     An asset in `blocked` is left as it is.
     So is one that a change journaled since `mark` is for, or one of its `partners`, since its status may be read
     before that change.
@@ -1091,7 +1112,7 @@ def set_suspect_status(
             if cursor.rowcount:
                 changed.append(asset_id)
                 conn.execute("DELETE FROM accepted_turns WHERE asset_id = ?", (asset_id,))
-        bulk = len(changed) > 1
+        bulk = len(set(asset_ids)) > 1 if bulk is None else bulk
         if status == "dismissed":
             records = [
                 Decision(
@@ -1171,17 +1192,15 @@ def accept_turn(
     """Store a turn the user accepted, replacing the asset's earlier one, and return False where it is not pending.
 
     The same turn accepted again keeps its place, and one a bulk accept took becomes the user's own.
-    It is recorded, unless the user's own accept of it already stands.
+    It is recorded, unless the turn is held and the photo's last answer is the user's own accept of it.
     """
     seen = seen or {}
     with _writing(config_dir) as conn:
-        held = conn.execute(f"SELECT bulk FROM accepted_turns WHERE {_TURN_MATCH}", _turn_key(item)).fetchone()
-        if held is not None:
-            conn.execute(
-                f"UPDATE accepted_turns SET bulk = 0, acceptances = acceptances + 1 WHERE {_TURN_MATCH}",
-                _turn_key(item),
-            )
-            if held[0]:
+        kept = conn.execute(
+            f"UPDATE accepted_turns SET bulk = 0, acceptances = acceptances + 1 WHERE {_TURN_MATCH}", _turn_key(item)
+        )
+        if kept.rowcount:
+            if _last_answer(conn, item.asset_id) != ("accept", 0, item.turn, item.edits_fingerprint):
                 record_decisions(conn, [_accepted(conn, item, client, seen, False)])
             return True
         conn.execute("DELETE FROM accepted_turns WHERE asset_id = ?", (item.asset_id,))
@@ -1192,15 +1211,22 @@ def accept_turn(
 
 
 def replace_bulk_turns(
-    config_dir: Path, items: Sequence[TurnItem], client: Client = "script", seen: Mapping[str, Seen] | None = None
+    config_dir: Path,
+    items: Sequence[TurnItem],
+    client: Client = "script",
+    seen: Mapping[str, Seen] | None = None,
+    named: Sequence[TurnItem] | None = None,
 ) -> None:
     """Replace the turns an earlier bulk accept took with these, in one transaction, leaving each of the user's own.
 
     One of the user's own named again counts as accepted again.
-    Each turn the bulk accept drops is recorded as taken back, then each one new to the set as accepted.
+    `named` holds every turn the request named, those the server found stale among them, and None takes `items`.
+    A turn the request no longer names is recorded as taken back where it is dropped.
+    Then each one new to the set, or no longer the photo's last answer, is recorded as accepted.
     """
     stamp = now()
     seen = seen or {}
+    wanted = {(item.asset_id, item.turn) for item in (items if named is None else named)}
     held = "SELECT asset_id, turn, edits_fingerprint FROM accepted_turns WHERE bulk = 1 ORDER BY id"
     with _writing(config_dir) as conn:
         before = [(str(row[0]), int(row[1]), str(row[2])) for row in conn.execute(held).fetchall()]
@@ -1213,10 +1239,15 @@ def replace_bulk_turns(
             f"{_INSERT_TURN} AND NOT EXISTS (SELECT 1 FROM accepted_turns WHERE asset_id = ?1)",
             [(*_turn_key(item), 1, stamp) for item in items],
         )
-        after = [(str(row[0]), int(row[1]), str(row[2])) for row in conn.execute(held).fetchall()]
-        kept, earlier = set(after), set(before)
-        records = [_taken_back(key[0], key[1], client, True) for key in before if key not in kept]
-        records += [_accepted(conn, TurnItem(*key), client, seen, True) for key in after if key not in earlier]
+        records = [_taken_back(key[0], key[1], client, True) for key in before if key[:2] not in wanted]
+        added = {(str(row[0]), int(row[1]), str(row[2])) for row in conn.execute(held).fetchall()} - set(before)
+        for item in items:
+            if conn.execute(f"SELECT 1 FROM accepted_turns WHERE {_TURN_MATCH}", _turn_key(item)).fetchone() is None:
+                continue
+            last = _last_answer(conn, item.asset_id)
+            stands = last is not None and (last[0], last[2], last[3]) == ("accept", item.turn, item.edits_fingerprint)
+            if _turn_key(item) in added or not stands:
+                records.append(_accepted(conn, item, client, seen, True))
         record_decisions(conn, records)
 
 
@@ -1228,7 +1259,7 @@ def remove_turns(config_dir: Path, asset_ids: Sequence[str], client: Client = "s
             "RETURNING id, asset_id, turn",
             (json.dumps(list(asset_ids)),),
         ).fetchall()
-        bulk = len(removed) > 1
+        bulk = len(set(asset_ids)) > 1
         record_decisions(conn, [_taken_back(str(row[1]), int(row[2]), client, bulk) for row in sorted(removed)])
         return len(removed)
 
