@@ -2994,3 +2994,35 @@ def test_a_field_a_later_merge_found_empty_is_settled_whatever_version_recorded_
     assert emptied_later([state.LaterMerge({"anchor_name": "N"}, {}), state.LaterMerge({}, {})]) == set()
     hid = {"anchor_update": {"status": "sent", "sent": {"hide": True}}}
     assert emptied_later([state.LaterMerge({"anchor": held}, hid)]) == {"hidden"}
+
+
+def test_an_undo_records_the_decision_and_its_end(undoer: Undoer) -> None:
+    merge, _ = undoer.merged()
+    before = state.list_decisions(undoer.tmp_path / "cfg", 0, 100)[1]
+    response = undoer.client.post(f"/api/merge/{merge['run_id']}/undo", json={}, headers={"ImmichMerge-Client": "page"})
+    document = wait_done(undoer.client, response.json()["run_id"])
+
+    found, _ = state.list_decisions(undoer.tmp_path / "cfg", before, 100)
+
+    shown = [(each["action"], each["client"], each["bulk"], each["mode"], each["run_id"]) for each in found]
+    run = document["journal_id"]
+    assert shown == [("undo_merge", "page", False, "live", run), ("ended", None, None, "live", run)]
+    assert found[0]["detail"] == {"anchor_id": undoer.anchor, "merge_id": merge["journal_id"]}
+    assert found[1]["detail"] == {"run_kind": "merge_undo", "outcome": document["outcome"], "not_landed": []}
+
+
+def test_an_undo_records_what_it_skipped_without_a_name(undoer: Undoer) -> None:
+    merge, sources = undoer.merged(1, 0)
+    for face in undoer.faces[sources[0]]:
+        undoer.library.face_person[face] = undoer.sources[-1]
+    undoer.undo(merge)
+    ended = state.list_decisions(undoer.tmp_path / "cfg", 0, 100)[0][-1]
+    assert ended["action"] == "ended"
+    assert ended["detail"]["not_landed"] != []
+    assert all(set(each) == {"id", "kind", "why"} for each in ended["detail"]["not_landed"])
+
+
+def test_a_refused_undo_records_nothing(undoer: Undoer) -> None:
+    before = state.list_decisions(undoer.tmp_path / "cfg", 0, 100)[1]
+    assert undoer.post_undo("999").status_code == 404
+    assert state.list_decisions(undoer.tmp_path / "cfg", 0, 100)[1] == before

@@ -376,6 +376,7 @@ Migration 7 adds the `dismissals` table.
 Migration 9 adds the Orientation tab's `accepted_turns` table (section 14, State and Routes), and an index on `dismissals` for the candidate's side of a pair.
 Migration 10 adds `acceptances` to `accepted_turns` (section 14, State and Routes).
 Migration 11 adds the `decisions` table (Decision Record below) and `detector_json` to `orientation_suspects`.
+Migration 12 takes the merges, undos, and dismissals made before it into `decisions`, and adds an index on its candidate.
 
 | Table | Columns |
 | --- | --- |
@@ -399,7 +400,7 @@ A dismissal is local state, so `dry_run`, the untested-version gate, and an acti
 
 `decisions` in `state.db` is an append-only record of review decisions, so that a later detector, model, or threshold can be scored against real answers.
 Nothing updates or deletes a row, and nothing sends one anywhere or writes one to the log.
-It holds turn decisions only, so `kind` is `turn`.
+`kind` is `turn` for a decision about turning a photo, and `person` for one about who a person or a face is.
 
 | Column | Meaning |
 | --- | --- |
@@ -407,10 +408,12 @@ It holds turn decisions only, so `kind` is `turn`.
 | `decided_at` | When it was decided, which for a row a migration took in is older than its order |
 | `kind`, `action` | What was decided. Python types limit them rather than a CHECK, since SQLite cannot change one |
 | `client` | `page`, `script`, `replay`, or `journal` for a row a migration took in, and null for an outcome |
-| `bulk` | Whether the request named more than one photo, and always for a bulk accept and what it drops. Null for an outcome |
-| `mode`, `run_id` | For an outcome, `live` or `dry_run` and the run's `merge_journal` row |
+| `bulk` | Whether the request named more than one photo, person, or face. Always for a bulk accept and what it drops, and for a clear of all dismissals. Null for an outcome |
+| `mode`, `run_id` | For an outcome, a merge, or its undo, `live` or `dry_run` and the run's `merge_journal` row |
 | `app_version` | The tool's version, null for a row taken in |
 | `detail_json` | The fields below |
+
+The actions of kind `turn`:
 
 | Action | When | `detail` |
 | --- | --- | --- |
@@ -453,6 +456,42 @@ It is null where a change that landed since that check had cleared the proposal.
 Such a row has no `sha1`, orientation, or size, and a dismissal no `answer`, `edits`, or time of its own.
 A waiting accepted turn keeps its `edits_fingerprint`, and its `edits` are null.
 A field such a row lacks is null or absent.
+
+The actions of kind `person`, where the pair is `anchor_id`, `candidate_kind` (`person` or `face`), and `candidate_id`:
+
+| Action | When | `detail` |
+| --- | --- | --- |
+| `merge` | A merge started, one record for each person and face it sends, a dry run included | The pair, `proposed` |
+| `not_same` | A candidate dismissed, unless that is already the pair's last answer and still stored | The pair, `proposed` |
+| `take_back` | A stored dismissal the user clears, one by one or all at once | The pair |
+| `undo_merge` | An undo of a merge started, a resumed one included | `anchor_id`, `merge_id` |
+| `ended` | The end of a merge or of its undo | `run_kind`, `outcome`, `not_landed` |
+
+No record of this kind holds a name.
+A person pair is the same pair either way round, and is recorded the way the request gave it.
+Clearing a pair stored both ways records one `take_back`.
+An id the merge does not attempt has no `merge` record, though it counts for `bulk`.
+
+`proposed` is `{distance, model, default_distance_cap, found_by, face, anchor_face}`.
+`face` and `anchor_face` are the closest pair of faces and `distance` is theirs, whether or not it is within a cap.
+They are computed again for the chosen items alone, as a merge deletes the person they belong to.
+Each holds `face_id`, the fields of its photo, its `box`, and the `image_width` and `image_height` the box is measured in.
+`model` is the face model Immich is set to, null without an admin key or where Immich refuses it the config.
+`default_distance_cap` is the tool's setting.
+`found_by` is what the request said, `{source, cap}`, with `source` `candidates` or `groups` and `cap` the distance shown, and null where it said nothing.
+`proposed` is null where the face store holds no face to compare, as for a dismissed id that is gone.
+
+The `merge` and `undo_merge` records are written in the transaction that adds the run's journal row, before the first call to Immich.
+The evidence is read before that, and a read that fails refuses the merge or the dismissal with 502.
+`ended` is written with the run's outcome, by the startup sweep for a run cut off by a restart.
+`not_landed` lists `{id, kind, why}` for each item the run does not know to have landed.
+`why` is `failed`, `unverified` for a call whose result could not be read, `not_attempted`, `skipped`, `in_flight`, or `unsent`.
+A merge record says what the user decided, so it stands where the run failed, and `ended` says which items did not follow.
+
+Migration 12 takes in every merge and undo of the journal and every stored dismissal, with `proposed` null.
+A dismissal cleared before it left nothing to take in.
+A taken-in face has `candidate_asset_id` too, the photo the journal holds for it.
+A run with no outcome gets no `ended` until the startup sweep closes it.
 
 ### Compatibility Rules
 
@@ -887,12 +926,12 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `GET /api/groups/status` | `{run, state, cap, method, assignment_generation, done, total, seconds, error, groups}`. `run` names the started run, and is null for a cached result. `state` is `idle`, `running`, `done`, `error`, or `cancelled`, `done` and `total` count face blocks, and `groups` is the group count once done. It answers while the store loads. |
 | `POST /api/groups/stop` | Body `{}`. Asks the run to stop at its next block and answers the status document, which a finished run answers unchanged. |
 | `GET /api/groups?cap=&method=` | The cached result for the settings, with the same `cap` default and limit, at the current assignment generation, else 404 with no result to show. The document holds `cap`, `method`, `assignment_generation`, `eligible_people`, `eligible_faces`, `links`, `seconds`, and `groups`. Each group has `target_id`, `total_faces`, `max_distance`, and `people`, each with `id`, `face_count`, and `face` (`id`, `asset_id`, `box`). |
-| `POST /api/dismissals` | Body `{anchor_id, kind, id}`, with `kind` `person` or `face`. Stores the dismissal, which is idempotent, and answers the entry. 422 for an empty id, an unknown kind, or an extra field. It never answers 404, since a stored pair may name a person that is gone. |
-| `POST /api/dismissals/clear` | The same body. Clears one dismissal, both orientations for a person, and answers the entry with `cleared`, the number of rows deleted. It is a POST rather than a DELETE with a body because the browser client sends JSON bodies on POST and PUT only. |
+| `POST /api/dismissals` | Body `{anchor_id, kind, id}`, with `kind` `person` or `face`, and the optional `found_by` of the decision record. Stores the dismissal, which is idempotent, and answers the entry. 422 for an empty id, an unknown kind, or an extra field. It never answers 404, since a stored pair may name a person that is gone. 502 where the evidence for the record cannot be read, and 503 until the store is ready. |
+| `POST /api/dismissals/clear` | Body `{anchor_id, kind, id}`. Clears one dismissal, both orientations for a person, and answers the entry with `cleared`, the number of rows deleted. It is a POST rather than a DELETE with a body because the browser client sends JSON bodies on POST and PUT only. |
 | `POST /api/dismissals/clear-all` | Body `{anchor_id}`. Clears every pair that hides something under the anchor, which includes the person pairs stored the other way round, and answers `{cleared}`. |
 | `GET /api/pipeline` | The pipeline document: `{checks, queues, queues_error, queues_url, steps}` (section 16). It answers while the store loads, and reports every failed read in the document. It reads the admin config and queues with the admin key, and starts nothing. `work=false` leaves out the orientation count |
 | `GET /api/assets/{id}/faces` | `{asset_id, photo_date, edited, edits_key, faces}`. `edited` says the verify views show the edited preview, which they do for any asset with an edit. `edits_key` is a fingerprint of the asset's edit list, empty for none. Each face has its box, image size, person id, name, and hidden flag. It has `box_edited` too, true for a box in the edited preview's space. And it has `view_box`, the box on the shown preview. That box is clipped to it and null where nothing is left. `view_width` and `view_height` give that preview's size (Images) |
-| `POST /api/merge` | Starts a merge run (Merge Flow). The body is the JSON model `{anchor_id, person_ids, face_ids}`, with the optional `name` and `hide` that name or hide the anchor afterwards. The answer is 202 with the run's state document. 422 for an invalid request, a name that is empty once stripped included. 422 too for a `name` when the anchor already has one or a person to be merged is named. 404 when the anchor is gone. 403 when a live request meets a key whose permissions Immich does not report, or an untested Immich version (Compatibility Rules item 6). 403 too when one with faces meets a key lacking `face.update`, and one with a `name` or `hide` a key lacking `person.update`. 409 while a run of any kind is active, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails. |
+| `POST /api/merge` | Starts a merge run (Merge Flow). The body is the JSON model `{anchor_id, person_ids, face_ids}`, with the optional `name` and `hide` that name or hide the anchor afterwards. It also takes the optional `found_by` of the decision record. The answer is 202 with the run's state document. 422 for an invalid request, a name that is empty once stripped included. 422 too for a `name` when the anchor already has one or a person to be merged is named. 404 when the anchor is gone. 403 when a live request meets a key whose permissions Immich does not report, or an untested Immich version (Compatibility Rules item 6). 403 too when one with faces meets a key lacking `face.update`, and one with a `name` or `hide` a key lacking `person.update`. 409 while a run of any kind is active, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails. 502 too where the evidence for the decision record cannot be read. |
 | `POST /api/merge/{run_id}/undo` | Body `{}`. Starts an undo of the live merge with that journal id (Undo Flow), and answers 202 with the undo run's state document, of kind `merge_undo`. 404 for an id that is not a merge, and 422 for a dry-run merge. 403 when a live undo meets an untested Immich version or a key whose permissions Immich does not report. 403 too for a key lacking `person.create`, `person.update`, `face.update`, or `person.delete`. 409 for an anchor that no longer exists or a merge that is already undone. 409 too for a resume that cannot tell whether an earlier create landed, with the ids to look at. 409 too for an active run of any kind, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails, as for a merge. |
 | `GET /api/merge/current` | The active run's state document, whatever its kind, or the held document while the face detection request holds the slot (section 14), else 404 |
 | `GET /api/merge/{run_id}` | A run's state document, of any kind, from memory for a run started since the process began and else from the journal. 404 for an unknown id. |
@@ -918,7 +957,8 @@ Production wiring uses `PostgresSource` once a database URL, an Immich URL, and 
 A script may rely on the routes one full pass needs, and on nothing else.
 They are the status, the settings, the store and its refresh, people, candidates, groups, dismissals, and the decision record.
 A merge, its undo, the run routes, and the Orientation tab's routes are the rest.
-A request that decides about a turn can name its sender in the `ImmichMerge-Client` header, `page`, `script`, or `replay`.
+A request that decides about a turn, a merge, its undo, or a dismissal can name its sender in the `ImmichMerge-Client` header.
+The sender is `page`, `script`, or `replay`.
 Without it the sender is `script`, and any other value answers 422. The pages send `page`.
 Every other route is internal and can change at any time.
 Those are `/healthz`, the pipeline, the face settings, an asset's faces, the `/img` routes, and the duplicate pair routes.
@@ -1396,7 +1436,7 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
    Confirming posts `/api/merge` with person candidates in `person_ids` and loose faces in `face_ids`.
    A refusal shows its detail in the dialog and leaves the selection intact, and a 409 offers "Show the running merge".
 2. **The mode is decided when the run starts.**
-   With `dry_run` set the run is a dry run and Immich is not asked anything.
+   With `dry_run` set the run is a dry run, and Immich is asked for nothing but the face model that the decision record holds.
    Otherwise the key's permissions are read from Immich at that moment.
    A key whose permissions Immich does not report is refused with 403 before anything is journaled, since whether it holds `person.merge` is unknown.
    The refusal's detail is the reason the confirmation dialog gives for the same state.
@@ -1416,6 +1456,7 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
    A person that no longer exists is not attempted with reason `gone`.
    A face that no longer exists is `gone`, and a face that now belongs to a person is `assigned_since`.
    Only the rest go into the journal and are sent.
+   What was proposed for each of those is read next, and the journal row and the decision records are written together (section 5, Decision Record).
    A request may also carry `name`, `hide`, or both.
    They name the anchor and hide it in Immich once the merge is done, as the groups view's "Merge and name" and "Merge and hide" do.
    The name is stripped, and a name that is empty after that answers 422.

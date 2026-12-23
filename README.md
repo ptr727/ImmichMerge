@@ -527,10 +527,16 @@ Skipped and changed answers are not in it.
 
 ## The Decision Record
 
-The tool keeps a record of each decision about turning a photo, so that a later detector or setting can be measured against your answers.
+The tool keeps a record of each decision about turning a photo or merging people.
+A later detector or setting can then be measured against your answers.
 It records each turn you accept or take back, each photo you dismiss, restore, or flag, and what each apply and undo came to.
-Each record holds what was proposed at the time, the photo's Immich id, its file's SHA-1, its EXIF orientation and size, and its edits.
-It holds no names, no search text of your own, no file paths, and no pictures.
+It also records each person and face you merge, and each merge you undo, dry runs included.
+A candidate you say is not the same person is recorded too, and so is taking that back.
+Each record of a turn holds what was proposed at the time and the photo's edits.
+It identifies the photo by its Immich id, its file's SHA-1, and its EXIF orientation and size.
+Each record of a merge or a "not the same person" holds the two closest faces, how far apart they are, and their photos in the same way.
+It also holds the face model where an admin key is set, and the distance the page was set to.
+The record holds no names, no search text of your own, no file paths, and no pictures.
 A photo of an external library has no SHA-1 in it.
 The record stays in `state.db` in the config directory, is never changed, and is sent nowhere.
 Decisions made before this record existed are taken in once, with what is known of them.
