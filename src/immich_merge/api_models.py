@@ -191,11 +191,13 @@ class StoreAnswer(TypedDict):
 
 
 class Person(TypedDict):
+    """A person. The `thumbnail_face_id` of one with no face in the store is null."""
+
     id: str
     name: str | None
     is_hidden: bool
     face_count: int
-    thumbnail_face_id: str
+    thumbnail_face_id: str | None
 
 
 class PeoplePage(TypedDict):

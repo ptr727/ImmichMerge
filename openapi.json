@@ -2465,6 +2465,7 @@
                 "type": "object"
             },
             "Person": {
+                "description": "A person. The `thumbnail_face_id` of one with no face in the store is null.",
                 "properties": {
                     "face_count": {
                         "title": "Face Count",
@@ -2490,8 +2491,15 @@
                         "title": "Name"
                     },
                     "thumbnail_face_id": {
-                        "title": "Thumbnail Face Id",
-                        "type": "string"
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Thumbnail Face Id"
                     }
                 },
                 "required": [

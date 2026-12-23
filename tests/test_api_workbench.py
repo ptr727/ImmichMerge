@@ -26,6 +26,7 @@ from immich_merge.face_store import (
     FaceSnapshot,
     FaceStore,
     FixtureSource,
+    PersonRecord,
 )
 from immich_merge.immich_client import ImmichClient
 from immich_merge.workbench import Searched, Workbench
@@ -124,6 +125,17 @@ def test_people_listing_search_and_paging(tmp_path: Path, corpus: Corpus) -> Non
     assert found["total"] >= 1
     assert all("person 2" in person["name"].lower() for person in found["people"])
     assert client.get(f"/api/people?q={first['id']}").json()["total"] == 1
+
+
+def test_a_person_with_no_face_in_the_store_has_no_thumbnail(tmp_path: Path, corpus: Corpus) -> None:
+    faceless = PersonRecord("00000009-0000-4000-8000-000000000001", None, False)
+    assignments = replace(corpus.assignments, people=[*corpus.assignments.people, faceless])
+    bench = Workbench(FixtureSource(corpus.faces, assignments))
+    assert bench.load().state == "ready"
+    client, _ = make_app(tmp_path, library_stub(corpus), bench)
+    response = client.get(f"/api/people/{faceless.id}")
+    assert response.status_code == 200
+    assert (response.json()["face_count"], response.json()["thumbnail_face_id"]) == (0, None)
 
 
 @pytest.mark.parametrize("limit", [0, 501, -1, "many"])
