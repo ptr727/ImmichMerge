@@ -163,7 +163,7 @@ describe("the confirmation text", () => {
 
 describe("the report words", () => {
   it("states each skip reason in plain words, falling back to the merge's reasons", () => {
-    expect(reasonText("moved_since")).toContain("moved to another person");
+    expect(reasonText("moved_since")).toContain("moved since the merge");
     expect(reasonText("unverifiable")).toContain("Could not be placed");
     expect(reasonText("run_ended")).toContain("run ended before any of its faces moved back");
     expect(reasonText("not_merged")).toContain("never merged");

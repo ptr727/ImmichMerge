@@ -1675,6 +1675,7 @@ Such a person is listed as `already_restored`.
   Where a face reached it, or may have, it is not created again.
   That would split the merged person or reverse the user's choice.
   Its faces still on the anchor stay there, with the reason `restored_person_gone`.
+  The report counts them, says why, and lists each one, so the user can reassign them in Immich.
   Where no face can have reached it, it is created again.
 - **A create that was never answered.**
   A crash, a 5xx answer, or a transport error can leave a person whose id is unknown.
@@ -1747,7 +1748,7 @@ Its output is generated at test time rather than committed.
   `tests/stub_server.py` serves it over real HTTP beside the app, for browser tests and manual review.
   Its `--host` option binds both servers, so a browser container on a Docker network can reach them.
   Its `--live` option starts the app with `dry_run` false.
-  `--merge-delay` slows each merge call and each edit write.
+  `--merge-delay` slows each merge call, each edit write, and each person an undo creates.
   `--merge-fail-positions` fails the people at the given 1-based positions of the candidate list of the first anchor in `/api/people`.
   That lets progress and partial-failure states be captured.
   It also seeds pairs of photos with chosen CLIP embeddings for the Duplicates page, one of them a crop on which the engines disagree.

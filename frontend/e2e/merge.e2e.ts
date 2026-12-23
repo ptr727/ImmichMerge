@@ -303,6 +303,50 @@ test.describe("merge flow on the live stub", () => {
     for (const id of ids) await expect(page.locator(`[data-candidate-id="${id}"]`)).toHaveCount(0);
   });
 
+  test("an undo that was stopped is resumed from the merge's report, and creates nobody twice", async ({ page }) => {
+    type Run = { state: string; undo_run_id: number | null; unfinished_undo_id: number | null };
+    type Undo = { outcome: string; restored: { old_id: string; new_id: string }[] };
+    const read = async <T,>(id: string | number): Promise<T> => (await (await fetch(`${MERGE}/api/merge/${id}`)).json()) as T;
+    const anchor = (await laterPeople(MERGE))[0].id;
+    const { people: chosen } = await choose(MERGE, anchor, 3, 0);
+    const started = await fetch(`${MERGE}/api/merge`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ anchor_id: anchor, person_ids: chosen.map((candidate) => candidate.id), face_ids: [] }),
+    });
+    expect(started.status).toBe(202);
+    const { run_id: runId } = (await started.json()) as { run_id: string };
+    await expect.poll(async () => (await read<Run>(runId)).state, { timeout: 30_000 }).toBe("done");
+
+    await page.goto(`${MERGE}/#/status`);
+    await page.getByTestId("recent-merges").getByRole("button").first().click();
+    await expect(page.getByTestId("undo-open")).toHaveText("Undo this merge");
+    await page.getByTestId("undo-open").click();
+    await page.getByRole("button", { name: "Undo merge" }).click();
+    await page.getByRole("button", { name: "Stop after this step" }).click();
+    await expect(page.getByTestId("undo-headline")).toHaveText("Undo was stopped before it finished", { timeout: 30_000 });
+    await expect(page.getByTestId("undo-left")).toBeVisible();
+    await page.getByRole("button", { name: "Close" }).click();
+
+    await expect(page.getByTestId("report-unfinished-undo")).toBeVisible();
+    const unfinished = (await read<Run>(runId)).unfinished_undo_id ?? 0;
+    const first = await read<Undo>(unfinished);
+    expect(first.restored.length).toBeLessThan(chosen.length);
+    await expect(page.getByTestId("undo-open")).toHaveText("Resume undo");
+    await page.getByTestId("undo-open").click();
+    await page.getByRole("button", { name: "Resume undo" }).click();
+    await expect(page.getByTestId("undo-headline")).toHaveText("Undo completed", { timeout: 30_000 });
+    await page.getByRole("button", { name: "Close" }).click();
+    await expect(page.getByTestId("report-undone")).toBeVisible();
+    await expect(page.getByTestId("undo-open")).toHaveCount(0);
+
+    const merge = await read<Run>(runId);
+    expect(merge.unfinished_undo_id).toBeNull();
+    const second = await read<Undo>(merge.undo_run_id ?? 0);
+    const restored = [...first.restored, ...second.restored].map((item) => item.old_id);
+    expect(restored.sort()).toEqual(chosen.map((candidate) => candidate.id).sort());
+  });
+
   test("a finished run opened from history shows each merged person's name and thumbnail", async ({ page }) => {
     // An unnamed person's candidates include its named identity, so the first unnamed anchor with a named candidate serves.
     let anchor = "";

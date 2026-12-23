@@ -86,8 +86,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=0.0,
         metavar="SECONDS",
         help=(
-            "seconds each stub merge call and each edit write takes, so a merge, apply, or undo run shows "
-            "progress for a while (default 0)"
+            "seconds each stub merge call, edit write, and person create takes, so a merge, apply, or undo run "
+            "shows progress for a while (default 0)"
         ),
     )
     parser.add_argument(
@@ -322,6 +322,8 @@ def make_handler(stub: StubImmich) -> type[BaseHTTPRequestHandler]:
             # An edit write takes the merge delay too, so an Orientation tab run is still running when a test looks.
             if self.command in ("PUT", "DELETE") and EDITS_PATH.fullmatch(self.path.split("?")[0]):
                 time.sleep(stub.merge_delay)
+            if (self.command, self.path) == ("POST", "/api/people"):
+                time.sleep(stub.merge_delay)
             request = httpx.Request(
                 self.command,
                 f"http://{self.headers.get('Host') or HOST}{self.path}",
@@ -342,7 +344,7 @@ def make_handler(stub: StubImmich) -> type[BaseHTTPRequestHandler]:
             self.end_headers()
             self.wfile.write(response.content)
 
-        do_GET = do_POST = do_PUT = do_DELETE = _serve  # noqa: N815
+        do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _serve  # noqa: N815
 
         def log_message(self, format: str, *args: object) -> None:
             pass

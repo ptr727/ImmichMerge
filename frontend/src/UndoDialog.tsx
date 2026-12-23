@@ -15,6 +15,7 @@ import {
   flightText,
   isResumable,
   isUndoRunning,
+  leftOnTarget,
   leftToResume,
   limitsText,
   reasonText,
@@ -191,6 +192,7 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
     (run.failed.some((item) => item.id === "holding" && item.kind === "holding" && isUnverified(item.error)) ||
       (run.in_flight ?? []).some((item) => item.id === "holding" && item.kind === "holding"));
   const resent = run.faces_resent ?? 0;
+  const orphans = leftOnTarget(run);
   return (
     <Modal
       title="Undo report"
@@ -229,6 +231,11 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
       {leftToResume(run) && (
         <p data-testid="undo-left" className="rounded bg-warn-bg px-3 py-2 text-warn-fg">
           This undo left something to restore. Unless a later undo finished it, the report of merge {run.merge_id} offers to undo the rest.
+        </p>
+      )}
+      {orphans > 0 && (
+        <p data-testid="undo-left-on-target" className="rounded bg-warn-bg px-3 py-2 text-warn-fg">
+          {plural(orphans, "face was", "faces were")} left on {anchorName}. The person an earlier undo recreated for {orphans === 1 ? "it" : "them"} was deleted or merged since, so this undo did not create another. Each face is listed under Left as they are. To move {orphans === 1 ? "it" : "them"}, reassign {orphans === 1 ? "it" : "them"} in Immich.
         </p>
       )}
       {resent > 0 && (

@@ -9,6 +9,8 @@ export function isUndoable(run: MergeRun): boolean {
 
 export const isResumable = (run: MergeRun): boolean => isUndoable(run) && (run.unfinished_undo_id ?? null) !== null;
 
+export const leftOnTarget = (run: UndoRun): number => run.skipped.filter((item) => item.kind === "face" && item.reason === "restored_person_gone").length;
+
 const REPEATABLE_KINDS = ["holding", "anchor", "feature_face"];
 
 export function leftToResume(run: UndoRun): boolean {
@@ -71,12 +73,12 @@ export function scopeText(scope: UndoScope): string {
 
 const REASONS: Record<string, string> = {
   not_merged: "Was never merged, so it is where it was",
-  moved_since: "Was moved to another person or unassigned since the merge, so it was left alone",
+  moved_since: "Was moved since the merge, so it was left where it is",
   unverifiable: "Could not be placed in Immich, so it was left alone",
   nothing_to_restore: "None of its faces are still on the anchor",
   run_ended: "The run ended before any of its faces moved back",
   already_restored: "An earlier undo already restored it",
-  restored_person_gone: "The person an earlier undo recreated was deleted or merged since, so the rest was left on the target",
+  restored_person_gone: "The person an earlier undo recreated was deleted or merged since, so its faces still on the target were left there",
   gone: "No longer exists",
 };
 

@@ -214,13 +214,18 @@ describe("UndoDialog", () => {
       resumes: [3],
       faces_resent: 2,
       restored: [{ ...done.restored[0], resumed: true, feature_face: "changed_since" }],
-      skipped: [{ id: "bbbbbbbb-2", kind: "person", name: "Bo", reason: "restored_person_gone" }],
+      skipped: [
+        { id: "bbbbbbbb-2", kind: "person", name: "Bo", reason: "restored_person_gone" },
+        { id: "face-7", kind: "face", person_id: "bbbbbbbb-2", reason: "restored_person_gone" },
+      ],
     };
     render(<UndoDialog merge={null} initialRun={resumed} onClose={vi.fn()} />);
     expect(screen.getByTestId("undo-left").textContent).toContain("the report of merge 4 offers to undo the rest");
     expect(screen.getByTestId("undo-resent").textContent).toContain("2 faces were on the way when the earlier undo ended");
     expect(screen.getByTestId("undo-restored").textContent).toContain("recreated by an earlier undo, 6 faces, feature face kept");
     expect(screen.getByTestId("undo-skipped").textContent).toContain("was deleted or merged since");
+    expect(screen.getByTestId("undo-skipped").querySelector('[data-item-id="face-7"]')?.textContent).toContain("still on the target were left there");
+    expect(screen.getByTestId("undo-left-on-target").textContent).toContain("1 face was left on");
   });
 
   it("renders nothing without a merge or a run", () => {
@@ -277,7 +282,7 @@ describe("UndoDialog", () => {
     expect(screen.getByTestId("undo-holding").textContent).toContain("hhhhhhhh-1");
     expect(screen.getByTestId("undo-holding").textContent).toContain("3 faces");
     const skipped = screen.getByTestId("undo-skipped").textContent ?? "";
-    expect(skipped).toContain("moved to another person or unassigned since the merge");
+    expect(skipped).toContain("Was moved since the merge, so it was left where it is");
     expect(skipped).toContain("of aaaa-1");
     expect(skipped).toContain("Grace Example");
     expect(skipped).toContain("None of its faces are still on the anchor. It was not recreated.");
