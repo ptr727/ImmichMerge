@@ -268,10 +268,11 @@ def test_stop_cancels_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
     release = threading.Event()
     hold_runs(monkeypatch, release)
     grouper = Grouper()
-    grouper.start(0.2, "majority", 0, chain)
+    started = grouper.start(0.2, "majority", 0, chain).run
     assert grouper.stop().state == "running"
     release.set()
     wait_for(lambda: grouper.status().state == "cancelled", what="the stopped run")
+    assert grouper.status().run == started
     assert grouper.cached(0.2, "majority", 0) is None
 
 
@@ -291,6 +292,7 @@ def test_endpoints(tmp_path: Path, corpus: Corpus) -> None:
     wait_for(lambda: client.get("/api/groups/status").json()["state"] == "done", what="the grouping run")
     status = client.get("/api/groups/status").json()
     assert set(status) == {
+        "run",
         "state",
         "cap",
         "method",
@@ -473,12 +475,14 @@ def test_a_start_right_after_a_stop_launches_a_new_run(monkeypatch: pytest.Monke
     release = threading.Event()
     hold_runs(monkeypatch, release)
     grouper = Grouper()
-    grouper.start(0.2, "majority", 0, chain)
-    grouper.stop()
+    first = grouper.start(0.2, "majority", 0, chain).run
+    assert grouper.stop().run == first
     assert grouper.status().state == "running"
-    grouper.start(0.2, "majority", 0, chain)
+    second = grouper.start(0.2, "majority", 0, chain).run
+    assert first is not None and second is not None and first != second
     release.set()
     wait_for(lambda: grouper.status().state == "done", what="the new run")
+    assert grouper.status().run == second
     assert grouper.cached(0.2, "majority", 0) is not None
 
 

@@ -9,7 +9,7 @@ import { formatCount, plural } from "./merge";
 import { buttonClass } from "./Modal";
 import StorePanel from "./StorePanel";
 import type { Candidate, GroupingResult, GroupingStatus, MergeRun, PersonGroup, Status } from "./types";
-import { useScanPoll } from "./useScanPoll";
+import { useScanRun } from "./useScanPoll";
 
 const SHOWN_STEP = 100;
 const NO_LOOKUP: ReadonlyMap<string, Candidate> = new Map();
@@ -39,21 +39,18 @@ interface GroupsProps {
 
 function Groups({ status, refresh, memory, change }: GroupsProps) {
   const [chosenCap, setChosenCap] = useState<number | null>(null);
-  const [stopAsked, setStopAsked] = useState(false);
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [shown, setShown] = useState(SHOWN_STEP);
   const [opening, setOpening] = useState<string | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
   const [open, setOpen] = useState<PersonGroup | null>(null);
   const [report, setReport] = useState<MergeRun | null>(null);
-  const { data: doc, error: pollError, actionError, acting, act } = useScanPoll<GroupingStatus>({
+  const { data: doc, error: pollError, actionError, running, starting, stopping, start, stop } = useScanRun<GroupingStatus>({
     read: readGroupingStatus,
-    isRunning: (next) => next.state === "running",
-    ended: (before, next) => before.state === "running" && next.state !== "running",
-    onChanged: () => undefined,
+    stop: stopGrouping,
+    stopLabel: "Stopping the grouping",
   });
 
-  const running = doc?.state === "running";
   const doneCap = doc?.state === "done" ? doc.cap : null;
   useEffect(() => {
     if (doneCap !== null) change((previous) => (previous.cap === doneCap ? previous : { ...previous, cap: doneCap }));
@@ -102,20 +99,13 @@ function Groups({ status, refresh, memory, change }: GroupsProps) {
   const result = current?.result ?? null;
   const loading = key !== null && current === null;
 
-  const start = (at: number) => {
-    setStopAsked(false);
+  const startAt = (at: number) => {
     setOpening(null);
     setOpenError(null);
     setShown(SHOWN_STEP);
     setChosenCap(at);
-    void act(() => startGrouping(at), "Starting the grouping", true);
+    start(() => startGrouping(at), "Starting the grouping");
   };
-  const stop = () => {
-    setStopAsked(true);
-    void act(stopGrouping, "Stopping the grouping", false);
-  };
-  const stopping = running && stopAsked;
-  const starting = acting && !stopAsked;
 
   const reread = () => {
     void refresh().then(() => {
@@ -167,7 +157,7 @@ function Groups({ status, refresh, memory, change }: GroupsProps) {
                     ? "A grouping is already running"
                     : "Find the unnamed people who resemble each other at this distance cap. It reads the face store and changes nothing in Immich, so dry run does not apply."
               }
-              onClick={() => start(cap)}
+              onClick={() => startAt(cap)}
             >
               Group
             </button>
@@ -253,7 +243,7 @@ function Groups({ status, refresh, memory, change }: GroupsProps) {
                 className={buttonClass}
                 disabled={starting}
                 title={starting ? "A grouping is being started" : `Find the groups again at the same distance cap, ${(knownCap ?? cap).toFixed(2)}`}
-                onClick={() => start(knownCap ?? cap)}
+                onClick={() => startAt(knownCap ?? cap)}
               >
                 Group again
               </button>

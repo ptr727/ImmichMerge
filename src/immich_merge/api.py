@@ -624,6 +624,7 @@ def _asset_face_json(face: AssetFace, edit: AssetEdit | None) -> dict[str, Any]:
 
 def _grouping_status_json(status: GroupingStatus) -> dict[str, Any]:
     return {
+        "run": status.run,
         "state": status.state,
         "cap": status.cap,
         "method": status.method,
