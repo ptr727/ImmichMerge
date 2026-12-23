@@ -1633,6 +1633,8 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    While a later merge that hid the anchor or was asked to is not undone, the flag stays, with the status `later_merge`.
    So undo such merges newest first to get the anchor back.
    Undoing the older one first leaves the anchor hidden, since the newer one sent no flag to reverse.
+   If none of the newer merge's faces are left to move, its undo writes nothing and never counts as finished.
+   The older undo then keeps reporting `later_merge`, and the user unhides the anchor in Immich.
    The report's `hidden` status uses the same words as the others.
    A merge copies only the first merged person's name, and the first birth date, onto an anchor that has none.
    The undo therefore clears the anchor's name or birth date only in one case.
@@ -1695,7 +1697,8 @@ Such a person is listed as `already_restored`.
   The resume looks among the people made since then that no undo run, of this merge or another, has journaled.
   It takes the one that holds no face and has every field the create sent.
   With no match the create never landed, or Immich deleted the empty person since, and the person is created.
-  Merged people with equal fields send equal creates, so any match does for each of them, and none is taken twice.
+  Merged people with equal fields send equal creates, so several people can match, and none is taken twice.
+  Each takes the oldest match left, so a create lost in an older run does not take the person a newer run made.
   More matches than there are such creates answer 409 with their ids, and the user deletes them in Immich and resumes.
   A new person of the same name that holds some of the merged person's faces answers 409 too.
   Someone moved them there by hand, so the user moves them back to the anchor and resumes.
@@ -1714,9 +1717,11 @@ Such a person is listed as `already_restored`.
   A run sends one group at a time, so this is at most one group of 50 faces for each run.
   One of these faces that is on the anchor now never landed, or landed and was put back by hand.
   The faces go out one at a time and in order.
-  So a later face found on the new person shows that the earlier ones landed.
+  So a later face of a group found on the new person shows that the earlier ones of that group landed.
   Those are left where they are.
   The rest are sent again, and the report says how many.
+  The groups of several runs that were cut off are kept apart, since a face of one proves nothing about another.
+  A face stays in doubt until a run records it or sends it again.
   So a face of that group that someone put back by hand can move again.
   Nothing in Immich or the journal tells the two cases apart.
 - **A holding person that was left.**

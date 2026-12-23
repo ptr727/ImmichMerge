@@ -2300,9 +2300,9 @@ def alike(undoer: Undoer, name: str | None) -> list[str]:
 
 
 @pytest.mark.parametrize("name", ["Same Name", None])
-@pytest.mark.parametrize("landed", [False, True])
+@pytest.mark.parametrize(("landed", "newest_first"), [(False, False), (True, False), (True, True)])
 def test_two_lost_creates_with_equal_fields_never_share_one_person(
-    undoer: Undoer, name: str | None, landed: bool
+    undoer: Undoer, name: str | None, landed: bool, newest_first: bool
 ) -> None:
     library = undoer.library
     sources = alike(undoer, name)
@@ -2316,6 +2316,9 @@ def test_two_lost_creates_with_equal_fields_never_share_one_person(
     assert second["in_flight"][0]["id"] == sources[1]
     made = set(library.people) - known
     assert len(made) == (2 if landed else 1)
+    if newest_first:
+        oldest = next(person for person in library.people if person in made)
+        library.people[oldest] = library.people.pop(oldest)
     for face in undoer.faces[sources[0]]:
         library.face_person[face] = undoer.anchor
     document = undoer.undo(merge)
@@ -2918,22 +2921,68 @@ PERSON_MERGED: Doc = {"merged": [{"id": "old", "kind": "person"}]}
 
 def test_a_recreated_person_that_is_gone_is_made_again_only_where_no_face_reached_it() -> None:
     bench = FakeBench(view_of(("a", "b")))
-    for empty in (EarlierPerson("new"), EarlierPerson("new", unsure=("a", "b"))):
+    in_flight = (("a", "b"),)
+    for empty in (EarlierPerson("new"), EarlierPerson("new", unsure=in_flight)):
         plan = classify(2, PERSON_PAYLOAD, PERSON_MERGED, bench, "anchor", Earlier((1,), {"old": empty}))
         assert [(person.new_id, person.faces) for person in plan.people] == [(None, ("a", "b"))]
-        assert plan.resent == set(empty.unsure)
+        assert plan.resent == {face for group in empty.unsure for face in group}
     absorbed = state.LaterMerge(
         {"people": [{"id": "new", "face_ids": ["a"]}]}, {"merged": [{"id": "new", "kind": "person"}]}
     )
     one_left = FakeBench(view_of(("b",)))
     for used, seen, later in (
         (EarlierPerson("new", frozenset({"a"})), bench, []),
-        (EarlierPerson("new", unsure=("a", "b")), one_left, []),
-        (EarlierPerson("new", unsure=("a", "b")), bench, [absorbed]),
+        (EarlierPerson("new", unsure=in_flight), one_left, []),
+        (EarlierPerson("new", unsure=in_flight), bench, [absorbed]),
     ):
         plan = classify(2, PERSON_PAYLOAD, PERSON_MERGED, seen, "anchor", Earlier((1,), {"old": used}), later)
         assert plan.people == ()
         assert plan.skipped_people == (("old", "P", "restored_person_gone"),)
+
+
+def test_a_face_that_landed_proves_only_the_faces_before_it_in_its_own_group() -> None:
+    payload = {"payload_version": 2, "people": [{"id": "old", "face_ids": ["a", "b", "c", "d"]}]}
+    bench = FakeBench(view_of(("a", "b", "c"), new=("d",)))
+    for groups, left in (((("a", "b"), ("c", "d")), ("a", "b")), ((("a", "b", "c", "d"),), ())):
+        earlier = Earlier((1, 2), {"old": EarlierPerson("new", unsure=groups)})
+        plan = classify(2, payload, PERSON_MERGED, bench, "anchor", earlier)
+        assert tuple(face for person in plan.people for face in person.faces) == left
+        assert plan.resent == set(left)
+
+
+def test_a_person_merged_away_after_two_cut_offs_is_not_made_again(undoer: Undoer) -> None:
+    library = undoer.library
+    merge, sources = undoer.merged(1, 0)
+    faces = undoer.faces[sources[0]]
+    first = killed(undoer, merge, moves_face, landed=True)
+    new_id = first["restored"][0]["new_id"]
+    assert first["restored"][0]["face_ids"] == [] and undoer.faces_of(new_id) == faces[:1]
+    second = killed(undoer, merge, moves_face, landed=False)
+    assert [item["id"] for item in second["in_flight"]] == faces[1:]
+    other = other_person(undoer, *sources)
+    library.face_person[faces[0]] = other
+    del library.people[new_id]
+    known = set(library.people)
+    document = undoer.undo(merge)
+    assert document["restored"] == [] and set(library.people) == known
+    reasons = {item["id"]: item["reason"] for item in document["skipped"]}
+    assert reasons[sources[0]] == "restored_person_gone"
+    assert library.face_person[faces[0]] == other
+
+
+def test_loose_faces_released_unrecorded_stay_released_after_a_second_cut_off(undoer: Undoer) -> None:
+    library = undoer.library
+    loose = undoer.loose[:3]
+    merge = undoer.run([], loose)
+    killed(undoer, merge, nth(moves_face, 2), landed=True)
+    del library.people[holding_id(undoer)]
+    for face in loose[:2]:
+        library.face_person[face] = None
+    second = killed(undoer, merge, moves_face, landed=False)
+    assert [item["id"] for item in second["in_flight"]] == loose[2:]
+    document = undoer.undo(merge)
+    assert (document["outcome"], document["skipped"]) == ("completed", [])
+    assert all(library.face_person[face] is None for face in loose)
 
 
 def test_a_field_a_later_merge_found_empty_is_settled_whatever_version_recorded_it() -> None:
