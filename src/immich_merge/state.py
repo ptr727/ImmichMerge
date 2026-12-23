@@ -2,12 +2,14 @@
 
 import json
 import sqlite3
-from collections.abc import Callable, Collection, Mapping, Sequence
-from contextlib import closing
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Generator, Mapping, Sequence
+from contextlib import closing, contextmanager
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
+
+from immich_merge import get_version
 
 MIGRATIONS: list[str] = [
     """
@@ -180,6 +182,100 @@ MIGRATIONS: list[str] = [
     """,
     """
     ALTER TABLE accepted_turns ADD COLUMN acceptances INTEGER NOT NULL DEFAULT 1;
+    """,
+    # The record of review decisions, which nothing updates or deletes (section 5, Decision Record).
+    # `kind` and `action` have no CHECK, since SQLite cannot change one later, and Python's types limit them.
+    # The turn decisions and turn outcomes made before this migration are taken in once, with null for what they lack.
+    """
+    CREATE TABLE decisions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        decided_at TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        action TEXT NOT NULL,
+        client TEXT CHECK (client IN ('page', 'script', 'replay', 'journal')),
+        bulk INTEGER CHECK (bulk IN (0, 1)),
+        mode TEXT CHECK (mode IN ('live', 'dry_run')),
+        run_id INTEGER REFERENCES merge_journal (id),
+        app_version TEXT,
+        detail_json TEXT NOT NULL CHECK (json_valid(detail_json))
+    );
+    ALTER TABLE orientation_suspects ADD COLUMN detector_json TEXT;
+    UPDATE orientation_suspects SET detector_json = (
+        SELECT json_object(
+            'name', 'clip', 'classifier_id', c.id, 'model', c.model_name, 'version', c.immich_version,
+            'holdout_accuracy', c.holdout_accuracy
+        )
+        FROM clip_checks k JOIN clip_classifiers c ON c.id = k.classifier_id
+        WHERE k.asset_id = orientation_suspects.asset_id AND k.best_turn = orientation_suspects.proposed_turn
+        ORDER BY k.checked_at DESC LIMIT 1
+    ) WHERE source = 'clip' AND proposed_turn IS NOT NULL;
+    -- Each run's payload is read once, since reading it for each of its changes grows with the square of its size.
+    CREATE TEMP TABLE applied_items (run_id INTEGER, asset_id TEXT, turn INTEGER, PRIMARY KEY (run_id, asset_id));
+    INSERT OR IGNORE INTO applied_items
+    SELECT j.id, json_extract(i.value, '$.asset_id'), json_extract(i.value, '$.turn')
+    FROM merge_journal j, json_each(j.payload_json, '$.items') i WHERE j.kind = 'apply';
+    INSERT INTO decisions (decided_at, kind, action, client, bulk, mode, run_id, detail_json)
+    SELECT decided_at, 'turn', action, 'journal', bulk, mode, run_id, detail FROM (
+        SELECT c.created_at AS decided_at, 0 AS step, c.id AS place, 'accept' AS action, NULL AS bulk,
+            NULL AS mode, NULL AS run_id,
+            json_object(
+                'asset_id', c.asset_id, 'sha1', NULL, 'exif_orientation', NULL, 'original_width', NULL,
+                'original_height', NULL, 'turn', i.turn, 'edits', json(c.before_json),
+                'proposed', json((
+                    SELECT json_object(
+                        'source', 'clip', 'turn', k.best_turn, 'confidence', k.confidence, 'edits_fingerprint', NULL,
+                        'detector', json_object(
+                            'name', 'clip', 'classifier_id', f.id, 'model', f.model_name, 'version', f.immich_version,
+                            'holdout_accuracy', f.holdout_accuracy
+                        )
+                    )
+                    FROM clip_checks k JOIN clip_classifiers f ON f.id = k.classifier_id
+                    WHERE k.asset_id = c.asset_id AND k.best_turn <> 0 AND k.checked_at <= c.created_at
+                        -- A change landed since the check had cleared its proposal.
+                        AND NOT EXISTS (
+                            SELECT 1 FROM asset_edit_changes p
+                            WHERE p.asset_id = c.asset_id AND p.id < c.id AND p.mode = 'live'
+                                AND p.outcome IN ('verified', 'unknown', 'interrupted') AND p.created_at >= k.checked_at
+                        )
+                    ORDER BY k.checked_at DESC LIMIT 1
+                ))
+            ) AS detail
+        FROM asset_edit_changes c JOIN applied_items i ON i.run_id = c.run_id AND i.asset_id = c.asset_id
+        WHERE c.mode = 'live' AND c.outcome IN ('verified', 'unknown', 'interrupted')
+        UNION ALL
+        SELECT c.created_at, 1, c.id, CASE WHEN c.undo_of IS NULL THEN 'applied' ELSE 'undone' END, NULL, c.mode,
+            c.run_id,
+            json_object(
+                'asset_id', c.asset_id, 'change_id', c.id, 'undoes_change_id', c.undo_of,
+                'before', json(c.before_json), 'after', json(c.after_json), 'outcome', c.outcome
+            )
+        FROM asset_edit_changes c WHERE c.outcome <> 'sent'
+        UNION ALL
+        SELECT a.accepted_at, 2, a.id, 'accept', a.bulk, NULL, NULL,
+            json_object(
+                'asset_id', a.asset_id, 'sha1', NULL, 'exif_orientation', NULL, 'original_width', NULL,
+                'original_height', NULL, 'turn', a.turn, 'edits', NULL,
+                'edits_fingerprint', a.edits_fingerprint, 'proposed',
+                CASE WHEN s.proposed_turn IS NOT NULL THEN json_object(
+                    'source', s.source, 'turn', s.proposed_turn, 'confidence', s.confidence,
+                    'edits_fingerprint', s.proposal_fingerprint, 'detector', json(s.detector_json)
+                ) END
+            )
+        FROM accepted_turns a JOIN orientation_suspects s ON s.asset_id = a.asset_id
+        UNION ALL
+        SELECT s.updated_at, 3, s.rowid, 'dismiss', NULL, NULL, NULL,
+            json_object(
+                'asset_id', s.asset_id, 'sha1', NULL, 'exif_orientation', NULL, 'original_width', NULL,
+                'original_height', NULL, 'answer', NULL, 'edits', NULL, 'proposed',
+                CASE WHEN s.proposed_turn IS NOT NULL THEN json_object(
+                    'source', s.source, 'turn', s.proposed_turn, 'confidence', s.confidence,
+                    'edits_fingerprint', s.proposal_fingerprint, 'detector', json(s.detector_json)
+                ) END
+            )
+        FROM orientation_suspects s WHERE s.status = 'dismissed'
+    ) ORDER BY decided_at, step, place;
+    DROP TABLE applied_items;
+    CREATE INDEX decisions_asset ON decisions (json_extract(detail_json, '$.asset_id'), id);
     """,
 ]
 
@@ -573,6 +669,108 @@ def payload_people(payload: dict[str, Any] | None) -> list[dict[str, Any]]:
     return [person_summary(person["id"], person["name"], person["feature_face_id"]) for person in people]
 
 
+Client = Literal["page", "script", "replay"]
+"""Who sends a deciding request. The record also holds `journal`, for what a migration took in."""
+
+DismissAnswer = Literal["upright", "unclear"]
+"""What a dismissal says of the photo: that it is already the right way up, or that it has no clear way up."""
+
+DecisionKind = Literal["turn"]
+DecisionAction = Literal["accept", "take_back", "dismiss", "restore", "flag", "applied", "undone"]
+
+
+@dataclass(frozen=True)
+class Photo:
+    """What identifies a photo's original file in the record of a decision, each None where Immich has no value.
+
+    `sha1` is the file's SHA-1 in lowercase hex. The size is the original's, before its EXIF orientation.
+    """
+
+    sha1: str | None = None
+    exif_orientation: int | None = None
+    original_width: int | None = None
+    original_height: int | None = None
+
+
+@dataclass(frozen=True)
+class Seen:
+    """A photo as it was read just before a decision about it: its identity, and the edits it had."""
+
+    photo: Photo = Photo()
+    edits: list[dict[str, Any]] | None = None
+    edits_fingerprint: str | None = None
+
+
+@dataclass(frozen=True)
+class Decision:
+    """One record to add: a user's decision, or with no client its outcome for one photo."""
+
+    kind: DecisionKind
+    action: DecisionAction
+    detail: Mapping[str, Any]
+    client: Client | None = None
+    bulk: bool | None = None
+    mode: str | None = None
+    run_id: int | None = None
+
+
+def record_decisions(conn: sqlite3.Connection, decisions: Sequence[Decision]) -> None:
+    """Add each decision to the record, in the caller's write transaction, so neither exists without the other."""
+    stamp = now()
+    version = get_version()
+    conn.executemany(
+        "INSERT INTO decisions (decided_at, kind, action, client, bulk, mode, run_id, app_version, detail_json) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            (stamp, d.kind, d.action, d.client, d.bulk, d.mode, d.run_id, version, json.dumps(d.detail))
+            for d in decisions
+        ],
+    )
+
+
+def list_decisions(config_dir: Path, after: int, limit: int) -> tuple[list[dict[str, Any]], int]:
+    """Up to `limit` records with an id above `after`, oldest first, and the newest id of all, 0 for an empty record."""
+    with closing(open_state(config_dir)) as conn:
+        conn.isolation_level = None
+        conn.execute("BEGIN")
+        rows = conn.execute(
+            "SELECT id, decided_at, kind, action, client, bulk, mode, run_id, app_version, detail_json "
+            "FROM decisions WHERE id > ? ORDER BY id LIMIT ?",
+            (after, limit),
+        ).fetchall()
+        newest = conn.execute("SELECT coalesce(max(id), 0) FROM decisions").fetchone()
+        conn.execute("COMMIT")
+    found = [
+        {
+            "id": row[0],
+            "decided_at": row[1],
+            "kind": row[2],
+            "action": row[3],
+            "client": row[4],
+            "bulk": None if row[5] is None else bool(row[5]),
+            "mode": row[6],
+            "run_id": row[7],
+            "app_version": row[8],
+            "detail": json.loads(row[9]),
+        }
+        for row in rows
+    ]
+    return found, int(newest[0])
+
+
+@contextmanager
+def _writing(config_dir: Path) -> Generator[sqlite3.Connection]:
+    """A connection in one write transaction from its first read, so a record holds what the write replaced."""
+    with closing(open_state(config_dir)) as conn:
+        _begin(conn)
+        try:
+            yield conn
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+
+
 LANDED_OUTCOMES = ("verified", "unknown", "interrupted")
 
 
@@ -582,6 +780,7 @@ class Suspect:
 
     `proposal_fingerprint` is the fingerprint of the edits its proposed turn was computed against.
     It is None where the row has no proposed turn, or one whose source does not record the edits.
+    `detector_json` says which detector the row's source and turn came from, None where that was not recorded.
     """
 
     asset_id: str
@@ -593,6 +792,7 @@ class Suspect:
     created_at: str
     updated_at: str
     proposal_fingerprint: str | None = None
+    detector_json: str | None = None
 
 
 @dataclass(frozen=True)
@@ -602,6 +802,7 @@ class Proposal:
     `edits_fingerprint` is that of the asset's edits, read before the CLIP scan fetched the picture it judged.
     Only that scan gives one, since its proposals are the only ones bulk accept takes.
     So an edit made after that read leaves the fingerprint behind rather than matching a turn it does not fit.
+    `detector` names what proposed it, stored with the row, since retraining deletes a classifier.
     """
 
     asset_id: str
@@ -610,6 +811,7 @@ class Proposal:
     proposed_turn: int | None = None
     confidence: float | None = None
     edits_fingerprint: str | None = None
+    detector: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -634,7 +836,8 @@ class AddCounts:
 
 
 _SUSPECT_COLUMNS = (
-    "asset_id, source, pair_asset_id, proposed_turn, confidence, status, created_at, updated_at, proposal_fingerprint"
+    "asset_id, source, pair_asset_id, proposed_turn, confidence, status, created_at, updated_at, "
+    "proposal_fingerprint, detector_json"
 )
 
 
@@ -746,12 +949,13 @@ def _add_one(conn: sqlite3.Connection, proposal: Proposal, blocked: set[str], st
     """Apply one proposal and say whether its row was added, updated, or kept."""
     if proposal.asset_id in blocked:
         return "kept"
+    found = None if proposal.detector is None else json.dumps(proposal.detector)
     row = conn.execute(
         f"SELECT {_SUSPECT_COLUMNS} FROM orientation_suspects WHERE asset_id = ?", (proposal.asset_id,)
     ).fetchone()
     if row is None:
         conn.execute(
-            f"INSERT INTO orientation_suspects ({_SUSPECT_COLUMNS}) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
+            f"INSERT INTO orientation_suspects ({_SUSPECT_COLUMNS}) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)",
             (
                 proposal.asset_id,
                 proposal.source,
@@ -761,6 +965,7 @@ def _add_one(conn: sqlite3.Connection, proposal: Proposal, blocked: set[str], st
                 stamp,
                 stamp,
                 None if proposal.proposed_turn is None else proposal.edits_fingerprint,
+                found,
             ),
         )
         return "added"
@@ -769,9 +974,11 @@ def _add_one(conn: sqlite3.Connection, proposal: Proposal, blocked: set[str], st
         return "kept"
     source, turn, confidence = current.source, current.proposed_turn, current.confidence
     against = current.proposal_fingerprint
+    detector = current.detector_json
     if turn is None and proposal.proposed_turn is not None:
         source, turn, confidence = proposal.source, proposal.proposed_turn, proposal.confidence
         against = proposal.edits_fingerprint
+        detector = found
     pair = current.pair_asset_id if proposal.pair_asset_id is None else proposal.pair_asset_id
     if (source, turn, confidence, pair) == (
         current.source,
@@ -782,30 +989,90 @@ def _add_one(conn: sqlite3.Connection, proposal: Proposal, blocked: set[str], st
         return "kept"
     conn.execute(
         "UPDATE orientation_suspects SET source = ?, proposed_turn = ?, confidence = ?, pair_asset_id = ?, "
-        "proposal_fingerprint = ?, updated_at = ? WHERE asset_id = ?",
-        (source, turn, confidence, pair, against, stamp, proposal.asset_id),
+        "proposal_fingerprint = ?, detector_json = ?, updated_at = ? WHERE asset_id = ?",
+        (source, turn, confidence, pair, against, detector, stamp, proposal.asset_id),
     )
     return "updated"
 
 
-def flag_suspect(config_dir: Path, asset_id: str, source: str) -> bool:
+def _suspect(conn: sqlite3.Connection, asset_id: str) -> Suspect | None:
+    row = conn.execute(f"SELECT {_SUSPECT_COLUMNS} FROM orientation_suspects WHERE asset_id = ?", (asset_id,))
+    found = row.fetchone()
+    return None if found is None else Suspect(*found)
+
+
+def _proposed(row: Suspect | None) -> dict[str, Any] | None:
+    """What the row proposes, as a record holds it, None where nothing proposed it."""
+    if row is None or (row.proposed_turn is None and row.detector_json is None):
+        return None
+    return {
+        "source": row.source,
+        "turn": row.proposed_turn,
+        "confidence": row.confidence,
+        "edits_fingerprint": row.proposal_fingerprint,
+        "detector": None if row.detector_json is None else json.loads(row.detector_json),
+    }
+
+
+def _shown_detail(
+    conn: sqlite3.Connection, asset_id: str, seen: Seen, answered: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """The record of a decision about a shown photo: the photo, what the user answered, and what was proposed."""
+    return {
+        "asset_id": asset_id,
+        **asdict(seen.photo),
+        **(answered or {}),
+        "edits": seen.edits,
+        "edits_fingerprint": seen.edits_fingerprint,
+        "proposed": _proposed(_suspect(conn, asset_id)),
+    }
+
+
+def _last_answer(conn: sqlite3.Connection, asset_id: str) -> tuple[str, int | None, int | None, str | None] | None:
+    """The newest answer recorded of the photo, as its action, bulk, turn, and edit fingerprint, outcomes aside."""
+    row = conn.execute(
+        "SELECT action, bulk, json_extract(detail_json, '$.turn'), json_extract(detail_json, '$.edits_fingerprint') "
+        "FROM decisions WHERE json_extract(detail_json, '$.asset_id') = ? AND kind = 'turn' "
+        "AND action NOT IN ('applied', 'undone') ORDER BY id DESC LIMIT 1",
+        (asset_id,),
+    ).fetchone()
+    return None if row is None else tuple(row)
+
+
+def _flag_stands(conn: sqlite3.Connection, row: Suspect, seen: Seen) -> bool:
+    """Whether the row is as a flag left it and that flag is still the photo's last answer."""
+    if row.status != "pending" or _proposed(row) is not None:
+        return False
+    last = _last_answer(conn, row.asset_id)
+    return last is not None and (last[0], last[3]) == ("flag", seen.edits_fingerprint)
+
+
+def flag_suspect(
+    config_dir: Path, asset_id: str, source: str, client: Client = "script", seen: Seen | None = None
+) -> bool:
     """Put a workbench flag on the queue and return whether it added the row.
 
     A new row has no proposal. An existing row returns to `pending` and loses its proposal, keeping its source.
     A flag is the user's own request, so it changes a dismissed row too, and a fix is read live, so it stays one.
+    The flag is recorded, with the proposal it replaces, unless the same flag still stands.
     """
     stamp = now()
-    with closing(open_state(config_dir)) as conn, conn:
-        cursor = conn.execute(
-            "UPDATE orientation_suspects SET status = 'pending', proposed_turn = NULL, confidence = NULL, "
-            "proposal_fingerprint = NULL, updated_at = ? WHERE asset_id = ?",
-            (stamp, asset_id),
-        )
-        if cursor.rowcount:
+    seen = seen or Seen()
+    with _writing(config_dir) as conn:
+        row = _suspect(conn, asset_id)
+        if row is None or not _flag_stands(conn, row, seen):
+            detail = _shown_detail(conn, asset_id, seen)
+            record_decisions(conn, [Decision("turn", "flag", detail, client, bulk=False)])
+        if row is not None:
+            conn.execute(
+                "UPDATE orientation_suspects SET status = 'pending', proposed_turn = NULL, confidence = NULL, "
+                "proposal_fingerprint = NULL, detector_json = NULL, updated_at = ? WHERE asset_id = ?",
+                (stamp, asset_id),
+            )
             return False
         conn.execute(
             f"INSERT INTO orientation_suspects ({_SUSPECT_COLUMNS}) "
-            "VALUES (?, ?, NULL, NULL, NULL, 'pending', ?, ?, NULL)",
+            "VALUES (?, ?, NULL, NULL, NULL, 'pending', ?, ?, NULL, NULL)",
             (asset_id, source, stamp, stamp),
         )
         return True
@@ -818,34 +1085,49 @@ def set_suspect_status(
     blocked: set[str],
     partners: Mapping[str, Collection[str]],
     mark: ChangeMark,
+    client: Client = "script",
+    seen: Mapping[str, Seen] | None = None,
+    answer: DismissAnswer = "upright",
+    bulk: bool | None = None,
 ) -> list[str]:
     """Set the stored status of each queued asset, in one transaction, and return those it changed, in order.
 
-    An asset it changes loses its accepted turn.
+    An asset it changes loses its accepted turn, and is recorded as dismissed, with the answer, or restored.
+    `bulk` says whether the request named more than one photo, where None takes that from `asset_ids`.
     An asset in `blocked` is left as it is.
     So is one that a change journaled since `mark` is for, or one of its `partners`, since its status may be read
     before that change.
     """
     changed: list[str] = []
     stamp = now()
-    with closing(open_state(config_dir)) as conn:
-        _begin(conn)
-        try:
-            moved = _changed_since(conn, mark)
-            for asset_id in asset_ids:
-                if asset_id in blocked or asset_id in moved or not moved.isdisjoint(partners.get(asset_id, ())):
-                    continue
-                cursor = conn.execute(
-                    "UPDATE orientation_suspects SET status = ?, updated_at = ? WHERE asset_id = ? AND status <> ?",
-                    (status, stamp, asset_id, status),
+    seen = seen or {}
+    with _writing(config_dir) as conn:
+        moved = _changed_since(conn, mark)
+        for asset_id in asset_ids:
+            if asset_id in blocked or asset_id in moved or not moved.isdisjoint(partners.get(asset_id, ())):
+                continue
+            cursor = conn.execute(
+                "UPDATE orientation_suspects SET status = ?, updated_at = ? WHERE asset_id = ? AND status <> ?",
+                (status, stamp, asset_id, status),
+            )
+            if cursor.rowcount:
+                changed.append(asset_id)
+                conn.execute("DELETE FROM accepted_turns WHERE asset_id = ?", (asset_id,))
+        bulk = len(set(asset_ids)) > 1 if bulk is None else bulk
+        if status == "dismissed":
+            records = [
+                Decision(
+                    "turn",
+                    "dismiss",
+                    _shown_detail(conn, asset_id, seen.get(asset_id, Seen()), {"answer": answer}),
+                    client,
+                    bulk,
                 )
-                if cursor.rowcount:
-                    changed.append(asset_id)
-                    conn.execute("DELETE FROM accepted_turns WHERE asset_id = ?", (asset_id,))
-            conn.execute("COMMIT")
-        except BaseException:
-            conn.execute("ROLLBACK")
-            raise
+                for asset_id in changed
+            ]
+        else:
+            records = [Decision("turn", "restore", {"asset_id": asset_id}, client, bulk) for asset_id in changed]
+        record_decisions(conn, records)
     return changed
 
 
@@ -894,28 +1176,63 @@ def stored_turns(config_dir: Path, items: Sequence[TurnItem]) -> set[TurnItem]:
     return {item for item in items if _turn_key(item) in stored}
 
 
-def accept_turn(config_dir: Path, item: TurnItem) -> bool:
+def _accepted(
+    conn: sqlite3.Connection, item: TurnItem, client: Client, seen: Mapping[str, Seen], bulk: bool
+) -> Decision:
+    detail = _shown_detail(conn, item.asset_id, seen.get(item.asset_id, Seen()), {"turn": item.turn})
+    return Decision("turn", "accept", detail, client, bulk)
+
+
+def _taken_back(asset_id: str, turn: int, client: Client, bulk: bool) -> Decision:
+    return Decision("turn", "take_back", {"asset_id": asset_id, "turn": turn}, client, bulk)
+
+
+def accept_turn(
+    config_dir: Path, item: TurnItem, client: Client = "script", seen: Mapping[str, Seen] | None = None
+) -> bool:
     """Store a turn the user accepted, replacing the asset's earlier one, and return False where it is not pending.
 
     The same turn accepted again keeps its place, and one a bulk accept took becomes the user's own.
+    It is recorded, unless the turn is held and the photo's last answer is the user's own accept of it.
     """
-    with closing(open_state(config_dir)) as conn, conn:
+    seen = seen or {}
+    with _writing(config_dir) as conn:
         kept = conn.execute(
             f"UPDATE accepted_turns SET bulk = 0, acceptances = acceptances + 1 WHERE {_TURN_MATCH}", _turn_key(item)
         )
         if kept.rowcount:
+            if _last_answer(conn, item.asset_id) != ("accept", 0, item.turn, item.edits_fingerprint):
+                record_decisions(conn, [_accepted(conn, item, client, seen, False)])
             return True
         conn.execute("DELETE FROM accepted_turns WHERE asset_id = ?", (item.asset_id,))
-        return bool(conn.execute(_INSERT_TURN, (*_turn_key(item), 0, now())).rowcount)
+        stored = bool(conn.execute(_INSERT_TURN, (*_turn_key(item), 0, now())).rowcount)
+        if stored:
+            record_decisions(conn, [_accepted(conn, item, client, seen, False)])
+        return stored
 
 
-def replace_bulk_turns(config_dir: Path, items: Sequence[TurnItem]) -> None:
+def replace_bulk_turns(
+    config_dir: Path,
+    items: Sequence[TurnItem],
+    client: Client = "script",
+    seen: Mapping[str, Seen] | None = None,
+    named: Sequence[TurnItem] | None = None,
+    stale: Sequence[TurnItem] = (),
+) -> None:
     """Replace the turns an earlier bulk accept took with these, in one transaction, leaving each of the user's own.
 
     One of the user's own named again counts as accepted again.
+    `named` holds every turn the request named, those the server found stale among them, and None takes `items`.
+    `stale` holds the stored turns that are out of date, which are dropped with no record.
+    Any other turn the request no longer names is recorded as taken back where it is dropped.
+    Then each one new to the set, or no longer the photo's last answer, is recorded as accepted.
     """
     stamp = now()
-    with closing(open_state(config_dir)) as conn, conn:
+    seen = seen or {}
+    wanted = {(item.asset_id, item.turn) for item in (items if named is None else named)}
+    held = "SELECT asset_id, turn, edits_fingerprint FROM accepted_turns WHERE bulk = 1 ORDER BY id"
+    with _writing(config_dir) as conn:
+        before = [(str(row[0]), int(row[1]), str(row[2])) for row in conn.execute(held).fetchall()]
         conn.execute("DELETE FROM accepted_turns WHERE bulk = 1")
         conn.executemany(
             f"UPDATE accepted_turns SET acceptances = acceptances + 1 WHERE {_TURN_MATCH}",
@@ -925,16 +1242,32 @@ def replace_bulk_turns(config_dir: Path, items: Sequence[TurnItem]) -> None:
             f"{_INSERT_TURN} AND NOT EXISTS (SELECT 1 FROM accepted_turns WHERE asset_id = ?1)",
             [(*_turn_key(item), 1, stamp) for item in items],
         )
+        outdated = {_turn_key(item) for item in stale}
+        records = [
+            _taken_back(key[0], key[1], client, True) for key in before if key[:2] not in wanted and key not in outdated
+        ]
+        added = {(str(row[0]), int(row[1]), str(row[2])) for row in conn.execute(held).fetchall()} - set(before)
+        for item in items:
+            if conn.execute(f"SELECT 1 FROM accepted_turns WHERE {_TURN_MATCH}", _turn_key(item)).fetchone() is None:
+                continue
+            last = _last_answer(conn, item.asset_id)
+            stands = last is not None and (last[0], last[2], last[3]) == ("accept", item.turn, item.edits_fingerprint)
+            if _turn_key(item) in added or not stands:
+                records.append(_accepted(conn, item, client, seen, True))
+        record_decisions(conn, records)
 
 
-def remove_turns(config_dir: Path, asset_ids: Sequence[str]) -> int:
-    """Delete the accepted turn of each asset, and return how many had one."""
-    with closing(open_state(config_dir)) as conn, conn:
-        cursor = conn.execute(
-            "DELETE FROM accepted_turns WHERE asset_id IN (SELECT value FROM json_each(?))",
+def remove_turns(config_dir: Path, asset_ids: Sequence[str], client: Client = "script") -> int:
+    """Delete the accepted turn of each asset, record each as taken back, and return how many had one."""
+    with _writing(config_dir) as conn:
+        removed = conn.execute(
+            "DELETE FROM accepted_turns WHERE asset_id IN (SELECT value FROM json_each(?)) "
+            "RETURNING id, asset_id, turn",
             (json.dumps(list(asset_ids)),),
-        )
-        return cursor.rowcount
+        ).fetchall()
+        bulk = len(set(asset_ids)) > 1
+        record_decisions(conn, [_taken_back(str(row[1]), int(row[2]), client, bulk) for row in sorted(removed)])
+        return len(removed)
 
 
 def drop_turns(config_dir: Path, turns: Sequence[AcceptedTurn]) -> None:
@@ -1031,11 +1364,34 @@ class NewChange:
     undo_of: int | None = None
 
 
+def _outcome_record(
+    change_id: int,
+    run_id: int | None,
+    asset_id: str,
+    mode: str,
+    before: list[dict[str, Any]],
+    after: list[dict[str, Any]],
+    outcome: str,
+    undo_of: int | None,
+) -> Decision:
+    """The record of what one journaled change came to, which no user decided."""
+    detail = {
+        "asset_id": asset_id,
+        "change_id": change_id,
+        "undoes_change_id": undo_of,
+        "before": before,
+        "after": after,
+        "outcome": outcome,
+    }
+    action: DecisionAction = "applied" if undo_of is None else "undone"
+    return Decision("turn", action, detail, mode=mode or None, run_id=run_id)
+
+
 def journal_change(config_dir: Path, change: NewChange, *, clear_proposal: bool) -> int:
     """Journal a change and, where asked, clear its suspect's proposal, in one transaction; return the change's id.
 
     A live change clears the proposal, since a turn is relative to the edits it was proposed against.
-    A dry run clears nothing.
+    A dry run clears nothing, and its `simulated` outcome is final, so it is recorded here.
     """
     with closing(open_state(config_dir)) as conn:
         _begin(conn)
@@ -1059,6 +1415,22 @@ def journal_change(config_dir: Path, change: NewChange, *, clear_proposal: bool)
             )
             if clear_proposal:
                 _clear_proposal(conn, change.asset_id)
+            if change.outcome == "simulated":
+                record_decisions(
+                    conn,
+                    [
+                        _outcome_record(
+                            int(cursor.lastrowid or 0),
+                            change.run_id,
+                            change.asset_id,
+                            change.mode,
+                            change.before,
+                            change.after,
+                            change.outcome,
+                            change.undo_of,
+                        )
+                    ],
+                )
             conn.execute("COMMIT")
         except BaseException:
             conn.execute("ROLLBACK")
@@ -1070,9 +1442,15 @@ def _clear_proposal(conn: sqlite3.Connection, asset_id: str) -> None:
     """Drop a suspect's proposed turn with its confidence and edit fingerprint, keeping the rest of its row."""
     conn.execute(
         "UPDATE orientation_suspects SET proposed_turn = NULL, confidence = NULL, proposal_fingerprint = NULL, "
-        "updated_at = ? "
+        "detector_json = NULL, updated_at = ? "
         "WHERE asset_id = ? AND (proposed_turn IS NOT NULL OR confidence IS NOT NULL)",
         (now(), asset_id),
+    )
+
+
+def _change_record(change: EditChange, outcome: str) -> Decision:
+    return _outcome_record(
+        change.id, change.run_id, change.asset_id, change.mode, change.before, change.after, outcome, change.undo_of
     )
 
 
@@ -1082,9 +1460,13 @@ def set_change_outcome(
     """Record a change's outcome in place, on the row step 5 journaled, which `change_mark`'s race guard relies on.
 
     `applied` is the accepted turn an apply sent, which is spent where the outcome is a landed one.
+    An outcome that differs from the one the row held is recorded.
     """
-    with closing(open_state(config_dir)) as conn, conn:
+    with _writing(config_dir) as conn:
+        row = conn.execute(f"SELECT {_CHANGE_COLUMNS} FROM asset_edit_changes WHERE id = ?", (change_id,)).fetchone()
         conn.execute("UPDATE asset_edit_changes SET outcome = ?, detail = ? WHERE id = ?", (outcome, detail, change_id))
+        if row is not None and row[10] != outcome:
+            record_decisions(conn, [_change_record(_change(row), outcome)])
         if applied is not None and outcome in LANDED_OUTCOMES:
             spend_turn(conn, applied)
 
@@ -1156,9 +1538,12 @@ def interrupt_sent_changes(conn: sqlite3.Connection, journal_id: int) -> dict[st
 
     Answer each change the run journaled, by its asset, as its id, outcome, and detail after that update.
     """
-    conn.execute(
-        "UPDATE asset_edit_changes SET outcome = 'interrupted' WHERE run_id = ? AND outcome = 'sent'", (journal_id,)
-    )
+    closed = conn.execute(
+        "UPDATE asset_edit_changes SET outcome = 'interrupted' WHERE run_id = ? AND outcome = 'sent' "
+        f"RETURNING {_CHANGE_COLUMNS}",
+        (journal_id,),
+    ).fetchall()
+    record_decisions(conn, [_change_record(_change(row), "interrupted") for row in sorted(closed)])
     rows = conn.execute(
         "SELECT asset_id, id, outcome, detail FROM asset_edit_changes WHERE run_id = ? ORDER BY id", (journal_id,)
     ).fetchall()

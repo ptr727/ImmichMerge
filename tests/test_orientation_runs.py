@@ -1,5 +1,6 @@
 """The Orientation tab's apply and undo runs, their change journal, and readiness, against the stub."""
 
+import sqlite3
 from collections.abc import Callable
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
@@ -868,3 +869,311 @@ def test_the_queue_status_shows_detection_running_while_any_is_active_or_waiting
     assert not detection_running(face_queues(recognition_waiting=4))
     assert detection_running([{"name": "faceDetection", "statistics": {"waiting": 2}}])
     assert not detection_running([{"name": "faceDetection", "statistics": None}])
+
+
+def records(harness: Harness, after: int = 0) -> list[dict[str, Any]]:
+    return state.list_decisions(harness.config_dir, after, 1000)[0]
+
+
+def actions(harness: Harness, after: int = 0) -> list[tuple[str, str, str | None, bool | None, str | None]]:
+    """Each record's action, asset, client, bulk, and mode, in the order they were added."""
+    return [
+        (each["action"], each["detail"]["asset_id"], each["client"], each["bulk"], each["mode"])
+        for each in records(harness, after)
+    ]
+
+
+def test_each_answer_is_recorded_once_with_the_photo_and_what_was_proposed(tmp_path: Path) -> None:
+    stub = make_stub(A)
+    stub.assets[A].sha1 = "ab" * 20
+    stub.assets[A].exif_orientation = "6"
+    stub.assets[A].original_size = (300, 400)
+    harness = Harness(tmp_path, stub)
+    state.add_suspects(
+        tmp_path,
+        [Proposal(A, "import", None, 270, 0.75, "seen", {"name": "made"})],
+        set(),
+        state.change_mark(tmp_path),
+    )
+    harness.queue.accept(A, 90, edits_fingerprint([]), "page")
+    harness.queue.accept(A, 90, edits_fingerprint([]), "page")
+    harness.queue.remove_turns([A], "replay")
+    harness.queue.remove_turns([A])
+    harness.queue.dismiss([A], "unclear", "page")
+    harness.queue.dismiss([A], "upright", "page")
+    harness.queue.restore([A])
+    assert actions(harness) == [
+        ("accept", A, "page", False, None),
+        ("take_back", A, "replay", False, None),
+        ("dismiss", A, "page", False, None),
+        ("restore", A, "script", False, None),
+    ]
+    accepted, taken_back, dismissed, restored = records(harness)
+    photo = {
+        "asset_id": A,
+        "sha1": "ab" * 20,
+        "exif_orientation": 6,
+        "original_width": 300,
+        "original_height": 400,
+    }
+    shown = {
+        "edits": [],
+        "edits_fingerprint": edits_fingerprint([]),
+        "proposed": {
+            "source": "import",
+            "turn": 270,
+            "confidence": 0.75,
+            "edits_fingerprint": "seen",
+            "detector": {"name": "made"},
+        },
+    }
+    assert accepted["detail"] == {**photo, "turn": 90, **shown}
+    assert dismissed["detail"] == {**photo, "answer": "unclear", **shown}
+    assert taken_back["detail"] == {"asset_id": A, "turn": 90}
+    assert restored["detail"] == {"asset_id": A}
+    assert {each["kind"] for each in records(harness)} == {"turn"}
+    assert all(each["run_id"] is None and each["app_version"] and each["decided_at"] for each in records(harness))
+
+
+def test_a_flag_records_the_proposal_it_replaces_and_a_standing_flag_records_nothing(tmp_path: Path) -> None:
+    stub = make_stub(A, B)
+    harness = Harness(tmp_path, stub)
+    harness.suspect(B, turn=180)
+    harness.queue.flag(A, "page")
+    harness.queue.flag(A, "page")
+    harness.queue.flag(B)
+    assert actions(harness) == [("flag", A, "page", False, None), ("flag", B, "script", False, None)]
+    new, over = records(harness)
+    assert new["detail"]["proposed"] is None
+    assert over["detail"]["proposed"]["turn"] == 180
+    assert {row.proposed_turn for row in state.suspects(tmp_path)} == {None}
+    harness.queue.dismiss([A])
+    harness.queue.flag(A)
+    assert [each["action"] for each in records(harness)][-2:] == ["dismiss", "flag"]
+
+
+def test_a_bulk_accept_records_what_it_adds_and_what_it_drops(tmp_path: Path) -> None:
+    stub = make_stub(A, B, C)
+    harness = Harness(tmp_path, stub)
+    harness.suspect(A, B, C, turn=90)
+    unedited = edits_fingerprint([])
+    harness.queue.accept(C, 90, unedited)
+    harness.queue.accept_bulk([(A, 90, unedited), (B, 90, unedited), (C, 180, unedited)], "page")
+    first = records(harness)[-1]["id"]
+    assert actions(harness)[1:] == [("accept", A, "page", True, None), ("accept", B, "page", True, None)]
+    harness.queue.accept_bulk([(A, 90, unedited), (B, 90, unedited)])
+    assert records(harness, first) == []
+    harness.queue.accept_bulk([(A, 180, unedited)])
+    assert actions(harness, first) == [
+        ("take_back", A, "script", True, None),
+        ("take_back", B, "script", True, None),
+        ("accept", A, "script", True, None),
+    ]
+    later = records(harness)[-1]["id"]
+    harness.queue.accept(A, 180, unedited, "page")
+    assert actions(harness, later) == [("accept", A, "page", False, None)]
+
+
+def test_a_refused_accept_or_an_unreadable_database_records_nothing(tmp_path: Path) -> None:
+    stub = make_stub()
+    harness = Harness(tmp_path, stub)
+    harness.suspect(A)
+    with pytest.raises(SuspectError):
+        harness.queue.accept(A, 90, "stale")
+    stub.reads_fail = "the database is down"
+    for decide in (lambda: harness.queue.accept(A, 90, edits_fingerprint([])), lambda: harness.queue.dismiss([A])):
+        with pytest.raises(ReadFailedError):
+            decide()
+    assert records(harness) == []
+    assert state.accepted_turns(tmp_path) == []
+
+
+def test_an_apply_and_its_undo_record_their_outcomes_and_no_take_back(tmp_path: Path) -> None:
+    harness = Harness(tmp_path, make_stub())
+    harness.suspect(A, turn=90)
+    items = accept(harness, (A, 90))
+    applied = harness.finish(harness.queue.apply(items, accepted_only=True))
+    undone = harness.undo(A)
+    assert actions(harness)[1:] == [("applied", A, None, None, "live"), ("undone", A, None, None, "live")]
+    _, first, second = records(harness)
+    change, undo = (only(applied)["change_id"], only(undone)["change_id"])
+    assert first["run_id"] == int(applied["run_id"])
+    assert first["detail"] == {
+        "asset_id": A,
+        "change_id": change,
+        "undoes_change_id": None,
+        "before": [],
+        "after": ROTATE_90,
+        "outcome": "verified",
+    }
+    assert second["detail"] == {
+        "asset_id": A,
+        "change_id": undo,
+        "undoes_change_id": change,
+        "before": ROTATE_90,
+        "after": [],
+        "outcome": "verified",
+    }
+
+
+def test_a_rehearsal_records_its_outcome_as_a_dry_run(tmp_path: Path) -> None:
+    harness = Harness(tmp_path, make_stub())
+    harness.suspect(A)
+    harness.dry_run = True
+    harness.apply(A)
+    assert actions(harness) == [("applied", A, None, None, "dry_run")]
+    assert records(harness)[0]["detail"]["outcome"] == "simulated"
+
+
+def test_a_failed_write_records_its_outcome(tmp_path: Path) -> None:
+    stub = make_stub()
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        if request.method == "PUT":
+            return httpx.Response(400, json={"message": "no"})
+        return stub.handle(request)
+
+    harness = Harness(tmp_path, stub, httpx.MockTransport(refuse))
+    harness.suspect(A)
+    harness.apply(A)
+    assert [(each["action"], each["detail"]["outcome"]) for each in records(harness)] == [("applied", "refused")]
+
+
+def test_the_startup_sweep_records_each_change_it_closes_once(tmp_path: Path) -> None:
+    items = {"items": [{"asset_id": A, "outcome": "sent"}]}
+    journal_id, _ = state.start_merge(tmp_path, None, items, "live", items, "apply")
+    change = NewChange(journal_id, A, "live", [], ROTATE_90, "x", [], "sent")
+    change_id = state.journal_change(tmp_path, change, clear_proposal=True)
+    assert state.list_decisions(tmp_path, 0, 10) == ([], 0)
+    RunManager(tmp_path, [APPLY, UNDO])
+    RunManager(tmp_path, [APPLY, UNDO])
+    (record,), newest = state.list_decisions(tmp_path, 0, 10)
+    assert newest == record["id"]
+    assert (record["action"], record["mode"], record["run_id"]) == ("applied", "live", journal_id)
+    assert (record["detail"]["change_id"], record["detail"]["outcome"]) == (change_id, "interrupted")
+
+
+def test_a_bulk_accept_takes_back_only_a_turn_it_no_longer_names(tmp_path: Path) -> None:
+    stub = make_stub(A, B, C)
+    harness = Harness(tmp_path, stub)
+    harness.suspect(A, B, C, turn=90)
+    unedited = edits_fingerprint([])
+    everything = [(A, 90, unedited), (B, 90, unedited), (C, 90, unedited)]
+    harness.queue.accept_bulk(everything)
+    first = records(harness)[-1]["id"]
+    # A's edits moved on and B was trashed, so both are still named and the server finds them stale.
+    stub.assets[A].edits = [*ROTATE_90]
+    stub.assets[B].trashed = True
+    harness.queue.accept_bulk(everything)
+    assert records(harness, first) == []
+    harness.queue.accept_bulk([(A, 90, unedited)])
+    assert actions(harness, first) == [("take_back", C, "script", True, None)]
+
+
+@pytest.mark.parametrize("still_current", [True, False])
+def test_a_bulk_accept_takes_back_no_turn_that_was_out_of_date(tmp_path: Path, still_current: bool) -> None:
+    stub = make_stub(A, B, C, D)
+    harness = Harness(tmp_path, stub)
+    harness.suspect(A, B, C, D, turn=90)
+    unedited = edits_fingerprint([])
+    harness.queue.accept_bulk([(A, 90, unedited), (B, 90, unedited), *([(D, 90, unedited)] if still_current else [])])
+    first = records(harness)[-1]["id"]
+    stub.assets[A].edits = [*ROTATE_90]
+    stub.assets[B].trashed = True
+    # The page leaves a card that went stale out of its request, so neither A nor B is named.
+    harness.queue.accept_bulk([(C, 90, unedited)])
+    taken_back = [("take_back", D, "script", True, None)] if still_current else []
+    assert actions(harness, first) == [*taken_back, ("accept", C, "script", True, None)]
+    assert held(harness) == [(C, 90)]
+
+
+@pytest.mark.parametrize("bulk", [False, True])
+def test_an_accept_of_a_held_turn_is_recorded_again_after_another_answer(tmp_path: Path, bulk: bool) -> None:
+    harness = Harness(tmp_path, make_stub(A))
+    harness.suspect(A)
+    unedited = edits_fingerprint([])
+
+    def decide() -> None:
+        if bulk:
+            harness.queue.accept_bulk([(A, 90, unedited)])
+        else:
+            harness.queue.accept(A, 90, unedited)
+
+    decide()
+    harness.queue.flag(A)
+    decide()
+    decide()
+    assert [each["action"] for each in records(harness)] == ["accept", "flag", "accept"]
+    assert [turn.turn for turn in state.accepted_turns(tmp_path)] == [90]
+
+
+def test_bulk_follows_how_many_photos_the_request_named(tmp_path: Path) -> None:
+    harness = Harness(tmp_path, make_stub(A, B))
+    harness.suspect(A, turn=90)
+    harness.queue.accept(A, 90, edits_fingerprint([]))
+    harness.queue.remove_turns([A, B])
+    harness.queue.dismiss([A, B])
+    harness.queue.restore([A, B])
+    harness.queue.dismiss([A, A])
+    harness.queue.restore([A])
+    assert [(each["action"], each["bulk"]) for each in records(harness)] == [
+        ("accept", False),
+        ("take_back", True),
+        ("dismiss", True),
+        ("restore", True),
+        ("dismiss", False),
+        ("restore", False),
+    ]
+
+
+def test_a_photo_the_read_does_not_find_is_recorded_with_no_edits(tmp_path: Path) -> None:
+    stub = make_stub(A)
+    harness = Harness(tmp_path, stub)
+    harness.suspect(A)
+    del stub.assets[A]
+    harness.queue.dismiss([A])
+    (record,) = records(harness)
+    assert record["detail"] == {
+        "asset_id": A,
+        "sha1": None,
+        "exif_orientation": None,
+        "original_width": None,
+        "original_height": None,
+        "answer": "upright",
+        "edits": None,
+        "edits_fingerprint": None,
+        "proposed": None,
+    }
+
+
+@pytest.mark.parametrize("change", ["accept", "dismiss", "live", "outcome", "sweep"])
+def test_a_record_that_cannot_be_added_rolls_its_decision_back(tmp_path: Path, change: str) -> None:
+    harness = Harness(tmp_path, make_stub(A))
+    harness.suspect(A, turn=90)
+    items = {"items": [{"asset_id": A, "outcome": "sent"}]}
+    journal_id, _ = state.start_merge(tmp_path, None, items, "live", items, "apply")
+    sent = NewChange(journal_id, A, "live", [], ROTATE_90, "x", [], "sent")
+    change_id = state.journal_change(tmp_path, sent, clear_proposal=False) if change in ("outcome", "sweep") else 0
+    with closing(state.open_state(tmp_path)) as conn, conn:
+        conn.execute("CREATE TRIGGER full BEFORE INSERT ON decisions BEGIN SELECT RAISE(ABORT, 'full'); END")
+
+    def decide() -> None:
+        if change == "accept":
+            harness.queue.accept(A, 90, edits_fingerprint([]))
+        elif change == "dismiss":
+            harness.queue.dismiss([A])
+        elif change == "live":
+            state.journal_change(
+                tmp_path, NewChange(journal_id, A, "live", [], ROTATE_90, "x", [], "simulated"), clear_proposal=True
+            )
+        elif change == "outcome":
+            state.set_change_outcome(tmp_path, change_id, "verified", None)
+        else:
+            RunManager(tmp_path, [APPLY, UNDO])
+
+    with pytest.raises(sqlite3.IntegrityError, match="full"):
+        decide()
+    assert state.accepted_turns(tmp_path) == []
+    assert [(row.status, row.proposed_turn) for row in state.suspects(tmp_path)] == [("pending", 90)]
+    kept = ["sent"] if change in ("outcome", "sweep") else []
+    assert [each.outcome for each in harness.changes(A)] == kept

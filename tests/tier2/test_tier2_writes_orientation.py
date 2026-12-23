@@ -4,14 +4,16 @@ These tests edit photos, so like the merges they run after the read-only ones (p
 Each undoes its edit through the app before it ends.
 """
 
+import hashlib
 import io
+import json
 from pathlib import Path
 from typing import Any
 
 import psycopg
 import pytest
 from conftest import Tier2, finished, settled, turn_errors
-from PIL import Image
+from PIL import ExifTags, Image
 
 from immich_merge import state
 from immich_merge.fingerprint import edits_fingerprint
@@ -51,6 +53,36 @@ def verified(runs: RunManager, started: dict[str, Any]) -> None:
     document = finished(runs.get, started["run_id"])
     assert (document["mode"], document["outcome"]) == ("live", "completed"), document
     assert [item["outcome"] for item in document["items"]] == ["verified"], document
+
+
+def test_a_decision_records_the_uploaded_files_sha1_orientation_and_size(
+    orientation: Orientation, tier2: Tier2, tmp_path: Path
+) -> None:
+    """A flag changes nothing in Immich, and records what identifies the photo's original file."""
+    manifest = json.loads((Path(__file__).parent / "corpus.json").read_text(encoding="utf-8"))
+    sha256 = {image["key"]: image["sha256"] for image in manifest["images"]}
+    plain = next(key for key in sorted(tier2.assets) if key not in tier2.exif_photos)
+    turned = sorted(tier2.exif_photos)[0]
+    # The driver keeps each corpus file under its SHA-256, and uploads a plain one as it is.
+    (uploaded,) = Path(tier2.exif_photos[turned]["upright"]).parent.glob(f"{sha256[plain]}.*")
+    with Image.open(uploaded) as image:
+        plain_size, plain_orientation = image.size, image.getexif().get(ExifTags.Base.Orientation, 1)
+    with Image.open(tier2.exif_photos[turned]["upright"]) as image:
+        upright_size = image.size
+
+    for key in (plain, turned):
+        orientation.flag(tier2.assets[key])
+    of_plain, of_turned = [each["detail"] for each in state.list_decisions(tmp_path, 0, 10)[0]]
+
+    assert of_plain["sha1"] == hashlib.sha1(uploaded.read_bytes()).hexdigest()
+    assert of_plain["exif_orientation"] == plain_orientation
+    assert (of_plain["original_width"], of_plain["original_height"]) == plain_size
+    # The turned copy is made at upload, so its bytes are not kept, and only its tag and size can be checked.
+    assert len(of_turned["sha1"]) == 40
+    tag = tier2.exif_photos[turned]["orientation"]
+    assert of_turned["exif_orientation"] == tag
+    stored_size = upright_size[::-1] if tag >= 5 else upright_size
+    assert (of_turned["original_width"], of_turned["original_height"]) == stored_size
 
 
 @pytest.mark.parametrize("turn", TURNS)
