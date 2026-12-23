@@ -377,6 +377,7 @@ Migration 9 adds the Orientation tab's `accepted_turns` table (section 14, State
 Migration 10 adds `acceptances` to `accepted_turns` (section 14, State and Routes).
 Migration 11 adds the `decisions` table (Decision Record below) and `detector_json` to `orientation_suspects`.
 Migration 12 takes the merges, undos, and dismissals made before it into `decisions`, and adds an index on its candidate.
+Migration 13 takes the duplicate answers made before it into `decisions`.
 
 | Table | Columns |
 | --- | --- |
@@ -401,6 +402,7 @@ A dismissal is local state, so `dry_run`, the untested-version gate, and an acti
 `decisions` in `state.db` is an append-only record of review decisions, so that a later detector, model, or threshold can be scored against real answers.
 Nothing updates or deletes a row, and nothing sends one anywhere or writes one to the log.
 `kind` is `turn` for a decision about turning a photo, and `person` for one about who a person or a face is.
+It is `duplicate` for an answer on a pair of photos.
 
 | Column | Meaning |
 | --- | --- |
@@ -509,6 +511,20 @@ A dismissal cleared before it left nothing to take in.
 A person pair stored both ways round is taken in once, as the earlier of the two.
 A taken-in face has `candidate_asset_id` too, the photo the journal holds for it.
 A run with no outcome gets no `ended` until the startup sweep closes it.
+
+The actions of kind `duplicate` are the answers of the Duplicates page (section 15), `same`, `different`, and `skip`.
+An answer unlike the pair's stored one adds a record, going back to an earlier answer included, and the stored answer given again adds none.
+The `detail` of each is `{first, second, blind, proposed}`.
+`first` and `second` are `{asset_id, sha1, width, height}`, with the size the pair was judged at.
+An answer is about what the photos show and not how they are turned, so no EXIF orientation is kept.
+`sha1` is read as above, and is null where the read does not find the photo or no database is configured.
+`blind` is whether the answer was given before the page showed the engines' verdicts.
+It is true for a first answer and for one that follows only skips, and false from the first change of a `same` or `different`.
+`proposed` is `{source, clip_score, engine_key, verdicts}`, copied from the pair's row.
+The last record for a pair is its answer that stands, and no answer is `bulk`, though it names two photos.
+Migration 13 takes in each stored answer, with `sha1` null and `decided_at` the time it was last given.
+The answers it had replaced are gone.
+Verdicts that are not JSON are kept as their text.
 
 ### Compatibility Rules
 
@@ -3464,7 +3480,7 @@ So a pair's place in a round does not tell its stratum, though a round's earlier
 The queue answers ids and recorded sizes only.
 An engine's verdict, score, source, and stratum reach the browser only after the answer, so the answer is the user's own.
 An answer keeps its own copy of the pair's sizes and verdicts, so it outlives an engine change.
-Answering again replaces it.
+Answering again replaces it, and the decision record keeps the earlier answer (section 5).
 A skip answers no verdicts and no category, so a pair skipped and answered later is still blind.
 Changing a stored same or different to another answer marks it revised, and it stays revised.
 A revised answer was not given blind, so the export leaves it out and the progress document counts it.
@@ -3531,7 +3547,7 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only, and al
 | `POST /api/duplicates/find` | `{}` starts a search and answers 202 with that document. 409 while one runs |
 | `POST /api/duplicates/stop` | `{}` asks the search to stop and answers the document. 409 where none runs |
 | `GET /api/duplicates/queue?limit=` | `{pairs}`, each `{first, second, first_size, second_size}`, `limit` 1 to 200 with a default of 20 |
-| `POST /api/duplicates/answers` | `{first, second, answer}` stores the answer and answers `{first, second, answer, category, verdicts}`, `category` and `verdicts` `null` for a skip. 404 for a pair the tool did not propose |
+| `POST /api/duplicates/answers` | `{first, second, answer}` stores the answer, records it (section 5, Decision Record), and answers `{first, second, answer, category, verdicts}`, `category` and `verdicts` `null` for a skip. It takes the `ImmichMerge-Client` header. 404 for a pair the tool did not propose, and 502, storing nothing, where the photos cannot be read |
 | `GET /api/duplicates/export` | A JSON Lines attachment of `{first, second, category}` for every answered pair but a skipped or revised one |
 
 ## 16. Pipeline
