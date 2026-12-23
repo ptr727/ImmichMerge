@@ -50,13 +50,23 @@ def unassigned(db: psycopg.Connection[Any], faces: list[str]) -> int:
 
 
 def spare_faces(db: psycopg.Connection[Any], avoid: set[str], count: int) -> list[str]:
-    """Faces of people outside `avoid`, which a test may take, in a stable order."""
+    """Faces of people outside `avoid`, which a test may take, in a stable order.
+
+    No two share a photo, and no photo holds a face of a person in `avoid`.
+    Immich sets a cover by photo and may pick any of the person's faces there, so a test's cover needs one choice.
+    """
     with db.cursor() as cur:
         cur.execute(
-            'SELECT "personGroupId"::text, id::text FROM asset_face WHERE "deletedAt" IS NULL '
+            'SELECT "personGroupId"::text, "assetId"::text, id::text FROM asset_face WHERE "deletedAt" IS NULL '
             'AND "personGroupId" IS NOT NULL ORDER BY "personGroupId", id'
         )
-        faces = [str(face) for person, face in cur.fetchall() if str(person) not in avoid][:count]
+        rows = cur.fetchall()
+    used = {str(asset) for person, asset, _ in rows if str(person) in avoid}
+    faces: list[str] = []
+    for _, asset, face in rows:
+        if len(faces) < count and str(asset) not in used:
+            used.add(str(asset))
+            faces.append(str(face))
     assert len(faces) == count, "too few faces of other people to build the scenario from"
     return faces
 
@@ -137,11 +147,11 @@ def test_undoing_a_real_merge_restores_each_person_its_faces_and_the_loose_faces
             assert new_id != source
             assert faces_of(db, new_id) == faces_before[source]
             assert after[new_id][:5] == before[source][:5], f"fields of {source}"
-            assert after[new_id][5] == before[source][5], f"feature face of {source}"
+            assert after[new_id][5] == before[source][5], f"feature face of {source}: {document}"
         assert faces_of(db, anchor) == faces_before[anchor]
         after_anchor = person_rows(db, [anchor])[anchor]
         assert after_anchor[:2] == ("", None)
-        assert after_anchor[5] == before[anchor][5]
+        assert after_anchor[5] == before[anchor][5], document
         assert document["anchor"]["feature_face"] in ("restored", "unchanged")
         assert document["anchor"]["name"] == "restored" and document["anchor"]["birth_date"] == "restored"
         with db.cursor() as cur:
