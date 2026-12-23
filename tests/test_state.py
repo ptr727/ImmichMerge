@@ -953,6 +953,31 @@ def test_the_people_migration_takes_in_the_decisions_made_before_it(tmp_path: Pa
         assert conn.execute("SELECT name FROM temp.sqlite_master").fetchall() == []
 
 
+def test_the_people_migration_takes_in_a_pair_stored_both_ways_once(tmp_path: Path) -> None:
+    rows = [
+        ("t2", "a", "person", "b"),
+        ("t1", "b", "person", "a"),
+        ("t3", "c", "person", "d"),
+        ("t3", "d", "person", "c"),
+        ("t4", "a", "face", "b"),
+        ("t5", "b", "face", "a"),
+    ]
+    with closing(sqlite3.connect(tmp_path / "state.db")) as conn:
+        at_version_eleven(conn)
+        with conn:
+            conn.executemany(
+                "INSERT INTO dismissals (created_at, anchor_person_id, candidate_kind, candidate_id) "
+                "VALUES (?, ?, ?, ?)",
+                rows,
+            )
+
+    found, _ = state.list_decisions(tmp_path, 0, 100)
+
+    details = [(each["decided_at"], each["detail"]) for each in found]
+    taken = [(at, each["anchor_id"], each["candidate_kind"], each["candidate_id"]) for at, each in details]
+    assert taken == [rows[1], rows[2], rows[4], rows[5]]
+
+
 def test_a_run_records_its_decisions_and_its_end_with_its_mode_and_id(tmp_path: Path) -> None:
     chosen = [state.Decision("person", "merge", state.pair_detail("a", "person", "p"), "page", bulk=False)]
     journal_id, _ = start_merge(tmp_path, "a", {}, "dry_run", {}, decisions=chosen)

@@ -295,6 +295,35 @@ MIGRATIONS: list[str] = [
     INSERT INTO merge_items (run_id, candidate_kind, candidate_id, asset_id)
     SELECT j.id, 'face', json_extract(i.value, '$.id'), json_extract(i.value, '$.asset_id')
     FROM merge_journal j, json_each(j.payload_json, '$.faces') i WHERE j.kind = 'merge';
+    CREATE TEMP TABLE recreated_people (run_id INTEGER, new_id TEXT, old_id TEXT, PRIMARY KEY (run_id, new_id));
+    INSERT OR IGNORE INTO recreated_people
+    SELECT j.id, json_extract(i.value, '$.new_id'), json_extract(i.value, '$.old_id')
+    FROM merge_journal j, json_each(j.results_json, '$.restored') i WHERE j.kind = 'merge_undo';
+    CREATE TEMP TABLE not_landed (
+        place INTEGER PRIMARY KEY, run_id INTEGER, id TEXT, kind TEXT, why TEXT, UNIQUE (run_id, kind, id)
+    );
+    -- The rule of `_not_landed`: the first entry of an item stands, in this order.
+    INSERT OR IGNORE INTO not_landed (run_id, id, kind, why)
+    SELECT b.run_id, coalesce(r.old_id, b.id), b.kind, b.why FROM (
+        SELECT j.id AS run_id, w.step AS step, i.key AS place, json_extract(i.value, '$.id') AS id,
+            json_extract(i.value, '$.kind') AS kind,
+            CASE WHEN w.why = 'failed' AND json_extract(i.value, '$.error') GLOB 'unverified*' THEN 'unverified'
+                ELSE w.why END AS why
+        FROM merge_journal j
+        JOIN (
+            SELECT 0 AS step, 'failed' AS why UNION ALL SELECT 1, 'not_attempted' UNION ALL SELECT 2, 'skipped'
+            UNION ALL SELECT 3, 'in_flight' UNION ALL SELECT 4, 'unsent'
+        ) w
+        JOIN json_each(j.results_json, '$.' || w.why) i
+        WHERE j.kind IN ('merge', 'merge_undo') AND j.outcome IS NOT NULL
+            AND NOT (w.why = 'skipped' AND coalesce(json_extract(i.value, '$.reason'), '') = 'already_restored')
+        UNION ALL
+        SELECT j.id, 5, i.key, i.value, 'face', 'held'
+        FROM merge_journal j, json_each(j.results_json, '$.holding.face_ids') i
+        WHERE j.kind = 'merge_undo' AND j.outcome IS NOT NULL
+            AND NOT coalesce(json_extract(j.results_json, '$.holding.deleted'), 0)
+    ) b LEFT JOIN recreated_people r ON b.kind = 'person' AND r.run_id = b.run_id AND r.new_id = b.id
+    WHERE b.kind IN ('person', 'face') ORDER BY b.run_id, b.step, b.place;
     INSERT INTO decisions (decided_at, kind, action, client, bulk, mode, run_id, detail_json)
     SELECT decided_at, 'person', action, client, bulk, mode, run_id, detail FROM (
         SELECT j.created_at AS decided_at, 0 AS step, i.place AS place, 'merge' AS action, 'journal' AS client,
@@ -318,17 +347,8 @@ MIGRATIONS: list[str] = [
         SELECT coalesce(j.finished_at, j.created_at), 2, j.id, 'ended', 'journal', NULL, j.mode, j.id,
             json_object(
                 'run_kind', j.kind, 'outcome', j.outcome, 'not_landed', json((
-                    SELECT json_group_array(json_object(
-                        'id', json_extract(b.item, '$.id'), 'kind', json_extract(b.item, '$.kind'), 'why', b.why
-                    ))
-                    FROM (
-                        SELECT CASE WHEN json_extract(value, '$.error') LIKE 'unverified%' THEN 'unverified'
-                            ELSE 'failed' END AS why, value AS item FROM json_each(j.results_json, '$.failed')
-                        UNION ALL SELECT 'not_attempted', value FROM json_each(j.results_json, '$.not_attempted')
-                        UNION ALL SELECT 'skipped', value FROM json_each(j.results_json, '$.skipped')
-                        UNION ALL SELECT 'in_flight', value FROM json_each(j.results_json, '$.in_flight')
-                        UNION ALL SELECT 'unsent', value FROM json_each(j.results_json, '$.unsent')
-                    ) b
+                    SELECT json_group_array(json_object('id', n.id, 'kind', n.kind, 'why', n.why))
+                    FROM (SELECT id, kind, why FROM not_landed WHERE run_id = j.id ORDER BY place) n
                 ))
             )
         FROM merge_journal j WHERE j.kind IN ('merge', 'merge_undo') AND j.outcome IS NOT NULL
@@ -338,8 +358,14 @@ MIGRATIONS: list[str] = [
                 'anchor_id', d.anchor_person_id, 'candidate_kind', d.candidate_kind, 'candidate_id', d.candidate_id,
                 'proposed', NULL
             )
-        FROM dismissals d
+        FROM dismissals d WHERE d.candidate_kind != 'person' OR NOT EXISTS (
+            SELECT 1 FROM dismissals e
+            WHERE e.anchor_person_id = d.candidate_id AND e.candidate_kind = 'person'
+                AND e.candidate_id = d.anchor_person_id AND (e.created_at, e.id) < (d.created_at, d.id)
+        )
     ) WHERE decided_at IS NOT NULL ORDER BY decided_at, step, place;
+    DROP TABLE not_landed;
+    DROP TABLE recreated_people;
     DROP TABLE merge_items;
     DROP TABLE merge_runs;
     CREATE INDEX decisions_candidate ON decisions (json_extract(detail_json, '$.candidate_id'), id)
@@ -418,6 +444,8 @@ MERGE_UNDO_KIND = "merge_undo"
 """The kind of a run that undoes a merge. The kind `undo` is the Orientation tab's own."""
 PEOPLE_KINDS = (MERGE_KIND, MERGE_UNDO_KIND)
 """The kinds of run whose end the decision record holds as a people outcome."""
+ALREADY_RESTORED = "already_restored"
+"""The reason a resumed undo skips a person whom an earlier undo restored."""
 
 
 def start_merge(
@@ -469,18 +497,33 @@ def finish_merge(config_dir: Path, journal_id: int, outcome: str, results: dict[
     return finished
 
 
+def _not_landed(results: dict[str, Any]) -> list[dict[str, str]]:
+    """Each person and face that a finished run left undone or cannot tell about, once, with why.
+
+    A person an undo recreated is listed as the merged one.
+    A loose face still on the holding person is `held`, unless the run knows that person is gone.
+    Any other kind of entry is a step that decides nothing about who is who, and is left out.
+    Migration 12 holds the same rule in SQL.
+    """
+    merged_as = {entry["new_id"]: entry["old_id"] for entry in results.get("restored", [])}
+    holding: dict[str, Any] = results.get("holding", {})
+    held = [] if holding.get("deleted") else [{"id": face, "kind": "face"} for face in holding.get("face_ids", [])]
+    buckets = {why: results.get(why, []) for why in ("failed", "not_attempted", "skipped", "in_flight", "unsent")}
+    missed: dict[tuple[str, str], dict[str, str]] = {}
+    for bucket, entries in {**buckets, "held": held}.items():
+        for entry in entries:
+            kind = entry["kind"]
+            if kind not in ("person", "face") or (bucket == "skipped" and entry.get("reason") == ALREADY_RESTORED):
+                continue
+            item = merged_as.get(entry["id"], entry["id"]) if kind == "person" else entry["id"]
+            why = "unverified" if bucket == "failed" and is_unverified(entry) else bucket
+            missed.setdefault((kind, item), {"id": item, "kind": kind, "why": why})
+    return list(missed.values())
+
+
 def _ended(journal_id: int, kind: str, mode: str | None, outcome: str, results: dict[str, Any]) -> Decision:
     """The record of what a merge or its undo came to, with each item it does not know to have landed, and why."""
-    missed = [
-        {
-            "id": entry["id"],
-            "kind": entry["kind"],
-            "why": "unverified" if bucket == "failed" and is_unverified(entry) else bucket,
-        }
-        for bucket in ("failed", "not_attempted", "skipped", "in_flight", "unsent")
-        for entry in results.get(bucket, [])
-    ]
-    detail = {"run_kind": kind, "outcome": outcome, "not_landed": missed}
+    detail = {"run_kind": kind, "outcome": outcome, "not_landed": _not_landed(results)}
     return Decision("person", "ended", detail, mode=mode, run_id=journal_id)
 
 
