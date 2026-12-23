@@ -534,7 +534,7 @@ The image routes and the Duplicates page's routes are among those.
 The commands below make one full pass: they turn sideways photos, then merge people into one person.
 They need `bash`, `curl`, and `jq`.
 Run them in one shell, in order.
-The pass starts as a rehearsal, which changes nothing in Immich, and [Go Live][go-live] says how to repeat it for real.
+The pass starts as a rehearsal, which changes nothing in Immich, and [Go Live][go-live] says how to run it for real.
 
 ### Set Up the Script
 
@@ -636,24 +636,49 @@ jq -c 'select(.proposed_turn != null and .proposal_current and (.paired | not) a
 wc -l turns.jsonl
 ```
 
-Accept each turn, then apply them.
-The tool applies only turns it stored as accepted, so one refused turn would refuse the whole apply.
-These commands therefore apply nothing when a turn was refused.
+Accept each turn.
+A photo that already holds a turn accepted on the Orientation page is left out, so your own choice stays.
+`accepted.jsonl` records the turns the script accepted, which tells them from yours, so keep it between passes.
 A turn is refused when the photo's edits changed after they were read.
-Then go back to reading the proposals.
 
 ```shell
-accept_turns() {
-  local turn answer refused=0
-  [ -s turns.jsonl ] || { echo "There is no turn to apply."; return 1; }
-  while read -r turn; do
-    answer="$(send POST /api/orientation/turns "$turn")" ||
-      { refused=$((refused + 1)); echo "Refused: $turn $(reason "$answer")"; }
-  done < turns.jsonl
-  [ "$refused" -eq 0 ] || { echo "Nothing was applied. Turns refused: $refused"; return 1; }
+stored_turns() {
+  get /api/orientation/turns > stored.json ||
+    { echo "Reading the accepted turns failed: $(reason "$(cat stored.json)")"; return 1; }
+  jq -c '.turns[] | {asset_id: .suspect.asset_id, turn, edits_fingerprint: .suspect.edits_fingerprint}' \
+    stored.json > stored.jsonl
 }
-accept_turns && start /api/orientation/apply "$(jq -cs '{items: .}' turns.jsonl)" &&
-  get "/api/merge/$RUN" | jq -c '.items[] | {asset_id, turn, outcome, detail}'
+accept_turns() {
+  local turn answer
+  stored_turns || return 1
+  touch accepted.jsonl
+  jq -c --slurpfile stored stored.jsonl --slurpfile accepted accepted.jsonl '. as $turn
+    | select(any($stored[]; .asset_id == $turn.asset_id and (IN($accepted[]) | not)) | not)' turns.jsonl > open.jsonl
+  while read -r turn; do
+    if answer="$(send POST /api/orientation/turns "$turn")"; then
+      echo "$turn" >> accepted.jsonl
+    else
+      echo "Refused: $turn $(reason "$answer")"
+    fi
+  done < open.jsonl
+}
+accept_turns
+```
+
+Apply the turns that the script accepted and the tool still holds.
+`apply` keeps the run's id for an undo.
+
+```shell
+apply_turns() {
+  apply=""
+  stored_turns || return 1
+  jq -c --slurpfile stored stored.jsonl --slurpfile accepted accepted.jsonl \
+    'select(IN($stored[]) and IN($accepted[]))' turns.jsonl > apply.jsonl
+  start /api/orientation/apply "$(jq -cs '{items: .}' apply.jsonl)"
+  apply="$RUN"
+  [ -z "$apply" ] || get "/api/merge/$apply" | jq -c '.items[]? | {asset_id, turn, outcome, detail}'
+}
+apply_turns
 ```
 
 ### Merge People
@@ -694,9 +719,12 @@ Merge them.
 `merge` keeps the run's id for an undo.
 
 ```shell
-start /api/merge "$(jq -n --arg anchor "$ANCHOR" --argjson people "$people" \
-  '{anchor_id: $anchor, person_ids: $people}')"
-merge="$RUN"
+merge_people() {
+  start /api/merge "$(jq -n --arg anchor "$ANCHOR" --argjson people "$people" \
+    '{anchor_id: $anchor, person_ids: $people}')"
+  merge="$RUN"
+}
+merge_people
 ```
 
 A run that ends as `partial`, `stopped`, or `failed` names what it did not do in `GET /api/merge/<run id>`.
@@ -713,17 +741,38 @@ send PUT /api/settings '{"dry_run": false}' | jq 'if has("dry_run") then .dry_ru
 ```
 
 It prints `false`.
-Now run the commands of [Turn Photos][turn-photos] and [Merge People][merge-people] again, from the scan on.
-Each run then ends with the mode `live`.
+Now apply the turns and merge the people of the rehearsal, and nothing else.
+A turn you changed or took back on the Orientation page since is left out.
+A person you dismissed since is still merged, so choose and rehearse again first.
+
+```shell
+apply_turns
+send POST /api/refresh '{}' | jq -c '.state // .detail'
+merge_people
+```
+
+Each run ends with the mode `live`.
+A new scan or another choice is a new pass, and begins with a rehearsal, so turn dry run on again first.
 
 ### Undo a Run
 
 An undo is a run of its own, and only a live run can be undone.
-These undo the last merge and the turns in `turns.jsonl`.
+This undoes the last merge.
 
 ```shell
 start "/api/merge/$merge/undo" '{}'
-start /api/orientation/undo "$(jq -cs '{asset_ids: map(.asset_id)}' turns.jsonl)"
+```
+
+This undoes the turns of the last apply.
+The tool always takes back a photo's latest turn, so a photo turned again since is left out.
+
+```shell
+get "/api/merge/$apply" | jq -r '.items[]? | select(.outcome == "verified") | .asset_id' |
+  while read -r photo; do
+    get "/api/orientation/changes?asset_id=$photo" |
+      jq --argjson run "$apply" '.[] | select(.is_fix and .run_id == $run) | .asset_id'
+  done | jq -cs '{asset_ids: .}' > undo.json
+start /api/orientation/undo "$(cat undo.json)"
 ```
 
 A photo is refused as `pending redraw` until Immich has drawn its new preview, so wait a moment after an apply before you undo it.
@@ -821,9 +870,7 @@ That package bundles FFmpeg libraries under the LGPL, and carries the license te
 
 [automatic-scans]: #automatic-scans
 [go-live]: #go-live
-[merge-people]: #merge-people
 [setup]: #setup
-[turn-photos]: #turn-photos
 [upgrading]: #upgrading-from-immichpeoplemerge
 [operations]: ./OPERATIONS.md
 

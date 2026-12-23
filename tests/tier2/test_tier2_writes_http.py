@@ -8,14 +8,14 @@ Whether it passes or fails, it leaves the photo with no edits and the face it bo
 import os
 import subprocess
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
-from conftest import WAIT_INTERVAL, WAIT_SECONDS, Tier2, finished
-from support import free_port, isolated_environment, wait_for
+from conftest import Tier2, finished, settled
+from support import free_port, isolated_environment
 
 STOP_SECONDS = 30
 
@@ -24,11 +24,6 @@ def call(client: httpx.Client, method: str, path: str, **kwargs: Any) -> Any:
     response = client.request(method, path, **kwargs)
     assert response.is_success, f"{method} {path} answered {response.status_code}: {response.text}"
     return response.json() if response.content else None
-
-
-def settled(what: str, condition: Callable[[], bool]) -> None:
-    """Wait for something the tool or Immich does in the background."""
-    wait_for(condition, WAIT_SECONDS, what, WAIT_INTERVAL)
 
 
 def run(tool: httpx.Client, path: str, body: dict[str, Any]) -> dict[str, Any]:
