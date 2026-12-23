@@ -5,6 +5,9 @@ This test changes the library, so like the other write tests it runs after the r
 Whether it passes or fails, it leaves the photo with no edits and the face it borrowed with the person that held it.
 """
 
+import hashlib
+import io
+import json
 import os
 import subprocess
 import sys
@@ -14,7 +17,8 @@ from typing import Any
 
 import httpx
 import pytest
-from conftest import Tier2, finished, settled
+from conftest import HERE, Tier2, finished, settled
+from PIL import ExifTags, Image
 from support import free_port, isolated_environment
 
 STOP_SECONDS = 30
@@ -76,7 +80,67 @@ def turn_and_undo(tool: httpx.Client, immich: httpx.Client, photo: str) -> None:
             call(immich, "DELETE", f"/api/assets/{photo}/edits")
 
 
-def merge_and_undo(tool: httpx.Client, immich: httpx.Client) -> None:
+def decisions(tool: httpx.Client, run: dict[str, Any]) -> list[dict[str, Any]]:
+    """What the decision record holds for one run, oldest first."""
+    listed = call(tool, "GET", "/api/decisions", params={"after": 0})["decisions"]
+    return [each for each in listed if each["run_id"] == run["journal_id"]]
+
+
+def uploaded_file(immich: httpx.Client, tier2: Tier2, asset_id: str) -> bytes:
+    """The file uploaded as an asset, as Immich keeps it, checked against the corpus file where that went up as it is.
+
+    The driver turns the pixels of some photos at upload and keeps no copy of those.
+    """
+    response = immich.get(f"/api/assets/{asset_id}/original")
+    assert response.is_success, response.text
+    (key,) = [each for each, asset in tier2.assets.items() if asset == asset_id]
+    if key not in tier2.exif_photos:
+        manifest = json.loads((HERE / "corpus.json").read_text(encoding="utf-8"))
+        (sha256,) = [image["sha256"] for image in manifest["images"] if image["key"] == key]
+        assert hashlib.sha256(response.content).hexdigest() == sha256
+    return response.content
+
+
+def check_face(immich: httpx.Client, tier2: Tier2, recorded: dict[str, Any]) -> None:
+    """A recorded face against the uploaded file's own bytes and the box Immich answers for the face."""
+    uploaded = uploaded_file(immich, tier2, recorded["asset_id"])
+    with Image.open(io.BytesIO(uploaded)) as image:
+        size, orientation = image.size, image.getexif().get(ExifTags.Base.Orientation, 1)
+    assert recorded["sha1"] == hashlib.sha1(uploaded).hexdigest()
+    assert recorded["exif_orientation"] == orientation
+    assert (recorded["original_width"], recorded["original_height"]) == size
+    listed = call(immich, "GET", "/api/faces", params={"id": recorded["asset_id"]})
+    (face,) = [each for each in listed if each["id"] == recorded["face_id"]]
+    assert recorded["box"] == [face[f"boundingBox{edge}"] for edge in ("X1", "Y1", "X2", "Y2")]
+    assert (recorded["image_width"], recorded["image_height"]) == (face["imageWidth"], face["imageHeight"])
+
+
+def check_merge_record(
+    tool: httpx.Client, immich: httpx.Client, tier2: Tier2, merged: dict[str, Any], shown: dict[str, Any], cap: float
+) -> None:
+    """The records of a merge of one person, against the candidate the tool had shown for it."""
+    record, ended = decisions(tool, merged)
+    assert [(each["kind"], each["action"], each["mode"]) for each in (record, ended)] == [
+        ("person", "merge", "live"),
+        ("person", "ended", "live"),
+    ]
+    assert (record["client"], record["bulk"]) == ("script", False)
+    detail = record["detail"]
+    named = (detail["anchor_id"], detail["candidate_kind"], detail["candidate_id"])
+    assert named == (merged["anchor_id"], "person", shown["id"])
+    proposed = detail["proposed"]
+    assert proposed["distance"] == pytest.approx(shown["best_distance"], abs=1e-6)
+    config = call(immich, "GET", "/api/admin/config")
+    assert proposed["model"] == config["machineLearning"]["facialRecognition"]["modelName"]
+    assert proposed["found_by"] == {"source": "candidates", "cap": cap}
+    assert proposed["face"]["face_id"] == shown["best_face"]["id"]
+    assert proposed["anchor_face"]["face_id"] == shown["anchor_face_id"]
+    for face in (proposed["face"], proposed["anchor_face"]):
+        check_face(immich, tier2, face)
+    assert ended["detail"] == {"run_kind": "merge", "outcome": "completed", "not_landed": []}
+
+
+def merge_and_undo(tool: httpx.Client, immich: httpx.Client, tier2: Tier2) -> None:
     """Merge a person into the one with the most faces, and undo it.
 
     The library may hold no unnamed person near the anchor, so the test makes one out of a face of the anchor.
@@ -107,16 +171,23 @@ def merge_and_undo(tool: httpx.Client, immich: httpx.Client) -> None:
         held = anchor["face_count"] - 1
         assert person(anchor["id"]).json()["face_count"] == held
 
-        found = call(tool, "GET", "/api/candidates", params={"anchor": anchor["id"], "cap": 1.0})["candidates"]
-        assert source in [each["id"] for each in found if each["kind"] == "person"]
-        merged = run(tool, "/api/merge", {"anchor_id": anchor["id"], "person_ids": [source]})
+        cap = 1.0
+        found = call(tool, "GET", "/api/candidates", params={"anchor": anchor["id"], "cap": cap})["candidates"]
+        (shown,) = [each for each in found if (each["kind"], each["id"]) == ("person", source)]
+        found_by = {"source": "candidates", "cap": cap}
+        merged = run(tool, "/api/merge", {"anchor_id": anchor["id"], "person_ids": [source], "found_by": found_by})
         assert (merged["kind"], merged["mode"], merged["outcome"]) == ("merge", "live", "completed"), merged
         refresh()
         assert person(source).status_code == 404
         assert person(anchor["id"]).json()["face_count"] == held + 1
+        check_merge_record(tool, immich, tier2, merged, shown, cap)
 
         undone = run(tool, f"/api/merge/{merged['run_id']}/undo", {})
         assert (undone["kind"], undone["outcome"], undone["failed"]) == ("merge_undo", "completed", []), undone
+        assert [(each["kind"], each["action"], each["client"], each["detail"]) for each in decisions(tool, undone)] == [
+            ("person", "undo_merge", "script", {"anchor_id": anchor["id"], "merge_id": merged["journal_id"]}),
+            ("person", "ended", None, {"run_kind": "merge_undo", "outcome": "completed", "not_landed": []}),
+        ]
         refresh()
         ((old, new),) = [(each["old_id"], each["new_id"]) for each in undone["restored"]]
         assert (old, person(new).json()["face_count"]) == (source, 1)
@@ -135,7 +206,7 @@ def merge_and_undo(tool: httpx.Client, immich: httpx.Client) -> None:
                     call(immich, "DELETE", f"/api/people/{each}")
 
 
-def full_pass(tool: httpx.Client, immich: httpx.Client, photo: str) -> None:
+def full_pass(tool: httpx.Client, immich: httpx.Client, tier2: Tier2, photo: str) -> None:
     """Everything the README's Scripts section does, with both undone, against a tool that starts in dry run."""
     assert isinstance(call(tool, "GET", "/api/status")["api_version"], int)
     settled("the store being loaded", lambda: call(tool, "GET", "/api/store")["state"] != "loading")
@@ -143,7 +214,7 @@ def full_pass(tool: httpx.Client, immich: httpx.Client, photo: str) -> None:
     assert store["state"] == "ready", store
     assert call(tool, "PUT", "/api/settings", json={"dry_run": False})["dry_run"] is False
     turn_and_undo(tool, immich, photo)
-    merge_and_undo(tool, immich)
+    merge_and_undo(tool, immich, tier2)
 
 
 @pytest.fixture
@@ -154,6 +225,7 @@ def tool(tier2: Tier2, tmp_path: Path) -> Iterator[httpx.Client]:
         **isolated_environment(os.environ, tmp_path),
         "IMMICH_URL": tier2.url,
         "IMMICH_API_KEY": tier2.api_key,
+        "IMMICH_ADMIN_API_KEY": tier2.api_key,
         "DATABASE_URL": tier2.database_url,
         "IMMICHMERGE_PORT": str(port),
         "IMMICHMERGE_SCAN_INTERVAL": "0",
@@ -189,4 +261,4 @@ def test_a_script_turns_a_photo_and_merges_a_person_over_http_and_undoes_both(to
     """The photo is the last portrait, which the crop test may have edited before it put the edits back."""
     photo = tier2.assets[max(tier2.portraits)]
     with httpx.Client(base_url=tier2.url, headers={"x-api-key": tier2.api_key}, timeout=60) as immich:
-        full_pass(tool, immich, photo)
+        full_pass(tool, immich, tier2, photo)

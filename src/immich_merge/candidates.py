@@ -6,6 +6,7 @@ e = sqrt(2 d), which is a true metric and so obeys the triangle inequality.
 
 import time
 from collections import OrderedDict
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, cast
@@ -86,6 +87,15 @@ class SearchResult:
     candidates: tuple[Candidate, ...]
 
 
+@dataclass(frozen=True)
+class Match:
+    """The closest pair of faces between a person or loose face and an anchor, by face id."""
+
+    distance: float
+    face_id: str
+    anchor_face_id: str
+
+
 class CandidateEngine:
     """Searches a `FaceStore` and caches results per (anchor, cap, assignment generation)."""
 
@@ -126,6 +136,42 @@ class CandidateEngine:
         while len(self._cache) > self._cache_size:
             self._cache.popitem(last=False)
         return result
+
+    def match(
+        self, anchor_id: str, person_ids: Sequence[str], face_ids: Sequence[str]
+    ) -> dict[tuple[Literal["person", "face"], str], Match]:
+        """The closest pair of faces for each given person and face, whatever its distance, by kind and id.
+
+        Only their own faces are compared, so the cost follows what is asked and not the library.
+        One the store does not hold, or that is the anchor's own, is left out, and so is a person with no store face.
+        """
+        store = self._store
+        anchor_row = store.person_index.get(anchor_id)
+        if anchor_row is None:
+            return {}
+        anchor_rows = np.flatnonzero(store.face_person == anchor_row)
+        people = [row for row in (store.person_index.get(each) for each in person_ids) if row not in (None, anchor_row)]
+        faces = [row for row in (store.face_index.get(each) for each in face_ids) if row is not None]
+        loose = np.array([row for row in faces if store.face_person[row] != anchor_row], dtype=np.intp)
+        owned = np.flatnonzero(np.isin(store.face_person, np.array(people, dtype=np.int32)))
+        rows = np.concatenate([owned, loose])
+        if not anchor_rows.size or not rows.size:
+            return {}
+        people_count = len(store.people)
+        groups = np.concatenate([store.face_person[owned], people_count + np.arange(loose.size)])
+        distance, matched = self._nearest(rows, anchor_rows)
+        order = np.lexsort((rows, distance, groups))
+        present, first = np.unique(groups[order], return_index=True)
+        found: dict[tuple[Literal["person", "face"], str], Match] = {}
+        for group, best in zip(cast(list[int], present.tolist()), order[first].tolist(), strict=True):
+            face_id = store.face_ids[int(rows[best])]
+            anchor_face_id = store.face_ids[int(anchor_rows[matched[best]])]
+            match = Match(float(distance[best]), face_id, anchor_face_id)
+            if group < people_count:
+                found["person", store.people[group].id] = match
+            else:
+                found["face", face_id] = match
+        return found
 
     def _compute(self, anchor_id: str, anchor_row: int, cap: float) -> SearchResult:
         started = time.perf_counter()

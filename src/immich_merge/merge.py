@@ -10,16 +10,16 @@ Its every write is preceded by a journal row and followed by a re-read of Immich
 
 import threading
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Collection, Generator, Sequence
+from collections.abc import Callable, Collection, Generator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, ClassVar, Literal, Protocol, TypeVar
 
 from immich_merge import state
 from immich_merge.immich_client import BulkIdResult, ImmichError, check_uuid, has_permission
 from immich_merge.tested_versions import write_refusal
-from immich_merge.workbench import MergeFace, MergePerson, MergeView, Workbench
+from immich_merge.workbench import FaceRow, MergeFace, MergePerson, MergeView, Workbench
 
 Mode = Literal["live", "dry_run"]
 _T = TypeVar("_T")
@@ -919,6 +919,57 @@ class MergeEnvironment:
         return "live"
 
 
+FoundBy = Mapping[str, Any]
+"""Where a request says its candidates came from: its `source`, `candidates` or `groups`, and the `cap` shown."""
+
+
+@dataclass(frozen=True)
+class ProposalReader:
+    """Reads what the tool had proposed for the people and faces a decision names, as its record holds it.
+
+    A merge destroys this, so it is read before the first write to Immich.
+    `photos` identifies the original file of each asset, and `model` names the face model, None where it is unknown.
+    A read that fails raises, so that the decision is refused rather than recorded without its evidence.
+    """
+
+    workbench: Workbench
+    photos: Callable[[Sequence[str]], Mapping[str, state.Photo]]
+    model: Callable[[], str | None]
+    default_cap: Callable[[], float]
+
+    def read(
+        self, anchor_id: str, person_ids: Sequence[str], face_ids: Sequence[str], found_by: FoundBy | None
+    ) -> dict[tuple[str, str], dict[str, Any]]:
+        """The proposal of each person and face, by kind and id, without those the face store cannot compare."""
+        closest = self.workbench.closest_faces(anchor_id, person_ids, face_ids)
+        if not closest:
+            return {}
+        assets = {face.asset_id for each in closest.values() for face in (each.face, each.anchor_face)}
+        photos = self.photos(sorted(assets))
+        shared = {"model": self.model(), "default_distance_cap": self.default_cap(), "found_by": found_by}
+        return {
+            key: {
+                "distance": each.distance,
+                **shared,
+                "face": _face_record(each.face, photos),
+                "anchor_face": _face_record(each.anchor_face, photos),
+            }
+            for key, each in closest.items()
+        }
+
+
+def _face_record(face: FaceRow, photos: Mapping[str, state.Photo]) -> dict[str, Any]:
+    """A face as a record holds it: its photo's identity, and its box in the image size it was measured on."""
+    return {
+        "face_id": face.id,
+        "asset_id": face.asset_id,
+        **asdict(photos.get(face.asset_id, state.Photo())),
+        "box": list(face.box),
+        "image_width": face.image_width,
+        "image_height": face.image_height,
+    }
+
+
 def start_journal(
     config_dir: Path,
     executor: Closable,
@@ -927,10 +978,11 @@ def start_journal(
     mode: Mode,
     results: dict[str, Any],
     kind: str,
+    decisions: Sequence[state.Decision],
 ) -> tuple[int, str]:
-    """Journal a run before it starts, and close its executor where the journal cannot be written."""
+    """Journal a run and the decisions that started it, and close its executor where they cannot be written."""
     try:
-        return state.start_merge(config_dir, anchor_id, payload, mode, results, kind)
+        return state.start_merge(config_dir, anchor_id, payload, mode, results, kind, decisions)
     except BaseException:
         executor.close()
         raise
@@ -1095,11 +1147,19 @@ class MergeManager:
 
     One built without a `RunManager` makes its own, which runs merges alone.
     The run reads are the `RunManager`'s, which serve every kind it runs.
+    One built without a `ProposalReader` records each merge with no proposal.
     """
 
-    def __init__(self, workbench: Workbench, environment: MergeEnvironment, runs: RunManager | None = None) -> None:
+    def __init__(
+        self,
+        workbench: Workbench,
+        environment: MergeEnvironment,
+        runs: RunManager | None = None,
+        proposals: ProposalReader | None = None,
+    ) -> None:
         self._workbench = workbench
         self._env = environment
+        self._proposals = proposals
         self.runs = RunManager(environment.config_dir, [MERGE]) if runs is None else runs
 
     def start(
@@ -1110,20 +1170,31 @@ class MergeManager:
         name: str | None = None,
         *,
         hide: bool = False,
+        client: state.Client = "script",
+        found_by: FoundBy | None = None,
     ) -> dict[str, Any]:
         """Validate, classify, journal, and start a run; answer its state document or raise RunRefused.
 
         A `name` or `hide` asks for the target to be named, hidden in Immich, or both, once everything else has run.
+        `client` and `found_by` are for the decision record alone.
         """
         anchor, people, faces = _validate(anchor_id, person_ids, face_ids)
         update = _anchor_update(name, hide)
-        return self.runs.launch(lambda: self._begin(anchor, people, faces, update))
+        return self.runs.launch(lambda: self._begin(anchor, people, faces, update, client, found_by))
 
     def get(self, run_id: str) -> dict[str, Any] | None:
         """A run's state document, whatever its kind, for a caller holding this manager alone; see `RunManager.get`."""
         return self.runs.get(run_id)
 
-    def _begin(self, anchor: str, people: list[str], faces: list[str], update: AnchorUpdate | None) -> MergeRun:
+    def _begin(
+        self,
+        anchor: str,
+        people: list[str],
+        faces: list[str],
+        update: AnchorUpdate | None,
+        client: state.Client,
+        found_by: FoundBy | None,
+    ) -> MergeRun:
         """Decide the mode, classify, and journal a merge, under the run manager's lock; answer the unstarted run.
 
         A live run reads the version at its start, never cached, so a restart of the stack costs nothing.
@@ -1179,6 +1250,23 @@ class MergeManager:
             "not_attempted": skipped,
             **({} if update is None else {"anchor_update": update.as_json()}),
         }
+        chosen = [("person", person.id) for person in eligible_people] + [("face", face.id) for face in eligible_faces]
+        proposed: dict[tuple[str, str], dict[str, Any]] = {}
+        if self._proposals is not None:
+            proposed = self._proposals.read(
+                anchor, [person.id for person in eligible_people], [face.id for face in eligible_faces], found_by
+            )
+        bulk = len(people) + len(faces) > 1
+        decisions = [
+            state.Decision(
+                "person",
+                "merge",
+                {**state.pair_detail(anchor, kind, item), "proposed": proposed.get((kind, item))},
+                client,
+                bulk,
+            )
+            for kind, item in chosen
+        ]
         executor: MergeExecutor = self._env.live_executor() if mode == "live" else DryRunExecutor()
         journal_id, created = start_journal(
             self._env.config_dir,
@@ -1194,6 +1282,7 @@ class MergeManager:
                 _initial_update(update),
             ),
             MergeRun.kind,
+            decisions,
         )
         return MergeRun(
             journal_id=journal_id,

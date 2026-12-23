@@ -167,6 +167,15 @@ class MergeView:
 
 
 @dataclass(frozen=True)
+class ClosestFaces:
+    """The closest pair of faces between a person or loose face and an anchor, and their distance."""
+
+    distance: float
+    face: FaceRow
+    anchor_face: FaceRow
+
+
+@dataclass(frozen=True)
 class _Lookup:
     """Face and asset ids with their boxes, sizes, dates, and edits, read without the lock.
 
@@ -552,6 +561,25 @@ class Workbench:
                 return Searched(engine.search(anchor_id, cap), store.assignment_generation)
             except KeyError as error:
                 raise UnknownIdError(anchor_id) from error
+
+    def closest_faces(
+        self, anchor_id: str, person_ids: Sequence[str], face_ids: Sequence[str]
+    ) -> dict[tuple[Literal["person", "face"], str], ClosestFaces]:
+        """The closest faces of each given person and loose face to the anchor's, by kind and id.
+
+        One the store cannot compare is left out.
+        They are as of the last assignments read, which a search or a merge has just made.
+        """
+        with self._lock:
+            store, engine = self._ready()
+            return {
+                key: ClosestFaces(
+                    match.distance,
+                    _face_row(store, match.face_id, store.face_index[match.face_id]),
+                    _face_row(store, match.anchor_face_id, store.face_index[match.anchor_face_id]),
+                )
+                for key, match in engine.match(anchor_id, person_ids, face_ids).items()
+            }
 
     def start_grouping(self, cap: float, method: Method) -> GroupingStatus:
         """Start grouping the unnamed, visible people, or report the run or cached result for this cap and generation.

@@ -361,7 +361,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
       const wanted = !restoring;
       entry.tail = entry.tail.then(async () => {
         try {
-          await (wanted ? dismissCandidate(pair) : restoreCandidate(pair));
+          await (wanted ? dismissCandidate(pair, { source: "candidates", cap: sliderValue }) : restoreCandidate(pair));
           entry.confirmed = wanted;
         } catch (failure) {
           if (entry.generation !== generation) return;
@@ -377,7 +377,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
         }
       });
     },
-    [visible, data, scoped.dismissed, showDismissed, update, requestsOf],
+    [visible, data, scoped.dismissed, showDismissed, sliderValue, update, requestsOf],
   );
 
   const stepLightbox = useCallback(
@@ -513,6 +513,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
           anchorFaces: confirmAnchor?.face_count ?? null,
           anchorFace: confirmAnchor?.thumbnail_face_id ?? null,
           mode: mergeInfo,
+          foundBy: { source: "candidates", cap: confirmTarget.view.slider },
         };
 
   // After a run the merged ids leave the selection, the store re-reads Immich, and the search runs again for the anchor.

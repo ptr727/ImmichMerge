@@ -17,7 +17,7 @@ from immich_merge.merge import Mode
 from immich_merge.orientation import Source, Status
 from immich_merge.workbench import State
 
-API_VERSION = 3
+API_VERSION = 4
 """The version of the supported API, raised by one whenever `openapi.json` changes in anything but its wording."""
 
 type Kind = Literal["person", "face"]
@@ -813,7 +813,7 @@ class EditChange(TypedDict):
 
 
 class Decision(TypedDict):
-    """One recorded review decision, or with no `client` its outcome for one photo.
+    """One recorded review decision, or with no `client` its outcome for one photo or one run.
 
     `kind`, `action`, and the fields of `detail` are listed in ARCHITECTURE.md section 5, Decision Record.
     """

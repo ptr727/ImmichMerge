@@ -876,3 +876,140 @@ def test_the_record_migration_credits_no_proposal_a_landed_change_had_cleared(
 
     later = [each for each in found if each["action"] == "accept"][-1]
     assert (later["detail"]["proposed"] is not None) is shown
+
+
+def at_version_eleven(conn: sqlite3.Connection) -> None:
+    at_version_ten(conn)
+    conn.executescript(f"BEGIN;{MIGRATIONS[10]}INSERT INTO schema_version (version) VALUES (11);COMMIT;")
+
+
+def test_the_people_migration_takes_in_the_decisions_made_before_it(tmp_path: Path) -> None:
+    with closing(sqlite3.connect(tmp_path / "state.db")) as conn:
+        at_version_eleven(conn)
+        insert = (
+            "INSERT INTO merge_journal (id, created_at, finished_at, anchor_person_id, payload_json, outcome, mode, "
+            "results_json, kind) VALUES (?, ?, ?, 'a', ?, ?, ?, ?, ?)"
+        )
+        two = {
+            "people": [{"id": "p", "name": "Sam Example"}],
+            "faces": [{"id": "f", "asset_id": "photo"}],
+            "not_attempted": [],
+        }
+        skipped = {"id": "gone", "kind": "person", "reason": "gone"}
+        one_of_two = {"people": [{"id": "q", "name": None}], "faces": [], "not_attempted": [skipped]}
+        missed = {
+            "failed": [
+                {"id": "p", "kind": "person", "error": "unverified: timed out"},
+                {"id": "x", "kind": "face", "error": "refused"},
+            ],
+            "not_attempted": [{"id": "f", "kind": "face", "name": "Sam Example", "reason": "stopped"}],
+        }
+        with conn:
+            conn.execute(insert, (1, "t1", "t2", json.dumps(two), "partial", "live", json.dumps(missed), "merge"))
+            conn.execute(insert, (2, "t3", None, json.dumps(one_of_two), None, None, "{}", "merge"))
+            undo = json.dumps({"merge_id": 1})
+            conn.execute(insert, (3, "t4", "t5", undo, "simulated", "dry_run", "{}", "merge_undo"))
+            conn.execute(insert, (4, "t4", "t5", "{}", "completed", "live", "{}", "undo"))
+            conn.execute(
+                "INSERT INTO dismissals (created_at, anchor_person_id, candidate_kind, candidate_id) "
+                "VALUES ('t6', 'a', 'person', 'b')"
+            )
+
+    found, _ = state.list_decisions(tmp_path, 0, 100)
+
+    fields = ("decided_at", "action", "client", "bulk", "mode", "run_id")
+    assert [tuple(each[field] for field in fields) for each in found] == [
+        ("t1", "merge", "journal", True, "live", 1),
+        ("t1", "merge", "journal", True, "live", 1),
+        ("t2", "ended", "journal", None, "live", 1),
+        ("t3", "merge", "journal", True, None, 2),
+        ("t4", "undo_merge", "journal", False, "dry_run", 3),
+        ("t5", "ended", "journal", None, "dry_run", 3),
+        ("t6", "not_same", "journal", False, None, None),
+    ]
+    assert {(each["kind"], each["app_version"]) for each in found} == {("person", None)}
+    assert [each["detail"] for each in found[:3]] == [
+        {"anchor_id": "a", "candidate_kind": "person", "candidate_id": "p", "proposed": None},
+        {
+            "anchor_id": "a",
+            "candidate_kind": "face",
+            "candidate_id": "f",
+            "candidate_asset_id": "photo",
+            "proposed": None,
+        },
+        {
+            "run_kind": "merge",
+            "outcome": "partial",
+            "not_landed": [
+                {"id": "p", "kind": "person", "why": "unverified", "reason": None},
+                {"id": "x", "kind": "face", "why": "failed", "reason": None},
+                {"id": "f", "kind": "face", "why": "not_attempted", "reason": "stopped"},
+            ],
+        },
+    ]
+    assert found[4]["detail"] == {"anchor_id": "a", "merge_id": 1}
+    assert found[6]["detail"] == {"anchor_id": "a", "candidate_kind": "person", "candidate_id": "b", "proposed": None}
+    with closing(open_state(tmp_path)) as conn:
+        assert conn.execute("SELECT name FROM temp.sqlite_master").fetchall() == []
+
+
+def test_the_people_migration_takes_in_a_pair_stored_both_ways_once(tmp_path: Path) -> None:
+    rows = [
+        ("t2", "a", "person", "b"),
+        ("t1", "b", "person", "a"),
+        ("t3", "c", "person", "d"),
+        ("t3", "d", "person", "c"),
+        ("t4", "a", "face", "b"),
+        ("t5", "b", "face", "a"),
+    ]
+    with closing(sqlite3.connect(tmp_path / "state.db")) as conn:
+        at_version_eleven(conn)
+        with conn:
+            conn.executemany(
+                "INSERT INTO dismissals (created_at, anchor_person_id, candidate_kind, candidate_id) "
+                "VALUES (?, ?, ?, ?)",
+                rows,
+            )
+
+    found, _ = state.list_decisions(tmp_path, 0, 100)
+
+    details = [(each["decided_at"], each["detail"]) for each in found]
+    taken = [(at, each["anchor_id"], each["candidate_kind"], each["candidate_id"]) for at, each in details]
+    assert taken == [rows[1], rows[2], rows[4], rows[5]]
+
+
+def test_a_run_records_its_decisions_and_its_end_with_its_mode_and_id(tmp_path: Path) -> None:
+    chosen = [state.Decision("person", "merge", state.pair_detail("a", "person", "p"), "page", bulk=False)]
+    journal_id, _ = start_merge(tmp_path, "a", {}, "dry_run", {}, decisions=chosen)
+    finish_merge(tmp_path, journal_id, "simulated", {"unsent": [{"id": "p", "kind": "person", "name": "Sam Example"}]})
+
+    found, _ = state.list_decisions(tmp_path, 0, 100)
+
+    assert [(each["action"], each["client"], each["mode"], each["run_id"]) for each in found] == [
+        ("merge", "page", "dry_run", journal_id),
+        ("ended", None, "dry_run", journal_id),
+    ]
+    missed = [{"id": "p", "kind": "person", "why": "unsent", "reason": None}]
+    assert found[1]["detail"] == {"run_kind": "merge", "outcome": "simulated", "not_landed": missed}
+
+
+def test_only_a_merge_and_its_undo_record_their_end(tmp_path: Path) -> None:
+    for kind in ("merge", "merge_undo", "apply"):
+        start_merge(tmp_path, "a", {}, "live", {}, kind)
+    journal_id, _ = start_merge(tmp_path, None, {}, "live", {}, "undo")
+    finish_merge(tmp_path, journal_id, "completed", {})
+    interrupt_open_merges(tmp_path)
+
+    found, _ = state.list_decisions(tmp_path, 0, 100)
+
+    assert [(each["detail"]["run_kind"], each["detail"]["outcome"]) for each in found] == [
+        ("merge", "interrupted"),
+        ("merge_undo", "interrupted"),
+    ]
+
+
+def test_a_decision_that_cannot_be_recorded_leaves_no_journal_row(tmp_path: Path) -> None:
+    broken = state.Decision("person", "merge", {"distance": object()}, "page", bulk=False)
+    with pytest.raises(TypeError):
+        start_merge(tmp_path, "a", {}, "live", {}, decisions=[broken])
+    assert list_merges(tmp_path, 10) == []

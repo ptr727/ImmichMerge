@@ -43,12 +43,12 @@ UNDO_KIND = state.MERGE_UNDO_KIND
 UNDO_PAYLOAD_VERSION = 1
 HOLDING_NAME = "ImmichMerge undo holding"
 UNDO_PERMISSIONS = ("person.create", "person.update", "face.update", "person.delete")
-NOT_MERGED = "not_merged"
+NOT_MERGED = state.NOT_MERGED
 MOVED_SINCE = "moved_since"
 UNVERIFIABLE = "unverifiable"
 NOTHING_TO_RESTORE = "nothing_to_restore"
 RUN_ENDED = "run_ended"
-ALREADY_RESTORED = "already_restored"
+ALREADY_RESTORED = state.ALREADY_RESTORED
 RESTORED_PERSON_GONE = "restored_person_gone"
 NOT_APPLIED = ("failed", "not_attempted", "unchanged")
 V1_LIMITS = ("birth_date", "is_favorite", "color", "feature_face", "anchor_birth_date")
@@ -1584,13 +1584,16 @@ class UndoManager:
         self._env = environment
         self._runs = runs
 
-    def start(self, merge_id: str) -> dict[str, Any]:
-        """Check the merge, the key, and the version, classify, journal, and start a run; or raise RunRefused."""
+    def start(self, merge_id: str, client: state.Client = "script") -> dict[str, Any]:
+        """Check the merge, the key, and the version, classify, journal, and start a run; or raise RunRefused.
+
+        `client` is for the decision record alone.
+        """
         if not merge_id.isdecimal():
             raise RunRefused(404, f"{merge_id} is not a merge")
-        return self._runs.launch(lambda: self._begin(int(merge_id)))
+        return self._runs.launch(lambda: self._begin(int(merge_id), client))
 
-    def _begin(self, merge_id: int) -> UndoRun:
+    def _begin(self, merge_id: int, client: state.Client) -> UndoRun:
         """Decide the mode and classify and journal an undo, under the run manager's lock; answer the unstarted run."""
         config_dir = self._env.config_dir
         row = state.get_merge(config_dir, merge_id)
@@ -1622,8 +1625,16 @@ class UndoManager:
         plan = replace(plan, newest_person=newest_person(people))
         started = state.now()
         executor: UndoExecutor = self._env.live_executor() if mode == "live" else DryRunUndoExecutor()
+        undone = {"anchor_id": plan.anchor_id, "merge_id": merge_id}
         journal_id, created = start_journal(
-            config_dir, executor, plan.anchor_id, plan.payload(mode, started), mode, _initial_results(plan), UNDO_KIND
+            config_dir,
+            executor,
+            plan.anchor_id,
+            plan.payload(mode, started),
+            mode,
+            _initial_results(plan),
+            UNDO_KIND,
+            [state.Decision("person", "undo_merge", undone, client, bulk=False)],
         )
         return UndoRun(
             journal_id=journal_id,

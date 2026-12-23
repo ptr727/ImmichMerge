@@ -68,6 +68,9 @@ const status: Status = {
 
 const store: StoreStatus = { state: "ready", error: null, faces: 100, people: 10, named_people: 3, loose_faces: 5, dimension: 512, assignment_generation: 1, expected_faces: null };
 
+// What the page sends as the origin of a decision made with the slider at its default.
+const FOUND_BY = { source: "candidates", cap: 0.4 };
+
 const personOf = (id: string, name: string): Person => ({ id, name, is_hidden: false, face_count: 12, thumbnail_face_id: `${id}-face` });
 
 // Unnamed people, so the preset's Unnamed only chip leaves every card in view, all in one distance band below the slider.
@@ -287,7 +290,7 @@ describe("AnchorView", () => {
     expect(screen.getByTestId("merge-anchor").textContent).toContain("Person A");
     fireEvent.click(await screen.findByRole("button", { name: "Merge 1 person" }));
     await waitFor(() => expect(merges).toHaveLength(1));
-    expect(merges[0]).toEqual({ anchor_id: "anchor-a", person_ids: ["c0"], face_ids: [] });
+    expect(merges[0]).toEqual({ anchor_id: "anchor-a", person_ids: ["c0"], face_ids: [], found_by: FOUND_BY });
   });
 
   it("keeps the confirmation's anchor and candidates when the loading anchor's result arrives behind it", async () => {
@@ -301,7 +304,7 @@ describe("AnchorView", () => {
     expect(screen.getByTestId("merge-anchor").textContent).toContain("Person A");
     fireEvent.click(await screen.findByRole("button", { name: "Merge 1 person" }));
     await waitFor(() => expect(merges).toHaveLength(1));
-    expect(merges[0]).toEqual({ anchor_id: "anchor-a", person_ids: ["c0"], face_ids: [] });
+    expect(merges[0]).toEqual({ anchor_id: "anchor-a", person_ids: ["c0"], face_ids: [], found_by: FOUND_BY });
   });
 
   it("reports a run from the confirmation's candidates when another anchor's result arrived behind it", async () => {
@@ -354,7 +357,7 @@ describe("AnchorView", () => {
       candidates: { "anchor-a": wide },
       mergeAnswer: { code: 503, body: { detail: { state: "loading", error: null } } },
     };
-    serve(server);
+    const { merges } = serve(server);
     window.history.replaceState(null, "", workbenchHash("anchor-a", "unknown"));
     render(<Workbench status={status} />);
     await waitFor(() => expect(screen.getByTestId("candidate-count").textContent).toBe("1 candidate"));
@@ -372,6 +375,7 @@ describe("AnchorView", () => {
     server.stores = [{ ...store, state: "loading" }];
     fireEvent.click(await screen.findByRole("button", { name: "Merge 2 people" }));
     await waitFor(() => expect(screen.queryByTestId("candidate-count")).toBeNull());
+    expect(merges[0]).toMatchObject({ anchor_id: "anchor-a", found_by: { source: "candidates", cap: 0.5 } });
 
     await waitFor(() => expect(screen.getByTestId("candidate-count").textContent).toBe("2 candidates"), { timeout: 5000 });
     await waitFor(() => expect(screen.getByTestId("selected-count").textContent).toBe("2 selected"));
@@ -637,11 +641,35 @@ describe("Stored dismissals", () => {
     expect(screen.getByTestId("selected-count").textContent).toBe("1 selected");
     press("x");
     await waitFor(() => expect(dismissals).toHaveLength(1));
-    expect(dismissals).toEqual([{ path: "/api/dismissals", body: { anchor_id: "anchor-a", kind: "person", id: "c0" } }]);
+    expect(dismissals).toEqual([{ path: "/api/dismissals", body: { anchor_id: "anchor-a", kind: "person", id: "c0", found_by: FOUND_BY } }]);
     counted("1 candidate");
     expect(screen.getByTestId("selected-count").textContent).toBe("0 selected");
     expect(chipLabel()).toBe("1 dismissed");
     expect(screen.queryByTestId("dismiss-note")).toBeNull();
+  });
+
+  it("says the slider's cap at the time of each dismissal, not the one it moves to before the request goes out", async () => {
+    const first = deferred<void>();
+    const { dismissals } = await open({
+      people,
+      candidates: { "anchor-a": result("anchor-a", ["c0", "c1"]) },
+      dismissReply: (_posted, before) => ({ code: 200, body: {}, after: before === 0 ? first.promise : undefined }),
+    });
+    showChip();
+    press("ArrowRight");
+    press("x");
+    press("x");
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "0.3" } });
+    press("x");
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "0.5" } });
+    await act(async () => first.resolve());
+    await waitFor(() => expect(dismissals).toHaveLength(3));
+    const pair = { anchor_id: "anchor-a", kind: "person", id: "c0" };
+    expect(dismissals.map((posted) => posted.body)).toEqual([
+      { ...pair, found_by: FOUND_BY },
+      pair,
+      { ...pair, found_by: { source: "candidates", cap: 0.3 } },
+    ]);
   });
 
   it("puts the card back and shows the error when the dismissal is refused", async () => {
@@ -886,7 +914,7 @@ describe("Stored dismissals", () => {
     press("ArrowRight");
     press("x");
     await waitFor(() => expect(dismissals).toHaveLength(1));
-    expect(dismissals[0].body).toEqual({ anchor_id: "anchor-a", kind: "person", id: "c1" });
+    expect(dismissals[0].body).toEqual({ anchor_id: "anchor-a", kind: "person", id: "c1", found_by: FOUND_BY });
     counted("1 candidate");
 
     fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
@@ -897,7 +925,7 @@ describe("Stored dismissals", () => {
     press("ArrowRight");
     press("x");
     await screen.findByTestId("dismiss-note");
-    expect(dismissals[2].body).toEqual({ anchor_id: "anchor-a", kind: "person", id: "c1" });
+    expect(dismissals[2].body).toEqual({ anchor_id: "anchor-a", kind: "person", id: "c1", found_by: FOUND_BY });
     expect(chipLabel()).toBe("0 dismissed");
     counted("2 candidates");
   });
