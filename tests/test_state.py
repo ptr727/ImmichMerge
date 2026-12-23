@@ -2,6 +2,7 @@ import json
 import multiprocessing
 import shutil
 import sqlite3
+import threading
 from contextlib import closing
 from multiprocessing.queues import Queue
 from multiprocessing.synchronize import Barrier
@@ -1049,6 +1050,43 @@ def test_the_duplicate_migration_takes_in_each_stored_answer_once(tmp_path: Path
     assert (found[1]["detail"]["blind"], found[1]["detail"]["proposed"]["verdicts"]) == (False, "not json")
 
 
+def write_old_state(path: Path, version: int) -> None:
+    """A state.db at an older version. At 12 it holds one answer, which migration 13 takes into the record."""
+    with closing(sqlite3.connect(path)) as conn:
+        at_version(conn, version)
+        if version == 12:
+            conn.execute(
+                "INSERT INTO duplicate_answers VALUES ('a', 'b', 'same', '2026-01-01T00:00:00+00:00', 'clip', "
+                "0.97, 40, 30, 20, 10, '{}', 'key', 0)"
+            )
+        conn.commit()
+
+
+def assert_migrated_once(path: Path, version: int) -> None:
+    with closing(sqlite3.connect(path)) as conn:
+        applied = [row[0] for row in conn.execute("SELECT version FROM schema_version ORDER BY rowid")]
+        assert applied == list(range(1, len(MIGRATIONS) + 1))
+        stored = conn.execute("SELECT count(*) FROM decisions WHERE kind = 'duplicate'").fetchone()[0]
+        assert stored == (1 if version == 12 else 0)
+
+
+@pytest.mark.parametrize("version", [1, 12])
+def test_a_migration_another_process_commits_during_the_wait_is_not_applied_again(tmp_path: Path, version: int) -> None:
+    write_old_state(tmp_path / "state.db", version)
+    with closing(sqlite3.connect(tmp_path / "state.db", autocommit=True, check_same_thread=False)) as other:
+        other.execute("BEGIN IMMEDIATE")
+        other.executescript(MIGRATIONS[version])
+        other.execute("INSERT INTO schema_version (version) VALUES (?)", (version + 1,))
+        commit = threading.Timer(0.5, other.execute, ["COMMIT"])
+        commit.start()
+        try:
+            open_state(tmp_path).close()
+        finally:
+            commit.join()
+
+    assert_migrated_once(tmp_path / "state.db", version)
+
+
 RACE_ROUNDS = 200
 RACE_TIMEOUT = 120
 """Bounds each wait of the race test, so a process that hangs fails the test."""
@@ -1080,16 +1118,10 @@ def open_beside_another(config_dirs: list[Path], barrier: Barrier, failures: Que
 
 @pytest.mark.parametrize("version", [0, 1, 12])
 def test_two_processes_starting_at_once_apply_each_migration_once(tmp_path: Path, version: int) -> None:
+    """The empty directory, version 0, is a test of chance: code that has the race can still pass it."""
     old = tmp_path / "old.db"
     if version:
-        with closing(sqlite3.connect(old)) as conn:
-            at_version(conn, version)
-            if version == 12:
-                conn.execute(
-                    "INSERT INTO duplicate_answers VALUES ('a', 'b', 'same', '2026-01-01T00:00:00+00:00', 'clip', "
-                    "0.97, 40, 30, 20, 10, '{}', 'key', 0)"
-                )
-            conn.commit()
+        write_old_state(old, version)
     config_dirs = [tmp_path / str(each) for each in range(RACE_ROUNDS)]
     for config_dir in config_dirs:
         config_dir.mkdir()
@@ -1114,11 +1146,7 @@ def test_two_processes_starting_at_once_apply_each_migration_once(tmp_path: Path
     assert found == []
     assert [process.exitcode for process in processes] == [0, 0]
     for config_dir in config_dirs:
-        with closing(sqlite3.connect(config_dir / "state.db")) as conn:
-            applied = [row[0] for row in conn.execute("SELECT version FROM schema_version ORDER BY rowid")]
-            assert applied == list(range(1, len(MIGRATIONS) + 1))
-            stored = conn.execute("SELECT count(*) FROM decisions WHERE kind = 'duplicate'").fetchone()[0]
-            assert stored == (1 if version == 12 else 0)
+        assert_migrated_once(config_dir / "state.db", version)
 
 
 def test_a_current_database_opens_while_another_holds_the_write_lock(tmp_path: Path) -> None:
