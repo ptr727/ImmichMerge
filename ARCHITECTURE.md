@@ -1554,6 +1554,10 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    The later merge's own journal entry shows it, and undoing that merge returns it.
    Once that undo has ended, the later merge has no claim on the face any more.
    If the face is on the anchor then, left there or put back, this undo restores it like any other.
+   That holds only while this undo has not ended, so undo the newest merge first.
+   An older merge undone first skips the face, and its undo cannot run again once it has ended.
+   If the newer merge's undo then leaves the face on the anchor, neither returns it, and the user reassigns it in Immich.
+   A person of the later merge that still exists in Immich was never merged, so that merge has no claim on its faces.
    A loose face the merge assigned is restored when it is on the anchor now.
    One that is on another person or unassigned now is `moved_since`, and one the store no longer holds is `gone`.
    A loose face the merge did not assign is `not_merged`.
@@ -1751,13 +1755,19 @@ Such a person is listed as `already_restored`.
   One of these faces that is on the anchor now never landed, or landed and was put back by hand.
   The faces go out one at a time and in order.
   So a later face of a group found on the new person shows that the earlier ones of that group landed.
-  A merge that ran after the cut-off run and put a face of the group on the anchor shows that the face had left it.
-  So the face counts as landed too, even once that merge is undone.
+  A merge moves only faces that are not on the anchor as it starts.
+  So one that ran after the cut-off run and sent a face of the group shows that the face had left the anchor.
+  That face counts as landed too, even where that merge failed or was undone.
   A merge from before the cut-off run shows nothing about its faces.
   The faces that count as landed are left where they are.
   The rest are sent again, and the report says how many.
-  A face the user moved away by hand, and that such a merge then took, counts as landed as well.
-  If it is on the anchor again after that merge's undo, no undo moves it, and the user reassigns it in Immich.
+  A face the user moved away by hand, and that such a merge then sent, counts as landed as well.
+  If it is on the anchor again once that merge failed or was undone, no undo moves it, and the user reassigns it in Immich.
+  One such face can also hold back the whole person.
+  That is so where the undo was cut off before any face landed, and Immich has since deleted the empty person.
+  The face makes that person count as reached, so the resume skips it with `restored_person_gone`.
+  All its faces then stay on the anchor, and the user reassigns them in Immich.
+  Resuming a cut-off undo before the next merge into the same anchor avoids both.
   The groups of several runs that were cut off are kept apart, since a face of one proves nothing about another.
   A face stays in doubt until a run records it or sends it again.
   So a face of that group that someone put back by hand can move again.
