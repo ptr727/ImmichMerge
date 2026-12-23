@@ -93,6 +93,7 @@ See [Release History][history] for complete release notes and older versions.
   - [Detecting Faces Again](#detecting-faces-again)
   - [Where Face Crops Can Still Be Wrong](#where-face-crops-can-still-be-wrong)
 - [The Duplicates Page](#the-duplicates-page)
+- [The Decision Record](#the-decision-record)
 - [Using It From a Script](#using-it-from-a-script)
   - [Set Up the Script](#set-up-the-script)
   - [Turn Photos](#turn-photos)
@@ -387,6 +388,7 @@ Pick the upright option on a card with the keys 2, 3, and 4 for a turn of 90, 18
 Key 1 picks the current picture.
 Accept then acts on the pick.
 With the current picture picked, Keep as is dismisses the suspect at once, and D does the same.
+Both say that the photo is already the right way up, and [The Decision Record][decision-record] keeps that answer.
 With a turn picked, it queues the turn for apply.
 Enter is Accept.
 Queued turns are sent only when you apply.
@@ -518,6 +520,22 @@ A changed Same or Different is kept, but the export leaves it out, since you had
 
 Export downloads the answered pairs as JSON Lines, one line per pair with the two asset ids and the kind.
 Skipped and changed answers are not in it.
+
+## The Decision Record
+
+The tool keeps a record of each decision about turning a photo, so that a later detector or setting can be measured against your answers.
+It records each turn you accept or take back, each photo you dismiss, restore, or flag, and what each apply and undo came to.
+Each record holds what was proposed at the time, the photo's Immich id, its file's SHA-1, its EXIF orientation and size, and its edits.
+It holds no names, no search text of your own, no file paths, and no pictures.
+A photo of an external library has no SHA-1 in it.
+The record stays in `state.db` in the config directory, is never changed, and is sent nowhere.
+Decisions made before this record existed are taken in once, with what is known of them.
+
+A script reads it with `GET /api/decisions?after=0`, oldest first and up to 1,000 at a time with `limit`.
+Ask again with `after` set to the last `id` you read until the list is empty.
+A `newest` below that `id` means `state.db` was replaced, so start again from 0.
+A script's own decisions are recorded as `script`, unless it sends the header `ImmichMerge-Client: replay` when it repeats old ones.
+Treat an export as private, since it says which photos your library holds.
 
 ## Using It From a Script
 
@@ -874,6 +892,7 @@ That package bundles FFmpeg libraries under the LGPL, and carries the license te
 <!-- Sections -->
 
 [automatic-scans]: #automatic-scans
+[decision-record]: #the-decision-record
 [go-live]: #go-live
 [setup]: #setup
 [upgrading]: #upgrading-from-immichpeoplemerge

@@ -375,6 +375,7 @@ Migrations 4 to 6 belong to the Orientation tab too (section 14, State and Route
 Migration 7 adds the `dismissals` table.
 Migration 9 adds the Orientation tab's `accepted_turns` table (section 14, State and Routes), and an index on `dismissals` for the candidate's side of a pair.
 Migration 10 adds `acceptances` to `accepted_turns` (section 14, State and Routes).
+Migration 11 adds the `decisions` table (Decision Record below) and `detector_json` to `orientation_suspects`.
 
 | Table | Columns |
 | --- | --- |
@@ -393,6 +394,60 @@ A person pair holds both ways, so it hides the second person under the first, an
 A face pair is one-way, since a loose face is never an anchor.
 Clearing a person pair deletes it in both orientations.
 A dismissal is local state, so `dry_run`, the untested-version gate, and an active run do not apply to it.
+
+### Decision Record
+
+`decisions` in `state.db` is an append-only record of review decisions, so that a later detector, model, or threshold can be scored against real answers.
+Nothing updates or deletes a row, and nothing sends one anywhere or writes one to the log.
+It holds turn decisions only, so `kind` is `turn`.
+
+| Column | Meaning |
+| --- | --- |
+| `id` | The order of recording, never given twice |
+| `decided_at` | When it was decided, which for a row a migration took in is older than its order |
+| `kind`, `action` | What was decided. Python types limit them rather than a CHECK, since SQLite cannot change one |
+| `client` | `page`, `script`, `replay`, or `journal` for a row a migration took in, and null for an outcome |
+| `bulk` | Whether one request decided more than one item, or a bulk accept took it, null for an outcome |
+| `mode`, `run_id` | For an outcome, `live` or `dry_run` and the run's `merge_journal` row |
+| `app_version` | The tool's version, null for a row taken in |
+| `detail_json` | The fields below |
+
+| Action | When | `detail` |
+| --- | --- | --- |
+| `accept` | A turn accepted, one by one or in bulk, and a bulk turn the user then accepts. The same single accept again adds none | The photo, `turn`, `edits`, `edits_fingerprint`, `proposed` |
+| `take_back` | A turn removed, or dropped by a bulk accept that replaces an earlier one | `asset_id`, `turn` |
+| `dismiss` | A suspect dismissed | The photo, `answer`, `edits`, `edits_fingerprint`, `proposed` |
+| `restore` | A dismissed suspect returned to pending | `asset_id` |
+| `flag` | A workbench flag, unless the same flag still stands | The photo, `edits`, `edits_fingerprint`, `proposed` |
+| `applied`, `undone` | An apply's or an undo's outcome for one photo | `asset_id`, `change_id`, `undoes_change_id`, `before`, `after`, `outcome` |
+
+The photo is `asset_id`, `sha1`, `exif_orientation`, `original_width`, and `original_height`.
+`sha1` is the original file's, in lowercase hex, and null where Immich holds another hash, as for an external library's file.
+The size is Immich's EXIF size, before the EXIF orientation.
+The orientation is 1 to 8, and a missing tag is stored as 1, since both display alike.
+It is null for another value and for a photo with no size.
+`edits` is kept because a turn is relative to them.
+`answer` is `upright`, the photo is already the right way up, or `unclear`, it has no clear way up.
+
+`proposed` is `{source, turn, confidence, edits_fingerprint, detector}`, read from the suspect's row before the decision changes it.
+It is null where the row has neither a proposed turn nor a detector.
+`detector` is stored with the row, since retraining deletes a classifier.
+For the CLIP detector it holds the classifier's id, model, Immich version, held-out accuracy, and stage 1 threshold.
+For the duplicate scan it holds the name, and for a smart search the name and the prompt.
+A prompt that is not one of the two built-in ones is stored as `custom`, since it can hold a person's name.
+A row from before the migration has a detector only for a CLIP turn.
+
+A record is written in the same transaction as its decision, so neither exists without the other.
+A decision that changes nothing adds none, and neither does an unpair or a turn the tool drops as out of date.
+The photo is read from Immich's database just before that transaction, and a failed read refuses the decision with 502.
+A write to Immich cannot share the transaction.
+So the accept is recorded before the run and the outcome after the write, and the startup sweep records `interrupted`.
+An accept with no `applied` record never reached Immich.
+The last answer for a photo is the one that stands.
+
+The migration takes in the applies and undos of the edit change journal, the accepted turns still waiting, and the dismissed suspects.
+Such a row has no `sha1`, orientation, or size, and a dismissal no `answer`, `edits`, or time of its own.
+A field such a row lacks is null or absent.
 
 ### Compatibility Rules
 
@@ -469,15 +524,16 @@ The schema check opens its session through the same read-only helper as the face
 - `face_search("faceId", embedding)`
 - `asset_face(id, "assetId", "personGroupId", "boundingBoxX1/Y1/X2/Y2", "imageWidth", "imageHeight", "deletedAt", "isVisible", "ownerId")`
 - `person("ownerId", "personGroupId", name, "faceAssetId", "isHidden", "birthDate", "isFavorite", color, "createdAt")`
-- `asset(id, "ownerId", "localDateTime", "deletedAt", visibility, width, height)`, and for the Orientation tab also `type`, `"livePhotoVideoId"`, `"originalFileName"`, and `"duplicateId"`
+- `asset(id, "ownerId", "localDateTime", "deletedAt", visibility, width, height)`, and for the Orientation tab also `type`, `"livePhotoVideoId"`, `"originalFileName"`, and `"duplicateId"`, and for the decision record `checksum` and `"checksumAlgorithm"`
 - `asset_edit("assetId", action, parameters, sequence)`
-- `asset_exif("assetId", "exifImageWidth", "exifImageHeight", orientation)`, for the original size a crop is measured in
+- `asset_exif("assetId", "exifImageWidth", "exifImageHeight", orientation)`, for the original size a crop is measured in and for the decision record
 - `smart_search("assetId", embedding)`, for the Orientation tab's CLIP detector and the duplicate search, reported apart from the tables the workbench needs.
   It is `halfvec` at 4.0 and `vector` before it, both read as `real[]`.
 
 Every table above except `smart_search` and `asset_exif` was compared column by column at `v4.0.0-rc.0`.
 `smart_search` was compared at `v4.0.0-rc.1` and `asset_exif` at `v4.0.0-rc.3`, on 2026-12-17.
 `asset_edit` was compared on 2026-12-10, `smart_search` on 2026-12-13, and the rest but `asset_exif` on 2026-12-06.
+`checksum` and `"checksumAlgorithm"` were read at `v4.0.0`, on 2026-12-23.
 The person columns `"birthDate"`, `"isFavorite"`, and `color` are the journal's undo fields, named from the `v4.0.0` server source in #294.
 The Orientation tab's added columns were compared at `v4.0.0-rc.1`, the 4.0 tag the tab was read at, on 2026-12-11.
 The recognition distance shown as a marker on the slider comes from `GET /admin/config` through `/api/face-settings`, not from the database.
@@ -814,6 +870,7 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | Route | Answer |
 | --- | --- |
 | `GET /api/status` | `{api_version, tool, settings, immich, key, admin_key, modes, version_check, database}`. `api_version` is the version of the supported API (Scripts) |
+| `GET /api/decisions?after=&limit=` | `{decisions, newest}`. `decisions` holds the decision record's rows with an id above `after` (default 0), oldest first. `limit` is 1 to 1,000 with a default of 500. Each row is `{id, decided_at, kind, action, client, bulk, mode, run_id, app_version, detail}` (Decision Record). `newest` is the highest id of all, 0 for an empty record. A `newest` below the caller's last id means `state.db` was replaced. It answers while the store loads and while the Orientation tab is unconfigured |
 | `GET /api/store` | The workbench state (`unconfigured`, `loading`, `ready`, `error`, or `cancelled`), its error, and the counts: faces, people, named people, loose faces, dimension, and assignment generation. While loading, `expected_faces` is the number of faces the load reads, once the source has counted them, and `null` before that and outside `loading` |
 | `POST /api/store/cancel` | Body `{}`, a JSON object with no fields, so a cross-site form post is refused with 422. Sets a flag that the load thread checks between its steps (faces, assignments, the store, publishing). It returns the document, which still reads `loading` until the thread notices. A load that saw the flag publishes nothing and the state becomes `cancelled`. Outside `loading` it answers 409. |
 | `POST /api/refresh` | Body `{}`, the same empty JSON object as the cancel request, so a cross-site form post is refused with 422. Re-reads assignments and returns the same document. In the `error` and `cancelled` states it restarts the background load instead and returns the document, which then reads `loading`. In `loading` and `unconfigured` it answers 503. |
@@ -854,8 +911,10 @@ Production wiring uses `PostgresSource` once a database URL, an Immich URL, and 
 ### Scripts
 
 A script may rely on the routes one full pass needs, and on nothing else.
-They are the status, the settings, the store and its refresh, people, candidates, groups, and dismissals.
+They are the status, the settings, the store and its refresh, people, candidates, groups, dismissals, and the decision record.
 A merge, its undo, the run routes, and the Orientation tab's routes are the rest.
+A request that decides about a turn can name its sender in the `ImmichMerge-Client` header, `page`, `script`, or `replay`.
+Without it the sender is `script`, and any other value answers 422. The pages send `page`.
 Every other route is internal and can change at any time.
 Those are `/healthz`, the pipeline, the face settings, an asset's faces, the `/img` routes, and the duplicate pair routes.
 
@@ -3145,7 +3204,7 @@ So a later migration can add a column to the key.
 
 | Table | Columns |
 | --- | --- |
-| `orientation_suspects` | `asset_id` (primary key), `source`, `pair_asset_id`, `proposed_turn`, `confidence`, `status` (`pending` or `dismissed`, with `fixed` and `partner fixed` read rather than stored), `created_at`, `updated_at`, `proposal_fingerprint` |
+| `orientation_suspects` | `asset_id` (primary key), `source`, `pair_asset_id`, `proposed_turn`, `confidence`, `status` (`pending` or `dismissed`, with `fixed` and `partner fixed` read rather than stored), `created_at`, `updated_at`, `proposal_fingerprint`, `detector_json` |
 | `accepted_turns` | `id` (the order of acceptance), `asset_id` (unique), `turn`, `edits_fingerprint`, `bulk` (whether a bulk accept took it), `accepted_at`, `acceptances` (how often the row's turn was accepted) |
 | `asset_edit_changes` | `id`, `run_id` (a `merge_journal` row), `created_at`, `asset_id`, `mode`, `before_json`, `after_json`, `baseline_sha256`, `ready_at`, `face_ids_json`, `outcome`, `detail`, `undo_of` |
 | `immich_job_requests` | `id`, `created_at`, `name`, `asset_ids_json`, `mode`, `immich_version`, `outcome`, `detail` |
@@ -3168,7 +3227,7 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only.
 | `POST /api/orientation/turns` | `{asset_id, turn, edits_fingerprint}` accepts a turn and answers `{asset_id, turn}`. It replaces the asset's earlier turn. The same turn again keeps its place, and one a bulk accept took becomes the user's own. 409 where the suspect no longer shows pending or the photo's edits have another fingerprint |
 | `POST /api/orientation/turns/bulk` | `{items}`, each an accept's body, replaces the turns an earlier bulk accept took and answers as `GET /api/orientation/turns` does. `items` may be empty. It passes over an asset the user accepted a turn on, and one an accept would refuse |
 | `POST /api/orientation/turns/remove` | `{asset_ids}` deletes each asset's accepted turn and answers `{removed}`, their number |
-| `POST /api/orientation/dismiss` | `{asset_ids}` dismisses suspects, deletes their accepted turns, and answers `{changed, skipped}`, each skipped id with the status it shows, `null` where it is not queued |
+| `POST /api/orientation/dismiss` | `{asset_ids, answer}` dismisses suspects and deletes their accepted turns. `answer` is `upright` (the default) or `unclear`. It answers `{changed, skipped}`, each skipped id with the status it shows, `null` where it is not queued |
 | `POST /api/orientation/restore` | `{asset_ids}` returns dismissed suspects to pending, with the same answer as dismiss |
 | `POST /api/orientation/unpair` | `{asset_ids}` clears the pair link on both rows of each asset's pair, with any turn the duplicate scan proposed, and answers `{changed, skipped}`. A skipped id had no link |
 | `POST /api/orientation/apply` | `{items: [{asset_id, turn, edits_fingerprint}]}` starts an apply run and answers 202 with its state document. 422 where a turn is not stored as accepted. 403 for a live run on an untested version, 409 while any run is active |
