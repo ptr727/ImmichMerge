@@ -175,14 +175,49 @@ def test_loose_face_permission_also_stops_an_undo(tmp_path: Path) -> None:
 CONFIG_KEYS = ("machine_learning", "clip", "face_recognition")
 
 
-@pytest.mark.parametrize("env", [{"admin_api_key": None}, {}])
-def test_an_unread_setting_says_what_key_it_needs_and_links_to_status(tmp_path: Path, env: dict[str, Any]) -> None:
-    admin = None if env else ["server.about"]
-    found = checks(read(make_client(tmp_path, make_stub(admin=admin), **env)))
-    for key in CONFIG_KEYS:
-        assert "IMMICH_ADMIN_API_KEY_FILE" in found[key]["detail"], key
-        assert "adminConfig.read" in found[key]["detail"], key
-        assert found[key]["fix"]["href"] == "#/status", key
+def unread_settings(document: dict[str, Any]) -> set[str]:
+    """The one detail the three config items share, each of them unknown and linked to the Status page."""
+    found = [checks(document)[key] for key in CONFIG_KEYS]
+    assert {(check["state"], check["fix"]["href"]) for check in found} == {("unknown", "#/status")}
+    return {check["detail"] for check in found}
+
+
+def answering(status: int) -> StubImmich:
+    stub = make_stub()
+    stub.before = lambda request: httpx.Response(status) if request.url.path == "/api/admin/config" else None
+    return stub
+
+
+def test_a_missing_admin_key_is_named(tmp_path: Path) -> None:
+    (detail,) = unread_settings(read(make_client(tmp_path, make_stub(), admin_api_key=None)))
+    assert detail == f"No admin API key is configured. {pipeline.ADMIN_KEY_HINT}"
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_refused_admin_key_is_named_after_the_error(tmp_path: Path, status: int) -> None:
+    (detail,) = unread_settings(read(make_client(tmp_path, answering(status))))
+    assert detail.startswith("Reading Immich's config failed: ")
+    assert detail.endswith(f". {pipeline.ADMIN_KEY_HINT}")
+    assert ".." not in detail
+
+
+def test_a_server_error_shows_only_the_error(tmp_path: Path) -> None:
+    (detail,) = unread_settings(read(make_client(tmp_path, answering(500))))
+    assert detail.startswith("Reading Immich's config failed: ")
+    assert detail.endswith(".")
+    assert "admin key" not in detail
+
+
+def test_an_unreachable_immich_names_no_key(tmp_path: Path) -> None:
+    stub = make_stub()
+    stub.unreachable = True
+    assert unread_settings(read(make_client(tmp_path, stub))) == {"Immich is not reachable."}
+
+
+def test_a_setting_the_config_does_not_report_names_no_key(tmp_path: Path) -> None:
+    stub = make_stub()
+    stub.config = {}
+    assert unread_settings(read(make_client(tmp_path, stub))) == {"Immich's config does not report this setting."}
 
 
 @pytest.mark.parametrize(

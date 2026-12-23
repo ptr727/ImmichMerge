@@ -94,6 +94,12 @@ PHOTO_PERMISSIONS = (
 )
 """Held or not, these block nothing until the step that uses them exists."""
 
+ADMIN_KEY_HINT = (
+    "Reading this setting needs an admin key with adminConfig.read,"
+    " set as IMMICH_ADMIN_API_KEY or IMMICH_ADMIN_API_KEY_FILE."
+)
+"""Added to a config read error only where the admin key is missing or Immich refused it."""
+
 
 def _link(label: str, href: str) -> dict[str, str]:
     return {"label": label, "href": href}
@@ -243,19 +249,13 @@ def _smart_search_check(database: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _config_checks(
-    config: Mapping[str, Any] | None, config_error: str | None, reachable: bool, external_url: str | None
+    config: Mapping[str, Any] | None, config_error: str | None, external_url: str | None
 ) -> list[dict[str, Any]]:
     items: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         ("machine_learning", "Machine learning", ("machineLearning", "enabled")),
         ("clip", "CLIP search", ("machineLearning", "clip", "enabled")),
         ("face_recognition", "Face recognition", ("machineLearning", "facialRecognition", "enabled")),
     )
-    unread = str(config_error)
-    if reachable:
-        unread += (
-            " Reading this setting needs an admin key with adminConfig.read,"
-            " set as IMMICH_ADMIN_API_KEY or IMMICH_ADMIN_API_KEY_FILE."
-        )
     links = immich_admin_links(external_url)
     checks: list[dict[str, Any]] = []
     for key, title, path in items:
@@ -263,7 +263,7 @@ def _config_checks(
         fix = _status_link()
         value = None if config is None else lookup(dict(config), path)
         if config is None:
-            state, detail = "unknown", unread
+            state, detail = "unknown", str(config_error)
         elif value is None:
             state, detail = "unknown", "Immich's config does not report this setting."
         elif value is True:
@@ -290,7 +290,7 @@ def build_checks(
         *_permission_checks(key["permissions"], external_url),
         _database_check(status["database"]),
         _smart_search_check(status["database"]),
-        *_config_checks(config, config_error, immich["reachable"], external_url),
+        *_config_checks(config, config_error, external_url),
     ]
 
 

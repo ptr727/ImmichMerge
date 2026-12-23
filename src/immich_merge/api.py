@@ -308,14 +308,17 @@ def build_pipeline(
     config_error: str | None = None
     queues_error: str | None = None
     if env.admin_api_key is None:
-        config_error = queues_error = "No admin API key is configured."
+        queues_error = "No admin API key is configured."
+        config_error = f"{queues_error} {pipeline.ADMIN_KEY_HINT}"
     elif not reachable:
         config_error = queues_error = "Immich is not reachable."
     else:
         try:
             config = _with_client(env, deps.client_factory, env.admin_api_key, lambda client: client.admin_config())
         except ImmichError as error:
-            config_error = f"Reading Immich's config failed: {error}"
+            config_error = f"Reading Immich's config failed: {str(error).rstrip('.')}."
+            if error.status in (401, 403):
+                config_error += f" {pipeline.ADMIN_KEY_HINT}"
         try:
             queues = _with_client(env, deps.client_factory, env.admin_api_key, lambda client: client.queues())
         except ImmichError as error:

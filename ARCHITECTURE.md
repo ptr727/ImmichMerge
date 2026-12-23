@@ -3137,7 +3137,9 @@ A failed item that no step requires says `Optional:` before its detail.
 A failed or unread item carries a fix link.
 A permission item links to the API keys page in Immich, or to the Status page without `IMMICH_EXTERNAL_URL`.
 A setting read as off links to Immich's machine learning settings, or to the Status page without that URL.
-An unread setting links to the Status page, and names the admin key it needs.
+An unread setting links to the Status page.
+Its detail names the admin key only where that key is missing, or Immich refused it with 401 or 403.
+Otherwise it gives the read error, says Immich is not reachable, or says the config does not report the setting.
 Failing items are listed first.
 The items are built from the `/api/status` reads plus the admin config.
 
