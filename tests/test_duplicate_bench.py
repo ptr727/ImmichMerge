@@ -311,9 +311,11 @@ def test_a_model_without_openvino_exits_2_naming_how_to_add_it(
 
 
 def fake_openvino(output: NDArray[np.float32], seen: list[tuple[str, str]]) -> SimpleNamespace:
-    def compile_model(model: str, device: str) -> Callable[[NDArray[np.float32]], list[NDArray[np.float32]]]:
+    def compile_model(model: str, device: str, options: dict[str, object]) -> SimpleNamespace:
+        assert options == {}
         seen.append((model, device))
-        return lambda _batch: [output, output * -1]
+        request = SimpleNamespace(infer=lambda _inputs: [output, output * -1])
+        return SimpleNamespace(create_infer_request=lambda: request)
 
     return SimpleNamespace(Core=lambda: SimpleNamespace(read_model=lambda path: path, compile_model=compile_model))
 

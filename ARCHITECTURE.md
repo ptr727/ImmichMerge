@@ -2705,11 +2705,14 @@ It sampled 2,000 assets, held out 400, and skipped none.
 
 #### Shipped Classifiers
 
+**This plan was dropped on 2026-12-23**, and this part is kept as its record.
+The reason is in [DOMAIN.md](./DOMAIN.md#ready-made-rotation-models), and #227 holds the plan that replaced it.
+
 Training on each user's own library is slow, and it fails on a library that is small or mostly sideways (#227).
 A classifier fits one CLIP model, and nothing ties it to one library's photos.
 So one trained on public photos might serve every library on that model, and could ship with the tool.
 The match bar below tests whether it does.
-No classifier ships yet, and every scan still trains locally.
+No classifier ships, and every scan trains locally.
 This part records the method, the match bar, and what public photos measured.
 
 **Settled on #227.**
