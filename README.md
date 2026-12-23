@@ -850,7 +850,8 @@ Report bugs and ask questions in [GitHub Issues][issues-link].
 
 ## Contributing
 
-Contributions from people and from AI agents are welcome, and both are held to the same bar.
+Issues from people and from AI agents are welcome, and only a collaborator opens a pull request.
+People and agents are held to the same bar.
 [CONTRIBUTING.md][contributing] explains how to write an issue and a pull request, with guidance for agents doing either.
 
 ## 3rd Party Tools
