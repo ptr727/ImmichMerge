@@ -1,6 +1,10 @@
 import json
+import multiprocessing
 import sqlite3
+import threading
 from contextlib import closing
+from multiprocessing.queues import Queue
+from multiprocessing.synchronize import Barrier
 from pathlib import Path
 
 import pytest
@@ -715,10 +719,14 @@ def test_the_newest_dismissal_of_each_photo_gives_its_answer_in_one_read(tmp_pat
     assert state.dismiss_answers(tmp_path, []) == {}
 
 
-def at_version_ten(conn: sqlite3.Connection) -> None:
+def at_version(conn: sqlite3.Connection, newest: int) -> None:
     conn.execute("CREATE TABLE schema_version (version INTEGER NOT NULL)")
-    for version, script in enumerate(MIGRATIONS[:10], start=1):
+    for version, script in enumerate(MIGRATIONS[:newest], start=1):
         conn.executescript(f"BEGIN;{script}INSERT INTO schema_version (version) VALUES ({version});COMMIT;")
+
+
+def at_version_ten(conn: sqlite3.Connection) -> None:
+    at_version(conn, 10)
 
 
 def test_the_record_migration_takes_in_the_turns_made_before_it(tmp_path: Path) -> None:
@@ -1017,9 +1025,7 @@ def test_a_decision_that_cannot_be_recorded_leaves_no_journal_row(tmp_path: Path
 
 def test_the_duplicate_migration_takes_in_each_stored_answer_once(tmp_path: Path) -> None:
     with closing(sqlite3.connect(tmp_path / "state.db")) as conn:
-        conn.execute("CREATE TABLE schema_version (version INTEGER NOT NULL)")
-        for version, script in enumerate(MIGRATIONS[:12], start=1):
-            conn.executescript(f"BEGIN;{script}INSERT INTO schema_version (version) VALUES ({version});COMMIT;")
+        at_version(conn, 12)
         insert = (
             "INSERT INTO duplicate_answers (first, second, answer, answered_at, source, clip_score, first_width, "
             "first_height, second_width, second_height, verdicts_json, engine_key, revised) "
@@ -1048,3 +1054,108 @@ def test_the_duplicate_migration_takes_in_each_stored_answer_once(tmp_path: Path
         "proposed": {"source": "clip", "clip_score": 0.97, "engine_key": "key", "verdicts": verdicts},
     }
     assert (found[1]["detail"]["blind"], found[1]["detail"]["proposed"]["verdicts"]) == (False, "not json")
+
+
+RACE_ROUNDS = 200
+RACE_TIMEOUT = 120
+"""Bounds each wait of the race test, so a process that hangs fails the test."""
+
+
+def open_beside_another(config_dirs: list[Path], barrier: Barrier, failures: Queue[list[str]]) -> None:
+    """One of two processes, which opens each directory's state at the moment the other one does."""
+    found: list[str] = []
+    for config_dir in config_dirs:
+        barrier.wait(RACE_TIMEOUT)
+        try:
+            open_state(config_dir).close()
+        except sqlite3.Error as error:
+            found.append(f"{config_dir.name}: {error}")
+    failures.put(found)
+
+
+@pytest.mark.parametrize("version", [0, 1, 12])
+def test_two_processes_starting_at_once_apply_each_migration_once(tmp_path: Path, version: int) -> None:
+    config_dirs = [tmp_path / str(each) for each in range(RACE_ROUNDS)]
+    for config_dir in config_dirs:
+        config_dir.mkdir()
+        if not version:
+            continue
+        with closing(sqlite3.connect(config_dir / "state.db")) as conn:
+            at_version(conn, version)
+            if version == 12:
+                conn.execute(
+                    "INSERT INTO duplicate_answers VALUES ('a', 'b', 'same', '2026-01-01T00:00:00+00:00', 'clip', "
+                    "0.97, 40, 30, 20, 10, '{}', 'key', 0)"
+                )
+            conn.commit()
+    context = multiprocessing.get_context("spawn")
+    barrier = context.Barrier(2)
+    failures: Queue[list[str]] = context.Queue()
+    processes = [context.Process(target=open_beside_another, args=(config_dirs, barrier, failures)) for _ in range(2)]
+    try:
+        for process in processes:
+            process.start()
+        found = [failure for _ in processes for failure in failures.get(timeout=RACE_TIMEOUT)]
+    finally:
+        for process in processes:
+            if process.pid is not None:
+                process.join(RACE_TIMEOUT)
+                if process.is_alive():
+                    process.kill()
+                    process.join()
+
+    assert found == []
+    assert [process.exitcode for process in processes] == [0, 0]
+    for config_dir in config_dirs:
+        with closing(sqlite3.connect(config_dir / "state.db")) as conn:
+            applied = [row[0] for row in conn.execute("SELECT version FROM schema_version ORDER BY rowid")]
+            assert applied == list(range(1, len(MIGRATIONS) + 1))
+            stored = conn.execute("SELECT count(*) FROM decisions WHERE kind = 'duplicate'").fetchone()[0]
+            assert stored == (1 if version == 12 else 0)
+
+
+def test_a_migration_waits_for_another_longer_than_a_read_or_write_does(tmp_path: Path) -> None:
+    """The other connection's lock is exclusive, as while a large migration writes, so even a read waits."""
+    with closing(sqlite3.connect(tmp_path / "state.db")) as conn:
+        at_version(conn, 12)
+    other = sqlite3.connect(tmp_path / "state.db", autocommit=True, check_same_thread=False)
+    other.execute("BEGIN EXCLUSIVE")
+    release = threading.Timer(state.BUSY_TIMEOUT_MS / 1000 + 0.5, other.execute, ["ROLLBACK"])
+    release.start()
+    try:
+        with closing(open_state(tmp_path)) as opened:
+            assert opened.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == len(MIGRATIONS)
+            assert opened.execute("PRAGMA busy_timeout").fetchone()[0] == state.BUSY_TIMEOUT_MS
+            assert (opened.autocommit, opened.isolation_level) == (sqlite3.LEGACY_TRANSACTION_CONTROL, "")
+    finally:
+        release.join()
+        other.close()
+
+
+def test_a_current_database_opens_while_another_holds_the_write_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    open_state(tmp_path).close()
+    monkeypatch.setattr(state, "MIGRATION_WAIT_SECONDS", 0.1)
+    with closing(sqlite3.connect(tmp_path / "state.db", autocommit=True)) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        writer.execute("INSERT INTO settings_audit (created_at) VALUES ('t')")
+        open_state(tmp_path).close()
+
+
+def test_a_migration_that_fails_leaves_the_version_before_it_and_no_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The raised error's traceback keeps open_state's frame, so only a closed connection has let go of the lock."""
+    broken = "CREATE TABLE half_done (x); INSERT INTO no_such_table VALUES (1);"
+    monkeypatch.setattr(state, "MIGRATIONS", [*MIGRATIONS, broken])
+
+    with pytest.raises(sqlite3.OperationalError, match="no_such_table") as raised:
+        open_state(tmp_path)
+
+    assert raised.value.__traceback__ is not None
+    with closing(sqlite3.connect(tmp_path / "state.db", timeout=0, autocommit=True)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == len(MIGRATIONS)
+        assert conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'half_done'").fetchone() is None
+        conn.execute("ROLLBACK")

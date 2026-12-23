@@ -369,6 +369,8 @@ An unreadable file keeps the last good settings.
 
 `state.db` is SQLite with a `schema_version` table and numbered migrations.
 Each migration runs in one transaction with its version row.
+The transaction takes the write lock before it reads the version, so two processes that start at once apply each migration once.
+A process waits up to 10 minutes for another's migration, and a current `state.db` opens without the write lock.
 Migration 1 creates three tables, and migration 2 adds `mode`, `finished_at`, and `results_json` to `merge_journal`.
 Migration 3 adds `kind` to `merge_journal` and the Orientation tab's three tables (section 14, State and Routes).
 Migrations 4 to 6 belong to the Orientation tab too (section 14, State and Routes).
