@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { ApiError, getJson, isAbort, isNotFound, messageOf, postJson } from "./api";
 import { isCurrentResponse } from "./logic";
 import { shortId } from "./merge";
 import { PEOPLE_PAGE, missingPages, pagesForRange, peopleUrl, queryKey } from "./people";
 import type { ActiveRun, CandidatesResponse, MergeRun, PeoplePage, PeopleQuery, Person, StoreStatus } from "./types";
+import type { Point } from "./zoom";
 
 export const STORE_POLL_MS = 1500;
 export const MERGE_POLL_MS = 500;
@@ -268,6 +269,41 @@ export function useSize(element: HTMLElement | null): Size {
     return () => observer.disconnect();
   }, [element]);
   return size;
+}
+
+export function useZoomGestures(frame: HTMLElement | null, onZoom: (pointer: Point, factor: number) => void, onPan: (dx: number, dy: number) => void) {
+  const drag = useRef<Point | null>(null);
+
+  // React's wheel listener is passive, so it cannot keep the page from scrolling.
+  useEffect(() => {
+    if (frame === null) return;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const bounds = frame.getBoundingClientRect();
+      onZoom({ x: event.clientX - bounds.left, y: event.clientY - bounds.top }, Math.exp(-event.deltaY * 0.002));
+    };
+    frame.addEventListener("wheel", onWheel, { passive: false });
+    return () => frame.removeEventListener("wheel", onWheel);
+  }, [frame, onZoom]);
+
+  const end = () => {
+    drag.current = null;
+  };
+  return {
+    onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
+      if (event.button !== 0 || (event.target as Element).closest("button, a") !== null) return;
+      drag.current = { x: event.clientX, y: event.clientY };
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    },
+    onPointerMove: (event: ReactPointerEvent<HTMLElement>) => {
+      const from = drag.current;
+      if (from === null) return;
+      drag.current = { x: event.clientX, y: event.clientY };
+      onPan(event.clientX - from.x, event.clientY - from.y);
+    },
+    onPointerUp: end,
+    onPointerCancel: end,
+  };
 }
 
 export function clearJsonCache(): void {

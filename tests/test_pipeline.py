@@ -88,6 +88,7 @@ def test_every_item_passes_on_a_complete_setup(tmp_path: Path) -> None:
         "version": "pass",
         "api_key": "pass",
         "permissions_photos": "pass",
+        "permissions_full_photos": "pass",
         "permissions_search": "pass",
         "permissions_merge": "pass",
         "permissions_loose_faces": "pass",
@@ -149,6 +150,7 @@ def test_the_items_name_only_permissions_the_code_uses() -> None:
     named = {key: wanted for key, _title, wanted, *_ in pipeline.PERMISSION_GROUPS}
     assert named == {
         "permissions_photos": ("user.read", "asset.view"),
+        "permissions_full_photos": ("asset.download",),
         "permissions_search": ("asset.read",),
         "permissions_merge": ("person.merge",),
         "permissions_loose_faces": ("face.update",),
@@ -425,6 +427,7 @@ def test_each_item_names_the_steps_that_cannot_work_without_it(tmp_path: Path) -
         "version": ["orientation", "people"],
         "api_key": everywhere,
         "permissions_photos": everywhere,
+        "permissions_full_photos": [],
         "permissions_search": [],
         "permissions_merge": ["people"],
         "permissions_loose_faces": [],

@@ -1,11 +1,14 @@
 import { useRef, useState } from "react";
 import { CheckIcon } from "./icons";
-import { useFocusTrap, useJson, useSize } from "./hooks";
+import { fullAssetUrl } from "./api";
+import { useFocusTrap, useJson, useSize, useZoomGestures } from "./hooks";
 import FaceOverlay from "./FaceOverlay";
 import { SIDEWAYS_TITLE, flagResult, useFlagSideways } from "./Inspector";
-import { boxRect, fitRect, verifyPhoto, zoomTransform } from "./logic";
+import { boxRect, faceView, fitRect, verifyPhoto } from "./logic";
 import { candidateLabel } from "./merge";
 import type { AssetFaces, Candidate } from "./types";
+import { FIT, clampToFrame, panBy, placement, zoomAt, type Point, type View } from "./zoom";
+import ZoomPicture from "./ZoomPicture";
 
 interface Props {
   candidate: Candidate;
@@ -29,11 +32,31 @@ export default function Lightbox({ candidate, position, total, zoomed, selected,
   const assetId = candidate.best_face.asset_id;
   const asset = useJson<AssetFaces>(`/api/assets/${encodeURIComponent(assetId)}/faces`);
   const { src, faces } = verifyPhoto(assetId, asset.data, asset.error !== null);
+  const [loaded, setLoaded] = useState<{ src: string; width: number; height: number } | null>(null);
   const reference = faces?.[0];
-  const shown = reference ? fitRect(size.width, size.height, reference.image_width, reference.image_height) : null;
+  const pixels = reference ? { width: reference.image_width, height: reference.image_height } : loaded?.src === src ? loaded : null;
+  const shown = pixels ? fitRect(size.width, size.height, pixels.width, pixels.height) : null;
   const target = faces?.find((face) => face.id === candidate.best_face.id);
   const faceRect = target && shown ? boxRect(target.box, target.image_width, target.image_height, shown) : null;
-  const transform = zoomed && shown && faceRect ? zoomTransform(size, shown, faceRect) : { scale: 1, x: 0, y: 0 };
+  const picture = { width: shown?.w ?? 0, height: shown?.h ?? 0 };
+  const base = zoomed && shown && faceRect ? faceView(size, shown, faceRect) : FIT;
+
+  const viewKey = `${candidate.id}:${assetId}:${zoomed}`;
+  const [moved, setMoved] = useState<{ key: string; view: View } | null>(null);
+  if (moved !== null && moved.key !== viewKey) setMoved(null);
+  const held = (from: typeof moved) => (from?.key === viewKey ? clampToFrame(from.view, size, picture) : null);
+  const override = held(moved);
+  const view = override ?? base;
+  const drawn = placement(view, size, picture);
+  const transform = shown ? { scale: view.scale, x: drawn.left - shown.x, y: drawn.top - shown.y } : { scale: 1, x: 0, y: 0 };
+  const move = (next: (previous: View) => View) =>
+    setMoved((previous) => ({ key: viewKey, view: clampToFrame(next(held(previous) ?? base), size, picture) }));
+  const gestures = useZoomGestures(
+    stage,
+    (pointer: Point, factor: number) => shown && move((previous) => zoomAt(previous, size, picture, pointer, factor)),
+    (dx, dy) => shown && move((previous) => panBy(previous, picture, dx, dy)),
+  );
+  const glide = override === null ? "motion-safe:transition-transform motion-safe:duration-200" : "";
 
   useFocusTrap(dialog);
   const sideways = useFlagSideways(assetId);
@@ -91,15 +114,24 @@ export default function Lightbox({ candidate, position, total, zoomed, selected,
           Close (Esc)
         </button>
       </div>
-      <div ref={setStage} className="relative min-h-0 flex-1 overflow-hidden" data-testid="lightbox-stage">
+      <div
+        ref={setStage}
+        {...gestures}
+        className={`relative min-h-0 flex-1 touch-none overflow-hidden select-none ${view.scale > 1 ? "cursor-grab" : ""}`}
+        data-testid="lightbox-stage"
+        data-scale={view.scale.toFixed(2)}
+      >
         {src !== null && (
-          <img
+          <ZoomPicture
             src={src}
+            fullSrc={fullAssetUrl(assetId, asset.data ?? undefined)}
+            drawnWidth={picture.width * view.scale}
             alt="Source photo"
             draggable={false}
             data-testid="lightbox-photo"
             data-zoomed={zoomed}
-            className="absolute max-w-none motion-safe:transition-transform motion-safe:duration-200"
+            onLoad={(event) => setLoaded({ src, width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
+            className={`absolute max-w-none ${glide}`}
             style={{
               left: shown?.x ?? 0,
               top: shown?.y ?? 0,
@@ -113,7 +145,7 @@ export default function Lightbox({ candidate, position, total, zoomed, selected,
         )}
         {shown && faces && (
           <div
-            className="absolute motion-safe:transition-transform motion-safe:duration-200"
+            className={`absolute ${glide}`}
             style={{
               left: shown.x,
               top: shown.y,

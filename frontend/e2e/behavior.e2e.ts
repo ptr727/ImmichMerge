@@ -224,6 +224,36 @@ test("keyboard navigation, range selection, and band selection work without a po
   await expect(page.getByTestId("people-browser")).toBeVisible();
 });
 
+test("wheel-zooming the photo viewer loads the full picture, and the face boxes stay on the photo", async ({ page }) => {
+  await openWorkbench(page, BASE, await pickAnchor());
+  await cards(page).first().focus();
+  await page.keyboard.press("Enter");
+  const viewer = page.getByTestId("lightbox");
+  const photo = viewer.getByTestId("lightbox-photo");
+  const full = viewer.getByTestId("full-picture");
+  const box = viewer.locator('[data-testid="face-box"][data-target="true"]');
+  await page.keyboard.press("z");
+  await page.keyboard.press("ArrowRight");
+  await expect(photo).toHaveAttribute("data-zoomed", "false");
+  await expect(box).toBeVisible();
+  await expect.poll(() => photo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  await expect(full).not.toHaveAttribute("src", /./);
+  const onPhoto = async () => {
+    const [outer, inner] = await Promise.all([photo.boundingBox(), box.boundingBox()]);
+    return [(inner!.x - outer!.x) / outer!.width, (inner!.y - outer!.y) / outer!.height, inner!.width / outer!.width];
+  };
+  const fitted = await onPhoto();
+  const target = (await box.boundingBox())!;
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2);
+  await page.mouse.wheel(0, -700);
+  await expect(page.getByTestId("lightbox-stage")).not.toHaveAttribute("data-scale", "1.00");
+  await expect(full).toHaveAttribute("src", /\?size=fullsize/);
+  await expect(full).toHaveCSS("opacity", "1");
+  const zoomed = await onPhoto();
+  zoomed.forEach((value, axis) => expect(value).toBeCloseTo(fitted[axis], 2));
+  expect(await full.boundingBox()).toEqual(await photo.boundingBox());
+});
+
 test("moving the pointer from a card to the inspector leaves the inspector unchanged", async ({ page }) => {
   await openWorkbench(page, BASE, await pickAnchor());
   const inspector = page.getByTestId("inspector");

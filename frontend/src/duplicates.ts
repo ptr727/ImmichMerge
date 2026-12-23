@@ -1,8 +1,8 @@
 import type { DuplicatePair, DuplicateResult, DuplicatesDocument } from "./types";
+import { FIT, clampView, type View } from "./zoom";
 
 export const QUEUE_LIMIT = 20;
 export const REFILL_AT = 3;
-export const MAX_SCALE = 8;
 export const KEY_SCALE = 3;
 const PAN_STEP = 0.1;
 
@@ -59,52 +59,10 @@ export const dropped = (memory: DuplicatesMemory): DuplicatesMemory => ({ ...mem
 
 export const foundNothingNew = (doc: DuplicatesDocument): boolean => doc.state === "finished" && doc.done === Object.values(doc.skipped).reduce((sum, count) => sum + count, 0);
 
-export interface View {
-  scale: number;
-  x: number;
-  y: number;
-}
-
-export const FIT: View = { scale: 1, x: 0.5, y: 0.5 };
-
-export interface Box {
-  width: number;
-  height: number;
-}
-
-const between = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
-
-export function clampView({ scale, x, y }: View): View {
-  const held = between(scale, 1, MAX_SCALE);
-  const edge = 0.5 / held;
-  return { scale: held, x: between(x, edge, 1 - edge), y: between(y, edge, 1 - edge) };
-}
-
 export const toggleZoom = (view: View): View => (view.scale > 1 ? FIT : clampView({ ...view, scale: KEY_SCALE }));
-
-export function zoomAt(view: View, frame: Box, shown: Box, pointer: { x: number; y: number }, factor: number): View {
-  if (shown.width <= 0 || shown.height <= 0) return view;
-  const scale = between(view.scale * factor, 1, MAX_SCALE);
-  const dx = pointer.x - frame.width / 2;
-  const dy = pointer.y - frame.height / 2;
-  const u = view.x + dx / (shown.width * view.scale);
-  const v = view.y + dy / (shown.height * view.scale);
-  return clampView({ scale, x: u - dx / (shown.width * scale), y: v - dy / (shown.height * scale) });
-}
-
-export function panBy(view: View, shown: Box, dx: number, dy: number): View {
-  if (shown.width <= 0 || shown.height <= 0) return view;
-  return clampView({ ...view, x: view.x - dx / (shown.width * view.scale), y: view.y - dy / (shown.height * view.scale) });
-}
 
 export const panStep = (view: View, across: number, down: number): View =>
   clampView({ ...view, x: view.x + (across * PAN_STEP) / view.scale, y: view.y + (down * PAN_STEP) / view.scale });
-
-export function placement(view: View, frame: Box, shown: Box): { left: number; top: number; width: number; height: number } {
-  const width = shown.width * view.scale;
-  const height = shown.height * view.scale;
-  return { left: frame.width / 2 - view.x * width, top: frame.height / 2 - view.y * height, width, height };
-}
 
 export function searchPhase(doc: DuplicatesDocument): string {
   if (doc.state === "idle") return "";

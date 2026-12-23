@@ -95,3 +95,47 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
 
   return { data, error, actionError, acting: pending > 0, act, refresh };
 }
+
+export interface ScanRunOptions<T> {
+  read: (signal: AbortSignal) => Promise<T>;
+  stop: () => Promise<T>;
+  stopLabel: string;
+  onChanged?: (kind: ScanRefresh) => void;
+}
+
+export interface ScanRun<T> extends Omit<ScanPoll<T>, "act" | "acting"> {
+  running: boolean;
+  starting: boolean;
+  stopping: boolean;
+  start: (call: () => Promise<T>, label: string) => void;
+  stop: () => void;
+}
+
+const ignoreChange = () => undefined;
+
+export function useScanRun<T extends { state: string; run: string | null }>({ read, stop: request, stopLabel, onChanged = ignoreChange }: ScanRunOptions<T>): ScanRun<T> {
+  const [stopSent, setStopSent] = useState(false);
+  const [stoppedRun, setStoppedRun] = useState<string | null>(null);
+  const { act, acting, ...poll } = useScanPoll<T>({
+    read,
+    isRunning: (next) => next.state === "running",
+    ended: (before, next) => before.state === "running" && next.state !== "running",
+    onChanged,
+  });
+  const running = poll.data?.state === "running";
+  const start = (call: () => Promise<T>, label: string) => {
+    setStopSent(false);
+    void act(call, label, true);
+  };
+  const stop = () => {
+    setStopSent(true);
+    const call = async () => {
+      const accepted = await request();
+      setStoppedRun(accepted.run);
+      return accepted;
+    };
+    void act(call, stopLabel, false);
+  };
+  const stopping = running && ((acting && stopSent) || (stoppedRun !== null && poll.data?.run === stoppedRun));
+  return { ...poll, running, starting: acting && !stopSent, stopping, start, stop };
+}

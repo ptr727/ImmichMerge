@@ -1,9 +1,8 @@
-import { useState } from "react";
 import { readClipScan, startClipScan, stopClipScan } from "./api";
 import { queueChange } from "./merge";
 import { buttonClass } from "./Modal";
 import type { ClipScanState } from "./types";
-import { useScanPoll, type ScanRefresh } from "./useScanPoll";
+import { useScanRun, type ScanRefresh } from "./useScanPoll";
 
 export const CLIP_REMEDY = "Immich's remedy is running smart search again on all assets.";
 
@@ -29,34 +28,13 @@ interface Props {
 }
 
 export default function ClipScan({ onChanged }: Props) {
-  const [stopSent, setStopSent] = useState(false);
-  const [stoppedRun, setStoppedRun] = useState<string | null>(null);
-  const { data: doc, error: pollError, actionError, acting, act } = useScanPoll<ClipScanState>({
+  const { data: doc, error: pollError, actionError, running, starting, stopping, start, stop } = useScanRun<ClipScanState>({
     read: readClipScan,
-    isRunning: (next) => next.state === "running",
-    ended: (before, next) => before.state === "running" && next.state !== "running",
+    stop: stopClipScan,
+    stopLabel: "Stopping the CLIP scan",
     onChanged,
   });
 
-  const running = doc?.state === "running";
-
-  const start = () => {
-    setStopSent(false);
-    void act(startClipScan, "Starting the CLIP scan", true);
-  };
-
-  const stop = () => {
-    setStopSent(true);
-    const call = async () => {
-      const accepted = await stopClipScan();
-      setStoppedRun(accepted.run);
-      return accepted;
-    };
-    void act(call, "Stopping the CLIP scan", false);
-  };
-
-  const stopping = running && ((acting && stopSent) || doc.run === stoppedRun);
-  const starting = acting && !stopSent;
   const share = doc === null ? 0 : belowFloorShare(doc);
   const error = doc?.error ?? "";
   const failed = doc?.state === "failed";
@@ -69,7 +47,7 @@ export default function ClipScan({ onChanged }: Props) {
         className={buttonClass}
         disabled={running || starting}
         title={starting ? "The CLIP scan is being started" : running ? "A CLIP scan is already running" : "Run the CLIP scan, which adds the photos it finds turned to the suspects with a proposed turn. It changes nothing in Immich, so dry run does not apply."}
-        onClick={start}
+        onClick={() => start(startClipScan, "Starting the CLIP scan")}
       >
         Start CLIP scan
       </button>

@@ -114,6 +114,38 @@ describe("the grouping job", () => {
     await waitFor(() => expect(screen.getByTestId("grouping-state").textContent).toBe("Stopped"));
   });
 
+  it("offers Stop again after a stop that failed, and holds it off after one that was taken", async () => {
+    const running = groupingStatus({ run: "run-1", state: "running", cap: 0.25, total: 10 });
+    const served = server({ status: running, result: null, stopAnswer: { code: 500, body: { detail: "the server is busy" } } });
+    render(<GroupsPage status={groupsStatus()} />);
+    const stop = () => screen.getByRole("button", { name: "Stop" }) as HTMLButtonElement;
+    await waitFor(() => expect(stop().disabled).toBe(false));
+    fireEvent.click(stop());
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Stopping the grouping failed: the server is busy"));
+    expect(stop().disabled).toBe(false);
+    expect(screen.getByTestId("grouping-state").textContent).toBe("Running");
+    served.stopAnswer = { code: 200, body: running };
+    const polls = () => vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/groups/status").length;
+    const before = polls();
+    fireEvent.click(stop());
+    await waitFor(() => expect(polls()).toBeGreaterThan(before));
+    expect(bodiesTo(served, "/api/groups/stop")).toHaveLength(2);
+    expect(screen.getByTestId("grouping-state").textContent).toBe("Stopping");
+    expect(stop().disabled).toBe(true);
+  });
+
+  it("shows no Stopping for a grouping that started after the stopped one", async () => {
+    const running = groupingStatus({ run: "run-1", state: "running", cap: 0.25, total: 10 });
+    const served = server({ status: running, result: null, stopAnswer: { code: 200, body: running } });
+    render(<GroupsPage status={groupsStatus()} />);
+    const stop = () => screen.getByRole("button", { name: "Stop" }) as HTMLButtonElement;
+    await waitFor(() => expect(stop().disabled).toBe(false));
+    served.status = { ...running, run: "run-2" };
+    fireEvent.click(stop());
+    await waitFor(() => expect(screen.getByTestId("grouping-state").textContent).toBe("Running"));
+    expect(stop().disabled).toBe(false);
+  });
+
   it("leaves the job running when the page is left, and shows it again on return", async () => {
     const served = server({ status: groupingStatus({ state: "running", cap: 0.3, done: 1, total: 4 }), result: null });
     const first = render(<GroupsPage status={groupsStatus()} />);

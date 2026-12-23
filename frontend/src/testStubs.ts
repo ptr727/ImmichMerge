@@ -1,3 +1,4 @@
+import { fireEvent } from "@testing-library/react";
 import { vi } from "vitest";
 import type { GroupingResult, GroupingStatus, PersonGroup, Pipeline, Status, StoreStatus } from "./types";
 
@@ -27,6 +28,12 @@ export function sizedObserver(size: () => ReportedSize): typeof ResizeObserver {
     unobserve(): void {}
     disconnect(): void {}
   };
+}
+
+export function sizeImage(image: Element, width: number, height: number): void {
+  Object.defineProperty(image, "naturalWidth", { value: width, configurable: true });
+  Object.defineProperty(image, "naturalHeight", { value: height, configurable: true });
+  fireEvent.load(image);
 }
 
 export interface FlagServer {
@@ -85,7 +92,7 @@ export function groupsStatus(patch: Partial<Status["key"]> = {}, dryRun = false)
 }
 
 export function groupingStatus(patch: Partial<GroupingStatus> = {}): GroupingStatus {
-  return { state: "idle", cap: null, method: null, assignment_generation: null, done: 0, total: 0, seconds: 0, error: null, groups: null, ...patch };
+  return { run: null, state: "idle", cap: null, method: null, assignment_generation: null, done: 0, total: 0, seconds: 0, error: null, groups: null, ...patch };
 }
 
 export function personGroup(members: readonly (readonly [string, number])[], maxDistance = 0.28): PersonGroup {
@@ -109,6 +116,7 @@ export interface GroupsServer {
   mergeAnswer?: { code: number; body: unknown };
   people?: Record<string, unknown>;
   posts: { path: string; body: unknown }[];
+  stopAnswer?: { code: number; body: unknown };
 }
 
 const reply = (code: number, body: unknown) =>
@@ -126,6 +134,7 @@ export function serveGroups(server: GroupsServer): GroupsServer {
       if (path === "/api/refresh") return reply(200, groupsStore);
       if (path === "/api/groups/status") return reply(200, server.status);
       if (path === "/api/groups/stop" && post) {
+        if (server.stopAnswer !== undefined) return reply(server.stopAnswer.code, server.stopAnswer.body);
         if (server.status.state !== "error") server.status = { ...server.status, state: "cancelled" };
         return reply(200, server.status);
       }
