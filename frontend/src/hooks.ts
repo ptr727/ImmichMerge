@@ -274,6 +274,7 @@ export function useSize(element: HTMLElement | null): Size {
 export function useZoomGestures(frame: HTMLElement | null, onZoom: (pointer: Point, factor: number) => void, onPan: (dx: number, dy: number) => void) {
   const drag = useRef<Point | null>(null);
 
+  // React's wheel listener is passive, so it cannot keep the page from scrolling.
   useEffect(() => {
     if (frame === null) return;
     const onWheel = (event: WheelEvent) => {

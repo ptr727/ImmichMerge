@@ -1026,7 +1026,7 @@ It starts no job, since every follow-up in the table above is a library-wide run
 | [face][face][face][face][face][face][face][face][face]   | [candidate face] [anchor face]  |
 | [face][face][face][face][face][face][face][face][face]   |  distance 0.34   matched face   |
 | 0.35 to 0.40   (131)                   [select band]     +---------------------------------+
-| [face][face][face][face][face][face][face][face][face]   | SOURCE PHOTO boxes, opens viewer |
+| [face][face][face][face][face][face][face][face][face]   | SOURCE PHOTO  boxes, Enter opens|
 | [face][face][face][face][face][face][face][face][face]   |                                 |
 | ...  virtualized, thousands of rows                      | [other faces of this candidate] |
 |                                                          | [anchor faces near this date]   |
