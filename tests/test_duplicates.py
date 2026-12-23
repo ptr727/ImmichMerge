@@ -505,6 +505,7 @@ def test_migration_upgrades_a_database_one_version_behind(tmp_path: Path) -> Non
 
 def make_client(tmp_path: Path, stub: StubImmich, reads: FakeReads, *, photo_reads: bool = True) -> TestClient:
     environment = make_env(tmp_path)
+    open_state(environment.config_dir).close()
     transport = stub.transport()
     return TestClient(
         create_app(
