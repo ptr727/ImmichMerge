@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from "react";
 import { getJson, isAbort, messageOf, suspectsUrl } from "./api";
 import Busy from "./Busy";
-import { HourglassIcon, SpinnerIcon } from "./icons";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import { FACE_FILTERS, acceptProposals, formatConfidence, type BulkResult, type BulkSkips, type Review } from "./SuspectCard";
 import type { FaceFilter, Suspect, SuspectSource, SuspectsPage } from "./types";
@@ -153,15 +152,7 @@ export default function BulkAccept({ faces, threshold, onThreshold, review, onRe
         On the one library the detector was measured on, no wrong proposal scored above 0.85, and nine in ten correct ones scored about 0.94 or more. Yours may differ.
       </p>
       {step === "reading" && <Busy label="Reading the proposals" onCancel={() => controller.current?.abort()} cancelTitle="Stop reading the proposals. Nothing is changed." />}
-      {saving && (
-        <p role="status" data-testid="bulk-saving" className="flex items-center gap-3">
-          <span aria-hidden="true" className="text-accent">
-            <SpinnerIcon className="busy-spinner h-5 w-5" />
-            <HourglassIcon className="busy-still h-5 w-5" />
-          </span>
-          Saving the accepted turns, which cannot be cancelled
-        </p>
-      )}
+      {saving && <Busy label="Saving the accepted turns, which cannot be cancelled" />}
       {note !== null && (
         <p role={note.failed ? "alert" : "status"} data-testid="bulk-note" className={note.failed ? "text-bad-fg" : "text-muted"}>
           {note.text}

@@ -1739,6 +1739,7 @@ Such a person is listed as `already_restored`.
   All are designed, not left to defaults.
 - **Unknown duration:** an operation of unknown duration shows the `Busy` spinner with a label and a Cancel button.
   It never shows an indeterminate progress bar or any infinite animation without a Cancel.
+  The one exception is a short write that cannot be cancelled, such as storing a bulk accept, whose label says so.
   Under `prefers-reduced-motion` the spinner is a still icon and the label carries the state.
   A progress bar appears only where the progress is real, such as the merge.
 - **No layout shift:** every image sits in a fixed-ratio box.

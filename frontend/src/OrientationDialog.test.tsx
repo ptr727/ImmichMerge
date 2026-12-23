@@ -212,6 +212,11 @@ describe("run results", () => {
     const partial = run({ outcome: "partial", items: [item(1, "taken back"), item(2, "verified"), item(3, "changed")] });
     expect(runHeadline(partial)).toBe("Turned 1 of 3 photos, 1 taken back during the run, 1 needs a look");
     expect(shownItems(partial).map((entry) => entry.asset_id)).toEqual([id(3), id(1), id(2)]);
+    const none = run({ items: [item(1, "taken back"), item(2, "taken back")] });
+    expect(runHeadline(none)).toBe("Turned 0 of 2 photos, 2 taken back during the run");
+    expect(outcomeCounts(none)).toBe("2 taken back during the run");
+    expect(spentTurns(none)).toEqual([]);
+    expect(runHeadline({ ...none, mode: "dry_run", outcome: "simulated" })).toBe("Simulated turning 0 of 2 photos, nothing was sent to Immich, 2 taken back during the run");
   });
 
   it("lists the photos needing a look first once the run ended, and caps the list", () => {

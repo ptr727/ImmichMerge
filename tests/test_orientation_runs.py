@@ -691,18 +691,24 @@ def test_a_run_skips_each_turn_taken_back_changed_or_dismissed_while_it_goes(tmp
     assert held(harness) == ([(A, 90), (E, 90), (C, 180)] if dry_run else [(C, 180)])
 
 
-def test_a_turn_taken_back_while_its_own_photo_is_checked_is_not_sent(tmp_path: Path) -> None:
-    stub = make_stub()
+@pytest.mark.parametrize(("dry_run", "ended"), [(False, "completed"), (True, "simulated")])
+def test_a_run_whose_every_turn_is_taken_back_sends_nothing_and_is_no_failure(
+    tmp_path: Path, dry_run: bool, ended: str
+) -> None:
+    stub = make_stub(A, B)
     harnesses: list[Harness] = []
     transport = Interrupting(
-        stub, lambda request: request.url.path.endswith("/thumbnail"), lambda: harnesses[0].queue.remove_turns([A])
+        stub, lambda request: request.url.path.endswith("/thumbnail"), lambda: harnesses[0].queue.remove_turns([A, B])
     )
     harness = Harness(tmp_path, stub, transport)
     harnesses.append(harness)
-    harness.suspect(A)
-    document = harness.finish(harness.queue.apply(accept(harness, (A, 90)), accepted_only=True))
-    assert only(document)["outcome"] == "taken back"
-    assert (harness.writes(), harness.changes(A)) == ([], [])
+    harness.dry_run = dry_run
+    harness.suspect(A, B)
+    document = harness.finish(harness.queue.apply(accept(harness, (A, 90), (B, 90)), accepted_only=True))
+    # The first is taken back while its own photo is checked, and the second before the run reaches it.
+    assert [item["outcome"] for item in document["items"]] == ["taken back", "taken back"]
+    assert (document["outcome"], document["done"], document["error"]) == (ended, 2, None)
+    assert (harness.writes(), harness.changes(A), harness.changes(B)) == ([], [], [])
 
 
 def test_a_photo_that_moved_on_is_named_for_that_though_a_read_dropped_its_turn(tmp_path: Path) -> None:

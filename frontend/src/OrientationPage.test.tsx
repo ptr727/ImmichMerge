@@ -1075,8 +1075,7 @@ describe("OrientationPage", () => {
       server.turns.gate = new Promise((resolve) => (open = resolve));
       server.turns.refuse = "the database is away";
       fireEvent.click(accept(dialog));
-      expect((await within(dialog).findByTestId("bulk-saving")).textContent).toBe("Saving the accepted turns, which cannot be cancelled");
-      expect(within(dialog).queryByTestId("busy")).toBeNull();
+      await waitFor(() => expect(within(dialog).getByTestId("busy").textContent).toBe("Saving the accepted turns, which cannot be cancelled"));
       const cancel = within(dialog).getByRole<HTMLButtonElement>("button", { name: "Cancel" });
       expect([cancel.disabled, accept(dialog).disabled]).toEqual([true, true]);
       fireEvent.keyDown(document, { key: "Escape" });
@@ -1096,7 +1095,7 @@ describe("OrientationPage", () => {
       server.turns.gate = new Promise((resolve) => (open = resolve));
       server.turns.refuse = "the database is away";
       fireEvent.click(accept(dialog));
-      await within(dialog).findByTestId("bulk-saving");
+      await within(dialog).findByText(/^Saving the accepted turns/);
       fireEvent.click(screen.getByRole("button", { name: "toggle" }));
       await act(async () => open());
       fireEvent.click(screen.getByRole("button", { name: "toggle" }));
