@@ -567,7 +567,8 @@ def test_a_cancelled_load_restarts_through_refresh_and_start(corpus: Corpus) -> 
     bench.cancel()
     release.set()
     assert bench.wait(10)
-    assert bench.refresh().state == "loading"
+    with source.holding():
+        assert bench.refresh().state == "loading"
     assert bench.wait(10)
     assert bench.status().state == "ready"
     assert bench.status().faces == len(corpus.faces.face_ids)
@@ -694,33 +695,26 @@ def test_a_face_that_vanishes_between_the_two_reads_is_left_out(corpus: Corpus) 
     assert bench.face(ids[0]).edit == edit
 
 
-class ReleasedFirst:
+class ReleasedFirst(HeldSource):
     """Checks, as the reload reads its faces, that the previous store is already gone."""
 
-    def __init__(self, inner: FixtureSource) -> None:
-        self.inner = inner
+    def __init__(self, inner: FixtureSource, release: threading.Event) -> None:
+        super().__init__(inner, release)
         self.previous: weakref.ref[FaceStore] | None = None
         self.freed: bool | None = None
 
     def load_faces(self, checkpoint: Callable[[], None], expect: Callable[[int], None] | None = None) -> FaceSnapshot:
         if self.previous is not None:
             self.freed = self.previous() is None
-        return self.inner.load_faces(checkpoint, expect)
-
-    def load_faces_by_id(self, face_ids: Sequence[str]) -> FaceSnapshot:
-        return self.inner.load_faces_by_id(face_ids)
-
-    def load_person_faces(self, person_ids: Sequence[str]) -> Mapping[str, Sequence[str]]:
-        return self.inner.load_person_faces(person_ids)
-
-    def load_assignments(self) -> AssignmentSnapshot:
-        return self.inner.load_assignments()
+        return super().load_faces(checkpoint, expect)
 
 
 def test_exhausted_capacity_releases_the_store_and_reloads(corpus: Corpus) -> None:
     held_back = set(corpus.faces.face_ids[-4:])
     inner = FixtureSource(corpus.faces, without(corpus.assignments, held_back), spare_rows=1)
-    source = ReleasedFirst(inner)
+    release = threading.Event()
+    release.set()
+    source = ReleasedFirst(inner, release)
     bench = Workbench(source)
     assert bench.load().state == "ready"
     store = bench._store  # pyright: ignore[reportPrivateUsage]
@@ -729,11 +723,12 @@ def test_exhausted_capacity_releases_the_store_and_reloads(corpus: Corpus) -> No
     del store
     inner.assignments = corpus.assignments
     inner.spare_rows = 2
-    status = bench.refresh()
-    assert status.state == "loading"
-    with pytest.raises(NotReady) as caught:
-        bench.people()
-    assert caught.value.state == "loading"
+    with source.holding():
+        status = bench.refresh()
+        assert status.state == "loading"
+        with pytest.raises(NotReady) as caught:
+            bench.people()
+        assert caught.value.state == "loading"
     assert bench.wait(10)
     assert source.freed is True
     assert bench.status().state == "ready"

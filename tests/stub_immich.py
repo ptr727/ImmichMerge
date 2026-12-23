@@ -346,6 +346,15 @@ class HeldSource:
         self.inner, self.release, self.after_count = inner, release, after_count
         self.counted = threading.Event()
 
+    @contextmanager
+    def holding(self) -> Generator[None]:
+        """Hold a load that starts within the block until the block ends, even where an assertion fails in it."""
+        self.release.clear()
+        try:
+            yield
+        finally:
+            self.release.set()
+
     def load_faces(self, checkpoint: Callable[[], None], expect: Callable[[int], None] | None = None) -> FaceSnapshot:
         if not self.after_count:
             self.release.wait(5)
