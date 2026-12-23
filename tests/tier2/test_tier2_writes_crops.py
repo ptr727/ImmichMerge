@@ -10,17 +10,16 @@ The photo is one the orientation test cannot pick, and no later test reads its f
 
 import io
 import math
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import httpx
 import psycopg
 import pytest
-from conftest import WAIT_INTERVAL, WAIT_SECONDS, Tier2
+from conftest import Tier2, settled
 from fastapi.testclient import TestClient
 from PIL import Image
-from support import make_env, wait_for
+from support import make_env
 
 from immich_merge.api import Dependencies, create_app
 from immich_merge.config import SettingsStore
@@ -39,11 +38,6 @@ EDITS_AFTER_CROP: list[dict[str, Any]] = [
     {"action": "mirror", "parameters": {"axis": "horizontal"}},
 ]
 Box = tuple[float, float, float, float]
-
-
-def settled(what: str, condition: Callable[[], bool]) -> None:
-    """Wait for something Immich does in the background."""
-    wait_for(condition, WAIT_SECONDS, what, WAIT_INTERVAL)
 
 
 def overlap(first: Box, second: Box) -> float:

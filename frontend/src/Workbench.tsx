@@ -395,7 +395,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
   }, [focusIndex, doReveal]);
 
   const latest = useRef({ visible, focusCard, data, seeded });
-  useEffect(() => {
+  useLayoutEffect(() => {
     latest.current = { visible, focusCard, data, seeded };
   });
 

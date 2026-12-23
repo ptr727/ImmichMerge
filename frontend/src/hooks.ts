@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { ApiError, getJson, isAbort, isNotFound, messageOf, postJson } from "./api";
 import { isCurrentResponse } from "./logic";
 import { shortId } from "./merge";
@@ -275,7 +275,7 @@ export function useZoomGestures(frame: HTMLElement | null, onZoom: (pointer: Poi
   const drag = useRef<Point | null>(null);
 
   // React's wheel listener is passive, so it cannot keep the page from scrolling.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (frame === null) return;
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();

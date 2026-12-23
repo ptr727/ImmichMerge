@@ -54,54 +54,63 @@ interface Props {
   // The picks as they are when the read ends, which the bulk accept never overrides.
   review: () => Review;
   // Called with every result, one that accepted nothing included, since it still drops an earlier bulk accept's turns.
-  onResult: (result: BulkResult) => void;
+  // The dialog cannot be cancelled while it waits for this, and shows why where it fails.
+  onResult: (result: BulkResult) => Promise<void> | void;
   onClose: () => void;
 }
 
 export default function BulkAccept({ faces, threshold, onThreshold, review, onResult, onClose }: Props) {
-  const [reading, setReading] = useState(false);
+  const [step, setStep] = useState<"reading" | "saving" | null>(null);
   const [note, setNote] = useState<{ text: string; failed: boolean } | null>(null);
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
   const minimum = parseThreshold(threshold);
+  const saving = step === "saving";
+  const waiting = step === null ? null : saving ? "The accepted turns are being saved" : "The proposals are being read";
 
   const accept = async (least: number) => {
     const read = new AbortController();
     controller.current = read;
-    setReading(true);
+    setStep("reading");
     setNote(null);
+    let failure = "The proposals could not be read";
     try {
       const suspects = await readProposals(faces, least, read.signal);
       if (read.signal.aborted) return;
       const result = acceptProposals(review(), suspects);
-      onResult(result);
+      failure = "The turns could not be accepted";
+      setStep("saving");
+      await onResult(result);
       if (result.accepted === 0) setNote({ text: `No turn was accepted at ${least} or above.${skipNote(result.skipped)}`, failed: false });
     } catch (error) {
-      if (!isAbort(error)) setNote({ text: `The proposals could not be read: ${messageOf(error)}`, failed: true });
+      if (!isAbort(error)) setNote({ text: `${failure}: ${messageOf(error)}`, failed: true });
     } finally {
-      setReading(false);
+      setStep(null);
     }
   };
 
   return (
     <Modal
       title="Accept all proposed turns at or above a confidence"
-      onEscape={onClose}
+      onEscape={saving ? undefined : onClose}
       footer={
         <>
-          <button type="button" className={buttonClass} title="Close this dialog without accepting any turn (Esc)" onClick={onClose}>
+          <button
+            type="button"
+            className={buttonClass}
+            disabled={saving}
+            title={saving ? "The accepted turns are being saved, which cannot be cancelled" : "Close this dialog without accepting any turn (Esc)"}
+            onClick={onClose}
+          >
             Cancel
           </button>
           <button
             type="button"
             className={primaryClass}
-            disabled={reading || minimum === null}
+            disabled={waiting !== null || minimum === null}
             title={
-              reading
-                ? "The proposals are being read"
-                : minimum === null
-                  ? "Set a confidence from 0 to 1 first"
-                  : "Add these turns to the accepted ones. Nothing is sent to Immich until you apply them."
+              waiting ??
+              (minimum === null ? "Set a confidence from 0 to 1 first" : "Add these turns to the accepted ones. Nothing is sent to Immich until you apply them.")
             }
             onClick={() => minimum !== null && void accept(minimum)}
           >
@@ -131,8 +140,8 @@ export default function BulkAccept({ faces, threshold, onThreshold, review, onRe
           max={1}
           step={0.01}
           value={threshold}
-          disabled={reading}
-          title={reading ? "The proposals are being read, so the confidence cannot be changed yet" : "The lowest CLIP confidence, from 0 to 1, whose proposed turn is accepted"}
+          disabled={waiting !== null}
+          title={waiting !== null ? `${waiting}, so the confidence cannot be changed yet` : "The lowest CLIP confidence, from 0 to 1, whose proposed turn is accepted"}
           aria-describedby="bulk-threshold-range"
           onChange={(event) => onThreshold(event.target.value)}
           className="h-8 w-24 rounded border border-line bg-surface px-2 text-sm tabular-nums focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
@@ -142,7 +151,8 @@ export default function BulkAccept({ faces, threshold, onThreshold, review, onRe
       <p className="text-xs text-muted">
         On the one library the detector was measured on, no wrong proposal scored above 0.85, and nine in ten correct ones scored about 0.94 or more. Yours may differ.
       </p>
-      {reading && <Busy label="Reading the proposals" onCancel={() => controller.current?.abort()} cancelTitle="Stop reading the proposals. Nothing is changed." />}
+      {step === "reading" && <Busy label="Reading the proposals" onCancel={() => controller.current?.abort()} cancelTitle="Stop reading the proposals. Nothing is changed." />}
+      {saving && <Busy label="Saving the accepted turns, which cannot be cancelled" />}
       {note !== null && (
         <p role={note.failed ? "alert" : "status"} data-testid="bulk-note" className={note.failed ? "text-bad-fg" : "text-muted"}>
           {note.text}

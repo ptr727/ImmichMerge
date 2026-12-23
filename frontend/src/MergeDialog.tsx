@@ -30,7 +30,7 @@ import {
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import type { ActiveRun, Candidate, DetectionState, MergeKind, MergeRun, OtherRun, RunPerson } from "./types";
 import UndoDialog from "./UndoDialog";
-import { isUndoable } from "./undo";
+import { isResumable, isUndoable } from "./undo";
 import { ROW_HEIGHT, RowList, RunProgress } from "./RunParts";
 import { WarningList } from "./ui";
 
@@ -270,11 +270,15 @@ function Report({ run, lookup, onClose, onUndo }: { run: MergeRun; lookup: Reado
             <button
               type="button"
               onClick={onUndo}
-              title="Open the undo dialog for this merge, which asks you to confirm before anything is sent to Immich"
+              title={
+                isResumable(run)
+                  ? "Open the dialog that resumes the undo of this merge, which asks you to confirm before anything is sent to Immich"
+                  : "Open the undo dialog for this merge, which asks you to confirm before anything is sent to Immich"
+              }
               className={buttonClass}
               data-testid="undo-open"
             >
-              Undo this merge
+              {isResumable(run) ? "Resume undo" : "Undo this merge"}
             </button>
           )}
           <button type="button" onClick={onClose} title="Close this report (Esc)" className={primaryClass}>
@@ -312,6 +316,11 @@ function Report({ run, lookup, onClose, onUndo }: { run: MergeRun; lookup: Reado
       {(run.undo_run_id ?? null) !== null && (
         <p className="text-xs text-muted" data-testid="report-undone">
           This merge was undone by run {run.undo_run_id}.
+        </p>
+      )}
+      {isResumable(run) && (
+        <p className="rounded bg-warn-bg px-3 py-2 text-warn-fg" data-testid="report-unfinished-undo">
+          Undo run {run.unfinished_undo_id} did not finish, so this merge may be only partly undone. Resume undo restores the rest.
         </p>
       )}
     </Modal>

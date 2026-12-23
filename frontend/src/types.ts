@@ -326,6 +326,7 @@ export interface MergeRun {
   people?: RunPerson[];
   payload_version?: number;
   undo_run_id?: number | null;
+  unfinished_undo_id?: number | null;
   started_at: string;
   finished_at: string | null;
 }
@@ -334,6 +335,7 @@ export interface UndoRestored {
   old_id: string;
   new_id: string;
   name: string | null;
+  resumed?: boolean;
   faces_restored: number;
   feature_face: string;
 }
@@ -388,6 +390,8 @@ export interface UndoRun {
   anchor: UndoAnchor;
   holding: UndoHolding;
   limits: string[];
+  resumes?: number[];
+  faces_resent?: number;
   error: string | null;
   started_at: string;
   finished_at: string | null;
@@ -567,6 +571,13 @@ export interface Schedule {
 export interface StatusChange {
   changed: string[];
   skipped: { asset_id: string; status: SuspectStatus | null }[];
+}
+
+// One accepted turn as the server stores it, with its suspect as a listing answers it.
+export interface StoredTurn {
+  turn: Turn;
+  bulk: boolean;
+  suspect: Suspect;
 }
 
 // The unpair route's answer: a skipped id had no pair link.

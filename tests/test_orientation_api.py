@@ -263,13 +263,78 @@ def live_client(tmp_path: Path, stub: StubImmich) -> TestClient:
     return client
 
 
+def accept(client: TestClient, asset: str, turn: int = 90) -> dict[str, Any]:
+    """Accept a turn against no edits, as a card shows it, and answer the apply body that sends it."""
+    item = {"asset_id": asset, "turn": turn, "edits_fingerprint": edits_fingerprint([])}
+    accepted = client.post("/api/orientation/turns", json=item)
+    assert (accepted.status_code, accepted.json()) == (200, {"asset_id": asset, "turn": turn})
+    return {"items": [item]}
+
+
+def turns(client: TestClient) -> list[tuple[str, int, bool]]:
+    listed = client.get("/api/orientation/turns")
+    assert listed.status_code == 200
+    return [(each["suspect"]["asset_id"], each["turn"], each["bulk"]) for each in listed.json()["turns"]]
+
+
+def test_the_turns_routes_store_list_and_remove_what_a_second_browser_then_sees(tmp_path: Path) -> None:
+    stub = make_stub()
+    client = make_client(tmp_path, stub)
+    assert client.get("/api/orientation/turns").json() == {"turns": []}
+    client.post("/api/orientation/scan", json={"source": "duplicates"})
+    accept(client, B, 270)
+    accept(client, A)
+    other = make_client(tmp_path, stub)
+    assert turns(other) == [(B, 270, False), (A, 90, False)]
+    listed = {row["asset_id"]: row for row in client.get("/api/orientation/suspects").json()["suspects"]}
+    held = other.get("/api/orientation/turns").json()["turns"]
+    assert {each["suspect"]["asset_id"]: each["suspect"] for each in held} == listed
+    assert other.post("/api/orientation/turns/remove", json={"asset_ids": [B, C]}).json() == {"removed": 1}
+    assert turns(client) == [(A, 90, False)]
+
+
+def test_a_turn_is_refused_with_409_where_its_card_is_out_of_date(tmp_path: Path) -> None:
+    client = make_client(tmp_path, make_stub())
+    client.post("/api/orientation/flags", json={"asset_id": A})
+    client.post("/api/orientation/flags", json={"asset_id": B})
+    client.post("/api/orientation/dismiss", json={"asset_ids": [B]})
+    for asset, fingerprint in ((A, "other-edits"), (B, edits_fingerprint([])), (C, edits_fingerprint([]))):
+        refused = client.post(
+            "/api/orientation/turns", json={"asset_id": asset, "turn": 90, "edits_fingerprint": fingerprint}
+        )
+        assert refused.status_code == 409
+        assert "no longer shows pending" in refused.json()["detail"]
+    assert turns(client) == []
+
+
+def test_the_bulk_route_replaces_its_own_turns_and_answers_every_accepted_one(tmp_path: Path) -> None:
+    client = make_client(tmp_path, make_stub())
+    for asset in (A, B):
+        client.post("/api/orientation/flags", json={"asset_id": asset})
+    both = [{"asset_id": asset, "turn": 180, "edits_fingerprint": edits_fingerprint([])} for asset in (A, B)]
+    taken = client.post("/api/orientation/turns/bulk", json={"items": both})
+    assert [(each["turn"], each["bulk"]) for each in taken.json()["turns"]] == [(180, True), (180, True)]
+    assert client.post("/api/orientation/turns/bulk", json={"items": []}).json() == {"turns": []}
+
+
+def test_the_apply_route_refuses_a_turn_another_browser_removed_and_a_landed_one_leaves(tmp_path: Path) -> None:
+    client = live_client(tmp_path, make_stub())
+    client.post("/api/orientation/flags", json={"asset_id": B})
+    body = {"items": accept(client, A)["items"] + accept(client, B)["items"]}
+    client.post("/api/orientation/turns/remove", json={"asset_ids": [A]})
+    refused = client.post("/api/orientation/apply", json=body)
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == "The accepted turns changed, so no run was started. No longer accepted: 1 of 2."
+    assert client.get("/api/merges", params={"kind": "apply"}).json() == []
+    done = finished(client, client.post("/api/orientation/apply", json={"items": body["items"][1:]}).json())
+    assert done["outcome"] == "completed"
+    assert state.accepted_turns(tmp_path / "cfg") == []
+
+
 def test_an_apply_and_its_undo_run_through_the_routes_and_list_apart_from_merges(tmp_path: Path) -> None:
     stub = make_stub()
     client = live_client(tmp_path, stub)
-    started = client.post(
-        "/api/orientation/apply",
-        json={"items": [{"asset_id": A, "turn": 90, "edits_fingerprint": edits_fingerprint([])}]},
-    )
+    started = client.post("/api/orientation/apply", json=accept(client, A))
     assert started.status_code == 202
     assert started.json()["kind"] == "apply"
     done = finished(client, started.json())
@@ -294,9 +359,7 @@ def test_a_live_apply_is_refused_with_403_on_an_untested_version_before_anything
     stub = make_stub()
     stub.version = (9, 0, 0)
     client = live_client(tmp_path, stub)
-    refused = client.post(
-        "/api/orientation/apply", json={"items": [{"asset_id": A, "turn": 90, "edits_fingerprint": "f"}]}
-    )
+    refused = client.post("/api/orientation/apply", json=accept(client, A))
     assert refused.status_code == 403
     assert client.get("/api/merges", params={"kind": "apply"}).json() == []
 
@@ -313,7 +376,7 @@ def test_an_orientation_run_and_a_merge_run_exclude_each_other(tmp_path: Path) -
 
     stub.handle = held  # type: ignore[method-assign]
     client = live_client(tmp_path, stub)
-    body = {"items": [{"asset_id": A, "turn": 90, "edits_fingerprint": edits_fingerprint([])}]}
+    body = accept(client, A)
     started = client.post("/api/orientation/apply", json=body).json()
     try:
         assert client.get("/api/merge/current").json()["kind"] == "apply"
@@ -339,6 +402,10 @@ def test_unpair_clears_the_link_on_both_rows(tmp_path: Path) -> None:
         ("/api/orientation/apply", {"items": [{"asset_id": A, "turn": 45, "edits_fingerprint": "f"}]}),
         ("/api/orientation/apply", {"items": [{"asset_id": A, "turn": 90}]}),
         ("/api/orientation/apply", {"items": [{"asset_id": "nope", "turn": 90, "edits_fingerprint": "f"}]}),
+        ("/api/orientation/turns", {"asset_id": A, "turn": 0, "edits_fingerprint": "f"}),
+        ("/api/orientation/turns", {"asset_id": "nope", "turn": 90, "edits_fingerprint": "f"}),
+        ("/api/orientation/turns/bulk", {"items": [{"asset_id": A, "turn": 90, "edits_fingerprint": "f"}] * 2}),
+        ("/api/orientation/turns/remove", {"asset_ids": []}),
         ("/api/orientation/undo", {"asset_ids": []}),
         ("/api/orientation/unpair", {"asset_ids": ["nope"]}),
     ],
@@ -358,7 +425,7 @@ def test_the_proxy_serves_an_asset_awaiting_its_redraw_with_no_cache(tmp_path: P
     stub.hold_redraw = True
     client = live_client(tmp_path, stub)
     assert client.get(f"/img/asset/{A}").headers["cache-control"] == "private, max-age=86400"
-    body = {"items": [{"asset_id": A, "turn": 90, "edits_fingerprint": edits_fingerprint([])}]}
+    body = accept(client, A)
     finished(client, client.post("/api/orientation/apply", json=body).json())
     assert client.get(f"/img/asset/{A}", params={"edited": "true"}).headers["cache-control"] == "no-cache"
     # An undo is tracked as an apply is, so its redraw is revalidated too.
@@ -387,7 +454,7 @@ def test_a_live_run_asks_the_admin_key_for_the_queue_status_and_reads_the_ready_
             "VALUES ('2020-01-01T00:00:00+00:00', 'refresh-faces', ?, 'live', 'sent')",
             (f'["{A}"]',),
         )
-    body = {"items": [{"asset_id": A, "turn": 90, "edits_fingerprint": edits_fingerprint([])}]}
+    body = accept(client, A)
     pending = finished(client, client.post("/api/orientation/apply", json=body).json())
     assert pending["items"][0]["outcome"] == "detection pending"
     assert refreshed == []
@@ -422,7 +489,7 @@ def test_a_detection_request_holds_the_run_slot_which_the_current_run_route_answ
     client = make_client(tmp_path, stub, workbench)
     assert client.put("/api/settings", json={"dry_run": False}).status_code == 200
     client.post("/api/orientation/flags", json={"asset_id": A})
-    body = {"items": [{"asset_id": A, "turn": 90, "edits_fingerprint": edits_fingerprint([])}]}
+    body = accept(client, A)
     assert finished(client, client.post("/api/orientation/apply", json=body).json())["outcome"] == "completed"
     listing = client.get("/api/orientation/fixed").json()
     assert (listing["total"], listing["assets"][0]["asset_id"], listing["assets"][0]["ready"]) == (1, A, True)

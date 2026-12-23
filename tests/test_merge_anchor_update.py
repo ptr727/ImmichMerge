@@ -685,7 +685,9 @@ def test_an_undo_update_answered_5xx_without_applying_is_unverified_per_the_re_r
     assert (undone["anchor"]["name"], undone["anchor"]["hidden"]) == ("failed", "failed")
     assert all(item["error"].startswith("unverified") for item in undone["failed"])
     assert (anchor_of(unnamed).name, anchor_of(unnamed).is_hidden) == (NAME, True)
-    assert undo_run_of(unnamed, merge) == undone["journal_id"]
+    assert undo_run_of(unnamed, merge) is None
+    document = unnamed.client.get(f"/api/merge/{merge['run_id']}").json()
+    assert document["unfinished_undo_id"] == undone["journal_id"]
 
 
 def test_an_undo_update_refused_with_4xx_is_failed_and_leaves_the_merge_undoable(

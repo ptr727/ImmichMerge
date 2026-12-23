@@ -104,7 +104,7 @@ export default function GroupView({ group, status, externalUrl, onBack, onFinish
   );
 
   const latest = useRef({ visible, focusCard });
-  useEffect(() => {
+  useLayoutEffect(() => {
     latest.current = { visible, focusCard };
   });
   const onCardClick = useCallback((index: number, shift: boolean) => latest.current.focusCard(index, shift ? { range: true } : { toggle: true }), []);

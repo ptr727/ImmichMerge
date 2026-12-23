@@ -164,6 +164,20 @@ MIGRATIONS: list[str] = [
         next_seed INTEGER NOT NULL
     );
     """,
+    # An id is never given twice, so a read that drops the rows it found stale never drops a later acceptance.
+    # The asset's uniqueness is an index of its own, since SQLite can replace an index but not a table's constraint.
+    """
+    CREATE TABLE accepted_turns (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        asset_id TEXT NOT NULL,
+        turn INTEGER NOT NULL CHECK (turn IN (90, 180, 270)),
+        edits_fingerprint TEXT NOT NULL,
+        bulk INTEGER NOT NULL CHECK (bulk IN (0, 1)),
+        accepted_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX accepted_turns_asset ON accepted_turns (asset_id);
+    CREATE INDEX dismissals_candidate ON dismissals (candidate_kind, candidate_id);
+    """,
 ]
 
 
@@ -428,21 +442,118 @@ def undo_wrote(results: dict[str, Any]) -> bool:
     )
 
 
-def undo_run_for_merge(config_dir: Path, merge_id: int, undo_kind: str) -> int | None:
-    """The journal id of the oldest live undo run of the kind that names the merge and wrote something, or None.
+REPEATABLE_KINDS = ("holding", "anchor", "feature_face")
+"""The failed writes of an undo that a resume makes again: a holding person's delete, an anchor field, and a cover."""
 
-    A dry run moved nothing, and a live run that wrote nothing left the merge undoable again, so neither counts.
+
+def undo_ended(outcome: str | None, results: dict[str, Any]) -> bool:
+    """Whether an undo run took every step and left no failed write that a resume makes again.
+
+    A `partial` run took every step, so only what failed in it decides.
+    A stopped, failed, interrupted, or running one did not.
     """
+    repeatable = any(entry.get("kind") in REPEATABLE_KINDS for entry in results.get("failed", []))
+    return outcome in ("completed", "partial") and not repeatable
+
+
+@dataclass(frozen=True)
+class UndoRow:
+    """One live undo run of a merge, as its journal row holds it."""
+
+    journal_id: int
+    outcome: str | None
+    payload: dict[str, Any]
+    results: dict[str, Any]
+
+
+def _live_undos(config_dir: Path, merge_id: int) -> list[tuple[int, str | None, str, str]]:
+    """The id, outcome, payload, and results of each live undo row that names the merge, oldest first."""
+    with closing(open_state(config_dir)) as conn:
+        return conn.execute(
+            "SELECT id, outcome, payload_json, results_json FROM merge_journal WHERE kind = ? AND mode = 'live' "
+            "AND json_extract(payload_json, '$.merge_id') = ? ORDER BY id",
+            (MERGE_UNDO_KIND, merge_id),
+        ).fetchall()
+
+
+def live_undo_rows(config_dir: Path, merge_id: int) -> list[UndoRow]:
+    """The live undo runs of a merge that wrote something, oldest first.
+
+    A dry run moved nothing, and a live run that wrote nothing left the merge as it was, so neither is listed.
+    """
+    rows = _live_undos(config_dir, merge_id)
+    found = [UndoRow(row[0], row[1], json.loads(row[2]), json.loads(row[3])) for row in rows]
+    return [row for row in found if undo_wrote(row.results)]
+
+
+@dataclass(frozen=True)
+class UndoState:
+    """How far a merge is undone.
+
+    `finished` is the live undo run that ended the undo, and `unfinished` the newest one that left it to resume.
+    At most one of them is set, and neither is where no live undo wrote anything.
+    """
+
+    finished: int | None
+    unfinished: int | None
+
+    def as_json(self) -> dict[str, int | None]:
+        """The fields a merge's state document carries."""
+        return {"undo_run_id": self.finished, "unfinished_undo_id": self.unfinished}
+
+
+def undo_state(config_dir: Path, merge_id: int) -> UndoState:
+    """How far a merge is undone, from its live undo runs in order.
+
+    A run that ends the undo may itself write nothing, where an earlier one already did it all.
+    """
+    unfinished: int | None = None
+    for journal_id, outcome, _payload, results_json in _live_undos(config_dir, merge_id):
+        results: dict[str, Any] = json.loads(results_json)
+        if undo_wrote(results):
+            unfinished = journal_id
+        if unfinished is not None and undo_ended(outcome, results):
+            return UndoState(journal_id, None)
+    return UndoState(None, unfinished)
+
+
+def undo_created(config_dir: Path) -> frozenset[str]:
+    """The id of every person that a live undo run of any merge journaled as made, its holding persons included."""
     with closing(open_state(config_dir)) as conn:
         rows = conn.execute(
-            "SELECT id, results_json FROM merge_journal WHERE kind = ? AND mode = 'live' "
-            "AND json_extract(payload_json, '$.merge_id') = ? ORDER BY id",
-            (undo_kind, merge_id),
+            "SELECT results_json FROM merge_journal WHERE kind = ? AND mode = 'live'", (MERGE_UNDO_KIND,)
         ).fetchall()
-    for journal_id, results_json in rows:
-        if undo_wrote(json.loads(results_json)):
-            return int(journal_id)
-    return None
+    created: set[str] = set()
+    for (results_json,) in rows:
+        results: dict[str, Any] = json.loads(results_json)
+        created.update(entry["new_id"] for entry in results.get("restored", []))
+        holding_id = results.get("holding", {}).get("id")
+        if holding_id is not None:
+            created.add(holding_id)
+    return frozenset(created)
+
+
+@dataclass(frozen=True)
+class LaterMerge:
+    """A live merge into the same anchor that ran after another one, and whether it has been undone since."""
+
+    payload: dict[str, Any]
+    results: dict[str, Any]
+    undone: bool = False
+
+
+def later_merges(config_dir: Path, merge_id: int, anchor_id: str) -> list[LaterMerge]:
+    """Each live merge into the anchor that ran after the given one, oldest first."""
+    with closing(open_state(config_dir)) as conn:
+        rows = conn.execute(
+            "SELECT id, payload_json, results_json FROM merge_journal WHERE kind = ? AND mode = 'live' "
+            "AND anchor_person_id = ? AND id > ? ORDER BY id",
+            (MERGE_KIND, anchor_id, merge_id),
+        ).fetchall()
+    return [
+        LaterMerge(json.loads(payload), json.loads(results), undo_state(config_dir, journal_id).finished is not None)
+        for journal_id, payload, results in rows
+    ]
 
 
 def person_summary(person_id: str, name: str | None, feature_face_id: str | None) -> dict[str, Any]:
@@ -707,6 +818,7 @@ def set_suspect_status(
 ) -> list[str]:
     """Set the stored status of each queued asset, in one transaction, and return those it changed, in order.
 
+    An asset it changes loses its accepted turn.
     An asset in `blocked` is left as it is.
     So is one that a change journaled since `mark` is for, or one of its `partners`, since its status may be read
     before that change.
@@ -726,11 +838,104 @@ def set_suspect_status(
                 )
                 if cursor.rowcount:
                     changed.append(asset_id)
+                    conn.execute("DELETE FROM accepted_turns WHERE asset_id = ?", (asset_id,))
             conn.execute("COMMIT")
         except BaseException:
             conn.execute("ROLLBACK")
             raise
     return changed
+
+
+@dataclass(frozen=True)
+class TurnItem:
+    """A turn of one asset, with the fingerprint of the edits its card showed."""
+
+    asset_id: str
+    turn: int
+    edits_fingerprint: str
+
+
+@dataclass(frozen=True)
+class AcceptedTurn(TurnItem):
+    """One stored accepted turn. Ids follow the order of acceptance, and `bulk` marks one a bulk accept took."""
+
+    id: int
+    bulk: bool
+
+
+_TURN_MATCH = "asset_id = ? AND turn = ? AND edits_fingerprint = ?"
+_INSERT_TURN = (
+    "INSERT INTO accepted_turns (asset_id, turn, edits_fingerprint, bulk, accepted_at) "
+    "SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS "
+    "(SELECT 1 FROM orientation_suspects WHERE asset_id = ?1 AND status = 'pending')"
+)
+
+
+def _turn_key(item: TurnItem) -> tuple[str, int, str]:
+    return item.asset_id, item.turn, item.edits_fingerprint
+
+
+def accepted_turns(config_dir: Path) -> list[AcceptedTurn]:
+    """Every stored accepted turn, in the order they were accepted."""
+    with closing(open_state(config_dir)) as conn:
+        rows = conn.execute(
+            "SELECT asset_id, turn, edits_fingerprint, id, bulk FROM accepted_turns ORDER BY id"
+        ).fetchall()
+    return [AcceptedTurn(str(row[0]), int(row[1]), str(row[2]), int(row[3]), bool(row[4])) for row in rows]
+
+
+def stored_turns(config_dir: Path, items: Sequence[TurnItem]) -> set[TurnItem]:
+    """The items stored as accepted now, each with the same turn and fingerprint."""
+    stored = {_turn_key(turn) for turn in accepted_turns(config_dir)}
+    return {item for item in items if _turn_key(item) in stored}
+
+
+def accept_turn(config_dir: Path, item: TurnItem) -> bool:
+    """Store a turn the user accepted, replacing the asset's earlier one, and return False where it is not pending.
+
+    The same turn accepted again keeps its place, and one a bulk accept took becomes the user's own.
+    """
+    with closing(open_state(config_dir)) as conn, conn:
+        kept = conn.execute(f"UPDATE accepted_turns SET bulk = 0 WHERE {_TURN_MATCH}", _turn_key(item))
+        if kept.rowcount:
+            return True
+        conn.execute("DELETE FROM accepted_turns WHERE asset_id = ?", (item.asset_id,))
+        return bool(conn.execute(_INSERT_TURN, (*_turn_key(item), 0, now())).rowcount)
+
+
+def replace_bulk_turns(config_dir: Path, items: Sequence[TurnItem]) -> None:
+    """Replace the turns an earlier bulk accept took with these, in one transaction, leaving each of the user's own."""
+    stamp = now()
+    with closing(open_state(config_dir)) as conn, conn:
+        conn.execute("DELETE FROM accepted_turns WHERE bulk = 1")
+        conn.executemany(
+            f"{_INSERT_TURN} AND NOT EXISTS (SELECT 1 FROM accepted_turns WHERE asset_id = ?1)",
+            [(*_turn_key(item), 1, stamp) for item in items],
+        )
+
+
+def remove_turns(config_dir: Path, asset_ids: Sequence[str]) -> int:
+    """Delete the accepted turn of each asset, and return how many had one."""
+    with closing(open_state(config_dir)) as conn, conn:
+        cursor = conn.execute(
+            "DELETE FROM accepted_turns WHERE asset_id IN (SELECT value FROM json_each(?))",
+            (json.dumps(list(asset_ids)),),
+        )
+        return cursor.rowcount
+
+
+def drop_turns(config_dir: Path, turn_ids: Sequence[int]) -> None:
+    """Delete these acceptances by id, so one made since they were read stays."""
+    with closing(open_state(config_dir)) as conn, conn:
+        conn.executemany("DELETE FROM accepted_turns WHERE id = ?", [(turn_id,) for turn_id in turn_ids])
+
+
+def spend_turn(conn: sqlite3.Connection, item: TurnItem) -> None:
+    """Delete the accepted turn an apply has landed, in the transaction that records its outcome.
+
+    Another turn accepted for the asset meanwhile is not the one applied, so it stays for the next read to judge.
+    """
+    conn.execute(f"DELETE FROM accepted_turns WHERE {_TURN_MATCH}", _turn_key(item))
 
 
 DETECTION_JOB = "refresh-faces"
@@ -855,10 +1060,17 @@ def _clear_proposal(conn: sqlite3.Connection, asset_id: str) -> None:
     )
 
 
-def set_change_outcome(config_dir: Path, change_id: int, outcome: str, detail: str | None) -> None:
-    """Record a change's outcome in place, on the row step 5 journaled, which `change_mark`'s race guard relies on."""
+def set_change_outcome(
+    config_dir: Path, change_id: int, outcome: str, detail: str | None, applied: TurnItem | None = None
+) -> None:
+    """Record a change's outcome in place, on the row step 5 journaled, which `change_mark`'s race guard relies on.
+
+    `applied` is the accepted turn an apply sent, which is spent where the outcome is a landed one.
+    """
     with closing(open_state(config_dir)) as conn, conn:
         conn.execute("UPDATE asset_edit_changes SET outcome = ?, detail = ? WHERE id = ?", (outcome, detail, change_id))
+        if applied is not None and outcome in LANDED_OUTCOMES:
+            spend_turn(conn, applied)
 
 
 def set_ready(config_dir: Path, change_id: int, *, expired: bool = False) -> tuple[str, bool]:

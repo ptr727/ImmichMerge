@@ -26,6 +26,7 @@ from immich_merge.face_store import (
     FaceSnapshot,
     FaceStore,
     FixtureSource,
+    PersonRecord,
 )
 from immich_merge.immich_client import ImmichClient
 from immich_merge.workbench import Searched, Workbench
@@ -124,6 +125,17 @@ def test_people_listing_search_and_paging(tmp_path: Path, corpus: Corpus) -> Non
     assert found["total"] >= 1
     assert all("person 2" in person["name"].lower() for person in found["people"])
     assert client.get(f"/api/people?q={first['id']}").json()["total"] == 1
+
+
+def test_a_person_with_no_face_in_the_store_has_no_thumbnail(tmp_path: Path, corpus: Corpus) -> None:
+    faceless = PersonRecord("00000009-0000-4000-8000-000000000001", None, False)
+    assignments = replace(corpus.assignments, people=[*corpus.assignments.people, faceless])
+    bench = Workbench(FixtureSource(corpus.faces, assignments))
+    assert bench.load().state == "ready"
+    client, _ = make_app(tmp_path, library_stub(corpus), bench)
+    response = client.get(f"/api/people/{faceless.id}")
+    assert response.status_code == 200
+    assert (response.json()["face_count"], response.json()["thumbnail_face_id"]) == (0, None)
 
 
 @pytest.mark.parametrize("limit", [0, 501, -1, "many"])
@@ -873,7 +885,8 @@ def test_store_reports_the_count_the_load_reads_while_loading(tmp_path: Path, co
 
 def test_store_cancel_reports_cancelled_and_refresh_restarts(tmp_path: Path, corpus: Corpus) -> None:
     release = threading.Event()
-    bench = Workbench(HeldSource(FixtureSource(corpus.faces, corpus.assignments), release))
+    source = HeldSource(FixtureSource(corpus.faces, corpus.assignments), release)
+    bench = Workbench(source)
     client, _ = make_app(tmp_path, library_stub(corpus), bench)
     bench.start()
     assert client.get("/api/store").json()["state"] == "loading"
@@ -883,7 +896,8 @@ def test_store_cancel_reports_cancelled_and_refresh_restarts(tmp_path: Path, cor
     body = client.get("/api/store").json()
     assert (body["state"], body["error"]) == ("cancelled", None)
     assert client.get("/api/people").json() == {"detail": {"state": "cancelled", "error": None}}
-    assert client.post("/api/refresh", json={}).json()["state"] == "loading"
+    with source.holding():
+        assert client.post("/api/refresh", json={}).json()["state"] == "loading"
     assert bench.wait(10)
     assert client.get("/api/store").json()["state"] == "ready"
     assert client.get("/api/people").status_code == 200

@@ -1280,6 +1280,7 @@ def test_each_state_document_carries_its_kind(live: Live) -> None:
     assert [row["kind"] for row in live.client.get("/api/merges").json()] == ["merge"]
 
 
+@pytest.mark.undeclared_answer("GET /api/merge/{run_id}")
 def test_the_merge_history_lists_merges_only_unless_kind_names_another(live: Live) -> None:
     config = live.tmp_path / "cfg"
     document = live.run(live.sources[:2])

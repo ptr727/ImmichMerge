@@ -108,6 +108,21 @@ describe("the merge report", () => {
     expect(screen.getByTestId("report-undone").textContent).toBe("This merge was undone by run 7.");
   });
 
+  it("offers to resume an undo that did not finish, and says what resuming does", async () => {
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => (init?.method === "POST" ? answer({ ...done, state: "running", outcome: null }, 202) : new Promise(() => {})));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<MergeDialog confirm={null} initialRun={{ ...merge, unfinished_undo_id: 5 }} readOnly lookup={new Map()} onClose={vi.fn()} />);
+    expect(screen.getByTestId("report-unfinished-undo").textContent).toContain("Undo run 5 did not finish");
+    expect(screen.queryByTestId("report-undone")).toBeNull();
+    expect(screen.getByTestId("undo-open").textContent).toBe("Resume undo");
+    expect(screen.getByTestId("undo-open").getAttribute("title")).toContain("resumes the undo");
+    fireEvent.click(screen.getByTestId("undo-open"));
+    expect(screen.getByRole("dialog", { name: "Resume this undo" })).toBeTruthy();
+    expect(screen.getByTestId("undo-summary").textContent).toContain("takes the rest of its faces and is not created again");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Resume undo" })));
+    expect(fetchMock.mock.calls.some(([url, init]) => url === "/api/merge/4/undo" && init?.method === "POST")).toBe(true);
+  });
+
   it("cancels without a request", () => {
     const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<unknown>>(() => new Promise(() => {}));
     vi.stubGlobal("fetch", fetchMock);
@@ -176,7 +191,7 @@ describe("UndoDialog", () => {
     render(<UndoDialog merge={null} initialRun={running} onClose={onClose} />);
     expect(screen.getByTestId("undo-progress-text").textContent).toBe("Undoing: 1 of 2 people, 4 of 10 faces, 0 of 1 loose face");
     expect(screen.getByTestId("undo-progress-bar").getAttribute("aria-valuenow")).toBe("36");
-    expect(screen.getByText(/Once it has restored anything, this merge cannot be undone again from this tool/)).toBeTruthy();
+    expect(screen.getByText(/The merge's report then offers to resume the undo and restore the rest/)).toBeTruthy();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).not.toHaveBeenCalled();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Stop after this step" })));
@@ -189,6 +204,28 @@ describe("UndoDialog", () => {
     render(<UndoDialog merge={null} initialRun={running} onClose={vi.fn()} />);
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Stop after this step" })));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("no"));
+  });
+
+  it("says what a resumed undo continued, what it sent again, and what is left", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const resumed: UndoRun = {
+      ...done,
+      outcome: "stopped",
+      resumes: [3],
+      faces_resent: 2,
+      restored: [{ ...done.restored[0], resumed: true, feature_face: "changed_since" }],
+      skipped: [
+        { id: "bbbbbbbb-2", kind: "person", name: "Bo", reason: "restored_person_gone" },
+        { id: "face-7", kind: "face", person_id: "bbbbbbbb-2", reason: "restored_person_gone" },
+      ],
+    };
+    render(<UndoDialog merge={null} initialRun={resumed} onClose={vi.fn()} />);
+    expect(screen.getByTestId("undo-left").textContent).toContain("the report of merge 4 offers to undo the rest");
+    expect(screen.getByTestId("undo-resent").textContent).toContain("2 faces were on the way when the earlier undo ended");
+    expect(screen.getByTestId("undo-restored").textContent).toContain("recreated by an earlier undo, 6 faces, feature face kept");
+    expect(screen.getByTestId("undo-skipped").textContent).toContain("was deleted or merged since");
+    expect(screen.getByTestId("undo-skipped").querySelector('[data-item-id="face-7"]')?.textContent).toContain("still on the target were left there");
+    expect(screen.getByTestId("undo-left-on-target").textContent).toContain("1 face was left on");
   });
 
   it("renders nothing without a merge or a run", () => {
@@ -245,7 +282,7 @@ describe("UndoDialog", () => {
     expect(screen.getByTestId("undo-holding").textContent).toContain("hhhhhhhh-1");
     expect(screen.getByTestId("undo-holding").textContent).toContain("3 faces");
     const skipped = screen.getByTestId("undo-skipped").textContent ?? "";
-    expect(skipped).toContain("moved to another person or unassigned since the merge");
+    expect(skipped).toContain("Was moved since the merge, so it was left where it is");
     expect(skipped).toContain("of aaaa-1");
     expect(skipped).toContain("Grace Example");
     expect(skipped).toContain("None of its faces are still on the anchor. It was not recreated.");
@@ -344,7 +381,7 @@ describe("UndoDialog", () => {
     const running: UndoRun = { ...done, state: "running", outcome: null };
     const { unmount: again } = render(<UndoDialog merge={null} initialRun={running} onClose={vi.fn()} />);
     expect(screen.getByRole("button", { name: "Stop after this step" }).getAttribute("title")).toBe(
-      "Stop the undo after the person or face group in progress. Once it has restored anything, this merge cannot be undone again from this tool.",
+      "Stop the undo after the person or face group in progress. The merge's report then offers to resume the undo and restore the rest.",
     );
     again();
     const simulated = render(<UndoDialog merge={null} initialRun={{ ...running, mode: "dry_run" }} onClose={vi.fn()} />);
@@ -352,7 +389,7 @@ describe("UndoDialog", () => {
       "Stop this simulated undo after the person or face group in progress. Nothing is sent to Immich, so stopping changes nothing.",
     );
     expect(screen.getByText(/Nothing is sent to Immich, so stopping changes nothing\.$/)).toBeTruthy();
-    expect(screen.queryByText(/cannot be undone again/)).toBeNull();
+    expect(screen.queryByText(/offers to resume/)).toBeNull();
     simulated.unmount();
     render(<UndoDialog merge={null} initialRun={done} onClose={vi.fn()} />);
     expect(screen.getByRole("button", { name: "Close" }).getAttribute("title")).toBe("Close this report (Esc)");

@@ -1,0 +1,226 @@
+// The Orientation tab's review: the picks, which only this browser holds, and the accepted turns, which the server stores
+// (ARCHITECTURE.md section 14, Review).
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { acceptBulkTurns, acceptTurn, messageOf, readTurns, removeTurns } from "./api";
+import { EMPTY_REVIEW, acceptedEntries, drop, isAccepted, reconcile, type AcceptedEntry, type BulkResult, type Review, type ReviewEntry } from "./SuspectCard";
+import type { StoredTurn, Suspect } from "./types";
+
+export interface AcceptedTurns {
+  review: Review;
+  // The review as it is now, for a handler that runs before the next render.
+  current: () => Review;
+  // Changes the given cards at once, and sends what that does to their accepted turns.
+  edit: (assetIds: readonly string[], change: (review: Review) => Review) => void;
+  // Drops the picks a fresh read of the queue shows to be out of date.
+  match: (suspects: readonly Suspect[]) => void;
+  // Drops the entries of photos whose stored turn the server has already deleted.
+  forget: (assetIds: readonly string[]) => void;
+  // Stores the turns a bulk accept took, and answers what the server took of them.
+  storeBulk: (result: BulkResult) => Promise<BulkResult>;
+  read: () => Promise<void>;
+  // Resolves once every write made so far is answered.
+  settled: () => Promise<void>;
+  // Why the last write for a card failed, by asset.
+  failed: ReadonlyMap<string, string>;
+  // Why the last bulk accept could not be stored, which outlives its dialog.
+  bulkFailed: string | null;
+  dismissFailed: () => void;
+  readError: string | null;
+}
+
+const NO_FAILURES: ReadonlyMap<string, string> = new Map();
+
+// `onDropped` is told each asset whose entry was dropped by something other than the user's own change to its card.
+export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => void): AcceptedTurns {
+  const [review, setReview] = useState<Review>(EMPTY_REVIEW);
+  const [failed, setFailed] = useState(NO_FAILURES);
+  const [bulkFailed, setBulkFailed] = useState<string | null>(null);
+  const [readError, setReadError] = useState<string | null>(null);
+  const reviewRef = useRef(review);
+  // The accepted turns as the server last answered them, which a failed write puts back.
+  const stored = useRef(new Map<string, AcceptedEntry>());
+  // Each card's unanswered writes, and the clock when its last one was made or answered.
+  // A read that started before then says nothing about the card.
+  const writes = useRef(new Map<string, { open: number; at: number }>());
+  const clock = useRef(0);
+  const lastRead = useRef(0);
+  // One write at a time over every card, so the server stores the turns in the order they were accepted.
+  const tail = useRef<Promise<void>>(Promise.resolve());
+  const unanswered = useRef(0);
+
+  const commit = useCallback((next: Review) => {
+    reviewRef.current = next;
+    setReview(next);
+  }, []);
+
+  const mark = useCallback((assetIds: readonly string[], step: 1 | 0 | -1) => {
+    clock.current += 1;
+    for (const id of assetIds) writes.current.set(id, { open: (writes.current.get(id)?.open ?? 0) + step, at: clock.current });
+  }, []);
+
+  const adopt = useCallback(
+    (turns: readonly StoredTurn[], since: number) => {
+      const newer = (id: string): boolean => {
+        const card = writes.current.get(id);
+        return card !== undefined && (card.open > 0 || card.at > since);
+      };
+      const before = reviewRef.current;
+      const answered = new Map(
+        turns.filter(({ suspect }) => !newer(suspect.asset_id)).map(({ suspect, turn, bulk }): [string, AcceptedEntry] => [suspect.asset_id, { suspect, turn, accepted: true, bulk }]),
+      );
+      const picks = [...before].filter(([id, entry]) => !newer(id) && !entry.accepted && !answered.has(id));
+      const kept = [...before].filter(([id]) => newer(id));
+      const next = new Map<string, ReviewEntry>([...picks, ...answered, ...kept]);
+      stored.current = new Map([...answered, ...[...stored.current].filter(([id]) => newer(id))]);
+      commit(next);
+      const gone = [...before.keys()].filter((id) => !next.has(id));
+      if (gone.length > 0) onDropped(gone);
+    },
+    [commit, onDropped],
+  );
+
+  const read = useCallback(async () => {
+    const since = clock.current;
+    lastRead.current += 1;
+    const mine = lastRead.current;
+    try {
+      const { turns } = await readTurns();
+      if (mine !== lastRead.current) return;
+      adopt(turns, since);
+      setReadError(null);
+    } catch (error) {
+      if (mine === lastRead.current) setReadError(messageOf(error));
+    }
+  }, [adopt]);
+
+  const send = useCallback(
+    <T,>(assetIds: readonly string[], call: () => Promise<T>): Promise<T> => {
+      mark(assetIds, 1);
+      unanswered.current += 1;
+      const answer = tail.current.then(call).finally(() => {
+        mark(assetIds, -1);
+        unanswered.current -= 1;
+      });
+      tail.current = answer.then(
+        () => undefined,
+        () => undefined,
+      );
+      return answer;
+    },
+    [mark],
+  );
+
+  // `entry` is what the server holds for the cards once the write is answered, or null where it holds no turn.
+  const save = useCallback(
+    (assetIds: readonly string[], call: () => Promise<unknown>, entry: AcceptedEntry | null) => {
+      send(assetIds, call).then(
+        () => {
+          for (const id of assetIds) {
+            if (entry === null) stored.current.delete(id);
+            else stored.current.set(id, entry);
+          }
+          setFailed((previous) => (assetIds.some((id) => previous.has(id)) ? new Map([...previous].filter(([id]) => !assetIds.includes(id))) : previous));
+        },
+        (error: unknown) => {
+          // A later write for the same card decides what it shows.
+          const last = assetIds.filter((id) => writes.current.get(id)?.open === 0);
+          const next = new Map(reviewRef.current);
+          for (const id of last) {
+            const held = stored.current.get(id);
+            const shown = next.get(id);
+            if (held !== undefined) next.set(id, held);
+            else if (shown?.accepted === true) next.set(id, { ...shown, accepted: false, bulk: false });
+          }
+          commit(next);
+          setFailed((previous) => new Map([...previous, ...last.map((id): [string, string] => [id, messageOf(error)])]));
+          // The write may have been stored before its answer was lost, which only a read can tell.
+          void read();
+        },
+      );
+    },
+    [send, commit, read],
+  );
+
+  const edit = useCallback(
+    (assetIds: readonly string[], change: (review: Review) => Review) => {
+      const before = reviewRef.current;
+      const after = change(before);
+      if (after === before) return;
+      commit(after);
+      const removed: string[] = [];
+      for (const id of assetIds) {
+        const was = before.get(id);
+        const now = after.get(id);
+        if (now !== undefined && now !== was && isAccepted(now)) save([id], () => acceptTurn(now), now);
+        else if (was?.accepted === true && now?.accepted !== true) removed.push(id);
+      }
+      if (removed.length > 0) save(removed, () => removeTurns(removed), null);
+    },
+    [commit, save],
+  );
+
+  const match = useCallback(
+    (suspects: readonly Suspect[]) => {
+      const before = reviewRef.current;
+      const after = reconcile(before, suspects);
+      if (after === before) return;
+      commit(after);
+      const gone = [...before.keys()].filter((id) => !after.has(id));
+      if (gone.length > 0) onDropped(gone);
+    },
+    [commit, onDropped],
+  );
+
+  const forget = useCallback(
+    (assetIds: readonly string[]) => {
+      mark(assetIds, 0);
+      for (const id of assetIds) stored.current.delete(id);
+      commit(drop(reviewRef.current, assetIds));
+      onDropped(assetIds);
+    },
+    [mark, commit, onDropped],
+  );
+
+  const storeBulk = useCallback(
+    async (result: BulkResult): Promise<BulkResult> => {
+      const taken = acceptedEntries(result.review).filter((entry) => entry.bulk === true);
+      const earlier = acceptedEntries(reviewRef.current).filter((entry) => entry.bulk === true);
+      const touched = [...new Set([...earlier, ...taken].map((entry) => entry.suspect.asset_id))];
+      setBulkFailed(null);
+      const { turns } = await send(touched, () => acceptBulkTurns(taken)).catch((error: unknown) => {
+        setBulkFailed(messageOf(error));
+        void read();
+        throw error;
+      });
+      // A read still out may predate this answer.
+      lastRead.current += 1;
+      adopt(turns, clock.current);
+      const bulk = new Map(turns.map((turn) => [turn.suspect.asset_id, turn.bulk]));
+      const states = taken.map((entry) => bulk.get(entry.suspect.asset_id));
+      const count = (wanted: boolean | undefined): number => states.filter((state) => state === wanted).length;
+      const { paired, changed, picked } = result.skipped;
+      return { ...result, accepted: count(true), skipped: { paired, changed: changed + count(undefined), picked: picked + count(false) } };
+    },
+    [send, adopt, read],
+  );
+
+  // Leaving the page would lose the writes not yet answered, so the browser asks first.
+  useLayoutEffect(() => {
+    const onLeave = (event: BeforeUnloadEvent) => {
+      if (unanswered.current > 0) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", onLeave);
+    return () => window.removeEventListener("beforeunload", onLeave);
+  }, []);
+
+  const current = useCallback(() => reviewRef.current, []);
+  const settled = useCallback(() => tail.current, []);
+  const dismissFailed = useCallback(() => {
+    setFailed(NO_FAILURES);
+    setBulkFailed(null);
+  }, []);
+  return useMemo(
+    () => ({ review, current, edit, match, forget, storeBulk, read, settled, failed, bulkFailed, dismissFailed, readError }),
+    [review, current, edit, match, forget, storeBulk, read, settled, failed, bulkFailed, dismissFailed, readError],
+  );
+}
