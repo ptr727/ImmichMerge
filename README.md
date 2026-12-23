@@ -586,9 +586,11 @@ get /api/orientation/schedule | jq '{interval_hours, next_run_at}'
 
 Turn dry run on for the rehearsal.
 The pages use the same setting, so this changes it for them too.
+It also clears the run ids of an earlier pass, so that an undo never reaches back to it.
 **Go on only if this prints `true`.**
 
 ```shell
+apply="" merge=""
 send PUT /api/settings '{"dry_run": true}' | jq '.dry_run // .detail'
 ```
 
