@@ -3039,7 +3039,7 @@ No page or run uses it yet ([#333][issue-333], [#334][issue-334]).
 A `KeeperRule` is an ordered list of criteria, and each criterion breaks only the ties the one before it left.
 There are no weights, so the first criterion that tells two copies apart decides between them.
 A criterion gives each copy a sort key, and the lowest wins.
-A value Immich does not hold loses to any other.
+Where a criterion compares a value, a copy whose value Immich does not hold loses to any other.
 
 | Preset | Criteria, in order |
 | --- | --- |
@@ -3052,7 +3052,7 @@ They are favorite, highest rating, most albums, most tags, most faces, earliest 
 So a group always has one keeper, and the order its copies come in does not matter.
 
 **Full size.**
-A full-size copy has at least 95% of the pixels of the group's largest.
+A full-size copy has at least 95% of the pixels of the largest copy still competing.
 An original is not smaller than its copy, so a format counts only among the full-size copies.
 
 **Format.**
@@ -3070,12 +3070,16 @@ So an HEIC original beats the JPEG made from it, even where the JPEG is the larg
 An edited copy wins only with at least half the pixels of the group's largest.
 The caller says which copies are edited, and detection ([#331][issue-331]) is to supply it.
 
-Neither share is asked of a raw file, since the size recorded for one can be that of its embedded preview.
+**Sizes that cannot be compared.**
+The size recorded for a raw file can be that of its embedded preview.
+So a raw file passes both shares, and most pixels never tells two raw files apart.
+A copy with no recorded size passes both shares too, and then loses on most pixels.
 
 **Capture date.**
 `capture_date` is the local time where the photo was taken, as Immich's `asset."localDateTime"` holds it.
 `asset_exif."dateTimeOriginal"` does not serve, since Immich stores a time with no UTC offset there as though it were UTC.
 A copy that lost its offset would then look hours older or newer than its original.
+Dates are compared to the second, since a copy often loses the fraction.
 
 Immich fills both columns from the file's own dates where the EXIF holds none (`getDates` in `metadata.service.ts` at `v4.0.0`).
 So neither column tells a missing date, and a re-exported copy without EXIF can carry a file date there.

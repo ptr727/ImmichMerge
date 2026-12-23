@@ -61,7 +61,7 @@ OTHER_RANKS = (RAW_FORMATS, LOSSLESS_FORMATS, HEIF_FORMATS)
 """The same for a group that names no camera, such as a screenshot, whose original is the lossless copy."""
 
 FULL_SIZE_FLOOR = 0.95
-"""The share of the group's most pixels a full-size copy has. An original is not smaller than its copy."""
+"""The share of the most pixels still competing a full-size copy has. An original is not smaller than its copy."""
 EDIT_FLOOR = 0.5
 """The share an edit needs to count, which is lower because an edit is often exported smaller."""
 
@@ -105,6 +105,7 @@ class GroupFacts:
     """What a criterion may know of the whole group, since some rules compare a copy with the best of the others."""
 
     max_pixels: int | None
+    """The most pixels of any copy still competing."""
     camera: bool
     """Whether any copy names a camera, which makes the group a photo and not a screenshot or a drawing."""
 
@@ -155,7 +156,7 @@ class KeeperChoice:
 
 
 def _holds(copy: CopyFacts, group: GroupFacts, floor: float) -> bool:
-    """Whether the copy has at least that share of the group's most pixels.
+    """Whether the copy has at least that share of the most pixels still competing.
 
     An unknown size is not held against a copy. Nor is a raw file's, which can be that of its embedded preview.
     """
@@ -178,6 +179,16 @@ def _most(count: int | None) -> int | None:
     return None if count is None else -count
 
 
+def _pixels_key(copy: CopyFacts, _: GroupFacts) -> int | None:
+    """No size at all for a raw file, so two of them are told apart by what follows."""
+    return None if copy.format in RAW_FORMATS else _most(copy.pixels)
+
+
+def _date_key(copy: CopyFacts, _: GroupFacts) -> datetime | None:
+    """To the second, since a copy often keeps the capture time but loses its fraction."""
+    return None if copy.capture_date is None else copy.capture_date.replace(microsecond=0)
+
+
 def _dimensions(copy: CopyFacts, _: GroupFacts) -> str:
     return "unknown" if copy.pixels is None else f"{copy.width} x {copy.height}"
 
@@ -190,7 +201,7 @@ FULL_SIZE = Criterion(
     "full_size", lambda copy, group: not _holds(copy, group, FULL_SIZE_FLOOR), _dimensions, "its full size"
 )
 FORMAT = Criterion("format", _format_rank, lambda copy, _: copy.format.upper() or "unknown", "its format")
-PIXELS = Criterion("pixels", lambda copy, _: _most(copy.pixels), _dimensions, "the most pixels")
+PIXELS = Criterion("pixels", _pixels_key, _dimensions, "the most pixels")
 SIZE = Criterion(
     "size",
     lambda copy, _: _most(copy.size),
@@ -208,7 +219,7 @@ EDITED = Criterion(
 )
 CAPTURE_DATE = Criterion(
     "capture_date",
-    lambda copy, _: copy.capture_date,
+    _date_key,
     lambda copy, _: (
         "unknown" if copy.capture_date is None else copy.capture_date.isoformat(sep=" ", timespec="seconds")
     ),
@@ -259,14 +270,12 @@ def choose_keeper(copies: Sequence[CopyFacts], rule: KeeperRule = BEST_QUALITY) 
     """
     if len(copies) < 2 or len({copy.asset_id for copy in copies}) < len(copies):
         raise ValueError("A duplicate group needs two or more different assets")
-    group = GroupFacts(
-        max_pixels=max((copy.pixels for copy in copies if copy.pixels is not None), default=None),
-        camera=any(copy.camera for copy in copies),
-    )
+    camera = any(copy.camera for copy in copies)
     competing = sorted(copies, key=lambda copy: copy.asset_id)
     decisions: list[Decision] = []
     reasons: list[str] = []
     for criterion in dict.fromkeys((*rule.criteria, *TIE_BREAKERS)):
+        group = GroupFacts(max((copy.pixels for copy in competing if copy.pixels is not None), default=None), camera)
         left = _best(criterion, competing, group)
         decision = Decision(
             criterion.name,

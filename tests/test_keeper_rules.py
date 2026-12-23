@@ -109,6 +109,27 @@ def test_an_edited_raw_file_is_not_judged_by_its_preview_size() -> None:
     assert choose_keeper([raw, photo("original", "dng")], KEEP_EDITED).keeper_id == "raw"
 
 
+def test_full_size_is_judged_among_the_copies_still_competing() -> None:
+    copies = [
+        photo("original"),
+        photo("large", width=3700, height=2775, edited=True),
+        photo("small", "heic", 2900, 2175, edited=True),
+    ]
+    choice = choose_keeper(copies, KEEP_EDITED)
+    assert (choice.keeper_id, choice.reason) == ("large", "Kept for its edit, then its full size")
+
+
+def test_two_raw_files_are_not_told_apart_by_pixels() -> None:
+    copies = [photo("original", "nef", 160, 120, size=30_000_000), photo("converted", "dng", 6000, 4000)]
+    choice = choose_keeper(copies)
+    assert (choice.keeper_id, choice.reason) == ("original", "Kept for the largest file")
+
+
+def test_a_lost_fraction_of_a_second_does_not_make_a_copy_older() -> None:
+    original = photo("original", "heic", capture_date=EARLY.replace(microsecond=437_000))
+    assert choose_keeper([photo("export"), original], KEEP_OLDEST).keeper_id == "original"
+
+
 def test_keep_oldest_takes_the_earliest_known_date() -> None:
     oldest = photo("oldest", width=800, height=600)
     copies = [photo("later", capture_date=LATE), photo("undated", "dng", capture_date=None), oldest]
@@ -132,6 +153,8 @@ def test_a_missing_value_loses_to_a_known_one() -> None:
     known = photo("known", width=10, height=10, size=1)
     unknown = replace(photo("unknown"), width=None, height=None, size=None)
     assert choose_keeper([unknown, known]).keeper_id == "known"
+    heic = replace(photo("heic", "heic"), width=None, height=None)
+    assert choose_keeper([heic, photo("jpeg")]).reason == "Kept for its format"
     sized = replace(known, width=None, height=None)
     choice = choose_keeper([unknown, sized])
     assert choice.keeper_id == "known"
