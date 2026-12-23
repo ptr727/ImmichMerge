@@ -2570,6 +2570,78 @@ def test_a_later_merge_that_failed_has_no_claim_on_the_faces_of_a_person_it_left
     assert undoer.library.face_person[face] == document["restored"][0]["new_id"]
 
 
+def retried(undoer: Undoer) -> tuple[Doc, Doc, str, str]:
+    """A merge of two people that fails on the second, and a later merge that takes that one: both, and the people."""
+    first, second = undoer.rich_sources(2)
+    undoer.stub.merge_fail_ids = {second}
+    merge = undoer.run([first, second])
+    assert [item["id"] for item in merge["failed"]] == [second] and second in undoer.library.people
+    undoer.stub.merge_fail_ids = set()
+    later = undoer.run([second])
+    assert second not in undoer.library.people
+    return merge, later, first, second
+
+
+def assert_only_the_first_is_restored(undoer: Undoer, document: Doc, first: str, second: str) -> None:
+    assert [item["old_id"] for item in document["restored"]] == [first]
+    assert set(undoer.faces_of(document["restored"][0]["new_id"])) == set(undoer.faces[first])
+    assert document["skipped"] == [{"id": second, "kind": "person", "name": None, "reason": "not_merged"}]
+
+
+@pytest.mark.parametrize("later_state", ["standing", "undone", "put back"])
+def test_a_person_that_failed_and_was_retried_is_never_undone_by_the_merge_it_failed_in(
+    undoer: Undoer, later_state: str
+) -> None:
+    merge, later, first, second = retried(undoer)
+    if later_state != "standing":
+        assert undoer.undo(later)["outcome"] == "completed"
+    if later_state == "put back":
+        undoer.library.face_person[undoer.faces[second][0]] = undoer.anchor
+    owners = {face: undoer.library.face_person[face] for face in undoer.faces[second]}
+    document = undoer.undo(merge)
+    assert_only_the_first_is_restored(undoer, document, first, second)
+    assert {face: undoer.library.face_person[face] for face in undoer.faces[second]} == owners
+
+
+@pytest.mark.usefixtures("single")
+def test_a_retried_person_that_the_user_merged_back_after_a_cut_off_undo_is_not_created_again(undoer: Undoer) -> None:
+    library = undoer.library
+    merge, later, first, second = retried(undoer)
+    new_id = stopped(undoer, later, moves_face)["restored"][0]["new_id"]
+    library.face_person.update(dict.fromkeys(undoer.faces_of(new_id), undoer.anchor))
+    del library.people[new_id]
+    undoer.undo(later)
+    assert undoer.post_undo(later).status_code == 409
+    document = undoer.undo(merge)
+    assert_only_the_first_is_restored(undoer, document, first, second)
+    assert {library.face_person[face] for face in undoer.faces[second]} == {undoer.anchor}
+
+
+@pytest.mark.parametrize("undone", [False, True])
+def test_a_loose_face_that_a_merge_never_assigned_is_not_released_by_its_undo_after_a_retry(undone: bool) -> None:
+    payload: Doc = {"payload_version": 2, "faces": [{"id": "a", "asset_id": "asset"}]}
+    done: Doc = {"merged": [{"id": "a", "kind": "face"}]}
+    failed: Doc = {"failed": [{"id": "a", "kind": "face", "error": "unverified: no answer"}]}
+    later = state.LaterMerge(3, payload, done, undone)
+    for results in (failed, {"in_flight": [{"id": "a", "kind": "face"}]}):
+        plan = classify(2, payload, results, FakeBench(view_of(("a",))), "anchor", None, [later])
+        assert (plan.loose, plan.loose_skipped) == ((), (("a", "not_merged"),))
+
+
+def test_a_merge_that_failed_on_a_person_loses_its_claim_once_another_merge_retried_it(undoer: Undoer) -> None:
+    merge, sources = undoer.merged(1, 0)
+    face = undoer.faces[sources[0]][0]
+    failed = failed_later_merge(undoer, sources, face)
+    other = failed["failed"][0]["id"]
+    undoer.library.face_person[face] = other
+    undoer.stub.merge_fail_ids = set()
+    assert undoer.undo(undoer.run([other]))["outcome"] == "completed"
+    undoer.library.face_person[face] = undoer.anchor
+    document = undoer.undo(merge)
+    assert document["skipped"] == []
+    assert undoer.library.face_person[face] == document["restored"][0]["new_id"]
+
+
 def test_a_failed_merge_after_a_cut_off_run_still_shows_that_its_face_landed(undoer: Undoer) -> None:
     merge, sources = undoer.merged(1, 0)
     face = undoer.faces[sources[0]][0]
