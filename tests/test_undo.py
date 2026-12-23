@@ -2489,6 +2489,24 @@ def test_a_cover_the_user_picked_on_a_recreated_person_is_kept(undoer: Undoer) -
     assert document["outcome"] == "completed"
 
 
+@pytest.mark.usefixtures("single")
+def test_a_cover_the_user_picked_is_kept_over_a_second_stop(undoer: Undoer) -> None:
+    library = undoer.library
+    source = next(person for person in undoer.sources if len(undoer.faces[person]) >= 4)
+    library.people[source].feature_face_id = undoer.faces[source][-1]
+    merge = undoer.run([source])
+    first = stopped(undoer, merge, nth(moves_face, 2))
+    new_id = first["restored"][0]["new_id"]
+    picked = next(face for face in undoer.faces_of(new_id) if face != library.people[new_id].feature_face_id)
+    library.people[new_id].feature_face_id = picked
+    second = stopped(undoer, merge, moves_face)
+    assert second["restored"][0]["feature_face"] == "changed_since"
+    document = undoer.undo(merge)
+    assert library.people[new_id].feature_face_id == picked
+    assert document["outcome"] == "completed"
+    assert_as_before(undoer, document, [source], first, second)
+
+
 def test_a_cover_that_a_restart_cut_off_is_set_though_no_face_is_left_to_move(undoer: Undoer) -> None:
     library = undoer.library
     source = undoer.rich_sources(1)[0]

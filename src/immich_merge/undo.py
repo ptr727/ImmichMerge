@@ -999,7 +999,9 @@ class UndoRun(JournaledRun):
             return
         self._restore_feature_face(person, new_id, entry, landed)
 
-    def _add_restored(self, old_id: str, new_id: str, name: str | None, *, resumed: bool) -> dict[str, Any]:
+    def _add_restored(
+        self, old_id: str, new_id: str, name: str | None, *, resumed: bool, cover: str = "pending"
+    ) -> dict[str, Any]:
         """List a person as restored and journal its new id, before any face moves to it."""
         entry: dict[str, Any] = {
             "old_id": old_id,
@@ -1009,7 +1011,7 @@ class UndoRun(JournaledRun):
             "faces_restored": 0,
             "face_ids": [],
             "cover": None,
-            "feature_face": "pending",
+            "feature_face": cover,
         }
         with self._lock:
             self._restored.append(entry)
@@ -1023,6 +1025,7 @@ class UndoRun(JournaledRun):
 
         It is read again first, and where it is gone by now, its faces stay on the anchor.
         It is never removed, since it is not this run's.
+        A cover the user picked on it since is journaled as kept before any move, so that no later resume sets it.
         """
         target = self._workbench.merge_view([new_id], [], every_face_of=[new_id]).people.get(new_id)
         if target is None:
@@ -1031,18 +1034,18 @@ class UndoRun(JournaledRun):
             self._skip_person(person, RESTORED_PERSON_GONE)
             self._land_saved()
             return
-        entry = self._add_restored(person.old_id, new_id, target.name, resumed=True)
+        picked = target.feature_face_id not in (None, person.cover_seen, person.feature_face_id)
+        cover = "changed_since" if picked and not person.cover_settled else "pending"
+        entry = self._add_restored(person.old_id, new_id, target.name, resumed=True, cover=cover)
         landed = self._move_faces(new_id, list(person.faces), entry, person.old_id)
-        status = self._resumed_cover(person, target, entry, landed)
-        with self._lock:
-            entry["feature_face"] = status
+        if cover == "pending":
+            status = self._resumed_cover(person, target, entry, landed)
+            with self._lock:
+                entry["feature_face"] = status
         self._land_saved()
 
     def _resumed_cover(self, person: PersonPlan, before: MergePerson, entry: dict[str, Any], landed: set[str]) -> str:
-        """Set the recorded cover on a person an earlier undo recreated, unless the user has picked one since.
-
-        A cover other than the one the undo runs last saw there is the user's.
-        """
+        """Set the recorded cover on a person an earlier undo recreated, unless the user has picked one meanwhile."""
         if person.cover_settled:
             return "unchanged"
         if person.feature_face_id is None or person.feature_face_id not in landed | set(before.face_ids):
@@ -1053,8 +1056,7 @@ class UndoRun(JournaledRun):
         cover = None if now is None else now.feature_face_id
         if cover == person.feature_face_id:
             return "unchanged"
-        expected = entry["cover"] if before.feature_face_id is None else person.cover_seen
-        if cover != expected or before.feature_face_id not in (None, expected):
+        if cover != (before.feature_face_id or entry["cover"]):
             return "changed_since"
         return self._set_feature_face(before.id, person.feature_face_id, person.feature_face_asset_id)
 

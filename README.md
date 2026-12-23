@@ -42,6 +42,7 @@ A release is published weekly on Monday, or on demand.
 - Adds a Groups page that finds unnamed people who resemble each other, with no person chosen first.
 - Adds a Duplicates page that records which proposed photo pairs are copies, and exports the answers. It changes nothing in Immich.
 - Can name or hide the person a merge from the Groups page keeps, and undo reverses it.
+- Resumes an undo that was stopped, failed, or was cut off by a restart, where before it could not be run again.
 - No longer reports a write as refused when Immich answers it with a server error, since the change may still have been applied.
 
 See [Upgrading from ImmichPeopleMerge][upgrading] for the steps.
@@ -232,6 +233,8 @@ A face that was moved or deleted since the merge is left where it is, and the re
 A merge run by an earlier release did not record the birth date, favorite flag, or color of each person.
 It did not record the anchor's own birth date either, so an undo of it cannot restore those.
 It also cannot restore each person's feature face.
+An undo that is stopped, fails, or is cut off by a restart can be resumed: open the merge's report again and choose Resume undo.
+It restores what is left, and what you changed in Immich in between stays as you left it.
 Undo needs `person.create`, `person.update`, `face.update`, and `person.delete`, and is refused on an Immich version outside the tested range, like a merge.
 
 ### Configuration
