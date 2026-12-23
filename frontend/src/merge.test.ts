@@ -203,6 +203,11 @@ describe("confirmLabel and buildRequest", () => {
     expect(confirmLabel(blocked, chosen)).toBe("Merge 2 people");
   });
 
+  it("says where the candidates were found when it is told", () => {
+    const foundBy = { source: "groups" as const, cap: 0.35 };
+    expect(buildRequest("anchor", chosen, live, undefined, foundBy)).toEqual({ anchor_id: "anchor", person_ids: ["a", "b"], face_ids: ["c"], found_by: foundBy });
+  });
+
   it("adds a stripped name and a hide only when asked", () => {
     expect(buildRequest("anchor", chosen, live, { name: "  Sam Example ", hide: false })).toEqual({
       anchor_id: "anchor",

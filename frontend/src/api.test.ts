@@ -40,6 +40,9 @@ describe("postJson and putJson", () => {
     await postJson("/api/y", { b: 2 });
     expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: "PUT", body: '{"a":1}' });
     expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: "POST", body: '{"b":2}' });
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(init?.headers).toEqual({ "Content-Type": "application/json", "ImmichMerge-Client": "page" });
+    }
   });
 
   it("throw the server's detail, and the status when the body is not JSON", async () => {

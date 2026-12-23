@@ -174,11 +174,29 @@ def test_an_answer_becomes_the_turn_needed(bench: ModuleType, answer: str, appli
     assert row.sum() == pytest.approx(1)
 
 
-@pytest.mark.parametrize("output", [[0.5, 0.5], [np.nan, 0, 0, 1], [0, 0, 0, 0], [-0.5, 0.5, 0.5, 0.5]])
+@pytest.mark.parametrize(
+    "output",
+    [[0.5, 0.5], [np.nan, 0, 0, 1], [0, 0, 0, 0], [-0.5, 0.5, 0.5, 0.5], [2, 1, 1, 1], [0.2, 0.1, 0.1, 0.1]],
+)
 def test_an_answer_that_is_not_four_probabilities_ends_the_run(bench: ModuleType, output: list[float]) -> None:
     kind = bench.ModelKind(8, "letterbox", "probabilities", True)
     with pytest.raises(bench.StepError, match="4 numbers"):
         bench.needed_probabilities(np.array([output]), kind)
+
+
+@pytest.mark.parametrize("degrees", [{0: 2.0, 90: 1.0}, {0: 0.3, 90: 0.2}])
+def test_an_answer_that_is_not_360_probabilities_ends_the_run(bench: ModuleType, degrees: dict[int, float]) -> None:
+    kind = bench.ModelKind(8, "letterbox", "degrees", True)
+    output = np.zeros(360)
+    output[list(degrees)] = list(degrees.values())
+    with pytest.raises(bench.StepError, match="360 numbers"):
+        bench.needed_probabilities(output, kind)
+
+
+@pytest.mark.parametrize("output", [[1.01, 0, 0, 0], [0.99, 0, 0, 0], [0.7, 0.1, 0.1, 0.11]])
+def test_an_answer_off_by_rounding_is_scaled_to_probabilities(bench: ModuleType, output: list[float]) -> None:
+    kind = bench.ModelKind(8, "letterbox", "probabilities", True)
+    assert bench.needed_probabilities(np.array([output]), kind).sum() == pytest.approx(1)
 
 
 def test_the_tested_photos_are_the_ones_training_holds_out_and_every_turned_one(bench: ModuleType) -> None:

@@ -49,6 +49,7 @@ jobs:
             frontend:
               - 'frontend/**'
               - '.github/workflows/test-pull-request.yml'
+              - '.github/workflows/test-frontend-task.yml'
               - 'src/**'
               - 'tests/stub_*.py'
               - 'tests/support.py'
@@ -98,52 +99,15 @@ jobs:
       # The logical branch therefore reads base_ref first and falls back to ref_name only on a non-PR trigger.
       branch: ${{ github.base_ref || github.ref_name }}
 
-  # The frontend's own gates, which no hub task runs: lint, type check, the vitest suite, and the Playwright specs.
-  # The browser specs run through frontend/e2e/run.sh against the small synthetic stub and the two merge stubs, all in containers.
-  # The large corpus is skipped, since its scale test and screenshots are judged by eye rather than gated.
   # It has a path filter of its own, since the specs are served from the stub server, the stub Immich, and the synthetic corpus.
   # The release filter leaves all of those out.
   frontend:
     name: Frontend tests job
     needs: [changes]
     if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.frontend == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
+    uses: ./.github/workflows/test-frontend-task.yml
     permissions:
       contents: read
-    steps:
-      - name: Checkout code step
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Setup Node step
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          # The major the Dockerfile's frontend stage builds with.
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Install frontend dependencies step
-        working-directory: frontend
-        run: npm ci
-      - name: Lint frontend step
-        working-directory: frontend
-        run: npm run lint
-      - name: Type check frontend step
-        working-directory: frontend
-        run: npm run typecheck
-      - name: Run vitest step
-        working-directory: frontend
-        run: npm test -- --run
-      - name: Run Playwright step
-        run: frontend/e2e/run.sh --no-large --timeout 1800
-      - name: Upload Playwright results step
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: playwright-test-results
-          path: frontend/test-results
-          retention-days: 1
 
   # Treats a skipped smoke-build or frontend job (an unchanged target) as pass, and blocks on failure or cancelled (D1.5, D7.4).
   # Only a pull_request run takes the ruleset-bound name.

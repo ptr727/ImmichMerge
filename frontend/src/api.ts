@@ -1,4 +1,4 @@
-import type { ActiveRun, AssetFaces, ClipScanState, DetectionState, DuplicateChoice, DuplicatePair, DuplicateResult, DuplicatesDocument, FixedAsset, FixedPage, GroupingResult, GroupingStatus, JobRequest, StoredTurn, StoreState, Suspect, SuspectQuery, Turn } from "./types";
+import type { ActiveRun, AssetFaces, ClipScanState, DetectionState, DuplicateChoice, DuplicatePair, DuplicateResult, DuplicatesDocument, FixedAsset, FixedPage, FoundBy, GroupingResult, GroupingStatus, JobRequest, StoredTurn, StoreState, Suspect, SuspectQuery, Turn } from "./types";
 
 // Gets past the face crops 0.1 served as immutable, and is never raised again.
 // A later crop-rule change raises the server's CROP_RULES_VERSION instead.
@@ -104,8 +104,11 @@ async function readAnswer<T>(response: Response): Promise<T> {
   throw new ApiError(response.status, detailText(parsed, response.status), storeStateOf(parsed));
 }
 
+// The server's decision record says who sent each decision, and takes a request without this for a script's.
+const SEND_HEADERS = { "Content-Type": "application/json", "ImmichMerge-Client": "page" };
+
 async function sendJson<T>(method: "POST" | "PUT", url: string, body: unknown, signal?: AbortSignal): Promise<T> {
-  return readAnswer<T>(await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal }));
+  return readAnswer<T>(await fetch(url, { method, headers: SEND_HEADERS, body: JSON.stringify(body), signal }));
 }
 
 export const postJson = <T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> => sendJson<T>("POST", url, body, signal);
@@ -118,7 +121,8 @@ export interface DismissalPair {
   id: string;
 }
 
-export const dismissCandidate = (pair: DismissalPair, signal?: AbortSignal): Promise<DismissalPair> => postJson<DismissalPair>("/api/dismissals", pair, signal);
+export const dismissCandidate = (pair: DismissalPair, foundBy: FoundBy, signal?: AbortSignal): Promise<DismissalPair> =>
+  postJson<DismissalPair>("/api/dismissals", { ...pair, found_by: foundBy }, signal);
 
 export const restoreCandidate = (pair: DismissalPair, signal?: AbortSignal): Promise<unknown> => postJson<unknown>("/api/dismissals/clear", pair, signal);
 

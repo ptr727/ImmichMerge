@@ -52,12 +52,21 @@ jobs:
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
+  # The pull request gate skips these suites when its path filter matches nothing, so a publish runs them unfiltered (D1.2).
+  frontend:
+    name: Frontend tests job
+    needs: [plan]
+    if: ${{ needs.plan.outputs.publish == 'true' }}
+    uses: ./.github/workflows/test-frontend-task.yml
+    permissions:
+      contents: read
+
   # Build, version, validate, and release the triggering branch.
   # Grants the write scopes the hub task needs (it declares none of its own except where a job genuinely writes, per its own header).
   publish:
     name: Publish project release job
-    needs: [plan, validate]
-    if: ${{ needs.plan.outputs.publish == 'true' && needs.validate.result == 'success' }}
+    needs: [plan, validate, frontend]
+    if: ${{ needs.plan.outputs.publish == 'true' && needs.validate.result == 'success' && needs.frontend.result == 'success' }}
     uses: ptr727/ProjectTemplate/.github/workflows/build-release-task.yml@d751a961eae62d258bbfe565ad035a1e34ebff52 # 2.0.1846
     permissions:
       contents: write

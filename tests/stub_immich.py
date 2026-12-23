@@ -38,7 +38,8 @@ from immich_merge.face_store import (
     faces_by_person,
 )
 from immich_merge.media import orientation_transpose, original_size
-from immich_merge.orientation import AssetFace, DuplicateImage, ReadFailedError, SuspectSession
+from immich_merge.orientation import AssetFace, DuplicateImage, ReadFailedError, SuspectSession, photo_identity
+from immich_merge.state import Photo
 
 # The key owner's id, a UUID as Immich's are.
 STUB_USER_ID = "0c0c0c0c-0c0c-4c0c-8c0c-0c0c0c0c0c0c"
@@ -114,6 +115,7 @@ class StubAsset:
     `named_faces` holds those of its faces that sit on a person with a name.
     `created_at` is when Immich recorded it, which the newest-asset read and a smart search's `createdAfter` use.
     An asset with a `picture` has its thumbnail route served from it, its edits applied where the request asks.
+    `sha1`, `exif_orientation`, and `original_size` identify its original file, the last being `size` where None.
     """
 
     edits: list[dict[str, Any]] = field(default_factory=lambda: [])
@@ -133,6 +135,9 @@ class StubAsset:
     picture: Image.Image | None = None
     drawn: list[dict[str, Any]] | None = None
     created_at: datetime = datetime(2024, 1, 1, tzinfo=UTC)
+    sha1: str | None = None
+    exif_orientation: str | None = None
+    original_size: tuple[int, int] | None = None
 
     @property
     def admitted(self) -> bool:
@@ -304,6 +309,17 @@ class _StubSuspectSession:
                         for edit in asset.edits
                     ]
             return found
+
+    def photos(self, asset_ids: Sequence[str]) -> dict[str, Photo]:
+        self._stub.read_calls.append(("photos", list(asset_ids)))
+        with self._stub.lock:
+            return {
+                asset_id: photo_identity(
+                    asset.sha1, asset.exif_orientation, *(asset.original_size or asset.size or (None, None))
+                )
+                for asset_id in asset_ids
+                if (asset := self._stub.assets.get(asset_id)) is not None and asset.owned
+            }
 
     def face_counts(self, asset_ids: Sequence[str]) -> dict[str, int]:
         self._stub.read_calls.append(("face_counts", list(asset_ids)))

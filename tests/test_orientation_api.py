@@ -293,6 +293,40 @@ def test_the_turns_routes_store_list_and_remove_what_a_second_browser_then_sees(
     assert turns(client) == [(A, 90, False)]
 
 
+def test_a_dismissed_suspect_lists_the_newest_answer_its_record_holds(tmp_path: Path) -> None:
+    client = make_client(tmp_path, make_stub())
+    for asset in (A, B):
+        client.post("/api/orientation/flags", json={"asset_id": asset})
+
+    def answers() -> dict[str, str | None]:
+        listing = client.get("/api/orientation/suspects").json()
+        return {row["asset_id"]: row["dismiss_answer"] for row in listing["suspects"]}
+
+    assert answers() == {A: None, B: None}
+    client.post("/api/orientation/dismiss", json={"asset_ids": [A]})
+    client.post("/api/orientation/dismiss", json={"asset_ids": [B], "answer": "unclear"})
+    assert answers() == {A: "upright", B: "unclear"}
+    client.post("/api/orientation/restore", json={"asset_ids": [A]})
+    assert answers() == {A: None, B: "unclear"}
+    client.post("/api/orientation/dismiss", json={"asset_ids": [A], "answer": "unclear"})
+    assert answers() == {A: "unclear", B: "unclear"}
+    # A suspect dismissed before the record existed has a record with no answer, or none at all.
+    with closing(open_state(tmp_path / "cfg")) as conn, conn:
+        conn.execute("UPDATE decisions SET detail_json = json_set(detail_json, '$.answer', NULL)")
+    assert answers() == {A: None, B: None}
+
+
+def test_a_cannot_tell_on_a_queued_photo_drops_its_turn_and_records_one_dismissal(tmp_path: Path) -> None:
+    client = make_client(tmp_path, make_stub())
+    client.post("/api/orientation/flags", json={"asset_id": A})
+    accept(client, A)
+    before = client.get("/api/decisions").json()["newest"]
+    client.post("/api/orientation/dismiss", json={"asset_ids": [A], "answer": "unclear"})
+    assert turns(client) == []
+    made = client.get("/api/decisions", params={"after": before}).json()["decisions"]
+    assert [(each["action"], each["detail"]["answer"]) for each in made] == [("dismiss", "unclear")]
+
+
 def test_a_turn_is_refused_with_409_where_its_card_is_out_of_date(tmp_path: Path) -> None:
     client = make_client(tmp_path, make_stub())
     client.post("/api/orientation/flags", json={"asset_id": A})
@@ -305,6 +339,27 @@ def test_a_turn_is_refused_with_409_where_its_card_is_out_of_date(tmp_path: Path
         assert refused.status_code == 409
         assert "no longer shows pending" in refused.json()["detail"]
     assert turns(client) == []
+
+
+def test_a_turn_accepted_again_while_a_read_finds_it_out_of_date_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub = make_stub()
+    client = make_client(tmp_path, stub)
+    client.post("/api/orientation/flags", json={"asset_id": A})
+    accept(client, A)
+    stub.assets[A].edits = [{"action": "rotate", "parameters": {"angle": 180}}]
+    drop = state.drop_turns
+
+    def accepted_again_first(config_dir: Path, stale: list[state.AcceptedTurn]) -> None:
+        stub.assets[A].edits = []
+        accept(client, A)
+        drop(config_dir, stale)
+
+    monkeypatch.setattr(state, "drop_turns", accepted_again_first)
+    assert turns(client) == []
+    monkeypatch.setattr(state, "drop_turns", drop)
+    assert turns(client) == [(A, 90, False)]
 
 
 def test_the_bulk_route_replaces_its_own_turns_and_answers_every_accepted_one(tmp_path: Path) -> None:
@@ -521,3 +576,69 @@ def test_a_detection_request_holds_the_run_slot_which_the_current_run_route_answ
     assert (row["asset_ids"], row["mode"], row["outcome"]) == ([A], "live", "sent")
     assert client.get("/api/merge/current").status_code == 404
     assert client.get("/api/orientation/detection").json()["last_request_at"] == row["created_at"]
+
+
+def decisions(client: TestClient, **params: int) -> dict[str, Any]:
+    response = client.get("/api/decisions", params=params)
+    assert response.status_code == 200
+    return response.json()
+
+
+def test_each_deciding_route_records_who_sent_it(tmp_path: Path) -> None:
+    client = make_client(tmp_path, make_stub())
+    assert decisions(client) == {"decisions": [], "newest": 0}
+    turn = {"asset_id": A, "turn": 90, "edits_fingerprint": edits_fingerprint([])}
+    for route, body in (
+        ("flags", {"asset_id": A}),
+        ("turns", turn),
+        ("turns/remove", {"asset_ids": [A]}),
+        ("turns/bulk", {"items": [turn]}),
+        ("dismiss", {"asset_ids": [A]}),
+        ("restore", {"asset_ids": [A]}),
+    ):
+        sender = {"ImmichMerge-Client": "page"}
+        assert client.post(f"/api/orientation/{route}", json=body, headers=sender).status_code == 200, route
+    found = decisions(client)["decisions"]
+    assert [(each["action"], each["client"], each["bulk"]) for each in found] == [
+        ("flag", "page", False),
+        ("accept", "page", False),
+        ("take_back", "page", False),
+        ("accept", "page", True),
+        ("dismiss", "page", False),
+        ("restore", "page", False),
+    ]
+    assert found[4]["detail"]["answer"] == "upright"
+
+
+@pytest.mark.parametrize(("headers", "client_name"), [({}, "script"), ({"immichmerge-client": "replay"}, "replay")])
+def test_a_request_with_no_client_header_is_a_script(tmp_path: Path, headers: dict[str, str], client_name: str) -> None:
+    client = make_client(tmp_path, make_stub())
+    assert client.post("/api/orientation/flags", json={"asset_id": A}, headers=headers).status_code == 200
+    assert [each["client"] for each in decisions(client)["decisions"]] == [client_name]
+
+
+@pytest.mark.parametrize("sender", ["journal", "browser", ""])
+def test_another_client_header_or_answer_is_refused_and_records_nothing(tmp_path: Path, sender: str) -> None:
+    client = make_client(tmp_path, make_stub())
+    headers = {"ImmichMerge-Client": sender}
+    refused = client.post("/api/orientation/flags", json={"asset_id": A}, headers=headers)
+    assert refused.status_code == 422
+    body = {"asset_ids": [A], "answer": "sideways"}
+    assert client.post("/api/orientation/dismiss", json=body).status_code == 422
+    assert decisions(client)["newest"] == 0
+
+
+@pytest.mark.parametrize("params", [{"after": -1}, {"after": 2**63}, {"limit": 0}, {"limit": 1001}])
+def test_the_record_refuses_a_page_out_of_range(tmp_path: Path, params: dict[str, int]) -> None:
+    assert make_client(tmp_path, make_stub()).get("/api/decisions", params=params).status_code == 422
+
+
+def test_the_record_pages_after_the_last_id_read(tmp_path: Path) -> None:
+    client = make_client(tmp_path, make_stub())
+    for _ in range(2):
+        client.post("/api/orientation/flags", json={"asset_id": A})
+        client.post("/api/orientation/dismiss", json={"asset_ids": [A]})
+    first = decisions(client, limit=3)
+    assert [each["id"] for each in first["decisions"]] == [1, 2, 3]
+    assert first["newest"] == 4
+    assert [each["id"] for each in decisions(client, after=3, limit=3)["decisions"]] == [4]

@@ -43,7 +43,8 @@ function Groups({ status, refresh, memory, change }: GroupsProps) {
   const [shown, setShown] = useState(SHOWN_STEP);
   const [opening, setOpening] = useState<string | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
-  const [open, setOpen] = useState<PersonGroup | null>(null);
+  // The cap stays with the group, since a grouping at another cap can replace the list while the group is open.
+  const [open, setOpen] = useState<{ group: PersonGroup; cap: number } | null>(null);
   const [report, setReport] = useState<MergeRun | null>(null);
   const { data: doc, error: pollError, actionError, running, starting, stopping, start, stop } = useScanRun<GroupingStatus>({
     read: readGroupingStatus,
@@ -83,7 +84,7 @@ function Groups({ status, refresh, memory, change }: GroupsProps) {
         setAnswer({ key, result, stale: false, error: null });
         const group = result.groups.find((found) => found.target_id === opening);
         if (group === undefined) setOpenError(GROUP_GONE);
-        else setOpen(group);
+        else setOpen({ group, cap: result.cap });
       },
       (failure: unknown) => {
         if (isAbort(failure)) return;
@@ -205,8 +206,9 @@ function Groups({ status, refresh, memory, change }: GroupsProps) {
       {open !== null ? (
         <div className="min-h-0 flex-1">
           <GroupView
-            key={open.target_id}
-            group={open}
+            key={open.group.target_id}
+            group={open.group}
+            cap={open.cap}
             status={status}
             externalUrl={status?.immich.external_url ?? null}
             onBack={() => setOpen(null)}

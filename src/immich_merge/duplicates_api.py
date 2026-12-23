@@ -5,13 +5,15 @@ Every route answers while the face store loads, since none needs it.
 """
 
 from collections.abc import Callable
-from typing import Any, Literal
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict
 
 from immich_merge.duplicates import Duplicates
 from immich_merge.orientation import SuspectError
+from immich_merge.orientation_api import ClientHeader
+from immich_merge.state import DuplicateChoice
 
 QUEUE_LIMIT = 20
 QUEUE_MAX = 200
@@ -27,7 +29,7 @@ class AnswerBody(_Body):
 
     first: str
     second: str
-    answer: Literal["same", "different", "skip"]
+    answer: DuplicateChoice
 
 
 def build_router(duplicates: Duplicates) -> APIRouter:
@@ -59,8 +61,8 @@ def build_router(duplicates: Duplicates) -> APIRouter:
         return {"pairs": run(lambda: duplicates.queue(limit))}
 
     @router.post("/answers")
-    def answers(body: AnswerBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
-        return run(lambda: duplicates.answer(body.first, body.second, body.answer))
+    def answers(body: AnswerBody, client: ClientHeader = "script") -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        return run(lambda: duplicates.answer(body.first, body.second, body.answer, client))
 
     @router.get("/export")
     def export() -> Response:  # pyright: ignore[reportUnusedFunction]

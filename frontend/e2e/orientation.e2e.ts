@@ -267,6 +267,29 @@ test.describe("Orientation tab", () => {
     }
   });
 
+  test("dismisses a photo as Can't tell with X or the button, and the dismissed card says so", async ({ page }) => {
+    await openOrientation(page, SMALL);
+    const before = (await suspectsOf(SMALL, { status: "pending" })).total;
+    try {
+      for (const press of [() => page.keyboard.press("x"), () => suspectCard(page, 5).getByRole("button", { name: "Can't tell" }).click()]) {
+        await suspectCard(page, 5).focus();
+        await press();
+        await expect(page.getByTestId("orientation-note")).toHaveText("Dismissed. The dismissed filter can restore it.");
+        await expect(page.getByTestId("suspect-count")).toHaveText(`${before - 1} suspects`);
+
+        await orientationFilter(page, "Status", /^Dismissed/);
+        const dismissed = suspectCard(page, 5);
+        await expect(dismissed.getByTestId("accept-status")).toHaveText("Can't tell");
+        await dismissed.getByRole("button", { name: "Restore" }).click();
+        await expect(page.getByTestId("orientation-note")).toHaveText("Restored to pending.");
+        await orientationFilter(page, "Status", /^Pending/);
+        await expect(page.getByTestId("suspect-count")).toHaveText(`${before} suspects`);
+      }
+    } finally {
+      await restoreSuspect(page, 5);
+    }
+  });
+
   test("keeps a photo as is with 1 and Enter, and restores it with the card's Restore button", async ({ page }) => {
     await openOrientation(page, SMALL);
     const before = (await suspectsOf(SMALL, { status: "pending" })).total;

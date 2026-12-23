@@ -2,7 +2,7 @@
 
 Docker/Dockerfile is the one source for the uv, Python, and Node versions, because Dependabot's docker ecosystem
 rewrites only that file. frontend/e2e/run.sh, .python-version, and the workflows repeat them, so these tests fail when
-a Dependabot bump leaves a copy behind.
+a Dependabot bump leaves a copy behind. They also hold a publish to the frontend checks.
 """
 
 import re
@@ -54,8 +54,17 @@ def test_the_dockerfile_node_major_is_an_lts_line() -> None:
 
 def test_the_workflow_node_major_matches_the_dockerfile() -> None:
     _, _, node_major = dockerfile_pins()
-    text = read(".github/workflows/test-pull-request.yml")
-    assert only_match(r"^\s*node-version:\s*'?(\d+)'?\s*$", text, "test-pull-request.yml") == node_major
+    text = read(".github/workflows/test-frontend-task.yml")
+    assert only_match(r"^\s*node-version:\s*'?(\d+)'?\s*$", text, "test-frontend-task.yml") == node_major
+
+
+def test_a_publish_needs_the_unfiltered_frontend_checks() -> None:
+    text = read(".github/workflows/publish-release.yml")
+    jobs = dict(re.findall(r"^  ([\w-]+):\n((?:(?:    .*)?\n)+)", text, flags=re.MULTILINE))
+    assert "    uses: ./.github/workflows/test-frontend-task.yml\n" in jobs["frontend"]
+    assert "    needs: [plan]\n    if: ${{ needs.plan.outputs.publish == 'true' }}\n" in jobs["frontend"]
+    assert re.search(r"^    needs: \[.*\bfrontend\b.*\]$", jobs["publish"], flags=re.MULTILINE)
+    assert re.search(r"^    if: .* && needs\.frontend\.result == 'success' \}\}$", jobs["publish"], flags=re.MULTILINE)
 
 
 def test_the_tested_python_line_matches_the_image() -> None:

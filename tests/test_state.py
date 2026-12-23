@@ -169,6 +169,7 @@ def test_migration_three_adds_the_orientation_tables_and_the_run_kind(tmp_path: 
             "created_at",
             "updated_at",
             "proposal_fingerprint",
+            "detector_json",
         ]
         assert columns_of(conn, "asset_edit_changes") == [
             "id",
@@ -290,6 +291,7 @@ def test_the_suspect_queue_stores_only_a_pending_or_dismissed_status_and_a_quart
 
 ASSET_A = "a0000000-0000-4000-8000-000000000001"
 ASSET_B = "b0000000-0000-4000-8000-000000000002"
+ASSET_C = "c0000000-0000-4000-8000-000000000003"
 ROTATE_90 = [{"action": "rotate", "parameters": {"angle": 90}}]
 
 
@@ -487,14 +489,50 @@ def test_accepted_turns_keep_their_order_and_a_new_turn_moves_its_asset_last(tmp
     assert accept_turn(tmp_path, TurnItem(ASSET_B, 180, "f"))
     assert accept_turn(tmp_path, TurnItem(ASSET_A, 90, "f"))
     assert held_turns(tmp_path) == [(ASSET_A, 90, False), (ASSET_B, 180, False)]
-    first = accepted_turns(tmp_path)[0].id
+    first = accepted_turns(tmp_path)[0]
     assert accept_turn(tmp_path, TurnItem(ASSET_A, 270, "f"))
     assert held_turns(tmp_path) == [(ASSET_B, 180, False), (ASSET_A, 270, False)]
     state.drop_turns(tmp_path, [first])
     assert held_turns(tmp_path) == [(ASSET_B, 180, False), (ASSET_A, 270, False)]
     assert remove_turns(tmp_path, [ASSET_A, ASSET_B]) == 2
     assert accept_turn(tmp_path, TurnItem(ASSET_A, 90, "f"))
-    assert accepted_turns(tmp_path)[0].id > first + 2
+    assert accepted_turns(tmp_path)[0].id > first.id + 2
+
+
+@pytest.mark.parametrize(("bulk", "bulk_again"), [(False, False), (True, False), (False, True)])
+def test_a_turn_accepted_again_since_a_read_outlives_that_reads_drop(
+    tmp_path: Path, bulk: bool, bulk_again: bool
+) -> None:
+    add_suspects(tmp_path, [Proposal(ASSET_A, "search"), Proposal(ASSET_B, "search")], set(), no_changes())
+    if bulk:
+        replace_bulk_turns(tmp_path, [TurnItem(ASSET_A, 90, "f"), TurnItem(ASSET_B, 90, "f")])
+    else:
+        assert accept_turn(tmp_path, TurnItem(ASSET_A, 90, "f"))
+        assert accept_turn(tmp_path, TurnItem(ASSET_B, 90, "f"))
+    read = accepted_turns(tmp_path)
+    if bulk_again:
+        replace_bulk_turns(tmp_path, [TurnItem(ASSET_A, 90, "f")])
+    else:
+        assert accept_turn(tmp_path, TurnItem(ASSET_A, 90, "f"))
+    state.drop_turns(tmp_path, read)
+    assert held_turns(tmp_path) == [(ASSET_A, 90, False)]
+    assert accepted_turns(tmp_path)[0].id == read[0].id
+    state.drop_turns(tmp_path, accepted_turns(tmp_path))
+    assert held_turns(tmp_path) == []
+
+
+def test_migration_ten_keeps_each_accepted_turn_and_counts_it_once(tmp_path: Path) -> None:
+    with closing(sqlite3.connect(tmp_path / "state.db")) as conn:
+        conn.execute("CREATE TABLE schema_version (version INTEGER NOT NULL)")
+        for version, script in enumerate(MIGRATIONS[:9], start=1):
+            conn.executescript(f"BEGIN;{script}INSERT INTO schema_version (version) VALUES ({version});COMMIT;")
+        conn.execute(
+            "INSERT INTO accepted_turns (asset_id, turn, edits_fingerprint, bulk, accepted_at) "
+            "VALUES (?, 90, 'f', 1, 'then')",
+            (ASSET_A,),
+        )
+        conn.commit()
+    assert accepted_turns(tmp_path) == [state.AcceptedTurn(ASSET_A, 90, "f", 1, True, 1)]
 
 
 def test_a_turn_needs_a_pending_row_and_a_dismissal_takes_it_away(tmp_path: Path) -> None:
@@ -639,3 +677,374 @@ def test_an_asset_with_a_change_journaled_since_the_mark_gets_no_check_even_for_
     assert record_clip_check(tmp_path, classifier, ASSET_A, 0, None, None, set(), mark) is None
     assert record_clip_check(tmp_path, classifier, ASSET_B, 0, None, None, set(), mark) is None
     assert clip_checked_ids(tmp_path, classifier) == {ASSET_B}
+
+
+def test_the_record_pages_by_id_and_names_its_newest(tmp_path: Path) -> None:
+    add_suspects(tmp_path, [Proposal(ASSET_A, "search")], set(), no_changes())
+    assert state.list_decisions(tmp_path, 0, 10) == ([], 0)
+    for turn in (90, 180, 270):
+        assert accept_turn(tmp_path, TurnItem(ASSET_A, turn, "f"))
+    found, newest = state.list_decisions(tmp_path, 0, 2)
+    assert [each["detail"]["turn"] for each in found] == [90, 180]
+    assert newest == 3
+    rest, _ = state.list_decisions(tmp_path, found[-1]["id"], 2)
+    assert [each["detail"]["turn"] for each in rest] == [270]
+    assert state.list_decisions(tmp_path, newest, 2) == ([], 3)
+
+
+def test_the_newest_dismissal_of_each_photo_gives_its_answer_in_one_read(tmp_path: Path) -> None:
+    def dismissal(asset_id: str, answer: str | None, action: state.DecisionAction = "dismiss") -> state.Decision:
+        return state.Decision("turn", action, {"asset_id": asset_id, "answer": answer}, "page")
+
+    with state._writing(tmp_path) as conn:  # pyright: ignore[reportPrivateUsage]
+        state.record_decisions(
+            conn,
+            [
+                dismissal(ASSET_A, "upright"),
+                dismissal(ASSET_A, None, "restore"),
+                dismissal(ASSET_A, "unclear"),
+                dismissal(ASSET_B, "upright"),
+                dismissal(ASSET_B, None, "restore"),
+                dismissal(ASSET_C, None),
+            ],
+        )
+
+    found = state.dismiss_answers(tmp_path, [ASSET_A, ASSET_B, ASSET_C, ASSET_A])
+
+    assert found == {ASSET_A: "unclear", ASSET_B: "upright"}
+    assert state.dismiss_answers(tmp_path, []) == {}
+
+
+def at_version_ten(conn: sqlite3.Connection) -> None:
+    conn.execute("CREATE TABLE schema_version (version INTEGER NOT NULL)")
+    for version, script in enumerate(MIGRATIONS[:10], start=1):
+        conn.executescript(f"BEGIN;{script}INSERT INTO schema_version (version) VALUES ({version});COMMIT;")
+
+
+def test_the_record_migration_takes_in_the_turns_made_before_it(tmp_path: Path) -> None:
+    with closing(sqlite3.connect(tmp_path / "state.db")) as conn:
+        at_version_ten(conn)
+        rotate = json.dumps(ROTATE_90)
+        with conn:
+            conn.execute(
+                "INSERT INTO clip_classifiers VALUES "
+                "(1, 'm', '4.0.0', 2, x'00', '{}', 2000, 0.8, '2026-01-01T00:00:00+00:00')"
+            )
+            conn.execute("INSERT INTO clip_checks VALUES (?, 1, 90, 0.99, '2026-01-01T01:00:00+00:00')", (ASSET_A,))
+            conn.execute("INSERT INTO clip_checks VALUES (?, 1, 180, 0.4, '2026-01-01T01:00:00+00:00')", (ASSET_B,))
+            for asset, source, turn, status in (
+                (ASSET_A, "clip", None, "pending"),
+                (ASSET_B, "clip", 180, "dismissed"),
+                (ASSET_C, "flag", None, "pending"),
+            ):
+                conn.execute(
+                    "INSERT INTO orientation_suspects "
+                    "(asset_id, source, proposed_turn, status, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, '2026-01-01T01:00:00+00:00', '2026-01-05T00:00:00+00:00')",
+                    (asset, source, turn, status),
+                )
+            conn.execute(
+                "INSERT INTO accepted_turns (asset_id, turn, edits_fingerprint, bulk, accepted_at) "
+                "VALUES (?, 90, 'f', 1, '2026-01-04T00:00:00+00:00')",
+                (ASSET_C,),
+            )
+            payload = json.dumps({"items": [{"asset_id": ASSET_A, "turn": 90, "edits_fingerprint": "x"}]})
+            conn.execute(
+                "INSERT INTO merge_journal (id, payload_json, outcome, mode, results_json, kind) "
+                "VALUES (1, ?, 'completed', 'live', '{}', 'apply')",
+                (payload,),
+            )
+            conn.execute(
+                "INSERT INTO merge_journal (id, payload_json, outcome, mode, results_json, kind) "
+                "VALUES (2, '{}', 'completed', 'live', '{}', 'undo')"
+            )
+            insert = (
+                "INSERT INTO asset_edit_changes (id, run_id, created_at, asset_id, mode, before_json, after_json, "
+                "outcome, undo_of) VALUES (?, ?, ?, ?, 'live', ?, ?, ?, ?)"
+            )
+            conn.execute(insert, (1, 1, "2026-01-02T00:00:00+00:00", ASSET_A, "[]", rotate, "verified", None))
+            conn.execute(insert, (2, 2, "2026-01-03T00:00:00+00:00", ASSET_A, rotate, "[]", "verified", 1))
+
+    open_state(tmp_path).close()
+    found, _ = state.list_decisions(tmp_path, 0, 100)
+
+    assert [(each["action"], each["detail"]["asset_id"], each["bulk"], each["mode"]) for each in found] == [
+        ("accept", ASSET_A, None, None),
+        ("applied", ASSET_A, None, "live"),
+        ("undone", ASSET_A, None, "live"),
+        ("accept", ASSET_C, True, None),
+        ("dismiss", ASSET_B, None, None),
+    ]
+    assert {(each["client"], each["kind"], each["app_version"]) for each in found} == {("journal", "turn", None)}
+    journaled, applied, _, waiting, dismissed = [each["detail"] for each in found]
+    assert (journaled["turn"], journaled["sha1"], journaled["edits"]) == (90, None, [])
+    assert journaled["proposed"]["detector"]["classifier_id"] == 1
+    assert applied["after"] == ROTATE_90
+    assert (waiting["turn"], waiting["edits"], waiting["edits_fingerprint"], waiting["proposed"]) == (
+        90,
+        None,
+        "f",
+        None,
+    )
+    # The same bulk accept sent again after the upgrade is the same answer.
+    replace_bulk_turns(tmp_path, [TurnItem(ASSET_C, 90, "f")])
+    assert state.list_decisions(tmp_path, 0, 100)[0] == found
+    assert (dismissed["answer"], dismissed["proposed"]["turn"]) == (None, 180)
+    assert dismissed["proposed"]["detector"]["holdout_accuracy"] == 0.8
+    with closing(open_state(tmp_path)) as conn:
+        detectors = dict(conn.execute("SELECT asset_id, detector_json FROM orientation_suspects").fetchall())
+    assert detectors[ASSET_A] is None
+    assert json.loads(detectors[ASSET_B])["model"] == "m"
+    assert detectors[ASSET_C] is None
+
+
+def test_the_record_migration_takes_in_failed_and_simulated_changes_and_a_deleted_classifier(tmp_path: Path) -> None:
+    with closing(sqlite3.connect(tmp_path / "state.db")) as conn:
+        at_version_ten(conn)
+        with conn:
+            # Retraining deleted classifier 1, which these checks and the suspect's proposal came from.
+            conn.execute("INSERT INTO clip_checks VALUES (?, 1, 90, 0.9, '2026-01-01T00:00:00+00:00')", (ASSET_A,))
+            conn.execute(
+                "INSERT INTO orientation_suspects (asset_id, source, proposed_turn, confidence, status, created_at, "
+                "updated_at) VALUES (?, 'clip', 90, 0.9, 'dismissed', '2026-01-01T00:00:00+00:00', "
+                "'2026-01-09T00:00:00+00:00')",
+                (ASSET_A,),
+            )
+            payload = json.dumps({"items": [{"asset_id": ASSET_A, "turn": 90}, {"asset_id": ASSET_B, "turn": 180}]})
+            for run, mode in ((1, "live"), (2, "dry_run")):
+                conn.execute(
+                    "INSERT INTO merge_journal (id, payload_json, outcome, mode, results_json, kind) "
+                    "VALUES (?, ?, 'partial', ?, '{}', 'apply')",
+                    (run, payload, mode),
+                )
+            insert = (
+                "INSERT INTO asset_edit_changes (run_id, created_at, asset_id, mode, before_json, after_json, outcome) "
+                "VALUES (?, ?, ?, ?, '[]', '[]', ?)"
+            )
+            conn.execute(insert, (1, "2026-01-02T00:00:00+00:00", ASSET_A, "live", "verified"))
+            conn.execute(insert, (1, "2026-01-02T00:00:00+00:00", ASSET_B, "live", "refused"))
+            conn.execute(insert, (2, "2026-01-03T00:00:00+00:00", ASSET_A, "dry_run", "simulated"))
+
+    found, _ = state.list_decisions(tmp_path, 0, 100)
+
+    assert [(each["action"], each["mode"], each["detail"].get("outcome")) for each in found] == [
+        ("accept", None, None),
+        ("applied", "live", "verified"),
+        ("applied", "live", "refused"),
+        ("applied", "dry_run", "simulated"),
+        ("dismiss", None, None),
+    ]
+    assert (found[0]["detail"]["turn"], found[0]["detail"]["proposed"]) == (90, None)
+    assert found[-1]["detail"]["proposed"]["detector"] is None
+
+
+@pytest.mark.parametrize(
+    ("changed_at", "outcome", "shown"),
+    [
+        ("2026-01-02T00:00:00+00:00", "verified", False),
+        ("2026-01-01T00:00:00+00:00", "interrupted", False),
+        ("2025-12-31T00:00:00+00:00", "verified", True),
+        ("2026-01-02T00:00:00+00:00", "refused", True),
+    ],
+)
+def test_the_record_migration_credits_no_proposal_a_landed_change_had_cleared(
+    tmp_path: Path, changed_at: str, outcome: str, shown: bool
+) -> None:
+    with closing(sqlite3.connect(tmp_path / "state.db")) as conn:
+        at_version_ten(conn)
+        with conn:
+            conn.execute(
+                "INSERT INTO clip_classifiers VALUES "
+                "(1, 'm', '4.0.0', 2, x'00', '{}', 2000, 0.8, '2026-01-01T00:00:00+00:00')"
+            )
+            conn.execute("INSERT INTO clip_checks VALUES (?, 1, 90, 0.9, '2026-01-01T00:00:00+00:00')", (ASSET_A,))
+            payload = json.dumps({"items": [{"asset_id": ASSET_A, "turn": 90}]})
+            for run in (1, 2):
+                conn.execute(
+                    "INSERT INTO merge_journal (id, payload_json, outcome, mode, results_json, kind) "
+                    "VALUES (?, ?, 'completed', 'live', '{}', 'apply')",
+                    (run, payload),
+                )
+            insert = (
+                "INSERT INTO asset_edit_changes (run_id, created_at, asset_id, mode, before_json, after_json, outcome) "
+                "VALUES (?, ?, ?, 'live', '[]', '[]', ?)"
+            )
+            conn.execute(insert, (1, changed_at, ASSET_A, outcome))
+            conn.execute(insert, (2, "2026-01-05T00:00:00+00:00", ASSET_A, "verified"))
+
+    found, _ = state.list_decisions(tmp_path, 0, 100)
+
+    later = [each for each in found if each["action"] == "accept"][-1]
+    assert (later["detail"]["proposed"] is not None) is shown
+
+
+def at_version_eleven(conn: sqlite3.Connection) -> None:
+    at_version_ten(conn)
+    conn.executescript(f"BEGIN;{MIGRATIONS[10]}INSERT INTO schema_version (version) VALUES (11);COMMIT;")
+
+
+def test_the_people_migration_takes_in_the_decisions_made_before_it(tmp_path: Path) -> None:
+    with closing(sqlite3.connect(tmp_path / "state.db")) as conn:
+        at_version_eleven(conn)
+        insert = (
+            "INSERT INTO merge_journal (id, created_at, finished_at, anchor_person_id, payload_json, outcome, mode, "
+            "results_json, kind) VALUES (?, ?, ?, 'a', ?, ?, ?, ?, ?)"
+        )
+        two = {
+            "people": [{"id": "p", "name": "Sam Example"}],
+            "faces": [{"id": "f", "asset_id": "photo"}],
+            "not_attempted": [],
+        }
+        skipped = {"id": "gone", "kind": "person", "reason": "gone"}
+        one_of_two = {"people": [{"id": "q", "name": None}], "faces": [], "not_attempted": [skipped]}
+        missed = {
+            "failed": [
+                {"id": "p", "kind": "person", "error": "unverified: timed out"},
+                {"id": "x", "kind": "face", "error": "refused"},
+            ],
+            "not_attempted": [{"id": "f", "kind": "face", "name": "Sam Example", "reason": "stopped"}],
+        }
+        with conn:
+            conn.execute(insert, (1, "t1", "t2", json.dumps(two), "partial", "live", json.dumps(missed), "merge"))
+            conn.execute(insert, (2, "t3", None, json.dumps(one_of_two), None, None, "{}", "merge"))
+            undo = json.dumps({"merge_id": 1})
+            conn.execute(insert, (3, "t4", "t5", undo, "simulated", "dry_run", "{}", "merge_undo"))
+            conn.execute(insert, (4, "t4", "t5", "{}", "completed", "live", "{}", "undo"))
+            conn.execute(
+                "INSERT INTO dismissals (created_at, anchor_person_id, candidate_kind, candidate_id) "
+                "VALUES ('t6', 'a', 'person', 'b')"
+            )
+
+    found, _ = state.list_decisions(tmp_path, 0, 100)
+
+    fields = ("decided_at", "action", "client", "bulk", "mode", "run_id")
+    assert [tuple(each[field] for field in fields) for each in found] == [
+        ("t1", "merge", "journal", True, "live", 1),
+        ("t1", "merge", "journal", True, "live", 1),
+        ("t2", "ended", "journal", None, "live", 1),
+        ("t3", "merge", "journal", True, None, 2),
+        ("t4", "undo_merge", "journal", False, "dry_run", 3),
+        ("t5", "ended", "journal", None, "dry_run", 3),
+        ("t6", "not_same", "journal", False, None, None),
+    ]
+    assert {(each["kind"], each["app_version"]) for each in found} == {("person", None)}
+    assert [each["detail"] for each in found[:3]] == [
+        {"anchor_id": "a", "candidate_kind": "person", "candidate_id": "p", "proposed": None},
+        {
+            "anchor_id": "a",
+            "candidate_kind": "face",
+            "candidate_id": "f",
+            "candidate_asset_id": "photo",
+            "proposed": None,
+        },
+        {
+            "run_kind": "merge",
+            "outcome": "partial",
+            "not_landed": [
+                {"id": "p", "kind": "person", "why": "unverified", "reason": None},
+                {"id": "x", "kind": "face", "why": "failed", "reason": None},
+                {"id": "f", "kind": "face", "why": "not_attempted", "reason": "stopped"},
+            ],
+        },
+    ]
+    assert found[4]["detail"] == {"anchor_id": "a", "merge_id": 1}
+    assert found[6]["detail"] == {"anchor_id": "a", "candidate_kind": "person", "candidate_id": "b", "proposed": None}
+    with closing(open_state(tmp_path)) as conn:
+        assert conn.execute("SELECT name FROM temp.sqlite_master").fetchall() == []
+
+
+def test_the_people_migration_takes_in_a_pair_stored_both_ways_once(tmp_path: Path) -> None:
+    rows = [
+        ("t2", "a", "person", "b"),
+        ("t1", "b", "person", "a"),
+        ("t3", "c", "person", "d"),
+        ("t3", "d", "person", "c"),
+        ("t4", "a", "face", "b"),
+        ("t5", "b", "face", "a"),
+    ]
+    with closing(sqlite3.connect(tmp_path / "state.db")) as conn:
+        at_version_eleven(conn)
+        with conn:
+            conn.executemany(
+                "INSERT INTO dismissals (created_at, anchor_person_id, candidate_kind, candidate_id) "
+                "VALUES (?, ?, ?, ?)",
+                rows,
+            )
+
+    found, _ = state.list_decisions(tmp_path, 0, 100)
+
+    details = [(each["decided_at"], each["detail"]) for each in found]
+    taken = [(at, each["anchor_id"], each["candidate_kind"], each["candidate_id"]) for at, each in details]
+    assert taken == [rows[1], rows[2], rows[4], rows[5]]
+
+
+def test_a_run_records_its_decisions_and_its_end_with_its_mode_and_id(tmp_path: Path) -> None:
+    chosen = [state.Decision("person", "merge", state.pair_detail("a", "person", "p"), "page", bulk=False)]
+    journal_id, _ = start_merge(tmp_path, "a", {}, "dry_run", {}, decisions=chosen)
+    finish_merge(tmp_path, journal_id, "simulated", {"unsent": [{"id": "p", "kind": "person", "name": "Sam Example"}]})
+
+    found, _ = state.list_decisions(tmp_path, 0, 100)
+
+    assert [(each["action"], each["client"], each["mode"], each["run_id"]) for each in found] == [
+        ("merge", "page", "dry_run", journal_id),
+        ("ended", None, "dry_run", journal_id),
+    ]
+    missed = [{"id": "p", "kind": "person", "why": "unsent", "reason": None}]
+    assert found[1]["detail"] == {"run_kind": "merge", "outcome": "simulated", "not_landed": missed}
+
+
+def test_only_a_merge_and_its_undo_record_their_end(tmp_path: Path) -> None:
+    for kind in ("merge", "merge_undo", "apply"):
+        start_merge(tmp_path, "a", {}, "live", {}, kind)
+    journal_id, _ = start_merge(tmp_path, None, {}, "live", {}, "undo")
+    finish_merge(tmp_path, journal_id, "completed", {})
+    interrupt_open_merges(tmp_path)
+
+    found, _ = state.list_decisions(tmp_path, 0, 100)
+
+    assert [(each["detail"]["run_kind"], each["detail"]["outcome"]) for each in found] == [
+        ("merge", "interrupted"),
+        ("merge_undo", "interrupted"),
+    ]
+
+
+def test_a_decision_that_cannot_be_recorded_leaves_no_journal_row(tmp_path: Path) -> None:
+    broken = state.Decision("person", "merge", {"distance": object()}, "page", bulk=False)
+    with pytest.raises(TypeError):
+        start_merge(tmp_path, "a", {}, "live", {}, decisions=[broken])
+    assert list_merges(tmp_path, 10) == []
+
+
+def test_the_duplicate_migration_takes_in_each_stored_answer_once(tmp_path: Path) -> None:
+    with closing(sqlite3.connect(tmp_path / "state.db")) as conn:
+        conn.execute("CREATE TABLE schema_version (version INTEGER NOT NULL)")
+        for version, script in enumerate(MIGRATIONS[:12], start=1):
+            conn.executescript(f"BEGIN;{script}INSERT INTO schema_version (version) VALUES ({version});COMMIT;")
+        insert = (
+            "INSERT INTO duplicate_answers (first, second, answer, answered_at, source, clip_score, first_width, "
+            "first_height, second_width, second_height, verdicts_json, engine_key, revised) "
+            "VALUES (?, ?, ?, ?, 'clip', 0.97, 40, 30, 20, 10, ?, 'key', ?)"
+        )
+        verdicts = {"signature": {"outcome": "same", "turn": None}}
+        conn.execute(insert, ("c", "d", "skip", "2026-01-02T00:00:00+00:00", "not json", 1))
+        conn.execute(insert, ("a", "b", "same", "2026-01-01T00:00:00+00:00", json.dumps(verdicts), 0))
+        conn.commit()
+
+    open_state(tmp_path).close()
+    open_state(tmp_path).close()
+    found, _ = state.list_decisions(tmp_path, 0, 100)
+
+    assert [(each["decided_at"], each["kind"], each["action"], each["client"]) for each in found] == [
+        ("2026-01-01T00:00:00+00:00", "duplicate", "same", "journal"),
+        ("2026-01-02T00:00:00+00:00", "duplicate", "skip", "journal"),
+    ]
+    assert [(each["bulk"], each["mode"], each["run_id"], each["app_version"]) for each in found] == [
+        (False, None, None, None)
+    ] * 2
+    assert found[0]["detail"] == {
+        "first": {"asset_id": "a", "sha1": None, "width": 40, "height": 30},
+        "second": {"asset_id": "b", "sha1": None, "width": 20, "height": 10},
+        "blind": True,
+        "proposed": {"source": "clip", "clip_score": 0.97, "engine_key": "key", "verdicts": verdicts},
+    }
+    assert (found[1]["detail"]["blind"], found[1]["detail"]["proposed"]["verdicts"]) == (False, "not json")

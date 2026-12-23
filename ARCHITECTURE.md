@@ -200,7 +200,7 @@ Ideas worth borrowing are the audit log and backup discipline of Face Workbench,
   The build stages are a Node frontend stage and a Python builder stage on the build platform, then a slim final stage.
 - **The Dockerfile sets the toolchain versions.**
   Dependabot's Docker updates rewrite only the Dockerfile, so its uv version, Python image, and Node major are the ones that count.
-  `frontend/e2e/run.sh` repeats the uv version and the Python image, and the pull request workflow repeats the Node major.
+  `frontend/e2e/run.sh` repeats the uv version and the Python image, and the frontend test workflow repeats the Node major.
   `.python-version`, the `requires-python` floor, and the workflows' `python-versions` repeat the Python minor, the line the tests run on.
   `tests/test_image_build.py` fails when a copy disagrees with the Dockerfile.
 - **Settings and state live in `/config`.**
@@ -374,6 +374,10 @@ Migration 3 adds `kind` to `merge_journal` and the Orientation tab's three table
 Migrations 4 to 6 belong to the Orientation tab too (section 14, State and Routes).
 Migration 7 adds the `dismissals` table.
 Migration 9 adds the Orientation tab's `accepted_turns` table (section 14, State and Routes), and an index on `dismissals` for the candidate's side of a pair.
+Migration 10 adds `acceptances` to `accepted_turns` (section 14, State and Routes).
+Migration 11 adds the `decisions` table (Decision Record below) and `detector_json` to `orientation_suspects`.
+Migration 12 takes the merges, undos, and dismissals made before it into `decisions`, and adds an index on its candidate.
+Migration 13 takes the duplicate answers made before it into `decisions`.
 
 | Table | Columns |
 | --- | --- |
@@ -392,6 +396,135 @@ A person pair holds both ways, so it hides the second person under the first, an
 A face pair is one-way, since a loose face is never an anchor.
 Clearing a person pair deletes it in both orientations.
 A dismissal is local state, so `dry_run`, the untested-version gate, and an active run do not apply to it.
+
+### Decision Record
+
+`decisions` in `state.db` is an append-only record of review decisions, so that a later detector, model, or threshold can be scored against real answers.
+Nothing updates or deletes a row, and nothing sends one anywhere or writes one to the log.
+`kind` is `turn` for a decision about turning a photo, and `person` for one about who a person or a face is.
+It is `duplicate` for an answer on a pair of photos.
+
+| Column | Meaning |
+| --- | --- |
+| `id` | The order of recording, never given twice |
+| `decided_at` | When it was decided, which for a row a migration took in is older than its order |
+| `kind`, `action` | What was decided. Python types limit them rather than a CHECK, since SQLite cannot change one |
+| `client` | `page`, `script`, `replay`, or `journal` for a row a migration took in, and null for an outcome |
+| `bulk` | Whether the request named more than one photo, person, or face. Always for a bulk accept and what it drops, and for a clear of all dismissals. Null for an outcome |
+| `mode`, `run_id` | For an outcome, a merge, or its undo, `live` or `dry_run` and the run's `merge_journal` row |
+| `app_version` | The tool's version, null for a row taken in |
+| `detail_json` | The fields below |
+
+The actions of kind `turn`:
+
+| Action | When | `detail` |
+| --- | --- | --- |
+| `accept` | A turn accepted, one by one or in bulk. A held turn accepted again adds one only where it is not the photo's last answer | The photo, `turn`, `edits`, `edits_fingerprint`, `proposed` |
+| `take_back` | A turn removed, or a current one that a bulk accept drops and its request no longer names | `asset_id`, `turn` |
+| `dismiss` | A suspect dismissed | The photo, `answer`, `edits`, `edits_fingerprint`, `proposed` |
+| `restore` | A dismissed suspect returned to pending | `asset_id` |
+| `flag` | A workbench flag, unless the same flag still stands | The photo, `edits`, `edits_fingerprint`, `proposed` |
+| `applied`, `undone` | An apply's or an undo's outcome for one photo | `asset_id`, `change_id`, `undoes_change_id`, `before`, `after`, `outcome` |
+
+The photo is `asset_id`, `sha1`, `exif_orientation`, `original_width`, and `original_height`.
+`sha1` is the original file's, in lowercase hex, and null where Immich holds another hash, as for an external library's file.
+The size is Immich's EXIF size, before the EXIF orientation.
+The orientation is 1 to 8, and a missing tag is stored as 1, since both display alike.
+It is null for another value and for a photo with no size.
+`edits` is kept because a turn is relative to them.
+`answer` is `upright`, the photo is already the right way up, or `unclear`, it has no clear way up.
+
+`proposed` is `{source, turn, confidence, edits_fingerprint, detector}`, read from the suspect's row before the decision changes it.
+It is null where the row has neither a proposed turn nor a detector.
+`detector` is stored with the row, since retraining deletes a classifier.
+For the CLIP detector it holds the classifier's id, model, Immich version, held-out accuracy, and stage 1 threshold.
+For the duplicate scan it holds the name, and for a smart search the name and the prompt.
+A prompt that is not one of the two built-in ones is stored as `custom`, since it can hold a person's name.
+A row from before the migration has a detector only for a CLIP turn.
+
+A record is written in the same transaction as its decision, so neither exists without the other.
+A decision that changes nothing adds none, and neither does an unpair or a turn the tool drops as out of date.
+That includes a turn that is out of date when a bulk accept drops it, and one the request still names.
+A photo the database read does not find is recorded with a null identity, `edits`, and fingerprint.
+The photo is read from Immich's database just before that transaction, and a failed read refuses the decision with 502.
+A write to Immich cannot share the transaction.
+So the accept is recorded before the run and the outcome after the write, and the startup sweep records `interrupted`.
+An accept with no `applied` record never reached Immich.
+The last answer for a photo is the one that stands.
+
+The migration takes in the applies and undos of the edit change journal, the accepted turns still waiting, and the dismissed suspects.
+A taken-in accept's `proposed` is the CLIP detector's last check before it, which the user may not have been shown.
+It is null where a change that landed since that check had cleared the proposal.
+Such a row has no `sha1`, orientation, or size, and a dismissal no `answer`, `edits`, or time of its own.
+A waiting accepted turn keeps its `edits_fingerprint`, and its `edits` are null.
+A field such a row lacks is null or absent.
+
+The actions of kind `person`, where the pair is `anchor_id`, `candidate_kind` (`person` or `face`), and `candidate_id`:
+
+| Action | When | `detail` |
+| --- | --- | --- |
+| `merge` | A merge started, one record for each person and face it sends, a dry run included | The pair, `proposed` |
+| `not_same` | A candidate dismissed, unless that is already the pair's last answer and still stored | The pair, `proposed` |
+| `take_back` | A stored dismissal the user clears, one by one or all at once | The pair |
+| `undo_merge` | An undo of a merge started, a resumed one included | `anchor_id`, `merge_id` |
+| `ended` | The end of a merge or of its undo | `run_kind`, `outcome`, `not_landed` |
+
+No record of this kind holds a name.
+A person pair is the same pair either way round.
+`merge` and `not_same` record it the way the request gave it, and `take_back` the way the dismissal was stored.
+Clearing a pair stored both ways records one `take_back`.
+An id the merge does not attempt has no `merge` record, though it counts for `bulk`.
+
+`proposed` is `{distance, model, default_distance_cap, found_by, face, anchor_face}`.
+`face` and `anchor_face` are the closest pair of faces and `distance` is theirs, whether or not it is within a cap.
+They are computed again for the chosen items alone, as a merge deletes the person they belong to.
+Each holds `face_id`, the fields of its photo, its `box`, and the `image_width` and `image_height` the box is measured in.
+`model` is the face model Immich is set to, null without an admin key or where Immich refuses it the config.
+`default_distance_cap` is the tool's setting.
+`found_by` is what the request said, `{source, cap}`, and null where it said nothing.
+`source` is `candidates` or `groups`, and `cap` is the one the shown candidates came from.
+The workbench sends its slider's value when the card is dismissed or the confirmation opens.
+The Groups page sends the cap its group was found at.
+`proposed` is null where the face store holds no face to compare, as for a dismissed id that is gone.
+
+The `merge` and `undo_merge` records are written in the transaction that adds the run's journal row, before the first write to Immich.
+The evidence is read before that, and a read that fails refuses the merge or the dismissal with 502.
+`ended` is written with the run's outcome, by the startup sweep for a run cut off by a restart.
+`not_landed` lists `{id, kind, why, reason}` once for each person and face whose decision the run left undone, or cannot tell.
+`why` is `failed`, `unverified` for a call whose result could not be read, `not_attempted`, `skipped`, `in_flight`, `unsent`, or `held`.
+`held` is a loose face left on the holding person of an undo, unless the run knows that person is gone.
+Where two apply, the first in this order stands, with `unverified` in the place of `failed`.
+`reason` is the code the run gave for the item, such as `stopped` or `moved_since`, and null where it gave none.
+The text of an error is not recorded here, as it can hold a name.
+On a resumed undo, `moved_since` can also be a face that an earlier undo restored and that was moved again since.
+A person is listed by the id it was merged under, also where the undo failed on the one it recreated.
+A face that belonged to a merged person is listed by itself, as an undo moves each face back by itself.
+An undo does not list what it skipped as `not_merged` or `already_restored`, since nothing was left to undo there.
+The first is a person or face the merge did not merge, and the second a person an earlier undo restored.
+The anchor's name, hiding, and birth date, a cover, and the holding person itself are not listed.
+So a `partial` run with an empty `not_landed` means that only such a step failed.
+A `merge` record is the decision and `ended` the result.
+So the decision stands where the run failed, and `ended` says which items did not follow.
+
+Migration 12 takes in every merge and undo of the journal and every stored dismissal, with `proposed` null.
+A dismissal cleared before it left nothing to take in.
+A person pair stored both ways round is taken in once, as the earlier of the two.
+A taken-in face has `candidate_asset_id` too, the photo the journal holds for it.
+A run with no outcome gets no `ended` until the startup sweep closes it.
+
+The actions of kind `duplicate` are the answers of the Duplicates page (section 15), `same`, `different`, and `skip`.
+An answer unlike the pair's stored one adds a record, going back to an earlier answer included, and the stored answer given again adds none.
+The `detail` of each is `{first, second, blind, proposed}`.
+`first` and `second` are `{asset_id, sha1, width, height}`, with the size the pair was judged at.
+An answer is about what the photos show and not how they are turned, so no EXIF orientation is kept.
+`sha1` is read as above, and is null where the read does not find the photo.
+`blind` is whether the answer was given before the page showed the engines' verdicts.
+It is true for a first answer and for one that follows only skips, and false from the first change of a `same` or `different`.
+`proposed` is `{source, clip_score, engine_key, verdicts}`, copied from the pair's row.
+The last record for a pair is its answer that stands, and no answer is `bulk`, though it names two photos.
+Migration 13 takes in each stored answer, with `sha1` null and `decided_at` the time it was last given.
+The answers it had replaced are gone.
+Verdicts that are not JSON are kept as their text.
 
 ### Compatibility Rules
 
@@ -468,15 +601,16 @@ The schema check opens its session through the same read-only helper as the face
 - `face_search("faceId", embedding)`
 - `asset_face(id, "assetId", "personGroupId", "boundingBoxX1/Y1/X2/Y2", "imageWidth", "imageHeight", "deletedAt", "isVisible", "ownerId")`
 - `person("ownerId", "personGroupId", name, "faceAssetId", "isHidden", "birthDate", "isFavorite", color, "createdAt")`
-- `asset(id, "ownerId", "localDateTime", "deletedAt", visibility, width, height)`, and for the Orientation tab also `type`, `"livePhotoVideoId"`, `"originalFileName"`, and `"duplicateId"`
+- `asset(id, "ownerId", "localDateTime", "deletedAt", visibility, width, height)`, and for the Orientation tab also `type`, `"livePhotoVideoId"`, `"originalFileName"`, and `"duplicateId"`, and for the decision record `checksum` and `"checksumAlgorithm"`
 - `asset_edit("assetId", action, parameters, sequence)`
-- `asset_exif("assetId", "exifImageWidth", "exifImageHeight", orientation)`, for the original size a crop is measured in
+- `asset_exif("assetId", "exifImageWidth", "exifImageHeight", orientation)`, for the original size a crop is measured in and for the decision record
 - `smart_search("assetId", embedding)`, for the Orientation tab's CLIP detector and the duplicate search, reported apart from the tables the workbench needs.
   It is `halfvec` at 4.0 and `vector` before it, both read as `real[]`.
 
 Every table above except `smart_search` and `asset_exif` was compared column by column at `v4.0.0-rc.0`.
 `smart_search` was compared at `v4.0.0-rc.1` and `asset_exif` at `v4.0.0-rc.3`, on 2026-12-17.
 `asset_edit` was compared on 2026-12-10, `smart_search` on 2026-12-13, and the rest but `asset_exif` on 2026-12-06.
+`checksum` and `"checksumAlgorithm"` were read at `v4.0.0`, on 2026-12-23.
 The person columns `"birthDate"`, `"isFavorite"`, and `color` are the journal's undo fields, named from the `v4.0.0` server source in #294.
 The Orientation tab's added columns were compared at `v4.0.0-rc.1`, the 4.0 tag the tab was read at, on 2026-12-11.
 The recognition distance shown as a marker on the slider comes from `GET /admin/config` through `/api/face-settings`, not from the database.
@@ -813,6 +947,7 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | Route | Answer |
 | --- | --- |
 | `GET /api/status` | `{api_version, tool, settings, immich, key, admin_key, modes, version_check, database}`. `api_version` is the version of the supported API (Scripts) |
+| `GET /api/decisions?after=&limit=` | `{decisions, newest}`. `decisions` holds the decision record's rows with an id above `after` (default 0), oldest first. `limit` is 1 to 1,000 with a default of 500. Each row is `{id, decided_at, kind, action, client, bulk, mode, run_id, app_version, detail}` (Decision Record). `newest` is the highest id of all, 0 for an empty record. A `newest` below the caller's last id means `state.db` was replaced. It answers while the store loads and while the Orientation tab is unconfigured |
 | `GET /api/store` | The workbench state (`unconfigured`, `loading`, `ready`, `error`, or `cancelled`), its error, and the counts: faces, people, named people, loose faces, dimension, and assignment generation. While loading, `expected_faces` is the number of faces the load reads, once the source has counted them, and `null` before that and outside `loading` |
 | `POST /api/store/cancel` | Body `{}`, a JSON object with no fields, so a cross-site form post is refused with 422. Sets a flag that the load thread checks between its steps (faces, assignments, the store, publishing). It returns the document, which still reads `loading` until the thread notices. A load that saw the flag publishes nothing and the state becomes `cancelled`. Outside `loading` it answers 409. |
 | `POST /api/refresh` | Body `{}`, the same empty JSON object as the cancel request, so a cross-site form post is refused with 422. Re-reads assignments and returns the same document. In the `error` and `cancelled` states it restarts the background load instead and returns the document, which then reads `loading`. In `loading` and `unconfigured` it answers 503. |
@@ -824,12 +959,12 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `GET /api/groups/status` | `{run, state, cap, method, assignment_generation, done, total, seconds, error, groups}`. `run` names the started run, and is null for a cached result. `state` is `idle`, `running`, `done`, `error`, or `cancelled`, `done` and `total` count face blocks, and `groups` is the group count once done. It answers while the store loads. |
 | `POST /api/groups/stop` | Body `{}`. Asks the run to stop at its next block and answers the status document, which a finished run answers unchanged. |
 | `GET /api/groups?cap=&method=` | The cached result for the settings, with the same `cap` default and limit, at the current assignment generation, else 404 with no result to show. The document holds `cap`, `method`, `assignment_generation`, `eligible_people`, `eligible_faces`, `links`, `seconds`, and `groups`. Each group has `target_id`, `total_faces`, `max_distance`, and `people`, each with `id`, `face_count`, and `face` (`id`, `asset_id`, `box`). |
-| `POST /api/dismissals` | Body `{anchor_id, kind, id}`, with `kind` `person` or `face`. Stores the dismissal, which is idempotent, and answers the entry. 422 for an empty id, an unknown kind, or an extra field. It never answers 404, since a stored pair may name a person that is gone. |
-| `POST /api/dismissals/clear` | The same body. Clears one dismissal, both orientations for a person, and answers the entry with `cleared`, the number of rows deleted. It is a POST rather than a DELETE with a body because the browser client sends JSON bodies on POST and PUT only. |
+| `POST /api/dismissals` | Body `{anchor_id, kind, id}`, with `kind` `person` or `face`, and the optional `found_by` of the decision record. Stores the dismissal, which is idempotent, and answers the entry. 422 for an empty id, an unknown kind, or an extra field. It never answers 404, since a stored pair may name a person that is gone. 502 where the evidence for the record cannot be read, and 503 until the store is ready. |
+| `POST /api/dismissals/clear` | Body `{anchor_id, kind, id}`. Clears one dismissal, both orientations for a person, and answers the entry with `cleared`, the number of rows deleted. It is a POST rather than a DELETE with a body because the browser client sends JSON bodies on POST and PUT only. |
 | `POST /api/dismissals/clear-all` | Body `{anchor_id}`. Clears every pair that hides something under the anchor, which includes the person pairs stored the other way round, and answers `{cleared}`. |
 | `GET /api/pipeline` | The pipeline document: `{checks, queues, queues_error, queues_url, steps}` (section 16). It answers while the store loads, and reports every failed read in the document. It reads the admin config and queues with the admin key, and starts nothing. `work=false` leaves out the orientation count |
 | `GET /api/assets/{id}/faces` | `{asset_id, photo_date, edited, edits_key, faces}`. `edited` says the verify views show the edited preview, which they do for any asset with an edit. `edits_key` is a fingerprint of the asset's edit list, empty for none. Each face has its box, image size, person id, name, and hidden flag. It has `box_edited` too, true for a box in the edited preview's space. And it has `view_box`, the box on the shown preview. That box is clipped to it and null where nothing is left. `view_width` and `view_height` give that preview's size (Images) |
-| `POST /api/merge` | Starts a merge run (Merge Flow). The body is the JSON model `{anchor_id, person_ids, face_ids}`, with the optional `name` and `hide` that name or hide the anchor afterwards. The answer is 202 with the run's state document. 422 for an invalid request, a name that is empty once stripped included. 422 too for a `name` when the anchor already has one or a person to be merged is named. 404 when the anchor is gone. 403 when a live request meets a key whose permissions Immich does not report, or an untested Immich version (Compatibility Rules item 6). 403 too when one with faces meets a key lacking `face.update`, and one with a `name` or `hide` a key lacking `person.update`. 409 while a run of any kind is active, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails. |
+| `POST /api/merge` | Starts a merge run (Merge Flow). The body is the JSON model `{anchor_id, person_ids, face_ids}`, with the optional `name` and `hide` that name or hide the anchor afterwards. It also takes the optional `found_by` of the decision record. The answer is 202 with the run's state document. 422 for an invalid request, a name that is empty once stripped included. 422 too for a `name` when the anchor already has one or a person to be merged is named. 404 when the anchor is gone. 403 when a live request meets a key whose permissions Immich does not report, or an untested Immich version (Compatibility Rules item 6). 403 too when one with faces meets a key lacking `face.update`, and one with a `name` or `hide` a key lacking `person.update`. 409 while a run of any kind is active, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails. 502 too where the evidence for the decision record cannot be read. |
 | `POST /api/merge/{run_id}/undo` | Body `{}`. Starts an undo of the live merge with that journal id (Undo Flow), and answers 202 with the undo run's state document, of kind `merge_undo`. 404 for an id that is not a merge, and 422 for a dry-run merge. 403 when a live undo meets an untested Immich version or a key whose permissions Immich does not report. 403 too for a key lacking `person.create`, `person.update`, `face.update`, or `person.delete`. 409 for an anchor that no longer exists or a merge that is already undone. 409 too for a resume that cannot tell whether an earlier create landed, with the ids to look at. 409 too for an active run of any kind, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails, as for a merge. |
 | `GET /api/merge/current` | The active run's state document, whatever its kind, or the held document while the face detection request holds the slot (section 14), else 404 |
 | `GET /api/merge/{run_id}` | A run's state document, of any kind, from memory for a run started since the process began and else from the journal. 404 for an unknown id. |
@@ -853,8 +988,11 @@ Production wiring uses `PostgresSource` once a database URL, an Immich URL, and 
 ### Scripts
 
 A script may rely on the routes one full pass needs, and on nothing else.
-They are the status, the settings, the store and its refresh, people, candidates, groups, and dismissals.
+They are the status, the settings, the store and its refresh, people, candidates, groups, dismissals, and the decision record.
 A merge, its undo, the run routes, and the Orientation tab's routes are the rest.
+A request that decides about a turn, a merge, its undo, or a dismissal can name its sender in the `ImmichMerge-Client` header.
+The sender is `page`, `script`, or `replay`.
+Without it the sender is `script`, and any other value answers 422. The pages send `page`.
 Every other route is internal and can change at any time.
 Those are `/healthz`, the pipeline, the face settings, an asset's faces, the `/img` routes, and the duplicate pair routes.
 
@@ -1331,7 +1469,7 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
    Confirming posts `/api/merge` with person candidates in `person_ids` and loose faces in `face_ids`.
    A refusal shows its detail in the dialog and leaves the selection intact, and a 409 offers "Show the running merge".
 2. **The mode is decided when the run starts.**
-   With `dry_run` set the run is a dry run and Immich is not asked anything.
+   With `dry_run` set the run is a dry run, and Immich is asked for nothing but the face model that the decision record holds.
    Otherwise the key's permissions are read from Immich at that moment.
    A key whose permissions Immich does not report is refused with 403 before anything is journaled, since whether it holds `person.merge` is unknown.
    The refusal's detail is the reason the confirmation dialog gives for the same state.
@@ -1351,6 +1489,7 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
    A person that no longer exists is not attempted with reason `gone`.
    A face that no longer exists is `gone`, and a face that now belongs to a person is `assigned_since`.
    Only the rest go into the journal and are sent.
+   What was proposed for each of those is read next, and the journal row and the decision records are written together (section 5, Decision Record).
    A request may also carry `name`, `hide`, or both.
    They name the anchor and hide it in Immich once the merge is done, as the groups view's "Merge and name" and "Merge and hide" do.
    The name is stripped, and a name that is empty after that answers 422.
@@ -1840,6 +1979,7 @@ It is torn down after the run.
   It also covers the Orientation tab's apply and undo, with the direction Immich draws each turn in and the stored size it leaves (section 14).
   It also covers one full pass over HTTP alone, with the tool as its own process.
   That pass turns a photo and merges a person, and undoes both.
+  It checks the merge's decision records against the uploaded files, Immich's own face boxes, and the admin config.
 - **Version matrix:** the same run against each supported Immich version, the ones `tests/tier2/versions.json` lists.
   Each run uses the database image that version's Compose file names, except the PostgreSQL 14 twin.
   This catches schema drift and removed endpoints, and it sets the tested range the version gate on writes enforces.
@@ -2813,10 +2953,16 @@ With a turn picked it queues that turn for an apply.
 With nothing picked, the button is disabled, and Enter says to pick the upright option first.
 There is no separate Dismiss button.
 D is a shortcut for keeping the photo as is, which dismisses the suspect whatever the pick.
-On a dismissed suspect D restores it, as X does in the workbench.
+Both say that the photo is already the right way up, and the dismissal is recorded as `upright`.
+**Can't tell**, or X, dismisses a photo with no clear way up, and is recorded as `unclear`.
+A queued card drops that button to make room for Apply, and X still works there.
+On a dismissed suspect D or X restores it, as X does in the workbench.
 A dismissed card offers Restore in place of Accept, and Enter restores it too.
 A status line beside Accept says what it will do for the current pick, and the button's label follows the pick.
-A queued card reads, for example, "Turn 180° queued", and a dismissed one reads "Kept as is".
+A queued card reads, for example, "Turn 180° queued".
+A dismissed one reads "Kept as is" or "Can't tell", from its newest dismissal record.
+It reads "Dismissed" where that record holds no answer.
+The listing answers this as `dismiss_answer`, read in one query for the page.
 The apply route takes only 90, 180, or 270.
 Turns are accepted one card at a time, or in bulk as below, and the user sees each preview before its turn is sent.
 A picked turn is held in the browser, in the tab's state, which the app keeps while the user visits another tab.
@@ -3136,15 +3282,16 @@ Migration 5 adds the CLIP detector's two tables.
 Migration 6 adds `proposal_fingerprint` to `orientation_suspects`.
 It gives each `clip` row with a proposed turn the fingerprint of an empty edit list, since the scan scores only assets with no edits.
 Every other row keeps none.
-Migration 9 adds `accepted_turns`.
-Its ids are never given twice, so a read that deletes the turns it found out of date never deletes a later one.
+Migration 9 adds `accepted_turns`, and migration 10 adds its `acceptances`, which each acceptance of the same turn raises.
+An id is never given twice.
+A read deletes an out-of-date turn only where its `id` and `acceptances` still match, so a later acceptance stays.
 One turn to an asset is a rule of its index rather than its table.
 So a later migration can add a column to the key.
 
 | Table | Columns |
 | --- | --- |
-| `orientation_suspects` | `asset_id` (primary key), `source`, `pair_asset_id`, `proposed_turn`, `confidence`, `status` (`pending` or `dismissed`, with `fixed` and `partner fixed` read rather than stored), `created_at`, `updated_at`, `proposal_fingerprint` |
-| `accepted_turns` | `id` (the order of acceptance), `asset_id` (unique), `turn`, `edits_fingerprint`, `bulk` (whether a bulk accept took it), `accepted_at` |
+| `orientation_suspects` | `asset_id` (primary key), `source`, `pair_asset_id`, `proposed_turn`, `confidence`, `status` (`pending` or `dismissed`, with `fixed` and `partner fixed` read rather than stored), `created_at`, `updated_at`, `proposal_fingerprint`, `detector_json` |
+| `accepted_turns` | `id` (the order of acceptance), `asset_id` (unique), `turn`, `edits_fingerprint`, `bulk` (whether a bulk accept took it), `accepted_at`, `acceptances` (how often the row's turn was accepted) |
 | `asset_edit_changes` | `id`, `run_id` (a `merge_journal` row), `created_at`, `asset_id`, `mode`, `before_json`, `after_json`, `baseline_sha256`, `ready_at`, `face_ids_json`, `outcome`, `detail`, `undo_of` |
 | `immich_job_requests` | `id`, `created_at`, `name`, `asset_ids_json`, `mode`, `immich_version`, `outcome`, `detail` |
 | `orientation_schedule` | `id` (always 1), `watermark` (the newest asset creation time covered, in UTC, stored only after a tick that ran with no step failed), `updated_at` |
@@ -3156,7 +3303,7 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only.
 | Route | Answer |
 | --- | --- |
 | `POST /api/orientation/clip`, `GET /api/orientation/clip`, `POST /api/orientation/clip/stop` | Start, read, and stop the CLIP scan, as section 14, CLIP Detector, State and routes, states |
-| `GET /api/orientation/suspects?source=&status=&faces=&limit=&offset=` | `{total, counts, suspects}`, each suspect with its asset's size, edits in order, edit fingerprint, face count from `asset_face`, source, pair, proposed turn, confidence, and status. `paired` says whether either copy's row links a pair, and `proposal_current` whether the live edits are those the proposed turn was computed against. The status includes `fixed` and `partner fixed`. A suspect showing `fixed` also has `undo`: its fix's change id. Any other suspect has `undo` `null`. `source` is `duplicates`, `clip`, `import`, `search`, or `flag`, `status` is one of the four statuses, and `faces` is `any` (the default), `at-most-one`, or `none`. `limit` is 1 to 500 with a default of 100. Suspects sort by source in that order, then by confidence descending with none last. `counts` holds each source's and each status's count over the whole queue. Only rows whose asset the owner-scoped read still admits are listed or counted, so a trashed photo leaves the grid until it is restored |
+| `GET /api/orientation/suspects?source=&status=&faces=&limit=&offset=` | `{total, counts, suspects}`, each suspect with its asset's size, edits in order, edit fingerprint, face count from `asset_face`, source, pair, proposed turn, confidence, and status. `paired` says whether either copy's row links a pair, and `proposal_current` whether the live edits are those the proposed turn was computed against. The status includes `fixed` and `partner fixed`. A suspect showing `fixed` also has `undo`: its fix's change id. Any other suspect has `undo` `null`. `dismiss_answer` is `upright` or `unclear` on a dismissed suspect whose record holds an answer, and `null` otherwise. `source` is `duplicates`, `clip`, `import`, `search`, or `flag`, `status` is one of the four statuses, and `faces` is `any` (the default), `at-most-one`, or `none`. `limit` is 1 to 500 with a default of 100. Suspects sort by source in that order, then by confidence descending with none last. `counts` holds each source's and each status's count over the whole queue. Only rows whose asset the owner-scoped read still admits are listed or counted, so a trashed photo leaves the grid until it is restored |
 | `POST /api/orientation/scan` | `{source: "duplicates"}` runs the duplicate scan and answers `{pairs, added, updated, kept, unscored, error}`. 409 while a scan runs |
 | `POST /api/orientation/search` | `{prompt, limit}` runs a smart search and answers `{results, rejected, added, updated, kept}`. A 400 from Immich answers 502 with its reason |
 | `GET /api/orientation/schedule` | `{interval_hours, next_run_at, running, last}`. `next_run_at` is `null` when the interval is 0, and `last` is `null` before any tick. Otherwise `last` is `{started_at, finished_at, outcome, reason, busy_check, steps}`, with `outcome` one of `ran`, `skipped`, or `failed`. `steps` is `{duplicates, search, clip}` for a tick that ran. It is `{}` for a skipped tick. A tick failed by a duplicate scan, search, database read, or Immich error holds each step and search preset that finished. The `clip` step never fails a tick. Any other failure holds `{}`. `duplicates` is the scan's answer or `{skipped: reason}`. `search` lists `{prompt, results, rejected, added, updated, kept}` for each preset. `clip` is the CLIP scan's state document or `{skipped: reason}`. Times are ISO 8601 in UTC. It answers while the tab is unconfigured |
@@ -3166,7 +3313,7 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only.
 | `POST /api/orientation/turns` | `{asset_id, turn, edits_fingerprint}` accepts a turn and answers `{asset_id, turn}`. It replaces the asset's earlier turn. The same turn again keeps its place, and one a bulk accept took becomes the user's own. 409 where the suspect no longer shows pending or the photo's edits have another fingerprint |
 | `POST /api/orientation/turns/bulk` | `{items}`, each an accept's body, replaces the turns an earlier bulk accept took and answers as `GET /api/orientation/turns` does. `items` may be empty. It passes over an asset the user accepted a turn on, and one an accept would refuse |
 | `POST /api/orientation/turns/remove` | `{asset_ids}` deletes each asset's accepted turn and answers `{removed}`, their number |
-| `POST /api/orientation/dismiss` | `{asset_ids}` dismisses suspects, deletes their accepted turns, and answers `{changed, skipped}`, each skipped id with the status it shows, `null` where it is not queued |
+| `POST /api/orientation/dismiss` | `{asset_ids, answer}` dismisses suspects and deletes their accepted turns. `answer` is `upright` (the default) or `unclear`. It answers `{changed, skipped}`, each skipped id with the status it shows, `null` where it is not queued |
 | `POST /api/orientation/restore` | `{asset_ids}` returns dismissed suspects to pending, with the same answer as dismiss |
 | `POST /api/orientation/unpair` | `{asset_ids}` clears the pair link on both rows of each asset's pair, with any turn the duplicate scan proposed, and answers `{changed, skipped}`. A skipped id had no link |
 | `POST /api/orientation/apply` | `{items: [{asset_id, turn, edits_fingerprint}]}` starts an apply run and answers 202 with its state document. 422 where a turn is not stored as accepted. 403 for a live run on an untested version, 409 while any run is active |
@@ -3333,7 +3480,7 @@ So a pair's place in a round does not tell its stratum, though a round's earlier
 The queue answers ids and recorded sizes only.
 An engine's verdict, score, source, and stratum reach the browser only after the answer, so the answer is the user's own.
 An answer keeps its own copy of the pair's sizes and verdicts, so it outlives an engine change.
-Answering again replaces it.
+Answering again replaces it, and the decision record keeps the earlier answer (section 5).
 A skip answers no verdicts and no category, so a pair skipped and answered later is still blind.
 Changing a stored same or different to another answer marks it revised, and it stays revised.
 A revised answer was not given blind, so the export leaves it out and the progress document counts it.
@@ -3400,7 +3547,7 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only, and al
 | `POST /api/duplicates/find` | `{}` starts a search and answers 202 with that document. 409 while one runs |
 | `POST /api/duplicates/stop` | `{}` asks the search to stop and answers the document. 409 where none runs |
 | `GET /api/duplicates/queue?limit=` | `{pairs}`, each `{first, second, first_size, second_size}`, `limit` 1 to 200 with a default of 20 |
-| `POST /api/duplicates/answers` | `{first, second, answer}` stores the answer and answers `{first, second, answer, category, verdicts}`, `category` and `verdicts` `null` for a skip. 404 for a pair the tool did not propose |
+| `POST /api/duplicates/answers` | `{first, second, answer}` stores the answer, records it (section 5, Decision Record), and answers `{first, second, answer, category, verdicts}`, `category` and `verdicts` `null` for a skip. It takes the `ImmichMerge-Client` header. 404 for a pair the tool did not propose. Storing nothing, 503 while the database, Immich, or the key is not set, and 502 where the photos cannot be read |
 | `GET /api/duplicates/export` | A JSON Lines attachment of `{first, second, category}` for every answered pair but a skipped or revised one |
 
 ## 16. Pipeline

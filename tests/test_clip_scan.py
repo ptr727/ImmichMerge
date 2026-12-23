@@ -18,7 +18,7 @@ from PIL import Image
 from stub_immich import StubAsset, StubImmich
 
 from immich_merge import clip_scan, orientation, postgres_source, state
-from immich_merge.clip_scan import ClipEnvironment, ClipScan, ScanHandle
+from immich_merge.clip_scan import STAGE1_THRESHOLD, ClipEnvironment, ClipScan, ScanHandle
 from immich_merge.immich_client import (
     ImageBytes,
     ImmichClient,
@@ -219,6 +219,17 @@ def test_a_scan_proposes_the_turn_and_writes_each_check_with_its_proposal(librar
     assert all(row[0] == "clip" and row[2] is not None and 0 < row[2] <= 1 for row in rows.values())
     listed = library.queue.page("clip", "pending", "any", 10, 0)["suspects"]
     assert [entry["proposal_current"] for entry in listed] == [True, True, True]
+    library.queue.dismiss([asset_id(5)])
+    (record,), _ = state.list_decisions(library.config_dir, 0, 10)
+    detector = record["detail"]["proposed"]["detector"]
+    assert detector.pop("classifier_id") > 0
+    assert detector == {
+        "name": "clip",
+        "model": "ViT-Test__synthetic",
+        "version": document["classifier"]["version"],
+        "holdout_accuracy": document["classifier"]["holdout_accuracy"],
+        "threshold": STAGE1_THRESHOLD,
+    }
     checks = library.checks()
     assert set(rows) <= set(checks)
     assert all(checks[asset] == (row[1], row[2]) for asset, row in rows.items())

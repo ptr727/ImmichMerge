@@ -36,6 +36,7 @@ from immich_merge.immich_schema import (
     DUPLICATE_IMAGES_SQL,
     ORIENTATION_ASSETS_SQL,
     ORIENTATION_NEWEST_SQL,
+    PHOTOS_SQL,
     connect_read_only,
 )
 from immich_merge.media import CLOCKWISE
@@ -44,7 +45,17 @@ from immich_merge.postgres_source import (
     OwnerLookupError,
     read_edit_lists,
 )
-from immich_merge.state import EditChange, NewChange, Proposal, Suspect, TurnItem
+from immich_merge.state import (
+    Client,
+    DismissAnswer,
+    EditChange,
+    NewChange,
+    Photo,
+    Proposal,
+    Seen,
+    Suspect,
+    TurnItem,
+)
 from immich_merge.tested_versions import write_refusal
 
 Source = Literal["duplicates", "clip", "import", "search", "flag"]
@@ -121,6 +132,22 @@ class DuplicateImage:
     duplicate_id: str
 
 
+def photo_identity(sha1: str | None, orientation: str | None, width: int | None, height: int | None) -> Photo:
+    """The identity a record holds, from the columns of `PHOTOS_SQL`.
+
+    The EXIF orientation is 1 to 8, and a missing tag is 1, since both display alike.
+    It is None for any other value, and for a photo with no size.
+    """
+    width, height = width if width and width > 0 else None, height if height and height > 0 else None
+    turned: int | None = None
+    if width is not None and height is not None:
+        if not orientation:
+            turned = 1
+        elif orientation in ("1", "2", "3", "4", "5", "6", "7", "8"):
+            turned = int(orientation)
+    return Photo(sha1, turned, width, height)
+
+
 class SuspectSession(Protocol):
     """The owner-scoped reads of one database session."""
 
@@ -146,6 +173,10 @@ class SuspectSession(Protocol):
 
     def faces(self, asset_ids: Sequence[str]) -> dict[str, list[AssetFace]]:
         """The faces that are not deleted of each asset that has any, with their stored image sizes."""
+        ...
+
+    def photos(self, asset_ids: Sequence[str]) -> dict[str, Photo]:
+        """What identifies each asset's original file."""
         ...
 
 
@@ -231,6 +262,10 @@ class _PostgresSession:
         for asset_id, face_id, named in self._conn.execute(ASSET_FACES_SQL, (self._owner, list(asset_ids))).fetchall():
             found.setdefault(str(asset_id), []).append(AssetFace(str(face_id), bool(named)))
         return found
+
+    def photos(self, asset_ids: Sequence[str]) -> dict[str, Photo]:
+        rows = self._conn.execute(PHOTOS_SQL, (self._owner, list(asset_ids))).fetchall()
+        return {str(row[0]): photo_identity(row[1], row[2], row[3], row[4]) for row in rows}
 
 
 def resolve_owner_id(resolve: Callable[[], str]) -> str:
@@ -480,6 +515,19 @@ class EditWork:
     detection: list[bool | None] = field(default_factory=lambda: [])
 
 
+@dataclass(frozen=True)
+class _JudgedTurns:
+    """The stored turns as one read judges them.
+
+    `held` answers each current one, `stale` lists those out of date, and `admits` says whether the read admits the
+    photo of any.
+    """
+
+    held: list[dict[str, Any]]
+    stale: list[state.AcceptedTurn]
+    admits: bool
+
+
 class Orientation:
     """The tab's routes' work: the listing, the four sources, dismiss and restore, the runs, and the face phase."""
 
@@ -557,6 +605,8 @@ class Orientation:
             if faces == "any" and ids:
                 face_counts = session.face_counts(ids)
             undo = self._undo_offers([asset_id for asset_id in ids if shown[asset_id] == "fixed"], edits)
+            dismissed = [asset_id for asset_id in ids if shown[asset_id] == "dismissed"]
+            answered = state.dismiss_answers(self._config_dir, dismissed)
         return {
             "total": len(chosen),
             "counts": counts,
@@ -565,6 +615,7 @@ class Orientation:
                     **_suspect_json(row, admitted[row.asset_id], edits.get(row.asset_id, []), face_counts, shown),
                     "paired": row.asset_id in partners,
                     "undo": undo.get(row.asset_id),
+                    "dismiss_answer": answered.get(row.asset_id),
                 }
                 for row in window
             ],
@@ -574,13 +625,21 @@ class Orientation:
         """The accepted turns in the order they were accepted, each with its suspect as a listing answers it.
 
         A turn whose suspect no longer shows pending, or whose photo has other edits now, is deleted rather than
-        answered. The turns are read before the photos, so one accepted meanwhile is never judged by an older read.
+        answered. The turns are read before the photos, and one accepted since, the same turn again included, is never
+        deleted by this read.
         Where the read admits none of their photos, it answers none and deletes none.
         Another API key or a restored database is likelier than every photo leaving at once.
         """
+        judged = self._judge()
+        if judged.admits and judged.stale:
+            state.drop_turns(self._config_dir, judged.stale)
+        return {"turns": judged.held}
+
+    def _judge(self) -> _JudgedTurns:
+        """Read the stored turns and judge each as current or out of date, deleting none."""
         stored = state.accepted_turns(self._config_dir)
         if not stored:
-            return {"turns": []}
+            return _JudgedTurns([], [], False)
         wanted = {turn.asset_id for turn in stored}
         rows = state.suspects(self._config_dir)
         partners = pair_partners(rows)
@@ -588,73 +647,68 @@ class Orientation:
         with self._reads.open() as session:
             admitted, shown = self._shown(session, list(by_id.values()), partners)
             if not admitted:
-                return {"turns": []}
+                return _JudgedTurns([], stored, False)
             ids = sorted(admitted)
             edits = session.edits(ids)
             face_counts = session.face_counts(ids)
         held: list[dict[str, Any]] = []
-        stale: list[int] = []
+        stale: list[state.AcceptedTurn] = []
         for turn in stored:
             live = edits.get(turn.asset_id, [])
             if shown.get(turn.asset_id) != "pending" or edits_fingerprint(live) != turn.edits_fingerprint:
-                stale.append(turn.id)
+                stale.append(turn)
                 continue
             row = by_id[turn.asset_id]
             suspect = {
                 **_suspect_json(row, admitted[row.asset_id], live, face_counts, shown),
                 "paired": row.asset_id in partners,
                 "undo": None,
+                "dismiss_answer": None,
             }
             held.append({"turn": turn.turn, "bulk": turn.bulk, "suspect": suspect})
-        if stale:
-            state.drop_turns(self._config_dir, stale)
-        return {"turns": held}
+        return _JudgedTurns(held, stale, True)
 
-    def accept(self, asset_id: str, turn: int, fingerprint: str) -> dict[str, Any]:
+    def accept(self, asset_id: str, turn: int, fingerprint: str, client: Client = "script") -> dict[str, Any]:
         """Store the turn the user accepted, unless its suspect or its edits moved on since the card showed them."""
         (canonical,) = _check_ids([asset_id])
         item = TurnItem(canonical, turn, fingerprint)
-        if not self._open_items([item], state.pair_rows(self._config_dir, canonical)) or not state.accept_turn(
-            self._config_dir, item
-        ):
+        taken, seen = self._open_items([item], state.pair_rows(self._config_dir, canonical))
+        if not taken or not state.accept_turn(self._config_dir, item, client, seen):
             raise SuspectError(
                 409, "The photo no longer shows pending with the edits its card showed. Refresh to see it as it is."
             )
         return {"asset_id": canonical, "turn": turn}
 
-    def accept_bulk(self, items: Sequence[tuple[str, int, str]]) -> dict[str, Any]:
+    def accept_bulk(self, items: Sequence[tuple[str, int, str]], client: Client = "script") -> dict[str, Any]:
         """Replace the turns an earlier bulk accept took with these, and answer every accepted turn.
 
         It passes over an asset the user accepted a turn on, and one whose suspect or edits moved on meanwhile.
         With none to store, it keeps the earlier ones where `turns` would keep them, the read admitting no photo.
         """
         turns = _turn_items(items)
-        taken = self._open_items(turns, state.suspects(self._config_dir)) if turns else []
-        if taken or self._admits_a_turn():
-            state.replace_bulk_turns(self._config_dir, taken)
+        taken, seen = self._open_items(turns, state.suspects(self._config_dir)) if turns else ([], {})
+        judged = self._judge()
+        if taken or judged.admits:
+            state.replace_bulk_turns(self._config_dir, taken, client, seen, turns, judged.stale)
         return self.turns()
 
-    def _admits_a_turn(self) -> bool:
-        """Whether the owner-scoped read admits the photo of any stored turn."""
-        ids = [turn.asset_id for turn in state.accepted_turns(self._config_dir)]
-        if not ids:
-            return False
-        with self._reads.open() as session:
-            return bool(session.admitted(ids))
-
-    def _open_items(self, items: Sequence[TurnItem], rows: Sequence[Suspect]) -> list[TurnItem]:
-        """The items whose suspect shows pending and whose photo has the edits the item names."""
+    def _open_items(self, items: Sequence[TurnItem], rows: Sequence[Suspect]) -> tuple[list[TurnItem], dict[str, Seen]]:
+        """The items whose suspect shows pending and whose photo has the edits the item names, and their photos."""
         wanted = {item.asset_id for item in items}
         with self._reads.open() as session:
             _, shown = self._shown(session, [row for row in rows if row.asset_id in wanted], pair_partners(rows))
             ids = sorted(asset_id for asset_id, status in shown.items() if status == "pending")
-            edits = session.edits(ids) if ids else {}
-        live = {asset_id: edits_fingerprint(edits.get(asset_id, [])) for asset_id in ids}
-        return [item for item in items if live.get(item.asset_id) == item.edits_fingerprint]
+            seen = _seen(session, ids)
+        taken = [
+            item
+            for item in items
+            if item.asset_id in seen and seen[item.asset_id].edits_fingerprint == item.edits_fingerprint
+        ]
+        return taken, seen
 
-    def remove_turns(self, asset_ids: Sequence[str]) -> dict[str, int]:
+    def remove_turns(self, asset_ids: Sequence[str], client: Client = "script") -> dict[str, int]:
         """Delete each asset's accepted turn."""
-        return {"removed": state.remove_turns(self._config_dir, _check_ids(asset_ids))}
+        return {"removed": state.remove_turns(self._config_dir, _check_ids(asset_ids), client)}
 
     def _undo_offers(self, fixed: list[str], edits: Mapping[str, Edits]) -> dict[str, dict[str, Any]]:
         """Each fixed asset's fix, which the card offers to undo."""
@@ -1207,7 +1261,9 @@ class Orientation:
         with self._reads.open() as session:
             admitted = session.admitted(ids) if ids else {}
             fixed = self._fixed(session, set(admitted))
-        proposals = [Proposal(asset_id, "search") for asset_id in ids if asset_id in admitted]
+        # A prompt can hold a person's name, so the record keeps only a built-in one.
+        detector = {"name": "search", "prompt": prompt if prompt in SEARCH_PRESETS else "custom"}
+        proposals = [Proposal(asset_id, "search", detector=detector) for asset_id in ids if asset_id in admitted]
         counts = state.add_suspects(self._config_dir, proposals, fixed, mark)
         return {
             "results": len(found),
@@ -1217,28 +1273,37 @@ class Orientation:
             "kept": counts.kept,
         }
 
-    def flag(self, asset_id: str) -> dict[str, Any]:
+    def flag(self, asset_id: str, client: Client = "script") -> dict[str, Any]:
         """Queue the asset as the user flagged it from the workbench, with no proposed turn."""
         (canonical,) = _check_ids([asset_id])
         with self._reads.open() as session:
             admitted = session.admitted([canonical])
+            seen = _seen(session, [canonical] if canonical in admitted else [])
         if canonical not in admitted:
             raise SuspectError(422, f"{canonical} is {NOT_ADMITTED}")
-        added = state.flag_suspect(self._config_dir, canonical, "flag")
+        added = state.flag_suspect(self._config_dir, canonical, "flag", client, seen.get(canonical))
         return {"asset_id": canonical, "added": added}
 
-    def dismiss(self, asset_ids: Sequence[str]) -> dict[str, Any]:
-        """Dismiss each suspect showing `pending`."""
-        return self._set_status(asset_ids, "dismissed")
+    def dismiss(
+        self, asset_ids: Sequence[str], answer: DismissAnswer = "upright", client: Client = "script"
+    ) -> dict[str, Any]:
+        """Dismiss each suspect showing `pending`, recording what the user says of the photo."""
+        return self._set_status(asset_ids, "dismissed", client, answer)
 
-    def restore(self, asset_ids: Sequence[str]) -> dict[str, Any]:
+    def restore(self, asset_ids: Sequence[str], client: Client = "script") -> dict[str, Any]:
         """Return each suspect showing `dismissed` to `pending`.
 
         Dismiss and restore act only on a suspect showing either, never on one showing `fixed` or `partner fixed`.
         """
-        return self._set_status(asset_ids, "pending")
+        return self._set_status(asset_ids, "pending", client)
 
-    def _set_status(self, asset_ids: Sequence[str], target: Literal["pending", "dismissed"]) -> dict[str, Any]:
+    def _set_status(
+        self,
+        asset_ids: Sequence[str],
+        target: Literal["pending", "dismissed"],
+        client: Client,
+        answer: DismissAnswer = "upright",
+    ) -> dict[str, Any]:
         ids = list(dict.fromkeys(_check_ids(asset_ids)))
         mark = state.change_mark(self._config_dir)
         rows = state.suspects(self._config_dir)
@@ -1247,10 +1312,20 @@ class Orientation:
         wanted = {asset_id for asset_id in ids if asset_id in by_id}
         with self._reads.open() as session:
             fixed = self._fixed(session, wanted | {p for asset_id in wanted for p in partners.get(asset_id, ())})
+            seen = _seen(session, sorted(wanted)) if target == "dismissed" else {}
         shown = {asset_id: shown_status(by_id[asset_id], fixed, partners) for asset_id in wanted}
         blocked = {asset_id for asset_id, status in shown.items() if status not in ("pending", "dismissed")}
         changed = state.set_suspect_status(
-            self._config_dir, [asset_id for asset_id in ids if asset_id in wanted], target, blocked, partners, mark
+            self._config_dir,
+            [asset_id for asset_id in ids if asset_id in wanted],
+            target,
+            blocked,
+            partners,
+            mark,
+            client,
+            seen,
+            answer,
+            len(ids) > 1,
         )
         moved = set(changed)
         return {
@@ -1259,6 +1334,19 @@ class Orientation:
                 {"asset_id": asset_id, "status": shown.get(asset_id)} for asset_id in ids if asset_id not in moved
             ],
         }
+
+
+def _seen(session: SuspectSession, asset_ids: Sequence[str]) -> dict[str, Seen]:
+    """The identity and live edits of each asset the read finds, as a record of a decision about it holds them."""
+    if not asset_ids:
+        return {}
+    edits = session.edits(asset_ids)
+    photos = session.photos(asset_ids)
+    return {
+        asset_id: Seen(photos[asset_id], edits.get(asset_id, []), edits_fingerprint(edits.get(asset_id, [])))
+        for asset_id in asset_ids
+        if asset_id in photos
+    }
 
 
 def _takes_turn(row: Suspect | None, asset_id: str, fixed: set[str]) -> bool:
@@ -1274,12 +1362,16 @@ def _pair_proposals(first: str, second: str, scored: tuple[int, float] | None) -
     Turning both thumbnails together changes no difference, so the second copy's turn is the first's opposite with
     the same confidence.
     """
+    detector = {"name": "duplicates"}
     if scored is None:
-        return [Proposal(first, "duplicates", second), Proposal(second, "duplicates", first)]
+        return [
+            Proposal(first, "duplicates", second, detector=detector),
+            Proposal(second, "duplicates", first, detector=detector),
+        ]
     turn, confidence = scored
     return [
-        Proposal(first, "duplicates", second, turn, confidence),
-        Proposal(second, "duplicates", first, 360 - turn, confidence),
+        Proposal(first, "duplicates", second, turn, confidence, detector=detector),
+        Proposal(second, "duplicates", first, 360 - turn, confidence, detector=detector),
     ]
 
 

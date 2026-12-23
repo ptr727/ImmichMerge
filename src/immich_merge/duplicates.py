@@ -4,6 +4,7 @@ A search is a background thread with a stop flag, its own lock, and a progress d
 It takes pairs from Immich's duplicate groups and from CLIP neighbors, and has every engine judge each one.
 It reads Immich's database and previews and writes nothing to Immich, so it takes no merge gate and no dry run.
 The queue never shows what the engines said, so an answer is the user's own.
+Each answer is kept in the decision record (ARCHITECTURE.md section 5).
 """
 
 import hashlib
@@ -52,7 +53,7 @@ from immich_merge.immich_schema import SMART_SEARCH_GRANTED, SMART_SEARCH_MISSIN
 from immich_merge.media import decode_rgb
 from immich_merge.orientation import DuplicateImage, ReadFailedError, SuspectError, SuspectReads
 from immich_merge.postgres_source import EmbeddingChunk
-from immich_merge.state import DuplicateAnswer, DuplicatePair
+from immich_merge.state import Client, DuplicateAnswer, DuplicateChoice, DuplicatePair
 
 ANSWER_SKIP = "skip"
 ANSWERS = (ANSWER_SAME, ANSWER_DIFFERENT, ANSWER_SKIP)
@@ -274,6 +275,7 @@ class Duplicates:
     """The search, one at a time and in the background, with the queue and the answers it feeds.
 
     `environment` is None while the database, Immich, or the key is not set, and `unconfigured` then says which.
+    `photos` identifies the original file of each asset for the decision record, and raises where its read fails.
     """
 
     def __init__(
@@ -282,11 +284,14 @@ class Duplicates:
         environment: DuplicateEnvironment | None,
         unconfigured: str,
         engines: Mapping[str, PairEngine] = ENGINES,
+        *,
+        photos: Callable[[Sequence[str]], Mapping[str, state.Photo]],
     ) -> None:
         self._config_dir = config_dir
         self._environment = environment
         self._unconfigured = unconfigured
         self._engines = engines
+        self._photos = photos
         self._lock = threading.Lock()
         self._guard = threading.Lock()
         self._stop = threading.Event()
@@ -380,16 +385,19 @@ class Duplicates:
             for pair in pairs[:limit]
         ]
 
-    def answer(self, one: str, other: str, answer: str) -> dict[str, Any]:
+    def answer(self, one: str, other: str, answer: DuplicateChoice, client: Client = "script") -> dict[str, Any]:
         """Store an answer, then say what the engines made of the pair and which category it is.
 
         A skip says neither, so a pair skipped and answered later is still answered blind.
+        While unconfigured it raises `SuspectError` with 503 and stores nothing, as no record could identify the files.
         """
         try:
             key = pair_key(check_uuid(one, "an asset id"), check_uuid(other, "an asset id"))
         except ValueError as error:
             raise SuspectError(422, str(error)) from error
-        pair = state.answer_duplicate_pair(self._config_dir, *key, answer)
+        if self._environment is None:
+            raise SuspectError(503, self._unconfigured)
+        pair = state.answer_duplicate_pair(self._config_dir, *key, answer, client, self._photos(key))
         if pair is None:
             raise SuspectError(404, "That pair is not one the tool proposed")
         return {

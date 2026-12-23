@@ -9,7 +9,7 @@ The face detection request holds the run slot while it sends, which `GET /api/me
 from collections.abc import Callable, Sequence
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from immich_merge import api_models as models
@@ -27,6 +27,12 @@ from immich_merge.orientation import (
     SuspectError,
 )
 from immich_merge.orientation_schedule import ScanSchedule
+from immich_merge.state import Client, DismissAnswer
+
+ClientHeader = Annotated[
+    Client,
+    Header(alias="ImmichMerge-Client", description="Who sends the decision, which the decision record holds."),
+]
 
 
 class _Body(BaseModel):
@@ -56,6 +62,12 @@ class AssetIdsBody(_Body):
     """The assets a dismiss, a restore, an unpair, an undo, a face detection request, or a turn's removal acts on."""
 
     asset_ids: Annotated[list[str], Field(min_length=1, max_length=ASSET_IDS_MAX)]
+
+
+class DismissBody(AssetIdsBody):
+    """The assets a dismiss acts on, and what it says of them: already the right way up, or no clear way up."""
+
+    answer: DismissAnswer = "upright"
 
 
 class TurnBody(_Body):
@@ -134,16 +146,16 @@ def build_router(orientation: Callable[[], Orientation], schedule: ScanSchedule,
         return run(lambda queue: queue.search(body.prompt.strip(), body.limit))
 
     @router.post("/flags", **answers(models.Flagged, 422, 502, 503))
-    def flag(body: FlagBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
-        return run(lambda queue: queue.flag(body.asset_id))
+    def flag(body: FlagBody, client: ClientHeader = "script") -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        return run(lambda queue: queue.flag(body.asset_id, client))
 
     @router.post("/dismiss", **answers(models.StatusChanged, 422, 502, 503))
-    def dismiss(body: AssetIdsBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
-        return run(lambda queue: queue.dismiss(body.asset_ids))
+    def dismiss(body: DismissBody, client: ClientHeader = "script") -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        return run(lambda queue: queue.dismiss(body.asset_ids, body.answer, client))
 
     @router.post("/restore", **answers(models.StatusChanged, 422, 502, 503))
-    def restore(body: AssetIdsBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
-        return run(lambda queue: queue.restore(body.asset_ids))
+    def restore(body: AssetIdsBody, client: ClientHeader = "script") -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        return run(lambda queue: queue.restore(body.asset_ids, client))
 
     @router.post("/unpair", **answers(models.Unpaired, 422, 503))
     def unpair(body: AssetIdsBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
@@ -154,16 +166,16 @@ def build_router(orientation: Callable[[], Orientation], schedule: ScanSchedule,
         return run(lambda queue: queue.turns())
 
     @router.post("/turns", **answers(models.AcceptedTurn, 409, 422, 502, 503))
-    def accept(body: TurnBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
-        return run(lambda queue: queue.accept(body.asset_id, body.turn, body.edits_fingerprint))
+    def accept(body: TurnBody, client: ClientHeader = "script") -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        return run(lambda queue: queue.accept(body.asset_id, body.turn, body.edits_fingerprint, client))
 
     @router.post("/turns/bulk", **answers(models.TurnsAnswer, 422, 502, 503))
-    def accept_bulk(body: BulkBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
-        return run(lambda queue: queue.accept_bulk(_items(body.items)))
+    def accept_bulk(body: BulkBody, client: ClientHeader = "script") -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        return run(lambda queue: queue.accept_bulk(_items(body.items), client))
 
     @router.post("/turns/remove", **answers(models.RemovedTurns, 422, 503))
-    def remove_turns(body: AssetIdsBody) -> dict[str, int]:  # pyright: ignore[reportUnusedFunction]
-        return run(lambda queue: queue.remove_turns(body.asset_ids))
+    def remove_turns(body: AssetIdsBody, client: ClientHeader = "script") -> dict[str, int]:  # pyright: ignore[reportUnusedFunction]
+        return run(lambda queue: queue.remove_turns(body.asset_ids, client))
 
     @router.post("/apply", status_code=202, **answers(models.ApplyRun, 403, 409, 422, 502, 503))
     def apply(body: ApplyBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]

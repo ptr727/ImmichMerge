@@ -821,7 +821,8 @@ class ClipScan:
             choice = choose_turn(active.classifier.predict_proba(np.stack(found.turns)))
             turn = 90 * choice.turn
             confidence = min(max(choice.confidence or 0.0, 0.0), 1.0)
-            proposal = None if turn == 0 else Proposal(asset_id, "clip", None, turn, confidence, fingerprint)
+            detector = {"name": "clip", "classifier_id": active.row_id, **active.info, "threshold": STAGE1_THRESHOLD}
+            proposal = None if turn == 0 else Proposal(asset_id, "clip", None, turn, confidence, fingerprint, detector)
             outcome = state.record_clip_check(
                 self._config_dir,
                 active.row_id,
