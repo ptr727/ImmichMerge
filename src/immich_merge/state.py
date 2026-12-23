@@ -378,6 +378,22 @@ MIGRATIONS: list[str] = [
     CREATE INDEX decisions_candidate ON decisions (json_extract(detail_json, '$.candidate_id'), id)
     WHERE kind = 'person';
     """,
+    # The duplicate answers made before this migration are taken in once, with no SHA-1.
+    # Verdicts that are not JSON are kept as text, since a migration that fails keeps the tool from starting.
+    """
+    INSERT INTO decisions (decided_at, kind, action, client, bulk, detail_json)
+    SELECT answered_at, 'duplicate', answer, 'journal', 0,
+        json_object(
+            'first', json_object('asset_id', first, 'sha1', NULL, 'width', first_width, 'height', first_height),
+            'second', json_object('asset_id', second, 'sha1', NULL, 'width', second_width, 'height', second_height),
+            'blind', json(CASE revised WHEN 0 THEN 'true' ELSE 'false' END),
+            'proposed', json_object(
+                'source', source, 'clip_score', clip_score, 'engine_key', engine_key,
+                'verdicts', CASE WHEN json_valid(verdicts_json) THEN json(verdicts_json) ELSE verdicts_json END
+            )
+        )
+    FROM duplicate_answers ORDER BY answered_at, first, second;
+    """,
 ]
 
 
@@ -829,7 +845,10 @@ Client = Literal["page", "script", "replay"]
 DismissAnswer = Literal["upright", "unclear"]
 """What a dismissal says of the photo: that it is already the right way up, or that it has no clear way up."""
 
-DecisionKind = Literal["turn", "person"]
+DuplicateChoice = Literal["same", "different", "skip"]
+"""The user's answer on a pair of photos."""
+
+DecisionKind = Literal["turn", "person", "duplicate"]
 DecisionAction = Literal[
     "accept",
     "take_back",
@@ -842,6 +861,9 @@ DecisionAction = Literal[
     "not_same",
     "undo_merge",
     "ended",
+    "same",
+    "different",
+    "skip",
 ]
 
 
@@ -2148,11 +2170,42 @@ def known_duplicate_pairs(config_dir: Path) -> set[tuple[str, str]]:
     return {(str(row[0]), str(row[1])) for row in rows}
 
 
-def answer_duplicate_pair(config_dir: Path, first: str, second: str, answer: str) -> DuplicatePair | None:
+def _duplicate_record(
+    pair: DuplicatePair,
+    answer: DecisionAction,
+    client: Client,
+    photos: Mapping[str, Photo],
+    blind: bool,
+) -> Decision:
+    sides = {
+        name: {"asset_id": asset_id, "sha1": photos.get(asset_id, Photo()).sha1, "width": size[0], "height": size[1]}
+        for name, asset_id, size in (
+            ("first", pair.first, pair.first_size),
+            ("second", pair.second, pair.second_size),
+        )
+    }
+    proposed = {
+        "source": pair.source,
+        "clip_score": pair.clip_score,
+        "engine_key": pair.engine_key,
+        "verdicts": json.loads(pair.verdicts_json),
+    }
+    return Decision("duplicate", answer, {**sides, "blind": blind, "proposed": proposed}, client, bulk=False)
+
+
+def answer_duplicate_pair(
+    config_dir: Path,
+    first: str,
+    second: str,
+    answer: DuplicateChoice,
+    client: Client = "script",
+    photos: Mapping[str, Photo] | None = None,
+) -> DuplicatePair | None:
     """Store the answer on a queued or answered pair and return that pair, or None where the pair is not known.
 
     Changing a stored same or different to another answer marks the row revised, and it stays revised.
     Such an answer showed the engines' verdicts, so the next one is not blind.
+    An answer unlike the stored one is recorded, with `photos` identifying the two files.
     """
     with closing(open_state(config_dir)) as conn:
         _begin(conn)
@@ -2177,6 +2230,8 @@ def answer_duplicate_pair(config_dir: Path, first: str, second: str, answer: str
                 f"VALUES ({_PAIR_MARKS}, ?, ?, ?)",
                 (*_pair_values(pair), answer, now(), revised),
             )
+            if held is None or held[0] != answer:
+                record_decisions(conn, [_duplicate_record(pair, answer, client, photos or {}, not revised)])
             conn.execute("COMMIT")
         except BaseException:
             conn.execute("ROLLBACK")

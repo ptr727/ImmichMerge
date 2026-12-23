@@ -882,6 +882,7 @@ def create_app(deps: Dependencies) -> FastAPI:
         if deps.orientation_reads is None or embeddings is None
         else DuplicateEnvironment(embeddings, deps.orientation_reads, immich_client),
         _unconfigured_reason(deps.env),
+        photos=original_photos,
     )
 
     app.router.lifespan_context = lambda _app: _ScheduledScans(schedule, clip, duplicates)

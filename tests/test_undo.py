@@ -3043,7 +3043,7 @@ def taken_in_again(undoer: Undoer) -> list[Doc]:
     with closing(sqlite3.connect(undoer.tmp_path / "cfg" / "state.db")) as conn:
         conn.executescript(
             "BEGIN; DELETE FROM decisions; DROP INDEX decisions_candidate;"
-            "DELETE FROM schema_version WHERE version = 12; COMMIT;"
+            "DELETE FROM schema_version WHERE version >= 12; COMMIT;"
         )
     return ends(undoer)
 
