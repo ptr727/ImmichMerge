@@ -80,6 +80,7 @@ from immich_merge.state import (
     clear_dismissals,
     config_changes,
     dismissed_for,
+    list_decisions,
     record_settings_change,
 )
 from immich_merge.tested_versions import TESTED_HIGHEST, TESTED_LOWEST, format_version, judge, write_refusal
@@ -870,6 +871,13 @@ def create_app(deps: Dependencies) -> FastAPI:
             return int(queue.page(None, "pending", "any", 0, 0)["total"])
         except ReadFailedError, psycopg.Error, sqlite3.Error:
             return None
+
+    @app.get("/api/decisions", **answers(models.DecisionsPage, 422))
+    def get_decisions(  # pyright: ignore[reportUnusedFunction]
+        after: int = Query(0, ge=0, le=2**63 - 1), limit: int = Query(500, ge=1, le=1000)
+    ) -> dict[str, Any]:
+        found, newest = list_decisions(deps.env.config_dir, after, limit)
+        return {"decisions": found, "newest": newest}
 
     @app.get("/api/pipeline", include_in_schema=False)
     def get_pipeline(work: bool = True) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]

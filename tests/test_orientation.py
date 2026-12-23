@@ -597,3 +597,59 @@ def test_a_thumbnail_that_is_not_an_image_leaves_its_pair_unscored(
 def test_the_queue_table_rejects_a_turn_that_is_not_a_quarter_turn(tmp_path: Path) -> None:
     with pytest.raises(sqlite3.IntegrityError):
         add_suspects(tmp_path, [Proposal(A, "import", None, 0, 0.5)], set(), change_mark(tmp_path))
+
+
+@pytest.mark.parametrize(
+    ("given", "kept"),
+    [
+        ((None, "6", 4000, 3000), (None, 6, 4000, 3000)),
+        (("ab", None, 4000, 3000), ("ab", 1, 4000, 3000)),
+        (("ab", "", 4000, 3000), ("ab", 1, 4000, 3000)),
+        (("ab", "9", 4000, 3000), ("ab", None, 4000, 3000)),
+        (("ab", "Horizontal", 4000, 3000), ("ab", None, 4000, 3000)),
+        (("ab", "6", None, None), ("ab", None, None, None)),
+        (("ab", None, 0, 3000), ("ab", None, None, 3000)),
+    ],
+)
+def test_a_photos_identity_keeps_only_an_orientation_and_a_size_it_can_trust(
+    given: tuple[str | None, str | None, int | None, int | None],
+    kept: tuple[str | None, int | None, int | None, int | None],
+) -> None:
+    assert orientation.photo_identity(*given) == state.Photo(*kept)
+
+
+@pytest.mark.parametrize(
+    ("prompt", "stored"),
+    [(orientation.SEARCH_PRESETS[0], orientation.SEARCH_PRESETS[0]), ("a person at a lake", "custom")],
+)
+def test_a_search_result_names_only_a_built_in_prompt_as_its_detector(tmp_path: Path, prompt: str, stored: str) -> None:
+    stub = make_stub({A: StubAsset()})
+    stub.smart_results = [A]
+    queue = make_queue(tmp_path, stub)
+    queue.search(prompt, 5)
+    queue.dismiss([A])
+    (record,), _ = state.list_decisions(tmp_path, 0, 10)
+    assert record["detail"]["proposed"] == {
+        "source": "search",
+        "turn": None,
+        "confidence": None,
+        "edits_fingerprint": None,
+        "detector": {"name": "search", "prompt": stored},
+    }
+
+
+def test_a_row_takes_the_detector_of_the_turn_it_takes_and_a_live_change_clears_it(tmp_path: Path) -> None:
+    def detector() -> Any:
+        stored = rows(tmp_path)[A].detector_json
+        return None if stored is None else json.loads(stored)["name"]
+
+    def add(proposal: Proposal) -> None:
+        add_suspects(tmp_path, [proposal], set(), change_mark(tmp_path))
+
+    add(Proposal(A, "search", detector={"name": "search"}))
+    add(Proposal(A, "duplicates", B, detector={"name": "duplicates"}))
+    assert detector() == "search"
+    add(Proposal(A, "clip", None, 90, 0.9, "f", {"name": "clip"}))
+    assert detector() == "clip"
+    state.journal_change(tmp_path, NewChange(None, A, "live", [], ROTATE_90, "x", [], "sent"), clear_proposal=True)
+    assert detector() is None

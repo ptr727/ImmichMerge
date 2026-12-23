@@ -48,6 +48,8 @@ REQUIRED: dict[str, list[str]] = {
         "originalFileName",
         "duplicateId",
         "createdAt",
+        "checksum",
+        "checksumAlgorithm",
     ],
     "asset_edit": ["assetId", "action", "parameters", "sequence"],
     "asset_exif": ["assetId", "exifImageWidth", "exifImageHeight", "orientation"],
@@ -168,6 +170,18 @@ DUPLICATE_IMAGES_SQL: LiteralString = (
     + ', asset."duplicateId"::text '
     + _ORIENTATION_IMAGES
     + ' AND asset."duplicateId" IS NOT NULL ORDER BY asset."duplicateId", asset.id'
+)
+
+# What identifies the original file of each of the owner's given assets, for the record of a decision.
+# The SHA-1 is null where Immich holds another hash, as it does for an external library's file, hashing its path.
+# The EXIF size is the original's, before its EXIF orientation.
+# The parameters are the owner and the asset ids.
+PHOTOS_SQL: LiteralString = (
+    "SELECT asset.id::text, "
+    "CASE WHEN asset.\"checksumAlgorithm\" = 'sha1' THEN encode(asset.checksum, 'hex') END, "
+    'asset_exif.orientation, asset_exif."exifImageWidth", asset_exif."exifImageHeight" '
+    'FROM asset LEFT JOIN asset_exif ON asset_exif."assetId" = asset.id '
+    'WHERE asset."ownerId" = %s AND asset.id = ANY(%s::uuid[])'
 )
 
 # The edit list of each of the owner's given assets, in Immich's sequence order, which is the order it applies them.

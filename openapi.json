@@ -801,6 +801,133 @@
                 "title": "DatabaseInfo",
                 "type": "object"
             },
+            "Decision": {
+                "description": "One recorded review decision, or with no `client` its outcome for one photo.\n\n`kind`, `action`, and the fields of `detail` are listed in ARCHITECTURE.md section 5, Decision Record.",
+                "properties": {
+                    "action": {
+                        "title": "Action",
+                        "type": "string"
+                    },
+                    "app_version": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "App Version"
+                    },
+                    "bulk": {
+                        "anyOf": [
+                            {
+                                "type": "boolean"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Bulk"
+                    },
+                    "client": {
+                        "anyOf": [
+                            {
+                                "enum": [
+                                    "page",
+                                    "script",
+                                    "replay",
+                                    "journal"
+                                ],
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Client"
+                    },
+                    "decided_at": {
+                        "title": "Decided At",
+                        "type": "string"
+                    },
+                    "detail": {
+                        "additionalProperties": true,
+                        "title": "Detail",
+                        "type": "object"
+                    },
+                    "id": {
+                        "title": "Id",
+                        "type": "integer"
+                    },
+                    "kind": {
+                        "title": "Kind",
+                        "type": "string"
+                    },
+                    "mode": {
+                        "anyOf": [
+                            {
+                                "enum": [
+                                    "live",
+                                    "dry_run"
+                                ],
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Mode"
+                    },
+                    "run_id": {
+                        "anyOf": [
+                            {
+                                "type": "integer"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Run Id"
+                    }
+                },
+                "required": [
+                    "id",
+                    "decided_at",
+                    "kind",
+                    "action",
+                    "client",
+                    "bulk",
+                    "mode",
+                    "run_id",
+                    "app_version",
+                    "detail"
+                ],
+                "title": "Decision",
+                "type": "object"
+            },
+            "DecisionsPage": {
+                "description": "The records after the id asked for, oldest first, and the newest id of all, 0 for an empty record.",
+                "properties": {
+                    "decisions": {
+                        "items": {
+                            "$ref": "#/components/schemas/Decision"
+                        },
+                        "title": "Decisions",
+                        "type": "array"
+                    },
+                    "newest": {
+                        "title": "Newest",
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "decisions",
+                    "newest"
+                ],
+                "title": "DecisionsPage",
+                "type": "object"
+            },
             "DetectionAnswer": {
                 "description": "Whether face detection may be running in Immich, which can delete faces a merge would move.",
                 "properties": {
@@ -914,6 +1041,35 @@
                     "detail"
                 ],
                 "title": "DetectionRequest",
+                "type": "object"
+            },
+            "DismissBody": {
+                "additionalProperties": false,
+                "description": "The assets a dismiss acts on, and what it says of them: already the right way up, or no clear way up.",
+                "properties": {
+                    "answer": {
+                        "default": "upright",
+                        "enum": [
+                            "upright",
+                            "unclear"
+                        ],
+                        "title": "Answer",
+                        "type": "string"
+                    },
+                    "asset_ids": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "maxItems": 100000,
+                        "minItems": 1,
+                        "title": "Asset Ids",
+                        "type": "array"
+                    }
+                },
+                "required": [
+                    "asset_ids"
+                ],
+                "title": "DismissBody",
                 "type": "object"
             },
             "Dismissal": {
@@ -4148,7 +4304,7 @@
     },
     "info": {
         "title": "ImmichMerge",
-        "version": "1"
+        "version": "2"
     },
     "openapi": "3.1.0",
     "paths": {
@@ -4235,6 +4391,60 @@
                     }
                 },
                 "summary": "Get Candidates"
+            }
+        },
+        "/api/decisions": {
+            "get": {
+                "operationId": "get_decisions_api_decisions_get",
+                "parameters": [
+                    {
+                        "in": "query",
+                        "name": "after",
+                        "required": false,
+                        "schema": {
+                            "default": 0,
+                            "maximum": 9223372036854775807,
+                            "minimum": 0,
+                            "title": "After",
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "in": "query",
+                        "name": "limit",
+                        "required": false,
+                        "schema": {
+                            "default": 500,
+                            "maximum": 1000,
+                            "minimum": 1,
+                            "title": "Limit",
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/DecisionsPage"
+                                }
+                            }
+                        },
+                        "description": "Successful Response"
+                    },
+                    "422": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InvalidRequest"
+                                }
+                            }
+                        },
+                        "description": "Unprocessable Content"
+                    }
+                },
+                "summary": "Get Decisions"
             }
         },
         "/api/dismissals": {
@@ -5275,11 +5485,30 @@
         "/api/orientation/dismiss": {
             "post": {
                 "operationId": "dismiss_api_orientation_dismiss_post",
+                "parameters": [
+                    {
+                        "description": "Who sends the decision, which the decision record holds.",
+                        "in": "header",
+                        "name": "ImmichMerge-Client",
+                        "required": false,
+                        "schema": {
+                            "default": "script",
+                            "description": "Who sends the decision, which the decision record holds.",
+                            "enum": [
+                                "page",
+                                "script",
+                                "replay"
+                            ],
+                            "title": "Immichmerge-Client",
+                            "type": "string"
+                        }
+                    }
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
                             "schema": {
-                                "$ref": "#/components/schemas/AssetIdsBody"
+                                "$ref": "#/components/schemas/DismissBody"
                             }
                         }
                     },
@@ -5406,6 +5635,25 @@
         "/api/orientation/flags": {
             "post": {
                 "operationId": "flag_api_orientation_flags_post",
+                "parameters": [
+                    {
+                        "description": "Who sends the decision, which the decision record holds.",
+                        "in": "header",
+                        "name": "ImmichMerge-Client",
+                        "required": false,
+                        "schema": {
+                            "default": "script",
+                            "description": "Who sends the decision, which the decision record holds.",
+                            "enum": [
+                                "page",
+                                "script",
+                                "replay"
+                            ],
+                            "title": "Immichmerge-Client",
+                            "type": "string"
+                        }
+                    }
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -5546,6 +5794,25 @@
         "/api/orientation/restore": {
             "post": {
                 "operationId": "restore_api_orientation_restore_post",
+                "parameters": [
+                    {
+                        "description": "Who sends the decision, which the decision record holds.",
+                        "in": "header",
+                        "name": "ImmichMerge-Client",
+                        "required": false,
+                        "schema": {
+                            "default": "script",
+                            "description": "Who sends the decision, which the decision record holds.",
+                            "enum": [
+                                "page",
+                                "script",
+                                "replay"
+                            ],
+                            "title": "Immichmerge-Client",
+                            "type": "string"
+                        }
+                    }
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -5965,6 +6232,25 @@
             },
             "post": {
                 "operationId": "accept_api_orientation_turns_post",
+                "parameters": [
+                    {
+                        "description": "Who sends the decision, which the decision record holds.",
+                        "in": "header",
+                        "name": "ImmichMerge-Client",
+                        "required": false,
+                        "schema": {
+                            "default": "script",
+                            "description": "Who sends the decision, which the decision record holds.",
+                            "enum": [
+                                "page",
+                                "script",
+                                "replay"
+                            ],
+                            "title": "Immichmerge-Client",
+                            "type": "string"
+                        }
+                    }
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -6033,6 +6319,25 @@
         "/api/orientation/turns/bulk": {
             "post": {
                 "operationId": "accept_bulk_api_orientation_turns_bulk_post",
+                "parameters": [
+                    {
+                        "description": "Who sends the decision, which the decision record holds.",
+                        "in": "header",
+                        "name": "ImmichMerge-Client",
+                        "required": false,
+                        "schema": {
+                            "default": "script",
+                            "description": "Who sends the decision, which the decision record holds.",
+                            "enum": [
+                                "page",
+                                "script",
+                                "replay"
+                            ],
+                            "title": "Immichmerge-Client",
+                            "type": "string"
+                        }
+                    }
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -6091,6 +6396,25 @@
         "/api/orientation/turns/remove": {
             "post": {
                 "operationId": "remove_turns_api_orientation_turns_remove_post",
+                "parameters": [
+                    {
+                        "description": "Who sends the decision, which the decision record holds.",
+                        "in": "header",
+                        "name": "ImmichMerge-Client",
+                        "required": false,
+                        "schema": {
+                            "default": "script",
+                            "description": "Who sends the decision, which the decision record holds.",
+                            "enum": [
+                                "page",
+                                "script",
+                                "replay"
+                            ],
+                            "title": "Immichmerge-Client",
+                            "type": "string"
+                        }
+                    }
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {

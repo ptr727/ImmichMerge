@@ -169,6 +169,7 @@ def test_migration_three_adds_the_orientation_tables_and_the_run_kind(tmp_path: 
             "created_at",
             "updated_at",
             "proposal_fingerprint",
+            "detector_json",
         ]
         assert columns_of(conn, "asset_edit_changes") == [
             "id",
@@ -290,6 +291,7 @@ def test_the_suspect_queue_stores_only_a_pending_or_dismissed_status_and_a_quart
 
 ASSET_A = "a0000000-0000-4000-8000-000000000001"
 ASSET_B = "b0000000-0000-4000-8000-000000000002"
+ASSET_C = "c0000000-0000-4000-8000-000000000003"
 ROTATE_90 = [{"action": "rotate", "parameters": {"angle": 90}}]
 
 
@@ -675,3 +677,87 @@ def test_an_asset_with_a_change_journaled_since_the_mark_gets_no_check_even_for_
     assert record_clip_check(tmp_path, classifier, ASSET_A, 0, None, None, set(), mark) is None
     assert record_clip_check(tmp_path, classifier, ASSET_B, 0, None, None, set(), mark) is None
     assert clip_checked_ids(tmp_path, classifier) == {ASSET_B}
+
+
+def test_the_record_pages_by_id_and_names_its_newest(tmp_path: Path) -> None:
+    add_suspects(tmp_path, [Proposal(ASSET_A, "search")], set(), no_changes())
+    assert state.list_decisions(tmp_path, 0, 10) == ([], 0)
+    for turn in (90, 180, 270):
+        assert accept_turn(tmp_path, TurnItem(ASSET_A, turn, "f"))
+    found, newest = state.list_decisions(tmp_path, 0, 2)
+    assert [each["detail"]["turn"] for each in found] == [90, 180]
+    assert newest == 3
+    rest, _ = state.list_decisions(tmp_path, found[-1]["id"], 2)
+    assert [each["detail"]["turn"] for each in rest] == [270]
+    assert state.list_decisions(tmp_path, newest, 2) == ([], 3)
+
+
+def test_the_record_migration_takes_in_the_turns_made_before_it(tmp_path: Path) -> None:
+    with closing(sqlite3.connect(tmp_path / "state.db")) as conn:
+        conn.execute("CREATE TABLE schema_version (version INTEGER NOT NULL)")
+        for version, script in enumerate(MIGRATIONS[:10], start=1):
+            conn.executescript(f"BEGIN;{script}INSERT INTO schema_version (version) VALUES ({version});COMMIT;")
+        rotate = json.dumps(ROTATE_90)
+        with conn:
+            conn.execute(
+                "INSERT INTO clip_classifiers VALUES "
+                "(1, 'm', '4.0.0', 2, x'00', '{}', 2000, 0.8, '2026-01-01T00:00:00+00:00')"
+            )
+            conn.execute("INSERT INTO clip_checks VALUES (?, 1, 90, 0.99, '2026-01-01T01:00:00+00:00')", (ASSET_A,))
+            conn.execute("INSERT INTO clip_checks VALUES (?, 1, 180, 0.4, '2026-01-01T01:00:00+00:00')", (ASSET_B,))
+            for asset, source, turn, status in (
+                (ASSET_A, "clip", None, "pending"),
+                (ASSET_B, "clip", 180, "dismissed"),
+                (ASSET_C, "flag", None, "pending"),
+            ):
+                conn.execute(
+                    "INSERT INTO orientation_suspects "
+                    "(asset_id, source, proposed_turn, status, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, '2026-01-01T01:00:00+00:00', '2026-01-05T00:00:00+00:00')",
+                    (asset, source, turn, status),
+                )
+            conn.execute(
+                "INSERT INTO accepted_turns (asset_id, turn, edits_fingerprint, bulk, accepted_at) "
+                "VALUES (?, 90, 'f', 1, '2026-01-04T00:00:00+00:00')",
+                (ASSET_C,),
+            )
+            payload = json.dumps({"items": [{"asset_id": ASSET_A, "turn": 90, "edits_fingerprint": "x"}]})
+            conn.execute(
+                "INSERT INTO merge_journal (id, payload_json, outcome, mode, results_json, kind) "
+                "VALUES (1, ?, 'completed', 'live', '{}', 'apply')",
+                (payload,),
+            )
+            conn.execute(
+                "INSERT INTO merge_journal (id, payload_json, outcome, mode, results_json, kind) "
+                "VALUES (2, '{}', 'completed', 'live', '{}', 'undo')"
+            )
+            insert = (
+                "INSERT INTO asset_edit_changes (id, run_id, created_at, asset_id, mode, before_json, after_json, "
+                "outcome, undo_of) VALUES (?, ?, ?, ?, 'live', ?, ?, ?, ?)"
+            )
+            conn.execute(insert, (1, 1, "2026-01-02T00:00:00+00:00", ASSET_A, "[]", rotate, "verified", None))
+            conn.execute(insert, (2, 2, "2026-01-03T00:00:00+00:00", ASSET_A, rotate, "[]", "verified", 1))
+
+    open_state(tmp_path).close()
+    found, _ = state.list_decisions(tmp_path, 0, 100)
+
+    assert [(each["action"], each["detail"]["asset_id"], each["bulk"], each["mode"]) for each in found] == [
+        ("accept", ASSET_A, None, None),
+        ("applied", ASSET_A, None, "live"),
+        ("undone", ASSET_A, None, "live"),
+        ("accept", ASSET_C, True, None),
+        ("dismiss", ASSET_B, None, None),
+    ]
+    assert {(each["client"], each["kind"], each["app_version"]) for each in found} == {("journal", "turn", None)}
+    journaled, applied, _, waiting, dismissed = [each["detail"] for each in found]
+    assert (journaled["turn"], journaled["sha1"], journaled["edits"]) == (90, None, [])
+    assert journaled["proposed"]["detector"]["classifier_id"] == 1
+    assert applied["after"] == ROTATE_90
+    assert (waiting["turn"], waiting["proposed"]) == (90, None)
+    assert (dismissed["answer"], dismissed["proposed"]["turn"]) == (None, 180)
+    assert dismissed["proposed"]["detector"]["holdout_accuracy"] == 0.8
+    with closing(open_state(tmp_path)) as conn:
+        detectors = dict(conn.execute("SELECT asset_id, detector_json FROM orientation_suspects").fetchall())
+    assert detectors[ASSET_A] is None
+    assert json.loads(detectors[ASSET_B])["model"] == "m"
+    assert detectors[ASSET_C] is None

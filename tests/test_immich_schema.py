@@ -140,6 +140,11 @@ SQL_WORDS = frozenset(
         "md5",
         "to_regclass",
         "has_table_privilege",
+        "CASE",
+        "WHEN",
+        "THEN",
+        "END",
+        "encode",
     ]
 )
 
@@ -215,6 +220,7 @@ def test_the_orientation_tabs_columns_are_required_and_named_when_missing() -> N
         "ASSET_EDITS_SQL",
         "ASSET_FACE_COUNTS_SQL",
         "ASSET_FACES_SQL",
+        "PHOTOS_SQL",
         "SMART_SEARCH_COUNT_SQL",
         "SMART_SEARCH_SAMPLE_SQL",
         "SMART_SEARCH_COPY_SQL",
