@@ -307,6 +307,7 @@ One container, one process.
 | `workbench` | exists | The face store, its source, and the candidate engine behind one lock. It holds the load state and the reads the API serializes: people, a person's faces, an asset's faces, and candidate search. Every re-read of assignments also brings the face set up to date. |
 | `media` | exists | Face crops cut from Immich previews and the disk cache that holds them |
 | `duplicate_engines` | exists | Pure image code that judges whether two pictures are copies, behind a `PairEngine` protocol, and the category of an answered pair (section 15) |
+| `keeper_rules` | exists | Pure code that chooses which copy of a duplicate group to keep, by ordered criteria, with the reason for the choice (section 15) |
 | `duplicates` | exists | The search for likely duplicate pairs with its background thread, and the queue, answers, and export (section 15) |
 | `duplicates_api` | exists | The `/api/duplicates` router, which `api` includes (section 15) |
 | `orientation` | exists | The Orientation tab's suspect queue, its sources, its listing with the status reads, and its owner-scoped database reads. Also the apply and undo runs over asset edits, as run kinds of `merge`'s machinery and journal, and readiness (section 14) |
@@ -3030,6 +3031,65 @@ It is the mean over the overlap of each pixel's Euclidean distance over the thre
 | `resized` | The recorded sizes differ, or the Lab difference is 0.3 or more |
 | `identical` | Anything else |
 
+### Keeper Rules
+
+`keeper_rules` chooses the copy of a duplicate group to keep, from a plain record of facts per copy.
+No page or run uses it yet ([#333][issue-333], [#334][issue-334]).
+
+A `KeeperRule` is an ordered list of criteria, and each criterion breaks only the ties the one before it left.
+There are no weights, so the first criterion that tells two copies apart decides between them.
+A criterion gives each copy a sort key, and the lowest wins.
+Where a criterion compares a value, a copy whose value Immich does not hold loses to any other.
+
+| Preset | Criteria, in order |
+| --- | --- |
+| `best_quality`, the default | Full size, format, most pixels, largest file, most EXIF fields |
+| `keep_edited` | An edited copy, then as `best_quality` |
+| `keep_oldest` | Earliest capture date, then as `best_quality` |
+
+Every rule ends with the same tie-breakers, which the engine adds itself.
+They are favorite, highest rating, most albums, most tags, most faces, earliest capture date, shortest path, and lowest asset id.
+So a group always has one keeper, and the order its copies come in does not matter.
+
+**Full size.**
+A full-size copy has at least 95% of the pixels of the largest copy still competing.
+An original is not smaller than its copy, so a format counts only among the full-size copies.
+
+**Format.**
+The file's extension ranks a copy by how likely it is the original.
+A group is a camera's photo where any copy's EXIF names a camera.
+
+| Group | Rank, best first |
+| --- | --- |
+| A camera's photo | Raw, then HEIF, then JPEG and TIFF alike, then anything else |
+| Anything else, such as a screenshot | Raw, then the lossless PNG, TIFF, and BMP, then HEIF, then anything else |
+
+So an HEIC original beats the JPEG made from it, even where the JPEG is the larger file.
+
+**Edited copy.**
+An edited copy wins only with at least half the pixels of the group's largest.
+The caller says which copies are edited, and detection ([#331][issue-331]) is to supply it.
+
+**Sizes that cannot be compared.**
+The size recorded for a raw file can be that of its embedded preview.
+So a raw file passes both shares, and most pixels never tells two raw files apart.
+A copy with no recorded size passes both shares too, and then loses on most pixels.
+
+**Capture date.**
+`capture_date` is the local time where the photo was taken, as Immich's `asset."localDateTime"` holds it.
+`asset_exif."dateTimeOriginal"` does not serve, since Immich stores a time with no UTC offset there as though it were UTC.
+A copy that lost its offset would then look hours older or newer than its original.
+Dates are compared to the second, since a copy often loses the fraction.
+
+Immich fills both columns from the file's own dates where the EXIF holds none (`getDates` in `metadata.service.ts` at `v4.0.0`).
+So neither column tells a missing date, and a re-exported copy without EXIF can carry a file date there.
+The code that reads the facts has to deal with that before it fills `capture_date`.
+
+`choose_keeper` answers the keeper's id, a reason in one line, and a decision for each criterion consulted.
+A reason reads "Kept for its full size, then its format", naming each criterion that ruled a copy out.
+A decision holds the value of each copy still competing and the ids it left.
+A criterion after the one that left a single copy is not consulted.
+
 ### Queue and Answers
 
 The queue mixes four strata: the engines disagree, any is unsure, all say same, and all say different.
@@ -3185,4 +3245,6 @@ The banner reads `GET /api/pipeline?work=false`, which leaves out the orientatio
 [issue-298]: https://github.com/ptr727/ImmichMerge/issues/298
 [issue-299]: https://github.com/ptr727/ImmichMerge/issues/299
 [issue-330]: https://github.com/ptr727/ImmichMerge/issues/330
+[issue-331]: https://github.com/ptr727/ImmichMerge/issues/331
+[issue-333]: https://github.com/ptr727/ImmichMerge/issues/333
 [issue-334]: https://github.com/ptr727/ImmichMerge/issues/334
