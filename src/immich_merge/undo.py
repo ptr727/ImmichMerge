@@ -497,48 +497,32 @@ def resolve_lost(
     return replace(earlier, people=found)
 
 
-def _reached(results: dict[str, Any], later: Iterable[state.LaterMerge] = ()) -> set[str]:
+def _reached(results: dict[str, Any]) -> set[str]:
     """The ids a merge's results record as merged, or that its writes may have reached.
 
     Those are the merged, those in flight when it was interrupted, every failed person, and a face failed unverified.
-    A merge lists only people that exist and loose faces that are unassigned as it starts.
-    So a person that one of the `later` merges lists was never merged by this one, as a recreated person has a new id.
-    Nor was a loose face that one lists ever assigned by this merge, unless this merge recorded it as merged.
     """
-    merged = {entry["id"] for entry in results.get("merged", [])}
-    unsettled = {entry["id"] for entry in results.get("in_flight", [])} | {
+    done = {entry["id"] for bucket in ("merged", "in_flight") for entry in results.get(bucket, [])}
+    return done | {
         entry["id"]
         for entry in results.get("failed", [])
         if entry.get("kind") == "person" or state.is_unverified(entry)
     }
-    people: set[str] = set()
-    faces: set[str] = set()
-    for merge in later:
-        people.update(person["id"] for person in merge.payload.get("people", []))
-        faces.update(face["id"] for face in merge.payload.get("faces", []))
-    return (merged | (unsettled - faces)) - people
 
 
-def _faces_of(merge: state.LaterMerge, done: Collection[str]) -> set[str]:
-    """The faces of a merge's people and its loose faces, of those whose ids are in `done`."""
-    faces = {face["id"] for face in merge.payload.get("faces", []) if face["id"] in done}
-    for person in merge.payload.get("people", []):
-        if person["id"] in done:
-            faces.update(person.get("face_ids", []))
-    return faces
+def merged_later(merges: Iterable[state.LaterMerge], existing: Collection[str] = ()) -> frozenset[str]:
+    """The faces that later merges put on the anchor, or tried to.
 
-
-def _claimed_later(later: Sequence[state.LaterMerge], existing: Collection[str]) -> set[str]:
-    """The faces that later merges put on the anchor and that are still theirs to undo.
-
-    A merge that was undone has no claim any more, and none has one on what its own undo skips as never merged.
-    That is a person in `existing`, which is still in Immich, and whatever an even later merge found not merged.
+    A person in `existing` is still in Immich, so no merge took its faces, and they are left out.
     """
     faces: set[str] = set()
-    for index, merge in enumerate(later):
-        if not merge.undone:
-            faces |= _faces_of(merge, _reached(merge.results, later[index + 1 :]) - set(existing))
-    return faces
+    for merge in merges:
+        done = _reached(merge.results) - set(existing)
+        for person in merge.payload.get("people", []):
+            if person["id"] in done:
+                faces.update(person.get("face_ids", []))
+        faces.update(face["id"] for face in merge.payload.get("faces", []) if face["id"] in done)
+    return frozenset(faces)
 
 
 def emptied_later(merges: Iterable[state.LaterMerge]) -> frozenset[str]:
@@ -585,9 +569,7 @@ def _landed_unrecorded(
     landed: set[str] = set()
     for sent in groups:
         landed.update(sent.faces[: max((index for index, face in enumerate(sent.faces) if face in there), default=0)])
-        for merge in later:
-            if merge.journal_id > sent.run:
-                landed.update(_faces_of(merge, _reached(merge.results)).intersection(sent.faces))
+        landed.update(merged_later(merge for merge in later if merge.journal_id > sent.run).intersection(sent.faces))
     return landed
 
 
@@ -608,7 +590,6 @@ def classify(
     A loose face not recorded as merged, and unassigned now, was never assigned by the merge, so it is `not_merged`.
     Everything else in the payload is skipped as `not_merged`.
     A planned person whose id still exists was never merged.
-    Nor was one that a `later` merge lists, since it still existed when that merge began, whether or not it does now.
     Of the faces of a person that is gone, a face is restored only when the re-read shows it on the anchor now.
     Every other face is skipped with the reason the re-read gives.
     A face the re-read cannot place is never restored.
@@ -627,7 +608,7 @@ def classify(
     recorded_people: list[dict[str, Any]] = payload.get("people", [])
     recorded_faces: list[dict[str, Any]] = payload.get("faces", [])
     version = state.payload_version(payload)
-    done = _reached(results, later)
+    done = _reached(results)
     merged = {entry["id"] for entry in results.get("merged", [])}
     person_ids = [person["id"] for person in recorded_people if person["id"] in done]
     face_ids = [face for person in recorded_people if person["id"] in done for face in person.get("face_ids", [])]
@@ -639,7 +620,7 @@ def classify(
     if anchor is None:
         raise RunRefused(409, "The anchor person no longer exists in Immich, so nothing can be moved back from it")
     on_anchor = set(anchor.face_ids)
-    theirs = _claimed_later(later, view.people)
+    theirs = merged_later((merge for merge in later if not merge.undone), view.people)
 
     def skip_reason(face_id: str, *, loose: bool) -> str:
         if face_id in on_anchor:

@@ -1539,8 +1539,6 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    Everything else in the merge's payload is skipped as `not_merged`, so a second merge into the same anchor is left alone.
    Assignments are re-read, and each planned person is checked first.
    A person whose old id still exists in Immich was never merged, and is skipped with reason `not_merged`, a failed person included.
-   So is a person that a later live merge into the same anchor lists, such as one retried after it failed.
-   It still existed when that merge began, and a recreated person has a new id, so only the later merge can have merged it.
    Each face of a person that is gone is then one of these:
    - On the anchor now, so it is restored.
    - On another person or unassigned now, so it is skipped with `moved_since`.
@@ -1564,7 +1562,6 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    One that is on another person or unassigned now is `moved_since`, and one the store no longer holds is `gone`.
    A loose face the merge did not assign is `not_merged`.
    So is a loose face the merge did not record as merged that is unassigned now, such as one in flight that never went out.
-   A later merge lists only loose faces that are unassigned as it starts, so one it lists was unassigned then, and the same holds.
    The plan also records the anchor's cover as the undo finds it, before any face moves.
    An anchor that no longer exists answers 409.
 4. **The journal entry is written first.**
@@ -1766,10 +1763,11 @@ Such a person is listed as `already_restored`.
   The rest are sent again, and the report says how many.
   A face the user moved away by hand, and that such a merge then sent, counts as landed as well.
   If it is on the anchor again once that merge failed or was undone, no undo moves it, and the user reassigns it in Immich.
-  One face in flight that the user moved by hand can also hold back the whole person, with no later merge at all.
+  One such face can also hold back the whole person.
   That is so where the undo was cut off before any face landed, and Immich has since deleted the empty person.
-  The person then counts as reached, so the resume skips it with `restored_person_gone`, and its faces stay on the anchor.
-  So resume a cut-off undo before moving any of its faces by hand or merging into the same anchor.
+  The face makes that person count as reached, so the resume skips it with `restored_person_gone`.
+  All its faces then stay on the anchor, and the user reassigns them in Immich.
+  Resuming a cut-off undo before the next merge into the same anchor avoids both.
   The groups of several runs that were cut off are kept apart, since a face of one proves nothing about another.
   A face stays in doubt until a run records it or sends it again.
   So a face of that group that someone put back by hand can move again.
