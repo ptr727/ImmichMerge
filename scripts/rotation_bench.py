@@ -69,6 +69,8 @@ NEEDED_FROM_APPLIED = [0, 3, 2, 1]
 REVIEW = -1
 """The answer of two models that disagree."""
 UPRIGHT_SHARES = (0.01, 0.04, 0.08)
+PROPOSED_SHARES = (0.025, 0.015)
+"""The most upright photos given a turn, for the rows that set a confidence threshold."""
 THUMBNAIL_EDGE = 250
 THUMBNAIL_QUALITY = 80
 DEFAULT_WORKERS = 4
@@ -425,6 +427,23 @@ def matched_row(name: str, answers: Answers, sample: Sample, allowed: float) -> 
     )
 
 
+def confidence(answers: Answers) -> Answers:
+    """How much likelier one look finds its turn than upright, as the app's second stage measures it."""
+    return answers[:, 0].max(axis=1) - answers[:, 0, 0]
+
+
+def confident_row(name: str, answers: Answers, sample: Sample, allowed: float) -> str:
+    """One look that proposes a turn only above the confidence that gives at most this share of upright photos one."""
+    level, turned = answers[sample.upright], answers[~sample.upright]
+    cut = float(np.sort(confidence(level))[::-1][int(allowed * len(level))])
+    copies = [(views(level, t), 4 - t) for t in (1, 2, 3)]
+    right = [(one_look(copy) == needed) & (confidence(copy) > cut) for copy, needed in copies]
+    found = (one_look(turned) == sample.needed[~sample.upright]) & (confidence(turned) > cut)
+    return (
+        f"| {name} | {cut:.4f} | {share(confidence(level) > cut)} | {share(np.concatenate(right))} | {share(found)} |"
+    )
+
+
 def render(
     runs: dict[str, Answers],
     sample: Sample,
@@ -447,6 +466,15 @@ def render(
     out.append("| run | upright made candidates | P(upright) below | turned copies caught | needing a turn, caught |")
     out.append("| --- | --- | --- | --- | --- |")
     out += [matched_row(name, answers, sample, cut) for cut in UPRIGHT_SHARES for name, answers in runs.items()]
+    out += ["", "## One Look Above a Confidence Threshold", ""]
+    out.append("Each threshold is chosen and scored on the same photos, which flatters it.")
+    out.append("")
+    out.append(
+        "| run | confidence above | upright, turn proposed "
+        "| turned copies, right turn | needing a turn, recorded turn |"
+    )
+    out.append("| --- | --- | --- | --- | --- |")
+    out += [confident_row(name, answers, sample, cut) for cut in PROPOSED_SHARES for name, answers in runs.items()]
     methods = [method for name in runs for method in single_methods(name)]
     methods += [method for left, right in pairs for method in pair_methods(left, right)]
     if first is not None:

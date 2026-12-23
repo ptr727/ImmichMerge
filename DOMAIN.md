@@ -345,6 +345,7 @@ The limits below are a proposal, to settle on that issue before the test so that
 
 - The classifier trained on that library, with both stages.
 - RightWayUp Fast, with one look at the stored thumbnail, by OpenCV.
+  Its confidence threshold is settled before the test, with the limits.
 
 **Scope.** The test covers one library, read-only and on a copy, and the one CLIP model that library uses.
 The result names that model, since a classifier fits only the model it was trained on.
@@ -352,11 +353,14 @@ A pass does not speak for the other CLIP models, and local training stays for ea
 
 **Photos.** None of them trained the classifier.
 
-- **Upright photos** are 9,600 photos stored upright, scored as they are.
+- **Upright photos** are 7,000 photos stored upright, scored as they are.
   A person looks at each one that either method gives a turn, and one that is really sideways is left out.
+  That person does not see which method gave it the turn.
 - **Turned copies** are 3,100 of those photos, turned 90, 180, and 270 degrees on purpose.
 - **Known sideways photos** are ones a person recorded with the turn they need before the test.
-  A photo that either method finds during the test does not join them, since that would favor the method that found it.
+  The record comes from another source, such as looking through the library by hand.
+  A photo that either method found first is left out, in the test or in an earlier scan of the app.
+  It would favor the method that found it.
 
 **Measures and limits.** The difference is RightWayUp Fast minus the classifier, on the same photos.
 
@@ -390,20 +394,36 @@ The variance is at most the share of photos where only one method is right, and 
 | Measure | Assumed | Sum | Photos |
 | --- | --- | --- | --- |
 | Turned copies | No true difference, `v` = 0.118 | 10.5 * 0.118 / 0.02^2 | 3,100 |
-| Upright photos | No true difference, `v` = 0.091 | 10.5 * 0.091 / 0.01^2 | 9,600 |
+| Upright photos | No true difference, `v` = 0.066 | 10.5 * 0.066 / 0.01^2 | 7,000 |
 | Known sideways photos | 10 points better, `v` = 0.44 | 10.5 * 0.44 / 0.15^2 | 210 |
 
 - **Turned copies:** in the one library measured, the first stage lost 4.9%, and the second chose wrongly on 1.5%.
   RightWayUp Fast was wrong on 5.4% of the public ones, which adds up to 11.8%.
-- **Upright photos:** the first stage kept 4.0% in that library, so no more can be given a turn.
-  RightWayUp Fast gave 5.1% of the public ones a turn, which adds up to 9.1%.
-  If both rates held on one library, the difference would be at least 1.1 points, and this measure would not pass.
-  One way to meet the limit is a confidence threshold for the model, chosen on the public photos alone.
+- **Upright photos:** the second stage left 98.5% of them out of the queue in that library, so at most 1.5% are given a turn.
+  RightWayUp Fast gave 5.1% of the public ones a turn, which adds up to 6.6%.
 - **Known sideways photos:** no library figure exists, so this uses the public photos needing a turn.
   There only one method was right on up to 44% of them, and RightWayUp Fast was 28 to 40 points better.
   With no true difference it would take about 1,850 such photos, so a small gain can stay undecided.
 
 A library whose rates differ can need more photos, and the interval then shows it as undecided.
+
+**As recommended, RightWayUp Fast is not expected to meet the upright limit.**
+If both upright rates held on one library, the difference would be at least 3.6 points, against a limit of 1.
+Its rate would have to fall below about 2.5%, so it needs a confidence threshold, chosen on the public photos alone.
+The confidence is the probability of the chosen turn minus that of upright, as in the app's second stage.
+A photo whose confidence is not above the threshold is given no turn.
+
+| Upright photos given a turn, at most | Confidence above | Upright, turn proposed | Turned copies, right turn | Needing a turn, recorded turn proposed |
+| --- | --- | --- | --- | --- |
+| No threshold | None | 5.1% | 94.6% | 83.6% |
+| 2.5% | 0.357 | 2.5% | 92.7% | 80.5% |
+| 1.5% | 0.636 | 1.4% | 89.9% | 75.5% |
+
+- **These rows flatter the threshold**, since it was chosen and scored on the same 725 upright and 1,917 other photos.
+  They rest on 18 and 10 upright photos given a turn, so each threshold is uncertain.
+- **A threshold trades one limit for another.**
+  Local training gave at least 93.6% of the turned copies in that library the right turn.
+  The 1.5% row is at least 3.7 points below that, outside the 2-point limit, and the 2.5% row only reaches the upright limit.
 
 **Speed is a separate limit.** On an arm64 machine at one thread, 100,000 photos take at most 24 hours, or about 860 ms each, reading included.
 A slower result fails the test too.

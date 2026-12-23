@@ -279,6 +279,19 @@ def test_the_matched_row_allows_no_more_upright_photos_than_asked(bench: ModuleT
     assert (copies, turned) == ("100.0%", "100.0%")
 
 
+def test_the_confident_row_gives_a_turn_to_no_more_upright_photos_than_asked(bench: ModuleType) -> None:
+    answers = sure(*[0] * 97, 1, 1, 1, 1, 1)
+    for row, chosen in ((97, 0.5), (98, 0.6), (99, 0.9), (100, 0.55), (101, 0.95)):
+        answers[row, 0] = [0.9 - chosen, chosen, 0.05, 0.05]
+    needed = [photo(bench, "t1", 90), photo(bench, "t2", 90)]
+    sample = bench.Sample.of([*(photo(bench, f"u{i}") for i in range(100)), *needed])
+    cells = [bench.confident_row("run", answers, sample, allowed).strip("| ").split(" | ") for allowed in (0.03, 0.025)]
+    assert cells[0] == ["run", "0.0000", "3.0%", "97.0%", "100.0%"]
+    assert cells[1] == ["run", "0.1000", "2.0%", "97.0%", "100.0%"]
+    strict = bench.confident_row("run", answers, sample, 0.015).strip("| ").split(" | ")
+    assert strict == ["run", "0.3000", "1.0%", "97.0%", "50.0%"]
+
+
 def test_a_manifest_names_a_photo_by_either_id_or_as_replaced(bench: ModuleType) -> None:
     photos = [
         photo(bench, "aa", source="https://www.flickr.com/photos/someone/111"),
