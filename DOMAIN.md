@@ -201,7 +201,8 @@ The bar for shipping one was fixed before the test, so the result could not move
 | Turned photos kept by the first stage | 83.4% | 86.2% | 86.8% |
 | Upright photos kept by the first stage | 13.8% | 10.7% | 10.2% |
 
-- **No classifier ships yet.** The bar compares it with local training on a real library, and that test has not run.
+- **No such classifier ships, and the plan to ship one was dropped on 2026-12-23.** The next section gives the reason.
+  The bar compares it with local training on a real library, and that test never ran.
 - **More training photos did not help much.** On the two smaller models, 4,000 photos gained less than 1 point over 1,000.
 - **The model files matter.** One model's two published revisions gave different vectors, so a classifier has to name the revision it was trained on.
 
@@ -324,16 +325,21 @@ It gave 84% of the photos needing a turn the recorded one, against 44% to 56%.
 It proposed a turn on about the same share of upright photos.
 One file would serve every CLIP model and revision.
 
-**Do not replace local training on this evidence.**
-The test below decides that, and the maintainer decides what becomes of [issue 227][issue-227].
+**Decided on 2026-12-23:** the maintainer took this recommendation.
+Shipping classifiers trained on public photos is dropped.
+[Issue 227][issue-227] keeps its goal, a first scan without training, and its plan is now RightWayUp Fast.
+
+**This evidence alone does not replace local training.**
+The test below comes first. It is approved, and it has not run.
 
 ### A Test Before Replacing Local Training
 
 **Question:** does RightWayUp Fast match the classifier a scan trains on the user's own library?
 
-This test has not run.
-Whether to run it is the maintainer's open decision, and so is the bar proposed here.
-The bar is settled before the test, so that the result cannot move it.
+The maintainer approved this test on 2026-12-23, and it has not run.
+It is the first step of [issue 227][issue-227], it only reads, and it publishes totals only.
+The arm64 timing runs on a GitHub-hosted arm64 runner.
+The limits below are a proposal, to settle on that issue before the test so that the result cannot move them.
 
 **Methods.** Both answer the same photos, each as it would run.
 
@@ -392,6 +398,7 @@ The variance is at most the share of photos where only one method is right, and 
 - **Upright photos:** the first stage kept 4.0% in that library, so no more can be given a turn.
   RightWayUp Fast gave 5.1% of the public ones a turn, which adds up to 9.1%.
   If both rates held on one library, the difference would be at least 1.1 points, and this measure would not pass.
+  One way to meet the limit is a confidence threshold for the model, chosen on the public photos alone.
 - **Known sideways photos:** no library figure exists, so this uses the public photos needing a turn.
   There only one method was right on up to 44% of them, and RightWayUp Fast was 28 to 40 points better.
   With no true difference it would take about 1,850 such photos, so a small gain can stay undecided.
@@ -588,6 +595,7 @@ No result from these pairs is recorded yet.
 | Similarity shown as a percentage | Does not match the unit of Immich's own setting |
 | Single linkage as the grouping default | Chains look-alikes into one group |
 | An external script for sideways photos | Needs manual work after every import |
+| Shipping a classifier trained on public photos | Found 44% to 56% of the turned public photos, against 84% for RightWayUp Fast |
 | A new machine-learning runtime for orientation | Adds 75 MB or more, and OpenCV in the image runs a rotation model |
 | A vector database for duplicates | Adds a container and no accuracy |
 | CLIP alone to confirm a duplicate | Cannot tell a copy from a second shot |
@@ -597,7 +605,6 @@ No result from these pairs is recorded yet.
 
 - Do the simple checks and a model catch more copies together than either does alone? See [issue 336][issue-336].
 - Does alignment confirm copies reliably on pairs it did not label?
-- Does a classifier trained on public photos match one trained on a user's library? See [issue 227][issue-227].
 - Does RightWayUp Fast match local training on one real library, and how fast is it on arm64? See [the test](#a-test-before-replacing-local-training).
 
 ## Repeating the Experiments
