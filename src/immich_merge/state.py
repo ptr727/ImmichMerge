@@ -397,12 +397,6 @@ MIGRATIONS: list[str] = [
 ]
 
 
-BUSY_TIMEOUT_MS = 5_000
-"""How long a connection from `open_state` waits for a lock, which is SQLite's default in Python."""
-MIGRATION_WAIT_SECONDS = 600
-"""How long an opening process waits for another one's migration, so long that only a lock never released reaches it."""
-
-
 def _schema_version(conn: sqlite3.Connection) -> int:
     """The newest migration applied, 0 for a new file. It takes no write lock."""
     if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'schema_version'").fetchone() is None:
@@ -418,7 +412,7 @@ def open_state(config_dir: Path) -> sqlite3.Connection:
     since `executescript` then leaves an open transaction open. Closing on a failure rolls it back.
     """
     config_dir.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(config_dir / "state.db", timeout=MIGRATION_WAIT_SECONDS, autocommit=True)
+    conn = sqlite3.connect(config_dir / "state.db", autocommit=True)
     try:
         while _schema_version(conn) < len(MIGRATIONS):
             conn.execute("BEGIN IMMEDIATE")
@@ -428,7 +422,6 @@ def open_state(config_dir: Path) -> sqlite3.Connection:
                 conn.executescript(MIGRATIONS[current])
                 conn.execute("INSERT INTO schema_version (version) VALUES (?)", (current + 1,))
             conn.execute("COMMIT")
-        conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
         conn.autocommit = sqlite3.LEGACY_TRANSACTION_CONTROL
     except BaseException:
         conn.close()
