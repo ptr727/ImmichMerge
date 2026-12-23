@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MutableRefObject, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MutableRefObject } from "react";
 import {
   DUPLICATES_EXPORT_URL,
   answerDuplicate,
-  duplicateImageUrl,
+  assetUrl,
   findDuplicates,
+  fullAssetUrl,
   immichLink,
   isAbort,
   isNotFound,
@@ -14,7 +15,6 @@ import {
 } from "./api";
 import {
   EMPTY_MEMORY,
-  FIT,
   QUEUE_LIMIT,
   REFILL_AT,
   answered,
@@ -24,9 +24,7 @@ import {
   foundNothingNew,
   nextPair,
   pairKey,
-  panBy,
   panStep,
-  placement,
   refilled,
   revisited,
   searchPhase,
@@ -34,18 +32,18 @@ import {
   stepBack,
   stepForward,
   toggleZoom,
-  zoomAt,
   type Answered,
   type DuplicatesMemory,
-  type View,
 } from "./duplicates";
-import { useSize } from "./hooks";
+import { useSize, useZoomGestures } from "./hooks";
 import { CheckIcon } from "./icons";
 import { fitRect } from "./logic";
 import { buttonClass } from "./Modal";
 import ShortcutHelp from "./ShortcutHelp";
 import type { DuplicateChoice, DuplicatesDocument } from "./types";
 import { useScanRun } from "./useScanPoll";
+import { FIT, panBy, placement, zoomAt, type Point, type View } from "./zoom";
+import ZoomPicture from "./ZoomPicture";
 
 // What the saves have come to, which a page mounted while one was under way has to hear of too.
 export interface Saves {
@@ -111,36 +109,12 @@ function Pane({ label, assetId, size, view, onView, onLoaded, externalUrl, advic
   const fitted = fitRect(box.width, box.height, size[0], size[1]);
   const shown = { width: fitted.w, height: fitted.h };
   const drawn = placement(view, box, shown);
-  const drag = useRef<{ x: number; y: number } | null>(null);
   const link = immichLink(externalUrl, `/photos/${encodeURIComponent(assetId)}`);
-
-  // React's wheel listener is passive, so it cannot keep the page from scrolling.
-  useEffect(() => {
-    if (frame === null) return;
-    const onWheel = (event: WheelEvent) => {
-      event.preventDefault();
-      const bounds = frame.getBoundingClientRect();
-      const pointer = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
-      onView((previous) => zoomAt(previous, box, { width: fitted.w, height: fitted.h }, pointer, Math.exp(-event.deltaY * 0.002)));
-    };
-    frame.addEventListener("wheel", onWheel, { passive: false });
-    return () => frame.removeEventListener("wheel", onWheel);
-  }, [frame, box, fitted.w, fitted.h, onView]);
-
-  const startDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
-    drag.current = { x: event.clientX, y: event.clientY };
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-  };
-  const moveDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const from = drag.current;
-    if (from === null) return;
-    drag.current = { x: event.clientX, y: event.clientY };
-    onView((previous) => panBy(previous, shown, event.clientX - from.x, event.clientY - from.y));
-  };
-  const endDrag = () => {
-    drag.current = null;
-  };
+  const gestures = useZoomGestures(
+    frame,
+    (pointer: Point, factor: number) => onView((previous) => zoomAt(previous, box, shown, pointer, factor)),
+    (dx, dy) => onView((previous) => panBy(previous, shown, dx, dy)),
+  );
 
   return (
     <section aria-label={label} className="flex min-h-0 min-w-0 flex-col gap-1">
@@ -165,14 +139,13 @@ function Pane({ label, assetId, size, view, onView, onLoaded, externalUrl, advic
         ref={setFrame}
         data-testid="pair-frame"
         data-scale={view.scale.toFixed(2)}
-        onPointerDown={startDrag}
-        onPointerMove={moveDrag}
-        onPointerUp={endDrag}
-        onPointerCancel={endDrag}
+        {...gestures}
         className={`relative min-h-56 flex-1 touch-none overflow-hidden rounded border border-line bg-raised ${view.scale > 1 ? "cursor-grab" : ""}`}
       >
-        <img
-          src={duplicateImageUrl(assetId)}
+        <ZoomPicture
+          src={assetUrl(assetId)}
+          fullSrc={fullAssetUrl(assetId)}
+          drawnWidth={shown.width * view.scale}
           alt={`${label} of the pair`}
           draggable={false}
           onLoad={() => onLoaded(assetId)}
@@ -485,7 +458,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
         </div>
       )}
       {upcoming !== null &&
-        [upcoming.first, upcoming.second].map((assetId) => <img key={assetId} src={duplicateImageUrl(assetId)} alt="" aria-hidden="true" data-testid="preload" className="hidden" />)}
+        [upcoming.first, upcoming.second].map((assetId) => <img key={assetId} src={assetUrl(assetId)} alt="" aria-hidden="true" data-testid="preload" className="hidden" />)}
 
       <div className="space-y-2 border-t border-line bg-panel px-3 py-2 text-sm" data-testid="answer-bar">
         {note !== null && <p data-testid="revisit-note">{note}</p>}

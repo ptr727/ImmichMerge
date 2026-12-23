@@ -7,11 +7,19 @@ export const FACE_CROP_VERSION = 2;
 export const faceUrl = (faceId: string, size: 160 | 320): string =>
   `/img/face/${encodeURIComponent(faceId)}?s=${size}&v=${FACE_CROP_VERSION}`;
 
-const previewUrl = (assetId: string, edited: boolean, key: string | null): string =>
-  `/img/asset/${encodeURIComponent(assetId)}?size=preview${edited ? "&edited=true" : ""}${key === null ? "" : `&${key}`}`;
+const imageUrl = (assetId: string, size: "preview" | "fullsize", edited: boolean, key: string | null): string =>
+  `/img/asset/${encodeURIComponent(assetId)}?size=${size}${edited ? "&edited=true" : ""}${key === null ? "" : `&${key}`}`;
 
-export const assetUrl = (assetId: string, edit?: Pick<AssetFaces, "edited" | "edits_key">): string =>
-  edit?.edited ? previewUrl(assetId, true, `e=${encodeURIComponent(edit.edits_key)}`) : previewUrl(assetId, false, null);
+const previewUrl = (assetId: string, edited: boolean, key: string | null): string => imageUrl(assetId, "preview", edited, key);
+
+type Edit = Pick<AssetFaces, "edited" | "edits_key">;
+
+const sizedAssetUrl = (size: "preview" | "fullsize", assetId: string, edit?: Edit): string =>
+  edit?.edited ? imageUrl(assetId, size, true, `e=${encodeURIComponent(edit.edits_key)}`) : imageUrl(assetId, size, false, null);
+
+export const assetUrl = (assetId: string, edit?: Edit): string => sizedAssetUrl("preview", assetId, edit);
+
+export const fullAssetUrl = (assetId: string, edit?: Edit): string => sizedAssetUrl("fullsize", assetId, edit);
 
 // A suspect's edited preview, keyed by its edit fingerprint, so a change to the edits asks for a new URL.
 // Immich redraws the edited preview after an edit, so a URL read before that redraw can still hold the old picture.
@@ -159,8 +167,6 @@ export const stopClipScan = (signal?: AbortSignal): Promise<ClipScanState> => po
 
 const DUPLICATES_URL = "/api/duplicates";
 export const DUPLICATES_EXPORT_URL = `${DUPLICATES_URL}/export`;
-
-export const duplicateImageUrl = (assetId: string): string => previewUrl(assetId, true, null);
 
 export const readDuplicates = (signal?: AbortSignal): Promise<DuplicatesDocument> => getJson<DuplicatesDocument>(DUPLICATES_URL, signal);
 

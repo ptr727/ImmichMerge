@@ -249,7 +249,8 @@ Ideas worth borrowing are the audit log and backup discipline of Face Workbench,
 3. **The layout uses the screen.**
    It is designed for 2560x1440 and usable down to 1280x720.
 4. **Verify before merging.**
-   The user sees a face crop, a side-by-side with the anchor's nearest face, and the source photo with zoom and pan up to original resolution.
+   The user sees a face crop, a side-by-side with the anchor's nearest face, and the source photo.
+   The photo viewer gives zoom and pan up to the original resolution, or the largest picture Immich can give a browser.
 5. **Bulk merge.**
    Hundreds of people merge in one confirmed action, with progress, per-chunk verification, and a failure report.
 6. **Safe by construction.**
@@ -793,6 +794,11 @@ This mode finds those splits, so the whole set merges in one action.
   Only `image/jpeg`, `image/png`, `image/webp`, `image/avif`, and `image/gif` are relayed, and any other type answers 502.
   Every `/img` response carries `X-Content-Type-Options: nosniff`.
   `fullsize` may answer with a redirect to `/assets/{id}/original`, which needs `asset.download`, and the client follows redirects that stay on Immich's origin only.
+  The lightbox and the Duplicates page ask for `fullsize` once a zoom shows the preview at more than its own pixels.
+  They keep the preview where that request fails.
+  Without `edited`, an asset whose original a browser cannot display gets no larger picture than its preview unless Immich generates full-size files.
+  `edited=true` is sent only for an asset with edits, since Immich answers it for an unedited one with the preview.
+  Immich keeps `edited` through its redirects, so a full picture shows the same edits as the preview under it.
 
 ### HTTP API
 
@@ -875,7 +881,8 @@ Production wiring uses `PostgresSource` once a database URL, an Immich URL, and 
   `asset.read` is for the Orientation tab's smart search.
   `userPreference.read` shows the key owner's People preferences, and `userPreference.update` changes them.
   `person.read` and `face.read` are not used, since people and faces are read from the database.
-  `asset.download` is used only by the `/img/asset` route's `size=fullsize`, which may redirect to the `original` route and which no page requests.
+  `asset.download` is optional, and is used only by the `/img/asset` route's `size=fullsize`, which may redirect to the `original` route.
+  The lightbox and the Duplicates page request it on zoom, and without the permission they stay at preview resolution.
   A key with `person.merge` but not `face.update` can merge people while loose faces stay view-only, and the UI says so.
   `person.update` is also needed to name or hide the anchor as part of a merge, and only for a request that asks for it.
 - **Main key permissions for undoing a merge:**
@@ -1019,7 +1026,7 @@ It starts no job, since every follow-up in the table above is a library-wide run
 | [face][face][face][face][face][face][face][face][face]   | [candidate face] [anchor face]  |
 | [face][face][face][face][face][face][face][face][face]   |  distance 0.34   matched face   |
 | 0.35 to 0.40   (131)                   [select band]     +---------------------------------+
-| [face][face][face][face][face][face][face][face][face]   | SOURCE PHOTO  zoom, pan, boxes  |
+| [face][face][face][face][face][face][face][face][face]   | SOURCE PHOTO  boxes, Enter opens|
 | [face][face][face][face][face][face][face][face][face]   |                                 |
 | ...  virtualized, thousands of rows                      | [other faces of this candidate] |
 |                                                          | [anchor faces near this date]   |
@@ -1051,6 +1058,7 @@ It starts no job, since every follow-up in the table above is a library-wide run
   It also shows the candidate's other faces and anchor faces closest in date to this photo.
   Links open the person and the photo in Immich.
 - **Lightbox:** a full-viewport photo viewer that opens zoomed to the face, steps through candidates with the arrow keys, and toggles selection without leaving it.
+  The wheel zooms at the pointer and a drag pans, up to 12 times the fitted photo.
 
 ### Behavior Rules
 
@@ -1175,7 +1183,8 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
   The lightbox draws the same overlay.
   Links into Immich are built from `immich.external_url` and are hidden when it is unset.
 - **The lightbox** opens zoomed to the face, steps through the visible candidates in grid order.
-  It also clamps the zoom so the photo never leaves an empty margin.
+  It also clamps the zoom and the pan so the photo never leaves an empty margin.
+  A view set by the wheel or a drag lasts until `Z` is pressed or another candidate is shown.
 - **The primary merge button** shows the count of selected cards in view and is disabled with nothing in view selected.
   The `M` key does the same and does nothing with nothing selected.
   Both open the confirmation (see "Merge Flow").
@@ -1891,6 +1900,8 @@ No `v4.0.0` tag existed yet.
   It copies a source's name and birth date only where the target has none.
 - **`GET /assets/{id}/thumbnail?size=thumbnail|preview|fullsize&edited=true|false`** needs `asset.view`.
   `edited` defaults to false and returns the unedited image, and true returns the image with the asset's edits applied.
+  With `edited=true`, `fullsize` never redirects to the original: it gets the stored edited full-size file, or a redirect to `preview` where none is stored.
+  An asset with no edits has none stored.
   Which of the two a face box maps onto by scaling depends on the asset's edit list (section 5 Images).
   `fullsize` may answer with a redirect to `/assets/{id}/original`, which needs `asset.download`.
   The original keeps its EXIF orientation, which a reader of its pixels has to apply.
@@ -3139,13 +3150,17 @@ The page lives at `#/duplicates`, and `DuplicatesPage.tsx` draws it.
 Its top strip holds Find pairs, Stop, the progress, the counts, and Export.
 Export is disabled with its reason while `exportable` is 0.
 
-The two photos are the edited previews the engines judged, in two frames of equal size, stacked on a narrow window.
+The two photos sit in two frames of equal size, stacked on a narrow window.
+They are the unedited previews, which are what the engines judged, since a proposed pair has no edits.
+A zoom past a preview's own pixels draws the full-size picture over it, also unedited.
+So a pair keeps the pictures it was judged on where one photo is edited later.
+The answers wait for the previews only.
 Stacked frames keep their height and the page scrolls, so they never cover the answers.
 Each frame shows the recorded size and, where an external URL is set, a link to the photo in Immich.
 Nothing on the page tells an engine's opinion, a score, a source, or a stratum before the answer.
 
 One view, a scale and a relative middle point, places both pictures, so zooming or panning one moves the other to the same relative place.
-The wheel zooms at the pointer, a drag or the arrow keys pan, and `Z` toggles between fit and 3 times.
+The wheel zooms at the pointer up to 12 times, a drag or the arrow keys pan, and `Z` toggles between fit and 3 times.
 The next pair starts fitted, and its pictures are loaded ahead.
 
 `S` answers same, `D` different, `K` skips, and `B` goes back.
@@ -3225,6 +3240,7 @@ The items are built from the `/api/status` reads plus the admin config.
 | Immich version in the tested range, or the override set | Orientation, people | Orientation, people |
 | API key present, with its permissions reported | Orientation, duplicates, people | Orientation, duplicates, people |
 | `user.read`, `asset.view` | Orientation, duplicates, people | Orientation, duplicates, people |
+| `asset.download` (full resolution on zoom) | Duplicates, people | None |
 | `asset.read` (smart search) | Orientation | None |
 | `person.merge` | People | People |
 | `face.update` (loose faces, and undo) | People | None, since a merge of people works without it |

@@ -1,23 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
   EMPTY_MEMORY,
-  FIT,
   answered,
-  clampView,
   currentPair,
   exportBlocked,
   nextPair,
-  panBy,
-  placement,
   refilled,
   searchPhase,
   skippedNote,
   stepBack,
   stepForward,
   toggleZoom,
-  zoomAt,
 } from "./duplicates";
 import type { DuplicatePair, DuplicateResult, DuplicatesDocument } from "./types";
+import { FIT, clampToFrame, clampView, panBy, placement, zoomAt } from "./zoom";
 
 const pair = (n: number): DuplicatePair => ({ first: `a${n}`, second: `b${n}`, first_size: [400, 300], second_size: [400, 300] });
 const result = (n: number, answer: DuplicateResult["answer"]): DuplicateResult => ({ first: `a${n}`, second: `b${n}`, answer, category: null, verdicts: null });
@@ -90,8 +86,15 @@ describe("the synced view", () => {
     const drawn = placement(zoomed, frame, shown);
     expect(drawn.left + 0.25 * drawn.width).toBeCloseTo(100);
     expect(drawn.top + 0.25 * drawn.height).toBeCloseTo(75);
-    expect(zoomAt(zoomed, frame, shown, { x: 100, y: 75 }, 1000).scale).toBe(8);
+    expect(zoomAt(zoomed, frame, shown, { x: 100, y: 75 }, 1000).scale).toBe(12);
     expect(zoomAt(zoomed, frame, shown, { x: 100, y: 75 }, 0.001)).toEqual(FIT);
+  });
+
+  it("leaves no empty margin in one frame, and centers a picture smaller than it", () => {
+    const wide = { width: 1000, height: 800 };
+    const picture = { width: 400, height: 200 };
+    expect(clampToFrame({ scale: 2, x: 0.1, y: 0.9 }, wide, picture)).toEqual({ scale: 2, x: 0.5, y: 0.5 });
+    expect(clampToFrame({ scale: 5, x: 0, y: 1 }, wide, picture)).toEqual({ scale: 5, x: 0.25, y: 0.6 });
   });
 
   it("drags no further than the picture's edge", () => {

@@ -153,6 +153,7 @@ The key belongs to your account, and the tool reads and merges that account's pe
 | --- | --- |
 | `user.read` | Finds the account the key belongs to |
 | `asset.view` | Show the face crops and photos |
+| `asset.download` | Zoom a photo up to its original resolution. Without it a zoomed photo stays at preview resolution |
 | `asset.read` | Smart search on the Orientation tab |
 | `person.merge` | Merges people. Without it every merge is a dry run |
 | `face.update` | Puts a loose face on a person. Without it loose faces are view-only, and an undo is refused |

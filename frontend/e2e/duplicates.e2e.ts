@@ -44,6 +44,10 @@ test("finds pairs, takes answers by key, goes back, and exports them", async ({ 
   await stacksClearOfTheAnswers(page);
   await page.keyboard.press("z");
   for (const frame of await page.getByTestId("pair-frame").all()) await expect(frame).toHaveAttribute("data-scale", "3.00");
+  for (const full of await page.getByTestId("full-picture").all()) {
+    await expect(full).toHaveAttribute("src", /\?size=fullsize$/);
+    await expect(full).toHaveCSS("opacity", "1");
+  }
 
   await page.keyboard.press("s");
   await expect(strip(page)).toContainText("Last answer: Same");

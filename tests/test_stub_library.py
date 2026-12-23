@@ -4,10 +4,11 @@ import json
 import httpx
 import pytest
 from PIL import Image
-from stub_immich import StubImmich
+from stub_immich import StubAsset, StubImmich
 from support import KEY, URL, library_stub
 from synthetic import Corpus
 
+from immich_merge.face_store import AssetEdit
 from immich_merge.immich_client import BulkIdResult, ImmichClient, ImmichError
 
 
@@ -201,6 +202,38 @@ def test_fullsize_redirects_to_original_which_needs_download(corpus: Corpus) -> 
     with pytest.raises(ImmichError, match=r"asset\.download"):
         client(no_download).asset_image(asset, "fullsize")
     assert client(no_download).asset_image(asset, "preview").content
+
+
+def test_edited_fullsize_of_an_edited_asset_is_the_edited_render_at_full_size(corpus: Corpus) -> None:
+    stub = library_stub(corpus, ["asset.view"])
+    asset = asset_with_faces(corpus)
+    assert stub.library is not None
+    width, height = stub.library.asset_sizes[asset]
+    stub.library.asset_edits[asset] = AssetEdit.rotated(90, width, height)
+    image = client(stub).asset_image(asset, "fullsize", edited=True)
+    assert decode(image.content).size == (height, width)
+
+
+def test_edited_fullsize_of_an_unedited_asset_redirects_to_the_preview(corpus: Corpus) -> None:
+    stub = library_stub(corpus, ["asset.view"])
+    asset = asset_with_faces(corpus)
+    url = f"{URL}/api/assets/{asset}/thumbnail?size=fullsize&edited=true"
+    response = stub.handle(httpx.Request("GET", url, headers={"x-api-key": KEY}))
+    assert response.status_code == 302
+    assert response.headers["location"] == f"/api/assets/{asset}/thumbnail?size=preview&edited=true"
+    assert max(decode(client(stub).asset_image(asset, "fullsize", edited=True).content).size) == 1440
+
+
+def test_a_pictured_assets_fullsize_is_its_original_and_needs_download(corpus: Corpus) -> None:
+    stub = library_stub(corpus)
+    asset = "00000000-0000-4000-8000-0000000000aa"
+    stub.assets[asset] = StubAsset(picture=Image.new("RGB", (2000, 1500)))
+    assert decode(client(stub).asset_image(asset, "fullsize").content).size == (2000, 1500)
+    assert max(decode(client(stub).asset_image(asset, "fullsize", edited=True).content).size) == 1440
+    no_download = library_stub(corpus, ["asset.view"])
+    no_download.assets[asset] = stub.assets[asset]
+    with pytest.raises(ImmichError, match=r"asset\.download"):
+        client(no_download).asset_image(asset, "fullsize")
 
 
 def test_image_routes_need_view_permission_and_known_assets(corpus: Corpus) -> None:
