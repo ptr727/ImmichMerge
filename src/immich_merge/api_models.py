@@ -17,7 +17,7 @@ from immich_merge.merge import Mode
 from immich_merge.orientation import Source, Status
 from immich_merge.workbench import State
 
-API_VERSION = 2
+API_VERSION = 3
 """The version of the supported API, raised by one whenever `openapi.json` changes in anything but its wording."""
 
 type Kind = Literal["person", "face"]
@@ -599,6 +599,7 @@ class Suspect(TypedDict):
     updated_at: str
     paired: bool
     undo: UndoOffer | None
+    dismiss_answer: Literal["upright", "unclear"] | None
 
 
 class SuspectCounts(TypedDict):

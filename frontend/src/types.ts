@@ -473,9 +473,14 @@ export interface Suspect {
   status: SuspectStatus;
   // A suspect showing fixed has its fix's undo offer, and any other suspect has null.
   undo: SuspectUndo | null;
+  // What a dismissed suspect's record says of the photo, null where it holds no answer or the suspect is not dismissed.
+  dismiss_answer: DismissAnswer | null;
   created_at: string;
   updated_at: string;
 }
+
+// Whether a dismissed photo is already the right way up, or has no clear way up.
+export type DismissAnswer = "upright" | "unclear";
 
 // A fixed suspect's undo offer: its fix's change.
 export interface SuspectUndo {

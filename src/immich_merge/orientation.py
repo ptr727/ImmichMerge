@@ -605,6 +605,8 @@ class Orientation:
             if faces == "any" and ids:
                 face_counts = session.face_counts(ids)
             undo = self._undo_offers([asset_id for asset_id in ids if shown[asset_id] == "fixed"], edits)
+            dismissed = [asset_id for asset_id in ids if shown[asset_id] == "dismissed"]
+            answered = state.dismiss_answers(self._config_dir, dismissed)
         return {
             "total": len(chosen),
             "counts": counts,
@@ -613,6 +615,7 @@ class Orientation:
                     **_suspect_json(row, admitted[row.asset_id], edits.get(row.asset_id, []), face_counts, shown),
                     "paired": row.asset_id in partners,
                     "undo": undo.get(row.asset_id),
+                    "dismiss_answer": answered.get(row.asset_id),
                 }
                 for row in window
             ],
@@ -660,6 +663,7 @@ class Orientation:
                 **_suspect_json(row, admitted[row.asset_id], live, face_counts, shown),
                 "paired": row.asset_id in partners,
                 "undo": None,
+                "dismiss_answer": None,
             }
             held.append({"turn": turn.turn, "bulk": turn.bulk, "suspect": suspect})
         return _JudgedTurns(held, stale, True)

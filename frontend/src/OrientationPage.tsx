@@ -42,6 +42,7 @@ import { missingPages, pagesForRange } from "./people";
 import { useAcceptedTurns, type AcceptedTurns } from "./useAcceptedTurns";
 import type {
   ActiveRun,
+  DismissAnswer,
   FaceFilter,
   OrientationRun,
   ScanResult,
@@ -139,7 +140,7 @@ export interface SuspectListing {
   readVersion: number;
   ensure: (first: number, last: number, ahead?: number) => void;
   // Shows a status the server has already answered with, until the read after it lands.
-  patch: (assetId: string, status: SuspectStatus) => void;
+  patch: (assetId: string, status: SuspectStatus, answer: DismissAnswer | null) => void;
 }
 
 export function suspectAt(pages: ReadonlyMap<number, readonly Suspect[]>, index: number): Suspect | null {
@@ -252,9 +253,9 @@ export function useSuspects(query: SuspectQuery, version: number): SuspectListin
     },
     [total, pages, fetchPage],
   );
-  const patch = useCallback((assetId: string, status: SuspectStatus) => {
+  const patch = useCallback((assetId: string, status: SuspectStatus, answer: DismissAnswer | null) => {
     setState((previous) => {
-      const pages = new Map([...previous.pages].map(([page, held]) => [page, held.map((suspect) => (suspect.asset_id === assetId ? { ...suspect, status } : suspect))]));
+      const pages = new Map([...previous.pages].map(([page, held]) => [page, held.map((suspect) => (suspect.asset_id === assetId ? { ...suspect, status, dismiss_answer: answer } : suspect))]));
       return { ...previous, pages };
     });
   }, []);
@@ -687,13 +688,13 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   // Sends one card's dismiss, restore, or unpair. The card stays busy until the read that shows the answer lands, and
   // a focused card the answer takes out of the grid hands the focus to the card that takes its place.
   const sendForCard = useCallback(
-    <T,>(id: string, url: string, action: string, onAnswer: (result: T) => void) => {
+    <T,>(id: string, url: string, action: string, onAnswer: (result: T) => void, extra?: { answer: DismissAnswer }) => {
       busyRef.current = new Set(busyRef.current).add(id);
       setBusyIds((previous) => new Set(previous).add(id));
       setNote(null);
       // The card's own accept may still be on its way, and reaches the server first.
       settled()
-        .then(() => postJson<T>(url, { asset_ids: [id] }))
+        .then(() => postJson<T>(url, { asset_ids: [id], ...extra }))
         .then(
           (result) => {
             // The read that refresh() below starts, the first one to show the answered status.
@@ -719,8 +720,9 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     [refresh, release, scrollEl, settled],
   );
 
+  // Dismisses a pending card with what the user says of the photo, or restores a dismissed one.
   const onDismiss = useCallback(
-    (suspect: Suspect) => {
+    (suspect: Suspect, answer: DismissAnswer = "upright") => {
       if (refusedWhileBusy(suspect)) return;
       const restoring = suspect.status === "dismissed";
       if (!restoring && suspect.status !== "pending") {
@@ -730,7 +732,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       const id = suspect.asset_id;
       sendForCard<StatusChange>(id, `/api/orientation/${restoring ? "restore" : "dismiss"}`, restoring ? "Restore" : "Dismiss", (result) => {
         if (result.changed.includes(id)) {
-          patch(id, restoring ? "pending" : "dismissed");
+          patch(id, restoring ? "pending" : "dismissed", restoring ? null : answer);
           forget([id]);
           setNote(restoring ? "Restored to pending." : "Dismissed. The dismissed filter can restore it.");
           return;
@@ -743,7 +745,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
               ? "Not changed: the photo or its pair partner changed while the request was out. Try again once the queue is read again."
               : `Not changed: it shows ${statusLabel(shown).toLowerCase()} now.`,
         );
-      });
+      }, !restoring && answer === "unclear" ? { answer } : undefined);
     },
     [forget, patch, refusedWhileBusy, sendForCard],
   );
@@ -777,6 +779,8 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     },
     [edit, currentReview, refusedWhileBusy, onDismiss],
   );
+
+  const onCannotTell = useCallback((suspect: Suspect) => onDismiss(suspect, "unclear"), [onDismiss]);
 
   const onUnpair = useCallback(
     (suspect: Suspect) => {
@@ -891,6 +895,9 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       } else if (event.key === "d" || event.key === "D") {
         event.preventDefault();
         onDismiss(suspect);
+      } else if (event.key === "x" || event.key === "X") {
+        event.preventDefault();
+        onCannotTell(suspect);
       } else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
         event.preventDefault();
         const next = moveFocus(rows, count, index, event.key as MoveKey);
@@ -900,7 +907,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         else range.current = anchorAt(next, null);
       }
     },
-    [onPick, onAccept, onDismiss, moveTo, rows, count, toggleCard, extendTo, anchorAt],
+    [onPick, onAccept, onDismiss, onCannotTell, moveTo, rows, count, toggleCard, extendTo, anchorAt],
   );
   const onFocus = useCallback(
     (index: number) => {
@@ -1194,6 +1201,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
                         externalUrl={externalUrl}
                         onPick={onPick}
                         onAccept={onAccept}
+                        onCannotTell={onCannotTell}
                         onUndo={onUndo}
                         onUnpair={onUnpair}
                         runActive={runActive}

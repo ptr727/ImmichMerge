@@ -380,7 +380,7 @@ Scan now runs one at once, also while the schedule is off.
 
 The grid filters by source, by face count, and by status.
 A sideways photo often has no detected faces, so the face count filter helps find them.
-Keeping a photo as is hides its suspect, and Restore brings it back.
+Keeping a photo as is, or dismissing it as **Can't tell**, hides its suspect, and Restore brings it back.
 
 ### Turning Photos
 
@@ -389,6 +389,10 @@ Key 1 picks the current picture.
 Accept then acts on the pick.
 With the current picture picked, Keep as is dismisses the suspect at once, and D does the same.
 Both say that the photo is already the right way up, and [The Decision Record][decision-record] keeps that answer.
+**Can't tell**, or X, is for a photo with no clear way up, such as a floor or the sky.
+The record keeps it as unclear, so it counts neither for nor against a detector.
+X also works on a card with a queued turn, which shows no button for it, and takes the turn out of the queue.
+A bulk accept can queue such a photo.
 With a turn picked, it queues the turn for apply.
 Enter is Accept.
 Queued turns are sent only when you apply.
