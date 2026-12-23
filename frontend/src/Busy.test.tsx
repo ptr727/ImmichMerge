@@ -27,6 +27,12 @@ describe("Busy", () => {
     expect(container.querySelector(".busy-still")).not.toBeNull();
   });
 
+  it("shows no button for work that cannot be cancelled", () => {
+    render(<Busy label="Saving" />);
+    expect(screen.getByRole("status").textContent).toBe("Saving");
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
   it("waits on Cancel once cancelling", () => {
     const cancel = vi.fn();
     render(<Busy label="Working" cancelling onCancel={cancel} cancelTitle="Stop the work" />);

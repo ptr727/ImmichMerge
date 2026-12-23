@@ -13,6 +13,9 @@ from immich_merge.state import (
     EditChange,
     NewChange,
     Proposal,
+    TurnItem,
+    accept_turn,
+    accepted_turns,
     add_suspects,
     asset_changes,
     change_mark,
@@ -27,6 +30,8 @@ from immich_merge.state import (
     list_merges,
     open_state,
     record_clip_check,
+    remove_turns,
+    replace_bulk_turns,
     save_merge_results,
     schedule_watermark,
     set_schedule_watermark,
@@ -470,6 +475,70 @@ def test_a_status_change_skips_a_blocked_asset_and_one_whose_partner_changed_sin
     journal_change(tmp_path, ASSET_A, "sent")
     assert set_suspect_status(tmp_path, [ASSET_B], "pending", set(), {ASSET_B: {ASSET_A}}, mark) == []
     assert set_suspect_status(tmp_path, [ASSET_B], "pending", set(), {}, mark) == [ASSET_B]
+
+
+def held_turns(config_dir: Path) -> list[tuple[str, int, bool]]:
+    return [(each.asset_id, each.turn, each.bulk) for each in accepted_turns(config_dir)]
+
+
+def test_accepted_turns_keep_their_order_and_a_new_turn_moves_its_asset_last(tmp_path: Path) -> None:
+    add_suspects(tmp_path, [Proposal(ASSET_A, "search"), Proposal(ASSET_B, "search")], set(), no_changes())
+    assert accept_turn(tmp_path, TurnItem(ASSET_A, 90, "f"))
+    assert accept_turn(tmp_path, TurnItem(ASSET_B, 180, "f"))
+    assert accept_turn(tmp_path, TurnItem(ASSET_A, 90, "f"))
+    assert held_turns(tmp_path) == [(ASSET_A, 90, False), (ASSET_B, 180, False)]
+    first = accepted_turns(tmp_path)[0].id
+    assert accept_turn(tmp_path, TurnItem(ASSET_A, 270, "f"))
+    assert held_turns(tmp_path) == [(ASSET_B, 180, False), (ASSET_A, 270, False)]
+    state.drop_turns(tmp_path, [first])
+    assert held_turns(tmp_path) == [(ASSET_B, 180, False), (ASSET_A, 270, False)]
+    assert remove_turns(tmp_path, [ASSET_A, ASSET_B]) == 2
+    assert accept_turn(tmp_path, TurnItem(ASSET_A, 90, "f"))
+    assert accepted_turns(tmp_path)[0].id > first + 2
+
+
+def test_a_turn_needs_a_pending_row_and_a_dismissal_takes_it_away(tmp_path: Path) -> None:
+    assert not accept_turn(tmp_path, TurnItem(ASSET_A, 90, "f"))
+    add_suspects(tmp_path, [Proposal(ASSET_A, "search")], set(), no_changes())
+    assert accept_turn(tmp_path, TurnItem(ASSET_A, 90, "f"))
+    set_suspect_status(tmp_path, [ASSET_A], "dismissed", set(), {}, no_changes())
+    assert not accept_turn(tmp_path, TurnItem(ASSET_A, 90, "f"))
+    replace_bulk_turns(tmp_path, [TurnItem(ASSET_A, 90, "f")])
+    set_suspect_status(tmp_path, [ASSET_A], "pending", set(), {}, no_changes())
+    assert held_turns(tmp_path) == []
+
+
+def test_a_bulk_accept_replaces_only_the_turns_an_earlier_one_took(tmp_path: Path) -> None:
+    add_suspects(tmp_path, [Proposal(each, "clip") for each in (ASSET_A, ASSET_B, "c")], set(), no_changes())
+    accept_turn(tmp_path, TurnItem(ASSET_A, 270, "f"))
+    replace_bulk_turns(tmp_path, [TurnItem(each, 90, "f") for each in (ASSET_A, ASSET_B, "c")])
+    assert held_turns(tmp_path) == [(ASSET_A, 270, False), (ASSET_B, 90, True), ("c", 90, True)]
+    accept_turn(tmp_path, TurnItem(ASSET_B, 90, "f"))
+    replace_bulk_turns(tmp_path, [])
+    assert held_turns(tmp_path) == [(ASSET_A, 270, False), (ASSET_B, 90, False)]
+
+
+@pytest.mark.parametrize(
+    ("outcome", "spent"),
+    [("verified", True), ("unknown", True), ("refused", False), ("not applied", False), ("mismatch", False)],
+)
+def test_only_a_landed_outcome_spends_the_turn_it_applied(tmp_path: Path, outcome: str, spent: bool) -> None:
+    add_suspects(tmp_path, [Proposal(ASSET_A, "search"), Proposal(ASSET_B, "search")], set(), no_changes())
+    accept_turn(tmp_path, TurnItem(ASSET_A, 90, "f"))
+    accept_turn(tmp_path, TurnItem(ASSET_B, 90, "f"))
+    change = journal_change(tmp_path, ASSET_A, "sent")
+    state.set_change_outcome(tmp_path, change, outcome, None, TurnItem(ASSET_A, 180, "f"))
+    assert len(held_turns(tmp_path)) == 2
+    state.set_change_outcome(tmp_path, change, outcome, None, TurnItem(ASSET_A, 90, "f"))
+    assert held_turns(tmp_path) == ([] if spent else [(ASSET_A, 90, False)]) + [(ASSET_B, 90, False)]
+
+
+def test_the_reverse_person_pair_lookup_reads_the_dismissals_through_an_index(tmp_path: Path) -> None:
+    with closing(open_state(tmp_path)) as conn:
+        plan = conn.execute(
+            "EXPLAIN QUERY PLAN SELECT 1 FROM dismissals WHERE candidate_kind = 'person' AND candidate_id = ?", ("x",)
+        ).fetchall()
+    assert "dismissals_candidate" in plan[0][3]
 
 
 def test_landed_changes_are_those_that_may_have_reached_immich_newest_first(tmp_path: Path) -> None:

@@ -42,7 +42,9 @@ A release is published weekly on Monday, or on demand.
 - Adds a Groups page that finds unnamed people who resemble each other, with no person chosen first.
 - Adds a Duplicates page that records which proposed photo pairs are copies, and exports the answers. It changes nothing in Immich.
 - Can name or hide the person a merge from the Groups page keeps, and undo reverses it.
+- Resumes an undo that was stopped, failed, or was cut off by a restart, where before it could not be run again.
 - No longer reports a write as refused when Immich answers it with a server error, since the change may still have been applied.
+- Documents the HTTP API for scripts, with a version number that rises when the API changes.
 
 See [Upgrading from ImmichPeopleMerge][upgrading] for the steps.
 
@@ -91,6 +93,13 @@ See [Release History][history] for complete release notes and older versions.
   - [Detecting Faces Again](#detecting-faces-again)
   - [Where Face Crops Can Still Be Wrong](#where-face-crops-can-still-be-wrong)
 - [The Duplicates Page](#the-duplicates-page)
+- [Using It From a Script](#using-it-from-a-script)
+  - [Set Up the Script](#set-up-the-script)
+  - [Turn Photos](#turn-photos)
+  - [Merge People](#merge-people)
+  - [Go Live](#go-live)
+  - [Undo a Run](#undo-a-run)
+  - [Turn Dry Run Back On](#turn-dry-run-back-on)
 - [How This Project Is Built](#how-this-project-is-built)
 - [Questions or Issues](#questions-or-issues)
 - [Contributing](#contributing)
@@ -232,6 +241,8 @@ A face that was moved or deleted since the merge is left where it is, and the re
 A merge run by an earlier release did not record the birth date, favorite flag, or color of each person.
 It did not record the anchor's own birth date either, so an undo of it cannot restore those.
 It also cannot restore each person's feature face.
+An undo that is stopped, fails, or is cut off by a restart can be resumed: open the merge's report again and choose Resume undo.
+It restores what is left, and what you changed in Immich in between stays as you left it.
 Undo needs `person.create`, `person.update`, `face.update`, and `person.delete`, and is refused on an Immich version outside the tested range, like a merge.
 
 ### Configuration
@@ -384,7 +395,9 @@ It warns about photos that have other edits and about face detection running in 
 An accepted card also has **Apply** (apply this turn), which opens a compact confirmation for that one photo.
 It shows the photo before and after the turn, the mode, and the same warnings.
 Enter confirms it, and Esc cancels it and keeps the turn accepted.
-Accepted turns live in the browser, so a reload drops them.
+Accepted turns are stored on the server, so they survive a reload, and another browser shows them once it reads the suspects.
+A turn you picked but did not accept stays in the browser, so a reload drops it.
+The tool drops an accepted turn once its photo is fixed, dismissed, or edited in Immich.
 
 Space toggles the focused card's selection, so a second press deselects it.
 Shift with the arrows or a click selects a range, and a click on a card's body toggles it.
@@ -417,6 +430,7 @@ An apply or undo also refuses a photo, with its reason shown, in these cases:
 - `detection pending`, while a detection request for it may still run, for up to an hour where the admin key cannot read queues.
 - `partner fixed`, for an apply to a duplicate whose partner already has a fix.
 - `not a suspect`, where the photo is no longer queued.
+- `taken back`, where you un-accepted its turn, changed it, or dismissed the photo while the run was going.
 
 The tool turns a photo only if its edits are still what the review showed, and it re-reads them afterwards to check the write.
 Each change is recorded in the journal, and only one merge or orientation run is active at a time.
@@ -505,6 +519,277 @@ A changed Same or Different is kept, but the export leaves it out, since you had
 Export downloads the answered pairs as JSON Lines, one line per pair with the two asset ids and the kind.
 Skipped and changed answers are not in it.
 
+## Using It From a Script
+
+A script can do what the pages do, over the same HTTP API.
+**The API has no login, so whoever can reach the tool's port can use it to change your library.**
+Keep the port on loopback or behind your reverse proxy, as [Setup][setup] says, and run the script where it can reach it.
+
+[`openapi.json`][openapi] describes every route a script may rely on, and a running tool serves the same document at `/openapi.json`.
+`GET /api/status` answers its version as `api_version`, one whole number.
+The number rises whenever a route, a field, or an accepted value of that document changes, so a script can check it and stop.
+Every route that is not in the document belongs to the pages and can change at any time.
+The image routes and the Duplicates page's routes are among those.
+
+The commands below make one full pass: they turn sideways photos, then merge people into one person.
+They need `bash`, `curl`, and `jq`.
+Run them in one shell, in order.
+The pass starts as a rehearsal, which changes nothing in Immich, and [Go Live][go-live] says how to run it for real.
+
+### Set Up the Script
+
+Turn off the tool's own scheduled scan first, so that only the script starts one.
+Add `IMMICHMERGE_SCAN_INTERVAL=0` to the container's environment and start it again.
+
+Then define what the later commands use.
+`start` starts a run, waits for its end, and leaves its id in `RUN`.
+Where the tool refuses a run, `start` prints the reason and leaves `RUN` empty.
+
+```shell
+API="http://127.0.0.1:8080"
+get() { curl -sS --fail-with-body "$API$1" "${@:2}"; }
+send() { curl -sS --fail-with-body -X "$1" -H "Content-Type: application/json" -d @- "$API$2" <<<"$3"; }
+reason() { jq -c .detail <<<"$1" 2>/dev/null || echo "$1"; }
+wait_until() {
+  local answer met
+  while true; do
+    answer="$(get "$1")" || { echo "Reading $1 failed: $(reason "$answer")"; return 1; }
+    met="$(jq "$2" <<<"$answer")" || return 1
+    [ "$met" != "true" ] || return 0
+    sleep 1
+  done
+}
+start() {
+  local answer
+  RUN=""
+  answer="$(send POST "$1" "$2")" || { echo "Not started: $(reason "$answer")"; return 1; }
+  RUN="$(jq -r .run_id <<<"$answer")"
+  wait_until "/api/merge/$RUN" '.state != "running"' || return 1
+  get "/api/merge/$RUN" | jq '{run_id, kind, mode, outcome, error}'
+}
+```
+
+Check the version the script was written for, then wait until the faces are loaded.
+The first command also waits for a tool that is still starting.
+The state ends as `ready`, and any other state has its reason in `error`.
+
+```shell
+get /api/status --retry 60 --retry-delay 1 --retry-all-errors | jq .api_version
+wait_until /api/store '.state != "loading"' && get /api/store | jq '{state, error, faces, people}'
+```
+
+The scheduled scan is off when `interval_hours` is 0 and there is no next run.
+
+```shell
+get /api/orientation/schedule | jq '{interval_hours, next_run_at}'
+```
+
+Turn dry run on for the rehearsal.
+The pages use the same setting, so this changes it for them too.
+It also clears the run ids of an earlier pass, so that an undo never reaches back to it.
+**Go on only if this prints `true`.**
+
+```shell
+apply="" merge=""
+send PUT /api/settings '{"dry_run": true}' | jq '.dry_run // .detail'
+```
+
+A run whose `mode` is `dry_run` sent nothing to Immich, whatever its `outcome` is.
+
+### Turn Photos
+
+Run every scan once and wait for it.
+It takes the same steps as [Automatic Scans][automatic-scans], so it is skipped while Immich is busy, and `reason` then says so.
+
+```shell
+send POST /api/orientation/schedule/run '{}' | jq '.running // .detail'
+wait_until /api/orientation/schedule '.running | not' &&
+  get /api/orientation/schedule | jq '.last | {outcome, reason, steps}'
+```
+
+Read every page of the CLIP detector's proposals into a file.
+A page that cannot be read leaves the file empty, so a part of the list never passes for all of it.
+
+```shell
+read_proposals() {
+  local offset=0 page count
+  : > proposals.jsonl
+  while true; do
+    page="$(get "/api/orientation/suspects?source=clip&status=pending&limit=500&offset=$offset")" &&
+      count="$(jq -e '.suspects | arrays | length' <<<"$page")" ||
+      { echo "Reading the proposals failed: $(reason "$page")"; : > proposals.jsonl; return 1; }
+    [ "$count" -gt 0 ] || break
+    jq -c '.suspects[]' <<<"$page" >> proposals.jsonl
+    offset=$((offset + count))
+  done
+  wc -l proposals.jsonl
+}
+read_proposals
+```
+
+Choose the turns to accept.
+This takes the ones the detector is at least 0.9 sure of.
+It leaves out a photo in a duplicate pair, and a proposal that may not match the photo's current edits.
+Look at the photos before you lower the number.
+
+```shell
+jq -c 'select(.proposed_turn != null and .proposal_current and (.paired | not) and .confidence >= 0.9)
+  | {asset_id, turn: .proposed_turn, edits_fingerprint}' proposals.jsonl > turns.jsonl
+wc -l turns.jsonl
+```
+
+Accept each turn.
+A photo that already holds a turn accepted on the Orientation page is left out, so your own choice stays.
+`accepted.jsonl` records the turns the script accepted, which tells them from yours, so keep it between passes.
+A turn is refused when the photo's edits changed after they were read.
+
+```shell
+stored_turns() {
+  get /api/orientation/turns > stored.json ||
+    { echo "Reading the accepted turns failed: $(reason "$(cat stored.json)")"; return 1; }
+  jq -c '.turns[] | {asset_id: .suspect.asset_id, turn, edits_fingerprint: .suspect.edits_fingerprint}' \
+    stored.json > stored.jsonl
+}
+accept_turns() {
+  local turn answer
+  stored_turns || return 1
+  touch accepted.jsonl
+  jq -c --slurpfile stored stored.jsonl --slurpfile accepted accepted.jsonl '. as $turn
+    | select(any($stored[]; .asset_id == $turn.asset_id and (IN($accepted[]) | not)) | not)' turns.jsonl > open.jsonl
+  while read -r turn; do
+    if answer="$(send POST /api/orientation/turns "$turn")"; then
+      echo "$turn" >> accepted.jsonl
+    else
+      echo "Refused: $turn $(reason "$answer")"
+    fi
+  done < open.jsonl
+}
+accept_turns
+```
+
+Apply the turns that the script accepted and the tool still holds.
+`apply` keeps the run's id for an undo.
+
+```shell
+apply_turns() {
+  stored_turns || return 1
+  jq -c --slurpfile stored stored.jsonl --slurpfile accepted accepted.jsonl \
+    'select(IN($stored[]) and IN($accepted[]))' turns.jsonl > apply.jsonl
+  start /api/orientation/apply "$(jq -cs '{items: .}' apply.jsonl)"
+  [ -n "$RUN" ] || return 1
+  apply="$RUN"
+  get "/api/merge/$apply" | jq -c '.items[]? | {asset_id, turn, outcome, detail}'
+}
+apply_turns
+```
+
+### Merge People
+
+Read the assignments again, so that the search sees what changed in Immich, and find the person to merge into by name.
+
+```shell
+send POST /api/refresh '{}' | jq -c '.state // .detail'
+get /api/people -G --data-urlencode "q=<name>" -d limit=5 | jq -c '.people[]? | {id, name, face_count}'
+```
+
+List the people near that person, closest first.
+Set `ANCHOR` to the id from the previous command.
+The tool still lists a person you dismissed for the anchor, and names it under `dismissed`.
+
+```shell
+ANCHOR="<person id>"
+if get "/api/candidates?anchor=$ANCHOR&cap=0.4" > candidates.json; then
+  jq -c '[.dismissed[] | select(.kind == "person") | .id] as $dismissed | .candidates[] | select(.kind == "person")
+    | {id, name, best_distance, co_occurrence, dismissed: IN(.id; $dismissed[])}' candidates.json
+else
+  cat candidates.json
+fi
+```
+
+Choose the people to merge, and look at the list this prints.
+It takes the unnamed people within 0.3 that are never in one photo with the anchor, and leaves out the ones you dismissed.
+A distance alone does not prove two people are the same, so check a new choice of numbers on the Workbench page first.
+
+```shell
+people="$(jq -c '[.dismissed[] | select(.kind == "person") | .id] as $dismissed | [.candidates[]
+  | select(.kind == "person" and .name == null and .best_distance <= 0.3 and .co_occurrence == 0)
+  | .id | select(IN($dismissed[]) | not)]' candidates.json)"
+echo "$people"
+```
+
+Merge them.
+`merge` keeps the run's id for an undo.
+
+```shell
+merge_people() {
+  start /api/merge "$(jq -n --arg anchor "$ANCHOR" --argjson people "$people" \
+    '{anchor_id: $anchor, person_ids: $people}')"
+  [ -n "$RUN" ] && merge="$RUN"
+}
+merge_people
+```
+
+A run that ends as `partial`, `stopped`, or `failed` names what it did not do in `GET /api/merge/<run id>`.
+Only one run is active at a time, and a second one is refused.
+
+### Go Live
+
+**From here on the commands change your library.**
+Go on only after you have looked at what the rehearsal's runs would have done.
+The next command turns dry run off, for the pages too.
+
+```shell
+send PUT /api/settings '{"dry_run": false}' | jq 'if has("dry_run") then .dry_run else .detail end'
+```
+
+It prints `false`.
+Now apply the turns and merge the people of the rehearsal, and nothing else.
+A turn you changed or took back on the Orientation page since is left out.
+A person you dismissed since is still merged, so choose and rehearse again first.
+The last command empties `people` once the merge has started, so a second paste starts no other merge.
+
+```shell
+apply_turns
+send POST /api/refresh '{}' | jq -c '.state // .detail'
+merge_people && people="[]"
+```
+
+Each run ends with the mode `live`.
+A new scan or another choice is a new pass, and begins with a rehearsal.
+Begin every new pass at the block in [Set Up the Script](#set-up-the-script) that turns dry run on, even where it is on already.
+That block also clears the run ids, so an undo in the new pass never takes back a run of this one.
+
+### Undo a Run
+
+An undo is a run of its own, and only a live run can be undone.
+This undoes the last merge.
+
+```shell
+start "/api/merge/$merge/undo" '{}'
+```
+
+This undoes the turns of the last apply.
+The tool always takes back a photo's latest turn, so a photo turned again since is left out.
+
+```shell
+get "/api/merge/$apply" | jq -r '.items[]? | .asset_id' |
+  while read -r photo; do
+    get "/api/orientation/changes?asset_id=$photo" |
+      jq --argjson run "$apply" '.[] | select(.is_fix and .run_id == $run) | .asset_id'
+  done | jq -cs '{asset_ids: .}' > undo.json
+start /api/orientation/undo "$(cat undo.json)"
+```
+
+A photo is refused as `pending redraw` until Immich has drawn its new preview, so wait a moment after an apply before you undo it.
+
+### Turn Dry Run Back On
+
+The setting stays off for the pages and for every later script until you turn it on again.
+
+```shell
+send PUT /api/settings '{"dry_run": true}' | jq '.dry_run // .detail'
+```
+
 ## How This Project Is Built
 
 ImmichMerge is built mostly by an AI coding agent, [Claude Code][claude-code-link], working under a human maintainer.
@@ -588,6 +873,8 @@ That package bundles FFmpeg libraries under the LGPL, and carries the license te
 
 <!-- Sections -->
 
+[automatic-scans]: #automatic-scans
+[go-live]: #go-live
 [setup]: #setup
 [upgrading]: #upgrading-from-immichpeoplemerge
 [operations]: ./OPERATIONS.md
@@ -622,6 +909,7 @@ That package bundles FFmpeg libraries under the LGPL, and carries the license te
 [domain]: ./DOMAIN.md
 [history]: ./HISTORY.md
 [license]: ./LICENSE
+[openapi]: ./openapi.json
 
 <!-- External -->
 

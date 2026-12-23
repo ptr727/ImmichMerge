@@ -1,4 +1,4 @@
-import type { ActiveRun, AssetFaces, ClipScanState, DetectionState, DuplicateChoice, DuplicatePair, DuplicateResult, DuplicatesDocument, FixedAsset, FixedPage, GroupingResult, GroupingStatus, JobRequest, StoreState, Suspect, SuspectQuery } from "./types";
+import type { ActiveRun, AssetFaces, ClipScanState, DetectionState, DuplicateChoice, DuplicatePair, DuplicateResult, DuplicatesDocument, FixedAsset, FixedPage, GroupingResult, GroupingStatus, JobRequest, StoredTurn, StoreState, Suspect, SuspectQuery, Turn } from "./types";
 
 // Gets past the face crops 0.1 served as immutable, and is never raised again.
 // A later crop-rule change raises the server's CROP_RULES_VERSION instead.
@@ -33,6 +33,26 @@ export function suspectsUrl(query: SuspectQuery, offset: number, limit: number):
   if (query.status !== null) params.set("status", query.status);
   return `/api/orientation/suspects?${params.toString()}`;
 }
+
+export interface TurnEntry {
+  suspect: Pick<Suspect, "asset_id" | "edits_fingerprint">;
+  turn: Turn;
+}
+
+// A turn as the accept, bulk accept, and apply routes take it, with the edits its card showed.
+export const turnItem = ({ suspect, turn }: TurnEntry) => ({ asset_id: suspect.asset_id, turn, edits_fingerprint: suspect.edits_fingerprint });
+
+const TURNS_URL = "/api/orientation/turns";
+
+export const readTurns = (): Promise<{ turns: StoredTurn[] }> => getJson<{ turns: StoredTurn[] }>(TURNS_URL);
+
+export const acceptTurn = (entry: TurnEntry): Promise<unknown> => postJson<unknown>(TURNS_URL, turnItem(entry));
+
+export const removeTurns = (assetIds: readonly string[]): Promise<unknown> => postJson<unknown>(`${TURNS_URL}/remove`, { asset_ids: assetIds });
+
+// Replaces the turns an earlier bulk accept took, and answers every accepted turn.
+export const acceptBulkTurns = (entries: readonly TurnEntry[]): Promise<{ turns: StoredTurn[] }> =>
+  postJson<{ turns: StoredTurn[] }>(`${TURNS_URL}/bulk`, { items: entries.map(turnItem) });
 
 export const FIXED_PAGE = 100;
 

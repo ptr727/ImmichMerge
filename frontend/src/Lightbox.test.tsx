@@ -238,6 +238,22 @@ describe("Lightbox zoom", () => {
     expect(photo().className).not.toContain("transition");
   });
 
+  it("takes a wheel turn made the moment the face boxes show", async () => {
+    stageSize = { width: 400, height: 300 };
+    serve(asset);
+    let turned = false;
+    const observer = new MutationObserver(() => {
+      if (turned || screen.queryByTestId("face-box") === null) return;
+      turned = true;
+      stage().dispatchEvent(new WheelEvent("wheel", { deltaY: -500, clientX: 200, clientY: 150, bubbles: true, cancelable: true }));
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    show("plain");
+    await waitFor(() => expect(turned).toBe(true));
+    observer.disconnect();
+    await waitFor(() => expect(stage().dataset.scale).toBe(Math.exp(1).toFixed(2)));
+  });
+
   it("drags no further than the frame's edge, and not from a button over the photo", async () => {
     await open(asset, { total: 2 });
     wheel(-500);

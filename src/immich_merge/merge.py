@@ -599,16 +599,16 @@ class MergeRun(JournaledRun):
             "unsent": unsent,
             "people": _people_summary(self._people),
             "payload_version": PAYLOAD_VERSION,
-            "undo_run_id": self._undo_run_id(),
+            **self._undo_state().as_json(),
         }
 
-    def _undo_run_id(self) -> int | None:
-        """The live undo run of this merge, which only a finished merge can have."""
+    def _undo_state(self) -> state.UndoState:
+        """How far this merge is undone, which only a finished merge can be."""
         with self._lock:
             finished = self._outcome is not None
         if not finished:
-            return None
-        return state.undo_run_for_merge(self._config_dir, self.journal_id, state.MERGE_UNDO_KIND)
+            return state.UndoState(None, None)
+        return state.undo_state(self._config_dir, self.journal_id)
 
     def _record(self, bucket: list[dict[str, str]], item_id: str, kind: str, key: str, value: str | None) -> None:
         entry = {"id": item_id, "kind": kind}
@@ -1074,7 +1074,7 @@ def _merge_document(config_dir: Path, row: dict[str, Any], detail: bool) -> dict
         "anchor_update": results.get("anchor_update"),
         "in_flight": results.get("in_flight", []),
         "unsent": results.get("unsent", []),
-        "undo_run_id": state.undo_run_for_merge(config_dir, row["journal_id"], state.MERGE_UNDO_KIND),
+        **state.undo_state(config_dir, row["journal_id"]).as_json(),
         **_payload_fields(config_dir, row["journal_id"], detail=detail),
     }
 

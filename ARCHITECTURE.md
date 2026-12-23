@@ -298,12 +298,13 @@ One container, one process.
 | `immich_schema` | exists | The only module containing SQL. Names every table and column read, checks on request that each exists, and reports counts. It also holds the face, count, assignment, people, and person-faces queries that `postgres_source` runs, all scoped to one owner. The Orientation tab's image, edit, and face count reads live there too, scoped the same way. The CLIP detector's `smart_search` count, training sample, model-check sample, and stage-1 reads live there as well (section 14). The schema check and `postgres_source` both read through the read-only session it opens. |
 | `immich_client` | exists | REST client: server version, current user, key permissions, admin config, user preferences, and queues. It also makes the writes of a merge and an undo, `merge_people`, `reassign_face`, `create_person`, `update_person`, and `delete_person`, and reads `asset_image` with a streaming variant. It also holds the Orientation tab's calls: an asset's edits read, replaced, and cleared, the face detection request, and smart search. A second client there calls Immich's machine-learning service for the CLIP detector, with no key (section 14, CLIP Detector). Each id it puts in a path is checked where it enters. `merge` checks a merge's ids as UUIDs. An asset route serves only an asset of the face store, the orientation queue, or a duplicate pair. |
 | `api` | exists | FastAPI routes: `/healthz`, `/api/status`, `/api/pipeline`, `/api/settings`, the `/api/face-settings` routes, the workbench routes, the merge routes, and the `/img` routes (HTTP API below). It serves the built frontend after them |
+| `api_models` | exists | The answers of the supported routes, their version, and how a route declares them (Scripts below) |
 | `pipeline` | exists | Pure functions that turn already-read inputs into the pipeline document: the setup checks, the job queues, and the six steps (section 16) |
 | `face_settings` | exists | The Face Settings explorer (section 6): the covered settings and their text, the document the page shows, and the gated batch write |
 | `face_store` | exists | Embeddings in memory as one L2-normalized float32 matrix (N x D, with D taken from the data and 512 in Immich today). The matrix is indexed by face id, with per-face asset id, person id, and box alongside. A `FaceSource` protocol has a `FixtureSource` for tests and the Postgres source below, so most tests need no database. The store adopts a float32 C-contiguous matrix as it is, with spare rows after the used ones. New faces are appended into the spare rows, and vanished faces are swap-removed. The last used row moves into the gap across every per-row array. |
 | `postgres_source` | exists | `PostgresSource(url, owner)`, where the owner is a UUID or a resolver that runs inside the load, the production `FaceSource`. It holds the binary `COPY` reader and the preallocated matrix the faces land in, and it runs the queries in `immich_schema` over a read-only session. |
 | `candidates` | exists | The candidate engine (below) |
-| `undo` | exists | The undo of a live merge (Undo Flow). `classify` reads a merge's journal entry against Immich as it is now. `UndoRun` is the journal-first run that recreates each person and moves its faces back. It also releases loose faces through a holding person and restores the anchor. `UndoManager` checks and journals one. `DryRunUndoExecutor` is its dry-run executor, and the live one is the `ImmichClient` that `merge` names |
+| `undo` | exists | The undo of a live merge (Undo Flow). `read_earlier` folds the merge's earlier undo rows into what they left, and `resolve_lost` finds a person whose create was never answered. `classify` reads a merge's journal entry, and what those runs left, against Immich as it is now. `UndoRun` is the journal-first run that recreates each person and moves its faces back. It also releases loose faces through a holding person and restores the anchor. `UndoManager` checks and journals one. `DryRunUndoExecutor` is its dry-run executor, and the live one is the `ImmichClient` that `merge` names |
 | `merge` | exists | The run machinery every run kind shares (section 14, Apply). `Run` is a run on a background thread with Stop and its state document. `JournaledRun` adds the in-flight, unsent, and settled ids that a merge and an undo journal before each write, and the one face-group sender they share. `RunKind` says how a kind's journal rows read and how the startup sweep closes them. `RunManager` holds one run of any kind at a time, the run reads, and the startup sweep. Work that is not a run, such as the face detection request, can hold its slot too. The merge flow is built on it. Its `MergeExecutor` protocol is satisfied by `ImmichClient` for a live run and by `DryRunExecutor` for a dry one. Its `UndoExecutor` protocol holds the writes of an undo, and `LiveExecutor` combines the two for the environment's one `live_executor` factory. `MergeEnvironment.gate` decides a run's mode from the settings, the key, and the version, for a merge and an undo alike. `MergeManager` validates and classifies a merge, and `MergeRun` is the journal-first merge run, with chunking and verification |
 | `workbench` | exists | The face store, its source, and the candidate engine behind one lock. It holds the load state and the reads the API serializes: people, a person's faces, an asset's faces, and candidate search. Every re-read of assignments also brings the face set up to date. |
 | `media` | exists | Face crops cut from Immich previews and the disk cache that holds them |
@@ -372,6 +373,7 @@ Migration 1 creates three tables, and migration 2 adds `mode`, `finished_at`, an
 Migration 3 adds `kind` to `merge_journal` and the Orientation tab's three tables (section 14, State and Routes).
 Migrations 4 to 6 belong to the Orientation tab too (section 14, State and Routes).
 Migration 7 adds the `dismissals` table.
+Migration 9 adds the Orientation tab's `accepted_turns` table (section 14, State and Routes), and an index on `dismissals` for the candidate's side of a pair.
 
 | Table | Columns |
 | --- | --- |
@@ -810,6 +812,7 @@ A failed read of Immich's database answers 502 with its reason on every route th
 
 | Route | Answer |
 | --- | --- |
+| `GET /api/status` | `{api_version, tool, settings, immich, key, admin_key, modes, version_check, database}`. `api_version` is the version of the supported API (Scripts) |
 | `GET /api/store` | The workbench state (`unconfigured`, `loading`, `ready`, `error`, or `cancelled`), its error, and the counts: faces, people, named people, loose faces, dimension, and assignment generation. While loading, `expected_faces` is the number of faces the load reads, once the source has counted them, and `null` before that and outside `loading` |
 | `POST /api/store/cancel` | Body `{}`, a JSON object with no fields, so a cross-site form post is refused with 422. Sets a flag that the load thread checks between its steps (faces, assignments, the store, publishing). It returns the document, which still reads `loading` until the thread notices. A load that saw the flag publishes nothing and the state becomes `cancelled`. Outside `loading` it answers 409. |
 | `POST /api/refresh` | Body `{}`, the same empty JSON object as the cancel request, so a cross-site form post is refused with 422. Re-reads assignments and returns the same document. In the `error` and `cancelled` states it restarts the background load instead and returns the document, which then reads `loading`. In `loading` and `unconfigured` it answers 503. |
@@ -827,7 +830,7 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `GET /api/pipeline` | The pipeline document: `{checks, queues, queues_error, queues_url, steps}` (section 16). It answers while the store loads, and reports every failed read in the document. It reads the admin config and queues with the admin key, and starts nothing. `work=false` leaves out the orientation count |
 | `GET /api/assets/{id}/faces` | `{asset_id, photo_date, edited, edits_key, faces}`. `edited` says the verify views show the edited preview, which they do for any asset with an edit. `edits_key` is a fingerprint of the asset's edit list, empty for none. Each face has its box, image size, person id, name, and hidden flag. It has `box_edited` too, true for a box in the edited preview's space. And it has `view_box`, the box on the shown preview. That box is clipped to it and null where nothing is left. `view_width` and `view_height` give that preview's size (Images) |
 | `POST /api/merge` | Starts a merge run (Merge Flow). The body is the JSON model `{anchor_id, person_ids, face_ids}`, with the optional `name` and `hide` that name or hide the anchor afterwards. The answer is 202 with the run's state document. 422 for an invalid request, a name that is empty once stripped included. 422 too for a `name` when the anchor already has one or a person to be merged is named. 404 when the anchor is gone. 403 when a live request meets a key whose permissions Immich does not report, or an untested Immich version (Compatibility Rules item 6). 403 too when one with faces meets a key lacking `face.update`, and one with a `name` or `hide` a key lacking `person.update`. 409 while a run of any kind is active, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails. |
-| `POST /api/merge/{run_id}/undo` | Body `{}`. Starts an undo of the live merge with that journal id (Undo Flow), and answers 202 with the undo run's state document, of kind `merge_undo`. 404 for an id that is not a merge, and 422 for a dry-run merge. 403 when a live undo meets an untested Immich version or a key whose permissions Immich does not report. 403 too for a key lacking `person.create`, `person.update`, `face.update`, or `person.delete`. 409 for an anchor that no longer exists or a merge that already has an undo. 409 too for an active run of any kind, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails, as for a merge. |
+| `POST /api/merge/{run_id}/undo` | Body `{}`. Starts an undo of the live merge with that journal id (Undo Flow), and answers 202 with the undo run's state document, of kind `merge_undo`. 404 for an id that is not a merge, and 422 for a dry-run merge. 403 when a live undo meets an untested Immich version or a key whose permissions Immich does not report. 403 too for a key lacking `person.create`, `person.update`, `face.update`, or `person.delete`. 409 for an anchor that no longer exists or a merge that is already undone. 409 too for a resume that cannot tell whether an earlier create landed, with the ids to look at. 409 too for an active run of any kind, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails, as for a merge. |
 | `GET /api/merge/current` | The active run's state document, whatever its kind, or the held document while the face detection request holds the slot (section 14), else 404 |
 | `GET /api/merge/{run_id}` | A run's state document, of any kind, from memory for a run started since the process began and else from the journal. 404 for an unknown id. |
 | `POST /api/merge/{run_id}/stop` | Body `{}`. Asks the run to stop after its current chunk or face group, or a run of another kind after its current item. It answers the state document, which a finished run answers unchanged. 404 for an unknown id. |
@@ -846,6 +849,34 @@ The `/img` routes are registered before the frontend's catch-all route.
 The store loads on a background thread at startup.
 Face and asset lookups read an immutable snapshot and never wait for a search.
 Production wiring uses `PostgresSource` once a database URL, an Immich URL, and an API key are set, at startup, and the workbench is `unconfigured` otherwise.
+
+### Scripts
+
+A script may rely on the routes one full pass needs, and on nothing else.
+They are the status, the settings, the store and its refresh, people, candidates, groups, and dismissals.
+A merge, its undo, the run routes, and the Orientation tab's routes are the rest.
+Every other route is internal and can change at any time.
+Those are `/healthz`, the pipeline, the face settings, an asset's faces, the `/img` routes, and the duplicate pair routes.
+
+- **The contract is `openapi.json`**, committed at the root of the repository and served at `/openapi.json`.
+  An internal route is declared with `include_in_schema=False`, so it is in neither.
+- **Its version is one whole number**, `API_VERSION` in `api_models`, which `GET /api/status` answers as `api_version` and the document holds as its version.
+  Any change to the contract raises it by one, an added field included.
+  A change of wording alone does not.
+- **A test holds the file, the app, and the version together.**
+  It fails when the file does not match the app, and its message gives the command that writes the file.
+  The command refuses while the contract differs and the version does not.
+- **The answers are described and not checked while the app serves.**
+  Each supported route names a model of `api_models` through `answers`, which gives OpenAPI the schema and leaves the answer as the route built it.
+  Checking them made writing an answer to JSON two to three times as long, and put the keys of some answers in another order.
+  On the large synthetic corpus it added 5 percent to a whole candidate request at the default cap.
+  At a cap of 1 it added 14 percent.
+- **The tests check them instead.**
+  A fixture around every test reads each answer of a supported route through its model, for every status it declares.
+  It fails the test for a field that is missing, added, or of another type, and for a status or a route with no model.
+  One test calls every supported route, so none goes unchecked.
+
+An apply takes only turns that are stored as accepted (section 14), so a script accepts a turn before it applies it.
 
 ### Security
 
@@ -1462,25 +1493,33 @@ An undo replays a live merge's journal entry in reverse, as a run of its own kin
 Immich offers no call that undoes a merge.
 The run recreates each merged person and moves its recorded faces back, one call at a time.
 It is not atomic, and a partial undo is journaled and reported like a partial merge.
-A stopped, failed, or interrupted undo that wrote something ends this merge's undo, which the tool cannot run again (#304 files resuming it).
+A stopped, failed, or interrupted undo is resumed by another run, which restores what is left (Resuming below).
 The kind is named `merge_undo` because the Orientation tab already runs a kind named `undo`.
 
 1. **Starting.**
    The report of a live merge shows "Undo this merge", both for a run that just finished and for one opened from the Status page's history.
-   The button is absent for a dry run, for a run still going, and for a merge that already has an undo.
-   The merge's state document says so with `undo_run_id` and `payload_version`.
-   `undo_run_id` is the journal id of the oldest live undo run that wrote something, or null.
-   A dry-run undo, and a live one that wrote nothing, leave it null and the merge undoable.
+   The button is absent for a dry run, for a run still going, and for a merge that is undone.
+   It reads "Resume undo" where an earlier undo left something to restore, and the report then names that run.
+   The merge's state document says so with `undo_run_id`, `unfinished_undo_id`, and `payload_version`.
+   `undo_run_id` is the journal id of the live undo run that ended the undo, or null.
+   `unfinished_undo_id` is the newest live undo run that wrote something, where none has ended the undo, or null.
+   A run ends the undo where it took every step, its outcome being `completed` or `partial`, and it or an earlier run wrote something.
+   A `partial` run took every step too, and its report names what it left, such as a face moved since the merge.
+   One kind of `partial` run does not end the undo, since a resume makes its failed write again.
+   That is a run where a cover, an anchor field, or the delete of the holding person failed.
+   A dry-run undo, and a live one that wrote nothing, count for neither field.
    A run wrote something where it restored a person, created the holding person, moved a face, or has an id in flight.
    It also did where it restored an anchor field, which an undo of a merge that moved nothing can do.
    A write that failed as unverified counts too.
    The dialog reads the merge again when an undo ends, so it shows the server's answer.
    The button opens a confirmation that states the counts the merge moved and that each restored person gets a new id.
    It also states what a version 1 journal cannot restore.
+   For a resume it names the unfinished run and says that a person already recreated is not created again.
    Confirming posts `POST /api/merge/{run_id}/undo`, and the dialog follows the run as a merge's does, with Stop, a progress view, and a report.
 2. **Refusals come before anything is journaled.**
    A request for an id that is not a merge row answers 404, and one for a dry-run merge answers 422, since it moved nothing.
-   A merge that has a live undo answers 409 naming that run, and one still running answers 409.
+   A merge that is undone answers 409 naming the run that ended its undo, and one still running answers 409.
+   A resume that cannot tell whether an earlier create landed answers 409 too (Resuming below).
    A run of any kind that is active answers 409, the same as for a merge.
    With `dry_run` off, the key's permissions are read.
    Unreadable permissions answer 403.
@@ -1492,6 +1531,7 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    It writes nothing to Immich, answers success for every write, and gives each created person a synthetic id.
    Its outcome is `simulated`, and it is not refused on any version.
    A dry-run undo moved nothing, so it does not count as the merge's undo, and a live one can follow it.
+   A dry run of a resume reads the earlier runs like a live one, and it does not count either.
 3. **What the merge did is classified before any write.**
    The plan covers the people and loose faces the merge's own results record as merged.
    It covers those in flight too, for an interrupted merge, and every person the merge recorded as failed.
@@ -1510,6 +1550,10 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    A face the re-read cannot place is never sent.
    A face moved after the classification is skipped at that group's re-read.
    A person with no face to restore is not recreated, with reason `nothing_to_restore`.
+   A face that a later live merge into the same anchor put there is that merge's, so it is skipped with `moved_since`.
+   The later merge's own journal entry shows it, and undoing that merge returns it.
+   That merge keeps its claim after it is undone.
+   So a face of both merges that is on the anchor then stays there, and the user reassigns it in Immich.
    A loose face the merge assigned is restored when it is on the anchor now.
    One that is on another person or unassigned now is `moved_since`, and one the store no longer holds is `gone`.
    A loose face the merge did not assign is `not_merged`.
@@ -1519,6 +1563,8 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
 4. **The journal entry is written first.**
    The row's `payload_json` holds `payload_version`, which is 1 for an undo, and the merge's id and payload version.
    It holds the anchor id and the classified plan.
+   `resumes` lists the earlier undo runs it continues, and `newest_person` is when Immich made its newest person.
+   That is read before the run creates any person, and it comes from Immich's own database, so no two clocks are compared.
    The plan lists each person to restore with its old id and the fields to restore.
    It lists the person's faces to restore, and its skipped faces with their reasons.
    It lists the people skipped, the loose faces to restore and those skipped, and what the anchor's own restore may do.
@@ -1528,6 +1574,7 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    A person's create is journaled as in flight with the person's name, so a crash right after it still names the person.
    The holding person's id is recorded as soon as it exists, and whether it was deleted.
    The restored people and the holding person record the faces moved, so a sweep can tell them from the faces never sent.
+   Each restored person records the cover it showed after its last face group, and `anchor_cover` is the anchor's.
    The startup sweep sets an unfinished undo row to `interrupted`, keeps its results, and adds `unsent`.
    `unsent` lists the planned people and faces that no result accounts for, and `in_flight` lists those that may already be done.
    A running undo's state document carries both.
@@ -1572,6 +1619,7 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    The reason is `nothing_to_restore` where no face was still on the anchor, and `run_ended` where the run ended before a face moved back.
    After a 5xx answer or a transport error on that delete, a re-read decides whether the person is gone.
    Where the delete is refused, or the re-read still finds the person, the report names the new id so an admin can remove it.
+   A person an earlier run recreated is never deleted this way.
    A create that ends in a 5xx answer or a transport error may have left a person whose id is unknown.
    The report says so, naming the person.
 6. **Loose faces return to unassigned through a holding person.**
@@ -1594,12 +1642,14 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
 7. **The anchor comes last.**
    Its cover is restored only where the undo moved the cover face away.
    Immich picks a random replacement when a cover face moves away.
-   The status is `unchanged` where the starting cover face is not one the undo moved.
+   The status is `unchanged` where the starting cover face is not one the undo moved, or the cover is the recorded one already.
    A cover the user picks during the run, when the starting cover was a face the undo moves back, is overwritten.
    That cannot be told apart from Immich's own replacement.
    Otherwise the cover goes to the cover the merge recorded, if that face is still on the anchor.
    That uses `PATCH featureFaceAssetId` and a re-read, and the write is settled as soon as it is verified.
    With the recorded face not on the anchor the cover is left and the status is `not_restored`.
+   A resume can also find that an earlier run moved the cover, and that the anchor shows another cover than that run left.
+   It leaves that cover, with the status `changed_since` or `maybe_moved` (Resuming, below).
    A merge that named or hid the anchor is reversed by the same step, from the merge's `anchor_update`, and only for what the run set.
    An update Immich refused, dropped, or never sent set nothing.
    One that is `unverified`, or `pending` with the anchor in `in_flight`, counts as set for the fields it carried, and the current values decide.
@@ -1608,11 +1658,21 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    The hidden flag goes back to `false`, its value when the update was sent.
    That happens only where the anchor is hidden now and the run sent the flag.
    A name changed since is `changed_since` and a flag changed since is `unchanged`, and neither is written.
+   A field that a later live merge into the same anchor set is that merge's, as a face is.
+   That merge's journal records the anchor as it began.
+   So a name or birth date that was empty then, or a flag that was off, was not left by this merge.
+   A value there now is kept, whether the later merge sent it, copied it, or the user set it since.
+   A later merge that was asked to hide an anchor already hidden sent nothing, but it wants the anchor hidden too.
+   While a later merge that hid the anchor or was asked to is not undone, the flag stays, with the status `later_merge`.
+   So undo such merges newest first to get the anchor back.
+   Undoing the older one first leaves the anchor hidden, since the newer one sent no flag to reverse.
+   If none of the newer merge's faces are left to move, its undo writes nothing and never counts as finished.
+   The older undo then keeps reporting `later_merge`, and the user unhides the anchor in Immich.
    The report's `hidden` status uses the same words as the others.
    A merge copies only the first merged person's name, and the first birth date, onto an anchor that has none.
    The undo therefore clears the anchor's name or birth date only in one case.
    The anchor had none before the merge, and the current value equals the one Immich copied.
-   The person it came from must also have a face this run restored.
+   The person it came from must also have a face this run, or an earlier one it resumes, restored.
    A person skipped at its own re-read, or created and removed empty, does not count.
    The status is `kept` where the anchor had its own, and `changed_since` where the value is not that one.
    The anchor is read again just before the comparison, so a rename made meanwhile is kept.
@@ -1637,10 +1697,72 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    For a version 1 merge it lists what could not be restored.
    That is the birth date, favorite flag, color, feature face, and the anchor's birth date.
    The reasons are `not_merged`, `moved_since`, `unverifiable`, `nothing_to_restore`, `run_ended`, `gone`, `stopped`, `anchor_gone`, and `earlier_failure`.
+   A resume adds `already_restored` and `restored_person_gone`.
+   It marks each person an earlier run recreated as `resumed`, and `faces_resent` counts the faces it sent again.
    The Status page's history lists undo runs with the merges, newest first, each marked "Undo of merge N".
    The merge's report then says which run undid it.
    A new person has a new id, so anything outside the tool that pointed at the old id does not follow.
    Immich's sharing rows on the deleted person are not restored.
+
+**Resuming.**
+A resume is an undo run like any other, with its own row and the steps above.
+It first reads every earlier live undo row of the merge that wrote something, oldest first, so it works from `state.db` alone after a restart.
+Those rows and one fresh read of Immich decide its plan, which holds only what is left.
+A face or person an earlier run restored that is still in place is not planned again.
+Such a person is listed as `already_restored`.
+
+- **One person for each merged person.**
+  The rows map each merged person's old id to the person an earlier run recreated for it.
+  That person takes the rest of the faces, and nothing is created.
+  It keeps the name and fields it has now, so a rename made meanwhile stays.
+- **A recreated person that is gone.**
+  Where a face reached it, the user deleted it or merged it into someone, so it is not created again.
+  That would split the merged person or reverse the user's choice.
+  Its faces still on the anchor stay there, with the reason `restored_person_gone`.
+  The report counts them, says why, and lists each one, so the user can reassign them in Immich.
+  Where no face reached it, it is created again, since Immich deletes a person with no faces each night (section 12).
+  A run cut off before the first face landed leaves such a person, and it is normally gone the next day.
+  No face reached it where none is recorded on it and every face in flight to it is on the anchor now.
+  A face in flight that a later merge put on the anchor had reached it, so that person is not created again.
+- **A create that was never answered.**
+  A crash, a 5xx answer, or a transport error can leave a person whose id is unknown.
+  Faces move only after the answer, so such a person holds no face, and it was made after the run's `newest_person`.
+  The resume looks among the people made since then that no undo run, of this merge or another, has journaled.
+  It takes the one that holds no face and has every field the create sent.
+  With no match the create never landed, or Immich deleted the empty person since, and the person is created.
+  Merged people with equal fields send equal creates, so several people can match, and none is taken twice.
+  Each takes the oldest match left, so a create lost in an older run does not take the person a newer run made.
+  More matches than there are such creates answer 409 with their ids, and the user deletes them in Immich and resumes.
+  A new person of the same name that holds some of the merged person's faces answers 409 too.
+  Someone moved them there by hand, so the user moves them back to the anchor and resumes.
+  A merged person with no face left on the anchor is not looked for, since nothing would be created for it.
+- **A change made between the runs is kept.**
+  A face an earlier run restored that is on the anchor again was put back there since, so it is skipped with `moved_since`.
+  An anchor field that an earlier run cleared, or found empty, is settled, and a value there now is the user's.
+  A cover is set only where it is still the one the earlier run last saw, on the anchor and on a recreated person.
+  The anchor may show another cover while the one the run last saw is still among its faces.
+  The user picked that cover, so it is `changed_since`.
+  A run cut off within a group can also move the cover away before it reads what Immich put in its place.
+  That cannot be told from the user's pick, so the cover is left and its status is `maybe_moved`.
+  A name or birth date copied from a person that an earlier run restored is cleared too.
+  That person must still hold one of its own faces.
+- **The faces in flight when a run ended.**
+  A run sends one group at a time, so this is at most one group of 50 faces for each run.
+  One of these faces that is on the anchor now never landed, or landed and was put back by hand.
+  The faces go out one at a time and in order.
+  So a later face of a group found on the new person shows that the earlier ones of that group landed.
+  Those are left where they are.
+  The rest are sent again, and the report says how many.
+  The groups of several runs that were cut off are kept apart, since a face of one proves nothing about another.
+  A face stays in doubt until a run records it or sends it again.
+  So a face of that group that someone put back by hand can move again.
+  Nothing in Immich or the journal tells the two cases apart.
+- **A holding person that was left.**
+  The resume uses it for the rest of the loose faces and then deletes it.
+  It does so only where the person still has the holding name and holds none but this merge's loose faces.
+  Any other is the user's by now, and is left alone with its faces.
+  One that was left empty may be gone, since Immich deletes it, and the resume then creates another for the faces left.
+  One whose create was never answered is not looked for, since an empty hidden person splits nobody.
 
 ### Quality Bar
 
@@ -1649,6 +1771,7 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
   All are designed, not left to defaults.
 - **Unknown duration:** an operation of unknown duration shows the `Busy` spinner with a label and a Cancel button.
   It never shows an indeterminate progress bar or any infinite animation without a Cancel.
+  The one exception is a short write that cannot be cancelled, such as storing a bulk accept, whose label says so.
   Under `prefers-reduced-motion` the spinner is a still icon and the label carries the state.
   A progress bar appears only where the progress is real, such as the merge.
 - **No layout shift:** every image sits in a fixed-ratio box.
@@ -1682,13 +1805,14 @@ Its output is generated at test time rather than committed.
   `tests/stub_server.py` serves it over real HTTP beside the app, for browser tests and manual review.
   Its `--host` option binds both servers, so a browser container on a Docker network can reach them.
   Its `--live` option starts the app with `dry_run` false.
-  `--merge-delay` slows each merge call and each edit write.
+  `--merge-delay` slows each merge call, each edit write, and each person an undo creates.
   `--merge-fail-positions` fails the people at the given 1-based positions of the candidate list of the first anchor in `/api/people`.
   That lets progress and partial-failure states be captured.
   It also seeds pairs of photos with chosen CLIP embeddings for the Duplicates page, one of them a crop on which the engines disagree.
   It passes those embeddings as `duplicate_reads`, so the CLIP scan stays unconfigured there.
 - **Covers:** engine exactness against brute force, exemplar-path recall, and chunking and verification.
   It also covers partial failure, stale-response races, the settings write flow, and every browser test in section 9.
+  Every answer a test gets from a supported route is checked against its model (section 5, Scripts).
 
 ### Tier 2: Real Immich, Public-Domain Photos
 
@@ -1708,10 +1832,14 @@ It is torn down after the run.
   It also covers the CLIP detector's `/ping` and `/predict` calls and its `smart_search` read (section 14, CLIP Detector).
   It also covers real merges through the real API, key-permission handling, the journal, and the settings write flow.
   It also covers a merge of people and loose faces followed by its undo.
+  A second merge has its undo cut off twice, by a lost answer to a create and by a stop.
+  It is then resumed to the end.
   The check reads Immich's database for each recreated person's fields and faces and the anchor's faces.
   It also reads the deleted holding person, and the loose faces left unassigned and still present.
   That flow writes a real config and real user preferences.
   It also covers the Orientation tab's apply and undo, with the direction Immich draws each turn in and the stored size it leaves (section 14).
+  It also covers one full pass over HTTP alone, with the tool as its own process.
+  That pass turns a photo and merges a person, and undoes both.
 - **Version matrix:** the same run against each supported Immich version, the ones `tests/tier2/versions.json` lists.
   Each run uses the database image that version's Compose file names, except the PostgreSQL 14 twin.
   This catches schema drift and removed endpoints, and it sets the tested range the version gate on writes enforces.
@@ -1898,6 +2026,11 @@ No `v4.0.0` tag existed yet.
   The API sets no maximum on the number of ids, so the chunk size is the tool's own choice.
   A merge never writes the target's `faceAssetId`, so merging into a named person keeps its feature photo.
   It copies a source's name and birth date only where the target has none.
+- **Immich deletes a person with no faces by itself.**
+  Read at `v4.0.0` on 2026-12-22 (`services/queue.service.ts`, `services/person.service.ts`, `repositories/person.repository.ts`).
+  The nightly jobs queue `PersonCleanup` while the `nightlyTasks.databaseCleanup` setting is on, which is its default.
+  That job deletes every person that no face points at, a named or hidden one included.
+  So a person the undo created and no face reached is normally gone the next day (section 7, Undo Flow).
 - **`GET /assets/{id}/thumbnail?size=thumbnail|preview|fullsize&edited=true|false`** needs `asset.view`.
   `edited` defaults to false and returns the unedited image, and true returns the image with the asset's edits applied.
   With `edited=true`, `fullsize` never redirects to the original: it gets the stored edited full-size file, or a redirect to `preview` where none is stored.
@@ -2063,6 +2196,8 @@ The README explains the settings below, what each does to the data, and the reas
   Document the key permissions it adds, and that the tool starts a face detection job only for assets it fixed.
 - **The CLIP detector:** that it needs the admin key, the `smart_search` grant, and the tool's container on Immich's Docker network.
   Document `IMMICHMERGE_ML_URL`, an upgrade note giving the grant for a role created before the detector, and the known limits.
+- **Scripts:** one full pass over the HTTP API with `curl`, each command run against the stub server before it is committed.
+  Document `openapi.json` and its version, how to turn `dry_run` and the scheduled scan off, and that the API has no login.
 - **Screenshots** from the synthetic corpus only.
 
 ## 14. Orientation Tab
@@ -2572,11 +2707,14 @@ It sampled 2,000 assets, held out 400, and skipped none.
 
 #### Shipped Classifiers
 
+**This plan was dropped on 2026-12-23**, and this part is kept as its record.
+The reason is in [DOMAIN.md](./DOMAIN.md#ready-made-rotation-models), and #227 holds the plan that replaced it.
+
 Training on each user's own library is slow, and it fails on a library that is small or mostly sideways (#227).
 A classifier fits one CLIP model, and nothing ties it to one library's photos.
 So one trained on public photos might serve every library on that model, and could ship with the tool.
 The match bar below tests whether it does.
-No classifier ships yet, and every scan still trains locally.
+No classifier ships, and every scan trains locally.
 This part records the method, the match bar, and what public photos measured.
 
 **Settled on #227.**
@@ -2671,7 +2809,7 @@ A card starts with nothing picked.
 Accept, which is Enter or the card's button, does what the pick calls for.
 With the current picture picked it keeps the photo as is.
 That dismisses the suspect at once through the dismiss route, drops the pick, and adds no queue entry.
-With a turn picked it queues that turn in the browser.
+With a turn picked it queues that turn for an apply.
 With nothing picked, the button is disabled, and Enter says to pick the upright option first.
 There is no separate Dismiss button.
 D is a shortcut for keeping the photo as is, which dismisses the suspect whatever the pick.
@@ -2681,15 +2819,17 @@ A status line beside Accept says what it will do for the current pick, and the b
 A queued card reads, for example, "Turn 180° queued", and a dismissed one reads "Kept as is".
 The apply route takes only 90, 180, or 270.
 Turns are accepted one card at a time, or in bulk as below, and the user sees each preview before its turn is sent.
-The picked and accepted turns are held in the browser, in the tab's state, which the app keeps while the user visits another tab.
-A reload of the page drops them, since nothing has been sent.
-Each holds the asset, the turn, and the suspect as its card showed it, edit fingerprint included.
+A picked turn is held in the browser, in the tab's state, which the app keeps while the user visits another tab.
+A reload of the page drops it.
+An accepted turn is stored in `state.db`, so it survives a reload, and every browser sees it (Accepted Turns below).
+Each holds the asset, the turn, and the edit fingerprint its card showed.
 Enter on an accepted card un-accepts it.
 Picking another angle, the current picture included, drops the card's acceptance, so an accepted turn is always the one its card shows.
-Dismissing a card drops its pick.
+Dismissing a card drops its pick and its accepted turn.
 So does a fresh read of the queue that shows the suspect no longer pending, or with another edit fingerprint.
 So does the end of a live apply, for each of its photos except one where nothing was written and the card is still current.
 Those photos, left as read failed, pending redraw, detection pending, not attempted, refused, or not applied, keep their turns.
+A photo left as taken back keeps whatever turn is accepted on it now.
 A dry run keeps every turn.
 A turn is relative to the edits it was picked against.
 The tab counts the accepted turns and offers to clear them.
@@ -2714,7 +2854,7 @@ A click on a card's body, not on a tile or a button, toggles it, and a Shift cli
 "Select visible" selects the cards the current filter shows that the grid has read so far, and the tab says how many remain unread.
 Esc clears the selection, after a dialog or the shortcut help has taken its own Esc.
 A selected card shows a ring and a check mark, and carries `aria-selected`.
-The selection is held in the browser with the picks.
+The selection is held in the browser with the picks, so a reload drops it.
 A dismiss or a restore drops the card from it.
 A fresh read that drops a card's pick drops its selection too.
 A live apply drops the cards it spent from it.
@@ -2742,18 +2882,68 @@ Its control reads "Accept all proposed turns at or above...", sits beside the ap
   The tab names how many it skipped for a pair, for changed edits, and for a pick.
 - **Selection in the browser.**
   It pages the suspects route, 500 at a time, until a suspect falls below the threshold, which the route's sort makes the last one needed.
-  It adds the turns to the accepted ones and closes, so no route applies in bulk.
+  It sends the turns to one route, which stores them in one transaction, and closes once that answers.
+  That route passes over a turn another browser accepted meanwhile, and a photo whose suspect or edits moved on.
+  Cancel and Esc end the read with nothing changed, and are off while the turns are being stored, since that cannot be taken back.
+  A failure to store them keeps the dialog open with the reason.
+  The tab shows it too, for a user who left the tab meanwhile.
+  No route applies in bulk.
   It reports what it took and skipped in the tab's note.
   Nothing is sent until the user applies the accepted turns, all at once, by selection, or one card at a time.
   The confirmation's contact sheet then shows every photo the run will turn, and the apply checks each fingerprint again at its step 2.
 - **Running it again.**
   It first drops the turns an earlier bulk accept took, so a higher threshold narrows what is accepted.
+  The stored turn records that a bulk accept took it, so this holds after a reload and in another browser.
   A card the user accepted, un-accepted, or picked again since counts as the user's own, and stays.
+  An un-accepted card holds only a pick, so after a reload a bulk accept can take it again.
   A card on which the user picked the current picture with 1 holds that pick.
   So the next bulk accept leaves it, as it leaves a picked turn.
   Keeping the photo as is dismisses the suspect, which keeps it out for good.
 - **Waiting.**
   It is off while a run is active, and while a dismiss, restore, or unpair is still settling.
+
+**Accepted turns** are stored one to an asset, in the order they were accepted, which is the order an apply sends them in.
+
+- **The card never waits.**
+  An accept, an un-accept, or a new pick shows at once, and its write follows.
+  A browser sends one write at a time, over every card, in the order the user made them.
+  A dismiss, a restore, or an unpair, and the start of an apply or undo run, wait for the writes before them.
+  The browser asks before the page is left while a write is unanswered, since leaving would lose it.
+- **A failed write shows.**
+  The card goes back to what the server last answered, the tab names the photo and the reason, and the turns are read again.
+  A later write for the same card, already waiting, decides what the card shows instead.
+- **The last write to reach the server wins.**
+  An accept replaces the asset's stored turn, whichever browser stored it, and a removal deletes it.
+  Every write is an act of the user, since a browser never sends the turns it holds on its own.
+  So a browser that is behind never brings back a turn another removed.
+  "Clear" removes only the turns this browser shows.
+- **A read replaces what the browser shows.**
+  The turns are read with every read of the queue, so another browser's changes show then.
+  A read says nothing about a card the user changed after it started.
+  A stored turn takes the place of a pick on the same card, since an apply would send it.
+- **Out of date turns are deleted on a read.**
+  That is a turn whose suspect no longer shows pending, whose photo the owner-scoped read no longer admits, or whose edits have another fingerprint.
+  A turn once dropped stays dropped, even where the photo or its edits come back.
+  A read of the database that fails deletes nothing.
+  Nor does one that admits none of the stored turns' photos.
+  Another API key or a restored database is likelier than every photo leaving at once.
+  Those turns are then neither shown nor applied, and a bulk accept that finds nothing to store leaves them too.
+  They show again once a photo of theirs is admitted, and only then is a turn whose photo is still missing deleted.
+- **An accept is checked too.**
+  It is refused with 409 where the suspect no longer shows pending or the photo's edits have another fingerprint.
+  So a photo another browser's apply already turned takes no second turn.
+- **An apply takes only stored turns.**
+  The route refuses the whole request with 422 where a turn is not stored as sent.
+  So a browser that is behind never applies a turn another removed or changed.
+- **A turn can be taken back while its run is going.**
+  The run looks for each photo's stored turn again just before it journals the change, the last step before the write.
+  An un-accept, another turn, or a dismissal made by then in any browser skips the photo as `taken back` (Apply below).
+  One made after that look comes too late, so the write stands and the photo's undo is the way back.
+- **A landed change spends its turn.**
+  The turn is deleted in the transaction that records a landed outcome (Apply below).
+  The startup sweep deletes that of each change it marks `interrupted`.
+  So a run that stops, fails, or loses its process clears only what landed, whether or not a browser follows it.
+  Only the turn as applied is deleted, so another one accepted meanwhile is left for the next read to judge.
 
 A card names the asset's other edits, which the suspects route reads from `asset_edit` in `sequence` order.
 A turn is added to them rather than replacing them:
@@ -2807,10 +2997,14 @@ Each asset is applied in order:
 2. GET its edits, and skip it as `changed` where their fingerprint differs from the one the review showed.
 3. Fetch its edited preview, `size=preview` with `edited=true`, and keep its SHA-256, the readiness baseline.
 4. Read the ids of its faces that are not deleted from `asset_face`, owner-scoped, rather than from the store, which can lag.
+   Then skip an apply as `taken back` where its turn is no longer stored as accepted.
+   It is looked for last, so a photo that moved on is named for that rather than for a turn a read dropped.
+   It is no failure, so a run whose other photos all landed still ends `completed`.
 5. Journal the before and after edit lists, the baseline, and those face ids in `asset_edit_changes`, with outcome `sent`, and clear the suspect's proposal.
 6. PUT the after list, or DELETE where it is empty.
 7. GET the edits again and compare their fingerprint with the after list's.
 8. Record the outcome with the vocabulary of a settings write (section 6, Write Flow): `verified`, `refused` with Immich's reason, `not applied`, `unknown`, or `mismatch`.
+   An apply that landed deletes its accepted turn with it.
 
 A call that fails in steps 1 to 4 skips the asset as `read failed`, with the error.
 That covers an error Immich answered, a timeout, and a missing edited preview.
@@ -2942,10 +3136,15 @@ Migration 5 adds the CLIP detector's two tables.
 Migration 6 adds `proposal_fingerprint` to `orientation_suspects`.
 It gives each `clip` row with a proposed turn the fingerprint of an empty edit list, since the scan scores only assets with no edits.
 Every other row keeps none.
+Migration 9 adds `accepted_turns`.
+Its ids are never given twice, so a read that deletes the turns it found out of date never deletes a later one.
+One turn to an asset is a rule of its index rather than its table.
+So a later migration can add a column to the key.
 
 | Table | Columns |
 | --- | --- |
 | `orientation_suspects` | `asset_id` (primary key), `source`, `pair_asset_id`, `proposed_turn`, `confidence`, `status` (`pending` or `dismissed`, with `fixed` and `partner fixed` read rather than stored), `created_at`, `updated_at`, `proposal_fingerprint` |
+| `accepted_turns` | `id` (the order of acceptance), `asset_id` (unique), `turn`, `edits_fingerprint`, `bulk` (whether a bulk accept took it), `accepted_at` |
 | `asset_edit_changes` | `id`, `run_id` (a `merge_journal` row), `created_at`, `asset_id`, `mode`, `before_json`, `after_json`, `baseline_sha256`, `ready_at`, `face_ids_json`, `outcome`, `detail`, `undo_of` |
 | `immich_job_requests` | `id`, `created_at`, `name`, `asset_ids_json`, `mode`, `immich_version`, `outcome`, `detail` |
 | `orientation_schedule` | `id` (always 1), `watermark` (the newest asset creation time covered, in UTC, stored only after a tick that ran with no step failed), `updated_at` |
@@ -2963,10 +3162,14 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only.
 | `GET /api/orientation/schedule` | `{interval_hours, next_run_at, running, last}`. `next_run_at` is `null` when the interval is 0, and `last` is `null` before any tick. Otherwise `last` is `{started_at, finished_at, outcome, reason, busy_check, steps}`, with `outcome` one of `ran`, `skipped`, or `failed`. `steps` is `{duplicates, search, clip}` for a tick that ran. It is `{}` for a skipped tick. A tick failed by a duplicate scan, search, database read, or Immich error holds each step and search preset that finished. The `clip` step never fails a tick. Any other failure holds `{}`. `duplicates` is the scan's answer or `{skipped: reason}`. `search` lists `{prompt, results, rejected, added, updated, kept}` for each preset. `clip` is the CLIP scan's state document or `{skipped: reason}`. Times are ISO 8601 in UTC. It answers while the tab is unconfigured |
 | `POST /api/orientation/schedule/run` | `{}` starts one tick in the background, with the same busy check, and answers the schedule document. It works while the interval is 0, and answers 409 while a tick runs |
 | `POST /api/orientation/flags` | `{asset_id}` adds a workbench flag and answers `{asset_id, added}`. 422 for an id that is not a UUID or an asset the owner-scoped read rejects |
-| `POST /api/orientation/dismiss` | `{asset_ids}` dismisses suspects and answers `{changed, skipped}`, each skipped id with the status it shows, `null` where it is not queued |
+| `GET /api/orientation/turns` | `{turns}`, the accepted turns in the order they were accepted, each `{turn, bulk, suspect}` with the suspect as the listing answers it. It deletes each turn that is out of date rather than answering it |
+| `POST /api/orientation/turns` | `{asset_id, turn, edits_fingerprint}` accepts a turn and answers `{asset_id, turn}`. It replaces the asset's earlier turn. The same turn again keeps its place, and one a bulk accept took becomes the user's own. 409 where the suspect no longer shows pending or the photo's edits have another fingerprint |
+| `POST /api/orientation/turns/bulk` | `{items}`, each an accept's body, replaces the turns an earlier bulk accept took and answers as `GET /api/orientation/turns` does. `items` may be empty. It passes over an asset the user accepted a turn on, and one an accept would refuse |
+| `POST /api/orientation/turns/remove` | `{asset_ids}` deletes each asset's accepted turn and answers `{removed}`, their number |
+| `POST /api/orientation/dismiss` | `{asset_ids}` dismisses suspects, deletes their accepted turns, and answers `{changed, skipped}`, each skipped id with the status it shows, `null` where it is not queued |
 | `POST /api/orientation/restore` | `{asset_ids}` returns dismissed suspects to pending, with the same answer as dismiss |
 | `POST /api/orientation/unpair` | `{asset_ids}` clears the pair link on both rows of each asset's pair, with any turn the duplicate scan proposed, and answers `{changed, skipped}`. A skipped id had no link |
-| `POST /api/orientation/apply` | `{items: [{asset_id, turn, edits_fingerprint}]}` starts an apply run and answers 202 with its state document. 403 for a live run on an untested version, 409 while any run is active |
+| `POST /api/orientation/apply` | `{items: [{asset_id, turn, edits_fingerprint}]}` starts an apply run and answers 202 with its state document. 422 where a turn is not stored as accepted. 403 for a live run on an untested version, 409 while any run is active |
 | `POST /api/orientation/undo` | `{asset_ids}` starts an undo run of each asset's fix, with the same answers as apply |
 | `GET /api/orientation/changes?asset_id=&limit=` | Journal rows newest first, with their ids, outcomes, and whether each is an asset's fix. Each also carries its before and after lists, its face ids, `undo_of`, `ready_at`, and whether its redraw expired. `limit` is 1 to 500 with a default of 50 |
 | `GET /api/orientation/fixed?limit=&offset=` | `{total, assets}`, the fixed assets newest fix first, each with its size, edit fingerprint, fix's `change_id`, and `current_change_id`. `edited` says whether any edit remains, which decides whether its preview is the edited one. Each also has its current change's `ready_at` and `redraw_expired`, and `ready`, which says whether the detection request would take it. `faces` lists each face with `named` and `journaled`, beside `face_count`, `named_face_count`, and `journaled_face_count`. `limit` is 1 to 500 with a default of 100. Only assets the owner-scoped read still admits are listed. 503 until the store is ready |

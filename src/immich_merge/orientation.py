@@ -44,7 +44,7 @@ from immich_merge.postgres_source import (
     OwnerLookupError,
     read_edit_lists,
 )
-from immich_merge.state import EditChange, NewChange, Proposal, Suspect
+from immich_merge.state import EditChange, NewChange, Proposal, Suspect, TurnItem
 from immich_merge.tested_versions import write_refusal
 
 Source = Literal["duplicates", "clip", "import", "search", "flag"]
@@ -95,6 +95,7 @@ DETECTION_PENDING = "detection pending"
 CHANGED = "changed"
 READ_FAILED = "read failed"
 NOT_ATTEMPTED = "not attempted"
+TAKEN_BACK = "taken back"
 NOT_A_FIX = "not a fix"
 REDRAW_EXPIRED = "redraw expired"
 
@@ -473,6 +474,8 @@ class EditWork:
     mode: Mode
     can_get: bool
     client: OrientationClient
+    # Whether an item is sent only while its turn is still stored as accepted.
+    accepted_only: bool = False
     # The queue status, read once a run first needs it; empty until then.
     detection: list[bool | None] = field(default_factory=lambda: [])
 
@@ -512,6 +515,16 @@ class Orientation:
         with self._reads.open() as session:
             return canonical in session.admitted([canonical])
 
+    def _shown(
+        self, session: SuspectSession, rows: Sequence[Suspect], partners: Mapping[str, set[str]]
+    ) -> tuple[dict[str, tuple[int, int]], dict[str, Status]]:
+        """The size and the shown status of each row's asset that the owner-scoped read still admits."""
+        admitted = session.admitted([row.asset_id for row in rows]) if rows else {}
+        rows = [row for row in rows if row.asset_id in admitted]
+        linked = {row.asset_id for row in rows} | {p for row in rows for p in partners.get(row.asset_id, ())}
+        fixed = self._fixed(session, linked)
+        return admitted, {row.asset_id: shown_status(row, fixed, partners) for row in rows}
+
     def page(
         self, source: Source | None, status: Status | None, faces: FaceFilter, limit: int, offset: int
     ) -> dict[str, Any]:
@@ -519,11 +532,8 @@ class Orientation:
         rows = state.suspects(self._config_dir)
         partners = pair_partners(rows)
         with self._reads.open() as session:
-            admitted = session.admitted([row.asset_id for row in rows]) if rows else {}
+            admitted, shown = self._shown(session, rows, partners)
             rows = [row for row in rows if row.asset_id in admitted]
-            linked = {row.asset_id for row in rows} | {p for row in rows for p in partners.get(row.asset_id, ())}
-            fixed = self._fixed(session, linked)
-            shown: dict[str, Status] = {row.asset_id: shown_status(row, fixed, partners) for row in rows}
             counts: dict[str, dict[str, int]] = {
                 "source": {name: 0 for name in SOURCES},
                 "status": {name: 0 for name in STATUSES},
@@ -559,6 +569,92 @@ class Orientation:
                 for row in window
             ],
         }
+
+    def turns(self) -> dict[str, Any]:
+        """The accepted turns in the order they were accepted, each with its suspect as a listing answers it.
+
+        A turn whose suspect no longer shows pending, or whose photo has other edits now, is deleted rather than
+        answered. The turns are read before the photos, so one accepted meanwhile is never judged by an older read.
+        Where the read admits none of their photos, it answers none and deletes none.
+        Another API key or a restored database is likelier than every photo leaving at once.
+        """
+        stored = state.accepted_turns(self._config_dir)
+        if not stored:
+            return {"turns": []}
+        wanted = {turn.asset_id for turn in stored}
+        rows = state.suspects(self._config_dir)
+        partners = pair_partners(rows)
+        by_id = {row.asset_id: row for row in rows if row.asset_id in wanted}
+        with self._reads.open() as session:
+            admitted, shown = self._shown(session, list(by_id.values()), partners)
+            if not admitted:
+                return {"turns": []}
+            ids = sorted(admitted)
+            edits = session.edits(ids)
+            face_counts = session.face_counts(ids)
+        held: list[dict[str, Any]] = []
+        stale: list[int] = []
+        for turn in stored:
+            live = edits.get(turn.asset_id, [])
+            if shown.get(turn.asset_id) != "pending" or edits_fingerprint(live) != turn.edits_fingerprint:
+                stale.append(turn.id)
+                continue
+            row = by_id[turn.asset_id]
+            suspect = {
+                **_suspect_json(row, admitted[row.asset_id], live, face_counts, shown),
+                "paired": row.asset_id in partners,
+                "undo": None,
+            }
+            held.append({"turn": turn.turn, "bulk": turn.bulk, "suspect": suspect})
+        if stale:
+            state.drop_turns(self._config_dir, stale)
+        return {"turns": held}
+
+    def accept(self, asset_id: str, turn: int, fingerprint: str) -> dict[str, Any]:
+        """Store the turn the user accepted, unless its suspect or its edits moved on since the card showed them."""
+        (canonical,) = _check_ids([asset_id])
+        item = TurnItem(canonical, turn, fingerprint)
+        if not self._open_items([item], state.pair_rows(self._config_dir, canonical)) or not state.accept_turn(
+            self._config_dir, item
+        ):
+            raise SuspectError(
+                409, "The photo no longer shows pending with the edits its card showed. Refresh to see it as it is."
+            )
+        return {"asset_id": canonical, "turn": turn}
+
+    def accept_bulk(self, items: Sequence[tuple[str, int, str]]) -> dict[str, Any]:
+        """Replace the turns an earlier bulk accept took with these, and answer every accepted turn.
+
+        It passes over an asset the user accepted a turn on, and one whose suspect or edits moved on meanwhile.
+        With none to store, it keeps the earlier ones where `turns` would keep them, the read admitting no photo.
+        """
+        turns = _turn_items(items)
+        taken = self._open_items(turns, state.suspects(self._config_dir)) if turns else []
+        if taken or self._admits_a_turn():
+            state.replace_bulk_turns(self._config_dir, taken)
+        return self.turns()
+
+    def _admits_a_turn(self) -> bool:
+        """Whether the owner-scoped read admits the photo of any stored turn."""
+        ids = [turn.asset_id for turn in state.accepted_turns(self._config_dir)]
+        if not ids:
+            return False
+        with self._reads.open() as session:
+            return bool(session.admitted(ids))
+
+    def _open_items(self, items: Sequence[TurnItem], rows: Sequence[Suspect]) -> list[TurnItem]:
+        """The items whose suspect shows pending and whose photo has the edits the item names."""
+        wanted = {item.asset_id for item in items}
+        with self._reads.open() as session:
+            _, shown = self._shown(session, [row for row in rows if row.asset_id in wanted], pair_partners(rows))
+            ids = sorted(asset_id for asset_id, status in shown.items() if status == "pending")
+            edits = session.edits(ids) if ids else {}
+        live = {asset_id: edits_fingerprint(edits.get(asset_id, [])) for asset_id in ids}
+        return [item for item in items if live.get(item.asset_id) == item.edits_fingerprint]
+
+    def remove_turns(self, asset_ids: Sequence[str]) -> dict[str, int]:
+        """Delete each asset's accepted turn."""
+        return {"removed": state.remove_turns(self._config_dir, _check_ids(asset_ids))}
 
     def _undo_offers(self, fixed: list[str], edits: Mapping[str, Edits]) -> dict[str, dict[str, Any]]:
         """Each fixed asset's fix, which the card offers to undo."""
@@ -655,15 +751,30 @@ class Orientation:
             return True
         return not expired and self._clock() < datetime.fromisoformat(ready_at) + REVALIDATE_AFTER_READY
 
-    def apply(self, items: Sequence[tuple[str, int, str]]) -> dict[str, Any]:
-        """Start an apply run of each asset's turn, checked against the edit fingerprint its card showed."""
+    def apply(self, items: Sequence[tuple[str, int, str]], *, accepted_only: bool = False) -> dict[str, Any]:
+        """Start an apply run of each asset's turn, checked against the edit fingerprint its card showed.
+
+        With `accepted_only`, as the route asks, it refuses the run where any of the turns is no longer accepted.
+        The run then skips each photo whose turn is taken back before its change is journaled.
+        """
         environment = self._run_environment()
-        ids = _unique_ids([asset_id for asset_id, _, _ in items])
-        work = [
-            {"asset_id": asset_id, "turn": turn, "edits_fingerprint": fingerprint}
-            for asset_id, (_, turn, fingerprint) in zip(ids, items, strict=True)
-        ]
-        return environment.runs.launch(lambda: self._begin(APPLY_KIND, work))
+        turns = _turn_items(items)
+
+        def begin() -> EditRun:
+            if accepted_only:
+                self._require_accepted(turns)
+            return self._begin(APPLY_KIND, [asdict(turn) for turn in turns], accepted_only)
+
+        return environment.runs.launch(begin)
+
+    def _require_accepted(self, turns: Sequence[TurnItem]) -> None:
+        """Refuse turns another browser removed, changed, or applied since this one read them."""
+        stored = state.stored_turns(self._config_dir, turns)
+        gone = sum(turn not in stored for turn in turns)
+        if gone:
+            raise SuspectError(
+                422, f"The accepted turns changed, so no run was started. No longer accepted: {gone} of {len(turns)}."
+            )
 
     def undo(self, asset_ids: Sequence[str]) -> dict[str, Any]:
         """Start an undo run of each asset's fix."""
@@ -676,7 +787,7 @@ class Orientation:
             raise SuspectError(503, "The apply and undo runs are not configured")
         return self._environment
 
-    def _begin(self, kind: str, work: list[dict[str, Any]]) -> EditRun:
+    def _begin(self, kind: str, work: list[dict[str, Any]], accepted_only: bool = False) -> EditRun:
         """Decide the mode, read the version, and journal the run, under the run manager's lock.
 
         A live run is refused before anything is journaled where the key's permissions are unreported or the version
@@ -726,7 +837,7 @@ class Orientation:
             mode=mode,
             config_dir=self._config_dir,
             orientation=self,
-            work=EditWork(kind, journal_id, mode, has_permission(permissions, "asset.edit.get"), client),
+            work=EditWork(kind, journal_id, mode, has_permission(permissions, "asset.edit.get"), client, accepted_only),
             items=items,
             dry_run_reason=reason,
             after_run=environment.after_run,
@@ -738,6 +849,7 @@ class Orientation:
         """Take one asset's steps 1 to 8 (section 14, Apply) and answer its outcome, detail, and journaled change.
 
         Steps 1 to 4 send nothing, so a failed call in them skips the asset as `read failed` with nothing journaled.
+        A turn taken back since the run began is looked for last, so a photo that moved on is named for that instead.
         """
         asset_id: str = item["asset_id"]
         checked = self._refusal(work, asset_id)
@@ -766,6 +878,10 @@ class Orientation:
                 face_ids = [face.face_id for face in session.faces([asset_id]).get(asset_id, [])]
         except ReadFailedError as error:
             return READ_FAILED, f"Reading its faces: {error}", None
+        turn = _applied_turn(item)
+        if work.accepted_only and turn is not None and not state.stored_turns(self._config_dir, [turn]):
+            what = "You took this turn back, changed it, or dismissed the photo while the run was going"
+            return TAKEN_BACK, f"{what}, so nothing was sent", None
         live_run = work.mode == "live"
         change_id = state.journal_change(
             self._config_dir,
@@ -786,7 +902,7 @@ class Orientation:
             return "simulated", None, change_id
         sent(change_id)
         outcome, detail = _write(work.client, asset_id, before, after)
-        state.set_change_outcome(self._config_dir, change_id, outcome, detail)
+        state.set_change_outcome(self._config_dir, change_id, outcome, detail, turn)
         return outcome, detail, change_id
 
     def _refusal(self, work: EditWork, asset_id: str) -> tuple[str, str] | _Admitted:
@@ -1190,6 +1306,18 @@ def _suspect_json(
     }
 
 
+def _turn_items(items: Sequence[tuple[str, int, str]]) -> list[TurnItem]:
+    ids = _unique_ids([asset_id for asset_id, _, _ in items])
+    return [TurnItem(asset_id, turn, fingerprint) for asset_id, (_, turn, fingerprint) in zip(ids, items, strict=True)]
+
+
+def _applied_turn(item: Mapping[str, Any]) -> TurnItem | None:
+    """The turn an apply run's item sends, or None for an undo's item."""
+    if "turn" not in item:
+        return None
+    return TurnItem(item["asset_id"], item["turn"], item["edits_fingerprint"])
+
+
 def _unique_ids(asset_ids: Sequence[str]) -> list[str]:
     ids = _check_ids(asset_ids)
     if len(set(ids)) != len(ids):
@@ -1376,8 +1504,9 @@ class EditRun(Run):
             self._set(index, outcome, detail, change_id)
 
     def _ended(self) -> str:
+        """The outcome over the items the user did not take back, since skipping one of those is no failure."""
         with self._lock:
-            outcomes = {item["outcome"] for item in self._items}
+            outcomes = {item["outcome"] for item in self._items} - {TAKEN_BACK}
         if self._mode == "dry_run":
             return "simulated" if outcomes <= {"simulated"} else "partial"
         return "completed" if outcomes <= {"verified"} else "partial"
@@ -1388,12 +1517,11 @@ class EditRun(Run):
     def _crashed(self, error: Exception) -> None:
         """A change left `sent` may have reached Immich, so it is recorded `unknown`."""
         with self._lock:
-            in_flight = [
-                (index, item["change_id"]) for index, item in enumerate(self._items) if item["outcome"] == "sent"
-            ]
-        for index, change_id in in_flight:
+            in_flight = [(index, dict(item)) for index, item in enumerate(self._items) if item["outcome"] == "sent"]
+        for index, item in in_flight:
+            change_id: int = item["change_id"]
             detail = f"unverified: {type(error).__name__}: {error}"[:500]
-            state.set_change_outcome(self._config_dir, change_id, "unknown", detail)
+            state.set_change_outcome(self._config_dir, change_id, "unknown", detail, _applied_turn(item))
             self._set(index, "unknown", detail, change_id)
         self._skip_rest(EARLIER_FAILURE)
 
@@ -1434,6 +1562,7 @@ def sweep_edit_run(
     Each change it left `sent` becomes `interrupted`, in the journal and in the row's results, since it may have
     reached Immich. The results are saved only now and then, so an item's change in the journal decides its outcome.
     An item with no change and no saved outcome is `not attempted`.
+    The accepted turn of an interrupted apply is spent, as that of any other landed one is.
     """
     journaled = state.interrupt_sent_changes(conn, journal_id)
     items: list[dict[str, Any]] = []
@@ -1441,6 +1570,9 @@ def sweep_edit_run(
         change = journaled.get(str(item.get("asset_id")))
         if change is not None:
             change_id, outcome, detail = change
+            applied = _applied_turn(item)
+            if applied is not None and outcome in state.LANDED_OUTCOMES:
+                state.spend_turn(conn, applied)
             items.append({**item, "outcome": outcome, "detail": detail, "change_id": change_id})
         elif item.get("outcome") in (None, "sent"):
             items.append({**item, "outcome": NOT_ATTEMPTED, "detail": "interrupted"})

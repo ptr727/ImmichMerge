@@ -1,6 +1,6 @@
 import { fireEvent } from "@testing-library/react";
 import { vi } from "vitest";
-import type { GroupingResult, GroupingStatus, PersonGroup, Pipeline, Status, StoreStatus } from "./types";
+import type { GroupingResult, GroupingStatus, PersonGroup, Pipeline, Status, StoredTurn, StoreStatus, Suspect, Turn } from "./types";
 
 export class IdleObserver {
   observe(): void {}
@@ -163,6 +163,59 @@ export function serveGroups(server: GroupsServer): GroupsServer {
     }),
   );
   return server;
+}
+
+interface TurnItem {
+  asset_id: string;
+  turn: Turn;
+  edits_fingerprint: string;
+}
+
+// The accepted turn routes over the suspects `queue` returns, holding the turns as the server stores them.
+export class TurnsServer {
+  held: { item: TurnItem; bulk: boolean }[] = [];
+  writes: { url: string; body: unknown }[] = [];
+  // Each write waits for this before it is stored, while it is set.
+  gate: Promise<void> | null = null;
+  // A write answers 409, and a read 502, with this detail while it is set.
+  refuse: string | null = null;
+  failReads: string | null = null;
+  private readonly queue: () => readonly Suspect[];
+
+  constructor(queue: () => readonly Suspect[]) {
+    this.queue = queue;
+  }
+
+  // The answer to a turn route's request, or null for any other route.
+  answer(url: string, init?: RequestInit): Promise<unknown> | null {
+    if (!url.startsWith("/api/orientation/turns")) return null;
+    if (init?.method !== "POST") return this.failReads === null ? reply(200, this.document()) : reply(502, { detail: this.failReads });
+    const body: unknown = JSON.parse(String(init.body));
+    this.writes.push({ url, body });
+    return (this.gate ?? Promise.resolve()).then(() => (this.refuse === null ? reply(200, this.write(url, body)) : reply(409, { detail: this.refuse })));
+  }
+
+  private find(item: TurnItem): Suspect | undefined {
+    return this.queue().find((suspect) => suspect.asset_id === item.asset_id && suspect.status === "pending" && suspect.edits_fingerprint === item.edits_fingerprint);
+  }
+
+  private document(): { turns: StoredTurn[] } {
+    this.held = this.held.filter(({ item }) => this.find(item) !== undefined);
+    return { turns: this.held.map(({ item, bulk }) => ({ turn: item.turn, bulk, suspect: this.find(item)! })) };
+  }
+
+  private write(url: string, body: unknown): unknown {
+    if (url.endsWith("/bulk")) {
+      this.held = this.held.filter(({ bulk }) => !bulk);
+      const own = new Set(this.held.map(({ item }) => item.asset_id));
+      this.held.push(...(body as { items: TurnItem[] }).items.filter((item) => !own.has(item.asset_id)).map((item) => ({ item, bulk: true })));
+      return this.document();
+    }
+    const gone = url.endsWith("/remove") ? (body as { asset_ids: string[] }).asset_ids : [(body as TurnItem).asset_id];
+    this.held = this.held.filter(({ item }) => !gone.includes(item.asset_id));
+    if (!url.endsWith("/remove")) this.held.push({ item: body as TurnItem, bulk: false });
+    return {};
+  }
 }
 
 export const quietPipeline: Pipeline = { checks: [], queues: [], queues_error: null, queues_url: null, steps: [] };
