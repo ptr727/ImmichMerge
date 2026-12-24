@@ -26,6 +26,7 @@ from immich_merge.face_store import (
     PersonRecord,
 )
 from immich_merge.grouping import Grouper, GroupingInput, GroupingResult, GroupingStatus, Method
+from immich_merge.outliers import Order, OutlierEngine, Ranking
 
 State = Literal["unconfigured", "loading", "ready", "error", "cancelled"]
 NamedFilter = Literal["named", "unnamed", "all"]
@@ -211,6 +212,57 @@ class PersonFaces:
     faces: tuple[FaceRow, ...]
 
 
+class NotOnPerson(Exception):  # noqa: N818 - the name is the API's vocabulary for a refused confirmation
+    """A face named as a person's that is not on that person."""
+
+    def __init__(self, face_ids: Sequence[str]) -> None:
+        super().__init__(f"not on this person: {', '.join(face_ids)}")
+
+
+@dataclass(frozen=True)
+class OtherFace:
+    """The nearest face of another named person, and how near that person's faces are.
+
+    `distance` is to that one face.
+    `typical_distance` is the mean distance to that person's nearest faces, over as many as the own mean.
+    A person with fewer faces gives all they have, and a ranked person with one face gives None.
+    """
+
+    person_id: str
+    name: str
+    is_hidden: bool
+    face: FaceRow
+    distance: float
+    typical_distance: float | None
+
+
+@dataclass(frozen=True)
+class OutlierFace:
+    """One of a person's faces and how unlike the rest it is, None where the person has no other face."""
+
+    face: FaceRow
+    own_distance: float | None
+    closest_own_face: FaceRow | None
+    other: OtherFace | None
+    confirmed: bool
+
+
+@dataclass(frozen=True)
+class Outliers:
+    """A person's faces, most unusual first, with the assignment generation they were ranked at.
+
+    `total` counts every face of the person and `confirmed` those of them that are confirmed, whatever the page.
+    """
+
+    person_id: str
+    assignment_generation: int
+    k: int
+    total: int
+    confirmed: int
+    seconds: float
+    faces: tuple[OutlierFace, ...]
+
+
 class Workbench:
     """Owns an optional face source, the store built from it, and the engine over the store.
 
@@ -228,6 +280,7 @@ class Workbench:
         self._cancel = threading.Event()
         self._store: FaceStore | None = None
         self._engine: CandidateEngine | None = None
+        self._outliers: OutlierEngine | None = None
         self._state: State = "unconfigured"
         self._error: str | None = unconfigured_reason if source is None else None
         self._status = StoreStatus(self._state, self._error)
@@ -332,6 +385,7 @@ class Workbench:
                 checkpoint()
                 self._grouper.reset()
                 self._store, self._engine = store, engine
+                self._outliers = OutlierEngine(store)
                 self._derived_generation = -1
                 self._index_faces(store)
                 with self._transition:
@@ -418,7 +472,7 @@ class Workbench:
 
     def _release(self) -> None:
         """Drop the store, the engine, and everything derived from them. Caller holds the lock."""
-        self._store = self._engine = self._lookup = None
+        self._store = self._engine = self._outliers = self._lookup = None
         self._grouper.reset()
         self._asset_index = {}
         self._asset_us = np.empty(0, dtype=np.int64)
@@ -561,6 +615,64 @@ class Workbench:
                 return Searched(engine.search(anchor_id, cap), store.assignment_generation)
             except KeyError as error:
                 raise UnknownIdError(anchor_id) from error
+
+    def _rank(self, person_id: str) -> tuple[FaceStore, Ranking]:
+        """Re-read assignments, then rank the person's faces. Caller holds the lock."""
+        store, _ = self._ready()
+        if self._reread(store):
+            del store
+            raise NotReady(self._state, self._error)
+        assert self._outliers is not None
+        try:
+            return store, self._outliers.rank(person_id)
+        except KeyError as error:
+            raise UnknownIdError(person_id) from error
+
+    def outliers(
+        self, person_id: str, order: Order, limit: int, confirmed: Collection[str], *, include_confirmed: bool
+    ) -> Outliers:
+        """The person's faces by `order`, at most `limit`, leaving out those of `confirmed` unless asked for."""
+        with self._lock:
+            store, ranking = self._rank(person_id)
+            positions = cast("list[int]", ranking.positions(order).tolist())
+            answered = {
+                position for position in positions if store.face_ids[int(ranking.rows[position])] in set(confirmed)
+            }
+            page = [each for each in positions if include_confirmed or each not in answered][:limit]
+            return Outliers(
+                person_id,
+                store.assignment_generation,
+                ranking.k,
+                len(positions),
+                len(answered),
+                ranking.seconds,
+                tuple(_outlier_face(store, ranking, each, each in answered) for each in page),
+            )
+
+    def shown_faces(self, person_id: str, face_ids: Sequence[str]) -> tuple[int, dict[str, OutlierFace]]:
+        """The k and, by face id, what the ranking shows of each named face, all of which must be on the person."""
+        with self._lock:
+            store, _ = self._ready()
+            if self._reread(store):
+                del store
+                raise NotReady(self._state, self._error)
+            person_row = store.person_index.get(person_id)
+            rows = [store.face_index.get(face_id) for face_id in face_ids]
+            missing = [
+                face_id
+                for face_id, row in zip(face_ids, rows, strict=True)
+                if person_row is None or row is None or store.face_person[row] != person_row
+            ]
+            if missing:
+                raise NotOnPerson(missing)
+            assert self._outliers is not None
+            ranking = self._outliers.rank(person_id)
+            position = {row: index for index, row in enumerate(cast("list[int]", ranking.rows.tolist()))}
+            shown = {
+                face_id: _outlier_face(store, ranking, position[cast("int", row)], False)
+                for face_id, row in zip(face_ids, rows, strict=True)
+            }
+            return ranking.k, shown
 
     def closest_faces(
         self, anchor_id: str, person_ids: Sequence[str], face_ids: Sequence[str]
@@ -845,6 +957,36 @@ def _face_row(rows: _FaceRows, face_id: str, row: int) -> FaceRow:
         image_height=int(rows.image_sizes[row][1]),
         photo_date=asset.local_datetime,
         edit=rows.asset_edits.get(asset.id),
+    )
+
+
+def _outlier_face(store: FaceStore, ranking: Ranking, position: int, confirmed: bool) -> OutlierFace:
+    """One position of a ranking, as ids and records. Caller holds the lock the ranking was made under."""
+
+    def face(row: int) -> FaceRow:
+        return _face_row(store, store.face_ids[row], row)
+
+    own = float(ranking.own[position])
+    closest = int(ranking.closest_own[position])
+    row = int(ranking.other[position])
+    other: OtherFace | None = None
+    if row >= 0:
+        person = store.people[int(store.face_person[row])]
+        typical = float(ranking.other_typical[position])
+        other = OtherFace(
+            person.id,
+            cast("str", person.name),
+            person.is_hidden,
+            face(row),
+            float(ranking.other_distance[position]),
+            None if math.isnan(typical) else typical,
+        )
+    return OutlierFace(
+        face(int(ranking.rows[position])),
+        None if math.isnan(own) else own,
+        face(closest) if closest >= 0 else None,
+        other,
+        confirmed,
     )
 
 

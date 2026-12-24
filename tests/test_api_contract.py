@@ -176,6 +176,10 @@ def test_every_supported_route_answers_and_fits_its_model(
     ok(client, "GET", f"/api/people/{anchor}")
     ok(client, "GET", f"/api/people/{anchor}/faces")
     ok(client, "GET", "/api/candidates", params={"anchor": anchor, "cap": 1.0})
+    outlier = ok(client, "GET", f"/api/people/{anchor}/outliers")["faces"][0]
+    confirmation = {"person_id": anchor, "face_ids": [outlier["id"]]}
+    ok(client, "POST", "/api/confirmations", json=confirmation)
+    ok(client, "POST", "/api/confirmations/clear", json=confirmation)
     ok(client, "POST", "/api/groups", json={"cap": 0.5})
     ok(client, "POST", "/api/groups/stop", json={})
     wait_for(lambda: ok(client, "GET", "/api/groups/status")["state"] != "running")

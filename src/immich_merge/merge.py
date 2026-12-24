@@ -19,7 +19,7 @@ from typing import Any, ClassVar, Literal, Protocol, TypeVar
 from immich_merge import state
 from immich_merge.immich_client import BulkIdResult, ImmichError, check_uuid, has_permission
 from immich_merge.tested_versions import write_refusal
-from immich_merge.workbench import FaceRow, MergeFace, MergePerson, MergeView, Workbench
+from immich_merge.workbench import FaceRow, MergeFace, MergePerson, MergeView, OutlierFace, Workbench
 
 Mode = Literal["live", "dry_run"]
 _T = TypeVar("_T")
@@ -952,6 +952,35 @@ class ProposalReader:
     photos: Callable[[Sequence[str]], Mapping[str, state.Photo]]
     model: Callable[[], str | None]
     default_cap: Callable[[], float]
+
+    def shown(self, k: int, faces: Mapping[str, OutlierFace]) -> dict[str, dict[str, Any]]:
+        """What the outlier ranking showed of each face, by face id, as the record of a confirmation holds it."""
+        rows = [
+            row
+            for each in faces.values()
+            for row in (each.face, each.closest_own_face, each.other.face if each.other else None)
+            if row is not None
+        ]
+        photos = self.photos(sorted({row.asset_id for row in rows}))
+        model = self.model()
+        return {
+            face_id: {
+                "own_distance": each.own_distance,
+                "k": k,
+                "model": model,
+                "face": _face_record(each.face, photos),
+                "own_face": None if each.closest_own_face is None else _face_record(each.closest_own_face, photos),
+                "other": None
+                if each.other is None
+                else {
+                    "person_id": each.other.person_id,
+                    "distance": each.other.distance,
+                    "typical_distance": each.other.typical_distance,
+                    "face": _face_record(each.other.face, photos),
+                },
+            }
+            for face_id, each in faces.items()
+        }
 
     def read(
         self, anchor_id: str, person_ids: Sequence[str], face_ids: Sequence[str], found_by: FoundBy | None

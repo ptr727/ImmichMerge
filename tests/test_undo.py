@@ -3137,7 +3137,7 @@ def taken_in_again(undoer: Undoer) -> list[Doc]:
     """The `ended` records migration 12 writes for the journal as it is now."""
     with closing(sqlite3.connect(undoer.tmp_path / "cfg" / "state.db")) as conn:
         conn.executescript(
-            "BEGIN; DELETE FROM decisions; DROP INDEX decisions_candidate;"
+            "BEGIN; DELETE FROM decisions; DROP INDEX decisions_candidate; DROP TABLE confirmations;"
             "DELETE FROM schema_version WHERE version >= 12; COMMIT;"
         )
     return ends(undoer)
