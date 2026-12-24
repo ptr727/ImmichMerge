@@ -304,9 +304,10 @@ One container, one process.
 | `face_store` | exists | Embeddings in memory as one L2-normalized float32 matrix (N x D, with D taken from the data and 512 in Immich today). The matrix is indexed by face id, with per-face asset id, person id, and box alongside. A `FaceSource` protocol has a `FixtureSource` for tests and the Postgres source below, so most tests need no database. The store adopts a float32 C-contiguous matrix as it is, with spare rows after the used ones. New faces are appended into the spare rows, and vanished faces are swap-removed. The last used row moves into the gap across every per-row array. |
 | `postgres_source` | exists | `PostgresSource(url, owner)`, where the owner is a UUID or a resolver that runs inside the load, the production `FaceSource`. It holds the binary `COPY` reader and the preallocated matrix the faces land in, and it runs the queries in `immich_schema` over a read-only session. |
 | `candidates` | exists | The candidate engine (below) |
+| `outliers` | exists | The ranking of one person's faces by how unlike the rest each is, and the nearest face of another named person (Outlier Faces below) |
 | `undo` | exists | The undo of a live merge (Undo Flow). `read_earlier` folds the merge's earlier undo rows into what they left, and `resolve_lost` finds a person whose create was never answered. `classify` reads a merge's journal entry, and what those runs left, against Immich as it is now. `UndoRun` is the journal-first run that recreates each person that is gone and moves its faces back. It also releases loose faces through a holding person and restores the anchor. `UndoManager` checks and journals one. `DryRunUndoExecutor` is its dry-run executor, and the live one is the `ImmichClient` that `merge` names |
 | `merge` | exists | The run machinery every run kind shares (section 14, Apply). `Run` is a run on a background thread with Stop and its state document. `JournaledRun` adds the in-flight, unsent, and settled ids that a merge and an undo journal before each write, and the one face-group sender they share. `RunKind` says how a kind's journal rows read and how the startup sweep closes them. `RunManager` holds one run of any kind at a time, the run reads, and the startup sweep. Work that is not a run, such as the face detection request, can hold its slot too. The merge flow is built on it. Its `MergeExecutor` protocol is satisfied by `ImmichClient` for a live run and by `DryRunExecutor` for a dry one. Its `UndoExecutor` protocol holds the writes of an undo, and `LiveExecutor` combines the two for the environment's one `live_executor` factory. `MergeEnvironment.gate` decides a run's mode from the settings, the key, and the version, for a merge and an undo alike. `MergeManager` validates and classifies a merge, and `MergeRun` is the journal-first merge run, with chunking and verification |
-| `workbench` | exists | The face store, its source, and the candidate engine behind one lock. It holds the load state and the reads the API serializes: people, a person's faces, an asset's faces, and candidate search. Every re-read of assignments also brings the face set up to date. |
+| `workbench` | exists | The face store, its source, the candidate engine, and the outlier ranking behind one lock. It holds the load state and the reads the API serializes: people, a person's faces, an asset's faces, and candidate search. Every re-read of assignments also brings the face set up to date. |
 | `media` | exists | Face crops cut from Immich previews and the disk cache that holds them |
 | `duplicate_engines` | exists | Pure image code that judges whether two pictures are copies, behind a `PairEngine` protocol, and the category of an answered pair (section 15) |
 | `keeper_rules` | exists | Pure code that chooses which copy of a duplicate group to keep, by ordered criteria, with the reason for the choice (section 15) |
@@ -381,6 +382,7 @@ Migration 10 adds `acceptances` to `accepted_turns` (section 14, State and Route
 Migration 11 adds the `decisions` table (Decision Record below) and `detector_json` to `orientation_suspects`.
 Migration 12 takes the merges, undos, and dismissals made before it into `decisions`, and adds an index on its candidate.
 Migration 13 takes the duplicate answers made before it into `decisions`.
+Migration 14 adds the `confirmations` table (Outlier Faces below).
 
 | Table | Columns |
 | --- | --- |
@@ -388,6 +390,7 @@ Migration 13 takes the duplicate answers made before it into `decisions`.
 | `immich_config_changes` | `id`, `created_at`, `path`, `before_json`, `after_json`, `outcome` |
 | `settings_audit` | `id`, `created_at`, `before_json`, `after_json` |
 | `dismissals` | `id`, `created_at`, `anchor_person_id`, `candidate_kind`, `candidate_id` |
+| `confirmations` | `person_id`, `face_id`, `created_at` |
 
 A dismissal is a pair of Immich ids, kept as they were when the user dismissed the card.
 `candidate_kind` is `person` or `face`, and the anchor, kind, and candidate are unique together.
@@ -399,6 +402,15 @@ A person pair holds both ways, so it hides the second person under the first, an
 A face pair is one-way, since a loose face is never an anchor.
 Clearing a person pair deletes it in both orientations.
 A dismissal is local state, so `dry_run`, the untested-version gate, and an active run do not apply to it.
+
+A confirmation is the answer that a face is the person it is on, stored by the person's and the face's Immich ids.
+The pair is unique, and storing and clearing it are idempotent.
+It has effect only while the face is on that person.
+It stays when the face moves away, and counts again if the face returns.
+A merge that deletes the person leaves the row, and nothing carries it to the anchor.
+So the anchor's review shows that face again.
+An undo recreates a deleted person with a new id, so the old row does not apply to it either.
+Like a dismissal, it is local state.
 
 ### Decision Record
 
@@ -469,16 +481,25 @@ The actions of kind `person`, where the pair is `anchor_id`, `candidate_kind` (`
 | `merge` | A merge started, one record for each person and face it sends, a dry run included | The pair, `proposed` |
 | `not_same` | A candidate dismissed, unless that is already the pair's last answer and still stored | The pair, `proposed` |
 | `take_back` | A stored dismissal the user clears, one by one or all at once | The pair |
+| `confirm` | A face confirmed as its person, unless it is stored and that is still the pair's last answer | The pair, `proposed` |
+| `unconfirm` | A stored confirmation the user clears | The pair |
 | `undo_merge` | An undo of a merge started, a resumed one included | `anchor_id`, `merge_id` |
 | `ended` | The end of a merge or of its undo | `run_kind`, `outcome`, `not_landed` |
 
 No record of this kind holds a name.
+The pair of a confirmation has the person as `anchor_id`, `face` as `candidate_kind`, and the face as `candidate_id`.
+Its `proposed` is `{own_distance, k, model, face, own_face, other}`, what the outlier ranking showed (Outlier Faces below).
+`face` and `own_face`, the nearest of the person's other faces, hold the fields of `proposed.face` below.
+`other` is `{person_id, distance, typical_distance, face}`, and null where there is no other named person.
+`own_distance` is null and `own_face` too for a person with one face.
+A confirmation whose evidence cannot be read is refused with 502, and nothing is stored.
+A dismissal and a confirmation of one pair each count as another answer for the other.
 A person pair is the same pair either way round.
 `merge` and `not_same` record it the way the request gave it, and `take_back` the way the dismissal was stored.
 Clearing a pair stored both ways records one `take_back`.
 An id the merge does not attempt has no `merge` record, though it counts for `bulk`.
 
-`proposed` is `{distance, model, default_distance_cap, found_by, face, anchor_face}`.
+The `proposed` of a merge or a dismissal is `{distance, model, default_distance_cap, found_by, face, anchor_face}`.
 `face` and `anchor_face` are the closest pair of faces and `distance` is theirs, whether or not it is within a cap.
 They are computed again for the chosen items alone, as a merge deletes the person they belong to.
 Each holds `face_id`, the fields of its photo, its `box`, and the `image_width` and `image_height` the box is measured in.
@@ -848,6 +869,98 @@ This mode finds those splits, so the whole set merges in one action.
   The undo restores both (Undo Flow).
   Every grouping route reads Immich's data only through the store and writes nothing.
 
+### Outlier Faces
+
+Ranks one person's faces by how unlike the rest of them each is, so that a wrong face comes first ([#297][issue-297]).
+It lives in `outliers.py`.
+The ranking and the stored answers are built.
+Moving a face and the page are planned.
+
+- **Own distance.**
+  A face's `own_distance` is the mean cosine distance to its 20 nearest faces among the person's others.
+  A person with 20 faces or fewer compares each face with all the others, and `k` says how many that is.
+  A person with one face has no own distance.
+  A centroid is never used, since it fails for a person whose faces span decades.
+  A face is left out of its own neighbors by its row, so an identical face still counts.
+- **The other person.**
+  For every face, the closest face of any named person but this one is found, hidden named people included.
+  It gives that person, the face, and `distance`.
+  `typical_distance` is the mean distance to that person's nearest faces, over as many as the own mean.
+  A person with fewer gives all of theirs, and the own mean is then taken over the same number.
+  The calculation is `nearest_named_faces`, which [#298][issue-298] can call for candidates.
+- **Orders.**
+  `unlike`, the default, is `own_distance` descending.
+  `closer_to_other` is how much smaller the distance to the other person is than the own one, largest first.
+  Both sides of that difference are means over the same number of faces.
+  A face with no value for the order comes last, and ties go by face id.
+- **Cost and cache.**
+  The faces are compared in blocks sized by the engine's `row_step`, so no n by n matrix is held.
+  Each block's nearest faces are selected on up to 8 threads, since NumPy partitions on one core.
+  The ranking is cached in memory per (person, assignment generation), eight at most.
+  Both orders share it, and a confirmation changes only what is filtered from it.
+
+**Measurement of k.**
+`scripts/outlier_bench.py` mixes faces of other identities into a person of 30, 100, 1,000, or 4,000 synthetic faces.
+It sums three seeds with five trials for each size and kind.
+A group is one face of the other identity and the faces nearest to it, which is the hardest group to find.
+The other identity is unrelated, or a look-alike at distance 0.6.
+The columns count the mixed-in faces ranked in the top N, with N the number mixed in.
+The last counts those in the top 5 percent.
+
+| k | Statistic | Group of 5 | Group of 10 | Group of 10, look-alike | 30-face person | All kinds | All kinds, top 5 percent |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | either | 44.0 | 45.7 | 27.2 | 17.4 | 42.3 | 48.9 |
+| 3 | mean | 54.3 | 53.0 | 38.3 | 36.7 | 65.1 | 66.1 |
+| 3 | median | 55.7 | 52.5 | 38.7 | 25.1 | 59.4 | 61.9 |
+| 5 | mean | 100 | 56.5 | 44.5 | 56.8 | 78.5 | 73.5 |
+| 5 | median | 63.3 | 55.8 | 45.0 | 37.2 | 69.2 | 68.0 |
+| 10 | mean | 100 | 100 | 75.0 | 78.3 | 94.6 | 79.9 |
+| 10 | median | 100 | 61.8 | 52.8 | 56.5 | 81.4 | 75.2 |
+| 20 | mean | 100 | 100 | 100 | 100 | 100 | 81.0 |
+| 20 | median | 100 | 100 | 100 | 100 | 100 | 81.0 |
+
+A single face of another person is found at every k.
+A group is its own nearest neighbors, so it is found only where k is well above its size.
+So k is 20, the largest tried.
+The mean is used, since a median of k sees nothing of a group above about half of k.
+The mean and the median scored alike at 20.
+The top 5 percent of a 30-face person is 2 faces, which caps the last column.
+
+**Measurement of the two distances.**
+The table counts the person's own faces flagged at the threshold that catches the same share of the mixed-in faces.
+Each row is of 769,500 own faces.
+Face spread is how far a synthetic face sits from its appearance mode.
+
+| Look-alike distance, face spread | Recall | Own distance alone | Nearest single face of the other | Mean of 20 on both sides |
+| --- | --- | --- | --- | --- |
+| 0.6, 0.1 | 100% | 0 | 0 | 0 |
+| 0.3, 0.3 | 100% | 385 | 0 | 0 |
+| 0.1, 0.3 | 100% | 7,794 | 1,022 | 441 |
+| 0.1, 0.3 | 90% | 6,604 | 513 | 342 |
+| 0.1, 0.5 | 100% | 113,325 | 43,184 | 2,134 |
+| 0.1, 0.5 | 90% | 103,147 | 25,046 | 1,153 |
+
+So `closer_to_other` compares like with like.
+
+**Limits.**
+Synthetic faces show the geometry only, and not how real faces behave.
+A group of more than 20 faces of one other person can sit wholly among its own neighbors, which `unlike` then misses.
+An appearance the person has in fewer than 20 faces, such as a few childhood photos, ranks as unusual.
+The synthetic appearance modes are of equal size, so that was not measured.
+
+**Timing.**
+Measured on a 64-core Linux host with the large synthetic corpus, over three runs.
+The host was loaded by other work, with a load average near 90.
+In the same conditions the candidate search of the 35,030-face anchor took 25 s, against its 13.5 to 18.6 s above.
+The corpus names 20 people, so the second row of each size names every person as the worst case.
+
+| Person's faces | Named people | Seconds |
+| --- | --- | --- |
+| 1,934 | 20 | 0.6 to 1.0 |
+| 1,934 | 146,156 | 2.0 to 3.3 |
+| 35,030 | 20 | 5.4 to 6.5 |
+| 35,030 | 146,156 | 22 to 28 |
+
 ### Images
 
 - `GET /img/face/{faceId}?s=160|320` returns a square crop with about 40 percent padding.
@@ -964,6 +1077,9 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `GET /api/groups?cap=&method=` | The cached result for the settings, with the same `cap` default and limit, at the current assignment generation, else 404 with no result to show. The document holds `cap`, `method`, `assignment_generation`, `eligible_people`, `eligible_faces`, `links`, `seconds`, and `groups`. Each group has `target_id`, `total_faces`, `max_distance`, and `people`, each with `id`, `face_count`, and `face` (`id`, `asset_id`, `box`). |
 | `POST /api/dismissals` | Body `{anchor_id, kind, id}`, with `kind` `person` or `face`, and the optional `found_by` of the decision record. Stores the dismissal, which is idempotent, and answers the entry. 422 for an empty id, an unknown kind, or an extra field. It never answers 404, since a stored pair may name a person that is gone. 502 where the evidence for the record cannot be read, and 503 until the store is ready. |
 | `POST /api/dismissals/clear` | Body `{anchor_id, kind, id}`. Clears one dismissal, both orientations for a person, and answers the entry with `cleared`, the number of rows deleted. It is a POST rather than a DELETE with a body because the browser client sends JSON bodies on POST and PUT only. |
+| `GET /api/people/{id}/outliers?order=&limit=&confirmed=` | The person's faces, most unusual first (Outlier Faces). `order` is `unlike` (default) or `closer_to_other`, and `limit` is 1 to 5,000 with a default of 500. `confirmed` defaults to false, which leaves confirmed faces out. It re-reads assignments first. The document holds `person_id`, `assignment_generation`, `k`, `total`, `confirmed` (the number of the person's faces that are confirmed), `seconds`, and `faces`. Each face has the fields of `/api/people/{id}/faces`, `own_distance`, `closest_own_face_id`, `confirmed`, and `other`, which is `{person_id, name, is_hidden, face_id, distance, typical_distance}` or null. 404 for an unknown person, 422 for another `order` or `limit`, 502 where the assignments cannot be read, and 503 until the store is ready. |
+| `POST /api/confirmations` | Body `{person_id, face_ids}`, with 1 to 500 ids. Stores each face as being that person and answers the body, repeated ids once. 422, with nothing stored, where any face is not on that person at the time, which includes an unknown person. 502 where the evidence for the record cannot be read, and 503 until the store is ready. |
+| `POST /api/confirmations/clear` | The same body. Clears each stored confirmation and answers the body with `cleared`, the number cleared. It does not check where the faces are, and answers while the store loads. 422 for an invalid body. |
 | `POST /api/dismissals/clear-all` | Body `{anchor_id}`. Clears every pair that hides something under the anchor, which includes the person pairs stored the other way round, and answers `{cleared}`. |
 | `GET /api/pipeline` | The pipeline document: `{checks, queues, queues_error, queues_url, steps}` (section 16). It answers while the store loads, and reports every failed read in the document. It reads the admin config and queues with the admin key, and starts nothing. `work=false` leaves out the orientation count |
 | `GET /api/assets/{id}/faces` | `{asset_id, photo_date, edited, edits_key, faces}`. `edited` says the verify views show the edited preview, which they do for any asset with an edit. `edits_key` is a fingerprint of the asset's edit list, empty for none. Each face has its box, image size, person id, name, and hidden flag. It has `box_edited` too, true for a box in the edited preview's space. And it has `view_box`, the box on the shown preview. That box is clipped to it and null where nothing is left. `view_width` and `view_height` give that preview's size (Images) |
@@ -991,9 +1107,9 @@ Production wiring uses `PostgresSource` once a database URL, an Immich URL, and 
 ### Scripts
 
 A script may rely on the routes one full pass needs, and on nothing else.
-They are the status, the settings, the store and its refresh, people, candidates, groups, dismissals, and the decision record.
+They are the status, the settings, the store and its refresh, people, candidates, groups, dismissals, outliers, confirmations, and the decision record.
 A merge, its undo, the run routes, and the Orientation tab's routes are the rest.
-A request that decides about a turn, a merge, its undo, or a dismissal can name its sender in the `ImmichMerge-Client` header.
+A request that decides about a turn, a merge, its undo, a dismissal, or a confirmation can name its sender in the `ImmichMerge-Client` header.
 The sender is `page`, `script`, or `replay`.
 Without it the sender is `script`, and any other value answers 422. The pages send `page`.
 Every other route is internal and can change at any time.
@@ -2165,6 +2281,8 @@ Undo, persistent dismissals, and unnamed duplicate groups are built, and the oth
   The backend is described under Groups of Unnamed People in section 5, and the page under Groups Page in section 7.
 - **Remove wrong faces** ([#297][issue-297]).
   Review a person's outlier faces and move them out.
+  The ranking and the stored confirmations are built (Outlier Faces in section 5).
+  The move, its undo, and the page are planned.
 - **"Also close to" warning** ([#298][issue-298]).
   Show when a candidate is nearly as close to another named person.
 - **Login through Immich** and multi-user support ([#299][issue-299]).

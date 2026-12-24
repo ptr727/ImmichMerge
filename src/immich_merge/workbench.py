@@ -635,9 +635,8 @@ class Workbench:
         with self._lock:
             store, ranking = self._rank(person_id)
             positions = cast("list[int]", ranking.positions(order).tolist())
-            answered = {
-                position for position in positions if store.face_ids[int(ranking.rows[position])] in set(confirmed)
-            }
+            stored = set(confirmed)
+            answered = {position for position in positions if store.face_ids[int(ranking.rows[position])] in stored}
             page = [each for each in positions if include_confirmed or each not in answered][:limit]
             return Outliers(
                 person_id,
