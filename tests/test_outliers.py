@@ -93,7 +93,7 @@ def check_against_brute_force(store: FaceStore, person: int, ranking: Ranking, n
         theirs = [each for each in named if store.face_person[each] == store.face_person[nearest]]
         count = min(k, len(theirs))
         typical = float(np.mean(sorted(distance(store, row, each) for each in theirs)[:count]))
-        closer[row] = float(np.mean([value for value, _ in to_own[:count]])) - typical
+        closer[row] = own[row] - typical
         assert ranking.other_typical[position] == pytest.approx(typical, abs=1e-6)
         assert ranking.closer[position] == pytest.approx(closer[row], abs=1e-6)
     orders: tuple[tuple[Order, dict[int, float]], ...] = (("unlike", own), ("closer_to_other", closer))
@@ -108,8 +108,12 @@ def test_the_ranking_and_the_other_person_match_brute_force(neighbors: int) -> N
     check_against_brute_force(store, BIG, OutlierEngine(store, neighbors=neighbors).rank("person-0"), neighbors)
 
 
-@pytest.mark.parametrize("block_cells", [1, 100, 1000])
-def test_results_are_the_same_for_every_block_size(block_cells: int) -> None:
+@pytest.mark.parametrize("threaded_cells", [1, 1 << 40])
+@pytest.mark.parametrize("block_cells", [1, 100, 1000, 1 << 20])
+def test_results_are_the_same_for_every_block_size(
+    monkeypatch: pytest.MonkeyPatch, block_cells: int, threaded_cells: int
+) -> None:
+    monkeypatch.setattr("immich_merge.outliers.THREADED_CELLS", threaded_cells)
     store = random_store()
     ranking = OutlierEngine(store, neighbors=5, block_cells=block_cells).rank("person-0")
     check_against_brute_force(store, BIG, ranking, 5)
@@ -167,6 +171,34 @@ def test_a_hidden_named_person_is_the_other_person() -> None:
     store = build_store(vectors, [0, 0, 1, 2], [("Mine", False), ("Hidden", True), ("Far", False)])
     ranking = OutlierEngine(store).rank("person-0")
     assert [int(store.face_person[row]) for row in ranking.other] == [1, 1]
+
+
+def test_a_nearly_emptied_person_does_not_cut_the_own_mean_of_their_wrong_faces() -> None:
+    noise = np.random.default_rng(2).standard_normal((36, 8)).astype(np.float32) * 0.02
+    centers = np.repeat(np.eye(8, dtype=np.float32)[:2], (30, 6), axis=0)
+    store = build_store((centers + noise).astype(np.float32), [0] * 35 + [1], [("Holder", False), ("Owner", False)])
+    ranking = OutlierEngine(store).rank("person-0")
+    wrong = ranking.rows >= 30
+    assert (ranking.closer[wrong] > 0.5).all()
+    assert (ranking.closer[~wrong] < 0).all()
+
+
+@pytest.mark.parametrize("person", [BIG, TWO, ONE])
+def test_named_faces_alone_rank_as_they_do_among_all(person: int) -> None:
+    store = random_store()
+    full = OutlierEngine(store, neighbors=5).rank(f"person-{person}")
+    picked = full.rows[::-7]
+    engine = OutlierEngine(store, neighbors=5)
+    alone = engine.of_faces(f"person-{person}", picked)
+    assert alone.rows.tolist() == picked.tolist()
+    assert alone.k == full.k
+    at = np.searchsorted(full.rows, picked)
+    for name in ("own", "other_distance", "other_typical", "closer"):
+        assert getattr(alone, name) == pytest.approx(getattr(full, name)[at], abs=1e-6, nan_ok=True)
+    assert alone.closest_own.tolist() == full.closest_own[at].tolist()
+    assert alone.other.tolist() == full.other[at].tolist()
+    cached = engine.rank(f"person-{person}")
+    assert engine.of_faces(f"person-{person}", picked) is cached
 
 
 def test_the_cache_holds_until_the_assignments_change() -> None:
@@ -297,6 +329,27 @@ def test_a_confirmation_records_what_was_shown(reviewed: Reviewed) -> None:
         key: other[key] for key in ("person_id", "distance", "typical_distance")
     }
     assert "name" not in str(record["detail"])
+
+
+def test_a_confirmation_with_no_cached_ranking_computes_the_named_faces_alone(
+    reviewed: Reviewed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    top = reviewed.workbench.person_faces(reviewed.anchor, limit=1).faces[0].id
+
+    def full_ranking(self: OutlierEngine, person_id: str) -> Ranking:
+        raise AssertionError("the whole person was ranked")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(OutlierEngine, "rank", full_ranking)
+        assert reviewed.confirm([top]).status_code == 200
+    (record,) = reviewed.records()
+    proposed = record["detail"]["proposed"]
+    (shown,) = [face for face in reviewed.outliers(limit=5000, confirmed=True)["faces"] if face["id"] == top]
+    assert proposed["own_distance"] == pytest.approx(shown["own_distance"], abs=1e-6)
+    assert proposed["own_face"]["face_id"] == shown["closest_own_face_id"]
+    assert proposed["other"]["face"]["face_id"] == shown["other"]["face_id"]
+    for key in ("distance", "typical_distance"):
+        assert proposed["other"][key] == pytest.approx(shown["other"][key], abs=1e-6)
 
 
 @pytest.mark.parametrize("broken", ["photos", "model"])

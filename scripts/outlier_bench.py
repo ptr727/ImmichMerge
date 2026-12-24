@@ -4,6 +4,7 @@ Run it as `uv run python scripts/outlier_bench.py`. It is a measurement script, 
 collect it.
 It compares the neighbor count k, and the mean against the median of the k distances.
 It then compares two ways of saying how much closer a face is to another named person.
+`--faces-left` leaves each other person only that many faces in that comparison.
 `--time` times the engine on the large corpus instead.
 The corpus generator is test code, kept under `tests/` so the package and the image never ship it.
 
@@ -59,7 +60,7 @@ class Trial:
 
 
 def trials(
-    seeds: int, repeats: int, lookalike_distance: float, face_spread: float
+    seeds: int, repeats: int, lookalike_distance: float, face_spread: float, faces_left: int | None = None
 ) -> Iterator[tuple[NDArray[np.float32], Trial]]:
     for seed in range(seeds):
         sizes = tuple(size for host in HOST_SIZES for size in (host, LOOKALIKE_SIZE)) + (DONOR_SIZE,) * DONORS
@@ -82,6 +83,7 @@ def trials(
         identity = corpus.identity_of_face
         faces_of = [np.flatnonzero(identity == each) for each in range(len(sizes))]
         rng = np.random.default_rng(1000 + seed)
+        kept = np.random.default_rng(2000 + seed)
         for index, host_size in enumerate(HOST_SIZES):
             host, lookalike = 2 * index, 2 * index + 1
             donors = range(2 * len(HOST_SIZES), len(sizes))
@@ -101,6 +103,8 @@ def trials(
                         mixed = np.array([rng.choice(faces_of[each]) for each in chosen], dtype=np.intp)
                     rows = np.concatenate([faces_of[host], mixed]).astype(np.intp)
                     others = tuple(np.setdiff1d(faces_of[each], mixed) for each in chosen)
+                    if faces_left is not None:
+                        others = tuple(kept.choice(each, faces_left, replace=False) for each in others)
                     yield embeddings, Trial(kind, host_size, rows, int(mixed.size), others)
 
 
@@ -122,7 +126,8 @@ def compare_neighbors(seeds: int, repeats: int, lookalike_distance: float, face_
     mixed_of_size: dict[int, int] = dict.fromkeys(HOST_SIZES, 0)
     mixed_of_kind = dict.fromkeys(kinds, 0)
     for embeddings, trial in trials(seeds, repeats, lookalike_distance, face_spread):
-        found, _ = neighbor_distances(embeddings, trial.rows, trial.rows, max(NEIGHBORS), exclude_self=True)
+        here = np.arange(trial.rows.size)
+        found, _ = neighbor_distances(embeddings, trial.rows, trial.rows, max(NEIGHBORS), self_positions=here)
         total = trial.rows.size
         first_mixed = total - trial.mixed
         mixed_of_kind[trial.kind] += trial.mixed
@@ -152,33 +157,43 @@ def compare_neighbors(seeds: int, repeats: int, lookalike_distance: float, face_
 
 
 def compare_other(
-    seeds: int, repeats: int, lookalike_distance: float, face_spread: float, k: int, statistic: str
+    seeds: int,
+    repeats: int,
+    lookalike_distance: float,
+    face_spread: float,
+    k: int,
+    statistic: str,
+    faces_left: int | None,
 ) -> None:
     """Count the person's own faces flagged at the threshold that catches the same share of the mixed-in faces."""
     recalls = (1.0, 0.9)
-    labels = ("own distance alone", "nearest single face", f"{statistic} of {k} on both sides")
+    labels = ("own distance alone", "nearest single face", f"{statistic} of up to {k}", "own cut to the other's")
     flagged = {recall: dict.fromkeys(labels, 0) for recall in recalls}
     correct = 0
-    for embeddings, trial in trials(seeds, repeats, lookalike_distance, face_spread):
-        found, _ = neighbor_distances(embeddings, trial.rows, trial.rows, k, exclude_self=True)
+    for embeddings, trial in trials(seeds, repeats, lookalike_distance, face_spread, faces_left):
+        here = np.arange(trial.rows.size)
+        found, _ = neighbor_distances(embeddings, trial.rows, trial.rows, k, self_positions=here)
         own = scores(found, k, statistic)
         targets = np.concatenate(trial.others)
         person_of_target = np.repeat(np.arange(len(trial.others)), [each.size for each in trial.others])
         nearest, position = nearest_faces(embeddings, trial.rows, targets)
         alike = np.empty(trial.rows.size)
+        cut = np.empty(trial.rows.size)
         chosen = person_of_target[position]
         for person in np.unique(chosen):
             mine = chosen == person
             to_other, _ = neighbor_distances(embeddings, trial.rows[mine], trial.others[person], k)
             alike[mine] = scores(to_other, k, statistic)
+            cut[mine] = scores(found[mine], to_other.shape[1], statistic)
         first_mixed = trial.rows.size - trial.mixed
         correct += first_mixed
-        for label, value in zip(labels, (own, own - nearest, own - alike), strict=True):
+        for label, value in zip(labels, (own, own - nearest, own - alike, cut - alike), strict=True):
             mixed = np.sort(value[first_mixed:])[::-1]
             for recall in recalls:
                 threshold = mixed[math.ceil(recall * trial.mixed) - 1]
                 flagged[recall][label] += int((value[:first_mixed] >= threshold).sum())
-    print(f"look-alike distance {lookalike_distance}, face spread {face_spread}: own faces flagged, of {correct}")
+    left = "all" if faces_left is None else str(faces_left)
+    print(f"look-alike distance {lookalike_distance}, face spread {face_spread}, {left} left: flagged of {correct}")
     for recall in recalls:
         for label in labels:
             print(f"  recall {recall:.0%} {label:<26} {flagged[recall][label]}")
@@ -208,6 +223,7 @@ def main() -> int:
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--lookalike-distance", type=float, default=0.6)
     parser.add_argument("--face-spread", type=float, default=0.1, help="how far a face sits from its mode")
+    parser.add_argument("--faces-left", type=int, help="the faces each other person keeps in that comparison")
     parser.add_argument("--k", type=int, default=20, help="the k of the other-person comparison")
     parser.add_argument("--statistic", choices=tuple(STATISTICS), default="mean")
     parser.add_argument("--other-only", action="store_true", help="skip the k comparison")
@@ -218,7 +234,9 @@ def main() -> int:
         return 0
     if not args.other_only:
         compare_neighbors(args.seeds, args.repeats, args.lookalike_distance, args.face_spread)
-    compare_other(args.seeds, args.repeats, args.lookalike_distance, args.face_spread, args.k, args.statistic)
+    compare_other(
+        args.seeds, args.repeats, args.lookalike_distance, args.face_spread, args.k, args.statistic, args.faces_left
+    )
     return 0
 
 

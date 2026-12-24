@@ -885,19 +885,21 @@ Moving a face and the page are planned.
 - **The other person.**
   For every face, the closest face of any named person but this one is found, hidden named people included.
   It gives that person, the face, and `distance`.
-  `typical_distance` is the mean distance to that person's nearest faces, over as many as the own mean.
-  A person with fewer gives all of theirs, and the own mean is then taken over the same number.
+  `typical_distance` is the mean distance to that person's nearest faces, over up to `k` of them.
+  A person with fewer than `k` faces gives all of theirs.
   The calculation is `nearest_named_faces`, which [#298][issue-298] can call for candidates.
 - **Orders.**
   `unlike`, the default, is `own_distance` descending.
   `closer_to_other` is how much smaller the distance to the other person is than the own one, largest first.
-  Both sides of that difference are means over the same number of faces.
+  The own side is `own_distance` itself, and is never cut to the other person's face count.
   A face with no value for the order comes last, and ties go by face id.
 - **Cost and cache.**
   The faces are compared in blocks sized by the engine's `row_step`, so no n by n matrix is held.
   Each block's nearest faces are selected on up to 8 threads, since NumPy partitions on one core.
   The ranking is cached in memory per (person, assignment generation), eight at most.
   Both orders share it, and a confirmation changes only what is filtered from it.
+  A confirmation reads the cached ranking where there is one.
+  Otherwise it computes the named faces alone, through the same functions, and caches nothing.
 
 **Measurement of k.**
 `scripts/outlier_bench.py` mixes faces of other identities into a person of 30, 100, 1,000, or 4,000 synthetic faces.
@@ -931,7 +933,7 @@ The table counts the person's own faces flagged at the threshold that catches th
 Each row is of 769,500 own faces.
 Face spread is how far a synthetic face sits from its appearance mode.
 
-| Look-alike distance, face spread | Recall | Own distance alone | Nearest single face of the other | Mean of 20 on both sides |
+| Look-alike distance, face spread | Recall | Own distance alone | Nearest single face of the other | Mean of up to 20 on each side |
 | --- | --- | --- | --- | --- |
 | 0.6, 0.1 | 100% | 0 | 0 | 0 |
 | 0.3, 0.3 | 100% | 385 | 0 | 0 |
@@ -940,7 +942,30 @@ Face spread is how far a synthetic face sits from its appearance mode.
 | 0.1, 0.5 | 100% | 113,325 | 43,184 | 2,134 |
 | 0.1, 0.5 | 90% | 103,147 | 25,046 | 1,153 |
 
-So `closer_to_other` compares like with like.
+So `closer_to_other` compares a mean with a mean.
+
+**The other person with few faces left.**
+Most of a person's faces can be on the wrong person, leaving only a few on their own.
+`scripts/outlier_bench.py --faces-left` keeps that many faces of each other person, chosen at random.
+The last column is the rule that was rejected, which also cuts the own mean to that number.
+Each row is of 769,500 own faces, at the threshold that catches every mixed-in face.
+
+| Look-alike distance, face spread | Faces left | Own distance alone | Nearest single face of the other | Mean of up to 20 on each side | Own mean cut to the faces left |
+| --- | --- | --- | --- | --- | --- |
+| 0.3, 0.1 | 1 | 212 | 0 | 0 | 5 |
+| 0.3, 0.1 | 3 | 212 | 0 | 0 | 0 |
+| 0.3, 0.1 | 10 | 212 | 0 | 0 | 0 |
+| 0.1, 0.1 | 1 | 2,071 | 50,112 | 50,112 | 50,138 |
+| 0.1, 0.1 | 3 | 2,071 | 95,329 | 10,638 | 23,283 |
+| 0.1, 0.1 | 10 | 2,071 | 60,468 | 1,501 | 2,159 |
+| 0.1, 0.3 | 1 | 7,794 | 51,756 | 51,756 | 61,423 |
+| 0.1, 0.3 | 3 | 7,794 | 84,923 | 21,571 | 28,933 |
+| 0.1, 0.3 | 10 | 7,794 | 46,182 | 2,301 | 2,772 |
+
+Cutting the own mean makes a wrong face's own side the distance to the other wrong faces beside it.
+Its difference then falls to about zero, so it no longer stands clear of the person's own faces.
+With a look-alike at 0.1 and 1 or 3 faces left, both rules flag more own faces than own distance alone.
+So `closer_to_other` can do worse than `unlike` where the other person is very like this one and nearly empty.
 
 **Limits.**
 Synthetic faces show the geometry only, and not how real faces behave.

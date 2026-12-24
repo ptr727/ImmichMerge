@@ -49,15 +49,16 @@ def neighbor_distances(
     targets: IndexArray,
     k: int,
     *,
-    exclude_self: bool = False,
+    self_positions: IndexArray | None = None,
     block_cells: int = DEFAULT_BLOCK_CELLS,
 ) -> tuple[FloatArray, IndexArray]:
     """The distances from each face of `rows` to its `k` nearest faces of `targets`, ascending, and the nearest one.
 
-    With `exclude_self`, `targets` is `rows` and no face is its own neighbor, by position, whatever its distance.
+    `self_positions` gives where each face of `rows` stands in `targets`.
+    With it no face is its own neighbor, by that position, whatever its distance.
     `k` is capped at the faces there are to compare with. The nearest face is a position in `targets`, -1 with none.
     """
-    available = targets.size - int(exclude_self)
+    available = targets.size - int(self_positions is not None)
     k = min(k, available)
     found = np.empty((rows.size, max(k, 0)), dtype=np.float64)
     closest = np.full(rows.size, -1, dtype=np.intp)
@@ -68,8 +69,8 @@ def neighbor_distances(
     for start in range(0, rows.size, step):
         sims = embeddings[rows[start : start + step]] @ others.T
         line: IndexArray = np.arange(sims.shape[0], dtype=np.intp)
-        if exclude_self:
-            sims[line, start + line] = -np.inf
+        if self_positions is not None:
+            sims[line, self_positions[start : start + step]] = -np.inf
         closest[start : start + step] = sims.argmax(axis=1)
         _partition(sims, targets.size - k)
         top = np.sort(sims[:, targets.size - k :], axis=1)[:, ::-1]
@@ -137,7 +138,8 @@ class Ranking:
     `own` is the mean distance to the `k` nearest of the person's other faces, and `k` is 0 for a single face.
     `other` is the nearest face of another named person, and `other_distance` its distance.
     `other_typical` is the mean distance to that person's nearest faces.
-    `closer` is how much smaller that is than the same mean of the person's own, over as many faces on each side.
+    It is over up to `k` of those faces, and over all of them where that person has fewer.
+    `closer` is how much smaller it is than `own`, which is never cut to the other person's face count.
     `id_order` is each face's position in face id order, which breaks ties.
     """
 
@@ -193,19 +195,38 @@ class OutlierEngine:
             self._cache.popitem(last=False)
         return ranking
 
-    def _compute(self, person_row: int) -> Ranking:
+    def of_faces(self, person_id: str, rows: IndexArray) -> Ranking:
+        """A ranking that holds at least the faces of `rows`, which are all the person's.
+
+        It is the person's cached ranking where there is one.
+        Otherwise it is computed for those faces alone, so its cost follows them, and it is not cached.
+        """
+        store = self._store
+        person_row = store.person_index.get(person_id)
+        if person_row is None:
+            raise UnknownPersonError(person_id)
+        cached = self._cache.get((person_id, store.assignment_generation))
+        return cached if cached is not None else self._compute(person_row, rows)
+
+    def _compute(self, person_row: int, wanted: IndexArray | None = None) -> Ranking:
         started = time.perf_counter()
         store = self._store
-        rows = np.flatnonzero(store.face_person == person_row)
+        mine = np.flatnonzero(store.face_person == person_row)
+        rows = mine if wanted is None else wanted
         nearest, closest = neighbor_distances(
-            store.embeddings, rows, rows, self._neighbors, exclude_self=True, block_cells=self._block_cells
+            store.embeddings,
+            rows,
+            mine,
+            self._neighbors,
+            self_positions=np.searchsorted(mine, rows),
+            block_cells=self._block_cells,
         )
         k = nearest.shape[1]
         own = nearest.mean(axis=1) if k else np.full(rows.size, np.nan)
         closest_own = np.full(rows.size, -1, dtype=np.intp)
-        closest_own[closest >= 0] = rows[closest[closest >= 0]]
+        closest_own[closest >= 0] = mine[closest[closest >= 0]]
         other_distance, other = nearest_named_faces(store, rows, [person_row], block_cells=self._block_cells)
-        typical, closer = self._against_other(rows, nearest, other)
+        typical = self._to_other(rows, k, other)
         id_order = np.empty(rows.size, dtype=np.intp)
         by_id = sorted(range(rows.size), key=lambda position: store.face_ids[int(rows[position])])
         id_order[by_id] = np.arange(rows.size)
@@ -218,27 +239,24 @@ class OutlierEngine:
             other=other,
             other_distance=other_distance,
             other_typical=typical,
-            closer=closer,
+            closer=own - typical,
             id_order=id_order,
         )
 
-    def _against_other(self, rows: IndexArray, nearest: FloatArray, other: IndexArray) -> tuple[FloatArray, FloatArray]:
-        """Set each face's mean to its nearest faces of the other person beside its mean to its own.
+    def _to_other(self, rows: IndexArray, k: int, other: IndexArray) -> FloatArray:
+        """Each face's mean distance to its `k` nearest faces of the person its `other` face is on.
 
-        Both sides are over as many faces, so neither is favored where the other person has fewer than k.
+        A person with fewer than `k` faces gives all of theirs.
         """
         store = self._store
         typical = np.full(rows.size, np.nan)
-        closer = np.full(rows.size, np.nan)
-        k = nearest.shape[1]
         found = np.flatnonzero(other >= 0)
         if not k or not found.size:
-            return typical, closer
+            return typical
         owner = store.face_person[other[found]]
         for person in np.unique(owner):
             mine = found[owner == person]
             theirs = np.flatnonzero(store.face_person == person)
             distances, _ = neighbor_distances(store.embeddings, rows[mine], theirs, k, block_cells=self._block_cells)
             typical[mine] = distances.mean(axis=1)
-            closer[mine] = nearest[mine, : distances.shape[1]].mean(axis=1) - typical[mine]
-        return typical, closer
+        return typical

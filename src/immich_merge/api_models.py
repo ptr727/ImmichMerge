@@ -228,7 +228,7 @@ class OtherPerson(TypedDict):
     """The nearest face of another named person, and how near that person's faces are.
 
     `distance` is to the face `face_id`.
-    `typical_distance` is the mean distance to that person's nearest faces, over as many as `own_distance`.
+    `typical_distance` is the mean distance to up to k of that person's nearest faces.
     A person with fewer faces gives all they have, and a ranked person with one face gives null.
     """
 

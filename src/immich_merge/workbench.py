@@ -224,7 +224,7 @@ class OtherFace:
     """The nearest face of another named person, and how near that person's faces are.
 
     `distance` is to that one face.
-    `typical_distance` is the mean distance to that person's nearest faces, over as many as the own mean.
+    `typical_distance` is the mean distance to up to k of that person's nearest faces, with k as the ranking's.
     A person with fewer faces gives all they have, and a ranked person with one face gives None.
     """
 
@@ -665,7 +665,7 @@ class Workbench:
             if missing:
                 raise NotOnPerson(missing)
             assert self._outliers is not None
-            ranking = self._outliers.rank(person_id)
+            ranking = self._outliers.of_faces(person_id, np.array(rows, dtype=np.intp))
             position = {row: index for index, row in enumerate(cast("list[int]", ranking.rows.tolist()))}
             shown = {
                 face_id: _outlier_face(store, ranking, position[cast("int", row)], False)
