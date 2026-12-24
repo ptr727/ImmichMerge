@@ -3,8 +3,8 @@ import Busy from "./Busy";
 import CandidateGrid, { DENSITIES, GAP, PAD, type Density, type Reveal } from "./CandidateGrid";
 import DistanceSlider from "./DistanceSlider";
 import { Chip, Segmented, chip } from "./controls";
-import { clearDismissals, dismissCandidate, faceUrl, getJson, messageOf, readCurrentRun, restoreCandidate } from "./api";
-import { PanelIcon } from "./icons";
+import { clearDismissals, dismissCandidate, getJson, messageOf, readCurrentRun, restoreCandidate } from "./api";
+import { CardSizeControl, InspectorPanel, InspectorToggle } from "./gridControls";
 import Inspector from "./Inspector";
 import Lightbox from "./Lightbox";
 import MergeBanner from "./MergeBanner";
@@ -12,6 +12,7 @@ import MergeDialog, { otherRunText, type ConfirmInfo } from "./MergeDialog";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import { formatCount, isHeldRun, mergeLabel, mergeMode, plural, pruneMerged } from "./merge";
 import PeopleBrowser, { usePeopleBrowser } from "./PeopleBrowser";
+import PersonIdentity from "./PersonIdentity";
 import { modeFrom, presetChips, workbenchHash, type OpenMode } from "./people";
 import ShortcutHelp from "./ShortcutHelp";
 import StorePanel from "./StorePanel";
@@ -196,7 +197,6 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
   useEffect(() => onKeep({ carry: carry?.owner === null ? carry : null, banner }), [carry, banner, onKeep]);
 
   const [gridEl, setGridEl] = useState<HTMLDivElement | null>(null);
-  const bodyRef = useRef<HTMLDivElement>(null);
   const dwell = useRef<ReturnType<typeof setTimeout> | null>(null);
   const nonce = useRef(0);
   const pointer = useRef<{ x: number; y: number } | null>(null);
@@ -647,15 +647,6 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
     return () => window.removeEventListener("keydown", onKey);
   }, [dialog, clearAsk, help, lightbox, gridEl, visible, sorted, rows, focusIndex, focusHidden, scoped, update, bandIds, focusCard, dismiss, stepLightbox, closeLightbox, openConfirm, onChangePerson]);
 
-  const startDrag = (event: React.PointerEvent<HTMLDivElement>) => {
-    event.currentTarget.setPointerCapture(event.pointerId);
-  };
-  const drag = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!event.currentTarget.hasPointerCapture(event.pointerId) || bodyRef.current === null) return;
-    const box = bodyRef.current.getBoundingClientRect();
-    setFraction(Math.min(0.6, Math.max(0.2, (box.right - event.clientX) / box.width)));
-  };
-
   const merge = mergeLabel(counts.visible, anchorName);
   const dataReady = data !== null;
   const empty = dataReady && data.candidates.length === 0;
@@ -666,18 +657,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
     <div className="flex h-full min-h-0 flex-col">
       <div className="space-y-2 border-b border-line bg-panel px-3 py-2">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
-          <div className="flex items-center gap-2" data-testid="anchor-identity">
-            {pending !== null && (
-              <img src={faceUrl(pending.thumbnail_face_id, 160)} alt="" width={32} height={32} className="h-8 w-8 shrink-0 rounded object-cover ring-1 ring-line" />
-            )}
-            <span className="max-w-56 truncate text-sm font-medium" title={nameOf(pending)}>
-              {nameOf(pending)}
-            </span>
-            {pending !== null && <span className="text-xs text-muted tabular-nums">{formatCount(pending.face_count)} faces</span>}
-            <button type="button" onClick={onChangePerson} title="Go back to the people browser to choose another person (Esc, when nothing is selected)" className={`${chip} border-line text-fg hover:bg-raised`}>
-              Change person
-            </button>
-          </div>
+          <PersonIdentity person={pending} onChangePerson={onChangePerson} />
           <Segmented
             label="Show"
             value={kind}
@@ -738,28 +718,8 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
               <option value="date">Date</option>
             </select>
           </label>
-          <Segmented
-            label="Card size"
-            value={density}
-            onChange={setDensity}
-            options={(Object.keys(DENSITIES) as Density[]).map((value) => ({
-              value,
-              label: DENSITIES[value].label.charAt(0),
-              name: `${DENSITIES[value].label} cards`,
-              title: `Show ${DENSITIES[value].label.toLowerCase()} candidate cards`,
-            }))}
-          />
-          <button
-            type="button"
-            aria-pressed={inspectorOpen}
-            aria-label="Inspector"
-            title="Show or hide the inspector"
-            onClick={() => setInspectorOpen((previous) => !previous)}
-            className={`${chip} ml-auto ${inspectorOpen ? "border-accent bg-raised" : "border-line text-muted hover:bg-raised"}`}
-          >
-            <PanelIcon />
-            <span className="hidden 2xl:inline">Inspector</span>
-          </button>
+          <CardSizeControl value={density} onChange={setDensity} noun="candidate" />
+          <InspectorToggle open={inspectorOpen} onToggle={() => setInspectorOpen((previous) => !previous)} />
         </div>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
           <div className="flex min-w-[28rem] flex-1">
@@ -834,7 +794,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
         </>
       )}
 
-      <div ref={bodyRef} className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1">
         <div className="relative min-w-0 flex-1" data-anchor={data?.anchor_id ?? ""}>
           <div className="absolute inset-0">
             {!dataReady && !error && (
@@ -935,37 +895,16 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
           </div>
         </div>
         {inspectorOpen ? (
-          <>
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="Resize inspector"
-              aria-valuemin={20}
-              aria-valuemax={60}
-              aria-valuenow={Math.round(fraction * 100)}
-              tabIndex={0}
-              title="Drag, or press the left and right arrow keys, to resize the inspector"
-              onPointerDown={startDrag}
-              onPointerMove={drag}
-              onKeyDown={(event) => {
-                if (event.key === "ArrowLeft") setFraction((previous) => Math.min(0.6, previous + 0.02));
-                else if (event.key === "ArrowRight") setFraction((previous) => Math.max(0.2, previous - 0.02));
-                else return;
-                event.preventDefault();
-              }}
-              className="w-1.5 shrink-0 cursor-col-resize bg-line hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
-            />
-            <aside aria-label="Inspector" className="shrink-0 overflow-y-auto bg-panel" style={{ width: `${fraction * 100}%` }} data-testid="inspector-panel">
-              {resultAnchor !== null && (
-                <Inspector candidate={inspected} anchor={anchor} anchorId={resultAnchor} externalUrl={externalUrl} maxDistance={sliderValue} onOpenLightbox={() => setLightbox({ zoomed: true })} />
-              )}
-              {resultAnchor === null && (
-                <p className="p-6 text-center text-sm text-muted" data-testid="inspector-empty">
-                  The inspector compares a candidate with the anchor once candidates are shown.
-                </p>
-              )}
-            </aside>
-          </>
+          <InspectorPanel fraction={fraction} onFraction={setFraction}>
+            {resultAnchor !== null && (
+              <Inspector candidate={inspected} anchor={anchor} anchorId={resultAnchor} externalUrl={externalUrl} maxDistance={sliderValue} onOpenLightbox={() => setLightbox({ zoomed: true })} />
+            )}
+            {resultAnchor === null && (
+              <p className="p-6 text-center text-sm text-muted" data-testid="inspector-empty">
+                The inspector compares a candidate with the anchor once candidates are shown.
+              </p>
+            )}
+          </InspectorPanel>
         ) : null}
       </div>
 

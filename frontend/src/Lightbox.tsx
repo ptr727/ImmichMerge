@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { CheckIcon } from "./icons";
 import { fullAssetUrl } from "./api";
 import { useFocusTrap, useJson, useSize, useZoomGestures } from "./hooks";
@@ -26,22 +26,77 @@ interface Props {
 }
 
 export default function Lightbox({ candidate, position, total, zoomed, selected, dismissed, anchorId, onToggleZoom, onToggleSelect, onStep, onClose, showDistance = true }: Props) {
+  const name = candidateLabel(candidate);
+  return (
+    <PhotoViewer
+      viewId={candidate.id}
+      faceId={candidate.best_face.id}
+      assetId={candidate.best_face.asset_id}
+      anchorId={anchorId}
+      heading={
+        <>
+          {showDistance && <span className="font-semibold tabular-nums">{candidate.best_distance.toFixed(2)}</span>}
+          <span className={showDistance ? "mx-2 text-white/60" : "mr-2 text-white/60"}>{name}</span>
+        </>
+      }
+      position={position}
+      total={total}
+      noun="candidate"
+      zoomed={zoomed}
+      selected={selected}
+      selectTitle={
+        dismissed
+          ? "Dismissed, so it cannot be selected. Close the viewer and press X to clear its dismissal."
+          : selected
+            ? "Take this candidate out of the merge selection (Space)"
+            : "Add this candidate to the merge selection (Space)"
+      }
+      onToggleZoom={onToggleZoom}
+      onToggleSelect={onToggleSelect}
+      onStep={onStep}
+      onClose={onClose}
+    />
+  );
+}
+
+interface ViewerProps {
+  // Names what is shown, so a zoom or a pan never carries over to the next one.
+  viewId: string;
+  faceId: string;
+  assetId: string;
+  anchorId: string;
+  tagAnchor?: boolean;
+  heading: ReactNode;
+  position: number;
+  total: number;
+  // What one step of the viewer is, as its Prev and Next buttons say it.
+  noun: string;
+  zoomed: boolean;
+  selected: boolean;
+  selectTitle: string;
+  onToggleZoom: () => void;
+  onToggleSelect: () => void;
+  onStep: (delta: number) => void;
+  onClose: () => void;
+}
+
+// The full-screen photo, zoomed to one face, with the steps through the cards around it.
+export function PhotoViewer({ viewId, faceId, assetId, anchorId, tagAnchor, heading, position, total, noun, zoomed, selected, selectTitle, onToggleZoom, onToggleSelect, onStep, onClose }: ViewerProps) {
   const [stage, setStage] = useState<HTMLDivElement | null>(null);
   const dialog = useRef<HTMLDivElement>(null);
   const size = useSize(stage);
-  const assetId = candidate.best_face.asset_id;
   const asset = useJson<AssetFaces>(`/api/assets/${encodeURIComponent(assetId)}/faces`);
   const { src, faces } = verifyPhoto(assetId, asset.data, asset.error !== null);
   const [loaded, setLoaded] = useState<{ src: string; width: number; height: number } | null>(null);
   const reference = faces?.[0];
   const pixels = reference ? { width: reference.image_width, height: reference.image_height } : loaded?.src === src ? loaded : null;
   const shown = pixels ? fitRect(size.width, size.height, pixels.width, pixels.height) : null;
-  const target = faces?.find((face) => face.id === candidate.best_face.id);
+  const target = faces?.find((face) => face.id === faceId);
   const faceRect = target && shown ? boxRect(target.box, target.image_width, target.image_height, shown) : null;
   const picture = { width: shown?.w ?? 0, height: shown?.h ?? 0 };
   const base = zoomed && shown && faceRect ? faceView(size, shown, faceRect) : FIT;
 
-  const viewKey = `${candidate.id}:${assetId}:${zoomed}`;
+  const viewKey = `${viewId}:${assetId}:${zoomed}`;
   const [moved, setMoved] = useState<{ key: string; view: View } | null>(null);
   if (moved !== null && moved.key !== viewKey) setMoved(null);
   const held = (from: typeof moved) => (from?.key === viewKey ? clampToFrame(from.view, size, picture) : null);
@@ -62,7 +117,6 @@ export default function Lightbox({ candidate, position, total, zoomed, selected,
   const sideways = useFlagSideways(assetId);
   const result = flagResult(sideways.state);
 
-  const name = candidateLabel(candidate);
   const button =
     "rounded bg-white/15 px-3 py-1.5 text-sm font-medium text-white hover:bg-white/25 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none";
 
@@ -70,8 +124,7 @@ export default function Lightbox({ candidate, position, total, zoomed, selected,
     <div ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Photo viewer" className="fixed inset-0 z-40 flex flex-col bg-black text-white outline-none" data-testid="lightbox">
       <div className="flex items-center gap-3 px-4 py-2">
         <p className="min-w-0 flex-1 truncate text-sm">
-          {showDistance && <span className="font-semibold tabular-nums">{candidate.best_distance.toFixed(2)}</span>}
-          <span className={showDistance ? "mx-2 text-white/60" : "mr-2 text-white/60"}>{name}</span>
+          {heading}
           <span className="text-white/60 tabular-nums">
             {position} of {total}
           </span>
@@ -89,13 +142,7 @@ export default function Lightbox({ candidate, position, total, zoomed, selected,
           type="button"
           onClick={onToggleSelect}
           aria-pressed={selected}
-          title={
-            dismissed
-              ? "Dismissed, so it cannot be selected. Close the viewer and press X to clear its dismissal."
-              : selected
-                ? "Take this candidate out of the merge selection (Space)"
-                : "Add this candidate to the merge selection (Space)"
-          }
+          title={selectTitle}
           className={`${button} flex items-center gap-1.5`}
         >
           {selected && <CheckIcon />}
@@ -105,7 +152,7 @@ export default function Lightbox({ candidate, position, total, zoomed, selected,
           type="button"
           onClick={onToggleZoom}
           aria-pressed={zoomed}
-          title={zoomed ? "Fit the whole photo in the view (Z)" : "Zoom in on the face of this candidate (Z)"}
+          title={zoomed ? "Fit the whole photo in the view (Z)" : `Zoom in on the face of this ${noun} (Z)`}
           className={button}
         >
           {zoomed ? "Show whole photo" : "Zoom to face"} (Z)
@@ -156,7 +203,7 @@ export default function Lightbox({ candidate, position, total, zoomed, selected,
               ["--s" as string]: transform.scale,
             }}
           >
-            <FaceOverlay faces={faces} targetId={candidate.best_face.id} anchorId={anchorId} shown={{ x: 0, y: 0, w: shown.w, h: shown.h }} frame={{ width: shown.w, height: shown.h }} scaled />
+            <FaceOverlay faces={faces} targetId={faceId} anchorId={anchorId} tagAnchor={tagAnchor} shown={{ x: 0, y: 0, w: shown.w, h: shown.h }} frame={{ width: shown.w, height: shown.h }} scaled />
           </div>
         )}
         {result !== null && (
@@ -171,20 +218,20 @@ export default function Lightbox({ candidate, position, total, zoomed, selected,
         )}
         <button
           type="button"
-          aria-label="Previous candidate (Left arrow)"
+          aria-label={`Previous ${noun} (Left arrow)`}
           onClick={() => onStep(-1)}
           disabled={position <= 1}
-          title={position <= 1 ? "This is the first candidate" : "Show the previous candidate (Left arrow)"}
+          title={position <= 1 ? `This is the first ${noun}` : `Show the previous ${noun} (Left arrow)`}
           className={`${button} absolute top-1/2 left-3 -translate-y-1/2 disabled:opacity-30`}
         >
           Prev
         </button>
         <button
           type="button"
-          aria-label="Next candidate (Right arrow)"
+          aria-label={`Next ${noun} (Right arrow)`}
           onClick={() => onStep(1)}
           disabled={position >= total}
-          title={position >= total ? "This is the last candidate" : "Show the next candidate (Right arrow)"}
+          title={position >= total ? `This is the last ${noun}` : `Show the next ${noun} (Right arrow)`}
           className={`${button} absolute top-1/2 right-3 -translate-y-1/2 disabled:opacity-30`}
         >
           Next
