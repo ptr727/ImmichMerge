@@ -1037,17 +1037,24 @@ A face is returned only where all of these hold.
   It recorded the face as moved, or it cannot vouch for the write and the face is on the target now.
 - It is on the target now.
 - No newer run claims it.
+- No earlier run of the undo landed it, as far as the inference below can tell.
 
 A newer live merge or face move that recorded the face as moved claims it, wherever it went.
-One whose write it cannot vouch for claims it only where it was to go to the same target.
-Elsewhere it did not land, since the face is on the target.
+A newer face move that cannot vouch for its write claims it where it was to go to the same target.
+It claims it too where the face is on the newer move's own target now, since that write landed.
+That second kind of claim, on either target, is not made where an undo of an older run holds the face against the newer move.
+The newer move's undo cannot take the face then, and neither undo could finish.
+A newer merge that cannot vouch for its write claims the face only where it was to go to the same target.
 A claim ends once the newer run's own undo returned the face, or, for a merge, once its undo ended.
 An undo begun after a run, of an older run, claims a face it returned, found back, restored, or may have sent there.
 That holds against the undo of a merge too, also where no move is involved.
 
 A face that an earlier run of the undo returned is never taken again.
 Nor is one that was in flight when a run ended and is found back on the person it came from.
-A face sent before such a one in the same group had landed, so it counts as returned wherever it is now.
+A face sent before such a one in the same group had landed, so it counts as returned where it is off the target.
+One on the target now may have been put back by hand, which cannot be told from a write that did not land.
+It is skipped with `moved_since`, never sent, and keeps the undo open.
+A face that a later run of the undo sent or returned leaves the earlier group, and proves nothing about it.
 A face that a newer run claims is neither that proof nor counted this way, since that run may be what put it there.
 The undo can run again after a partial, stopped, failed, or interrupted run, and does what is left.
 It is finished, and answers 409, once a run left no face the move took unreturned and failed on no cover.
@@ -1087,6 +1094,8 @@ That of an undo holds `move_id`, `person_id`, `target_id`, `totals`, `done`, `re
   Undo the move first, or move the face to the restored person with a face move.
 - After a cut-off undo with one face in flight, a face put back on the target by hand reads as one that never returned.
   Running the undo again takes it again.
+- After a cut-off undo, faces on the target that may have been put back by hand are left there, and the undo stays open.
+  A face move takes them back.
 
 ### Images
 

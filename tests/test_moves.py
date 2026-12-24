@@ -555,8 +555,14 @@ def test_a_face_put_back_on_the_target_after_a_cut_off_undo_stays_there(mover: M
     killed(mover, lambda: mover.post_back(move), "face_move_undo", nth(writes, 2), landed=True)
     mover.library.face_person[faces[0]] = target
     undo = mover.back(move)
-    assert (undo["returned"], undo["returned_before"], undo["remaining"]) == ([], faces, 0)
+    # A hand change cannot be told from a write that did not land, so the face is neither taken nor called returned.
+    assert (undo["returned"], undo["returned_before"], undo["remaining"]) == ([], faces[1:], 1)
+    assert (undo["outcome"], reasons(undo["skipped"])[faces[0]]) == ("partial", "moved_since")
     assert mover.owner(faces[0]) == target
+    again = mover.back(move)
+    assert (again["returned"], again["remaining"], mover.owner(faces[0])) == ([], 1, target)
+    assert mover.move(target, faces[:1], source)["outcome"] == "completed"
+    assert mover.owner(faces[0]) == source
 
 
 def test_a_write_that_lands_after_its_call_failed_can_be_undone(mover: Mover) -> None:
@@ -994,3 +1000,62 @@ def test_a_face_an_older_merge_undo_released_is_claimed(mover: Mover) -> None:
     mover.library.face_person[face] = target
     assert reasons(mover.back(move)["skipped"]) == {face: "moved_since"}
     assert mover.owner(face) == target
+
+
+def cut_before_it_sent(mover: Mover, faces: list[str], source: str, target: str) -> Doc:
+    """A move of the faces whose undo ended before its first write reached Immich."""
+    move = mover.move(source, faces, target)
+    killed(mover, lambda: mover.post_back(move), "face_move_undo", nth(writes, 1), landed=False)
+    return move
+
+
+@pytest.mark.parametrize("third_person", [False, True])
+def test_a_face_a_later_run_of_the_undo_returned_is_no_proof(mover: Mover, third_person: bool) -> None:
+    source, target, third = mover.people_of_size(3)
+    face, other = mover.faces[source][1:3]
+    one = cut_before_it_sent(mover, [face, other], source, target)
+    newer = mover.move(target, [face], third if third_person else source)
+    assert ids(mover.back(one)["returned"]) == [other]
+    assert ids(mover.back(newer)["returned"]) == [face]
+    assert ids(mover.back(one)["returned"]) == [face]
+    assert (mover.owner(face), mover.owner(other)) == (source, source)
+
+
+@pytest.mark.parametrize("both", [False, True])
+def test_an_unconfirmed_later_move_claims_a_face_that_reached_its_own_target(mover: Mover, both: bool) -> None:
+    source, target = mover.people_of_size(2)
+    first, face = mover.faces[source][1:3]
+    faces = [first, face] if both else [face]
+    one = cut_before_it_sent(mover, faces, source, target)
+    newer = killed(mover, lambda: mover.post_move(target, [face], source), "face_move", nth(writes, 1), landed=True)
+    resumed = mover.back(one)
+    assert (reasons(resumed["skipped"])[face], resumed["returned_before"]) == ("moved_since", [])
+    assert ids(resumed["returned"]) == faces[:-1]
+    assert ids(mover.back(newer)["returned"]) == [face]
+    assert ids(mover.back(one)["returned"]) == [face]
+    assert {mover.owner(item) for item in faces} == {source}
+
+
+def test_an_unconfirmed_later_move_to_a_third_person_claims_a_face_that_reached_it(mover: Mover) -> None:
+    source, target, third = mover.people_of_size(3)
+    face, other = mover.faces[source][1:3]
+    one = mover.move(source, [face, other], target)
+    killed(mover, lambda: mover.post_back(one), "face_move_undo", nth(writes, 2), landed=True)
+    newer = killed(mover, lambda: mover.post_move(source, [face], third), "face_move", nth(writes, 1), landed=True)
+    resumed = mover.back(one)
+    assert (reasons(resumed["skipped"])[face], resumed["returned_before"]) == ("moved_since", [other])
+    assert ids(mover.back(newer)["returned"]) == [face]
+    assert mover.owner(face) == source
+
+
+def test_two_undos_do_not_block_each_other_after_an_unanswered_call(mover: Mover) -> None:
+    source, target = mover.people_of_size(2)
+    face = mover.faces[source][1]
+    one = mover.move(source, [face], target)
+    two = mover.move(target, [face], source)
+    refuse_to_answer(mover, face)
+    three = mover.move(source, [face], target)
+    assert mover.back(two)["outcome"] == "completed"
+    assert ids(mover.back(one)["returned"]) == [face]
+    assert mover.back(three)["outcome"] == "partial"
+    assert mover.owner(face) == source

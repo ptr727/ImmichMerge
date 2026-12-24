@@ -390,7 +390,7 @@ def _after_run(earlier: Earlier, row: state.UndoRow, listed: Collection[str]) ->
             before = EarlierPerson(entry["new_id"])
         landed = before.landed | set(entry["face_ids"])
         flying = tuple(face for face in unsure if owner.get(face) == old_id)
-        left = _still_unsure(before.unsure, entry["face_ids"], flying)
+        left = still_unsure(before.unsure, entry["face_ids"], flying)
         landed |= set(flying).intersection(listed)
         first = flying[0] if flying and entry["new_id"] != old_id else None
         cover = entry.get("cover") or before.cover or first
@@ -422,14 +422,14 @@ def _after_run(earlier: Earlier, row: state.UndoRow, listed: Collection[str]) ->
         lost,
         tuple(holdings),
         earlier.released | released | set(loose).intersection(listed),
-        _still_unsure(earlier.loose_unsure, released, loose),
+        still_unsure(earlier.loose_unsure, released, loose),
         earlier.settled | settled_fields,
         cover_moved,
         anchor_cover,
     )
 
 
-def _still_unsure(
+def still_unsure(
     before: tuple[tuple[str, ...], ...], landed: Collection[str], flying: tuple[str, ...]
 ) -> tuple[tuple[str, ...], ...]:
     """The groups in flight before this run, without the faces it recorded or sent again, then its own group."""
@@ -460,19 +460,26 @@ def older_undo_claims(config_dir: Path, run_id: int, destination: str) -> set[st
     return claimed
 
 
-def claimed_after(config_dir: Path, move_id: int, target_id: str) -> set[str]:
+def claimed_after(config_dir: Path, move_id: int, target_id: str, owners: Mapping[str, str | None]) -> set[str]:
     """The faces that live runs begun after a move claim against its undo.
 
     A face a later run recorded as moved is claimed, wherever it went.
-    One whose write that run cannot vouch for is claimed only where it was to go to this move's target.
-    Elsewhere it did not land, since the undo takes a face only while it is on that target.
+    One whose write a later move cannot vouch for is claimed where it was to go to this move's target.
+    It is claimed too where `owners` shows it on that later move's own target, since the write landed.
+    Elsewhere it did not land, or this undo does not take it.
+    That claim is not made where an undo of an older run holds the face against the later move.
+    The later move's undo cannot take it then, and neither undo could finish.
     A claim ends once the later run's own undo returned the face, or, for a merge, once its undo ended.
     Later undos of runs before the move claim too (`older_undo_claims`).
     """
     claimed = older_undo_claims(config_dir, move_id, target_id)
     for move in state.later_moves(config_dir, move_id):
         moved, uncertain = state.move_faces(move.results)
-        claimed |= (moved | uncertain if move.target_id == target_id else moved) - move.returned
+        if uncertain and move.target_id is not None:
+            to_target = move.target_id == target_id
+            reached = {face for face in uncertain if to_target or owners.get(face) == move.target_id}
+            moved |= reached - older_undo_claims(config_dir, move.journal_id, move.target_id)
+        claimed |= moved - move.returned
     for merge in state.later_merges(config_dir, move_id, ""):
         if state.undo_state(config_dir, merge.journal_id).finished is not None:
             continue

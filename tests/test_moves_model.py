@@ -272,13 +272,13 @@ class Seen:
 class Faulted:
     """A sequence whose runs break, checked against the writes Immich applied."""
 
-    def __init__(self, mover: Mover, seed: int, counts: Counter[str]) -> None:
+    def __init__(self, mover: Mover, seed: int, counts: Counter[str], size: int = 6) -> None:
         self.mover = mover
         self.random = random.Random(seed)
         self.counts = counts
         self.log: list[str] = []
         self.runs: list[Seen] = []
-        self.pool = [person for person in mover.people if 2 <= len(mover.faces[person]) <= 8][:6]
+        self.pool = [person for person in mover.people if 2 <= len(mover.faces[person]) <= 8][:size]
         self.loose = mover.loose[:3]
         library = mover.library
         self.watched = [face for face, owner in library.face_person.items() if owner in self.pool] + self.loose
@@ -463,17 +463,27 @@ class Faulted:
             return
         target = run.document["target_id"] if move else run.source
         gone = {item["id"] for item in document["skipped"] if item.get("reason") == "restored_person_gone"}
-        for face in run.landed - gone:
+        # A face this run's undo already took back is never taken again, wherever it went since.
+        returned_once = {face for taken, _ in run.undos for face in taken}
+        # A newer run that moved a face claims it until its own undo takes it back, whoever put it where it is now.
+        claimed = {face for face in run.landed if self.claimed_after(run.id, face)}
+        for face in run.landed - gone - returned_once - claimed:
             who, number = self.writer.get(face, ("", 0))
             returned = who == "undo" and number > run.id and not self.broke(number, face)
             own = (who, number) == ("run", run.id) or returned
             left = own and self.mover.library.face_person[face] == target
             assert not left, ("left behind", face, document["skipped"], self.log)
 
+    def claimed_after(self, number: int, face: str) -> bool:
+        """Whether a run newer than this one moved the face, and no undo of that run has taken it back."""
+        newer = (run for run in self.runs if run.id > number and face in run.landed)
+        return any(all(face not in taken for taken, _ in run.undos) for run in newer)
+
     def broke(self, number: int, face: str) -> bool:
-        """Whether the last undo of a run that took the face was broken."""
+        """Whether the run's undo that last took the face was broken, and none since has finished unbroken."""
         run = next(run for run in self.runs if run.id == number)
-        return [broken for taken, broken in run.undos if face in taken][-1]
+        last = max(index for index, (taken, _) in enumerate(run.undos) if face in taken)
+        return all(broken for _, broken in run.undos[last:])
 
     def hand(self) -> None:
         faces = [face for face in self.watched if self.mover.library.face_person.get(face) in self.people()]
@@ -508,6 +518,10 @@ class Faulted:
                 self.hand()
             elif self.runs:
                 self.undo(self.random.choice(self.runs), True)
+        # Running every undo to its end, without faults, reaches what a broken run left for a later one.
+        for _ in range(3):
+            for run in reversed(self.runs):
+                self.undo(run, False)
 
     def newest_first(self, broken: bool) -> None:
         """Run merges and moves, undo them all newest first until none answers, and compare with the start."""
@@ -563,12 +577,13 @@ def test_each_undo_returns_only_what_is_still_its_own(tmp_path: Path, corpus: Co
     run_sequence(tmp_path, corpus, seed, 30, Counter())
 
 
+@pytest.mark.parametrize("size", [3, 6])
 @pytest.mark.parametrize("seed", range(4))
 def test_no_fault_makes_an_undo_take_a_face_that_is_not_its_own(
-    tmp_path: Path, corpus: Corpus, monkeypatch: pytest.MonkeyPatch, seed: int
+    tmp_path: Path, corpus: Corpus, monkeypatch: pytest.MonkeyPatch, seed: int, size: int
 ) -> None:
     small_groups(monkeypatch.setattr, seed)
-    Faulted(Mover(tmp_path, corpus), seed, Counter()).mixed(14)
+    Faulted(Mover(tmp_path, corpus), seed, Counter(), size).mixed(14)
 
 
 @pytest.mark.parametrize("broken", [True, False])

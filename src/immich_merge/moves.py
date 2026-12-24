@@ -32,7 +32,7 @@ from immich_merge.merge import (
     person_record,
     start_journal,
 )
-from immich_merge.undo import MOVED_SINCE, UNVERIFIABLE, DryRunUndoExecutor, claimed_after
+from immich_merge.undo import MOVED_SINCE, UNVERIFIABLE, DryRunUndoExecutor, claimed_after, still_unsure
 from immich_merge.workbench import MergePerson, MergeView, NotOnPerson, Workbench
 
 MOVE_PAYLOAD_VERSION = 1
@@ -369,10 +369,13 @@ def classify_move_undo(config_dir: Path, move_id: int, workbench: Workbench) -> 
         raise RunRefused(409, f"Move {move_id} moved no face, so there is nothing to undo")
     rows = state.move_undo_rows(config_dir, move_id)
     returned = state.returned_faces(rows)
-    groups: list[list[str]] = []
+    groups: tuple[tuple[str, ...], ...] = ()
     for run in rows:
         flying = [*run.results.get("in_flight", []), *filter(state.is_unverified, run.results.get("failed", []))]
-        groups.append([entry["id"] for entry in flying if entry["kind"] == "face"])
+        sent = tuple(entry["id"] for entry in flying if entry["kind"] == "face")
+        # A face found back was not sent by that run, so it stays in its group as proof for the ones before it.
+        returned_then = [entry["id"] for entry in run.results.get("returned", [])]
+        groups = still_unsure(groups, returned_then, sent)
     resent = {face for group in groups for face in group}
     assets = {face["id"]: face["asset_id"] for face in payload["faces"]}
     view = workbench.merge_view([source_id, target_id], list(assets), every_face_of=[source_id, target_id])
@@ -382,8 +385,11 @@ def classify_move_undo(config_dir: Path, move_id: int, workbench: Workbench) -> 
     target = view.people.get(target_id)
     on_target = set[str]() if target is None else set(target.face_ids)
     on_source = set(source.face_ids)
-    claimed = claimed_after(config_dir, move_id, target_id)
-    # An undo that was cut off returned each face it sent before one that is back, wherever that face is now.
+    owners = {face: known.person_id for face, known in view.faces.items()}
+    claimed = claimed_after(config_dir, move_id, target_id, owners)
+    # An undo that was cut off returned each face it sent before one that is back.
+    # Such a face counts as returned wherever it is now, unless it is on the target.
+    # There the user may have put it back by hand, so it is neither taken nor called returned.
     # A face that a newer run claims is no proof, since that run may be what put it there.
     landed = landed_by_order(groups, on_source - claimed) - claimed
 
@@ -394,6 +400,9 @@ def classify_move_undo(config_dir: Path, move_id: int, workbench: Workbench) -> 
     for face, asset in assets.items():
         if face in returned:
             skipped.append((face, state.ALREADY_RESTORED))
+        elif face in landed and face in on_target:
+            skipped.append((face, MOVED_SINCE))
+            taken.add(face)
         elif face in landed:
             skipped.append((face, state.ALREADY_RESTORED))
             settled.append(face)
