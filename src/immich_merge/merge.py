@@ -286,6 +286,28 @@ class FaceSend:
     hard: bool
 
 
+@dataclass(frozen=True)
+class FaceMove:
+    """A verified move of faces from one person to another, and where its run records each step.
+
+    `read` re-reads before a group and ends the run where the move cannot go on.
+    `skip` takes a face that is not on the source, and whether the store holds it.
+    `target_label` names the target where a face is found elsewhere after its call.
+    `sent`, `checked`, and `landed` are called with the run's lock held.
+    `checked` takes the target and the source as the verifying re-read shows them.
+    """
+
+    source_id: str
+    target_id: str
+    target_label: str
+    reassign: Callable[[str, str], object]
+    read: Callable[[list[str]], MergeView]
+    skip: Callable[[str, bool], None]
+    sent: Callable[[list[str]], None]
+    checked: Callable[[MergePerson | None, MergePerson | None], None]
+    landed: Callable[[set[str]], None]
+
+
 class JournaledRun(Run):
     """A run whose every write is journaled as in flight before it is sent, which a crash then reads back.
 
@@ -428,6 +450,62 @@ class JournaledRun(Run):
                 break
             sent.append(face)
         return FaceSend(sent, send_error, hard)
+
+    def _move_verified(self, move: FaceMove, group: list[str]) -> set[str]:
+        """Send the faces of a group that a re-read shows on the source now, and verify each landed on the target.
+
+        It answers the faces that verified there.
+        A 5xx or a transport error on a face does not end the run when the re-read shows it landed.
+        The faces after it then follow.
+        A face that is elsewhere after its call is a mismatch that ends the run.
+        A face that no longer exists is recorded as failed, as in a merge, and the run goes on.
+        """
+        view = move.read(group)
+        on_source = set(view.people[move.source_id].face_ids)
+        sendable: list[str] = []
+        for face in group:
+            if face in on_source:
+                sendable.append(face)
+            else:
+                move.skip(face, face in view.faces)
+        if not sendable:
+            self._land_saved()
+            return set()
+        outcome = self._send_faces(move.target_id, sendable, move.reassign)
+        with self._lock:
+            move.sent(outcome.sent)
+        hard, send_error = outcome.hard, outcome.error
+        landed: set[str] = set()
+        if self._mode == "dry_run":
+            landed = set(outcome.sent)
+        elif outcome.sent:
+            both = [move.target_id, move.source_id]
+            after = self._workbench.merge_view(both, outcome.sent, every_face_of=both)
+            target = after.people.get(move.target_id)
+            held: set[str] = set(target.face_ids) if target is not None else set()
+            source = after.people.get(move.source_id)
+            kept: set[str] = set(source.face_ids) if source is not None else set()
+            with self._lock:
+                move.checked(target, source)
+            for face in outcome.sent:
+                if face in held:
+                    landed.add(face)
+                elif face in after.faces or face in kept:
+                    hard = True
+                    send_error = send_error or f"a face is not on {move.target_label} after the call"
+                    self._failed_with(face, "face", f"verification failed: the face is not on {move.target_label}")
+                else:
+                    self._failed_with(face, "face", "verification failed: the face no longer exists")
+        with self._lock:
+            self._settled |= landed
+            move.landed(landed)
+        self._land_saved()
+        if hard:
+            raise Halt("failed", EARLIER_FAILURE, send_error)
+        rest = sendable[len(outcome.sent) :]
+        if rest:
+            landed |= self._move_verified(move, rest)
+        return landed
 
 
 def held_document(kind: str, work: str, mode: Mode, started_at: str) -> dict[str, Any]:

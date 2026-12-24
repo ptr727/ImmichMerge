@@ -27,6 +27,7 @@ from immich_merge.merge import (
     FACE_GROUP,
     GONE,
     DryRunExecutor,
+    FaceMove,
     Halt,
     JournaledRun,
     MergeEnvironment,
@@ -1260,69 +1261,41 @@ class UndoRun(JournaledRun):
     def _move_group(
         self, target_id: str, group: list[str], entry: dict[str, Any] | None, owner: str | None
     ) -> set[str]:
-        """Send the faces of a group that a re-read shows on the anchor now, and verify each landed on the person.
+        """Move a group from the anchor onto a restored person, or onto the holding person where `entry` is None."""
 
-        A 5xx or a transport error on a face does not end the run when the re-read shows it landed.
-        The faces after it then follow.
-        A face that is elsewhere after its call is a mismatch that ends the run.
-        A face that no longer exists is recorded as failed, as in a merge, and the run goes on.
-        """
-        view = self._read_anchor(group, every_face=True)
-        on_anchor = set(view.people[self._anchor_id].face_ids)
-        sendable: list[str] = []
-        for face in group:
-            if face in on_anchor:
-                sendable.append(face)
-            else:
-                self._skip(face, owner, UNVERIFIABLE if view.faces.get(face) is None else MOVED_SINCE)
-        if not sendable:
-            self._land_saved()
-            return set()
-        outcome = self._send_faces(target_id, sendable, self._executor.reassign_face)
-        with self._lock:
-            self._resent += len(self._plan.resent.intersection(outcome.sent))
-        hard, send_error = outcome.hard, outcome.error
-        landed: set[str] = set()
-        if self._mode == "dry_run":
-            landed = set(outcome.sent)
-        elif outcome.sent:
-            after = self._workbench.merge_view(
-                [target_id, self._anchor_id], outcome.sent, every_face_of=[target_id, self._anchor_id]
-            )
-            target = after.people.get(target_id)
-            held: set[str] = set(target.face_ids) if target is not None else set()
-            anchor = after.people.get(self._anchor_id)
-            kept: set[str] = set(anchor.face_ids) if anchor is not None else set()
-            with self._lock:
-                self._anchor_cover = None if anchor is None else anchor.feature_face_id
-                if entry is not None and target is not None:
-                    entry["cover"] = target.feature_face_id
-            for face in outcome.sent:
-                if face in held:
-                    landed.add(face)
-                elif face in after.faces or face in kept:
-                    hard = True
-                    send_error = send_error or "a face is not on the restored person after the call"
-                    self._failed_with(face, "face", "verification failed: the face is not on the restored person")
-                else:
-                    self._failed_with(face, "face", "verification failed: the face no longer exists")
-        with self._lock:
-            self._settled |= landed
-            self._moved |= landed
+        def skip(face: str, found: bool) -> None:
+            self._skip(face, owner, MOVED_SINCE if found else UNVERIFIABLE)
+
+        def sent(faces: list[str]) -> None:
+            self._resent += len(self._plan.resent.intersection(faces))
+
+        def checked(target: MergePerson | None, anchor: MergePerson | None) -> None:
+            self._anchor_cover = None if anchor is None else anchor.feature_face_id
+            if entry is not None and target is not None:
+                entry["cover"] = target.feature_face_id
+
+        def landed(faces: set[str]) -> None:
+            self._moved |= faces
             if entry is not None:
-                entry["faces_restored"] += len(landed)
-                entry["face_ids"] += sorted(landed)
-                self._done["faces_restored"] += len(landed)
+                entry["faces_restored"] += len(faces)
+                entry["face_ids"] += sorted(faces)
+                self._done["faces_restored"] += len(faces)
             else:
-                self._holding["faces"] += len(landed)
-                self._holding["face_ids"] += sorted(landed)
-        self._land_saved()
-        if hard:
-            raise Halt("failed", EARLIER_FAILURE, send_error)
-        rest = sendable[len(outcome.sent) :]
-        if rest:
-            landed |= self._move_group(target_id, rest, entry, owner)
-        return landed
+                self._holding["faces"] += len(faces)
+                self._holding["face_ids"] += sorted(faces)
+
+        move = FaceMove(
+            self._anchor_id,
+            target_id,
+            "the restored person",
+            self._executor.reassign_face,
+            lambda faces: self._read_anchor(faces, every_face=True),
+            skip,
+            sent,
+            checked,
+            landed,
+        )
+        return self._move_verified(move, group)
 
     def _restore_feature_face(self, person: PersonPlan, new_id: str, entry: dict[str, Any], landed: set[str]) -> None:
         if person.feature_face_id is None or person.feature_face_id not in landed:
