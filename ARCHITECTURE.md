@@ -1097,9 +1097,16 @@ That of an undo holds `move_id`, `person_id`, `target_id`, `totals`, `done`, `re
   Running the undo again takes it again.
 - After a cut-off undo, faces on the target that may have been put back by hand are left there, and the undo stays open.
   A face move takes them back.
-- A newer merge onto the move's target that was cut off before its write keeps its claim on a face it lists.
-  It keeps it also after an undo of that merge completed with nothing to do.
+- A newer merge onto the move's target can land nothing and still keep its claim on a face it lists.
+  That happens where its write got a 5xx answer or a transport error, and also where it was cut off before its write.
+  It keeps the claim also after an undo of that merge that wrote nothing, whether that undo ended `completed` or `partial`.
   The move's undo then leaves the face on the target and stays open, and a face move takes it back.
+- A move can be cut off after a face landed, and before that was saved.
+  Where its target is then merged away, and that merge undone, the target has a new id.
+  The move's undo reports the face as `not_moved` and is finished, with the face on the recreated target.
+  A face move takes it back.
+- A move's write may have landed, as far as its journal shows, where it did not.
+  Where the user then moves the face to the target by hand, the move's undo takes it back to the source.
 
 ### Images
 

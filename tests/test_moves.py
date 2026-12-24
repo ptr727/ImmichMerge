@@ -1048,6 +1048,17 @@ def test_an_unconfirmed_later_move_to_a_third_person_claims_a_face_that_reached_
     assert mover.owner(face) == source
 
 
+def test_a_resumed_undo_is_not_blocked_by_an_unsent_move_back_to_the_source(mover: Mover) -> None:
+    source, target = mover.people_of_size(2)
+    face = mover.faces[source][1]
+    one = mover.move(source, [face], target)
+    killed(mover, lambda: mover.post_move(target, [face], source), "face_move", nth(writes, 1), landed=False)
+    killed(mover, lambda: mover.post_back(one), "face_move_undo", nth(writes, 1), landed=True)
+    resumed = mover.back(one)
+    assert (resumed["outcome"], resumed["returned_before"], resumed["remaining"]) == ("completed", [face], 0)
+    assert mover.owner(face) == source
+
+
 def test_two_undos_do_not_block_each_other_after_an_unanswered_call(mover: Mover) -> None:
     source, target = mover.people_of_size(2)
     face = mover.faces[source][1]
