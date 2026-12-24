@@ -72,7 +72,7 @@ export function scopeText(scope: UndoScope): string {
 }
 
 const REASONS: Record<string, string> = {
-  not_merged: "Was not merged by this merge, so it was left alone",
+  not_merged: "Is not this merge's to undo, so it was left alone",
   moved_since: "Was moved since the merge, so it was left where it is",
   unverifiable: "Could not be placed in Immich, so it was left alone",
   nothing_to_restore: "None of its faces are still on the anchor",
