@@ -87,7 +87,7 @@ function Confirm({ merge, onStarted, onCancel }: { merge: MergeRun; onStarted: (
       <p data-testid="undo-new-ids" className="flex items-start gap-2 rounded bg-warn-bg px-3 py-2 text-warn-fg">
         <WarnIcon className="mt-0.5 h-4 w-4 shrink-0" />
         <span>
-          <strong>Restored people get new ids.</strong> Anything outside this tool that pointed at the old ids, such as links or people shared with another user, does not follow.
+          <strong>Recreated people get new ids.</strong> Anything outside this tool that pointed at the old ids, such as links or people shared with another user, does not follow.
         </span>
       </p>
       {older && (
@@ -165,7 +165,7 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
     key: item.old_id,
     id: item.new_id,
     label: personLabel(item.name),
-    detail: `was ${shortId(item.old_id)}, ${item.resumed ? "recreated by an earlier undo, " : ""}${plural(item.faces_restored, "face", "faces")}, ${featureStatusText(item.feature_face)}`,
+    detail: `${item.new_id === item.old_id ? "never deleted by Immich" : `was ${shortId(item.old_id)}`}, ${item.resumed ? "recreated by an earlier undo, " : ""}${plural(item.faces_restored, "face", "faces")}, ${featureStatusText(item.feature_face)}`,
   }));
   const skipped = run.skipped.map((item, index) => ({
     key: `${item.id}-${index}`,

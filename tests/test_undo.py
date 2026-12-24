@@ -3665,13 +3665,117 @@ def test_a_face_put_back_between_two_cut_off_runs_stays_when_a_merge_lists_the_r
     assert owners(undoer, [face for face in undoer.faces[source] if face != back]) == {new_id}
 
 
-def test_faces_of_an_emptied_person_beside_a_merged_one_stay_on_the_anchor(undoer: Undoer) -> None:
+@pytest.mark.parametrize("beside", [True, False])
+def test_a_person_immich_emptied_and_did_not_delete_gets_its_faces_back(undoer: Undoer, beside: bool) -> None:
     merged, source = undoer.rich_sources(2)
-    merge = moved_not_deleted(undoer, [merged, source], source)
-    undoer.undo(merge)
-    undoer.library.people.pop(source)
+    cover = undoer.library.people[source].feature_face_id
+    merge = moved_not_deleted(undoer, [merged, source] if beside else [source], source)
+    known = set(undoer.library.people)
+    document = undoer.undo(merge)
+    assert document["outcome"] == "completed"
+    assert set(undoer.faces_of(source)) == set(undoer.faces[source])
+    assert undoer.library.people[source].feature_face_id == cover
+    assert len(made_since(undoer, known)) == int(beside)
+    restored = entry(document["restored"], "old_id", source)
+    assert (restored["new_id"], restored["resumed"]) == (source, False)
+    assert restored["faces_restored"] == len(undoer.faces[source])
     assert undoer.post_undo(merge).status_code == 409
-    assert owners(undoer, undoer.faces[source]) == {undoer.anchor}
+
+
+def test_a_person_emptied_by_a_merge_cut_off_before_its_answer_gets_its_faces_back(undoer: Undoer) -> None:
+    source = undoer.rich_sources(1)[0]
+    merge = moved_not_deleted(undoer, [source], source)
+    rewrite_merge_results(undoer, merge, failed=[], in_flight=[{"id": source, "kind": "person"}])
+    assert undoer.undo(merge)["outcome"] == "completed"
+    assert set(undoer.faces_of(source)) == set(undoer.faces[source])
+
+
+def test_an_emptied_person_given_another_face_since_gets_its_own_back_and_keeps_it(undoer: Undoer) -> None:
+    source = undoer.rich_sources(1)[0]
+    merge = moved_not_deleted(undoer, [source], source)
+    added = undoer.loose[0]
+    put(undoer, added, source)
+    assert undoer.undo(merge)["outcome"] == "completed"
+    assert set(undoer.faces_of(source)) == {*undoer.faces[source], added}
+
+
+def test_a_person_that_holds_a_face_the_unanswered_merge_listed_was_not_emptied(
+    undoer: Undoer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = undoer.rich_sources(1)[0]
+    merge = unanswered_merge(undoer, monkeypatch, [source])
+    moved = undoer.faces[source][0]
+    put(undoer, moved, undoer.anchor)
+    document = undoer.undo(merge)
+    assert skipped_for(document, source) == {"not_merged"}
+    assert owner(undoer, moved) == undoer.anchor
+
+
+def test_a_person_whose_faces_all_left_for_another_was_not_emptied_by_the_merge(
+    undoer: Undoer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, other = undoer.rich_sources(2)
+    merge = unanswered_merge(undoer, monkeypatch, [source])
+    for face in undoer.faces[source]:
+        put(undoer, face, other)
+    document = undoer.undo(merge)
+    assert skipped_for(document, source) == {"not_merged"}
+    assert document["outcome"] == "completed"
+
+
+def test_the_name_an_emptied_person_gave_the_anchor_is_cleared(undoer: Undoer) -> None:
+    source = undoer.rich_sources(1)[0]
+    anchor = undoer.library.people[undoer.anchor]
+    anchor.name, undoer.library.people[source].name = None, "Emptied"
+    merge = moved_not_deleted(undoer, [source], source)
+    anchor.name = "Emptied"
+    assert undoer.undo(merge)["anchor"]["name"] == "restored"
+    assert not anchor.name
+    assert undoer.library.people[source].name == "Emptied"
+
+
+@pytest.mark.usefixtures("single")
+@pytest.mark.parametrize("landed", [True, False])
+def test_a_cut_off_undo_of_an_emptied_person_is_resumed(undoer: Undoer, landed: bool) -> None:
+    source = undoer.rich_sources(1)[0]
+    merge = moved_not_deleted(undoer, [source], source)
+    known = set(undoer.library.people)
+    killed(undoer, merge, nth(moves_face, 2), landed=landed)
+    assert undoer.faces_of(source)
+    document = undoer.undo(merge)
+    assert document["outcome"] == "completed"
+    assert document["restored"] == [] or not document["restored"][0]["resumed"]
+    assert set(undoer.faces_of(source)) == set(undoer.faces[source])
+    assert made_since(undoer, known) == []
+
+
+@pytest.mark.usefixtures("single")
+def test_the_rest_of_an_emptied_person_merged_since_its_cut_off_undo_is_left(undoer: Undoer) -> None:
+    source = next(person for person in undoer.sources if len(undoer.faces[person]) >= 3)
+    merge = moved_not_deleted(undoer, [source], source)
+    killed(undoer, merge, nth(moves_face, 2), landed=True)
+    assert undoer.run([source])["outcome"] == "completed"
+    known = set(undoer.library.people)
+    document = undoer.undo(merge)
+    assert skipped_for(document, source) == {"restored_person_gone"}
+    assert made_since(undoer, known) == []
+
+
+def test_an_emptied_person_immich_deletes_during_the_undo_is_created(
+    undoer: Undoer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = undoer.rich_sources(1)[0]
+    merge = moved_not_deleted(undoer, [source], source)
+    known = set(undoer.library.people)
+    original = UndoRun._restore_person  # pyright: ignore[reportPrivateUsage]
+
+    def cleaned_up(self: UndoRun, person: PersonPlan) -> None:
+        undoer.library.people.pop(source, None)
+        original(self, person)
+
+    monkeypatch.setattr(UndoRun, "_restore_person", cleaned_up)
+    assert undoer.undo(merge)["outcome"] == "completed"
+    assert_one_restored(undoer, known, undoer.faces[source])
 
 
 def test_two_unanswered_merges_into_two_people_leave_a_person_neither_restores(
@@ -3742,18 +3846,25 @@ def test_one_face_in_flight_can_hold_back_its_person(
     assert owners(undoer, faces[1:]) == {undoer.anchor}
 
 
-def test_an_older_undo_takes_a_face_that_a_merge_of_a_still_existing_person_moved(undoer: Undoer) -> None:
-    merge, sources = undoer.merged(1, 0)
-    face = undoer.faces[sources[0]][0]
-    other = other_person(undoer, *sources)
-    put(undoer, face, other)
-    empty_into_anchor(undoer, other)
+@pytest.mark.usefixtures("single")
+@pytest.mark.parametrize("half_undone", [True, False])
+def test_an_older_undo_leaves_the_faces_of_a_person_a_later_merge_emptied(undoer: Undoer, half_undone: bool) -> None:
+    source, other = undoer.rich_sources(2)
+    merge = undoer.run([source])
+    for face in undoer.faces[source]:
+        put(undoer, face, other)
     undoer.faces[other] = undoer.faces_of(other)
-    refused_merge(undoer, [other], other)
-    undoer.stub.merge_hook = None
-    assert owner(undoer, face) == undoer.anchor
-    document = undoer.undo(merge)
-    assert owner(undoer, face) == document["restored"][0]["new_id"]
+    later = moved_not_deleted(undoer, [other], other)
+    if half_undone:
+        killed(undoer, later, moves_face, landed=True)
+        assert len(undoer.faces_of(other)) == 1
+    left = [face for face in undoer.faces[source] if owner(undoer, face) == undoer.anchor]
+    assert left
+    known = set(undoer.library.people)
+    undoer.undo(merge)
+    assert owners(undoer, left) == {undoer.anchor} and made_since(undoer, known) == []
+    assert undoer.undo(later)["outcome"] == "completed"
+    assert set(undoer.faces_of(other)) == set(undoer.faces[other])
 
 
 def test_an_emptied_person_merged_again_with_a_new_face_leaves_the_first_merges_faces(undoer: Undoer) -> None:
