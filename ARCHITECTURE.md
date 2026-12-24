@@ -1045,7 +1045,8 @@ It claims it too where the face is on the newer move's own target now, since tha
 That second kind of claim, on either target, is not made where an undo of an older run holds the face against the newer move.
 The newer move's undo cannot take the face then, and neither undo could finish.
 A newer merge that cannot vouch for its write claims the face only where it was to go to the same target.
-A claim ends once the newer run's own undo returned the face, or, for a merge, once its undo ended.
+A claim ends once the newer run's own undo returned the face.
+A merge's claim also ends once its undo ended, and only a run of that undo that wrote something, or one after it, ends it.
 An undo begun after a run, of an older run, claims a face it returned, found back, restored, or may have sent there.
 That holds against the undo of a merge too, also where no move is involved.
 
@@ -1096,6 +1097,9 @@ That of an undo holds `move_id`, `person_id`, `target_id`, `totals`, `done`, `re
   Running the undo again takes it again.
 - After a cut-off undo, faces on the target that may have been put back by hand are left there, and the undo stays open.
   A face move takes them back.
+- A newer merge onto the move's target that was cut off before its write keeps its claim on a face it lists.
+  It keeps it also after an undo of that merge completed with nothing to do.
+  The move's undo then leaves the face on the target and stays open, and a face move takes it back.
 
 ### Images
 
