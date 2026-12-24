@@ -339,15 +339,34 @@ class Earlier:
     anchor_cover: str | None = None
 
 
-def read_earlier(rows: Iterable[state.UndoRow]) -> Earlier:
-    """Fold the earlier live undo runs of a merge, oldest first, into what they left."""
+def read_earlier(rows: Iterable[state.UndoRow], later: Sequence[state.LaterMerge] = ()) -> Earlier:
+    """Fold the earlier live undo runs of a merge, oldest first, into what they left.
+
+    A merge lists only faces that are off its anchor.
+    So a face in flight that a merge begun after that run lists counts as returned.
+    """
     earlier = Earlier()
     for row in rows:
-        earlier = _after_run(earlier, row)
+        anchor_id: str = row.payload["anchor_id"]
+        since = (merge for merge in later if merge.journal_id > row.journal_id)
+        listed = set[str]().union(*(_faces_of(merge.payload, anchor_id) for merge in since))
+        earlier = _after_run(earlier, row, listed)
     return earlier
 
 
-def _after_run(earlier: Earlier, row: state.UndoRow) -> Earlier:
+def _faces_of(payload: dict[str, Any], anchor_id: str, ids: Collection[str] | None = None) -> set[str]:
+    """The faces a merge lists, of its people and loose, or only of the people and loose faces named in `ids`.
+
+    A merge of the anchor itself into another person lists faces that are on the anchor, so that entry is left out.
+    """
+    faces = {face["id"] for face in payload.get("faces", []) if ids is None or face["id"] in ids}
+    for person in payload.get("people", []):
+        if person["id"] != anchor_id and (ids is None or person["id"] in ids):
+            faces.update(person.get("face_ids", []))
+    return faces
+
+
+def _after_run(earlier: Earlier, row: state.UndoRow, listed: Collection[str]) -> Earlier:
     """Add one run to what the runs before it left.
 
     A run that ended in a person's first face group never saw its cover.
@@ -366,7 +385,8 @@ def _after_run(earlier: Earlier, row: state.UndoRow) -> Earlier:
             before = EarlierPerson(entry["new_id"])
         landed = before.landed | set(entry["face_ids"])
         flying = tuple(face for face in unsure if owner.get(face) == old_id)
-        left = _still_unsure(before.unsure, landed, flying)
+        left = _still_unsure(before.unsure, entry["face_ids"], flying)
+        landed |= set(flying).intersection(listed)
         cover = entry.get("cover") or before.cover or (flying[0] if flying else None)
         settled = before.cover_settled or entry["feature_face"] not in ("pending", "failed")
         people[old_id] = EarlierPerson(entry["new_id"], landed, left, cover, settled)
@@ -395,7 +415,7 @@ def _after_run(earlier: Earlier, row: state.UndoRow) -> Earlier:
         people,
         lost,
         tuple(holdings),
-        earlier.released | released,
+        earlier.released | released | set(loose).intersection(listed),
         _still_unsure(earlier.loose_unsure, released, loose),
         earlier.settled | settled_fields,
         cover_moved,
@@ -497,20 +517,41 @@ def _reached(results: dict[str, Any]) -> set[str]:
     return done | {
         entry["id"]
         for entry in results.get("failed", [])
-        if entry.get("kind") == "person" or state.is_unverified(entry)
+        if (entry.get("kind") == "person" and entry["id"] not in results.get("kept", [])) or state.is_unverified(entry)
     }
 
 
-def merged_later(merges: Iterable[state.LaterMerge]) -> frozenset[str]:
-    """The faces that later merges put on the anchor, which are theirs to undo."""
+def _reach_of(anchor_id: str, merge: state.LaterMerge) -> set[str]:
+    """The people and faces a merge reached, a person counting only where the merge found a face on it."""
+    reached = _reached(merge.results)
+    held = {person["id"] for person in merge.payload.get("people", []) if person.get("face_ids")} - {anchor_id}
+    return _faces_of(merge.payload, anchor_id, reached) | (held & reached)
+
+
+def _took(results: dict[str, Any], reached_since: Collection[str], existing: Collection[str]) -> set[str]:
+    """The ids of the people and loose faces that a merge took, which only its undo may return.
+
+    A person that still exists was not taken.
+    Otherwise the merge took what it recorded as merged.
+    What it only may have reached it took unless it is in `reached_since`, which newer merges reached, into any person.
+    """
+    merged = {entry["id"] for entry in results.get("merged", [])}
+    return (merged | (_reached(results) - set(reached_since))) - set(existing)
+
+
+def _claimed(anchor_id: str, later: Sequence[state.LaterMerge], existing: Collection[str]) -> set[str]:
+    """The faces that newer merges into the anchor took and still claim, which are theirs to return.
+
+    A claim ends with that merge's undo, and it says nothing about what the older merge took or already returned.
+    """
     faces: set[str] = set()
-    for merge in merges:
-        done = _reached(merge.results)
-        for person in merge.payload.get("people", []):
-            if person["id"] in done:
-                faces.update(person.get("face_ids", []))
-        faces.update(face["id"] for face in merge.payload.get("faces", []) if face["id"] in done)
-    return frozenset(faces)
+    reached_since: set[str] = set()
+    for merge in reversed(later):
+        if merge.anchor_id == anchor_id and not merge.undone:
+            took = _took(merge.results, reached_since, existing)
+            faces |= _faces_of(merge.payload, anchor_id, took)
+        reached_since |= _reach_of(anchor_id, merge)
+    return faces
 
 
 def emptied_later(merges: Iterable[state.LaterMerge]) -> frozenset[str]:
@@ -565,22 +606,20 @@ def classify(
 ) -> UndoPlan:
     """Classify what a merge did against a fresh re-read of Immich's assignments.
 
-    Only the people and loose faces the merge's results record as merged are planned.
-    So are those in flight when it was interrupted, every failed person, and a face whose write failed unverified.
-    The re-read decides them: a failed person whose id still exists was never merged.
+    A person or a face is returned only where the answer to each of three questions is yes.
+    Did this merge take it (`_took`)? Everything it did not take is skipped as `not_merged`.
+    Is it still to be returned, the `earlier` runs of this undo not having done so (`read_earlier`)?
+    Is it free of any claim of a newer merge into the anchor (`_claimed`)?
     A loose face not recorded as merged, and unassigned now, was never assigned by the merge, so it is `not_merged`.
-    Everything else in the payload is skipped as `not_merged`.
-    A planned person whose id still exists was never merged.
-    Of the faces of a person that is gone, a face is restored only when the re-read shows it on the anchor now.
+    Of the faces of a person that was taken, a face is restored only when the re-read shows it on the anchor now.
     Every other face is skipped with the reason the re-read gives.
     A face the re-read cannot place is never restored.
-    A face that one of the `later` merges put on the anchor is that merge's, and is skipped as `moved_since`.
-    The fields such a merge found empty or hid are not this undo's to clear either.
+    The anchor's fields that one of the `later` merges into it found empty or hid are not this undo's to clear.
     Where `earlier` undo runs exist, the plan holds only what they left.
     A person they recreated is reused, whatever its name is now.
     One that is gone, and that a face reached or may have, is not recreated, since the user deleted or merged it.
     Immich deletes a person with no faces by itself each night, so one that no face reached is created again.
-    That is one with no face recorded on it, whose faces in flight are all on the anchor and not put there by a merge.
+    That is one with no face known to have reached it, whose faces in flight are all on the anchor.
     A face they restored that is on the anchor again was put back there since, so it is left.
     Raises `RunRefused` where the anchor no longer exists.
     """
@@ -589,17 +628,21 @@ def classify(
     recorded_faces: list[dict[str, Any]] = payload.get("faces", [])
     version = state.payload_version(payload)
     done = _reached(results)
+    here = [merge for merge in later if merge.anchor_id == anchor_id]
     merged = {entry["id"] for entry in results.get("merged", [])}
     person_ids = [person["id"] for person in recorded_people if person["id"] in done]
     face_ids = [face for person in recorded_people if person["id"] in done for face in person.get("face_ids", [])]
     face_ids += [face["id"] for face in recorded_faces if face["id"] in done]
     whole = [anchor_id, *(person.new_id for person in earlier.people.values()), *earlier.holdings]
+    person_ids += [person["id"] for merge in here for person in merge.payload.get("people", [])]
     view = workbench.merge_view([*whole, *person_ids], face_ids, every_face_of=whole)
     anchor = view.people.get(anchor_id)
     if anchor is None:
         raise RunRefused(409, "The anchor person no longer exists in Immich, so nothing can be moved back from it")
     on_anchor = set(anchor.face_ids)
-    theirs = merged_later(later)
+    claimed = _claimed(anchor_id, later, view.people)
+    reached_since = set[str]().union(*(_reach_of(anchor_id, merge) for merge in later))
+    took = _took(results, reached_since, view.people)
 
     def skip_reason(face_id: str, *, loose: bool) -> str:
         if face_id in on_anchor:
@@ -619,7 +662,7 @@ def classify(
     for person in recorded_people:
         old_id: str = person["id"]
         name: str | None = person.get("name") or None
-        if old_id not in done or old_id in view.people:
+        if old_id not in took:
             skipped_people.append((old_id, name, NOT_MERGED))
             continue
         if name and first_name is None:
@@ -631,18 +674,19 @@ def classify(
         target = None if prior is None else view.people.get(prior.new_id)
         there = set[str]() if target is None else set(target.face_ids)
         unsure = set[str]() if prior is None else {face for group in prior.unsure for face in group}
-        unreached = prior is not None and not prior.landed and not there and unsure <= on_anchor - theirs
+        unreached = prior is not None and not prior.landed and not there and unsure <= on_anchor
         gone = prior is not None and target is None and not unreached
-        kept = theirs if prior is None else theirs | prior.landed | _landed_by_order(prior.unsure, there)
+        returned = set[str]() if prior is None else prior.landed | _landed_by_order(prior.unsure, there)
+        withheld = claimed | returned
         if not there.isdisjoint(faces):
             restored_before.add(old_id)
-        left = tuple(face for face in faces if face in on_anchor and face not in kept)
+        left = tuple(face for face in faces if face in on_anchor and face not in withheld)
         restore = () if gone else left
         skipped = [(face, RESTORED_PERSON_GONE) for face in left] if gone else []
         skipped += [
             (face, skip_reason(face, loose=False))
             for face in faces
-            if face not in there and (face not in on_anchor or face in kept)
+            if face not in there and (face not in on_anchor or face in withheld)
         ]
         skipped_faces += [(face, old_id, reason) for face, reason in skipped]
         plan = _plan_of(person, restore, tuple(skipped), version)
@@ -661,8 +705,8 @@ def classify(
             skipped_people.append((old_id, name, RESTORED_PERSON_GONE))
         else:
             skipped_people.append((old_id, name, ALREADY_RESTORED if old_id in restored_before else NOTHING_TO_RESTORE))
-    loose_ids = {face["id"] for face in recorded_faces if face["id"] in done}
-    holding = _left_holding(earlier.holdings, view, loose_ids)
+    holding = _left_holding(earlier.holdings, view, {face["id"] for face in recorded_faces if face["id"] in done})
+    loose_ids = {face["id"] for face in recorded_faces if face["id"] in took}
     held = frozenset[str]() if holding is None else frozenset(holding.face_ids)
     loose_unsure = {face for group in earlier.loose_unsure for face in group}
     released = {
@@ -670,18 +714,18 @@ def classify(
         for face in earlier.released | loose_unsure
         if face not in on_anchor and ((known := view.faces.get(face)) is None or known.person_id is None)
     }
-    kept_loose = theirs | earlier.released | _landed_by_order(earlier.loose_unsure, held | released)
+    withheld_loose = claimed | earlier.released | _landed_by_order(earlier.loose_unsure, held | released)
     loose = tuple(
         LooseFace(face["id"], face["asset_id"])
         for face in recorded_faces
-        if face["id"] in held or (face["id"] in loose_ids & on_anchor and face["id"] not in kept_loose)
+        if face["id"] in held or (face["id"] in loose_ids & on_anchor and face["id"] not in withheld_loose)
     )
     planned = {face.id for face in loose}
     resent |= loose_unsure & planned - held
 
     def loose_reason(face_id: str) -> str:
         known = view.faces.get(face_id)
-        if face_id not in done or (face_id not in merged and known is not None and known.person_id is None):
+        if face_id not in took or (face_id not in merged and known is not None and known.person_id is None):
             return NOT_MERGED
         return skip_reason(face_id, loose=True)
 
@@ -703,8 +747,8 @@ def classify(
         loose_skipped,
         replace(
             anchor_plan,
-            settled=earlier.settled | emptied_later(later),
-            hidden_later=_hidden_later(later),
+            settled=earlier.settled | emptied_later(here),
+            hidden_later=_hidden_later(here),
             restored_before=frozenset(restored_before),
             cover_due=cover_left == "pending",
             cover_left=None if cover_left == "pending" else cover_left,
@@ -1618,9 +1662,9 @@ class UndoManager:
         assert payload is not None
         anchor_id: str = row["anchor_id"]
         people = self._workbench.every_person()
-        earlier = read_earlier(state.live_undo_rows(config_dir, merge_id))
-        earlier = resolve_lost(earlier, payload, anchor_id, people, self._workbench, state.undo_created(config_dir))
         later = state.later_merges(config_dir, merge_id, anchor_id)
+        earlier = read_earlier(state.live_undo_rows(config_dir, merge_id), later)
+        earlier = resolve_lost(earlier, payload, anchor_id, people, self._workbench, state.undo_created(config_dir))
         plan = classify(merge_id, payload, row["results"], self._workbench, anchor_id, earlier, later)
         plan = replace(plan, newest_person=newest_person(people))
         started = state.now()

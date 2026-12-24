@@ -871,6 +871,43 @@ def test_an_id_missing_from_immichs_answer_is_failed(
     assert document["outcome"] == "partial"
 
 
+@pytest.mark.parametrize(
+    ("then", "kept"),
+    [("refused", True), ("refused_whole", True), ("emptied", False), ("gone", False), ("no_answer", False)],
+)
+def test_a_failed_person_is_journaled_as_kept_only_where_immich_answered_and_it_holds_a_face(
+    tmp_path: Path, corpus: Corpus, monkeypatch: pytest.MonkeyPatch, then: str, kept: bool
+) -> None:
+    live = Live(tmp_path, corpus)
+    library = live.stub.library
+    assert library is not None
+    source = next(person for person in live.sources if person in library.face_person.values())
+    faces = [face for face, owner in library.face_person.items() if owner == source]
+    real = ImmichClient.merge_people
+
+    def merge(self: ImmichClient, ids: list[str]) -> list[Any]:
+        if then == "refused_whole":
+            raise ImmichError("Immich refused the merge", 400)
+        if then == "no_answer":
+            raise ImmichError("Immich is unreachable: ReadTimeout")
+        if then in ("emptied", "gone"):
+            library.face_person.update(dict.fromkeys(faces, live.anchor))
+        answers = real(self, ids)
+        if then == "gone":
+            del library.people[source]
+        return answers
+
+    monkeypatch.setattr(ImmichClient, "merge_people", merge)
+    live.stub.merge_fail_ids = {source}
+    document = live.run([source])
+    assert [each["id"] for each in document["failed"]] == [source]
+    stored = state.get_merge(tmp_path / "cfg", document["journal_id"])
+    assert stored is not None
+    assert stored["results"]["kept"] == ([source] if kept else [])
+    assert "kept" not in document
+    assert "kept" not in live.client.get(f"/api/merge/{document['run_id']}").json()
+
+
 def test_stopping_a_run_known_only_to_the_journal_changes_nothing(tmp_path: Path, corpus: Corpus) -> None:
     first = Live(tmp_path, corpus)
     document = first.run(first.sources[:2])
@@ -1087,6 +1124,7 @@ def test_initial_results_and_a_runs_results_differ_only_by_the_in_flight_key(tmp
         "not_attempted",
         "error",
         "anchor_update",
+        "kept",
         "in_flight",
     ]
     assert initial["chunk"] == {"index": 0, "count": 2}
@@ -1096,7 +1134,9 @@ def test_initial_results_and_a_runs_results_differ_only_by_the_in_flight_key(tmp
     stored = state.get_merge(tmp_path / "cfg", document["journal_id"])
     assert stored is not None
     assert list(stored["results"]) == list(initial)[:-1]
-    assert {key: value for key, value in document.items() if key in initial} == {**stored["results"], "in_flight": []}
+    assert "kept" not in document
+    shown = {key: value for key, value in stored["results"].items() if key != "kept"}
+    assert {key: value for key, value in document.items() if key in initial} == {**shown, "in_flight": []}
 
 
 def test_an_unreadable_key_refuses_a_live_run_with_a_bad_gateway(live: Live) -> None:
