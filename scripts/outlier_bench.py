@@ -24,6 +24,7 @@ from pathlib import Path
 
 import numpy as np
 from numpy.typing import NDArray
+from turn_classifier import positive
 
 from immich_merge import interrupt
 from immich_merge.candidates import IndexArray
@@ -215,13 +216,6 @@ def time_engine(seed: int) -> None:
                 f"{result.rows.size:>7} faces, {named:>7} named people, "
                 f"{time.perf_counter() - started:6.2f} s (engine {result.seconds:.2f} s)"
             )
-
-
-def positive(text: str) -> int:
-    value = int(text)
-    if value < 1:
-        raise argparse.ArgumentTypeError(f"{value} is less than 1")
-    return value
 
 
 def main() -> int:
