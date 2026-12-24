@@ -236,7 +236,7 @@ The tool keeps a journal of every run, listed under Recent merges on the Status 
 It can replay that journal to undo a live merge: open the merge's report and choose Undo this merge.
 Undo recreates each merged person with its name, birth date, favorite flag, color, and feature face, and moves its faces back.
 It returns the merge's loose faces to unassigned.
-Each restored person gets a new id.
+Each recreated person gets a new id.
 Anything outside the tool that pointed at the old one, such as a link or a person shared with another user, does not follow.
 A face that was moved or deleted since the merge is left where it is, and the report says why.
 A merge run by an earlier release did not record the birth date, favorite flag, or color of each person.

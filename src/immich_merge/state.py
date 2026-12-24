@@ -823,19 +823,29 @@ def undo_created(config_dir: Path) -> frozenset[str]:
 
 @dataclass(frozen=True)
 class LaterMerge:
-    """A live merge that ran after another one, into whichever person, and whether it has been undone since."""
+    """A live merge that ran after another one, into whichever person, and whether it has been undone since.
+
+    `returned` holds the merged people that its own undo runs have restored so far.
+    """
 
     journal_id: int
     anchor_id: str
     payload: dict[str, Any]
     results: dict[str, Any]
     undone: bool = False
+    returned: frozenset[str] = frozenset()
+
+
+def _returned(config_dir: Path, merge_id: int) -> frozenset[str]:
+    """The old id of every person that a live undo run of the merge restored."""
+    rows = live_undo_rows(config_dir, merge_id)
+    return frozenset(entry["old_id"] for row in rows for entry in row.results.get("restored", []))
 
 
 def later_merges(config_dir: Path, merge_id: int, anchor_id: str) -> list[LaterMerge]:
     """Each live merge that ran after the given one, into any person, oldest first.
 
-    `undone` is read only for a merge into the same anchor, since no other can hold a claim there.
+    `undone` and `returned` are read only for a merge into the same anchor, since no other can hold a claim there.
     """
     with closing(open_state(config_dir)) as conn:
         rows = conn.execute(
@@ -850,6 +860,7 @@ def later_merges(config_dir: Path, merge_id: int, anchor_id: str) -> list[LaterM
             json.loads(payload),
             json.loads(results),
             anchor == anchor_id and undo_state(config_dir, journal_id).finished is not None,
+            _returned(config_dir, journal_id) if anchor == anchor_id else frozenset(),
         )
         for journal_id, anchor, payload, results in rows
     ]

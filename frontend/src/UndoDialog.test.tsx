@@ -76,7 +76,7 @@ describe("the merge report", () => {
     render(<MergeDialog confirm={null} initialRun={merge} readOnly lookup={new Map()} onClose={vi.fn()} />);
     fireEvent.click(screen.getByTestId("undo-open"));
     expect(screen.getByTestId("undo-summary").textContent).toContain("recreate up to 2 people and move their faces back and return up to 1 loose face to unassigned");
-    expect(screen.getByTestId("undo-new-ids").textContent).toContain("Restored people get new ids");
+    expect(screen.getByTestId("undo-new-ids").textContent).toContain("Recreated people get new ids");
     expect(screen.getByTestId("undo-new-ids").textContent).toContain("links or people shared with another user");
     expect(screen.queryByTestId("undo-limits")).toBeNull();
   });
@@ -226,6 +226,15 @@ describe("UndoDialog", () => {
     expect(screen.getByTestId("undo-skipped").textContent).toContain("was deleted or merged since");
     expect(screen.getByTestId("undo-skipped").querySelector('[data-item-id="face-7"]')?.textContent).toContain("still on the target were left there");
     expect(screen.getByTestId("undo-left-on-target").textContent).toContain("1 face was left on");
+  });
+
+  it("says that a person Immich had not deleted kept its id", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const kept: UndoRun = { ...done, restored: [{ ...done.restored[0], new_id: "aaaaaaaa-1", resumed: false, feature_face: "unchanged" }] };
+    render(<UndoDialog merge={null} initialRun={kept} onClose={vi.fn()} />);
+    const text = screen.getByTestId("undo-restored").textContent;
+    expect(text).toContain("never deleted by Immich, 6 faces");
+    expect(text).not.toContain("was aaaa");
   });
 
   it("renders nothing without a merge or a run", () => {
