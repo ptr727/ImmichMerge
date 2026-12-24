@@ -172,7 +172,7 @@ export function bandRange(rows: readonly Row[], index: number): { first: number;
 }
 
 export function rangeIds(
-  visible: readonly Candidate[],
+  visible: readonly { id: string }[],
   from: number,
   to: number,
   dismissed: ReadonlySet<string>,
@@ -190,7 +190,7 @@ export function rangeIds(
 // Recomputing from that base lets the range shrink when the focus moves back.
 export function applyRange(
   base: ReadonlySet<string>,
-  visible: readonly Candidate[],
+  visible: readonly { id: string }[],
   from: number,
   to: number,
   dismissed: ReadonlySet<string>,

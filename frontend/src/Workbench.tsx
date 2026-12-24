@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Busy from "./Busy";
 import CandidateGrid, { DENSITIES, GAP, PAD, type Density, type Reveal } from "./CandidateGrid";
 import DistanceSlider from "./DistanceSlider";
+import FacesView, { type FacesKept } from "./FacesView";
 import { Chip, Segmented, chip } from "./controls";
 import { clearDismissals, dismissCandidate, getJson, messageOf, readCurrentRun, restoreCandidate } from "./api";
 import { CardSizeControl, InspectorPanel, InspectorToggle } from "./gridControls";
@@ -12,8 +13,8 @@ import MergeDialog, { otherRunText, type ConfirmInfo } from "./MergeDialog";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import { formatCount, isHeldRun, mergeLabel, mergeMode, plural, pruneMerged } from "./merge";
 import PeopleBrowser, { usePeopleBrowser } from "./PeopleBrowser";
-import PersonIdentity from "./PersonIdentity";
-import { modeFrom, presetChips, workbenchHash, type OpenMode } from "./people";
+import PersonIdentity, { ViewSwitch } from "./PersonIdentity";
+import { modeFrom, presetChips, viewFrom, workbenchHash, type OpenMode, type WorkbenchView } from "./people";
 import ShortcutHelp from "./ShortcutHelp";
 import StorePanel from "./StorePanel";
 import { clearJsonCache, personLabel, personName, useCandidates, useCurrentRunPolling, useJson, useLocationChange, useMergePolling, usePerson, useSize, useStore, type RefreshResult } from "./hooks";
@@ -108,21 +109,22 @@ interface RunEnd {
 // The confirmation keeps the target, the candidates, and the view it opened with, so a result that arrives behind it cannot change what it sends,
 // or hide the ids a stopped run leaves selected.
 type ConfirmTarget = Pick<ConfirmInfo, "anchorId" | "chosen" | "hiddenSelected"> & { view: View };
-type Dialog = { kind: "confirm"; target: ConfirmTarget } | { kind: "run"; run: MergeRun; readOnly: boolean };
+type Dialog = { kind: "confirm"; target: ConfirmTarget; started?: MergeRun } | { kind: "run"; run: MergeRun; readOnly: boolean };
 const targetIds = (target: ConfirmTarget): Set<string> => new Set([...target.chosen, ...target.hiddenSelected].map((candidate) => candidate.id));
 const NO_LOOKUP: ReadonlyMap<string, Candidate> = new Map();
 
 const nameOf = (person: Person | null): string => (person ? personName(person) : "...");
 
-export function readRoute(): { anchor: string | null; mode: OpenMode } {
+export function readRoute(): { anchor: string | null; mode: OpenMode; view: WorkbenchView } {
   const params = new URLSearchParams(window.location.hash.split("?")[1] ?? "");
-  return { anchor: params.get("anchor"), mode: modeFrom(params.get("mode")) };
+  return { anchor: params.get("anchor"), mode: modeFrom(params.get("mode")), view: viewFrom(params.get("view")) };
 }
 
 interface Route {
   anchor: string | null;
   mode: OpenMode;
-  open: (id: string, mode: OpenMode) => void;
+  view: WorkbenchView;
+  open: (id: string, mode: OpenMode, view?: WorkbenchView) => void;
   close: () => void;
 }
 
@@ -135,7 +137,7 @@ export function useRoute(): Route {
     window.history.pushState(null, "", hash);
     setRoute(readRoute());
   }, []);
-  const open = useCallback((id: string, mode: OpenMode) => go(workbenchHash(id, mode)), [go]);
+  const open = useCallback((id: string, mode: OpenMode, view?: WorkbenchView) => go(workbenchHash(id, mode, view)), [go]);
   const close = useCallback(() => go(workbenchHash(null)), [go]);
   return { ...route, open, close };
 }
@@ -144,6 +146,9 @@ interface AnchorViewProps {
   status: Status | null;
   anchorId: string;
   mode: OpenMode;
+  // Whether this view is the one on screen. While it is not, it keeps its state and draws and handles nothing.
+  active: boolean;
+  onView: (view: WorkbenchView) => void;
   // Back to the people browser, abandoning a search that is still running.
   onChangePerson: () => void;
   // A live run moved people, so the browser's listing is out of date.
@@ -154,7 +159,7 @@ interface AnchorViewProps {
   onKeep: (kept: RunEnd | null) => void;
 }
 
-function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh, recheck, kept, onKeep }: AnchorViewProps) {
+function AnchorView({ status, anchorId, mode, active, onView, onChangePerson, onMerged, refresh, recheck, kept, onKeep }: AnchorViewProps) {
   const fetched = useCandidates(anchorId, recheck);
   const { error, loading, retry } = fetched;
   const data = fetched.data;
@@ -200,6 +205,29 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
   const dwell = useRef<ReturnType<typeof setTimeout> | null>(null);
   const nonce = useRef(0);
   const pointer = useRef<{ x: number; y: number } | null>(null);
+  // Nothing transient is left to come back to: a viewer, a preview, or a pending reveal that would take the focus.
+  if (!active && (reveal !== null || lightbox !== null || help || hoverState !== null)) {
+    setReveal(null);
+    setLightbox(null);
+    setHelp(false);
+    setHoverState(null);
+  }
+  // The grid is a new element after a switch of view, so its scroll position is carried over to it.
+  const scrolled = useRef({ top: 0, restore: false });
+  useEffect(() => {
+    if (!active) scrolled.current.restore = true;
+  }, [active]);
+  useEffect(() => {
+    if (gridEl === null) return;
+    // jsdom has no element scrolling, so the call is optional.
+    if (scrolled.current.restore) gridEl.scrollTo?.({ top: scrolled.current.top });
+    scrolled.current.restore = false;
+    const save = () => {
+      scrolled.current.top = gridEl.scrollTop;
+    };
+    gridEl.addEventListener("scroll", save, { passive: true });
+    return () => gridEl.removeEventListener("scroll", save);
+  }, [gridEl]);
 
   const faceSettings = useJson<FaceSettingsDocument>("/api/face-settings");
   const marker = useMemo(() => (faceSettings.loading ? null : immichMarker(faceSettings.data)), [faceSettings.loading, faceSettings.data]);
@@ -461,6 +489,9 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
   // Leaving a card only cancels a pending dwell. The preview stays until a dwell on another card replaces it.
   const onCardLeave = cancelDwell;
   useEffect(() => cancelDwell, [cancelDwell]);
+  useEffect(() => {
+    if (!active) cancelDwell();
+  }, [active, cancelDwell]);
 
   const [otherRun, setOtherRun] = useState<OtherRun | null>(null);
   // The merge views attach only to a merge run, so a run of another kind is polled until it ends, holding off every merge.
@@ -488,11 +519,16 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
   // A merge run that is still going when the page loads gets its progress view back, whatever anchor is open.
   // A run of another kind gets no merge view: it is shown as active, and no merge starts until it ends.
   useEffect(() => {
+    if (!active) return;
     const controller = new AbortController();
     // A 404 means no run is going, and any other failure leaves the workbench as it is.
     readCurrentRun(controller.signal).then(onCurrent, () => undefined);
     return () => controller.abort();
-  }, [onCurrent]);
+  }, [onCurrent, active]);
+  // A run started in the confirmation is kept here, so the dialog reopens on it after a switch of view.
+  const keepStarted = useCallback((run: MergeRun) => {
+    setDialog((previous) => (previous?.kind === "confirm" ? { ...previous, started: run } : previous));
+  }, []);
 
   const lookup = useMemo(() => (data ? new Map(data.candidates.map((candidate) => [candidate.id, candidate])) : NO_LOOKUP), [data]);
   // A run started from the confirmation reports on the candidates it held, which a result that arrived behind it may not list.
@@ -569,7 +605,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
 
   useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (dialog !== null || clearAsk !== null) return;
+      if (!active || dialog !== null || clearAsk !== null) return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       const target = event.target instanceof HTMLElement ? event.target : document.body;
       if (help) {
@@ -645,7 +681,7 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [dialog, clearAsk, help, lightbox, gridEl, visible, sorted, rows, focusIndex, focusHidden, scoped, update, bandIds, focusCard, dismiss, stepLightbox, closeLightbox, openConfirm, onChangePerson]);
+  }, [active, dialog, clearAsk, help, lightbox, gridEl, visible, sorted, rows, focusIndex, focusHidden, scoped, update, bandIds, focusCard, dismiss, stepLightbox, closeLightbox, openConfirm, onChangePerson]);
 
   const merge = mergeLabel(counts.visible, anchorName);
   const dataReady = data !== null;
@@ -653,11 +689,15 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
   const filteredAway = dataReady && !empty && visible.length === 0;
   const lightboxCandidate = lightbox !== null && focused !== null ? focused : null;
 
+  if (!active) return null;
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="space-y-2 border-b border-line bg-panel px-3 py-2">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
-          <PersonIdentity person={pending} onChangePerson={onChangePerson} />
+          <PersonIdentity person={pending} onChangePerson={onChangePerson}>
+            <ViewSwitch view="candidates" onView={onView} />
+          </PersonIdentity>
           <Segmented
             label="Show"
             value={kind}
@@ -951,7 +991,8 @@ function AnchorView({ status, anchorId, mode, onChangePerson, onMerged, refresh,
       {dialog !== null && (
         <MergeDialog
           confirm={dialog.kind === "confirm" ? confirmInfo : null}
-          initialRun={dialog.kind === "run" ? dialog.run : null}
+          initialRun={dialog.kind === "run" ? dialog.run : (dialog.started ?? null)}
+          onStarted={keepStarted}
           readOnly={dialog.kind === "run" && dialog.readOnly}
           lookup={dialog.kind === "confirm" ? confirmLookup : lookup}
           onClose={closeDialog}
@@ -999,15 +1040,23 @@ interface ReadyProps {
   recheck: () => void;
   kept: RunEnd | null;
   onKeep: (kept: RunEnd | null) => void;
+  keptFaces: FacesKept | null;
+  onKeepFaces: (kept: FacesKept | null) => void;
 }
 
-function Ready({ status, refresh, recheck, kept, onKeep }: ReadyProps) {
+function Ready({ status, refresh, recheck, kept, onKeep, keptFaces, onKeepFaces }: ReadyProps) {
   const route = useRoute();
   const browser = usePeopleBrowser();
-  const { anchor, mode, open, close } = route;
+  const { anchor, mode, view, open, close } = route;
+  // The person whose candidate view was opened, which stays mounted beside the faces view so it keeps its state.
+  const [visited, setVisited] = useState<string | null>(null);
+  const wanted = view === "candidates" ? anchor : anchor === null ? null : visited;
+  if (wanted !== visited) setVisited(wanted);
   useEffect(() => {
-    if (anchor === null) onKeep(null);
-  }, [anchor, onKeep]);
+    if (anchor !== null) return;
+    onKeep(null);
+    onKeepFaces(null);
+  }, [anchor, onKeep, onKeepFaces]);
   if (anchor === null) {
     return (
       <>
@@ -1016,12 +1065,52 @@ function Ready({ status, refresh, recheck, kept, onKeep }: ReadyProps) {
       </>
     );
   }
-  return <AnchorView status={status} anchorId={anchor} mode={mode} onChangePerson={close} onMerged={browser.invalidate} refresh={refresh} recheck={recheck} kept={kept} onKeep={onKeep} />;
+  const onView = (next: WorkbenchView) => open(anchor, mode, next);
+  // A move leaves the hidden candidate view's result out of date, so it is dropped and searched for again when next opened.
+  const onMoved = () => {
+    browser.invalidate();
+    setVisited(null);
+  };
+  return (
+    <>
+      {(view === "candidates" || visited === anchor) && (
+        <AnchorView
+          status={status}
+          anchorId={anchor}
+          mode={mode}
+          active={view === "candidates"}
+          onView={onView}
+          onChangePerson={close}
+          onMerged={browser.invalidate}
+          refresh={refresh}
+          recheck={recheck}
+          kept={kept}
+          onKeep={onKeep}
+        />
+      )}
+      {view === "faces" && (
+        <FacesView
+          key={anchor}
+          status={status}
+          personId={anchor}
+          onView={onView}
+          onChangePerson={close}
+          onOpenPerson={(id) => open(id, mode, "faces")}
+          onMoved={onMoved}
+          refresh={refresh}
+          recheck={recheck}
+          kept={keptFaces}
+          onKeep={onKeepFaces}
+        />
+      )}
+    </>
+  );
 }
 
 export default function Workbench({ status }: { status: Status | null }) {
   const store = useStore();
   const [kept, setKept] = useState<RunEnd | null>(null);
+  const [keptFaces, setKeptFaces] = useState<FacesKept | null>(null);
   const ready = store.data?.state === "ready";
   useEffect(() => {
     if (ready) clearJsonCache();
@@ -1039,5 +1128,5 @@ export default function Workbench({ status }: { status: Status | null }) {
       />
     );
   }
-  return <Ready status={status} refresh={store.refresh} recheck={store.recheck} kept={kept} onKeep={setKept} />;
+  return <Ready status={status} refresh={store.refresh} recheck={store.recheck} kept={kept} onKeep={setKept} keptFaces={keptFaces} onKeepFaces={setKeptFaces} />;
 }

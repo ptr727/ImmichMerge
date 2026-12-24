@@ -59,6 +59,8 @@ interface Props {
   lookup: ReadonlyMap<string, Candidate>;
   // The run that finished inside this dialog, else null.
   onClose: (finished: MergeRun | null) => void;
+  // The run the confirmation started, which a caller that may unmount the dialog keeps to open it again.
+  onStarted?: (run: MergeRun) => void;
   onNotReady?: () => void;
   onUndone?: () => void;
 }
@@ -328,11 +330,18 @@ function Report({ run, lookup, onClose, onUndo }: { run: MergeRun; lookup: Reado
   );
 }
 
-export default function MergeDialog({ confirm, initialRun, readOnly = false, lookup, onClose, onNotReady, onUndone }: Props) {
+export default function MergeDialog({ confirm, initialRun, readOnly = false, lookup, onClose, onStarted, onNotReady, onUndone }: Props) {
   const [run, setRun] = useState<MergeRun | null>(initialRun);
   const [undoing, setUndoing] = useState(false);
   const closed = useRef(false);
   const onState = useCallback((next: MergeRun) => setRun(next), []);
+  const started = useCallback(
+    (next: MergeRun) => {
+      onStarted?.(next);
+      setRun(next);
+    },
+    [onStarted],
+  );
   const finish = () => {
     if (closed.current) return;
     closed.current = true;
@@ -340,7 +349,7 @@ export default function MergeDialog({ confirm, initialRun, readOnly = false, loo
   };
   if (run === null) {
     if (confirm === null) return null;
-    return <Confirm info={confirm} onStarted={setRun} onCancel={finish} onNotReady={onNotReady} />;
+    return <Confirm info={confirm} onStarted={started} onCancel={finish} onNotReady={onNotReady} />;
   }
   if (isRunning(run)) return <Progress run={run} onState={onState} />;
   if (undoing) {

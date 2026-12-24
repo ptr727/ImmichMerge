@@ -1,9 +1,24 @@
 import type { ReactNode } from "react";
 import { faceUrl } from "./api";
-import { chip } from "./controls";
+import { chip, Segmented } from "./controls";
 import { personName } from "./hooks";
 import { formatCount } from "./merge";
+import type { WorkbenchView } from "./people";
 import type { Person } from "./types";
+
+export function ViewSwitch({ view, onView }: { view: WorkbenchView; onView: (view: WorkbenchView) => void }) {
+  return (
+    <Segmented
+      label="View"
+      value={view}
+      onChange={(next) => next !== view && onView(next)}
+      options={[
+        { value: "candidates", label: "Candidates", title: "Find the people and loose faces that look like this person" },
+        { value: "faces", label: "This person's faces", title: "Look through this person's own faces, the most unusual first" },
+      ]}
+    />
+  );
+}
 
 interface Props {
   // The open person, null until it is read.
