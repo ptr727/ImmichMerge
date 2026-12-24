@@ -444,11 +444,36 @@ class Faulted:
         )
         status, document = self.run(post, "undo", run, broken)
         self.log.append(f"undo {run.kind} {run.id} -> {status} {document.get('outcome', document.get('detail'))}")
+        if status == 202 and document["outcome"] in ("completed", "partial"):
+            self.left_behind(run, document)
         if status == 202 and run.kind == "merge":
             for entry in document["restored"]:
                 self.alias[entry["old_id"]] = entry["new_id"]
                 self.pool.append(entry["new_id"])
         return status, str(document.get("detail", ""))
+
+    def left_behind(self, run: Seen, document: Doc) -> None:
+        """Check that a finished undo left no face on the run's target that the run was the last to put there.
+
+        The undo of a newer run that returned a face there hands it back to this run, so that counts as well.
+        Where that undo was broken, the newer run still claims the face until its undo runs again.
+        """
+        move = run.kind == "move"
+        if move and run.source not in self.mover.library.people:
+            return
+        target = run.document["target_id"] if move else run.source
+        gone = {item["id"] for item in document["skipped"] if item.get("reason") == "restored_person_gone"}
+        for face in run.landed - gone:
+            who, number = self.writer.get(face, ("", 0))
+            returned = who == "undo" and number > run.id and not self.broke(number, face)
+            own = (who, number) == ("run", run.id) or returned
+            left = own and self.mover.library.face_person[face] == target
+            assert not left, ("left behind", face, document["skipped"], self.log)
+
+    def broke(self, number: int, face: str) -> bool:
+        """Whether the last undo of a run that took the face was broken."""
+        run = next(run for run in self.runs if run.id == number)
+        return [broken for taken, broken in run.undos if face in taken][-1]
 
     def hand(self) -> None:
         faces = [face for face in self.watched if self.mover.library.face_person.get(face) in self.people()]

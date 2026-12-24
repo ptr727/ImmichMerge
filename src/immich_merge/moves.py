@@ -304,7 +304,8 @@ class MoveUndoPlan:
     `taken` also holds those the move took that no undo has returned and that this one skips, as a later one may not.
     `returned` holds the faces earlier undo runs returned, and `settled` those this one finds back on the source.
     `cover` is the cover the source had before the move, and `cover_due` says this run may have to put it back.
-    `cover_left` is the cover the move left, and None where that is not known.
+    `cover_left` is the cover the source showed at the move's last verified read, and None where it had none.
+    `cover_unsure` says a later write of the move may have changed the cover, as one of its faces is uncertain.
     """
 
     move_id: int
@@ -320,6 +321,7 @@ class MoveUndoPlan:
     cover_settled: bool
     cover_due: bool
     cover_left: str | None
+    cover_unsure: bool
     resumes: tuple[int, ...]
 
     def payload(self, mode: Mode, started: str) -> dict[str, Any]:
@@ -339,6 +341,7 @@ class MoveUndoPlan:
                 "settled": self.cover_settled,
                 "due": self.cover_due,
                 "left": self.cover_left,
+                "unsure": self.cover_unsure,
             },
             "resumes": list(self.resumes),
         }
@@ -381,7 +384,8 @@ def classify_move_undo(config_dir: Path, move_id: int, workbench: Workbench) -> 
     on_source = set(source.face_ids)
     claimed = claimed_after(config_dir, move_id, target_id)
     # An undo that was cut off returned each face it sent before one that is back, wherever that face is now.
-    landed = landed_by_order(groups, on_source)
+    # A face that a newer run claims is no proof, since that run may be what put it there.
+    landed = landed_by_order(groups, on_source - claimed) - claimed
 
     faces: list[tuple[str, str]] = []
     skipped: list[tuple[str, str]] = []
@@ -418,8 +422,7 @@ def classify_move_undo(config_dir: Path, move_id: int, workbench: Workbench) -> 
     cover_settled = cover in returned and any(run.results.get("cover") in ("restored", "unchanged") for run in rows)
     planned = {face for face, _ in faces}
     back = returned | set(settled)
-    # A write the move cannot vouch for may have changed the cover since its last verified read.
-    cover_left: str | None = None if uncertain else results.get("cover_left")
+    cover_left: str | None = results.get("cover_left")
     due = (
         not cover_settled
         and cover is not None
@@ -442,6 +445,7 @@ def classify_move_undo(config_dir: Path, move_id: int, workbench: Workbench) -> 
         cover_settled,
         due,
         cover_left,
+        bool(uncertain),
         tuple(run.journal_id for run in rows),
     )
 
@@ -572,7 +576,7 @@ class MoveUndoRun(JournaledRun):
 
         Immich picks a random replacement when a cover face moves away, and the move records which one.
         Another cover is the user's, or a later run's, and is left with `changed_since`.
-        Where the move's cover is not known, the cover is left with `maybe_moved`.
+        Where a face of the move is uncertain, that other cover may be the move's own, and the status is `maybe_moved`.
         """
         plan = self._plan
         face, asset = plan.cover_face_id, plan.cover_asset_id
@@ -587,10 +591,8 @@ class MoveUndoRun(JournaledRun):
             elif source.feature_face_id != face:
                 if asset is None:
                     status = "not_recorded"
-                elif plan.cover_left is None:
-                    status = MAYBE_MOVED
                 elif source.feature_face_id != plan.cover_left:
-                    status = CHANGED_SINCE
+                    status = MAYBE_MOVED if plan.cover_unsure else CHANGED_SINCE
                 elif plan.cover_due:
                     status = self._set_feature_face(self._executor.update_person, self._anchor_id, face, asset)
         with self._lock:

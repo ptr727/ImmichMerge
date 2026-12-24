@@ -1048,14 +1048,16 @@ That holds against the undo of a merge too, also where no move is involved.
 A face that an earlier run of the undo returned is never taken again.
 Nor is one that was in flight when a run ended and is found back on the person it came from.
 A face sent before such a one in the same group had landed, so it counts as returned wherever it is now.
+A face that a newer run claims is neither that proof nor counted this way, since that run may be what put it there.
 The undo can run again after a partial, stopped, failed, or interrupted run, and does what is left.
 It is finished, and answers 409, once a run left no face the move took unreturned and failed on no cover.
 It answers 409 where the person the faces came from is gone, and recreates nothing.
 Where the target is gone, every face is skipped.
 
 The cover is put back only where the move took the cover face, the face is back, and the person shows `cover_left`.
-Any other cover is left, with `changed_since`.
-Where the move ended with a face in flight or unverified, its cover is not known, and the status is `maybe_moved`.
+Any other cover is left.
+Its status is `maybe_moved` where the move ended with a face in flight or unverified, since that cover may be the move's own.
+It is `changed_since` where the move ended with no such face.
 Neither is a failure, and neither keeps the undo open.
 Moves of one person undone newest first put each cover back.
 Undone oldest first, they can end on a cover that is the person's own but not the original one.
@@ -1064,6 +1066,7 @@ A person the move created is left where the undo empties it, and Immich removes 
 
 The undo of a merge knows about moves.
 A face that a newer live move put on the merge's anchor is a newer decision, so that undo leaves it there.
+A face that such a move put on a person the merge undo restored is no proof of what that undo sent before it.
 A person a move created is never taken for the lost create of a merge undo.
 
 The state document of a move holds `person_id`, `target_id`, `target_created`, `totals`, `done`, `moved`, `failed`,
@@ -2002,7 +2005,8 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    A 5xx answer or a transport error may follow a write that landed.
    Neither stops the run on a face when that re-read shows the face landed, and the faces after it follow.
    Only a refusal, or a face the re-read shows elsewhere, stops it.
-   A face whose own call was not answered and that is still where it was is `unverified`, as the write can still land.
+   An undo's face whose own call was not answered, and that is still where it was, is `unverified`, as the write can still land.
+   A merge records its own such face as a verification failure.
    The merge's face groups use the same sender, and both record a face that no longer exists as failed without stopping.
    Then `PATCH /people/{newId}` sets `featureFaceAssetId` from the recorded asset id, only when the recorded feature face is among the faces restored.
    A re-read checks that the person's feature face is the recorded one, and it decides after a 5xx answer or a transport error too.

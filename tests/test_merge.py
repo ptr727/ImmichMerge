@@ -971,7 +971,7 @@ def test_a_face_call_lost_to_a_transport_error_that_never_applied_is_failed_by_t
     document = live.run(faces=faces)
     assert ids_of(document["merged"]) == [faces[0]]
     assert ids_of(document["failed"]) == [faces[1]]
-    assert document["failed"][0]["error"].startswith("unverified")
+    assert "verification failed" in document["failed"][0]["error"]
     assert document["not_attempted"] == [{"id": faces[2], "kind": "face", "reason": "earlier_failure"}]
     assert "unreachable" in document["error"]
 
@@ -1007,7 +1007,7 @@ def test_a_face_call_answered_5xx_without_applying_is_failed_by_the_re_read(
     assert document["outcome"] == "failed"
     assert ids_of(document["merged"]) == [faces[0]]
     assert ids_of(document["failed"]) == [faces[1]]
-    assert document["failed"][0]["error"].startswith("unverified")
+    assert "verification failed" in document["failed"][0]["error"]
     assert document["not_attempted"] == [{"id": faces[2], "kind": "face", "reason": "earlier_failure"}]
     assert "HTTP 500" in document["error"]
 

@@ -764,7 +764,9 @@ def classify(
         unsure = set[str]() if prior is None else {face for group in prior.unsure for face in group}
         unreached = prior is not None and not prior.landed and not there and unsure <= on_anchor
         gone = prior is not None and target is None and not unreached
-        returned = set[str]() if prior is None else prior.landed | landed_by_order(prior.unsure, there)
+        # A face that a newer face move put on the restored person is no proof of what this undo landed.
+        proof = there if prior is None else there - _moved_onto(prior.new_id, moves)
+        returned = set[str]() if prior is None else prior.landed | landed_by_order(prior.unsure, proof)
         withheld = claimed | returned
         if not there.isdisjoint(faces):
             restored_before.add(old_id)

@@ -997,10 +997,7 @@ class MergeRun(JournaledRun):
                 elif now.person_id != self._anchor_id:
                     hard = True
                     send_error = send_error or "a face is not on the anchor after the call"
-                    error = "verification failed: the face is not on the anchor"
-                    if face.id == outcome.unanswered and now.person_id is None:
-                        error = f"unverified: {outcome.error}"
-                    self._failed_with(face.id, "face", error)
+                    self._failed_with(face.id, "face", "verification failed: the face is not on the anchor")
                 else:
                     self._merged_ok(face.id, "face")
         self._land()

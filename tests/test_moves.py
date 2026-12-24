@@ -886,3 +886,111 @@ def test_a_face_an_older_undo_returned_is_skipped_since_the_user_decided_on_it_l
     document = mover.undo(newer)
     assert (document["outcome"], document["done"]["loose_faces_released"]) == ("partial", 0)
     assert owner[face] == second
+
+
+def refuse_to_answer(mover: Mover, face: str) -> None:
+    """Answer the next call that moves the face with a server error, without applying it."""
+
+    def answer(request: httpx.Request) -> httpx.Response | None:
+        if request.method == "PUT" and "/faces/" in request.url.path and json.loads(request.content)["id"] == face:
+            mover.stub.before = None
+            return httpx.Response(502, json={"message": "no answer"})
+        return None
+
+    mover.stub.before = answer
+
+
+def test_a_face_a_newer_move_took_from_the_source_is_not_counted_as_returned(mover: Mover) -> None:
+    source, target, third = mover.people_of_size(3)
+    face, other = mover.faces[source][1:3]
+    one = mover.move(source, [face, other], target)
+    killed(mover, lambda: mover.post_back(one), "face_move_undo", nth(writes, 2), landed=True)
+    newer = mover.move(source, [face], third)
+    resumed = mover.back(one)
+    assert (resumed["returned_before"], reasons(resumed["skipped"])[face]) == ([other], "moved_since")
+    assert ids(mover.back(newer)["returned"]) == [face]
+    assert mover.owner(face) == source
+
+
+def test_a_face_a_newer_move_put_on_the_source_is_no_proof_of_an_earlier_one(mover: Mover) -> None:
+    source, target = mover.people_of_size(2)
+    face, other = mover.faces[source][1:3]
+    one = mover.move(source, [face, other], target)
+    killed(mover, lambda: mover.post_back(one), "face_move_undo", nth(writes, 1), landed=False)
+    newer = mover.move(target, [other], source)
+    assert ids(mover.back(one)["returned"]) == [face]
+    assert ids(mover.back(newer)["returned"]) == [other]
+    assert ids(mover.back(one)["returned"]) == [other]
+    assert (mover.owner(face), mover.owner(other)) == (source, source)
+
+
+def test_a_face_a_move_put_on_a_restored_person_is_no_proof_of_an_earlier_one(mover: Mover) -> None:
+    anchor, source = mover.people_of_size(2)
+    mover.anchor = anchor
+    faces = mover.faces[source][:3]
+    merge = mover.run([source])
+    cut = killed(mover, lambda: mover.post_undo(merge), "merge_undo", nth(writes, 2), landed=False)
+    restored = cut["restored"][0]["new_id"]
+    mover.move(anchor, [faces[-1]], restored)
+    mover.undo(merge)
+    assert {mover.owner(face) for face in faces} == {restored}
+
+
+def test_a_cover_the_move_still_shows_is_put_back_though_a_face_is_uncertain(mover: Mover) -> None:
+    source, target = mover.people_of_size(2)
+    cover, other = mover.faces[source][:2]
+    refuse_to_answer(mover, other)
+    move = mover.move(source, [cover, other], target)
+    assert (move["outcome"], mover.library.people[source].feature_face_id) == ("failed", move["cover_left"])
+    undo = mover.back(move)
+    assert (ids(undo["returned"]), undo["cover"]) == ([cover], "restored")
+    assert mover.library.people[source].feature_face_id == cover
+
+
+def test_a_cover_the_user_picked_asks_for_no_person_update(tmp_path: Path, corpus: Corpus) -> None:
+    mover = Mover(tmp_path, corpus, permissions=[name for name in UNDO_KEYS if name != "person.update"])
+    source, target = mover.people_of_size(2)
+    cover = mover.faces[source][0]
+    move = mover.move(source, [cover], target)
+    picked = next(face for face in mover.faces[source][1:] if face != move["cover_left"])
+    mover.library.people[source].feature_face_id = picked
+    assert mover.back(move)["cover"] == "changed_since"
+
+
+def test_an_unconfirmed_return_by_an_older_move_undo_claims_the_face(mover: Mover) -> None:
+    source, target = mover.people_of_size(2)
+    face = mover.faces[source][1]
+    one = mover.move(source, [face], target)
+    two = killed(mover, lambda: mover.post_move(target, [face], source), "face_move", nth(writes, 1), landed=False)
+    refuse_to_answer(mover, face)
+    assert mover.back(one)["outcome"] == "failed"
+    mover.library.face_person[face] = source
+    assert reasons(mover.back(two)["skipped"]) == {face: "moved_since"}
+    assert mover.owner(face) == source
+
+
+def test_an_unconfirmed_return_by_an_older_merge_undo_claims_the_face(mover: Mover) -> None:
+    anchor, source = mover.people_of_size(2)
+    mover.anchor = anchor
+    face = mover.faces[source][1]
+    merge = mover.run([source])
+    cut = killed(mover, lambda: mover.post_undo(merge), "merge_undo", nth(writes, 2), landed=False)
+    restored = cut["restored"][0]["new_id"]
+    move = killed(mover, lambda: mover.post_move(anchor, [face], restored), "face_move", nth(writes, 1), landed=False)
+    refuse_to_answer(mover, face)
+    mover.undo(merge)
+    mover.library.face_person[face] = restored
+    assert reasons(mover.back(move)["skipped"]) == {face: "moved_since"}
+    assert mover.owner(face) == restored
+
+
+def test_a_face_an_older_merge_undo_released_is_claimed(mover: Mover) -> None:
+    anchor, target = mover.people_of_size(2)
+    mover.anchor = anchor
+    face = mover.loose[0]
+    merge = mover.run([], [face])
+    move = killed(mover, lambda: mover.post_move(anchor, [face], target), "face_move", nth(writes, 1), landed=False)
+    assert mover.undo(merge)["done"]["loose_faces_released"] == 1
+    mover.library.face_person[face] = target
+    assert reasons(mover.back(move)["skipped"]) == {face: "moved_since"}
+    assert mover.owner(face) == target
