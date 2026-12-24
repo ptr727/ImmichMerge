@@ -394,6 +394,14 @@ MIGRATIONS: list[str] = [
         )
     FROM duplicate_answers ORDER BY answered_at, first, second;
     """,
+    """
+    CREATE TABLE confirmations (
+        person_id TEXT NOT NULL,
+        face_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (person_id, face_id)
+    );
+    """,
 ]
 
 
@@ -907,6 +915,8 @@ DecisionAction = Literal[
     "same",
     "different",
     "skip",
+    "confirm",
+    "unconfirm",
 ]
 
 
@@ -1900,6 +1910,9 @@ def last_detection_request(config_dir: Path) -> str | None:
     return None if row is None or row[0] is None else str(row[0])
 
 
+_CONFIRMATION = "person_id = ? AND face_id = ?"
+
+
 def pair_detail(anchor_id: str, kind: str, candidate_id: str) -> dict[str, Any]:
     """How a record names the anchor and the person or face that a decision is about."""
     return {"anchor_id": anchor_id, "candidate_kind": kind, "candidate_id": candidate_id}
@@ -1996,6 +2009,51 @@ def dismissed_for(config_dir: Path, anchor_id: str) -> list[tuple[str, str]]:
             (anchor_id, anchor_id),
         ).fetchall()
     return [(str(kind), str(candidate_id)) for kind, candidate_id in rows]
+
+
+def add_confirmations(
+    config_dir: Path, person_id: str, proposed: Mapping[str, Mapping[str, Any]], client: Client = "script"
+) -> None:
+    """Store that each face of `proposed`, by face id, is the person; one already stored stays as it is.
+
+    Each is recorded with what was shown, unless it is stored and that is still the pair's last answer.
+    """
+    with _writing(config_dir) as conn:
+        records: list[Decision] = []
+        for face_id, shown in proposed.items():
+            pair = ("face", person_id, face_id)
+            stored = conn.execute(f"SELECT 1 FROM confirmations WHERE {_CONFIRMATION}", (person_id, face_id)).fetchone()
+            last = conn.execute(
+                f"SELECT action FROM decisions WHERE {_RECORDED_PAIR} ORDER BY id DESC LIMIT 1", pair
+            ).fetchone()
+            conn.execute(
+                "INSERT OR IGNORE INTO confirmations (person_id, face_id, created_at) VALUES (?, ?, ?)",
+                (person_id, face_id, now()),
+            )
+            if stored is None or last != ("confirm",):
+                detail = {**pair_detail(person_id, "face", face_id), "proposed": shown}
+                records.append(Decision("person", "confirm", detail, client, bulk=len(proposed) > 1))
+        record_decisions(conn, records)
+
+
+def clear_confirmations(config_dir: Path, person_id: str, face_ids: Sequence[str], client: Client = "script") -> int:
+    """Take back the stored answer of each face, record each one taken back, and return how many there were."""
+    wanted = list(dict.fromkeys(face_ids))
+    with _writing(config_dir) as conn:
+        records = [
+            Decision("person", "unconfirm", pair_detail(person_id, "face", face_id), client, bulk=len(wanted) > 1)
+            for face_id in wanted
+            if conn.execute(f"DELETE FROM confirmations WHERE {_CONFIRMATION}", (person_id, face_id)).rowcount
+        ]
+        record_decisions(conn, records)
+        return len(records)
+
+
+def confirmed_faces(config_dir: Path, person_id: str) -> set[str]:
+    """The faces stored as being the person, those since moved away or gone included."""
+    with closing(open_state(config_dir)) as conn:
+        rows = conn.execute("SELECT face_id FROM confirmations WHERE person_id = ?", (person_id,)).fetchall()
+    return {str(row[0]) for row in rows}
 
 
 def unpair(config_dir: Path, asset_ids: list[str]) -> list[str]:

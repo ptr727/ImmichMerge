@@ -73,13 +73,17 @@ from immich_merge.orientation import (
 )
 from immich_merge.orientation_api import ClientHeader, build_router
 from immich_merge.orientation_schedule import ScanSchedule
+from immich_merge.outliers import Order
 from immich_merge.postgres_source import OwnerLookupError, PostgresSource
 from immich_merge.state import (
     Photo,
+    add_confirmations,
     add_dismissal,
+    clear_confirmations,
     clear_dismissal,
     clear_dismissals,
     config_changes,
+    confirmed_faces,
     dismissed_for,
     list_decisions,
     record_settings_change,
@@ -89,9 +93,12 @@ from immich_merge.undo import UNDO as MERGE_UNDO
 from immich_merge.undo import UndoManager
 from immich_merge.workbench import (
     AssetFace,
+    FaceRow,
     NamedFilter,
     NotLoading,
+    NotOnPerson,
     NotReady,
+    OutlierFace,
     PeopleSort,
     PersonRow,
     StoreStatus,
@@ -531,6 +538,15 @@ class DismissalsBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     anchor_id: str = Field(min_length=1)
+
+
+class ConfirmationsBody(BaseModel):
+    """Faces stored as being a person, or those answers to take back."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    person_id: str = Field(min_length=1)
+    face_ids: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1, max_length=500)
 
 
 class _AssetProxy:
@@ -1055,18 +1071,46 @@ def create_app(deps: Dependencies) -> FastAPI:
         return {
             "person_id": result.person_id,
             "total": result.total,
-            "faces": [
-                {
-                    "id": face.id,
-                    "asset_id": face.asset_id,
-                    "box": _box_json(face.box),
-                    "image_width": face.image_width,
-                    "image_height": face.image_height,
-                    "photo_date": face.photo_date.isoformat(),
-                }
-                for face in result.faces
-            ],
+            "faces": [_face_json(face) for face in result.faces],
         }
+
+    @app.get("/api/people/{person_id}/outliers", **answers(models.OutliersAnswer, 404, 422, 502, 503))
+    def get_outliers(  # pyright: ignore[reportUnusedFunction]
+        person_id: str,
+        order: Order = "unlike",
+        limit: int = Query(500, ge=1, le=5000),
+        confirmed: bool = False,
+    ) -> dict[str, Any]:
+        stored = confirmed_faces(deps.env.config_dir, person_id)
+        try:
+            result = workbench.outliers(person_id, order, limit, stored, include_confirmed=confirmed)
+        except UnknownIdError as error:
+            raise _not_found(error) from error
+        return {
+            "person_id": result.person_id,
+            "assignment_generation": result.assignment_generation,
+            "k": result.k,
+            "total": result.total,
+            "confirmed": result.confirmed,
+            "seconds": result.seconds,
+            "faces": [_outlier_json(each) for each in result.faces],
+        }
+
+    @app.post("/api/confirmations", **answers(models.Confirmations, 422, 502, 503))
+    def add_confirmation(body: ConfirmationsBody, client: ClientHeader = "script") -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        face_ids = list(dict.fromkeys(body.face_ids))
+        try:
+            k, shown = workbench.shown_faces(body.person_id, face_ids)
+        except NotOnPerson as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        add_confirmations(deps.env.config_dir, body.person_id, proposals.shown(k, shown), client)
+        return {"person_id": body.person_id, "face_ids": face_ids}
+
+    @app.post("/api/confirmations/clear", **answers(models.ClearedConfirmations, 422))
+    def clear_confirmation(body: ConfirmationsBody, client: ClientHeader = "script") -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        face_ids = list(dict.fromkeys(body.face_ids))
+        cleared = clear_confirmations(deps.env.config_dir, body.person_id, face_ids, client)
+        return {"person_id": body.person_id, "face_ids": face_ids, "cleared": cleared}
 
     def _cap(cap: float | None, maximum: float, default: float) -> float:
         """An explicit cap in (0, maximum], else `default`."""
@@ -1263,6 +1307,37 @@ def create_app(deps: Dependencies) -> FastAPI:
             app.mount("/assets", StaticFiles(directory=assets), name="assets")
 
     return app
+
+
+def _face_json(face: FaceRow) -> dict[str, Any]:
+    return {
+        "id": face.id,
+        "asset_id": face.asset_id,
+        "box": _box_json(face.box),
+        "image_width": face.image_width,
+        "image_height": face.image_height,
+        "photo_date": face.photo_date.isoformat(),
+    }
+
+
+def _outlier_json(each: OutlierFace) -> dict[str, Any]:
+    other = each.other
+    return {
+        **_face_json(each.face),
+        "own_distance": each.own_distance,
+        "closest_own_face_id": None if each.closest_own_face is None else each.closest_own_face.id,
+        "confirmed": each.confirmed,
+        "other": None
+        if other is None
+        else {
+            "person_id": other.person_id,
+            "name": other.name,
+            "is_hidden": other.is_hidden,
+            "face_id": other.face.id,
+            "distance": other.distance,
+            "typical_distance": other.typical_distance,
+        },
+    }
 
 
 def _person_json(person: PersonRow) -> dict[str, Any]:

@@ -534,6 +534,32 @@
                 "title": "Cleared",
                 "type": "object"
             },
+            "ClearedConfirmations": {
+                "properties": {
+                    "cleared": {
+                        "title": "Cleared",
+                        "type": "integer"
+                    },
+                    "face_ids": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "title": "Face Ids",
+                        "type": "array"
+                    },
+                    "person_id": {
+                        "title": "Person Id",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "person_id",
+                    "face_ids",
+                    "cleared"
+                ],
+                "title": "ClearedConfirmations",
+                "type": "object"
+            },
             "ClearedDismissal": {
                 "properties": {
                     "anchor_id": {
@@ -737,6 +763,54 @@
                     "failed"
                 ],
                 "type": "string"
+            },
+            "Confirmations": {
+                "properties": {
+                    "face_ids": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "title": "Face Ids",
+                        "type": "array"
+                    },
+                    "person_id": {
+                        "title": "Person Id",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "person_id",
+                    "face_ids"
+                ],
+                "title": "Confirmations",
+                "type": "object"
+            },
+            "ConfirmationsBody": {
+                "additionalProperties": false,
+                "description": "Faces stored as being a person, or those answers to take back.",
+                "properties": {
+                    "face_ids": {
+                        "items": {
+                            "minLength": 1,
+                            "type": "string"
+                        },
+                        "maxItems": 500,
+                        "minItems": 1,
+                        "title": "Face Ids",
+                        "type": "array"
+                    },
+                    "person_id": {
+                        "minLength": 1,
+                        "title": "Person Id",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "person_id",
+                    "face_ids"
+                ],
+                "title": "ConfirmationsBody",
+                "type": "object"
             },
             "DatabaseInfo": {
                 "properties": {
@@ -2664,6 +2738,52 @@
                 "title": "NewDismissalBody",
                 "type": "object"
             },
+            "OtherPerson": {
+                "description": "The nearest face of another named person, and how near that person's faces are.\n\n`distance` is to the face `face_id`.\n`typical_distance` is the mean distance to up to k of that person's nearest faces.\nA person with fewer faces gives all they have, and a ranked person with one face gives null.",
+                "properties": {
+                    "distance": {
+                        "title": "Distance",
+                        "type": "number"
+                    },
+                    "face_id": {
+                        "title": "Face Id",
+                        "type": "string"
+                    },
+                    "is_hidden": {
+                        "title": "Is Hidden",
+                        "type": "boolean"
+                    },
+                    "name": {
+                        "title": "Name",
+                        "type": "string"
+                    },
+                    "person_id": {
+                        "title": "Person Id",
+                        "type": "string"
+                    },
+                    "typical_distance": {
+                        "anyOf": [
+                            {
+                                "type": "number"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Typical Distance"
+                    }
+                },
+                "required": [
+                    "person_id",
+                    "name",
+                    "is_hidden",
+                    "face_id",
+                    "distance",
+                    "typical_distance"
+                ],
+                "title": "OtherPerson",
+                "type": "object"
+            },
             "Outcome": {
                 "enum": [
                     "completed",
@@ -2674,6 +2794,131 @@
                     "interrupted"
                 ],
                 "type": "string"
+            },
+            "OutlierFace": {
+                "description": "One of a person's faces and how unlike the rest it is, null where the person has no other face.",
+                "properties": {
+                    "asset_id": {
+                        "title": "Asset Id",
+                        "type": "string"
+                    },
+                    "box": {
+                        "$ref": "#/components/schemas/Box"
+                    },
+                    "closest_own_face_id": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Closest Own Face Id"
+                    },
+                    "confirmed": {
+                        "title": "Confirmed",
+                        "type": "boolean"
+                    },
+                    "id": {
+                        "title": "Id",
+                        "type": "string"
+                    },
+                    "image_height": {
+                        "title": "Image Height",
+                        "type": "integer"
+                    },
+                    "image_width": {
+                        "title": "Image Width",
+                        "type": "integer"
+                    },
+                    "other": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/OtherPerson"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
+                    },
+                    "own_distance": {
+                        "anyOf": [
+                            {
+                                "type": "number"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Own Distance"
+                    },
+                    "photo_date": {
+                        "title": "Photo Date",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "id",
+                    "asset_id",
+                    "box",
+                    "image_width",
+                    "image_height",
+                    "photo_date",
+                    "own_distance",
+                    "closest_own_face_id",
+                    "confirmed",
+                    "other"
+                ],
+                "title": "OutlierFace",
+                "type": "object"
+            },
+            "OutliersAnswer": {
+                "description": "A person's faces, most unusual first. `total` and `confirmed` count the whole person, not the page.",
+                "properties": {
+                    "assignment_generation": {
+                        "title": "Assignment Generation",
+                        "type": "integer"
+                    },
+                    "confirmed": {
+                        "title": "Confirmed",
+                        "type": "integer"
+                    },
+                    "faces": {
+                        "items": {
+                            "$ref": "#/components/schemas/OutlierFace"
+                        },
+                        "title": "Faces",
+                        "type": "array"
+                    },
+                    "k": {
+                        "title": "K",
+                        "type": "integer"
+                    },
+                    "person_id": {
+                        "title": "Person Id",
+                        "type": "string"
+                    },
+                    "seconds": {
+                        "title": "Seconds",
+                        "type": "number"
+                    },
+                    "total": {
+                        "title": "Total",
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "person_id",
+                    "assignment_generation",
+                    "k",
+                    "total",
+                    "confirmed",
+                    "seconds",
+                    "faces"
+                ],
+                "title": "OutliersAnswer",
+                "type": "object"
             },
             "PeoplePage": {
                 "description": "One page of the people a query matches, and how many it matches in all.",
@@ -4397,7 +4642,7 @@
     },
     "info": {
         "title": "ImmichMerge",
-        "version": "4"
+        "version": "5"
     },
     "openapi": "3.1.0",
     "paths": {
@@ -4484,6 +4729,140 @@
                     }
                 },
                 "summary": "Get Candidates"
+            }
+        },
+        "/api/confirmations": {
+            "post": {
+                "operationId": "add_confirmation_api_confirmations_post",
+                "parameters": [
+                    {
+                        "description": "Who sends the decision, which the decision record holds.",
+                        "in": "header",
+                        "name": "ImmichMerge-Client",
+                        "required": false,
+                        "schema": {
+                            "default": "script",
+                            "description": "Who sends the decision, which the decision record holds.",
+                            "enum": [
+                                "page",
+                                "script",
+                                "replay"
+                            ],
+                            "title": "Immichmerge-Client",
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ConfirmationsBody"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Confirmations"
+                                }
+                            }
+                        },
+                        "description": "Successful Response"
+                    },
+                    "422": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InvalidRequest"
+                                }
+                            }
+                        },
+                        "description": "Unprocessable Content"
+                    },
+                    "502": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        },
+                        "description": "Bad Gateway"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Unavailable"
+                                }
+                            }
+                        },
+                        "description": "Service Unavailable"
+                    }
+                },
+                "summary": "Add Confirmation"
+            }
+        },
+        "/api/confirmations/clear": {
+            "post": {
+                "operationId": "clear_confirmation_api_confirmations_clear_post",
+                "parameters": [
+                    {
+                        "description": "Who sends the decision, which the decision record holds.",
+                        "in": "header",
+                        "name": "ImmichMerge-Client",
+                        "required": false,
+                        "schema": {
+                            "default": "script",
+                            "description": "Who sends the decision, which the decision record holds.",
+                            "enum": [
+                                "page",
+                                "script",
+                                "replay"
+                            ],
+                            "title": "Immichmerge-Client",
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ConfirmationsBody"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ClearedConfirmations"
+                                }
+                            }
+                        },
+                        "description": "Successful Response"
+                    },
+                    "422": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InvalidRequest"
+                                }
+                            }
+                        },
+                        "description": "Unprocessable Content"
+                    }
+                },
+                "summary": "Clear Confirmation"
             }
         },
         "/api/decisions": {
@@ -7060,6 +7439,111 @@
                     }
                 },
                 "summary": "Get Person Faces"
+            }
+        },
+        "/api/people/{person_id}/outliers": {
+            "get": {
+                "operationId": "get_outliers_api_people__person_id__outliers_get",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "person_id",
+                        "required": true,
+                        "schema": {
+                            "title": "Person Id",
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "in": "query",
+                        "name": "order",
+                        "required": false,
+                        "schema": {
+                            "default": "unlike",
+                            "enum": [
+                                "unlike",
+                                "closer_to_other"
+                            ],
+                            "title": "Order",
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "in": "query",
+                        "name": "limit",
+                        "required": false,
+                        "schema": {
+                            "default": 500,
+                            "maximum": 5000,
+                            "minimum": 1,
+                            "title": "Limit",
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "in": "query",
+                        "name": "confirmed",
+                        "required": false,
+                        "schema": {
+                            "default": false,
+                            "title": "Confirmed",
+                            "type": "boolean"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OutliersAnswer"
+                                }
+                            }
+                        },
+                        "description": "Successful Response"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        },
+                        "description": "Not Found"
+                    },
+                    "422": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InvalidRequest"
+                                }
+                            }
+                        },
+                        "description": "Unprocessable Content"
+                    },
+                    "502": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        },
+                        "description": "Bad Gateway"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Unavailable"
+                                }
+                            }
+                        },
+                        "description": "Service Unavailable"
+                    }
+                },
+                "summary": "Get Outliers"
             }
         },
         "/api/refresh": {

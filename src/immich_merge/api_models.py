@@ -17,7 +17,7 @@ from immich_merge.merge import Mode
 from immich_merge.orientation import Source, Status
 from immich_merge.workbench import State
 
-API_VERSION = 4
+API_VERSION = 5
 """The version of the supported API, raised by one whenever `openapi.json` changes in anything but its wording."""
 
 type Kind = Literal["person", "face"]
@@ -222,6 +222,52 @@ class PersonFaces(TypedDict):
     person_id: str
     total: int
     faces: list[PersonFace]
+
+
+class OtherPerson(TypedDict):
+    """The nearest face of another named person, and how near that person's faces are.
+
+    `distance` is to the face `face_id`.
+    `typical_distance` is the mean distance to up to k of that person's nearest faces.
+    A person with fewer faces gives all they have, and a ranked person with one face gives null.
+    """
+
+    person_id: str
+    name: str
+    is_hidden: bool
+    face_id: str
+    distance: float
+    typical_distance: float | None
+
+
+class OutlierFace(PersonFace):
+    """One of a person's faces and how unlike the rest it is, null where the person has no other face."""
+
+    own_distance: float | None
+    closest_own_face_id: str | None
+    confirmed: bool
+    other: OtherPerson | None
+
+
+class OutliersAnswer(TypedDict):
+    """A person's faces, most unusual first. `total` and `confirmed` count the whole person, not the page."""
+
+    person_id: str
+    assignment_generation: int
+    k: int
+    total: int
+    confirmed: int
+    seconds: float
+    faces: list[OutlierFace]
+
+
+class Confirmations(TypedDict):
+    person_id: str
+    face_ids: list[str]
+
+
+class ClearedConfirmations(Confirmations):
+    cleared: int
 
 
 class FaceCrop(TypedDict):
