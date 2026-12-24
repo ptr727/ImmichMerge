@@ -3,6 +3,10 @@ name: Test frontend task
 # The frontend's own gates, which no hub task runs, defined once for the pull request gate and the publisher.
 on:
   workflow_call:
+    inputs:
+      branch:
+        required: true
+        type: string
 
 permissions: {}
 
@@ -43,10 +47,16 @@ jobs:
         run: npm test -- --run
       - name: Run Playwright step
         run: frontend/e2e/run.sh --no-large --timeout 1800
+      - name: Name Playwright artifact step
+        id: artifact
+        if: failure()
+        env:
+          BRANCH: ${{ inputs.branch }}
+        run: echo "branch=${BRANCH//\//-}" >> "$GITHUB_OUTPUT"
       - name: Upload Playwright results step
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-test-results
+          name: playwright-test-results-${{ steps.artifact.outputs.branch }}
           path: frontend/test-results
           retention-days: 1

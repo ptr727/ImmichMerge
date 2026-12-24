@@ -144,7 +144,7 @@ Check those in Immich before merging them again.
   It also names any table the database role cannot read, and why `settings.json` could not be read.
 - **`/healthz`** is the endpoint the container health check probes.
 - **A failed browser spec** reports its error in the run's output.
-  CI uploads `frontend/test-results` as the `playwright-test-results` artifact when the frontend job fails.
+  CI uploads `frontend/test-results` as the `playwright-test-results-<branch>` artifact when the frontend job fails, with each `/` in the branch name written as `-`.
 - **A Tier 2 run** logs every wait as met, timed out, or the check itself failing, so a stalled run names its wait.
 
 ## Tool Usage

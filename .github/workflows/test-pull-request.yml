@@ -92,6 +92,8 @@ jobs:
     uses: ./.github/workflows/test-frontend-task.yml
     permissions:
       contents: read
+    with:
+      branch: ${{ github.base_ref || github.ref_name }}
 
   # Treats a skipped smoke-build job (an unchanged target) as pass, and requires success from every other job (D1.2, D1.5).
   # Only a pull_request run takes the ruleset-bound name.
