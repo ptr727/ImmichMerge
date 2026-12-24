@@ -60,6 +60,7 @@ from immich_merge.media import (
     view_box,
 )
 from immich_merge.merge import MERGE, MergeEnvironment, MergeManager, ProposalReader, RunManager, RunRefused
+from immich_merge.moves import MAX_FACES, MOVE, MOVE_UNDO, MoveManager, NewPerson
 from immich_merge.orientation import (
     APPLY,
     UNDO,
@@ -516,6 +517,25 @@ class MergeBody(BaseModel):
     found_by: FoundBy | None = None
 
 
+class NewPersonBody(BaseModel):
+    """The person a face move creates, named or not."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = None
+
+
+class FaceMoveBody(BaseModel):
+    """A move of faces off a person, to `target_id` or to a new person, one of the two."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    person_id: str = Field(min_length=1)
+    face_ids: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1, max_length=MAX_FACES)
+    target_id: str | None = None
+    new_person: NewPersonBody | None = None
+
+
 class DismissalBody(BaseModel):
     """One dismissed candidate, or the pair to clear. A model, so a non-JSON content type is refused like a merge's."""
 
@@ -759,7 +779,7 @@ def create_app(deps: Dependencies) -> FastAPI:
         current = deps.settings.get()
         return current.dry_run, current.merge_chunk_size
 
-    runs = RunManager(deps.env.config_dir, [MERGE, MERGE_UNDO, APPLY, UNDO])
+    runs = RunManager(deps.env.config_dir, [MERGE, MERGE_UNDO, MOVE, MOVE_UNDO, APPLY, UNDO])
     merge_environment = MergeEnvironment(
         deps.env.config_dir,
         tool_settings,
@@ -793,6 +813,7 @@ def create_app(deps: Dependencies) -> FastAPI:
     proposals = ProposalReader(workbench, original_photos, face_model, lambda: deps.settings.get().default_distance_cap)
     merges = MergeManager(workbench, merge_environment, runs, proposals)
     undos = UndoManager(workbench, merge_environment, runs)
+    moves = MoveManager(workbench, merge_environment, runs, proposals)
 
     def queue_status() -> list[dict[str, Any]] | None:
         """Immich's queue status, None where the admin key is not set or cannot read queues."""
@@ -1008,6 +1029,32 @@ def create_app(deps: Dependencies) -> FastAPI:
     ) -> dict[str, Any]:
         try:
             return undos.start(run_id, client)
+        except RunRefused as error:
+            raise HTTPException(status_code=error.status, detail=error.detail) from error
+
+    @app.post("/api/face-moves", status_code=202, **answers(models.FaceMoveRun, 403, 404, 409, 422, 502, 503))
+    def start_face_move(body: FaceMoveBody, client: ClientHeader = "script") -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        try:
+            return moves.start(
+                body.person_id,
+                body.face_ids,
+                body.target_id,
+                None if body.new_person is None else NewPerson(body.new_person.name),
+                client,
+            )
+        except RunRefused as error:
+            raise HTTPException(status_code=error.status, detail=error.detail) from error
+
+    @app.post(
+        "/api/face-moves/{run_id}/undo",
+        status_code=202,
+        **answers(models.FaceMoveUndoRun, 403, 404, 409, 422, 502, 503),
+    )
+    def start_face_move_undo(  # pyright: ignore[reportUnusedFunction]
+        run_id: str, _body: EmptyBody, client: ClientHeader = "script"
+    ) -> dict[str, Any]:
+        try:
+            return moves.undo(run_id, client)
         except RunRefused as error:
             raise HTTPException(status_code=error.status, detail=error.detail) from error
 

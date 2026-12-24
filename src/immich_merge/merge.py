@@ -10,7 +10,7 @@ Its every write is preceded by a journal row and followed by a re-read of Immich
 
 import threading
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Collection, Generator, Mapping, Sequence
+from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -153,6 +153,7 @@ class Run(ABC):
     """
 
     kind: ClassVar[str]
+    noun: ClassVar[str] = ""
 
     def __init__(self, *, journal_id: int, started_at: str, mode: Mode, config_dir: Path) -> None:
         self.journal_id = journal_id
@@ -284,6 +285,33 @@ class FaceSend:
     sent: list[str]
     error: str | None
     hard: bool
+
+    @property
+    def unanswered(self) -> str | None:
+        """The face whose own call ended in a 5xx or a transport error, so its write may still land."""
+        return self.sent[-1] if self.error is not None and not self.hard and self.sent else None
+
+
+@dataclass(frozen=True)
+class FaceMove:
+    """A verified move of faces from one person to another, and where its run records each step.
+
+    `read` re-reads before a group and ends the run where the move cannot go on.
+    `skip` takes a face that is not on the source, and whether the store holds it.
+    `target_label` names the target where a face is found elsewhere after its call.
+    `sent`, `checked`, and `landed` are called with the run's lock held.
+    `checked` takes the target and the source as the verifying re-read shows them.
+    """
+
+    source_id: str
+    target_id: str
+    target_label: str
+    reassign: Callable[[str, str], object]
+    read: Callable[[list[str]], MergeView]
+    skip: Callable[[str, bool], None]
+    sent: Callable[[list[str]], None]
+    checked: Callable[[MergePerson | None, MergePerson | None], None]
+    landed: Callable[[set[str]], None]
 
 
 class JournaledRun(Run):
@@ -428,6 +456,110 @@ class JournaledRun(Run):
                 break
             sent.append(face)
         return FaceSend(sent, send_error, hard)
+
+    def _set_feature_face(
+        self, update: Callable[[str, dict[str, Any]], object], person_id: str, face_id: str, asset_id: str
+    ) -> str:
+        """Set a person's cover and verify it, and settle the write at once; the status is `restored` or `failed`.
+
+        A 5xx or a transport error leaves the re-read to decide.
+        """
+        item = {"id": person_id, "kind": "feature_face", "action": "update"}
+        refused = False
+        lead = "verification failed"
+        try:
+            self._write_once(item, lambda: update(person_id, {"featureFaceAssetId": asset_id}))
+        except ImmichError as error:
+            refused = error.refused
+            lead = failure_text(error)
+        status = "restored"
+        if refused:
+            self._failed_with(person_id, "feature_face", lead)
+            status = "failed"
+        elif self._mode == "live":
+            person = self._workbench.merge_view([person_id], []).people.get(person_id)
+            if person is None or person.feature_face_id != face_id:
+                self._failed_with(person_id, "feature_face", f"{lead}: the feature face is not the recorded one")
+                status = "failed"
+        self._land_saved()
+        return status
+
+    def _move_verified(self, move: FaceMove, group: list[str]) -> set[str]:
+        """Send the faces of a group that a re-read shows on the source now, and verify each landed on the target.
+
+        It answers the faces that verified there.
+        A 5xx or a transport error on a face does not end the run when the re-read shows it landed.
+        The faces after it then follow.
+        A face that is elsewhere after its call is a mismatch that ends the run.
+        A face that no longer exists is recorded as failed, as in a merge, and the run goes on.
+        """
+        view = move.read(group)
+        on_source = set(view.people[move.source_id].face_ids)
+        sendable: list[str] = []
+        for face in group:
+            if face in on_source:
+                sendable.append(face)
+            else:
+                move.skip(face, face in view.faces)
+        if not sendable:
+            self._land_saved()
+            return set()
+        outcome = self._send_faces(move.target_id, sendable, move.reassign)
+        with self._lock:
+            move.sent(outcome.sent)
+        hard, send_error = outcome.hard, outcome.error
+        landed: set[str] = set()
+        if self._mode == "dry_run":
+            landed = set(outcome.sent)
+        elif outcome.sent:
+            both = [move.target_id, move.source_id]
+            after = self._workbench.merge_view(both, outcome.sent, every_face_of=both)
+            target = after.people.get(move.target_id)
+            held: set[str] = set(target.face_ids) if target is not None else set()
+            source = after.people.get(move.source_id)
+            kept: set[str] = set(source.face_ids) if source is not None else set()
+            with self._lock:
+                move.checked(target, source)
+            for face in outcome.sent:
+                if face in held:
+                    landed.add(face)
+                elif face in after.faces or face in kept:
+                    hard = True
+                    send_error = send_error or f"a face is not on {move.target_label} after the call"
+                    error = f"verification failed: the face is not on {move.target_label}"
+                    if face == outcome.unanswered and face in kept:
+                        error = f"unverified: {outcome.error}"
+                    self._failed_with(face, "face", error)
+                else:
+                    self._failed_with(face, "face", "verification failed: the face no longer exists")
+        with self._lock:
+            self._settled |= landed
+            move.landed(landed)
+        self._land_saved()
+        if hard:
+            raise Halt("failed", EARLIER_FAILURE, send_error)
+        rest = sendable[len(outcome.sent) :]
+        if rest:
+            landed |= self._move_verified(move, rest)
+        return landed
+
+
+def failure_text(error: ImmichError) -> str:
+    """How a failed write reads: Immich's own refusal, or `unverified` where the call may still have landed."""
+    return str(error) if error.refused else f"unverified: {error}"
+
+
+def landed_by_order(groups: Iterable[Sequence[str]], there: Collection[str]) -> set[str]:
+    """The faces of the groups in flight that must have landed, since one sent after them in the same group did.
+
+    A group is sent one face at a time, and a face follows only once the one before it was answered.
+    `there` holds the faces found where their group was sent.
+    A face of one group proves nothing about another, since each went out in a run of its own.
+    """
+    landed: set[str] = set()
+    for sent in groups:
+        landed.update(sent[: max((index for index, face in enumerate(sent) if face in there), default=0)])
+    return landed
 
 
 def held_document(kind: str, work: str, mode: Mode, started_at: str) -> dict[str, Any]:
@@ -1024,10 +1156,11 @@ def start_journal(
     results: dict[str, Any],
     kind: str,
     decisions: Sequence[state.Decision],
+    unconfirmed: Sequence[str] = (),
 ) -> tuple[int, str]:
     """Journal a run and the decisions that started it, and close its executor where they cannot be written."""
     try:
-        return state.start_merge(config_dir, anchor_id, payload, mode, results, kind, decisions)
+        return state.start_merge(config_dir, anchor_id, payload, mode, results, kind, decisions, unconfirmed)
     except BaseException:
         executor.close()
         raise
@@ -1106,7 +1239,8 @@ class RunManager:
         """Refuse with 409 while a run is active or the slot is held; the caller holds the lock."""
         active = self._current
         if active is not None and active.running:
-            raise RunRefused(409, f"{_article(active.kind)} {active.kind} run is active")
+            noun = active.noun or active.kind
+            raise RunRefused(409, f"{_article(noun)} {noun} run is active")
         if self._held is not None:
             work = self._held["work"]
             raise RunRefused(409, f"{_article(work)} {work} is active")
@@ -1287,10 +1421,10 @@ class MergeManager:
             "anchor_id": anchor,
             "anchor_name": anchor_person.name,
             "payload_version": PAYLOAD_VERSION,
-            "anchor": _person_record(anchor_person),
+            "anchor": person_record(anchor_person),
             "assignment_generation": view.assignment_generation,
             "mode": mode,
-            "people": [{**_person_record(person), "face_ids": list(person.face_ids)} for person in eligible_people],
+            "people": [{**person_record(person), "face_ids": list(person.face_ids)} for person in eligible_people],
             "faces": [{"id": face.id, "asset_id": face.asset_id} for face in eligible_faces],
             "not_attempted": skipped,
             **({} if update is None else {"anchor_update": update.as_json()}),
@@ -1354,7 +1488,7 @@ def _anchor_update(name: str | None, hide: bool) -> AnchorUpdate | None:
     return AnchorUpdate(cleaned, hide) if cleaned or hide else None
 
 
-def _person_record(person: MergePerson) -> dict[str, Any]:
+def person_record(person: MergePerson) -> dict[str, Any]:
     """The fields of a person that a journal records, which an undo needs to recreate the person."""
     return {
         "id": person.id,

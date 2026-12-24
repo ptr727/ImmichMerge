@@ -23,6 +23,8 @@
                     "mapping": {
                         "apply": "#/components/schemas/ApplyRun",
                         "detection": "#/components/schemas/HeldRun",
+                        "face_move": "#/components/schemas/FaceMoveRun",
+                        "face_move_undo": "#/components/schemas/FaceMoveUndoRun",
                         "merge": "#/components/schemas/MergeRun",
                         "merge_undo": "#/components/schemas/MergeUndoRun",
                         "undo": "#/components/schemas/UndoRun"
@@ -35,6 +37,12 @@
                     },
                     {
                         "$ref": "#/components/schemas/MergeUndoRun"
+                    },
+                    {
+                        "$ref": "#/components/schemas/FaceMoveRun"
+                    },
+                    {
+                        "$ref": "#/components/schemas/FaceMoveUndoRun"
                     },
                     {
                         "$ref": "#/components/schemas/ApplyRun"
@@ -1392,6 +1400,511 @@
                 "title": "FaceCrop",
                 "type": "object"
             },
+            "FaceItem": {
+                "properties": {
+                    "id": {
+                        "title": "Id",
+                        "type": "string"
+                    },
+                    "kind": {
+                        "const": "face",
+                        "title": "Kind",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "id",
+                    "kind"
+                ],
+                "title": "FaceItem",
+                "type": "object"
+            },
+            "FaceMoveBody": {
+                "additionalProperties": false,
+                "description": "A move of faces off a person, to `target_id` or to a new person, one of the two.",
+                "properties": {
+                    "face_ids": {
+                        "items": {
+                            "minLength": 1,
+                            "type": "string"
+                        },
+                        "maxItems": 500,
+                        "minItems": 1,
+                        "title": "Face Ids",
+                        "type": "array"
+                    },
+                    "new_person": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/NewPersonBody"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
+                    },
+                    "person_id": {
+                        "minLength": 1,
+                        "title": "Person Id",
+                        "type": "string"
+                    },
+                    "target_id": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Target Id"
+                    }
+                },
+                "required": [
+                    "person_id",
+                    "face_ids"
+                ],
+                "title": "FaceMoveBody",
+                "type": "object"
+            },
+            "FaceMoveReason": {
+                "enum": [
+                    "gone",
+                    "moved_since",
+                    "unverifiable",
+                    "stopped",
+                    "anchor_gone",
+                    "target_gone",
+                    "last_face",
+                    "earlier_failure",
+                    "not_moved",
+                    "already_restored"
+                ],
+                "type": "string"
+            },
+            "FaceMoveRun": {
+                "description": "A move of faces from one person to another. The history leaves out `person`, `target`, and `new_person`.",
+                "properties": {
+                    "cover_left": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Cover Left"
+                    },
+                    "done": {
+                        "$ref": "#/components/schemas/MovedCount"
+                    },
+                    "error": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Error"
+                    },
+                    "failed": {
+                        "items": {
+                            "$ref": "#/components/schemas/MoveFailure"
+                        },
+                        "title": "Failed",
+                        "type": "array"
+                    },
+                    "finished_at": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Finished At"
+                    },
+                    "in_flight": {
+                        "items": {
+                            "$ref": "#/components/schemas/MoveFlight"
+                        },
+                        "title": "In Flight",
+                        "type": "array"
+                    },
+                    "journal_id": {
+                        "title": "Journal Id",
+                        "type": "integer"
+                    },
+                    "kind": {
+                        "const": "face_move",
+                        "title": "Kind",
+                        "type": "string"
+                    },
+                    "mode": {
+                        "anyOf": [
+                            {
+                                "enum": [
+                                    "live",
+                                    "dry_run"
+                                ],
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Mode"
+                    },
+                    "moved": {
+                        "items": {
+                            "$ref": "#/components/schemas/FaceItem"
+                        },
+                        "title": "Moved",
+                        "type": "array"
+                    },
+                    "new_person": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/NewPersonName"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
+                    },
+                    "not_attempted": {
+                        "items": {
+                            "$ref": "#/components/schemas/FaceSkip"
+                        },
+                        "title": "Not Attempted",
+                        "type": "array"
+                    },
+                    "outcome": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/Outcome"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
+                    },
+                    "person": {
+                        "$ref": "#/components/schemas/RunPerson"
+                    },
+                    "person_id": {
+                        "title": "Person Id",
+                        "type": "string"
+                    },
+                    "run_id": {
+                        "title": "Run Id",
+                        "type": "string"
+                    },
+                    "started_at": {
+                        "title": "Started At",
+                        "type": "string"
+                    },
+                    "state": {
+                        "$ref": "#/components/schemas/RunPhase"
+                    },
+                    "target": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/RunPerson"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
+                    },
+                    "target_created": {
+                        "title": "Target Created",
+                        "type": "boolean"
+                    },
+                    "target_id": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Target Id"
+                    },
+                    "totals": {
+                        "$ref": "#/components/schemas/MoveTotals"
+                    },
+                    "undo_run_id": {
+                        "anyOf": [
+                            {
+                                "type": "integer"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Undo Run Id"
+                    },
+                    "unfinished_undo_id": {
+                        "anyOf": [
+                            {
+                                "type": "integer"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Unfinished Undo Id"
+                    },
+                    "unsent": {
+                        "items": {
+                            "$ref": "#/components/schemas/FaceItem"
+                        },
+                        "title": "Unsent",
+                        "type": "array"
+                    }
+                },
+                "required": [
+                    "run_id",
+                    "journal_id",
+                    "kind",
+                    "state",
+                    "mode",
+                    "outcome",
+                    "person_id",
+                    "target_id",
+                    "target_created",
+                    "cover_left",
+                    "totals",
+                    "done",
+                    "moved",
+                    "failed",
+                    "not_attempted",
+                    "error",
+                    "in_flight",
+                    "unsent",
+                    "undo_run_id",
+                    "unfinished_undo_id",
+                    "started_at",
+                    "finished_at"
+                ],
+                "title": "FaceMoveRun",
+                "type": "object"
+            },
+            "FaceMoveUndoRun": {
+                "description": "An undo of a face move. `remaining` counts the faces the move took that no undo has returned.",
+                "properties": {
+                    "cover": {
+                        "$ref": "#/components/schemas/RestoreStatus"
+                    },
+                    "done": {
+                        "$ref": "#/components/schemas/ReturnedCount"
+                    },
+                    "error": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Error"
+                    },
+                    "failed": {
+                        "items": {
+                            "$ref": "#/components/schemas/MoveFailure"
+                        },
+                        "title": "Failed",
+                        "type": "array"
+                    },
+                    "finished_at": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Finished At"
+                    },
+                    "in_flight": {
+                        "items": {
+                            "$ref": "#/components/schemas/MoveFlight"
+                        },
+                        "title": "In Flight",
+                        "type": "array"
+                    },
+                    "journal_id": {
+                        "title": "Journal Id",
+                        "type": "integer"
+                    },
+                    "kind": {
+                        "const": "face_move_undo",
+                        "title": "Kind",
+                        "type": "string"
+                    },
+                    "mode": {
+                        "anyOf": [
+                            {
+                                "enum": [
+                                    "live",
+                                    "dry_run"
+                                ],
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Mode"
+                    },
+                    "move_id": {
+                        "title": "Move Id",
+                        "type": "integer"
+                    },
+                    "not_attempted": {
+                        "items": {
+                            "$ref": "#/components/schemas/FaceSkip"
+                        },
+                        "title": "Not Attempted",
+                        "type": "array"
+                    },
+                    "outcome": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/Outcome"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
+                    },
+                    "person_id": {
+                        "title": "Person Id",
+                        "type": "string"
+                    },
+                    "remaining": {
+                        "title": "Remaining",
+                        "type": "integer"
+                    },
+                    "resumes": {
+                        "items": {
+                            "type": "integer"
+                        },
+                        "title": "Resumes",
+                        "type": "array"
+                    },
+                    "returned": {
+                        "items": {
+                            "$ref": "#/components/schemas/FaceItem"
+                        },
+                        "title": "Returned",
+                        "type": "array"
+                    },
+                    "returned_before": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "title": "Returned Before",
+                        "type": "array"
+                    },
+                    "run_id": {
+                        "title": "Run Id",
+                        "type": "string"
+                    },
+                    "skipped": {
+                        "items": {
+                            "$ref": "#/components/schemas/FaceSkip"
+                        },
+                        "title": "Skipped",
+                        "type": "array"
+                    },
+                    "started_at": {
+                        "title": "Started At",
+                        "type": "string"
+                    },
+                    "state": {
+                        "$ref": "#/components/schemas/RunPhase"
+                    },
+                    "target_emptied": {
+                        "title": "Target Emptied",
+                        "type": "boolean"
+                    },
+                    "target_id": {
+                        "title": "Target Id",
+                        "type": "string"
+                    },
+                    "totals": {
+                        "$ref": "#/components/schemas/MoveTotals"
+                    },
+                    "unsent": {
+                        "items": {
+                            "$ref": "#/components/schemas/FaceItem"
+                        },
+                        "title": "Unsent",
+                        "type": "array"
+                    }
+                },
+                "required": [
+                    "run_id",
+                    "journal_id",
+                    "kind",
+                    "state",
+                    "mode",
+                    "outcome",
+                    "move_id",
+                    "person_id",
+                    "target_id",
+                    "totals",
+                    "done",
+                    "returned",
+                    "returned_before",
+                    "skipped",
+                    "failed",
+                    "not_attempted",
+                    "cover",
+                    "remaining",
+                    "target_emptied",
+                    "error",
+                    "resumes",
+                    "in_flight",
+                    "unsent",
+                    "started_at",
+                    "finished_at"
+                ],
+                "title": "FaceMoveUndoRun",
+                "type": "object"
+            },
+            "FaceSkip": {
+                "properties": {
+                    "id": {
+                        "title": "Id",
+                        "type": "string"
+                    },
+                    "kind": {
+                        "const": "face",
+                        "title": "Kind",
+                        "type": "string"
+                    },
+                    "reason": {
+                        "$ref": "#/components/schemas/FaceMoveReason"
+                    }
+                },
+                "required": [
+                    "id",
+                    "kind",
+                    "reason"
+                ],
+                "title": "FaceSkip",
+                "type": "object"
+            },
             "FixedFace": {
                 "properties": {
                     "face_id": {
@@ -2697,6 +3210,92 @@
                 "title": "Modes",
                 "type": "object"
             },
+            "MoveFailure": {
+                "properties": {
+                    "error": {
+                        "title": "Error",
+                        "type": "string"
+                    },
+                    "id": {
+                        "title": "Id",
+                        "type": "string"
+                    },
+                    "kind": {
+                        "enum": [
+                            "face",
+                            "new_person",
+                            "feature_face"
+                        ],
+                        "title": "Kind",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "id",
+                    "kind",
+                    "error"
+                ],
+                "title": "MoveFailure",
+                "type": "object"
+            },
+            "MoveFlight": {
+                "description": "A write that may have reached Immich: a face, the create of the new person, or the cover.",
+                "properties": {
+                    "action": {
+                        "enum": [
+                            "create",
+                            "update"
+                        ],
+                        "title": "Action",
+                        "type": "string"
+                    },
+                    "id": {
+                        "title": "Id",
+                        "type": "string"
+                    },
+                    "kind": {
+                        "enum": [
+                            "face",
+                            "new_person",
+                            "feature_face"
+                        ],
+                        "title": "Kind",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "id",
+                    "kind"
+                ],
+                "title": "MoveFlight",
+                "type": "object"
+            },
+            "MoveTotals": {
+                "properties": {
+                    "faces": {
+                        "title": "Faces",
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "faces"
+                ],
+                "title": "MoveTotals",
+                "type": "object"
+            },
+            "MovedCount": {
+                "properties": {
+                    "faces_moved": {
+                        "title": "Faces Moved",
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "faces_moved"
+                ],
+                "title": "MovedCount",
+                "type": "object"
+            },
             "NewDismissalBody": {
                 "additionalProperties": false,
                 "description": "One candidate to dismiss, and where it was found.",
@@ -2736,6 +3335,45 @@
                     "id"
                 ],
                 "title": "NewDismissalBody",
+                "type": "object"
+            },
+            "NewPersonBody": {
+                "additionalProperties": false,
+                "description": "The person a face move creates, named or not.",
+                "properties": {
+                    "name": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Name"
+                    }
+                },
+                "title": "NewPersonBody",
+                "type": "object"
+            },
+            "NewPersonName": {
+                "properties": {
+                    "name": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Name"
+                    }
+                },
+                "required": [
+                    "name"
+                ],
+                "title": "NewPersonName",
                 "type": "object"
             },
             "OtherPerson": {
@@ -3209,10 +3847,25 @@
                 "title": "RestoredPerson",
                 "type": "object"
             },
+            "ReturnedCount": {
+                "properties": {
+                    "faces_returned": {
+                        "title": "Faces Returned",
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "faces_returned"
+                ],
+                "title": "ReturnedCount",
+                "type": "object"
+            },
             "Run": {
                 "discriminator": {
                     "mapping": {
                         "apply": "#/components/schemas/ApplyRun",
+                        "face_move": "#/components/schemas/FaceMoveRun",
+                        "face_move_undo": "#/components/schemas/FaceMoveUndoRun",
                         "merge": "#/components/schemas/MergeRun",
                         "merge_undo": "#/components/schemas/MergeUndoRun",
                         "undo": "#/components/schemas/UndoRun"
@@ -3225,6 +3878,12 @@
                     },
                     {
                         "$ref": "#/components/schemas/MergeUndoRun"
+                    },
+                    {
+                        "$ref": "#/components/schemas/FaceMoveRun"
+                    },
+                    {
+                        "$ref": "#/components/schemas/FaceMoveUndoRun"
                     },
                     {
                         "$ref": "#/components/schemas/ApplyRun"
@@ -4642,7 +5301,7 @@
     },
     "info": {
         "title": "ImmichMerge",
-        "version": "5"
+        "version": "6"
     },
     "openapi": "3.1.0",
     "paths": {
@@ -5108,6 +5767,229 @@
                     }
                 },
                 "summary": "Clear All Dismissals"
+            }
+        },
+        "/api/face-moves": {
+            "post": {
+                "operationId": "start_face_move_api_face_moves_post",
+                "parameters": [
+                    {
+                        "description": "Who sends the decision, which the decision record holds.",
+                        "in": "header",
+                        "name": "ImmichMerge-Client",
+                        "required": false,
+                        "schema": {
+                            "default": "script",
+                            "description": "Who sends the decision, which the decision record holds.",
+                            "enum": [
+                                "page",
+                                "script",
+                                "replay"
+                            ],
+                            "title": "Immichmerge-Client",
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/FaceMoveBody"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "202": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/FaceMoveRun"
+                                }
+                            }
+                        },
+                        "description": "Successful Response"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        },
+                        "description": "Forbidden"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        },
+                        "description": "Not Found"
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        },
+                        "description": "Conflict"
+                    },
+                    "422": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InvalidRequest"
+                                }
+                            }
+                        },
+                        "description": "Unprocessable Content"
+                    },
+                    "502": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        },
+                        "description": "Bad Gateway"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Unavailable"
+                                }
+                            }
+                        },
+                        "description": "Service Unavailable"
+                    }
+                },
+                "summary": "Start Face Move"
+            }
+        },
+        "/api/face-moves/{run_id}/undo": {
+            "post": {
+                "operationId": "start_face_move_undo_api_face_moves__run_id__undo_post",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "run_id",
+                        "required": true,
+                        "schema": {
+                            "title": "Run Id",
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Who sends the decision, which the decision record holds.",
+                        "in": "header",
+                        "name": "ImmichMerge-Client",
+                        "required": false,
+                        "schema": {
+                            "default": "script",
+                            "description": "Who sends the decision, which the decision record holds.",
+                            "enum": [
+                                "page",
+                                "script",
+                                "replay"
+                            ],
+                            "title": "Immichmerge-Client",
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/EmptyBody"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "202": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/FaceMoveUndoRun"
+                                }
+                            }
+                        },
+                        "description": "Successful Response"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        },
+                        "description": "Forbidden"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        },
+                        "description": "Not Found"
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        },
+                        "description": "Conflict"
+                    },
+                    "422": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InvalidRequest"
+                                }
+                            }
+                        },
+                        "description": "Unprocessable Content"
+                    },
+                    "502": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        },
+                        "description": "Bad Gateway"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Unavailable"
+                                }
+                            }
+                        },
+                        "description": "Service Unavailable"
+                    }
+                },
+                "summary": "Start Face Move Undo"
             }
         },
         "/api/groups": {

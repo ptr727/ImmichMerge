@@ -492,13 +492,19 @@ MERGE_KIND = "merge"
 """The kind of a merge run, which migration 3 gives every row written before it."""
 MERGE_UNDO_KIND = "merge_undo"
 """The kind of a run that undoes a merge. The kind `undo` is the Orientation tab's own."""
-PEOPLE_KINDS = (MERGE_KIND, MERGE_UNDO_KIND)
+FACE_MOVE_KIND = "face_move"
+"""The kind of a run that moves faces from one person to another."""
+FACE_MOVE_UNDO_KIND = "face_move_undo"
+"""The kind of a run that undoes a face move."""
+PEOPLE_KINDS = (MERGE_KIND, MERGE_UNDO_KIND, FACE_MOVE_KIND, FACE_MOVE_UNDO_KIND)
 """The kinds of run whose end the decision record holds as a people outcome."""
 NOT_MERGED = "not_merged"
 """The reason an undo skips a person or a face that the merge did not take."""
 ALREADY_RESTORED = "already_restored"
 """The reason a resumed undo skips a person whom an earlier undo restored."""
-NOTHING_LEFT_TO_UNDO = (NOT_MERGED, ALREADY_RESTORED)
+NOT_MOVED = "not_moved"
+"""The reason the undo of a move skips a face that the move did not take."""
+NOTHING_LEFT_TO_UNDO = (NOT_MERGED, NOT_MOVED, ALREADY_RESTORED)
 """The reasons of a skip that leaves no decision undone, which the end of an undo does not list."""
 
 
@@ -510,11 +516,13 @@ def start_merge(
     results: dict[str, Any],
     kind: str = MERGE_KIND,
     decisions: Sequence[Decision] = (),
+    unconfirmed: Sequence[str] = (),
 ) -> tuple[int, str]:
     """Insert a journal row of a run of the kind with no outcome and return its id and creation time.
 
     A run of a kind with no anchor gives None.
     `decisions` are what the user decided by starting it, recorded in the same transaction with its mode and id.
+    `unconfirmed` names faces whose stored confirmation as the anchor the same transaction deletes.
     """
     created = now()
     with closing(open_state(config_dir)) as conn, conn:
@@ -524,6 +532,9 @@ def start_merge(
             (created, anchor_id, json.dumps(payload), mode, json.dumps(results), kind),
         )
         journal_id = int(cursor.lastrowid or 0)
+        conn.executemany(
+            f"DELETE FROM confirmations WHERE {_CONFIRMATION}", [(anchor_id, face) for face in unconfirmed]
+        )
         record_decisions(conn, [replace(decision, mode=mode, run_id=journal_id) for decision in decisions])
         return journal_id, created
 
@@ -612,6 +623,14 @@ SweepHook = Callable[[sqlite3.Connection, int, dict[str, Any], dict[str, Any]], 
 It is given the sweep's connection, the row's id, its payload, and its results, and answers the results to store.
 It runs in the sweep's transaction, so it may close rows of its own kind's tables there too.
 """
+
+
+def sweep_move(
+    _conn: sqlite3.Connection, _journal_id: int, payload: dict[str, Any], results: dict[str, Any]
+) -> dict[str, Any]:
+    """A row of a face move or of its undo keeps its `in_flight` ids and gains the faces never sent."""
+    buckets = ("moved", "returned", "skipped", "failed", "not_attempted", "in_flight")
+    return {**results, "unsent": unsent_ids(payload, results, buckets)}
 
 
 def sweep_merge(
@@ -762,21 +781,33 @@ class UndoRow:
     results: dict[str, Any]
 
 
-def _live_undos(config_dir: Path, merge_id: int | None = None) -> list[UndoRow]:
-    """Each live undo row that names the merge, or that names any merge where none is given, oldest first."""
+def _live_undos(config_dir: Path, kind: str, key: str, run_id: int | None = None) -> list[UndoRow]:
+    """Each live undo row of a kind whose payload names the run under `key`, oldest first.
+
+    Every row of the kind is listed where no run is given.
+    """
     with closing(open_state(config_dir)) as conn:
         rows = conn.execute(
             "SELECT id, outcome, payload_json, results_json FROM merge_journal WHERE kind = ?1 AND mode = 'live' "
-            "AND (?2 IS NULL OR json_extract(payload_json, '$.merge_id') = ?2) ORDER BY id",
-            (MERGE_UNDO_KIND, merge_id),
+            "AND (?2 IS NULL OR json_extract(payload_json, ?3) = ?2) ORDER BY id",
+            (kind, run_id, f"$.{key}"),
         ).fetchall()
     return [UndoRow(row[0], row[1], json.loads(row[2]), json.loads(row[3])) for row in rows]
+
+
+def undos_of_older_runs(config_dir: Path, run_id: int) -> tuple[list[UndoRow], list[UndoRow]]:
+    """The live undo runs begun after a run, of runs before it: those of merges, then those of face moves."""
+    merges, moves = (
+        [row for row in _live_undos(config_dir, kind, key) if row.journal_id > run_id and row.payload[key] < run_id]
+        for kind, key in ((MERGE_UNDO_KIND, "merge_id"), (FACE_MOVE_UNDO_KIND, "move_id"))
+    )
+    return merges, moves
 
 
 def _live_undos_by_merge(config_dir: Path) -> dict[int, list[UndoRow]]:
     """Every live undo row by the merge it names, each merge's oldest first, in one read of the journal."""
     found: dict[int, list[UndoRow]] = {}
-    for row in _live_undos(config_dir):
+    for row in _live_undos(config_dir, MERGE_UNDO_KIND, "merge_id"):
         found.setdefault(row.payload["merge_id"], []).append(row)
     return found
 
@@ -786,7 +817,7 @@ def live_undo_rows(config_dir: Path, merge_id: int) -> list[UndoRow]:
 
     A dry run moved nothing, and a live run that wrote nothing left the merge as it was, so neither is listed.
     """
-    return [row for row in _live_undos(config_dir, merge_id) if undo_wrote(row.results)]
+    return [row for row in _live_undos(config_dir, MERGE_UNDO_KIND, "merge_id", merge_id) if undo_wrote(row.results)]
 
 
 @dataclass(frozen=True)
@@ -821,7 +852,7 @@ def _undo_state_of(rows: Sequence[UndoRow]) -> UndoState:
 
 def undo_state(config_dir: Path, merge_id: int) -> UndoState:
     """How far a merge is undone."""
-    return _undo_state_of(_live_undos(config_dir, merge_id))
+    return _undo_state_of(_live_undos(config_dir, MERGE_UNDO_KIND, "merge_id", merge_id))
 
 
 def undo_created(config_dir: Path) -> frozenset[str]:
@@ -876,6 +907,92 @@ def later_merges(config_dir: Path, merge_id: int, anchor_id: str) -> list[LaterM
     return later
 
 
+def move_undo_rows(config_dir: Path, move_id: int) -> list[UndoRow]:
+    """The live undo runs of a face move, oldest first."""
+    return _live_undos(config_dir, FACE_MOVE_UNDO_KIND, "move_id", move_id)
+
+
+def _live_move_results(config_dir: Path) -> list[tuple[int, dict[str, Any]]]:
+    """The id and results of every live face move, oldest first."""
+    with closing(open_state(config_dir)) as conn:
+        rows = conn.execute(
+            "SELECT id, results_json FROM merge_journal WHERE kind = ? AND mode = 'live' ORDER BY id",
+            (FACE_MOVE_KIND,),
+        ).fetchall()
+    return [(row[0], json.loads(row[1])) for row in rows]
+
+
+def returned_faces(rows: Sequence[UndoRow]) -> frozenset[str]:
+    """The faces that the undo runs of a move returned, or found back where the move took them from."""
+    found: set[str] = set()
+    for row in rows:
+        found.update(entry["id"] for entry in row.results.get("returned", []))
+        found.update(row.results.get("returned_before", []))
+    return frozenset(found)
+
+
+def move_undo_wrote(results: dict[str, Any]) -> bool:
+    """Whether an undo of a move records a write that may have reached Immich."""
+    return bool(
+        results.get("returned")
+        or results.get("in_flight")
+        or results.get("cover") == "restored"
+        or any(is_unverified(entry) for entry in results.get("failed", []))
+    )
+
+
+def move_undo_state(config_dir: Path, move_id: int) -> UndoState:
+    """How far a face move is undone.
+
+    A run ends the undo where it took every step, left no face the move took unreturned, and failed on no cover.
+    A face it skipped may be free again once a later run is undone, so such a run does not end it.
+    """
+    unfinished: int | None = None
+    for row in move_undo_rows(config_dir, move_id):
+        done = row.outcome in ("completed", "partial") and row.results.get("cover") != "failed"
+        if done and row.results.get("remaining") == 0:
+            return UndoState(row.journal_id, None)
+        if move_undo_wrote(row.results):
+            unfinished = row.journal_id
+    return UndoState(None, unfinished)
+
+
+def move_faces(results: dict[str, Any]) -> tuple[frozenset[str], frozenset[str]]:
+    """The faces a move's results record as moved, and those a write of it may have moved."""
+    moved = frozenset(entry["id"] for entry in results.get("moved", []))
+    uncertain = [*results.get("in_flight", []), *filter(is_unverified, results.get("failed", []))]
+    return moved, frozenset(entry["id"] for entry in uncertain if entry["kind"] == "face")
+
+
+@dataclass(frozen=True)
+class LaterMove:
+    """A live face move that ran after some run.
+
+    `returned` holds the faces its own undo runs have returned, which it claims no longer.
+    """
+
+    journal_id: int
+    target_id: str | None
+    results: dict[str, Any]
+    returned: frozenset[str] = frozenset()
+
+
+def later_moves(config_dir: Path, run_id: int) -> list[LaterMove]:
+    """Each live face move that ran after the given run, oldest first."""
+    later: list[LaterMove] = []
+    for journal_id, results in _live_move_results(config_dir):
+        if journal_id > run_id:
+            returned = returned_faces(move_undo_rows(config_dir, journal_id))
+            later.append(LaterMove(journal_id, results.get("target_id"), results, returned))
+    return later
+
+
+def move_created(config_dir: Path) -> frozenset[str]:
+    """The id of every person that a live face move created."""
+    moves = _live_move_results(config_dir)
+    return frozenset(results["target_id"] for _, results in moves if results.get("target_created"))
+
+
 def person_summary(person_id: str, name: str | None, feature_face_id: str | None) -> dict[str, Any]:
     """The name and feature face of one person in a run; a blank name is None."""
     return {"id": person_id, "name": name or None, "feature_face_id": feature_face_id}
@@ -911,6 +1028,8 @@ DecisionAction = Literal[
     "merge",
     "not_same",
     "undo_merge",
+    "move",
+    "undo_move",
     "ended",
     "same",
     "different",

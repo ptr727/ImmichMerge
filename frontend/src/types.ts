@@ -430,6 +430,18 @@ export interface OrientationRun {
   finished_at: string | null;
 }
 
+// A face move or its undo, which no page shows yet beyond naming it while it holds the run slot.
+export interface FaceMoveRun {
+  run_id: string;
+  journal_id: number;
+  kind: "face_move" | "face_move_undo";
+  state: "running" | "done";
+  mode: MergeMode | null;
+  outcome: MergeOutcome | null;
+  started_at: string;
+  finished_at: string | null;
+}
+
 export interface HeldRun {
   run_id: null;
   journal_id: null;
@@ -443,7 +455,7 @@ export interface HeldRun {
 }
 
 // What `GET /api/merge/current` answers: the active run, whatever its kind.
-export type ActiveRun = MergeRun | UndoRun | OrientationRun | HeldRun;
+export type ActiveRun = MergeRun | UndoRun | FaceMoveRun | OrientationRun | HeldRun;
 
 export type OtherRun = Exclude<ActiveRun, MergeRun>;
 
