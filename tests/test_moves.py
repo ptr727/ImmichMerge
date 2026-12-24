@@ -1,0 +1,689 @@
+"""Moving faces between people and undoing it, end to end against the stub."""
+
+import json
+import threading
+import time
+import uuid
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from stub_immich import StubPerson
+from support import make_app
+from synthetic import Corpus
+from test_merge import wait_done
+from test_undo import UNDO_KEYS, Match, Undoer, nth
+
+from immich_merge import state
+from immich_merge.immich_client import ImmichClient, ImmichError
+
+pytestmark = pytest.mark.filterwarnings(
+    "error::pytest.PytestUnhandledThreadExceptionWarning",
+    r"ignore:(?s)Exception in thread face_move.*\nSystemExit\n:pytest.PytestUnhandledThreadExceptionWarning",
+)
+
+Doc = dict[str, Any]
+
+
+class Mover(Undoer):
+    """A live harness for face moves."""
+
+    def people_of_size(self, count: int, minimum: int = 3) -> list[str]:
+        found = [person for person in self.people if len(self.faces[person]) >= minimum][:count]
+        assert len(found) == count
+        return found
+
+    def body(self, person: str, faces: list[str], target: str | None = None, new: str | bool | None = False) -> Doc:
+        body: Doc = {"person_id": person, "face_ids": faces}
+        if target is not None:
+            body["target_id"] = target
+        if new is not False:
+            body["new_person"] = {"name": new}
+        return body
+
+    def post_move(self, person: str, faces: list[str], target: str | None = None, **options: Any) -> httpx.Response:
+        return self.client.post("/api/face-moves", json=self.body(person, faces, target, **options))
+
+    def move(self, person: str, faces: list[str], target: str | None = None, **options: Any) -> Doc:
+        response = self.post_move(person, faces, target, **options)
+        assert response.status_code == 202, response.text
+        return wait_done(self.client, response.json()["run_id"])
+
+    def post_back(self, move: Doc) -> httpx.Response:
+        return self.client.post(f"/api/face-moves/{move['run_id']}/undo", json={})
+
+    def back(self, move: Doc) -> Doc:
+        response = self.post_back(move)
+        assert response.status_code == 202, response.text
+        return wait_done(self.client, response.json()["run_id"])
+
+    def owner(self, face: str) -> str | None:
+        return self.library.face_person[face]
+
+    def decisions(self) -> list[Doc]:
+        return self.client.get("/api/decisions?limit=1000").json()["decisions"]
+
+    def delete_by_hand(self, person: str) -> None:
+        """Delete a person as Immich does, which leaves its faces on no person."""
+        del self.library.people[person]
+        for face, owner in list(self.library.face_person.items()):
+            if owner == person:
+                self.library.face_person[face] = None
+
+    def face_writes(self) -> list[str]:
+        return [json.loads(request.content)["id"] for request in self.writes_of("PUT") if "/faces/" in request.url.path]
+
+
+@pytest.fixture
+def mover(tmp_path: Path, corpus: Corpus) -> Mover:
+    return Mover(tmp_path, corpus)
+
+
+def reasons(items: list[Doc]) -> dict[str, str]:
+    return {item["id"]: item["reason"] for item in items}
+
+
+def ids(items: list[Doc]) -> list[str]:
+    return [item["id"] for item in items]
+
+
+@pytest.mark.parametrize(
+    ("change", "status", "words"),
+    [
+        ({"person_id": str(uuid.uuid4())}, 404, "not in the face store"),
+        ({"target_id": str(uuid.uuid4())}, 404, "not in the face store"),
+        ({"target_id": None}, 422, "not both"),
+        ({"new_person": {"name": "A"}}, 422, "not both"),
+        ({"target_id": "person"}, 422, "already"),
+        ({"target_id": None, "new_person": {"name": "  "}}, 422, "empty"),
+        ({"face_ids": []}, 422, ""),
+        ({"face_ids": [str(uuid.uuid4())] * 501}, 422, ""),
+        ({"face_ids": "twice"}, 422, "more than once"),
+        ({"face_ids": ["nonsense"]}, 422, ""),
+        ({"face_ids": "all"}, 422, "a merge"),
+        ({"face_ids": "none"}, 409, "None of these faces"),
+    ],
+)
+def test_a_refused_move_journals_and_writes_nothing(mover: Mover, change: Doc, status: int, words: str) -> None:
+    source, target = mover.people_of_size(2)
+    face = mover.faces[source][0]
+    change = dict(change)
+    if change.get("target_id") == "person":
+        change["target_id"] = source
+    special = {"twice": [face, face], "all": mover.faces[source], "none": [mover.faces[target][0]]}
+    if isinstance(change.get("face_ids"), str):
+        change["face_ids"] = special[change["face_ids"]]
+    response = mover.client.post("/api/face-moves", json={**mover.body(source, [face], target), **change})
+    assert response.status_code == status, response.text
+    assert words in str(response.json()["detail"])
+    assert mover.rows() == []
+    assert mover.writes_of("PUT", "POST", "PATCH", "DELETE")[1:] == []
+    assert mover.decisions() == []
+
+
+def test_a_face_the_store_leaves_out_counts_toward_keeping_one_and_is_never_sent(mover: Mover) -> None:
+    source, target = mover.people_of_size(2)
+    hidden = str(uuid.uuid4())
+    mover.library.outside_store[hidden] = source
+    document = mover.move(source, [*mover.faces[source], hidden], target)
+    assert reasons(document["not_attempted"]) == {hidden: "unverifiable"}
+    assert sorted(ids(document["moved"])) == sorted(mover.faces[source])
+    assert hidden not in mover.face_writes()
+
+
+@pytest.mark.parametrize(("missing", "new"), [("face.update", False), ("face.update", None), ("person.create", None)])
+def test_a_live_move_without_its_permission_is_refused(
+    tmp_path: Path, corpus: Corpus, missing: str, new: bool | None
+) -> None:
+    mover = Mover(tmp_path, corpus, permissions=[name for name in UNDO_KEYS if name != missing])
+    source, target = mover.people_of_size(2)
+    response = mover.post_move(source, mover.faces[source][:1], target if new is False else None, new=new)
+    assert response.status_code == 403
+    assert missing in response.json()["detail"]
+    assert mover.rows() == []
+
+
+def test_a_move_to_an_existing_person_needs_no_person_create_and_its_undo_no_delete(
+    tmp_path: Path, corpus: Corpus
+) -> None:
+    mover = Mover(tmp_path, corpus, permissions=[n for n in UNDO_KEYS if n not in ("person.create", "person.delete")])
+    source, target = mover.people_of_size(2)
+    move = mover.move(source, mover.faces[source][1:2], target)
+    assert mover.back(move)["outcome"] == "completed"
+
+
+def test_a_move_on_an_untested_version_is_refused(tmp_path: Path, corpus: Corpus) -> None:
+    mover = Mover(tmp_path, corpus, version=(9, 0, 0))
+    source, target = mover.people_of_size(2)
+    assert mover.post_move(source, mover.faces[source][:1], target).status_code == 403
+    assert mover.rows() == []
+
+
+def test_a_move_holds_the_run_slot(mover: Mover) -> None:
+    source, target = mover.people_of_size(2)
+    gate, reached = threading.Event(), threading.Event()
+
+    def hold(request: httpx.Request) -> None:
+        if request.method == "PUT" and "/faces/" in request.url.path:
+            reached.set()
+            assert gate.wait(20)
+
+    mover.stub.before = hold
+    run_id = mover.post_move(source, mover.faces[source][:1], target).json()["run_id"]
+    assert reached.wait(20)
+    refused = mover.post_move(source, mover.faces[source][1:2], target)
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == "A face move run is active"
+    assert mover.client.get("/api/merge/current").json()["kind"] == "face_move"
+    assert mover.post_back({"run_id": run_id}).status_code == 409
+    gate.set()
+    wait_done(mover.client, run_id)
+
+
+def test_a_move_to_an_existing_person_moves_records_and_clears(mover: Mover) -> None:
+    source, target = mover.people_of_size(2)
+    faces = mover.faces[source][:2]
+    mover.client.post("/api/confirmations", json={"person_id": source, "face_ids": faces[:1]})
+    move = mover.move(source, faces, target)
+    assert (move["kind"], move["outcome"], move["target_id"], move["target_created"]) == (
+        "face_move",
+        "completed",
+        target,
+        False,
+    )
+    assert move["done"] == {"faces_moved": 2}
+    assert {mover.owner(face) for face in faces} == {target}
+    assert state.confirmed_faces(mover.tmp_path / "cfg", source) == set()
+    payload = state.get_merge_payload(mover.tmp_path / "cfg", move["journal_id"])
+    assert payload is not None
+    assert (payload["source"]["id"], payload["target"]["id"], payload["new_person"]) == (source, target, None)
+    assert payload["source"]["feature_face_id"] == mover.faces[source][0]
+    assert ids(payload["faces"]) == faces
+    assert all(face["asset_id"] for face in payload["faces"])
+    records = [item for item in mover.decisions() if item["action"] in ("move", "ended")]
+    assert [item["action"] for item in records] == ["move", "move", "ended"]
+    detail = records[0]["detail"]
+    assert (detail["anchor_id"], detail["candidate_kind"], detail["candidate_id"]) == (source, "face", faces[0])
+    assert (detail["target_id"], detail["target_created"], records[0]["bulk"]) == (target, False, True)
+    assert detail["proposed"]["face"]["face_id"] == faces[0]
+    assert records[2]["detail"] == {"run_kind": "face_move", "outcome": "completed", "not_landed": []}
+    listed = mover.client.get("/api/merges?kind=face_move").json()
+    assert [item["run_id"] for item in listed] == [move["run_id"]]
+    assert "person" not in listed[0]
+    read = mover.client.get(f"/api/merge/{move['run_id']}").json()
+    assert (read["person"]["id"], read["target"]["id"]) == (source, target)
+
+
+def test_a_confirmation_after_a_move_and_its_undo_is_recorded_again(mover: Mover) -> None:
+    source, target = mover.people_of_size(2)
+    face = mover.faces[source][1]
+    confirm = {"person_id": source, "face_ids": [face]}
+    mover.client.post("/api/confirmations", json=confirm)
+    mover.back(mover.move(source, [face], target))
+    mover.client.post("/api/confirmations", json=confirm)
+    actions = [item["action"] for item in mover.decisions() if item["action"] in ("confirm", "move", "unconfirm")]
+    assert actions == ["confirm", "move", "confirm"]
+
+
+@pytest.mark.parametrize("name", ["Somebody", None])
+def test_a_move_to_a_new_person_creates_it_and_the_undo_leaves_it_empty(mover: Mover, name: str | None) -> None:
+    source = mover.people_of_size(1)[0]
+    faces = mover.faces[source][:2]
+    move = mover.move(source, faces, new=name)
+    target = move["target_id"]
+    assert (move["outcome"], move["target_created"]) == ("completed", True)
+    assert json.loads(mover.created()[0].content) == ({"name": name} if name else {})
+    assert {mover.owner(face) for face in faces} == {target}
+    records = [item for item in mover.decisions() if item["action"] == "move"]
+    assert [(item["detail"]["target_id"], item["detail"]["target_created"]) for item in records] == [(None, True)] * 2
+    assert "Somebody" not in json.dumps(mover.decisions())
+    undo = mover.back(move)
+    assert (undo["outcome"], undo["target_emptied"], undo["remaining"]) == ("completed", True, 0)
+    assert {mover.owner(face) for face in faces} == {source}
+    assert target in mover.library.people
+    assert mover.writes_of("DELETE") == []
+    assert [item["detail"] for item in mover.decisions() if item["action"] == "undo_move"] == [
+        {"anchor_id": source, "move_id": move["journal_id"]}
+    ]
+
+
+def test_skipped_faces_of_a_move_name_their_reason(mover: Mover) -> None:
+    source, target, other = mover.people_of_size(3)
+    moved, gone = mover.faces[other][0], str(uuid.uuid4())
+    document = mover.move(source, [mover.faces[source][0], moved, gone], target)
+    assert document["outcome"] == "partial"
+    assert reasons(document["not_attempted"]) == {moved: "moved_since", gone: "gone"}
+
+
+@pytest.mark.parametrize(("status", "landed"), [(500, True), (500, False), (400, False)])
+def test_a_create_that_fails_sends_no_face(mover: Mover, status: int, landed: bool) -> None:
+    source = mover.people_of_size(1)[0]
+
+    def fail(request: httpx.Request) -> httpx.Response | None:
+        if (request.method, request.url.path) != ("POST", "/api/people"):
+            return None
+        if landed:
+            mover.library.people[str(uuid.uuid4())] = StubPerson(None, False, None)
+        return httpx.Response(status, json={"message": "no"})
+
+    mover.stub.before = fail
+    move = mover.move(source, mover.faces[source][:2], new=None)
+    mover.stub.before = None
+    assert (move["outcome"], move["target_id"], move["target_created"]) == ("failed", None, False)
+    (failure,) = move["failed"]
+    assert failure["kind"] == "new_person"
+    assert ("may have been created" in failure["error"]) is (status == 500)
+    assert ("removes such a person at night" in failure["error"]) is (status == 500)
+    assert set(reasons(move["not_attempted"]).values()) == {"earlier_failure"}
+    assert mover.face_writes() == []
+    assert mover.post_back(move).status_code == 409
+
+
+@pytest.mark.parametrize("landed", [True, False])
+def test_a_face_answered_with_a_server_error_is_settled_by_the_reread(mover: Mover, landed: bool) -> None:
+    source, target = mover.people_of_size(2)
+    faces = mover.faces[source][:2]
+
+    def fail(request: httpx.Request) -> httpx.Response | None:
+        if request.method != "PUT" or "/faces/" not in request.url.path:
+            return None
+        if landed:
+            mover.library.face_person[json.loads(request.content)["id"]] = target
+        return httpx.Response(500, json={"message": "no"})
+
+    mover.stub.before = fail
+    move = mover.move(source, faces, target)
+    mover.stub.before = None
+    if landed:
+        assert (move["outcome"], sorted(ids(move["moved"]))) == ("completed", sorted(faces))
+        assert mover.back(move)["outcome"] == "completed"
+    else:
+        assert (move["outcome"], move["moved"]) == ("failed", [])
+        assert mover.post_back(move).status_code == 409
+    assert {mover.owner(face) for face in faces} == {source}
+
+
+def test_a_refused_face_is_never_taken_even_when_it_reaches_the_target_another_way(mover: Mover) -> None:
+    source, target = mover.people_of_size(2)
+    first, refused = mover.faces[source][:2]
+    mover.stub.reassign_fail_ids = {refused}
+    move = mover.move(source, [first, refused], target)
+    mover.stub.reassign_fail_ids = set()
+    assert (move["outcome"], ids(move["moved"]), ids(move["failed"])) == ("failed", [first], [refused])
+    mover.library.face_person[refused] = target
+    undo = mover.back(move)
+    assert reasons(undo["skipped"]) == {refused: "not_moved"}
+    assert (mover.owner(first), mover.owner(refused)) == (source, target)
+    assert undo["outcome"] == "completed"
+    assert mover.post_back(move).status_code == 409
+
+
+def test_a_stop_after_the_create_still_sends_the_first_group(mover: Mover, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("immich_merge.moves.FACE_GROUP", 1)
+    source = mover.people_of_size(1)[0]
+    faces = mover.faces[source][:2]
+    gate, reached = threading.Event(), threading.Event()
+
+    def hold(request: httpx.Request) -> None:
+        if (request.method, request.url.path) == ("POST", "/api/people"):
+            reached.set()
+            assert gate.wait(20)
+
+    mover.stub.before = hold
+    run_id = mover.post_move(source, faces, new=None).json()["run_id"]
+    assert reached.wait(20)
+    mover.client.post(f"/api/merge/{run_id}/stop", json={})
+    gate.set()
+    move = wait_done(mover.client, run_id)
+    assert (move["outcome"], ids(move["moved"])) == ("stopped", faces[:1])
+    assert move["target_id"] in mover.library.people
+    assert reasons(move["not_attempted"]) == {faces[1]: "stopped"}
+
+
+def test_a_halt_before_the_first_group_leaves_the_new_person_in_the_report(mover: Mover) -> None:
+    source = mover.people_of_size(1)[0]
+
+    def vanish(request: httpx.Request, _response: httpx.Response) -> None:
+        if (request.method, request.url.path) == ("POST", "/api/people"):
+            mover.delete_by_hand(source)
+
+    mover.stub.after = vanish
+    move = mover.move(source, mover.faces[source][:2], new=None)
+    mover.stub.after = None
+    assert (move["outcome"], move["target_created"], move["moved"]) == ("failed", True, [])
+    assert move["target_id"] in mover.library.people
+    assert set(reasons(move["not_attempted"]).values()) == {"anchor_gone"}
+    assert mover.client.get(f"/api/merge/{move['run_id']}").json()["target_id"] == move["target_id"]
+
+
+def test_a_dry_move_writes_nothing_and_keeps_confirmations(mover: Mover) -> None:
+    source = mover.people_of_size(1)[0]
+    faces = mover.faces[source][:2]
+    mover.client.post("/api/confirmations", json={"person_id": source, "face_ids": faces[:1]})
+    mover.client.put("/api/settings", json={"dry_run": True})
+    before = len(mover.writes_of("PUT", "POST", "PATCH", "DELETE"))
+    move = mover.move(source, faces, new="Nobody")
+    assert (move["mode"], move["outcome"]) == ("dry_run", "simulated")
+    assert len(mover.writes_of("PUT", "POST", "PATCH", "DELETE")) == before
+    assert state.confirmed_faces(mover.tmp_path / "cfg", source) == {faces[0]}
+    assert {item["mode"] for item in mover.decisions() if item["action"] in ("move", "ended")} == {"dry_run"}
+    assert mover.post_back(move).status_code == 422
+
+
+def test_a_dry_undo_of_a_live_move_writes_nothing_and_does_not_count(mover: Mover) -> None:
+    source, target = mover.people_of_size(2)
+    face = mover.faces[source][0]
+    move = mover.move(source, [face], target)
+    mover.client.put("/api/settings", json={"dry_run": True})
+    dry = mover.back(move)
+    assert (dry["outcome"], dry["cover"]) == ("simulated", "unchanged")
+    assert mover.owner(face) == target
+    mover.client.put("/api/settings", json={"dry_run": False})
+    assert mover.back(move)["outcome"] == "completed"
+
+
+@pytest.mark.parametrize("run", ["merge", "nothing"])
+def test_only_a_move_is_undone_as_a_move(mover: Mover, run: str) -> None:
+    document = mover.merged(1, 0)[0] if run == "merge" else {"run_id": "99"}
+    assert mover.post_back(document).status_code == 404
+    assert mover.post_back({"run_id": "nonsense"}).status_code == 404
+
+
+def test_a_second_undo_is_refused_even_when_a_face_is_on_the_target_again(mover: Mover) -> None:
+    source, target = mover.people_of_size(2)
+    faces = mover.faces[source][:2]
+    move = mover.move(source, faces, target)
+    undo = mover.back(move)
+    assert mover.client.get(f"/api/merge/{move['run_id']}").json()["undo_run_id"] == undo["journal_id"]
+    mover.library.face_person[faces[0]] = target
+    refused = mover.post_back(move)
+    assert refused.status_code == 409
+    assert "already undone" in refused.json()["detail"]
+
+
+def test_a_partial_undo_runs_again_and_does_what_is_left(mover: Mover) -> None:
+    source, target, other = mover.people_of_size(3)
+    first, second = mover.faces[source][1:3]
+    move = mover.move(source, [first, second], target)
+    mover.library.face_person[second] = other
+    undo = mover.back(move)
+    assert (undo["outcome"], ids(undo["returned"]), undo["remaining"]) == ("partial", [first], 1)
+    assert reasons(undo["skipped"]) == {second: "moved_since"}
+    assert mover.client.get(f"/api/merge/{move['run_id']}").json()["unfinished_undo_id"] == undo["journal_id"]
+    mover.library.face_person[first] = target
+    mover.library.face_person[second] = target
+    again = mover.back(move)
+    assert (again["outcome"], ids(again["returned"]), again["resumes"]) == ("completed", [second], [undo["journal_id"]])
+    assert reasons(again["skipped"]) == {first: "already_restored"}
+    assert mover.owner(first) == target
+
+
+def test_an_undo_whose_source_is_gone_recreates_nothing(mover: Mover) -> None:
+    source, target = mover.people_of_size(2)
+    move = mover.move(source, mover.faces[source][:1], target)
+    mover.delete_by_hand(source)
+    refused = mover.post_back(move)
+    assert refused.status_code == 409
+    assert "not recreated" in refused.json()["detail"]
+    assert mover.created() == []
+
+
+def test_an_undo_after_the_target_was_merged_away_skips_every_face(mover: Mover) -> None:
+    source, target, holder = mover.people_of_size(3)
+    faces = mover.faces[source][:2]
+    move = mover.move(source, faces, target)
+    mover.anchor = holder
+    assert mover.run([target])["outcome"] == "completed"
+    written = len(mover.face_writes())
+    undo = mover.back(move)
+    assert set(reasons(undo["skipped"]).values()) == {"moved_since"}
+    assert (undo["outcome"], undo["returned"]) == ("partial", [])
+    assert len(mover.face_writes()) == written
+    assert {mover.owner(face) for face in faces} == {holder}
+
+
+def test_an_undo_after_the_target_was_deleted_skips_every_face(mover: Mover) -> None:
+    source, target = mover.people_of_size(2)
+    faces = mover.faces[source][:2]
+    move = mover.move(source, faces, target)
+    mover.stub.requests.clear()
+    mover.delete_by_hand(target)
+    undo = mover.back(move)
+    assert set(reasons(undo["skipped"]).values()) == {"target_gone"}
+    assert mover.face_writes() == []
+
+
+@pytest.mark.parametrize("first_cover", [True, False])
+def test_the_cover_is_put_back_only_where_the_move_took_it(mover: Mover, first_cover: bool) -> None:
+    source, target = mover.people_of_size(2)
+    cover = mover.faces[source][0]
+    face = cover if first_cover else mover.faces[source][1]
+    move = mover.move(source, [face], target)
+    assert (mover.library.people[source].feature_face_id != cover) is first_cover
+    undo = mover.back(move)
+    assert undo["cover"] == ("restored" if first_cover else "unchanged")
+    assert mover.library.people[source].feature_face_id == cover
+    assert len(mover.writes_of("PATCH")) == int(first_cover)
+
+
+def test_person_update_is_asked_for_only_to_put_a_cover_back(tmp_path: Path, corpus: Corpus) -> None:
+    mover = Mover(tmp_path, corpus, permissions=[name for name in UNDO_KEYS if name != "person.update"])
+    source, target = mover.people_of_size(2)
+    cover, other = mover.faces[source][:2]
+    assert mover.back(mover.move(source, [other], target))["outcome"] == "completed"
+    refused = mover.post_back(mover.move(source, [cover], target))
+    assert refused.status_code == 403
+    assert "person.update" in refused.json()["detail"]
+
+
+def test_a_cover_that_failed_is_made_again(mover: Mover) -> None:
+    source, target = mover.people_of_size(2)
+    cover = mover.faces[source][0]
+    move = mover.move(source, [cover], target)
+    mover.stub.person_fail_methods = {"PATCH"}
+    undo = mover.back(move)
+    assert (undo["outcome"], undo["cover"]) == ("partial", "failed")
+    mover.stub.person_fail_methods = set()
+    again = mover.back(move)
+    assert (again["outcome"], again["cover"], again["returned"]) == ("completed", "restored", [])
+    assert mover.library.people[source].feature_face_id == cover
+    assert mover.post_back(move).status_code == 409
+
+
+def killed(mover: Mover, post: Callable[[], httpx.Response], kind: str, match: Match, *, landed: bool) -> Doc:
+    """A run whose process ends at the matching request, before or after Immich applied it, and the app restarted."""
+
+    def die(request: httpx.Request) -> None:
+        if match(request):
+            raise SystemExit
+
+    mover.stub.before = None if landed else die
+    mover.stub.after = (lambda request, _response: die(request)) if landed else None
+    run_id = post().json()["run_id"]
+    deadline = time.monotonic() + 20
+    while any(thread.name == f"{kind}-{run_id}" for thread in threading.enumerate()):
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    mover.stub.before = mover.stub.after = None
+    mover.client, mover.workbench = make_app(mover.tmp_path, mover.stub)
+    document = mover.client.get(f"/api/merge/{run_id}").json()
+    assert document["outcome"] == "interrupted"
+    return document
+
+
+def writes(request: httpx.Request) -> bool:
+    return request.method in ("POST", "PUT", "PATCH") and request.url.path.startswith(("/api/people", "/api/faces"))
+
+
+@pytest.mark.parametrize("landed", [True, False])
+@pytest.mark.parametrize("number", [1, 2, 3])
+def test_a_move_cut_off_at_any_write_is_swept_and_undone(mover: Mover, number: int, landed: bool) -> None:
+    source = mover.people_of_size(1)[0]
+    faces = mover.faces[source][:2]
+    people = set(mover.library.people)
+    move = killed(
+        mover,
+        lambda: mover.post_move(source, faces, new="Cut Off"),
+        "face_move",
+        nth(writes, number),
+        landed=landed,
+    )
+    if number == 1:
+        assert move["target_id"] is None
+        assert ids(move["unsent"]) == faces
+        assert mover.post_back(move).status_code == 409
+        assert len(set(mover.library.people) - people) == int(landed)
+        return
+    assert move["target_id"] in mover.library.people
+    assert ids(move["in_flight"]) == faces
+    on_target = [face for face in faces if mover.owner(face) == move["target_id"]]
+    assert len(on_target) == number - 2 + int(landed)
+    if on_target:
+        undo = mover.back(move)
+        assert ids(undo["returned"]) == on_target
+    else:
+        undo = mover.back(move)
+        assert undo["returned"] == []
+    assert {mover.owner(face) for face in faces} == {source}
+    assert mover.post_back(move).status_code == 409
+
+
+@pytest.mark.parametrize("landed", [True, False])
+@pytest.mark.parametrize("number", [1, 2, 3])
+def test_an_undo_cut_off_at_any_write_is_swept_and_run_again(mover: Mover, number: int, landed: bool) -> None:
+    source, target = mover.people_of_size(2)
+    cover, other = mover.faces[source][:2]
+    move = mover.move(source, [cover, other], target)
+    killed(mover, lambda: mover.post_back(move), "face_move_undo", nth(writes, number), landed=landed)
+    again = mover.post_back(move)
+    assert again.status_code == 202, again.text
+    assert wait_done(mover.client, again.json()["run_id"])["outcome"] == "completed"
+    assert (mover.owner(cover), mover.owner(other)) == (source, source)
+    assert mover.library.people[source].feature_face_id == cover
+    assert mover.post_back(move).status_code == 409
+
+
+def test_a_face_found_back_after_a_cut_off_undo_is_never_taken_again(mover: Mover) -> None:
+    source, target = mover.people_of_size(2)
+    faces = mover.faces[source][1:3]
+    move = mover.move(source, faces, target)
+    killed(mover, lambda: mover.post_back(move), "face_move_undo", nth(writes, 1), landed=True)
+    mover.library.face_person[faces[1]] = source
+    undo = mover.back(move)
+    assert (undo["returned"], sorted(undo["returned_before"]), undo["remaining"]) == ([], sorted(faces), 0)
+    mover.library.face_person[faces[0]] = target
+    assert mover.post_back(move).status_code == 409
+
+
+def test_a_later_move_claims_a_face_until_it_is_undone(mover: Mover) -> None:
+    first, second, third = mover.people_of_size(3)
+    face = mover.faces[first][1]
+    older = mover.move(first, [face], second)
+    newer = mover.move(second, [face], third)
+    mover.library.face_person[face] = second
+    skipped = mover.back(older)
+    assert reasons(skipped["skipped"]) == {face: "moved_since"}
+    mover.library.face_person[face] = third
+    assert mover.back(newer)["outcome"] == "completed"
+    assert mover.back(older)["outcome"] == "completed"
+    assert mover.owner(face) == first
+
+
+@pytest.mark.parametrize("to_the_target", [True, False])
+def test_an_unconfirmed_later_write_claims_only_where_it_was_to_go_to_the_target(
+    mover: Mover, to_the_target: bool
+) -> None:
+    first, second, third, fourth = mover.people_of_size(4)
+    face = mover.faces[first][1]
+    older = mover.move(first, [face], second)
+    if to_the_target:
+        # The face leaves the target by hand, and a later move back to it is cut off with its write applied.
+        mover.library.face_person[face] = third
+        killed(mover, lambda: mover.post_move(third, [face], second), "face_move", nth(writes, 1), landed=True)
+    else:
+        killed(mover, lambda: mover.post_move(second, [face], fourth), "face_move", nth(writes, 1), landed=False)
+    assert mover.owner(face) == second
+    undo = mover.back(older)
+    if to_the_target:
+        assert reasons(undo["skipped"]) == {face: "moved_since"}
+        assert mover.owner(face) == second
+    else:
+        assert ids(undo["returned"]) == [face]
+        assert mover.owner(face) == first
+
+
+def test_a_later_merge_claims_a_face_until_it_is_undone(mover: Mover) -> None:
+    first, second, third = mover.people_of_size(3)
+    face = mover.faces[first][1]
+    move = mover.move(first, [face], second)
+    mover.library.face_person[face] = third
+    mover.anchor = second
+    merge = mover.run([third])
+    assert reasons(mover.back(move)["skipped"]) == {face: "moved_since"}
+    assert mover.undo(merge)["outcome"] == "completed"
+    assert mover.owner(face) not in (first, second)
+
+
+@pytest.mark.parametrize("undone", [False, True])
+def test_the_undo_of_a_merge_leaves_a_face_a_later_move_put_on_the_anchor(mover: Mover, undone: bool) -> None:
+    anchor, source, other = mover.people_of_size(3)
+    mover.anchor = anchor
+    face = mover.faces[source][0]
+    merge = mover.run([source])
+    out = mover.move(anchor, [face], other)
+    back = mover.move(other, [face], anchor)
+    if undone:
+        assert mover.back(back)["outcome"] == "completed"
+        assert mover.back(out)["outcome"] == "completed"
+    document = mover.undo(merge)
+    restored = {item for entry in document["restored"] for item in entry["face_ids"]}
+    assert (face in restored) is undone
+    if not undone:
+        assert {"id": face, "kind": "face", "person_id": source, "reason": "moved_since"} in document["skipped"]
+        assert mover.owner(face) == anchor
+
+
+def test_the_undo_of_a_merge_skips_a_face_a_later_move_took_off_the_anchor(mover: Mover) -> None:
+    anchor, source, other = mover.people_of_size(3)
+    mover.anchor = anchor
+    face = mover.faces[source][0]
+    merge = mover.run([source])
+    mover.move(anchor, [face], other)
+    document = mover.undo(merge)
+    assert {"id": face, "kind": "face", "person_id": source, "reason": "moved_since"} in document["skipped"]
+    assert mover.owner(face) == other
+
+
+def test_a_person_a_move_made_is_not_taken_for_a_lost_create(mover: Mover, monkeypatch: pytest.MonkeyPatch) -> None:
+    anchor, source, other = mover.people_of_size(3)
+    mover.anchor = anchor
+    person = mover.library.people[source]
+    person.name, person.is_hidden, person.is_favorite, person.color, person.birth_date = None, False, False, None, None
+    merge = mover.run([source])
+    original = ImmichClient.create_person
+
+    def lost(self: ImmichClient, fields: dict[str, Any]) -> str:
+        raise ImmichError("no answer")
+
+    monkeypatch.setattr(ImmichClient, "create_person", lost)
+    assert mover.undo(merge)["outcome"] == "failed"
+    monkeypatch.setattr(ImmichClient, "create_person", original)
+    made = mover.move(other, mover.faces[other][1:2], new=None)
+    mover.back(made)
+    document = mover.undo(merge)
+    assert document["outcome"] == "completed"
+    assert document["restored"][0]["new_id"] != made["target_id"]
+
+
+def test_the_undo_of_a_merge_leaves_a_face_an_unconfirmed_move_put_on_the_anchor(mover: Mover) -> None:
+    anchor, source, other = mover.people_of_size(3)
+    mover.anchor = anchor
+    face = mover.faces[source][0]
+    merge = mover.run([source])
+    mover.move(anchor, [face], other)
+    killed(mover, lambda: mover.post_move(other, [face], anchor), "face_move", nth(writes, 1), landed=True)
+    document = mover.undo(merge)
+    assert {"id": face, "kind": "face", "person_id": source, "reason": "moved_since"} in document["skipped"]
+    assert mover.owner(face) == anchor

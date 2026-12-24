@@ -63,7 +63,7 @@ PERMISSION_GROUPS: tuple[tuple[str, str, tuple[str, ...], tuple[StepId, ...], tu
         ("face.update",),
         ("people",),
         (),
-        "Without it loose faces are view-only, and an undo is refused.",
+        "Without it loose faces are view-only, and an undo is refused. So is a face move.",
     ),
     (
         "permissions_undo",

@@ -513,6 +513,8 @@ describe("activeRunName", () => {
     const run = (fields: object) => fields as ActiveRun;
     expect(activeRunName(run({ run_id: "1", kind: "merge" }))).toBe("A workbench merge");
     expect(activeRunName(run({ run_id: "2", kind: "merge_undo" }))).toBe("A merge undo run");
+    expect(activeRunName(run({ run_id: "4", kind: "face_move" }))).toBe("A face move");
+    expect(activeRunName(run({ run_id: "5", kind: "face_move_undo" }))).toBe("A face move undo");
     expect(activeRunName(run({ run_id: "3", kind: "apply" }))).toBe("An Orientation tab apply run");
     expect(activeRunName(run({ run_id: null, kind: "detection", work: "face detection request" }))).toBe("A face detection request");
   });

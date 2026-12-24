@@ -21,6 +21,7 @@ Find and merge similar people in Immich using face-embedding distance.
   - Opens on a Pipeline page with a setup check, Immich's job queues, and each step's outstanding work. The workbench is at `#/workbench`.
   - Documents the HTTP API for scripts in `openapi.json`, with one full pass in the README. `GET /api/status` answers `api_version`, which rises when the API changes.
   - Ranks a person's faces by how unlike the rest each is, and stores the ones you confirm, over the HTTP API. No page shows them yet.
+  - Moves faces from one person to another or to a new person, with undo, over the HTTP API. Undoing a merge leaves a face that a later move put on the same person.
 
 - Version 0.2:
   - Supports Immich 4.0.0 only, and drops support for Immich 3.x.

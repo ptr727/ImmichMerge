@@ -1,4 +1,4 @@
-"""Merging people and loose faces for real, undoing the merge through the app's own run, and reading Immich's database.
+"""Merging people and moving faces for real, undoing each through the app's own run, and reading Immich's database.
 
 The test changes the library, so like the other write tests it runs after the read-only ones.
 It puts the anchor's name and birth date back before it ends.
@@ -14,7 +14,8 @@ from conftest import Tier2, finished
 
 from immich_merge import state
 from immich_merge.immich_client import ImmichClient, ImmichError
-from immich_merge.merge import MergeEnvironment, MergeManager
+from immich_merge.merge import MergeEnvironment, MergeManager, RunManager
+from immich_merge.moves import MOVE, MOVE_UNDO, MoveManager, NewPerson
 from immich_merge.undo import HOLDING_NAME, UNDO_KIND, UndoManager
 from immich_merge.workbench import Workbench
 
@@ -254,3 +255,47 @@ def test_an_undo_cut_off_twice_is_resumed_onto_the_people_it_already_recreated(
     assert person_rows(db, [anchor])[anchor] == anchor_before
     assert unassigned(db, loose) == len(loose)
     assert state.undo_state(tmp_path, merge_id) == state.UndoState(last["journal_id"], None)
+
+
+def test_a_real_face_move_and_its_undo_put_faces_and_cover_back(
+    db: psycopg.Connection[Any], tier2: Tier2, tmp_path: Path, workbench: Workbench, client: ImmichClient
+) -> None:
+    """A move to an existing person and one to a new person, each moving the source's cover face, then each undone."""
+    anchor = next(identity["person_id"] for identity in tier2.identities.values() if identity["person_id"] is not None)
+    taken = spare_faces(db, {anchor}, 5)
+    source, target = make_source(db, client, taken[:3]), make_source(db, client, taken[3:])
+    workbench.refresh()
+    permissions = tier2.key_permissions
+    environment = MergeEnvironment(
+        config_dir=tmp_path,
+        settings=lambda: (False, 50),
+        permissions=lambda: permissions,
+        live_executor=lambda: ImmichClient(tier2.url, tier2.api_key),
+        server_version=client.server_version_or_none,
+        allow_untested_version=False,
+    )
+    runs = RunManager(tmp_path, [MOVE, MOVE_UNDO])
+    moves = MoveManager(workbench, environment, runs)
+    before = person_rows(db, [source, target])
+    faces_before = {person: faces_of(db, person) for person in (source, target)}
+    chosen = taken[:2]
+    for new_person in (None, NewPerson("Tier2 Moved")):
+        move = finished(runs.get, moves.start(source, chosen, None if new_person else target, new_person)["run_id"])
+        assert move["outcome"] == "completed", move
+        moved_to = move["target_id"]
+        assert faces_of(db, moved_to) >= set(chosen)
+        assert faces_of(db, source) == faces_before[source] - set(chosen)
+        assert person_rows(db, [source])[source][5] != before[source][5]
+        if new_person:
+            assert person_rows(db, [moved_to])[moved_to][0] == "Tier2 Moved"
+        undo = finished(runs.get, moves.undo(str(move["journal_id"]))["run_id"])
+        assert (undo["outcome"], undo["cover"], undo["remaining"]) == ("completed", "restored", 0), undo
+        assert faces_of(db, source) == faces_before[source]
+        assert person_rows(db, [source])[source][5] == before[source][5], undo
+        assert state.move_undo_state(tmp_path, move["journal_id"]).finished == undo["journal_id"]
+        if new_person:
+            assert undo["target_emptied"] is True
+            assert faces_of(db, moved_to) == set()
+            client.delete_person(moved_to)
+        else:
+            assert faces_of(db, target) == faces_before[target]

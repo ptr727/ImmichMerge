@@ -153,6 +153,7 @@ class Run(ABC):
     """
 
     kind: ClassVar[str]
+    noun: ClassVar[str] = ""
 
     def __init__(self, *, journal_id: int, started_at: str, mode: Mode, config_dir: Path) -> None:
         self.journal_id = journal_id
@@ -451,6 +452,33 @@ class JournaledRun(Run):
             sent.append(face)
         return FaceSend(sent, send_error, hard)
 
+    def _set_feature_face(
+        self, update: Callable[[str, dict[str, Any]], object], person_id: str, face_id: str, asset_id: str
+    ) -> str:
+        """Set a person's cover and verify it, and settle the write at once; the status is `restored` or `failed`.
+
+        A 5xx or a transport error leaves the re-read to decide.
+        """
+        item = {"id": person_id, "kind": "feature_face", "action": "update"}
+        refused = False
+        lead = "verification failed"
+        try:
+            self._write_once(item, lambda: update(person_id, {"featureFaceAssetId": asset_id}))
+        except ImmichError as error:
+            refused = error.refused
+            lead = failure_text(error)
+        status = "restored"
+        if refused:
+            self._failed_with(person_id, "feature_face", lead)
+            status = "failed"
+        elif self._mode == "live":
+            person = self._workbench.merge_view([person_id], []).people.get(person_id)
+            if person is None or person.feature_face_id != face_id:
+                self._failed_with(person_id, "feature_face", f"{lead}: the feature face is not the recorded one")
+                status = "failed"
+        self._land_saved()
+        return status
+
     def _move_verified(self, move: FaceMove, group: list[str]) -> set[str]:
         """Send the faces of a group that a re-read shows on the source now, and verify each landed on the target.
 
@@ -506,6 +534,11 @@ class JournaledRun(Run):
         if rest:
             landed |= self._move_verified(move, rest)
         return landed
+
+
+def failure_text(error: ImmichError) -> str:
+    """How a failed write reads: Immich's own refusal, or `unverified` where the call may still have landed."""
+    return str(error) if error.refused else f"unverified: {error}"
 
 
 def held_document(kind: str, work: str, mode: Mode, started_at: str) -> dict[str, Any]:
@@ -1102,10 +1135,11 @@ def start_journal(
     results: dict[str, Any],
     kind: str,
     decisions: Sequence[state.Decision],
+    unconfirmed: Sequence[str] = (),
 ) -> tuple[int, str]:
     """Journal a run and the decisions that started it, and close its executor where they cannot be written."""
     try:
-        return state.start_merge(config_dir, anchor_id, payload, mode, results, kind, decisions)
+        return state.start_merge(config_dir, anchor_id, payload, mode, results, kind, decisions, unconfirmed)
     except BaseException:
         executor.close()
         raise
@@ -1184,7 +1218,8 @@ class RunManager:
         """Refuse with 409 while a run is active or the slot is held; the caller holds the lock."""
         active = self._current
         if active is not None and active.running:
-            raise RunRefused(409, f"{_article(active.kind)} {active.kind} run is active")
+            noun = active.noun or active.kind
+            raise RunRefused(409, f"{_article(noun)} {noun} run is active")
         if self._held is not None:
             work = self._held["work"]
             raise RunRefused(409, f"{_article(work)} {work} is active")
@@ -1365,10 +1400,10 @@ class MergeManager:
             "anchor_id": anchor,
             "anchor_name": anchor_person.name,
             "payload_version": PAYLOAD_VERSION,
-            "anchor": _person_record(anchor_person),
+            "anchor": person_record(anchor_person),
             "assignment_generation": view.assignment_generation,
             "mode": mode,
-            "people": [{**_person_record(person), "face_ids": list(person.face_ids)} for person in eligible_people],
+            "people": [{**person_record(person), "face_ids": list(person.face_ids)} for person in eligible_people],
             "faces": [{"id": face.id, "asset_id": face.asset_id} for face in eligible_faces],
             "not_attempted": skipped,
             **({} if update is None else {"anchor_update": update.as_json()}),
@@ -1432,7 +1467,7 @@ def _anchor_update(name: str | None, hide: bool) -> AnchorUpdate | None:
     return AnchorUpdate(cleaned, hide) if cleaned or hide else None
 
 
-def _person_record(person: MergePerson) -> dict[str, Any]:
+def person_record(person: MergePerson) -> dict[str, Any]:
     """The fields of a person that a journal records, which an undo needs to recreate the person."""
     return {
         "id": person.id,

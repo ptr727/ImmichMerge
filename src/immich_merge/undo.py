@@ -36,6 +36,7 @@ from immich_merge.merge import (
     RunManager,
     RunRefused,
     UndoExecutor,
+    failure_text,
     start_journal,
 )
 from immich_merge.workbench import MergeFace, MergePerson, MergeView, Workbench
@@ -436,6 +437,31 @@ def _still_unsure(
     return tuple(group for group in groups if group)
 
 
+def claimed_after(config_dir: Path, move_id: int, target_id: str) -> set[str]:
+    """The faces that live merges and face moves begun after a move claim against its undo.
+
+    A face a later run recorded as moved is claimed, wherever it went.
+    One whose write that run cannot vouch for is claimed only where it was to go to this move's target.
+    Elsewhere it did not land, since the undo takes a face only while it is on that target.
+    A claim ends once the later run's own undo returned the face, or, for a merge, once its undo ended.
+    """
+    claimed: set[str] = set()
+    for move in state.later_moves(config_dir, move_id):
+        moved, uncertain = state.move_faces(move.results)
+        claimed |= (moved | uncertain if move.target_id == target_id else moved) - move.returned
+    for merge in state.later_merges(config_dir, move_id, ""):
+        if state.undo_state(config_dir, merge.journal_id).finished is not None:
+            continue
+        merged = {entry["id"] for entry in merge.results.get("merged", [])}
+        ids = merged | _reached(merge.results) if merge.anchor_id == target_id else merged
+        returned: set[str] = set()
+        for row in state.live_undo_rows(config_dir, merge.journal_id):
+            returned.update(*(entry["face_ids"] for entry in row.results.get("restored", [])))
+            returned.update(row.results.get("holding", {}).get("face_ids", []))
+        claimed |= _faces_of(merge.payload, merge.anchor_id, ids) - returned
+    return claimed
+
+
 def newest_person(people: Iterable[PersonRecord]) -> str | None:
     """When Immich made its newest person, by its database's clock, or None where no person has a date."""
     newest = max((person.created_at for person in people if person.created_at is not None), default=None)
@@ -460,7 +486,8 @@ def resolve_lost(
     A person it left holds no face, since faces follow only an answered create.
     Immich also made it after the run read its newest person.
     None in `created` or `listed` is taken for it.
-    `created` holds the people that the undo runs of every merge restored, and no run of this merge learned its id.
+    `created` holds the people that face moves created and the undo runs of every merge restored.
+    No run of this merge learned the id of such a person.
     `listed` holds the people a later merge lists with a face.
     Such a person can be it, given a face since, or can be somebody else, and nothing tells the two apart.
     The undo of that later merge restores the person under its own id, so it can be in `created` as well.
@@ -565,17 +592,33 @@ def _took(results: dict[str, Any], reached_since: Collection[str], standing: Col
     return (merged | (_reached(results) - set(reached_since))) - set(standing)
 
 
-def _claimed(anchor: MergePerson, later: Sequence[state.LaterMerge], people: Mapping[str, MergePerson]) -> set[str]:
-    """The faces that newer merges into the anchor took and still claim, which are theirs to return.
+def _moved_onto(anchor_id: str, moves: Iterable[state.LaterMove], after: int = 0) -> set[str]:
+    """The faces that face moves begun after the run `after` put on the anchor, and have not returned."""
+    onto: set[str] = set()
+    for move in moves:
+        if move.journal_id > after and move.target_id == anchor_id:
+            moved, uncertain = state.move_faces(move.results)
+            onto |= (moved | uncertain) - move.returned
+    return onto
 
-    A claim ends with that merge's undo, and it says nothing about what the older merge took or already returned.
+
+def _claimed(
+    anchor: MergePerson,
+    later: Sequence[state.LaterMerge],
+    people: Mapping[str, MergePerson],
+    moves: Sequence[state.LaterMove] = (),
+) -> set[str]:
+    """The faces that newer merges and face moves put on the anchor and still claim, which are theirs to return.
+
+    A claim ends with that run's undo, and it says nothing about what the older merge took or already returned.
     """
-    faces: set[str] = set()
+    faces = _moved_onto(anchor.id, moves)
     reached_since: set[str] = set()
     for merge in reversed(later):
         if merge.anchor_id == anchor.id and not merge.undone:
             standing = _standing(merge.payload, people, anchor.face_ids)
-            took = _took(merge.results, reached_since, standing) | merge.returned
+            since = reached_since | _moved_onto(anchor.id, moves, merge.journal_id)
+            took = _took(merge.results, since, standing) | merge.returned
             faces |= _faces_of(merge.payload, anchor.id, took)
         reached_since |= _reach_of(anchor.id, merge)
     return faces
@@ -630,13 +673,14 @@ def classify(
     anchor_id: str,
     earlier: Earlier | None = None,
     later: Sequence[state.LaterMerge] = (),
+    moves: Sequence[state.LaterMove] = (),
 ) -> UndoPlan:
     """Classify what a merge did against a fresh re-read of Immich's assignments.
 
     A person or a face is returned only where the answer to each of three questions is yes.
     Did this merge take it (`_took`)? Everything it did not take is skipped as `not_merged`.
     Is it still to be returned, the `earlier` runs of this undo not having done so (`read_earlier`)?
-    Is it free of any claim of a newer merge into the anchor (`_claimed`)?
+    Is it free of any claim of a newer merge or face move onto the anchor (`_claimed`)?
     A loose face not recorded as merged, and unassigned now, was never assigned by the merge, so it is `not_merged`.
     Of the faces of a person that was taken, a face is restored only when the re-read shows it on the anchor now.
     Every other face is skipped with the reason the re-read gives.
@@ -668,8 +712,8 @@ def classify(
     if anchor is None:
         raise RunRefused(409, "The anchor person no longer exists in Immich, so nothing can be moved back from it")
     on_anchor = set(anchor.face_ids)
-    claimed = _claimed(anchor, later, view.people)
-    reached_since = set[str]().union(*(_reach_of(anchor_id, merge) for merge in later))
+    claimed = _claimed(anchor, later, view.people, moves)
+    reached_since = _moved_onto(anchor_id, moves).union(*(_reach_of(anchor_id, merge) for merge in later))
     took = _took(results, reached_since, _standing(payload, view.people, on_anchor))
     took |= {old_id for old_id, prior in earlier.people.items() if prior.landed or old_id in view.people}
 
@@ -949,14 +993,9 @@ def _initial_results(plan: UndoPlan) -> dict[str, Any]:
     return {**document, "in_flight": []}
 
 
-def _failure_text(error: ImmichError) -> str:
-    """How a failed write reads: Immich's own refusal, or `unverified` where the call may still have landed."""
-    return str(error) if error.refused else f"unverified: {error}"
-
-
 def _may_exist(error: ImmichError, label: str) -> str:
     """The failure text of a create, which says where a 5xx or a transport error may have left a person Immich holds."""
-    text = _failure_text(error)
+    text = failure_text(error)
     return text if error.refused else f"{text}. {label} may have been created in Immich; delete it there if it exists"
 
 
@@ -1218,7 +1257,9 @@ class UndoRun(JournaledRun):
             return "unchanged"
         if cover != (before.feature_face_id or entry["cover"]):
             return "changed_since"
-        return self._set_feature_face(before.id, person.feature_face_id, person.feature_face_asset_id)
+        return self._set_feature_face(
+            self._executor.update_person, before.id, person.feature_face_id, person.feature_face_asset_id
+        )
 
     def _remove_if_empty(self, person: PersonPlan, entry: dict[str, Any], reason: str) -> None:
         """Delete a recreated person that no face landed on, where nothing is in flight that may have landed one.
@@ -1238,7 +1279,7 @@ class UndoRun(JournaledRun):
             removed = not error.refused and new_id not in self._workbench.merge_view([new_id], []).people
             if not removed:
                 self._failed_with(
-                    new_id, "person", f"The person was created empty and not removed: {_failure_text(error)}"
+                    new_id, "person", f"The person was created empty and not removed: {failure_text(error)}"
                 )
         if removed:
             with self._lock:
@@ -1303,35 +1344,12 @@ class UndoRun(JournaledRun):
         elif person.feature_face_asset_id is None:
             status = "not_recorded"
         else:
-            status = self._set_feature_face(new_id, person.feature_face_id, person.feature_face_asset_id)
+            status = self._set_feature_face(
+                self._executor.update_person, new_id, person.feature_face_id, person.feature_face_asset_id
+            )
         with self._lock:
             entry["feature_face"] = status
         self._land_saved()
-
-    def _set_feature_face(self, person_id: str, face_id: str, asset_id: str) -> str:
-        """Set a person's cover and verify it, and settle the write at once; the status is `restored` or `failed`.
-
-        A 5xx or a transport error leaves the re-read to decide.
-        """
-        item = {"id": person_id, "kind": "feature_face", "action": "update"}
-        refused = False
-        lead = "verification failed"
-        try:
-            self._write_once(item, lambda: self._executor.update_person(person_id, {"featureFaceAssetId": asset_id}))
-        except ImmichError as error:
-            refused = error.refused
-            lead = _failure_text(error)
-        status = "restored"
-        if refused:
-            self._failed_with(person_id, "feature_face", lead)
-            status = "failed"
-        elif self._mode == "live":
-            person = self._workbench.merge_view([person_id], []).people.get(person_id)
-            if person is None or person.feature_face_id != face_id:
-                self._failed_with(person_id, "feature_face", f"{lead}: the feature face is not the recorded one")
-                status = "failed"
-        self._land_saved()
-        return status
 
     def _release_loose(self) -> None:
         if not self._plan.loose and self._plan.holding_id is None:
@@ -1410,7 +1428,7 @@ class UndoRun(JournaledRun):
         try:
             self._write_once(item, lambda: self._executor.delete_person(holding_id))
         except ImmichError as error:
-            lead = _failure_text(error)
+            lead = failure_text(error)
             if error.refused:
                 self._failed_with(holding_id, "holding", f"The holding person was not deleted: {error}")
                 with self._lock:
@@ -1514,7 +1532,7 @@ class UndoRun(JournaledRun):
             return "not_restored"
         if face == anchor.feature_face_id:
             return "unchanged"
-        return self._set_feature_face(self._anchor_id, face, asset)
+        return self._set_feature_face(self._executor.update_person, self._anchor_id, face, asset)
 
     def _clear_fields(self, changes: dict[str, Any], statuses: dict[str, str]) -> tuple[str, str, str]:
         """Clear the anchor's name or birth date and unhide it, in one write, and verify it by a re-read.
@@ -1527,7 +1545,7 @@ class UndoRun(JournaledRun):
             self._write_once(item, lambda: self._executor.update_person(self._anchor_id, changes))
         except ImmichError as error:
             if error.refused:
-                self._failed_with(self._anchor_id, "anchor", _failure_text(error))
+                self._failed_with(self._anchor_id, "anchor", failure_text(error))
                 return _changed(changes, statuses, "failed")
             unknown = f"unverified: {error}"
         if self._mode == "live":
@@ -1665,12 +1683,13 @@ class UndoManager:
         people = self._workbench.every_person()
         later = state.later_merges(config_dir, merge_id, anchor_id)
         earlier = read_earlier(state.live_undo_rows(config_dir, merge_id), later)
-        created = state.undo_created(config_dir)
+        created = state.undo_created(config_dir) | state.move_created(config_dir)
         listed = {
             person["id"] for merge in later for person in merge.payload.get("people", []) if person.get("face_ids")
         }
         earlier = resolve_lost(earlier, payload, anchor_id, people, self._workbench, created, listed)
-        plan = classify(merge_id, payload, row["results"], self._workbench, anchor_id, earlier, later)
+        moves = state.later_moves(config_dir, merge_id)
+        plan = classify(merge_id, payload, row["results"], self._workbench, anchor_id, earlier, later, moves)
         plan = replace(plan, newest_person=newest_person(people))
         started = state.now()
         executor: UndoExecutor = self._env.live_executor() if mode == "live" else DryRunUndoExecutor()
