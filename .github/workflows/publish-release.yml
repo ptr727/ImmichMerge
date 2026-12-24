@@ -52,7 +52,6 @@ jobs:
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
-  # The pull request gate skips these suites when its path filter matches nothing, so a publish runs them unfiltered (D1.2).
   frontend:
     name: Frontend tests job
     needs: [plan]
