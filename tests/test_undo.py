@@ -2355,6 +2355,75 @@ def test_a_person_another_merges_undo_made_is_not_taken_for_a_lost_create(undoer
     assert set(library.people) == set(undoer.people) - {first, second} | {new_id, theirs}
 
 
+@pytest.mark.parametrize("name", ["Same Name", None])
+@pytest.mark.parametrize("begun", [True, False])
+@pytest.mark.parametrize("landed", [True, False])
+def test_a_person_a_later_merge_emptied_is_not_taken_for_a_lost_create(
+    undoer: Undoer, name: str | None, begun: bool, landed: bool
+) -> None:
+    """Two people of one name may be left, and no face goes to somebody else."""
+    first, second = alike(undoer, name)
+    merge = undoer.run([first])
+    known = set(undoer.library.people)
+    killed(undoer, merge, creates_person, landed=landed)
+    fits = made_since(undoer, known)[0] if landed else twin(undoer, second)
+    face = undoer.faces[second][0]
+    put(undoer, face, fits)
+    undoer.faces[fits] = [face]
+    later = moved_not_deleted(undoer, [fits], fits)
+    if begun:
+        killed(undoer, later, moves_face, landed=False)
+    document = undoer.undo(merge)
+    new_id = document["restored"][0]["new_id"]
+    assert new_id != fits and set(undoer.faces_of(new_id)) == set(undoer.faces[first])
+    assert undoer.undo(later)["outcome"] == "completed"
+    assert undoer.faces_of(fits) == [face]
+
+
+def test_a_lost_create_that_a_later_merge_listed_is_refused_while_it_holds_a_face_put_there_by_hand(
+    undoer: Undoer,
+) -> None:
+    merge, [source] = undoer.merged(1, 0)
+    known = set(undoer.library.people)
+    killed(undoer, merge, creates_person, landed=True)
+    [landed] = made_since(undoer, known)
+    put(undoer, undoer.faces[source][0], landed)
+    refused_merge(undoer, [landed], landed)
+    refused = undoer.post_undo(merge)
+    assert refused.status_code == 409 and landed in refused.json()["detail"]
+    assert made_since(undoer, known) == [landed]
+
+
+def test_a_lost_create_that_a_later_merge_listed_empty_is_still_taken(undoer: Undoer) -> None:
+    merge, [source] = undoer.merged(1, 0)
+    known = set(undoer.library.people)
+    killed(undoer, merge, creates_person, landed=True)
+    [landed] = made_since(undoer, known)
+    refused_merge(undoer, [landed], landed)
+    assert undoer.undo(merge)["outcome"] == "completed"
+    assert made_since(undoer, known) == [landed]
+    assert set(undoer.faces_of(landed)) == set(undoer.faces[source])
+
+
+def test_the_undos_of_later_merges_are_read_from_the_journal_once(
+    undoer: Undoer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sources = undoer.rich_sources(3)
+    merge, *others = [undoer.run([source]) for source in sources]
+    undoer.undo(others[0])
+    opened: list[Path] = []
+    real = state.open_state
+
+    def counted(config_dir: Path) -> sqlite3.Connection:
+        opened.append(config_dir)
+        return real(config_dir)
+
+    monkeypatch.setattr(state, "open_state", counted)
+    later = state.later_merges(undoer.tmp_path / "cfg", merge["journal_id"], undoer.anchor)
+    assert [(item.undone, item.returned) for item in later] == [(True, {sources[1]}), (False, set())]
+    assert len(opened) == 2
+
+
 def test_a_lost_create_that_immich_cleaned_up_is_made_again(undoer: Undoer) -> None:
     library = undoer.library
     merge, sources = undoer.merged(1, 0)

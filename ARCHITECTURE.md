@@ -1894,6 +1894,8 @@ Such a person is listed as `already_restored`.
   A crash, a 5xx answer, or a transport error can leave a person whose id is unknown.
   Faces move only after the answer, so such a person holds no face, and it was made after the run's `newest_person`.
   The resume looks among the people made since then that no undo run, of this merge or another, has journaled.
+  It also leaves out a person that a later merge lists with a face, since that one can be somebody else.
+  Where it was the lost one after all, two people of one name are left, and the user can merge them.
   It takes the one that holds no face and has every field the create sent.
   With no match the create never landed, or Immich deleted the empty person since, and the person is created.
   Merged people with equal fields send equal creates, so several people can match, and none is taken twice.
