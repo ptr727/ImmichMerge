@@ -959,8 +959,8 @@ That package bundles FFmpeg libraries under the LGPL, and carries the license te
 
 [actionlint-link]: https://github.com/rhysd/actionlint
 [claude-code-link]: https://claude.com/claude-code
-[coderabbit-link]: https://www.coderabbit.ai/
 [codecov-link]: https://about.codecov.io/
+[coderabbit-link]: https://www.coderabbit.ai/
 [cspell-link]: https://cspell.org
 [dependabot-link]: https://github.com/dependabot
 [docker-link]: https://www.docker.com/

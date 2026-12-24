@@ -60,7 +60,7 @@ A green build is necessary, and it is not by itself enough.
 ### Guidance for AI Agents Writing a Pull Request
 
 - **Say that an agent wrote it.** Name the agent in the description, and name the person responsible for the change.
-- **A person reviews an outside contributor's change before it opens.** An agent writing for anyone but the maintainer opens a pull request only once that person has read the change and stands behind it. The maintainer's own agents skip this step.
+- **A person reviews an outside contributor's change before it opens.** Outside means anyone but the maintainer. Such a contributor's agent opens a pull request only once that person has read the change and stands behind it. The maintainer's own agents skip this step.
 - **Follow the repository's rules, not your defaults.** [AGENTS.md][agents] and the files it points to set the code style, the comment style, and the workflow.
 - **Never test against a live Immich library.** Use the stub server, the test fixtures, or a disposable copy of a library, since the tool can merge people.
 - **Report verification honestly.** State which checks ran and which did not, and never describe an unrun check as passing.
