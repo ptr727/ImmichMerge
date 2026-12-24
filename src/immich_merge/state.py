@@ -795,6 +795,15 @@ def _live_undos(config_dir: Path, kind: str, key: str, run_id: int | None = None
     return [UndoRow(row[0], row[1], json.loads(row[2]), json.loads(row[3])) for row in rows]
 
 
+def undos_of_older_runs(config_dir: Path, run_id: int) -> tuple[list[UndoRow], list[UndoRow]]:
+    """The live undo runs begun after a run, of runs before it: those of merges, then those of face moves."""
+    merges, moves = (
+        [row for row in _live_undos(config_dir, kind, key) if row.journal_id > run_id and row.payload[key] < run_id]
+        for kind, key in ((MERGE_UNDO_KIND, "merge_id"), (FACE_MOVE_UNDO_KIND, "move_id"))
+    )
+    return merges, moves
+
+
 def _live_undos_by_merge(config_dir: Path) -> dict[int, list[UndoRow]]:
     """Every live undo row by the merge it names, each merge's oldest first, in one read of the journal."""
     found: dict[int, list[UndoRow]] = {}

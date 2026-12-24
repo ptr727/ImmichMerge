@@ -22,7 +22,7 @@ from immich_merge.moves import MoveRun
 
 pytestmark = pytest.mark.filterwarnings(
     "error::pytest.PytestUnhandledThreadExceptionWarning",
-    r"ignore:(?s)Exception in thread face_move.*\nSystemExit\n:pytest.PytestUnhandledThreadExceptionWarning",
+    r"ignore:(?s)Exception in thread (face_move|merge).*\nSystemExit\n:pytest.PytestUnhandledThreadExceptionWarning",
 )
 
 Doc = dict[str, Any]
@@ -810,3 +810,79 @@ def test_the_undo_of_a_merge_leaves_a_face_an_unconfirmed_move_put_on_the_anchor
     document = mover.undo(merge)
     assert {"id": face, "kind": "face", "person_id": source, "reason": "moved_since"} in document["skipped"]
     assert mover.owner(face) == anchor
+
+
+def test_a_cut_off_move_cannot_take_back_what_the_undo_of_an_older_move_returned(mover: Mover) -> None:
+    first, second = mover.people_of_size(2)
+    face = mover.faces[first][1]
+    one = mover.move(first, [face], second)
+    two = killed(mover, lambda: mover.post_move(second, [face], first), "face_move", nth(writes, 1), landed=False)
+    assert mover.back(one)["outcome"] == "completed"
+    undo = mover.back(two)
+    assert (undo["returned"], reasons(undo["skipped"])) == ([], {face: "moved_since"})
+    assert mover.owner(face) == first
+
+
+def test_a_cut_off_merge_cannot_take_back_what_the_undo_of_an_older_move_returned(mover: Mover) -> None:
+    anchor = mover.people_of_size(1)[0]
+    mover.anchor = anchor
+    face = mover.faces[anchor][1]
+    one = mover.move(anchor, [face], new=None)
+    made = one["target_id"]
+    merge = killed(mover, lambda: mover.start([made]), "merge", nth(writes, 1), landed=False)
+    assert mover.back(one)["outcome"] == "completed"
+    document = mover.undo(merge)
+    assert [face for entry in document["restored"] for face in entry["face_ids"]] == []
+    assert mover.owner(face) == anchor
+
+
+def test_a_move_takes_back_its_face_once_an_older_undo_skipped_it(mover: Mover) -> None:
+    first, second, third = mover.people_of_size(3)
+    face = mover.faces[first][1]
+    one = mover.move(first, [face], second)
+    two = mover.move(second, [face], third)
+    assert reasons(mover.back(one)["skipped"]) == {face: "moved_since"}
+    assert ids(mover.back(two)["returned"]) == [face]
+    assert ids(mover.back(one)["returned"]) == [face]
+    assert mover.owner(face) == first
+
+
+def test_a_resumed_undo_is_not_blocked_by_its_own_run_or_by_the_undo_of_a_newer_one(mover: Mover) -> None:
+    first, second, third = mover.people_of_size(3)
+    faces = mover.faces[first][1:3]
+    one = mover.move(first, faces, second)
+    mover.back(mover.move(second, faces, third))
+    killed(mover, lambda: mover.post_back(one), "face_move_undo", nth(writes, 2), landed=False)
+    undo = mover.back(one)
+    assert (undo["outcome"], undo["remaining"]) == ("completed", 0)
+    assert {mover.owner(face) for face in faces} == {first}
+
+
+def test_a_resumed_merge_undo_is_not_blocked_by_the_undo_of_a_newer_move(mover: Mover) -> None:
+    anchor, source, other = mover.people_of_size(3)
+    mover.anchor = anchor
+    faces = mover.faces[source]
+    merge = mover.run([source])
+    mover.back(mover.move(anchor, faces[:1], other))
+    killed(mover, lambda: mover.post_undo(merge), "merge_undo", nth(writes, 3), landed=True)
+    document = mover.undo(merge)
+    assert document["outcome"] == "completed", document
+    (new_id,) = {mover.owner(face) for face in faces}
+    assert new_id not in (None, anchor, other)
+
+
+def test_a_face_an_older_undo_returned_is_skipped_since_the_user_decided_on_it_later(mover: Mover) -> None:
+    anchor, source, second, other = mover.people_of_size(4)
+    face = mover.faces[source][1]
+    owner = mover.library.face_person
+    mover.anchor = anchor
+    older = mover.run([source])
+    owner[face] = None
+    mover.anchor = second
+    newer = mover.run([other], [face])
+    owner[face] = anchor
+    assert face in [item for entry in mover.undo(older)["restored"] for item in entry["face_ids"]]
+    owner[face] = second
+    document = mover.undo(newer)
+    assert (document["outcome"], document["done"]["loose_faces_released"]) == ("partial", 0)
+    assert owner[face] == second

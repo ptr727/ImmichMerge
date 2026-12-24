@@ -7,6 +7,7 @@ It keeps, for each face, the runs that moved it and have not given it back, each
 An undo may return a face only where the run's own entry is there and the face is where that run put it.
 No newer run may hold it either. For a move's undo that is any newer run. For a merge's it is one that put the face
 on the same person.
+Nor may an undo of an older run have returned it since the run: that was a newer decision.
 
 `Faulted` breaks a run at one of its writes: a stop, the process ending, a refusal, or an answer that is lost.
 An exact expectation would restate the journal there, so it checks what no fault may ever cause.
@@ -66,6 +67,8 @@ class Model:
         self.counts = counts
         self.log: list[str] = []
         self.owner = dict(mover.library.face_person)
+        # Each undo's returned faces, with the run it undid and how many runs had been made by then.
+        self.undone: list[tuple[int, int, set[str]]] = []
 
     def people(self) -> list[str]:
         return [person for person in dict.fromkeys(self.pool) if person in self.mover.library.people]
@@ -77,9 +80,15 @@ class Model:
         found = self.mover.library.people.get(person)
         return None if found is None else found.feature_face_id
 
+    def place(self, run: Ran) -> int:
+        return next(index for index, other in enumerate(self.runs) if other is run)
+
     def held(self, face: str, after: Ran, onto: str | None = None) -> bool:
         """Whether a run newer than `after` holds the face, only those that put it on `onto` where one is given."""
-        newer = self.runs[next(index for index, run in enumerate(self.runs) if run is after) + 1 :]
+        place = self.place(after)
+        newer = self.runs[place + 1 :]
+        if any(older < place < made and face in faces for older, made, faces in self.undone):
+            return True
         return any(
             face in run.took - run.returned and not run.merge_undone and (onto is None or run.target == onto)
             for run in newer
@@ -163,6 +172,7 @@ class Model:
         for face in returned:
             self.owner[face] = run.source
         run.returned |= returned
+        self.undone.append((self.place(run), len(self.runs), returned))
 
     def undo_merge(self, run: Ran) -> None:
         covered: set[str] = set()
@@ -202,6 +212,7 @@ class Model:
             for face in entry["face_ids"]:
                 self.owner[face] = entry["new_id"]
         run.returned |= returned
+        self.undone.append((self.place(run), len(self.runs), returned))
         # The merge is undone once its undo has written something, unless a cover it wrote did not take.
         wanted = {run.target: run.covers[run.target]}
         if run.recreated is not None:

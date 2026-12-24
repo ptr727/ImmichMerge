@@ -438,15 +438,38 @@ def _still_unsure(
     return tuple(group for group in groups if group)
 
 
+def older_undo_claims(config_dir: Path, run_id: int, destination: str) -> set[str]:
+    """The faces that undo runs begun after a run, of runs before it, claim against its undo.
+
+    Such an undo is a newer decision of the user than the run.
+    A face it returned, found back, or restored is claimed, wherever it went.
+    One whose write it cannot vouch for is claimed only where it was to go to `destination`, where the run put it.
+    """
+    merges, moves = state.undos_of_older_runs(config_dir, run_id)
+    claimed: set[str] = set()
+    for row in moves:
+        claimed |= state.returned_faces([row])
+        if row.payload["person_id"] == destination:
+            claimed |= state.move_faces(row.results)[1]
+    for row in merges:
+        claimed.update(*(entry["face_ids"] for entry in row.results.get("restored", [])))
+        claimed.update(row.results.get("holding", {}).get("face_ids", []))
+        sent_to = {entry["old_id"] for entry in row.results.get("restored", []) if entry["new_id"] == destination}
+        owned = {face for person in row.payload["people"] if person["id"] in sent_to for face in person["face_ids"]}
+        claimed |= owned & state.move_faces(row.results)[1]
+    return claimed
+
+
 def claimed_after(config_dir: Path, move_id: int, target_id: str) -> set[str]:
-    """The faces that live merges and face moves begun after a move claim against its undo.
+    """The faces that live runs begun after a move claim against its undo.
 
     A face a later run recorded as moved is claimed, wherever it went.
     One whose write that run cannot vouch for is claimed only where it was to go to this move's target.
     Elsewhere it did not land, since the undo takes a face only while it is on that target.
     A claim ends once the later run's own undo returned the face, or, for a merge, once its undo ended.
+    Later undos of runs before the move claim too (`older_undo_claims`).
     """
-    claimed: set[str] = set()
+    claimed = older_undo_claims(config_dir, move_id, target_id)
     for move in state.later_moves(config_dir, move_id):
         moved, uncertain = state.move_faces(move.results)
         claimed |= (moved | uncertain if move.target_id == target_id else moved) - move.returned
@@ -608,12 +631,14 @@ def _claimed(
     later: Sequence[state.LaterMerge],
     people: Mapping[str, MergePerson],
     moves: Sequence[state.LaterMove] = (),
+    older: Collection[str] = (),
 ) -> set[str]:
     """The faces that newer merges and face moves put on the anchor and still claim, which are theirs to return.
 
     A claim ends with that run's undo, and it says nothing about what the older merge took or already returned.
+    `older` holds the faces that later undos of older runs claim (`older_undo_claims`).
     """
-    faces = _moved_onto(anchor.id, moves)
+    faces = _moved_onto(anchor.id, moves) | set(older)
     reached_since: set[str] = set()
     for merge in reversed(later):
         if merge.anchor_id == anchor.id and not merge.undone:
@@ -663,6 +688,7 @@ def classify(
     earlier: Earlier | None = None,
     later: Sequence[state.LaterMerge] = (),
     moves: Sequence[state.LaterMove] = (),
+    older: Collection[str] = (),
 ) -> UndoPlan:
     """Classify what a merge did against a fresh re-read of Immich's assignments.
 
@@ -701,7 +727,7 @@ def classify(
     if anchor is None:
         raise RunRefused(409, "The anchor person no longer exists in Immich, so nothing can be moved back from it")
     on_anchor = set(anchor.face_ids)
-    claimed = _claimed(anchor, later, view.people, moves)
+    claimed = _claimed(anchor, later, view.people, moves, older)
     reached_since = _moved_onto(anchor_id, moves).union(*(_reach_of(anchor_id, merge) for merge in later))
     took = _took(results, reached_since, _standing(payload, view.people, on_anchor))
     took |= {old_id for old_id, prior in earlier.people.items() if prior.landed or old_id in view.people}
@@ -1678,7 +1704,8 @@ class UndoManager:
         }
         earlier = resolve_lost(earlier, payload, anchor_id, people, self._workbench, created, listed)
         moves = state.later_moves(config_dir, merge_id)
-        plan = classify(merge_id, payload, row["results"], self._workbench, anchor_id, earlier, later, moves)
+        older = older_undo_claims(config_dir, merge_id, anchor_id)
+        plan = classify(merge_id, payload, row["results"], self._workbench, anchor_id, earlier, later, moves, older)
         plan = replace(plan, newest_person=newest_person(people))
         started = state.now()
         executor: UndoExecutor = self._env.live_executor() if mode == "live" else DryRunUndoExecutor()

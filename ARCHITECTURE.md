@@ -1042,6 +1042,8 @@ A newer live merge or face move that recorded the face as moved claims it, where
 One whose write it cannot vouch for claims it only where it was to go to the same target.
 Elsewhere it did not land, since the face is on the target.
 A claim ends once the newer run's own undo returned the face, or, for a merge, once its undo ended.
+An undo begun after a run, of an older run, claims a face it returned, found back, restored, or may have sent there.
+That holds against the undo of a merge too, also where no move is involved.
 
 A face that an earlier run of the undo returned is never taken again.
 Nor is one that was in flight when a run ended and is found back on the person it came from.
