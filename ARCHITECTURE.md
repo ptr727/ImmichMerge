@@ -885,8 +885,8 @@ This mode finds those splits, so the whole set merges in one action.
 
 Ranks one person's faces by how unlike the rest of them each is, so that a wrong face comes first ([#297][issue-297]).
 It lives in `outliers.py`.
-The ranking, the stored answers, and the move with its undo are built.
-The page is planned.
+The ranking, the stored answers, the move with its undo, and the page are built.
+The page's decisions are under Outlier Page Decisions in section 7.
 
 - **Own distance.**
   A face's `own_distance` is the mean cosine distance to its 20 nearest faces among the person's others.
@@ -1636,6 +1636,51 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
   So there is no true progress to show, and no progress bar.
 - **Themes:** the `dark` class on the root follows `settings.theme`, and every page paints with semantic color tokens.
 
+### Outlier Page Decisions
+
+The page is the workbench's second view of the open person, "This person's faces", beside "Candidates" ([#297][issue-297]).
+
+- **The view is in the URL** as `view=faces`, so a reload and Back keep it, and a URL without it shows the candidates.
+- **The candidate view keeps its state** while the faces are shown.
+  It stays mounted for the same person, draws nothing, and handles no key.
+  So its result, slider, chips, and selection are there on the way back.
+  A merge that finished meanwhile is reported then.
+  A move drops it, so the candidates are searched again.
+  It is not mounted for a person whose candidates were never opened, so opening the faces searches for none.
+- **The orders** are "Most unlike" (the default) and "Closer to someone else", the two of Outlier Faces in section 5.
+  The first 500 faces load, and "Load more" adds 500 at a time up to 5,000.
+  The header counts the faces shown of the faces there are.
+- **A card** shows the face, its own distance, and the nearest other named person with that person's distance.
+  A face nearer to that person than to its own carries a mark that is a shape and the word "Closer".
+  The distance to the other person is the mean to their nearest faces, or to their closest face where there is no mean.
+  A small card keeps the own distance and the mark, and has the rest in its title and accessible name.
+- **The inspector** shows the face beside the person's closest face to it and the other person's closest face, with both distances in words.
+  The source photo has its boxes, without the "Anchor" label.
+- **Selection** is by face id, and survives the order, "Load more", and the confirmed chip.
+  A selected face that is not in view is counted apart and is never acted on.
+- **"This is them"** (`C`) acts on the selected faces in view, else on the focused face.
+  The faces change at once, and a refused request puts them back with the error above the grid.
+  The answers are sent one after another, so taking one back never overtakes it.
+  The "N confirmed" chip shows the confirmed faces dimmed, and `C` on those takes the answer back.
+  Nothing is written to Immich.
+- **"Move to..."** (`M`) acts on the selected faces in view, at most 500, the API's limit for one move.
+  The dialog suggests the people the chosen faces are closest to, searches every person including unnamed ones, and offers a new person.
+  Nothing is chosen in advance.
+  With dry run on it says the move is simulated.
+  Where the key or the Immich version forbids the move, it says why, and a move is never turned into a simulation on its own.
+  The API refuses a move that would leave the person with no face.
+  The page leaves that to the API, since it does not know the faces the store leaves out.
+- **The report** lists what moved, failed, was not attempted, may have moved, and was not sent, with a plain sentence for each reason.
+  It links to the person the faces went to, and offers the undo.
+  A simulation has neither.
+- **After a move** the store is read again, as after a merge, and the view stays on the person.
+  The faces the move did not take stay selected.
+  A banner keeps the run's report a click away.
+- **One run at a time.** While another run is active, the page names it, and no move starts.
+  A move or move undo of this person that is running when the page opens shows its progress.
+- **Recent merges and moves** on the Status page lists moves and their undos with the merges.
+  An old move can be opened, undone, or resumed there.
+
 ### People Browser
 
 - **It is the workbench's view when no anchor is chosen.**
@@ -1707,7 +1752,7 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
 - **After a run** the open group closes and the page shows the run's banner, which opens its report.
   A live run reads the store again and asks for the result again, so the list shows the out of date notice.
   A stopped or halted run sends no name or hide, and the report says so (Merge Flow).
-  Recent merges on the Status page lists the run, where its undo is offered.
+  Recent merges and moves on the Status page lists the run, where its undo is offered.
 
 ### Merge Flow
 
@@ -2433,8 +2478,9 @@ Undo, persistent dismissals, and unnamed duplicate groups are built, and the oth
   The backend is described under Groups of Unnamed People in section 5, and the page under Groups Page in section 7.
 - **Remove wrong faces** ([#297][issue-297]).
   Review a person's outlier faces and move them out.
-  The ranking, the stored confirmations, and the move with its undo are built (section 5).
-  The page is planned.
+  Built.
+  The ranking, the stored confirmations, and the move with its undo are described in section 5.
+  The page is described under Outlier Page Decisions in section 7.
 - **"Also close to" warning** ([#298][issue-298]).
   Show when a candidate is nearly as close to another named person.
 - **Login through Immich** and multi-user support ([#299][issue-299]).

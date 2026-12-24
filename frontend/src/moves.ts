@@ -27,7 +27,7 @@ export function describeFace(face: OutlierFace): string {
 }
 
 export function ownSentence(face: OutlierFace, person: string, k: number): string {
-  if (face.own_distance === null) return `${person} has no other face to compare with.`;
+  if (face.own_distance === null) return `${person === "this person" ? "This person" : person} has no other face to compare with.`;
   return `On average ${face.own_distance.toFixed(2)} from ${person}'s ${k === 1 ? "1 other face" : `${formatCount(k)} closest faces`}.`;
 }
 

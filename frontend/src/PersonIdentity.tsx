@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { faceUrl } from "./api";
 import { chip, Segmented } from "./controls";
 import { personName } from "./hooks";
-import { formatCount } from "./merge";
+import { plural } from "./merge";
 import type { WorkbenchView } from "./people";
 import type { Person } from "./types";
 
@@ -36,7 +36,7 @@ export default function PersonIdentity({ person, onChangePerson, children }: Pro
       <span className="max-w-56 truncate text-sm font-medium" title={name}>
         {name}
       </span>
-      {person !== null && <span className="text-xs text-muted tabular-nums">{formatCount(person.face_count)} faces</span>}
+      {person !== null && <span className="text-xs text-muted tabular-nums">{plural(person.face_count, "face", "faces")}</span>}
       <button type="button" onClick={onChangePerson} title="Go back to the people browser to choose another person (Esc, when nothing is selected)" className={`${chip} border-line text-fg hover:bg-raised`}>
         Change person
       </button>

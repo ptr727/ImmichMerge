@@ -78,6 +78,7 @@ describe("the two distances", () => {
     expect(ownSentence(face("a"), "Person A", 20)).toBe("On average 0.50 from Person A's 20 closest faces.");
     expect(ownSentence(face("a"), "Person A", 1)).toBe("On average 0.50 from Person A's 1 other face.");
     expect(ownSentence(face("a", { own_distance: null }), "Person A", 0)).toBe("Person A has no other face to compare with.");
+    expect(ownSentence(face("a", { own_distance: null }), "this person", 0)).toBe("This person has no other face to compare with.");
     expect(otherSentence(other("x", 0.31))).toBe("On average 0.31 from Person x's closest faces.");
     expect(otherSentence(other("x", null, 0.2))).toBe("0.20 from Person x's closest face.");
   });

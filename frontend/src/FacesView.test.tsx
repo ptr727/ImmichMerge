@@ -212,6 +212,8 @@ describe("the faces view", () => {
     const { reads } = await open({ faces: FACES() });
     expect(cards()).toEqual(["f1", "f2", "f3", "f4"]);
     expect(counted()).toBe("4 of 4 faces shown");
+    expect(screen.getAllByTestId("card-other").map((line) => line.textContent)).toEqual(Array(4).fill("Person B0.60"));
+    expect(cards().filter((id) => document.querySelector(`[data-face="${id}"] [data-testid="card-closer"]`))).toEqual(["f1", "f2"]);
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "closer_to_other" } });
     await waitFor(() => expect(cards()).toEqual(["f4", "f3", "f2", "f1"]));
     expect(reads.filter((url) => url.startsWith("/api/candidates"))).toEqual([]);
