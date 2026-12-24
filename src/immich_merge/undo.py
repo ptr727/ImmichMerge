@@ -294,7 +294,7 @@ class ViewReader(Protocol):
 
 @dataclass(frozen=True)
 class EarlierPerson:
-    """The person an earlier undo recreated a merged person as.
+    """The person that takes a merged person's faces: the one an earlier undo recreated, or the merged person itself.
 
     `landed` holds the faces a re-read showed on it.
     `unsure` holds those in flight when a run ended, as one group for each such run, in the order they were sent.
@@ -320,7 +320,7 @@ class LostCreate:
 class Earlier:
     """What the earlier live undo runs of a merge did, read from their journal rows alone.
 
-    `people` maps a merged person's old id to the one person recreated for it.
+    `people` maps a merged person's old id to the one person that takes its faces.
     `lost` maps an old id to its create that may have landed unanswered.
     `holdings` holds the holding persons not known to be deleted.
     `released` holds the loose faces that reached one, and `loose_unsure` the groups in flight when a run ended.
@@ -1198,7 +1198,7 @@ class UndoRun(JournaledRun):
         self._land_saved()
 
     def _resumed_cover(self, person: PersonPlan, before: MergePerson, entry: dict[str, Any], landed: set[str]) -> str:
-        """Set the recorded cover on a person an earlier undo recreated, unless the user has picked one meanwhile."""
+        """Set the recorded cover on a person this run did not create, unless the user has picked one meanwhile."""
         if person.cover_settled:
             return "unchanged"
         if person.feature_face_id is None or person.feature_face_id not in landed | set(before.face_ids):
