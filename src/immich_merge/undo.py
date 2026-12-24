@@ -524,7 +524,7 @@ def _reached(results: dict[str, Any]) -> set[str]:
 def _reach_of(anchor_id: str, merge: state.LaterMerge) -> set[str]:
     """The people and faces a merge reached, a person counting only where the merge found a face on it."""
     reached = _reached(merge.results)
-    held = {person["id"] for person in merge.payload.get("people", []) if person.get("face_ids")} - {anchor_id}
+    held = {person["id"] for person in merge.payload.get("people", []) if person.get("face_ids")}
     return _faces_of(merge.payload, anchor_id, reached) | (held & reached)
 
 

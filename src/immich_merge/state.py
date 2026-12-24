@@ -487,7 +487,7 @@ MERGE_UNDO_KIND = "merge_undo"
 PEOPLE_KINDS = (MERGE_KIND, MERGE_UNDO_KIND)
 """The kinds of run whose end the decision record holds as a people outcome."""
 NOT_MERGED = "not_merged"
-"""The reason an undo skips a person or a face that the merge did not merge."""
+"""The reason an undo skips a person or a face that the merge did not take."""
 ALREADY_RESTORED = "already_restored"
 """The reason a resumed undo skips a person whom an earlier undo restored."""
 NOTHING_LEFT_TO_UNDO = (NOT_MERGED, ALREADY_RESTORED)

@@ -1409,6 +1409,15 @@ def rewrite_merge_results(undoer: Undoer, merge: Doc, **changes: Any) -> None:
         )
 
 
+def forget_kept(undoer: Undoer, merge: Doc) -> None:
+    """Make a merge's journal one that has no `kept` list at all."""
+    config_dir = undoer.tmp_path / "cfg"
+    row = state.get_merge(config_dir, int(merge["journal_id"]))
+    assert row is not None
+    results = {key: value for key, value in row["results"].items() if key != "kept"}
+    state.save_merge_results(config_dir, int(merge["journal_id"]), results)
+
+
 def holding_id(undoer: Undoer) -> str:
     return next(person for person, record in undoer.library.people.items() if record.name == HOLDING_NAME)
 
@@ -2771,6 +2780,23 @@ def test_a_later_merge_that_did_not_ask_to_hide_does_not_keep_the_anchor_hidden(
     assert anchor.is_hidden is False
 
 
+def test_a_later_merge_into_another_person_settles_none_of_the_anchors_fields(undoer: Undoer) -> None:
+    library = undoer.library
+    first, second, other = undoer.rich_sources(3)
+    anchor = library.people[undoer.anchor]
+    anchor.name, anchor.is_hidden = None, False
+    library.people[first].name = "Copied Name"
+    library.people[second].name, library.people[second].is_hidden = None, False
+    merge = run_with(undoer, [first], hide=True)
+    assert (anchor.name, anchor.is_hidden) == ("Copied Name", True)
+    body = {"anchor_id": second, "person_ids": [other], "face_ids": [], "hide": True}
+    response = undoer.client.post("/api/merge", json=body)
+    assert wait_done(undoer.client, response.json()["run_id"])["outcome"] == "completed"
+    document = undoer.undo(merge)
+    assert (document["anchor"]["name"], document["anchor"]["hidden"]) == ("restored", "restored")
+    assert (anchor.name, anchor.is_hidden) == (None, False)
+
+
 def test_a_refused_anchor_clear_leaves_the_undo_to_resume(undoer: Undoer) -> None:
     library = undoer.library
     source = undoer.rich_sources(1)[0]
@@ -3255,11 +3281,9 @@ def undo_of_a_retry(undoer: Undoer, sources: list[str], face: str) -> None:
 
 
 def undo_each(undoer: Undoer, *merges: Doc) -> None:
-    """Undo each merge in turn, where its undo is accepted."""
+    """Undo each merge in turn."""
     for merge in merges:
-        response = undoer.post_undo(merge)
-        if response.status_code == 202:
-            wait_done(undoer.client, response.json()["run_id"])
+        undoer.undo(merge)
 
 
 def made_since(undoer: Undoer, known: set[str]) -> list[str]:
@@ -3405,6 +3429,34 @@ def test_a_merge_of_the_anchor_itself_lists_faces_that_never_left_it(
     assert owner(undoer, face) == document["restored"][0]["new_id"]
 
 
+@pytest.mark.parametrize("asked_for_first", [False, True])
+def test_a_merge_into_another_person_claims_no_face_and_still_reaches_it(
+    undoer: Undoer, monkeypatch: pytest.MonkeyPatch, asked_for_first: bool
+) -> None:
+    source, second = undoer.rich_sources(2)
+    merge = undoer.run([source])
+    face = undoer.faces[source][0]
+    other = other_person(undoer, source, second)
+    put(undoer, face, other)
+    if asked_for_first:
+        unanswered_merge(undoer, monkeypatch, [other])
+    assert merge_into(undoer, second, [other])["outcome"] == "completed"
+    put(undoer, face, undoer.anchor)
+    document = undoer.undo(merge)
+    assert owner(undoer, face) == document["restored"][0]["new_id"]
+
+
+def test_a_merge_of_the_anchor_into_another_person_reaches_no_face_of_it(
+    undoer: Undoer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    face = undoer.loose[0]
+    merge = undoer.run([], [face])
+    rewrite_merge_results(undoer, merge, merged=[], failed=[{"id": face, "kind": "face", "error": "unverified: x"}])
+    unanswered_merge(undoer, monkeypatch, [undoer.anchor], anchor=other_person(undoer))
+    undoer.undo(merge)
+    assert owner(undoer, face) is None
+
+
 @pytest.mark.parametrize("answered", [True, False])
 @pytest.mark.parametrize("then", ["stands", "undone", "moved_back"])
 def test_a_person_a_later_merge_retried_is_that_merges(
@@ -3472,7 +3524,7 @@ def test_a_person_taken_by_a_third_merge_leaves_the_second_no_claim(undoer: Undo
     put(undoer, face, other)
     second = refused_merge(undoer, [other], other)
     if not journaled_kept:
-        rewrite_merge_results(undoer, second, kept=[])
+        forget_kept(undoer, second)
     undoer.undo(undoer.run([other]))
     put(undoer, face, undoer.anchor)
     document = undoer.undo(merge)
@@ -3653,7 +3705,7 @@ def test_a_person_the_user_merged_is_made_again_where_the_journal_cannot_tell(
     source = undoer.rich_sources(1)[0]
     if answered:
         merge = refused_merge(undoer, [source], source)
-        rewrite_merge_results(undoer, merge, kept=[])
+        forget_kept(undoer, merge)
     else:
         merge = unanswered_merge(undoer, monkeypatch, [source])
     merged_by_hand(undoer, source, undoer.anchor)

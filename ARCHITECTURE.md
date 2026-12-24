@@ -503,7 +503,7 @@ On a resumed undo, `moved_since` can also be a face that an earlier undo restore
 A person is listed by the id it was merged under, also where the undo failed on the one it recreated.
 A face that belonged to a merged person is listed by itself, as an undo moves each face back by itself.
 An undo does not list what it skipped as `not_merged` or `already_restored`, since nothing was left to undo there.
-The first is a person or face the merge did not merge, and the second a person an earlier undo restored.
+The first is a person or face the merge did not take, and the second a person an earlier undo restored.
 The anchor's name, hiding, and birth date, a cover, and the holding person itself are not listed.
 So a `partial` run with an empty `not_landed` means that only such a step failed.
 A `merge` record is the decision and `ended` the result.
