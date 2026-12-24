@@ -452,12 +452,18 @@ def resolve_lost(
     people: Sequence[PersonRecord],
     workbench: ViewReader,
     created: Collection[str] = (),
+    listed: Collection[str] = (),
 ) -> Earlier:
     """Decide from a fresh read whether each create that went unanswered landed.
 
     A person it left holds no face, since faces follow only an answered create.
     Immich also made it after the run read its newest person.
-    No undo run journaled it, so it is not in `created`, which holds what the undo runs of every merge made.
+    None in `created` or `listed` is taken for it.
+    `created` holds the people that the undo runs of every merge restored, and no run of this merge learned its id.
+    `listed` holds the people a later merge lists with a face.
+    Such a person can be it, given a face since, or can be somebody else, and nothing tells the two apart.
+    The undo of that later merge restores the person under its own id, so it can be in `created` as well.
+    A second person of one name can be merged by hand, but the mixed faces of two people are hard to separate.
     With no such person that has every field the create sent, the create never landed.
     Of several matches for lost creates with equal fields, each takes the oldest left, so none is taken twice.
     A newer run's create matches only what was made after that run began, so an older create must not take that.
@@ -497,7 +503,7 @@ def resolve_lost(
                 f"{begun}, and {', '.join(taken)} already holds some of that person's faces. "
                 "In Immich, move those faces back to the person the merge kept, then resume the undo",
             )
-        matches = [item.id for item in now if not item.face_ids and plan.matches(item)]
+        matches = [item.id for item in now if not item.face_ids and item.id not in listed and plan.matches(item)]
         if len(matches) > unmatched.count(plan.create_fields()):
             raise RunRefused(
                 409,
@@ -1686,13 +1692,17 @@ class UndoManager:
         people = self._workbench.every_person()
         later = state.later_merges(config_dir, merge_id, anchor_id)
         earlier = read_earlier(state.live_undo_rows(config_dir, merge_id), later)
-        earlier = resolve_lost(earlier, payload, anchor_id, people, self._workbench, state.undo_created(config_dir))
+        created = state.undo_created(config_dir)
+        listed = {
+            person["id"] for merge in later for person in merge.payload.get("people", []) if person.get("face_ids")
+        }
+        earlier = resolve_lost(earlier, payload, anchor_id, people, self._workbench, created, listed)
         plan = classify(merge_id, payload, row["results"], self._workbench, anchor_id, earlier, later)
         plan = replace(plan, newest_person=newest_person(people))
         started = state.now()
         executor: UndoExecutor = self._env.live_executor() if mode == "live" else DryRunUndoExecutor()
         undone = {"anchor_id": plan.anchor_id, "merge_id": merge_id}
-        journal_id, created = start_journal(
+        journal_id, started_at = start_journal(
             config_dir,
             executor,
             plan.anchor_id,
@@ -1704,7 +1714,7 @@ class UndoManager:
         )
         return UndoRun(
             journal_id=journal_id,
-            started_at=created,
+            started_at=started_at,
             mode=mode,
             plan=plan,
             executor=executor,
