@@ -18,6 +18,7 @@ from test_undo import UNDO_KEYS, Match, Undoer, nth
 
 from immich_merge import state
 from immich_merge.immich_client import ImmichClient, ImmichError
+from immich_merge.moves import MoveRun
 
 pytestmark = pytest.mark.filterwarnings(
     "error::pytest.PytestUnhandledThreadExceptionWarning",
@@ -301,7 +302,10 @@ def test_a_face_answered_with_a_server_error_is_settled_by_the_reread(mover: Mov
         assert mover.back(move)["outcome"] == "completed"
     else:
         assert (move["outcome"], move["moved"]) == ("failed", [])
-        assert mover.post_back(move).status_code == 409
+        # The call may still land, so the undo looks, and finds the face where it was.
+        assert move["failed"][0]["error"].startswith("unverified")
+        undo = mover.back(move)
+        assert (undo["outcome"], undo["returned"], undo["returned_before"]) == ("completed", [], faces[:1])
     assert {mover.owner(face) for face in faces} == {source}
 
 
@@ -490,6 +494,125 @@ def test_a_cover_that_failed_is_made_again(mover: Mover) -> None:
     assert (again["outcome"], again["cover"], again["returned"]) == ("completed", "restored", [])
     assert mover.library.people[source].feature_face_id == cover
     assert mover.post_back(move).status_code == 409
+
+
+def test_moves_undone_newest_first_put_every_cover_back(mover: Mover) -> None:
+    source, target = mover.people_of_size(2, 4)
+    cover = mover.library.people[source].feature_face_id
+    assert cover is not None
+    first = mover.move(source, [cover], target)
+    left = mover.library.people[source].feature_face_id
+    assert left is not None
+    assert first["cover_left"] == left
+    second = mover.move(source, [left], target)
+    assert (mover.back(second)["cover"], mover.library.people[source].feature_face_id) == ("restored", left)
+    assert (mover.back(first)["cover"], mover.library.people[source].feature_face_id) == ("restored", cover)
+
+
+def test_moves_undone_oldest_first_keep_a_cover_of_the_person(mover: Mover) -> None:
+    source, target = mover.people_of_size(2, 4)
+    cover = mover.library.people[source].feature_face_id
+    assert cover is not None
+    first = mover.move(source, [cover], target)
+    left = mover.library.people[source].feature_face_id
+    assert left is not None
+    second = mover.move(source, [left], target)
+    undo = mover.back(first)
+    assert (undo["outcome"], undo["cover"]) == ("completed", "changed_since")
+    assert mover.back(second)["cover"] == "restored"
+    assert mover.library.people[source].feature_face_id == left
+    assert mover.post_back(first).status_code == 409
+
+
+def test_a_cover_the_user_picked_after_a_move_is_left(mover: Mover) -> None:
+    source, target = mover.people_of_size(2)
+    cover = mover.faces[source][0]
+    move = mover.move(source, [cover], target)
+    picked = next(face for face in mover.faces[source][1:] if face != move["cover_left"])
+    mover.library.people[source].feature_face_id = picked
+    undo = mover.back(move)
+    assert (undo["outcome"], undo["cover"]) == ("completed", "changed_since")
+    assert mover.library.people[source].feature_face_id == picked
+    assert mover.writes_of("PATCH") == []
+    assert mover.post_back(move).status_code == 409
+
+
+def test_the_cover_is_left_where_the_move_cannot_say_which_it_left(mover: Mover) -> None:
+    source, target = mover.people_of_size(2)
+    cover, other = mover.faces[source][:2]
+    move = killed(
+        mover, lambda: mover.post_move(source, [cover, other], target), "face_move", nth(writes, 2), landed=True
+    )
+    undo = mover.back(move)
+    assert (undo["outcome"], undo["cover"]) == ("completed", "maybe_moved")
+    assert mover.writes_of("PATCH") == []
+
+
+def test_a_face_put_back_on_the_target_after_a_cut_off_undo_stays_there(mover: Mover) -> None:
+    source, target = mover.people_of_size(2)
+    faces = mover.faces[source][1:3]
+    move = mover.move(source, faces, target)
+    killed(mover, lambda: mover.post_back(move), "face_move_undo", nth(writes, 2), landed=True)
+    mover.library.face_person[faces[0]] = target
+    undo = mover.back(move)
+    assert (undo["returned"], undo["returned_before"], undo["remaining"]) == ([], faces, 0)
+    assert mover.owner(faces[0]) == target
+
+
+def test_a_write_that_lands_after_its_call_failed_can_be_undone(mover: Mover) -> None:
+    source, target = mover.people_of_size(2)
+    face = mover.faces[source][1]
+
+    def lose(request: httpx.Request) -> None:
+        if request.method == "PUT" and "/faces/" in request.url.path:
+            raise httpx.ReadTimeout("lost")
+
+    mover.stub.before = lose
+    move = mover.move(source, [face], target)
+    mover.stub.before = None
+    mover.library.face_person[face] = target
+    assert ids(mover.back(move)["returned"]) == [face]
+    assert mover.owner(face) == source
+
+
+@pytest.mark.parametrize("new", [True, False])
+def test_a_move_halts_before_it_would_take_the_persons_last_face(
+    mover: Mover, monkeypatch: pytest.MonkeyPatch, new: bool
+) -> None:
+    source, target = mover.people_of_size(2)
+    faces = mover.faces[source]
+    execute = MoveRun._execute
+
+    def after_the_others_left(run: MoveRun) -> None:
+        mover.library.face_person[faces[-1]] = target
+        execute(run)
+
+    monkeypatch.setattr(MoveRun, "_execute", after_the_others_left)
+    move = mover.move(source, faces[:-1], new=None) if new else mover.move(source, faces[:-1], target)
+    assert (move["outcome"], move["moved"], move["target_created"]) == ("failed", [], False)
+    assert set(reasons(move["not_attempted"]).values()) == {"last_face"}
+    assert "no face" in move["error"]
+    assert mover.created() == []
+    assert mover.face_writes() == []
+
+
+def test_a_move_halts_between_groups_before_the_persons_last_face(
+    mover: Mover, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("immich_merge.moves.FACE_GROUP", 1)
+    source, target = mover.people_of_size(2)
+    faces = mover.faces[source]
+
+    def leave(request: httpx.Request, _response: httpx.Response) -> None:
+        if request.method == "PUT" and "/faces/" in request.url.path:
+            mover.stub.after = None
+            mover.library.face_person[faces[-1]] = target
+
+    mover.stub.after = leave
+    move = mover.move(source, faces[:-1], target)
+    assert (move["outcome"], ids(move["moved"])) == ("failed", faces[:-2])
+    assert reasons(move["not_attempted"]) == {faces[-2]: "last_face"}
+    assert mover.owner(faces[-2]) == source
 
 
 def killed(mover: Mover, post: Callable[[], httpx.Response], kind: str, match: Match, *, landed: bool) -> Doc:

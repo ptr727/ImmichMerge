@@ -1,20 +1,41 @@
-"""Random sequences of merges, face moves, their undos, and changes made in Immich, against a model of the claims.
+"""Random sequences of merges, face moves, their undos, and changes made in Immich, against what really happened.
 
-The model keeps, for each face, the runs that moved it and have not given it back, each with where it put the face.
+Each model watches Immich itself, never the tool's account of what it did.
+
+`Model` runs without faults and states exactly what each undo returns.
+It keeps, for each face, the runs that moved it and have not given it back, each with where it put the face.
 An undo may return a face only where the run's own entry is there and the face is where that run put it.
 No newer run may hold it either. For a move's undo that is any newer run. For a merge's it is one that put the face
 on the same person.
+
+`Faulted` breaks a run at one of its writes: a stop, the process ending, a refusal, or an answer that is lost.
+An exact expectation would restate the journal there, so it checks what no fault may ever cause.
+An undo takes no face that a newer run or an older undo put where it is, and none that its own run never moved.
+Where only merges and moves ran, undoing all of them newest first puts every face and cover back.
 """
 
 import random
+import threading
+import time
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
+from support import make_app
 from synthetic import Corpus
+from test_merge import wait_done
 from test_moves import Mover
+
+from immich_merge.undo import HOLDING_NAME
+
+pytestmark = pytest.mark.filterwarnings(
+    "error::pytest.PytestUnhandledThreadExceptionWarning",
+    r"ignore:(?s)Exception in thread (face_move|merge).*\nSystemExit\n:pytest.PytestUnhandledThreadExceptionWarning",
+)
 
 Doc = dict[str, Any]
 
@@ -28,8 +49,10 @@ class Ran:
     source: str
     target: str
     took: set[str]
+    covers: dict[str, str | None]
     returned: set[str] = field(default_factory=lambda: set[str]())
     merge_undone: bool = False
+    wrote: bool = False
     recreated: str | None = None
     cover_failed: bool = False
 
@@ -49,6 +72,10 @@ class Model:
 
     def faces(self, person: str) -> list[str]:
         return [face for face, owner in self.owner.items() if owner == person]
+
+    def cover(self, person: str) -> str | None:
+        found = self.mover.library.people.get(person)
+        return None if found is None else found.feature_face_id
 
     def held(self, face: str, after: Ran, onto: str | None = None) -> bool:
         """Whether a run newer than `after` holds the face, only those that put it on `onto` where one is given."""
@@ -73,6 +100,7 @@ class Model:
         faces = self.faces(source)
         chosen = self.random.sample(faces, self.random.randint(1, min(3, len(faces) - 1)))
         others = [person for person in self.people() if person != source]
+        covers = {source: self.cover(source)}
         if others and self.random.random() < 0.8:
             document = self.mover.move(source, chosen, self.random.choice(others))
         else:
@@ -84,7 +112,7 @@ class Model:
         self.counts["moves"] += 1
         for face in chosen:
             self.owner[face] = target
-        self.runs.append(Ran("move", document, source, target, set(chosen)))
+        self.runs.append(Ran("move", document, source, target, set(chosen), covers))
 
     def merge(self) -> None:
         people = self.people()
@@ -93,13 +121,14 @@ class Model:
         anchor, source = self.random.sample(people, 2)
         self.mover.anchor = anchor
         faces = set(self.faces(source))
+        covers = {anchor: self.cover(anchor), source: self.cover(source)}
         document = self.mover.run([source])
         assert document["outcome"] == "completed", (document, self.log)
         self.log.append(f"merge {document['journal_id']} {source[-4:]}->{anchor[-4:]}")
         self.counts["merges"] += 1
         for face in faces:
             self.owner[face] = anchor
-        self.runs.append(Ran("merge", document, source, anchor, faces))
+        self.runs.append(Ran("merge", document, source, anchor, faces, covers))
 
     def undo(self) -> None:
         if not self.runs:
@@ -122,7 +151,7 @@ class Model:
             self.counts["refused"] += 1
             return
         assert response.status_code == 202, (response.text, self.log)
-        document = self.wait(response.json())
+        document = wait_done(self.mover.client, response.json()["run_id"])
         expected = {face for face in left if self.owner[face] == run.target and not self.held(face, run)}
         returned = {item["id"] for item in document["returned"]}
         # A failed cover leaves the undo to run again, though every face is back.
@@ -136,14 +165,25 @@ class Model:
         run.returned |= returned
 
     def undo_merge(self, run: Ran) -> None:
+        covered: set[str] = set()
+
+        def watch(request: httpx.Request, _response: httpx.Response) -> None:
+            if request.method != "GET" and request.url.path.startswith(("/api/people", "/api/faces")):
+                run.wrote = True
+            if request.method != "GET" and b"featureFaceAssetId" in request.content:
+                covered.add(request.url.path.rsplit("/", 1)[-1])
+
+        self.mover.stub.after = watch
         response = self.mover.post_undo(run.document)
         self.log.append(f"undo merge {run.document['journal_id']} -> {response.status_code}")
         if run.merge_undone or run.target not in self.mover.library.people:
+            self.mover.stub.after = None
             assert response.status_code == 409, (response.text, self.log)
             self.counts["refused"] += 1
             return
         assert response.status_code == 202, (response.text, self.log)
-        document = self.wait(response.json())
+        document = wait_done(self.mover.client, response.json()["run_id"])
+        self.mover.stub.after = None
         expected = {
             face
             for face in run.took - run.returned
@@ -162,13 +202,11 @@ class Model:
             for face in entry["face_ids"]:
                 self.owner[face] = entry["new_id"]
         run.returned |= returned
-        after = self.mover.client.get(f"/api/merge/{run.document['run_id']}").json()
-        run.merge_undone = after["undo_run_id"] is not None
-
-    def wait(self, document: Doc) -> Doc:
-        from test_merge import wait_done
-
-        return wait_done(self.mover.client, document["run_id"])
+        # The merge is undone once its undo has written something, unless a cover it wrote did not take.
+        wanted = {run.target: run.covers[run.target]}
+        if run.recreated is not None:
+            wanted[run.recreated] = run.covers[run.source]
+        run.merge_undone = run.wrote and all(self.cover(person) == wanted.get(person) for person in covered)
 
     def hand(self) -> None:
         """Move one face in Immich itself, which records nothing.
@@ -202,6 +240,275 @@ class Model:
                 self.owner[face] = None
 
 
+FAULTS = ("none", "killed before", "killed after", "500 before", "lost answer", "400", "stop")
+WEIGHTS = (40, 10, 14, 7, 10, 3, 8)
+
+
+@dataclass
+class Seen:
+    """What Immich saw of one merge or move: the faces it moved, and what its undo runs have taken back."""
+
+    id: int
+    kind: str
+    document: Doc
+    source: str
+    faulted: bool
+    landed: set[str]
+    # The faces each undo run took, in order, and whether that run was broken.
+    undos: list[tuple[list[str], bool]] = field(default_factory=lambda: [])
+
+
+class Faulted:
+    """A sequence whose runs break, checked against the writes Immich applied."""
+
+    def __init__(self, mover: Mover, seed: int, counts: Counter[str]) -> None:
+        self.mover = mover
+        self.random = random.Random(seed)
+        self.counts = counts
+        self.log: list[str] = []
+        self.runs: list[Seen] = []
+        self.pool = [person for person in mover.people if 2 <= len(mover.faces[person]) <= 8][:6]
+        self.loose = mover.loose[:3]
+        library = mover.library
+        self.watched = [face for face, owner in library.face_person.items() if owner in self.pool] + self.loose
+        self.owners = {face: library.face_person[face] for face in self.watched}
+        self.covers = {person: library.people[person].feature_face_id for person in self.pool}
+        self.writer: dict[str, tuple[str, int]] = {}
+        self.alias: dict[str, str] = {}
+        self.broken = False
+
+    def people(self) -> list[str]:
+        return [person for person in dict.fromkeys(self.pool) if person in self.mover.library.people]
+
+    def on(self, person: str) -> list[str]:
+        return [face for face in self.watched if self.mover.library.face_person.get(face) == person]
+
+    def run(self, post: Callable[[], httpx.Response], who: str, run: Seen | None, broken: bool) -> tuple[int, Doc]:
+        """Post a run, breaking it at one of its writes where `broken` says to, and record what each write moved."""
+        stub = self.mover.stub
+        kind = self.random.choices(FAULTS, WEIGHTS)[0] if broken else "none"
+        at = self.random.randint(1, 5)
+        writes, run_id, taken = [0], [""], list[str]()
+        before = dict(self.mover.library.face_person)
+
+        def saw() -> None:
+            nonlocal before
+            now = dict(self.mover.library.face_person)
+            for face in self.watched:
+                if now.get(face) != before.get(face):
+                    self.event(face, before.get(face), who, run, taken)
+            before = now
+
+        def write(request: httpx.Request) -> bool:
+            return request.method != "GET" and request.url.path.startswith(("/api/people", "/api/faces"))
+
+        def first(request: httpx.Request) -> httpx.Response | None:
+            if not write(request):
+                return None
+            saw()
+            writes[0] += 1
+            if writes[0] == at:
+                if kind == "killed before":
+                    raise SystemExit
+                if kind == "500 before":
+                    return httpx.Response(500, json={"message": "no"})
+                if kind == "400":
+                    return httpx.Response(400, json={"message": "no"})
+            return None
+
+        def then(request: httpx.Request, _response: httpx.Response) -> None:
+            if not write(request):
+                return
+            saw()
+            if writes[0] == at:
+                if kind == "killed after":
+                    raise SystemExit
+                if kind == "lost answer":
+                    raise httpx.ReadTimeout("lost")
+                if kind == "stop" and run_id[0]:
+                    self.mover.client.post(f"/api/merge/{run_id[0]}/stop", json={})
+
+        stub.before, stub.after = first, then
+        response = post()
+        if response.status_code != 202:
+            stub.before = stub.after = None
+            return response.status_code, response.json()
+        run_id[0] = response.json()["run_id"]
+        name = f"{response.json()['kind']}-{run_id[0]}"
+        deadline = time.monotonic() + 30
+        while any(thread.name == name for thread in threading.enumerate()):
+            assert time.monotonic() < deadline, (name, self.log)
+            time.sleep(0.002)
+        saw()
+        stub.before = stub.after = None
+        document = self.mover.client.get(f"/api/merge/{run_id[0]}").json()
+        if document["outcome"] is None:
+            self.mover.client, self.mover.workbench = make_app(self.mover.tmp_path, stub)
+            document = self.mover.client.get(f"/api/merge/{run_id[0]}").json()
+        self.broken = kind != "none" and writes[0] >= at
+        self.counts[f"{response.json()['kind']} {document['outcome']}"] += 1
+        if run is not None and who == "undo":
+            run.undos.append((taken, self.broken))
+        return 202, document
+
+    def event(self, face: str, was: str | None, who: str, run: Seen | None, taken: list[str]) -> None:
+        """One face that changed person during a run, checked where an undo took it."""
+        assert run is not None
+        writer = self.writer.get(face)
+        if who == "run":
+            run.landed.add(face)
+        elif not (run.kind == "merge" and self.holding(was)):
+            assert writer is None or writer[0] != "run" or writer[1] <= run.id, ("newer run's", face, self.log)
+            assert writer is None or writer[0] != "undo" or writer[1] >= run.id, ("older undo's", face, self.log)
+            # Neither can be told from a journal where the undo that returned it was broken at that very face.
+            again = [(order, broke) for order, broke in run.undos if face in order]
+            assert not again or self.unprovable(run, face, again[-1]), ("taken again", face, self.log)
+            assert face in run.landed or run.faulted, ("never moved", face, self.log)
+            taken.append(face)
+        self.writer[face] = (who, run.id)
+
+    def unprovable(self, run: Seen, face: str, undo: tuple[list[str], bool]) -> bool:
+        """Whether an undo that took the face was broken with no face it sent afterwards still back."""
+        order, broke = undo
+        after = order[order.index(face) + 1 :]
+        return broke and not any(self.mover.library.face_person.get(other) == run.source for other in after)
+
+    def holding(self, person: str | None) -> bool:
+        """Whether a merge's undo passes its loose faces through this person, which it deletes again."""
+        found = None if person is None else self.mover.library.people.get(person)
+        return person is not None and (found is None or found.name == HOLDING_NAME)
+
+    def next_id(self) -> int:
+        rows = self.mover.rows()
+        return (rows[-1][0] if rows else 0) + 1
+
+    def move(self, broken: bool) -> None:
+        sources = [person for person in self.people() if len(self.mover.faces_of(person)) >= 2 and self.on(person)]
+        if not sources:
+            return
+        source = self.random.choice(sources)
+        faces = self.on(source)
+        chosen = self.random.sample(faces, self.random.randint(1, min(4, len(faces))))
+        if len(chosen) == len(self.mover.faces_of(source)):
+            chosen = chosen[:-1]
+        if not chosen:
+            return
+        others = [person for person in self.people() if person != source]
+        target = self.random.choice(others) if others and self.random.random() < 0.7 else None
+        post = lambda: self.mover.post_move(source, chosen, target, new=False if target else None)  # noqa: E731
+        document = self.launch("move", source, post, broken)
+        if document is not None and document["target_id"]:
+            self.pool.append(document["target_id"])
+
+    def merge(self, broken: bool, restricted: bool) -> None:
+        people = self.people()
+        if len(people) < 4:
+            return
+        anchor, *sources = self.random.sample(people, self.random.choice((2, 2, 3)))
+        # A move cannot be undone to a person that a merge's undo recreated under a new id.
+        moved = {run.source for run in self.runs if run.kind == "move"}
+        moved |= {run.document["target_id"] for run in self.runs if run.kind == "move"}
+        if restricted and moved.intersection(sources):
+            return
+        self.mover.anchor = anchor
+        free = [face for face in self.loose if self.mover.library.face_person[face] is None]
+        loose = free[: self.random.randint(0, 2)]
+        self.launch("merge", anchor, lambda: self.mover.start(sources, loose), broken)
+
+    def launch(self, kind: str, source: str, post: Callable[[], httpx.Response], broken: bool) -> Doc | None:
+        run = Seen(self.next_id(), kind, {}, source, False, set())
+        status, run.document = self.run(post, "run", run, broken)
+        self.log.append(f"{kind} {run.id} -> {status} {run.document.get('outcome')}")
+        if status != 202:
+            return None
+        run.faulted = self.broken
+        self.runs.append(run)
+        return run.document
+
+    def undo(self, run: Seen, broken: bool) -> tuple[int, str]:
+        post = (
+            (lambda: self.mover.post_back(run.document))
+            if run.kind == "move"
+            else (lambda: self.mover.post_undo(run.document))
+        )
+        status, document = self.run(post, "undo", run, broken)
+        self.log.append(f"undo {run.kind} {run.id} -> {status} {document.get('outcome', document.get('detail'))}")
+        if status == 202 and run.kind == "merge":
+            for entry in document["restored"]:
+                self.alias[entry["old_id"]] = entry["new_id"]
+                self.pool.append(entry["new_id"])
+        return status, str(document.get("detail", ""))
+
+    def hand(self) -> None:
+        faces = [face for face in self.watched if self.mover.library.face_person.get(face) in self.people()]
+        aim = [
+            (face, run.document["target_id"])
+            for run in self.runs
+            if run.kind == "move"
+            for face in run.landed
+            if face in faces and run.document["target_id"] in self.mover.library.people
+        ]
+        if not faces:
+            return
+        if aim and self.random.random() < 0.7:
+            face, person = self.random.choice(aim)
+        else:
+            face, person = self.random.choice(faces), self.random.choice(self.people())
+        if self.mover.library.face_person[face] == person:
+            return
+        self.mover.library.face_person[face] = person
+        self.writer[face] = ("hand", 0)
+        self.counts["hand moves"] += 1
+        self.log.append(f"hand {face[-4:]} -> {person[-4:]}")
+
+    def mixed(self, steps: int) -> None:
+        for _ in range(steps):
+            choice = self.random.choices(("move", "merge", "undo", "hand"), (30, 12, 40, 14))[0]
+            if choice == "move":
+                self.move(True)
+            elif choice == "merge":
+                self.merge(True, restricted=False)
+            elif choice == "hand":
+                self.hand()
+            elif self.runs:
+                self.undo(self.random.choice(self.runs), True)
+
+    def newest_first(self, broken: bool) -> None:
+        """Run merges and moves, undo them all newest first until none answers, and compare with the start."""
+        for _ in range(self.random.randint(2, 6)):
+            if self.random.random() < 0.7:
+                self.move(broken)
+            else:
+                self.merge(broken, restricted=True)
+        for run in reversed(self.runs):
+            for attempt in range(8):
+                status, detail = self.undo(run, broken and attempt < 3)
+                if status != 202:
+                    break
+            else:
+                # An undo may stay unfinished, as where a cover does not take.
+                self.counts["undos never finished"] += 1
+                return
+            # A person that a merge's undo recreated has a new id, so an older run that named the old one is refused.
+            if not any(words in detail for words in ("already undone", "moved no face")):
+                self.counts["sequences ended by a recreated person"] += 1
+                return
+        self.counts["sequences undone to the start"] += 1
+
+        def now(person: str) -> str:
+            while person in self.alias and person not in self.mover.library.people:
+                person = self.alias[person]
+            return person
+
+        owners = {face: self.mover.library.face_person[face] for face in self.watched}
+        before = {face: None if owner is None else now(owner) for face, owner in self.owners.items()}
+        assert owners == before, self.log
+        # A broken move may not know which cover it left, which the undo then leaves.
+        if not broken:
+            covers = {now(person): cover for person, cover in self.covers.items()}
+            assert {person: self.mover.library.people[person].feature_face_id for person in covers} == covers, self.log
+
+
 def run_sequence(tmp_path: Path, corpus: Corpus, seed: int, steps: int, counts: Counter[str]) -> None:
     mover = Mover(tmp_path, corpus)
     model = Model(mover, mover.people_of_size(5), seed, counts)
@@ -209,6 +516,29 @@ def run_sequence(tmp_path: Path, corpus: Corpus, seed: int, steps: int, counts: 
         model.step()
 
 
+def small_groups(patch: Callable[[str, int], None], seed: int) -> None:
+    size = random.Random(seed).choice((1, 2, 50))
+    for module in ("merge", "undo", "moves"):
+        patch(f"immich_merge.{module}.FACE_GROUP", size)
+
+
 @pytest.mark.parametrize("seed", range(6))
 def test_each_undo_returns_only_what_is_still_its_own(tmp_path: Path, corpus: Corpus, seed: int) -> None:
     run_sequence(tmp_path, corpus, seed, 30, Counter())
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_no_fault_makes_an_undo_take_a_face_that_is_not_its_own(
+    tmp_path: Path, corpus: Corpus, monkeypatch: pytest.MonkeyPatch, seed: int
+) -> None:
+    small_groups(monkeypatch.setattr, seed)
+    Faulted(Mover(tmp_path, corpus), seed, Counter()).mixed(14)
+
+
+@pytest.mark.parametrize("broken", [True, False])
+@pytest.mark.parametrize("seed", range(3))
+def test_undoing_everything_newest_first_puts_it_all_back(
+    tmp_path: Path, corpus: Corpus, monkeypatch: pytest.MonkeyPatch, seed: int, broken: bool
+) -> None:
+    small_groups(monkeypatch.setattr, seed)
+    Faulted(Mover(tmp_path, corpus), seed, Counter()).newest_first(broken)

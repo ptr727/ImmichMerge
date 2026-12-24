@@ -37,6 +37,7 @@ from immich_merge.merge import (
     RunRefused,
     UndoExecutor,
     failure_text,
+    landed_by_order,
     start_journal,
 )
 from immich_merge.workbench import MergeFace, MergePerson, MergeView, Workbench
@@ -653,18 +654,6 @@ def _hidden_later(merges: Iterable[state.LaterMerge]) -> bool:
     return False
 
 
-def _landed_by_order(groups: Iterable[Sequence[str]], there: Collection[str]) -> set[str]:
-    """The faces of the groups in flight that must have landed, since one sent after them in the same group did.
-
-    A group is sent one face at a time, and a face follows only once the one before it was answered.
-    A face of one group proves nothing about another, since each went out in a run of its own.
-    """
-    landed: set[str] = set()
-    for sent in groups:
-        landed.update(sent[: max((index for index, face in enumerate(sent) if face in there), default=0)])
-    return landed
-
-
 def classify(
     merge_id: int,
     payload: dict[str, Any],
@@ -749,7 +738,7 @@ def classify(
         unsure = set[str]() if prior is None else {face for group in prior.unsure for face in group}
         unreached = prior is not None and not prior.landed and not there and unsure <= on_anchor
         gone = prior is not None and target is None and not unreached
-        returned = set[str]() if prior is None else prior.landed | _landed_by_order(prior.unsure, there)
+        returned = set[str]() if prior is None else prior.landed | landed_by_order(prior.unsure, there)
         withheld = claimed | returned
         if not there.isdisjoint(faces):
             restored_before.add(old_id)
@@ -787,7 +776,7 @@ def classify(
         for face in earlier.released | loose_unsure
         if face not in on_anchor and ((known := view.faces.get(face)) is None or known.person_id is None)
     }
-    withheld_loose = claimed | earlier.released | _landed_by_order(earlier.loose_unsure, held | released)
+    withheld_loose = claimed | earlier.released | landed_by_order(earlier.loose_unsure, held | released)
     loose = tuple(
         LooseFace(face["id"], face["asset_id"])
         for face in recorded_faces

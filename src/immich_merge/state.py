@@ -781,13 +781,16 @@ class UndoRow:
     results: dict[str, Any]
 
 
-def _live_undos(config_dir: Path, merge_id: int | None = None) -> list[UndoRow]:
-    """Each live undo row that names the merge, or that names any merge where none is given, oldest first."""
+def _live_undos(config_dir: Path, kind: str, key: str, run_id: int | None = None) -> list[UndoRow]:
+    """Each live undo row of a kind whose payload names the run under `key`, oldest first.
+
+    Every row of the kind is listed where no run is given.
+    """
     with closing(open_state(config_dir)) as conn:
         rows = conn.execute(
             "SELECT id, outcome, payload_json, results_json FROM merge_journal WHERE kind = ?1 AND mode = 'live' "
-            "AND (?2 IS NULL OR json_extract(payload_json, '$.merge_id') = ?2) ORDER BY id",
-            (MERGE_UNDO_KIND, merge_id),
+            "AND (?2 IS NULL OR json_extract(payload_json, ?3) = ?2) ORDER BY id",
+            (kind, run_id, f"$.{key}"),
         ).fetchall()
     return [UndoRow(row[0], row[1], json.loads(row[2]), json.loads(row[3])) for row in rows]
 
@@ -795,7 +798,7 @@ def _live_undos(config_dir: Path, merge_id: int | None = None) -> list[UndoRow]:
 def _live_undos_by_merge(config_dir: Path) -> dict[int, list[UndoRow]]:
     """Every live undo row by the merge it names, each merge's oldest first, in one read of the journal."""
     found: dict[int, list[UndoRow]] = {}
-    for row in _live_undos(config_dir):
+    for row in _live_undos(config_dir, MERGE_UNDO_KIND, "merge_id"):
         found.setdefault(row.payload["merge_id"], []).append(row)
     return found
 
@@ -805,7 +808,7 @@ def live_undo_rows(config_dir: Path, merge_id: int) -> list[UndoRow]:
 
     A dry run moved nothing, and a live run that wrote nothing left the merge as it was, so neither is listed.
     """
-    return [row for row in _live_undos(config_dir, merge_id) if undo_wrote(row.results)]
+    return [row for row in _live_undos(config_dir, MERGE_UNDO_KIND, "merge_id", merge_id) if undo_wrote(row.results)]
 
 
 @dataclass(frozen=True)
@@ -840,7 +843,7 @@ def _undo_state_of(rows: Sequence[UndoRow]) -> UndoState:
 
 def undo_state(config_dir: Path, merge_id: int) -> UndoState:
     """How far a merge is undone."""
-    return _undo_state_of(_live_undos(config_dir, merge_id))
+    return _undo_state_of(_live_undos(config_dir, MERGE_UNDO_KIND, "merge_id", merge_id))
 
 
 def undo_created(config_dir: Path) -> frozenset[str]:
@@ -895,23 +898,19 @@ def later_merges(config_dir: Path, merge_id: int, anchor_id: str) -> list[LaterM
     return later
 
 
-def _live_rows(config_dir: Path, kind: str) -> list[tuple[int, str | None, str | None, str, str]]:
-    """Every live row of one kind as (id, anchor, outcome, payload, results), oldest first."""
-    with closing(open_state(config_dir)) as conn:
-        return conn.execute(
-            "SELECT id, anchor_person_id, outcome, payload_json, results_json FROM merge_journal "
-            "WHERE kind = ? AND mode = 'live' ORDER BY id",
-            (kind,),
-        ).fetchall()
-
-
 def move_undo_rows(config_dir: Path, move_id: int) -> list[UndoRow]:
     """The live undo runs of a face move, oldest first."""
-    rows = [
-        UndoRow(journal_id, outcome, json.loads(payload), json.loads(results))
-        for journal_id, _, outcome, payload, results in _live_rows(config_dir, FACE_MOVE_UNDO_KIND)
-    ]
-    return [row for row in rows if row.payload["move_id"] == move_id]
+    return _live_undos(config_dir, FACE_MOVE_UNDO_KIND, "move_id", move_id)
+
+
+def _live_move_results(config_dir: Path) -> list[tuple[int, dict[str, Any]]]:
+    """The id and results of every live face move, oldest first."""
+    with closing(open_state(config_dir)) as conn:
+        rows = conn.execute(
+            "SELECT id, results_json FROM merge_journal WHERE kind = ? AND mode = 'live' ORDER BY id",
+            (FACE_MOVE_KIND,),
+        ).fetchall()
+    return [(row[0], json.loads(row[1])) for row in rows]
 
 
 def returned_faces(rows: Sequence[UndoRow]) -> frozenset[str]:
@@ -972,9 +971,8 @@ class LaterMove:
 def later_moves(config_dir: Path, run_id: int) -> list[LaterMove]:
     """Each live face move that ran after the given run, oldest first."""
     later: list[LaterMove] = []
-    for journal_id, _, _, _, results_json in _live_rows(config_dir, FACE_MOVE_KIND):
+    for journal_id, results in _live_move_results(config_dir):
         if journal_id > run_id:
-            results: dict[str, Any] = json.loads(results_json)
             returned = returned_faces(move_undo_rows(config_dir, journal_id))
             later.append(LaterMove(journal_id, results.get("target_id"), results, returned))
     return later
@@ -982,12 +980,8 @@ def later_moves(config_dir: Path, run_id: int) -> list[LaterMove]:
 
 def move_created(config_dir: Path) -> frozenset[str]:
     """The id of every person that a live face move created."""
-    created: set[str] = set()
-    for _, _, _, _, results_json in _live_rows(config_dir, FACE_MOVE_KIND):
-        results: dict[str, Any] = json.loads(results_json)
-        if results.get("target_created"):
-            created.add(results["target_id"])
-    return frozenset(created)
+    moves = _live_move_results(config_dir)
+    return frozenset(results["target_id"] for _, results in moves if results.get("target_created"))
 
 
 def person_summary(person_id: str, name: str | None, feature_face_id: str | None) -> dict[str, Any]:

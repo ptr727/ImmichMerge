@@ -428,7 +428,7 @@ It is `duplicate` for an answer on a pair of photos.
 | `kind`, `action` | What was decided. Python types limit them rather than a CHECK, since SQLite cannot change one |
 | `client` | `page`, `script`, `replay`, or `journal` for a row a migration took in, and null for an outcome |
 | `bulk` | Whether the request named more than one photo, person, or face. Always for a bulk accept and what it drops, and for a clear of all dismissals. Null for an outcome |
-| `mode`, `run_id` | For an outcome, a merge, or its undo, `live` or `dry_run` and the run's `merge_journal` row |
+| `mode`, `run_id` | For an outcome, a merge, a face move, or an undo of either, `live` or `dry_run` and the run's `merge_journal` row |
 | `app_version` | The tool's version, null for a row taken in |
 | `detail_json` | The fields below |
 
@@ -498,9 +498,10 @@ Its `proposed` is `{own_distance, k, model, face, own_face, other}`, what the ou
 `own_distance` is null and `own_face` too for a person with one face.
 A confirmation whose evidence cannot be read is refused with 502, and nothing is stored.
 A dismissal and a confirmation of one pair each count as another answer for the other.
-A `move` ends an earlier `confirm` of the same pair, so a reader of the record treats that answer as taken back.
+A live `move` ends an earlier `confirm` of the same pair, so a reader of the record treats that answer as taken back.
+A dry-run `move`, which its `mode` says, ends none.
 A live move deletes the stored confirmation and adds no `unconfirm` record.
-A dry move deletes nothing.
+It does so for a face that a stopped or failed move never sent too, since the decision to move it stands.
 The pair of a move has the person the face leaves as `anchor_id` and the face as `candidate_id`.
 Its `target_id` is null where the move creates the person, which `target_created` says.
 Its `proposed` is what `confirm` records, read before the first write.
@@ -1024,6 +1025,10 @@ A create that ends in a 5xx answer or a transport error ends the run as `failed`
 The report says that a person with no faces may exist, which Immich removes at night.
 The faces go out in groups of 50, each re-read before and verified after, by the sender the merge undo uses.
 Stop is checked before the create and between groups, never between the create and the first group.
+A move halts as `failed` where sending the next group would leave the person with no face, with reason `last_face`.
+That is checked before the create too, so no person is made only to stay empty.
+A face that leaves the person between that re-read and the write can still leave it with none.
+The move records as `cover_left` the cover the person showed at the last re-read that verified a group.
 
 **The undo** moves the faces the move took back to the person they came from.
 A face is returned only where all of these hold.
@@ -1040,13 +1045,19 @@ A claim ends once the newer run's own undo returned the face, or, for a merge, o
 
 A face that an earlier run of the undo returned is never taken again.
 Nor is one that was in flight when a run ended and is found back on the person it came from.
+A face sent before such a one in the same group had landed, so it counts as returned wherever it is now.
 The undo can run again after a partial, stopped, failed, or interrupted run, and does what is left.
 It is finished, and answers 409, once a run left no face the move took unreturned and failed on no cover.
 It answers 409 where the person the faces came from is gone, and recreates nothing.
 Where the target is gone, every face is skipped.
 
-The cover is put back only where the move took the cover face, the face is back, and another cover shows.
-Only that needs `person.update`, and the undo needs no `person.delete`.
+The cover is put back only where the move took the cover face, the face is back, and the person shows `cover_left`.
+Any other cover is left, with `changed_since`.
+Where the move ended with a face in flight or unverified, its cover is not known, and the status is `maybe_moved`.
+Neither is a failure, and neither keeps the undo open.
+Moves of one person undone newest first put each cover back.
+Undone oldest first, they can end on a cover that is the person's own but not the original one.
+Only putting a cover back needs `person.update`, and the undo needs no `person.delete`.
 A person the move created is left where the undo empties it, and Immich removes it at night.
 
 The undo of a merge knows about moves.
@@ -1066,6 +1077,11 @@ That of an undo holds `move_id`, `person_id`, `target_id`, `totals`, `done`, `re
 - A create that was never answered has no id in the journal.
   An undo of a merge may then take that empty person for one of its own lost creates, where its fields match.
   It holds no face, so reusing it mixes nobody's faces.
+- Merge S into A, move a face from A to B, and undo the merge, which skips that face.
+  Undoing the move afterwards puts the face on A, and the merge cannot be undone again.
+  Undo the move first, or move the face to the restored person with a face move.
+- After a cut-off undo with one face in flight, a face put back on the target by hand reads as one that never returned.
+  Running the undo again takes it again.
 
 ### Images
 
@@ -1984,6 +2000,7 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    A 5xx answer or a transport error may follow a write that landed.
    Neither stops the run on a face when that re-read shows the face landed, and the faces after it follow.
    Only a refusal, or a face the re-read shows elsewhere, stops it.
+   A face whose own call was not answered and that is still where it was is `unverified`, as the write can still land.
    The merge's face groups use the same sender, and both record a face that no longer exists as failed without stopping.
    Then `PATCH /people/{newId}` sets `featureFaceAssetId` from the recorded asset id, only when the recorded feature face is among the faces restored.
    A re-read checks that the person's feature face is the recorded one, and it decides after a 5xx answer or a transport error too.

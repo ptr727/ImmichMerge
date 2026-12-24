@@ -562,6 +562,7 @@ type FaceMoveReason = Literal[
     "stopped",
     "anchor_gone",
     "target_gone",
+    "last_face",
     "earlier_failure",
     "not_moved",
     "already_restored",
@@ -618,6 +619,7 @@ class FaceMoveRun(TypedDict):
     new_person: NotRequired[NewPersonName | None]
     target_id: str | None
     target_created: bool
+    cover_left: str | None
     totals: MoveTotals
     done: MovedCount
     moved: list[FaceItem]

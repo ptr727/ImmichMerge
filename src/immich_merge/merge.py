@@ -10,7 +10,7 @@ Its every write is preceded by a journal row and followed by a re-read of Immich
 
 import threading
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Collection, Generator, Mapping, Sequence
+from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -286,6 +286,11 @@ class FaceSend:
     error: str | None
     hard: bool
 
+    @property
+    def unanswered(self) -> str | None:
+        """The face whose own call ended in a 5xx or a transport error, so its write may still land."""
+        return self.sent[-1] if self.error is not None and not self.hard and self.sent else None
+
 
 @dataclass(frozen=True)
 class FaceMove:
@@ -521,7 +526,10 @@ class JournaledRun(Run):
                 elif face in after.faces or face in kept:
                     hard = True
                     send_error = send_error or f"a face is not on {move.target_label} after the call"
-                    self._failed_with(face, "face", f"verification failed: the face is not on {move.target_label}")
+                    error = f"verification failed: the face is not on {move.target_label}"
+                    if face == outcome.unanswered and face in kept:
+                        error = f"unverified: {outcome.error}"
+                    self._failed_with(face, "face", error)
                 else:
                     self._failed_with(face, "face", "verification failed: the face no longer exists")
         with self._lock:
@@ -539,6 +547,19 @@ class JournaledRun(Run):
 def failure_text(error: ImmichError) -> str:
     """How a failed write reads: Immich's own refusal, or `unverified` where the call may still have landed."""
     return str(error) if error.refused else f"unverified: {error}"
+
+
+def landed_by_order(groups: Iterable[Sequence[str]], there: Collection[str]) -> set[str]:
+    """The faces of the groups in flight that must have landed, since one sent after them in the same group did.
+
+    A group is sent one face at a time, and a face follows only once the one before it was answered.
+    `there` holds the faces found where their group was sent.
+    A face of one group proves nothing about another, since each went out in a run of its own.
+    """
+    landed: set[str] = set()
+    for sent in groups:
+        landed.update(sent[: max((index for index, face in enumerate(sent) if face in there), default=0)])
+    return landed
 
 
 def held_document(kind: str, work: str, mode: Mode, started_at: str) -> dict[str, Any]:
@@ -976,7 +997,10 @@ class MergeRun(JournaledRun):
                 elif now.person_id != self._anchor_id:
                     hard = True
                     send_error = send_error or "a face is not on the anchor after the call"
-                    self._failed_with(face.id, "face", "verification failed: the face is not on the anchor")
+                    error = "verification failed: the face is not on the anchor"
+                    if face.id == outcome.unanswered and now.person_id is None:
+                        error = f"unverified: {outcome.error}"
+                    self._failed_with(face.id, "face", error)
                 else:
                     self._merged_ok(face.id, "face")
         self._land()

@@ -802,7 +802,7 @@ def test_a_transport_error_on_a_face_that_did_not_land_ends_the_run(
     monkeypatch.setattr(ImmichClient, "reassign_face", dropped)
     document = undoer.undo(merge)
     assert document["outcome"] == "failed"
-    assert "verification failed" in entry(document["failed"], "id", target)["error"]
+    assert entry(document["failed"], "id", target)["error"].startswith("unverified")
     assert "Immich is unreachable" in document["error"]
 
 
@@ -1950,7 +1950,7 @@ def test_a_face_move_answered_5xx_is_decided_by_the_re_read(
     else:
         assert document["outcome"] == "failed"
         assert "HTTP 500" in document["error"]
-        assert "verification failed" in entry(document["failed"], "id", faces[0])["error"]
+        assert entry(document["failed"], "id", faces[0])["error"].startswith("unverified")
 
 
 @pytest.mark.parametrize("apply", [True, False])

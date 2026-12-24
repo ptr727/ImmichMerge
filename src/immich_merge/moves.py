@@ -28,6 +28,7 @@ from immich_merge.merge import (
     RunRefused,
     UndoExecutor,
     failure_text,
+    landed_by_order,
     person_record,
     start_journal,
 )
@@ -37,6 +38,9 @@ from immich_merge.workbench import MergePerson, MergeView, NotOnPerson, Workbenc
 MOVE_PAYLOAD_VERSION = 1
 MAX_FACES = 500
 TARGET_GONE = "target_gone"
+LAST_FACE = "last_face"
+CHANGED_SINCE = "changed_since"
+MAYBE_MOVED = "maybe_moved"
 NEW_PERSON = "new_person"
 """The id and kind under which the create of a move's new person is journaled, before it has an id of its own."""
 _MAY_EXIST = "A person with no faces may have been created in Immich, and Immich removes such a person at night"
@@ -87,6 +91,7 @@ class MoveRun(JournaledRun):
         self._faces = list(faces)
         self._executor = executor
         self._moved: list[str] = []
+        self._cover_left: str | None = None
         self._failed: list[dict[str, str]] = []
         self._not_attempted = list(not_attempted)
 
@@ -100,6 +105,7 @@ class MoveRun(JournaledRun):
                 list(self._moved),
                 list(self._failed),
                 list(self._not_attempted),
+                self._cover_left,
                 self._error,
             )
 
@@ -150,6 +156,11 @@ class MoveRun(JournaledRun):
 
     def _execute(self) -> None:
         self.check_stop()
+        if self._new is not None:
+            # Checked before the create, so that no person is made only to stay empty.
+            first = self._faces[:FACE_GROUP]
+            view = self._workbench.merge_view([self._anchor_id], first, every_face_of=[self._anchor_id])
+            self._keeps_a_face(view, first)
         target_id = self._create(self._new) if self._new is not None else self._target_id
         assert target_id is not None
         move = self._face_move(target_id)
@@ -158,6 +169,19 @@ class MoveRun(JournaledRun):
             if start:
                 self.check_stop()
             self._move_verified(move, self._faces[start : start + FACE_GROUP])
+
+    def _keeps_a_face(self, view: MergeView, group: list[str]) -> None:
+        """End the run where the source is gone, or where sending the group would leave it with no face."""
+        source = view.people.get(self._anchor_id)
+        if source is None:
+            raise Halt("failed", ANCHOR_GONE, "The person the faces are on no longer exists in Immich")
+        if source.face_ids and set(source.face_ids) <= set(group):
+            raise Halt(
+                "failed",
+                LAST_FACE,
+                "Sending these faces would leave the person with no face, since others have left it "
+                "since the move started. Immich deletes such a person at night",
+            )
 
     def _create(self, new_person: NewPerson) -> str:
         """Create the person, journaled as in flight before it is sent, and journal its id as soon as it is known."""
@@ -180,8 +204,7 @@ class MoveRun(JournaledRun):
     def _face_move(self, target_id: str) -> FaceMove:
         def read(faces: list[str]) -> MergeView:
             view = self._workbench.merge_view([self._anchor_id, target_id], faces, every_face_of=[self._anchor_id])
-            if self._anchor_id not in view.people:
-                raise Halt("failed", ANCHOR_GONE, "The person the faces are on no longer exists in Immich")
+            self._keeps_a_face(view, faces)
             # A dry run creates nothing, so its new person is in no read.
             if target_id not in view.people and not (self._mode == "dry_run" and self._new is not None):
                 raise Halt("failed", TARGET_GONE, "The person the faces go to no longer exists in Immich")
@@ -189,6 +212,9 @@ class MoveRun(JournaledRun):
 
         def skip(face: str, found: bool) -> None:
             self._not_sent(face, MOVED_SINCE if found else UNVERIFIABLE)
+
+        def checked(target: MergePerson | None, source: MergePerson | None) -> None:
+            self._cover_left = None if source is None else source.feature_face_id
 
         def landed(faces: set[str]) -> None:
             self._moved += sorted(faces)
@@ -201,7 +227,7 @@ class MoveRun(JournaledRun):
             read,
             skip,
             lambda faces: None,
-            lambda target, source: None,
+            checked,
             landed,
         )
 
@@ -213,10 +239,15 @@ def _move_results(
     moved: list[str],
     failed: list[dict[str, str]],
     not_attempted: list[dict[str, str]],
+    cover_left: str | None,
     error: str | None,
 ) -> dict[str, Any]:
-    """The results of a move as the journal stores them, which have no in-flight ids."""
+    """The results of a move as the journal stores them, which have no in-flight ids.
+
+    `cover_left` is the cover the source showed at the last re-read that verified a group.
+    """
     return {
+        "cover_left": cover_left,
         "target_id": target_id,
         "target_created": created,
         "totals": {"faces": total},
@@ -273,6 +304,7 @@ class MoveUndoPlan:
     `taken` also holds those the move took that no undo has returned and that this one skips, as a later one may not.
     `returned` holds the faces earlier undo runs returned, and `settled` those this one finds back on the source.
     `cover` is the cover the source had before the move, and `cover_due` says this run may have to put it back.
+    `cover_left` is the cover the move left, and None where that is not known.
     """
 
     move_id: int
@@ -287,6 +319,7 @@ class MoveUndoPlan:
     cover_asset_id: str | None
     cover_settled: bool
     cover_due: bool
+    cover_left: str | None
     resumes: tuple[int, ...]
 
     def payload(self, mode: Mode, started: str) -> dict[str, Any]:
@@ -305,6 +338,7 @@ class MoveUndoPlan:
                 "asset_id": self.cover_asset_id,
                 "settled": self.cover_settled,
                 "due": self.cover_due,
+                "left": self.cover_left,
             },
             "resumes": list(self.resumes),
         }
@@ -332,10 +366,11 @@ def classify_move_undo(config_dir: Path, move_id: int, workbench: Workbench) -> 
         raise RunRefused(409, f"Move {move_id} moved no face, so there is nothing to undo")
     rows = state.move_undo_rows(config_dir, move_id)
     returned = state.returned_faces(rows)
-    resent: set[str] = set()
+    groups: list[list[str]] = []
     for run in rows:
         flying = [*run.results.get("in_flight", []), *filter(state.is_unverified, run.results.get("failed", []))]
-        resent.update(entry["id"] for entry in flying if entry["kind"] == "face")
+        groups.append([entry["id"] for entry in flying if entry["kind"] == "face"])
+    resent = {face for group in groups for face in group}
     assets = {face["id"]: face["asset_id"] for face in payload["faces"]}
     view = workbench.merge_view([source_id, target_id], list(assets), every_face_of=[source_id, target_id])
     source = view.people.get(source_id)
@@ -345,6 +380,8 @@ def classify_move_undo(config_dir: Path, move_id: int, workbench: Workbench) -> 
     on_target = set[str]() if target is None else set(target.face_ids)
     on_source = set(source.face_ids)
     claimed = claimed_after(config_dir, move_id, target_id)
+    # An undo that was cut off returned each face it sent before one that is back, wherever that face is now.
+    landed = landed_by_order(groups, on_source)
 
     faces: list[tuple[str, str]] = []
     skipped: list[tuple[str, str]] = []
@@ -353,6 +390,9 @@ def classify_move_undo(config_dir: Path, move_id: int, workbench: Workbench) -> 
     for face, asset in assets.items():
         if face in returned:
             skipped.append((face, state.ALREADY_RESTORED))
+        elif face in landed:
+            skipped.append((face, state.ALREADY_RESTORED))
+            settled.append(face)
         elif face not in moved | uncertain:
             skipped.append((face, state.NOT_MOVED))
         elif face in claimed:
@@ -378,11 +418,15 @@ def classify_move_undo(config_dir: Path, move_id: int, workbench: Workbench) -> 
     cover_settled = cover in returned and any(run.results.get("cover") in ("restored", "unchanged") for run in rows)
     planned = {face for face, _ in faces}
     back = returned | set(settled)
+    # A write the move cannot vouch for may have changed the cover since its last verified read.
+    cover_left: str | None = None if uncertain else results.get("cover_left")
     due = (
         not cover_settled
         and cover is not None
         and cover in moved | uncertain
-        and (cover in planned or (cover in back and cover in on_source and source.feature_face_id != cover))
+        and cover_left is not None
+        and source.feature_face_id == cover_left
+        and (cover in planned or (cover in back and cover in on_source and cover_left != cover))
     )
     return MoveUndoPlan(
         move_id,
@@ -397,6 +441,7 @@ def classify_move_undo(config_dir: Path, move_id: int, workbench: Workbench) -> 
         record["feature_face_asset_id"],
         cover_settled,
         due,
+        cover_left,
         tuple(run.journal_id for run in rows),
     )
 
@@ -523,9 +568,11 @@ class MoveUndoRun(JournaledRun):
         )
 
     def _restore_cover(self) -> None:
-        """Put the source's cover back where the move took its face away, it is back, and another shows.
+        """Put the source's cover back where the move took its face away, it is back, and the move's cover shows.
 
-        Immich picks a random replacement when a cover face moves away.
+        Immich picks a random replacement when a cover face moves away, and the move records which one.
+        Another cover is the user's, or a later run's, and is left with `changed_since`.
+        Where the move's cover is not known, the cover is left with `maybe_moved`.
         """
         plan = self._plan
         face, asset = plan.cover_face_id, plan.cover_asset_id
@@ -540,6 +587,10 @@ class MoveUndoRun(JournaledRun):
             elif source.feature_face_id != face:
                 if asset is None:
                     status = "not_recorded"
+                elif plan.cover_left is None:
+                    status = MAYBE_MOVED
+                elif source.feature_face_id != plan.cover_left:
+                    status = CHANGED_SINCE
                 elif plan.cover_due:
                     status = self._set_feature_face(self._executor.update_person, self._anchor_id, face, asset)
         with self._lock:
@@ -711,7 +762,7 @@ class MoveManager:
             source_id,
             payload,
             mode,
-            {**_move_results(target_id, False, len(eligible), [], [], skipped, None), "in_flight": []},
+            {**_move_results(target_id, False, len(eligible), [], [], skipped, None, None), "in_flight": []},
             MoveRun.kind,
             decisions,
             eligible if mode == "live" else (),

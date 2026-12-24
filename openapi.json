@@ -1475,6 +1475,7 @@
                     "stopped",
                     "anchor_gone",
                     "target_gone",
+                    "last_face",
                     "earlier_failure",
                     "not_moved",
                     "already_restored"
@@ -1484,6 +1485,17 @@
             "FaceMoveRun": {
                 "description": "A move of faces from one person to another. The history leaves out `person`, `target`, and `new_person`.",
                 "properties": {
+                    "cover_left": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Cover Left"
+                    },
                     "done": {
                         "$ref": "#/components/schemas/MovedCount"
                     },
@@ -1667,6 +1679,7 @@
                     "person_id",
                     "target_id",
                     "target_created",
+                    "cover_left",
                     "totals",
                     "done",
                     "moved",

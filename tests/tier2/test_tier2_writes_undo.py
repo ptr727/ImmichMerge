@@ -260,9 +260,12 @@ def test_an_undo_cut_off_twice_is_resumed_onto_the_people_it_already_recreated(
 def test_a_real_face_move_and_its_undo_put_faces_and_cover_back(
     db: psycopg.Connection[Any], tier2: Tier2, tmp_path: Path, workbench: Workbench, client: ImmichClient
 ) -> None:
-    """A move to an existing person and one to a new person, each moving the source's cover face, then each undone."""
-    anchor = next(identity["person_id"] for identity in tier2.identities.values() if identity["person_id"] is not None)
-    taken = spare_faces(db, {anchor}, 5)
+    """A move to an existing person, a named new one, and an unnamed one, each moving the cover face, then undone."""
+    # The earlier tests leave faces loose, so this one takes any face, whoever holds it and whether anyone does.
+    with db.cursor() as cur:
+        cur.execute('SELECT "assetId"::text, id::text FROM asset_face WHERE "deletedAt" IS NULL ORDER BY id')
+        taken = list(dict(cur.fetchall()).values())[:5]
+    assert len(taken) == 5, "too few photos with a face to build the scenario from"
     source, target = make_source(db, client, taken[:3]), make_source(db, client, taken[3:])
     workbench.refresh()
     permissions = tier2.key_permissions
@@ -279,7 +282,7 @@ def test_a_real_face_move_and_its_undo_put_faces_and_cover_back(
     before = person_rows(db, [source, target])
     faces_before = {person: faces_of(db, person) for person in (source, target)}
     chosen = taken[:2]
-    for new_person in (None, NewPerson("Tier2 Moved")):
+    for new_person in (None, NewPerson("Tier2 Moved"), NewPerson(None)):
         move = finished(runs.get, moves.start(source, chosen, None if new_person else target, new_person)["run_id"])
         assert move["outcome"] == "completed", move
         moved_to = move["target_id"]
@@ -287,7 +290,7 @@ def test_a_real_face_move_and_its_undo_put_faces_and_cover_back(
         assert faces_of(db, source) == faces_before[source] - set(chosen)
         assert person_rows(db, [source])[source][5] != before[source][5]
         if new_person:
-            assert person_rows(db, [moved_to])[moved_to][0] == "Tier2 Moved"
+            assert person_rows(db, [moved_to])[moved_to][0] == (new_person.name or "")
         undo = finished(runs.get, moves.undo(str(move["journal_id"]))["run_id"])
         assert (undo["outcome"], undo["cover"], undo["remaining"]) == ("completed", "restored", 0), undo
         assert faces_of(db, source) == faces_before[source]
