@@ -3,7 +3,7 @@
 Run it as `uv run python scripts/outlier_bench.py`. It is a measurement script, not a test, so pytest does not
 collect it.
 It compares the neighbor count k, and the mean against the median of the k distances.
-It then compares two ways of saying how much closer a face is to another named person.
+It then compares ways of saying how much closer a face is to another named person.
 `--faces-left` leaves each other person only that many faces in that comparison.
 `--time` times the engine on the large corpus instead.
 The corpus generator is test code, kept under `tests/` so the package and the image never ship it.

@@ -198,7 +198,27 @@ def test_named_faces_alone_rank_as_they_do_among_all(person: int) -> None:
     assert alone.closest_own.tolist() == full.closest_own[at].tolist()
     assert alone.other.tolist() == full.other[at].tolist()
     cached = engine.rank(f"person-{person}")
+    assert cached.rows.tolist() == full.rows.tolist()
     assert engine.of_faces(f"person-{person}", picked) is cached
+
+
+def test_named_faces_alone_are_ranked_again_once_the_assignments_change() -> None:
+    store = random_store()
+    engine = OutlierEngine(store, neighbors=5)
+    before = engine.rank("person-0")
+    owners = {
+        face_id: (None if store.face_person[row] == LOOSE else store.people[store.face_person[row]].id)
+        for row, face_id in enumerate(store.face_ids)
+    }
+    owners[store.face_ids[int(before.closest_own[-1])]] = None
+    store.apply_assignments(AssignmentSnapshot(store.people, owners))
+    picked = before.rows[-1:]
+    after = engine.of_faces("person-0", picked)
+    full = OutlierEngine(store, neighbors=5).rank("person-0")
+    at = full.rows.tolist().index(int(picked[0]))
+    here = after.rows.tolist().index(int(picked[0]))
+    assert after.closest_own[here] == full.closest_own[at] != before.closest_own[-1]
+    assert after.own[here] == pytest.approx(full.own[at], abs=1e-6)
 
 
 def test_the_cache_holds_until_the_assignments_change() -> None:
