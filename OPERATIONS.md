@@ -6,7 +6,7 @@ How this repository is run.
 
 Run the Python checks, the frontend checks, and the browser specs below before every push, not only the checks for the files a change touches.
 CI runs all of them on every pull request.
-It runs the frontend checks and browser specs again before every publish.
+It runs all of them again before every publish.
 
 In the repository root, the Python checks:
 
