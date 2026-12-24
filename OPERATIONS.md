@@ -59,7 +59,9 @@ So run it before pushing a change to what it covers.
 
 CI also runs markdownlint, cspell over `README.md` and `HISTORY.md`, actionlint, editorconfig-checker, shellcheck, shfmt, and the fleet prose gate, from the hub's reusable validate workflow.
 `uv run --no-project python hub_fetch_run.py scripts/docker_lint.py` runs the Docker-hosted linters among them from this checkout.
-The hooks in `.pre-commit-config.yaml` run ruff, mypy, the prose gate, and the line-ending gate on each commit, once `uv tool install pre-commit` and then `pre-commit install` have enabled them.
+The hooks in `.pre-commit-config.yaml` run ruff, mypy, the prose gate, and the line-ending gate on each commit.
+Install the runner with `uv tool install pre-commit` once per host.
+Enable the hooks once per clone with `python3 hub_fetch_run.py scripts/enable_hooks.py`.
 
 ## Runbooks
 
