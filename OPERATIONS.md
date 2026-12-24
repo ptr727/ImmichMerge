@@ -19,7 +19,7 @@ uv run pytest
 
 mypy is the type checker CI runs, configured by `[tool.mypy]` in `pyproject.toml`.
 pyright runs only in the editor, through Pylance, so CI does not catch its errors.
-`uvx pyright@latest --pythonpath .venv/bin/python` checks the whole project from the command line, and should report none.
+`uv run --no-project --isolated --with pyright pyright --pythonpath .venv/bin/python` checks the whole project from the command line, and should report none.
 `pytest` skips the Tier 2 suite unless `scripts/tier2.py` set its environment.
 It skips the database-gated tests unless `IMMICHMERGE_TEST_DATABASE_URL` is set, so a plain run needs neither Docker nor a database.
 
