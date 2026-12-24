@@ -521,7 +521,7 @@ def _initial_results(
         None,
         anchor_update,
     )
-    return {**document, "in_flight": []}
+    return {**document, "kept": [], "in_flight": []}
 
 
 class MergeRun(JournaledRun):
@@ -566,12 +566,13 @@ class MergeRun(JournaledRun):
         self._chunk = {"index": 0, "count": _chunk_count(len(self._people), chunk_size)}
         self._merged: list[dict[str, str]] = []
         self._failed: list[dict[str, str]] = []
+        self._kept: list[str] = []
         self._not_attempted: list[dict[str, str]] = list(not_attempted)
 
     def results(self) -> dict[str, Any]:
-        """The part of the state document that the journal also stores."""
+        """The part of the state document that the journal also stores, and the `kept` people, which only it holds."""
         with self._lock:
-            return _results_document(
+            document = _results_document(
                 (len(self._people), len(self._faces)),
                 dict(self._done),
                 dict(self._chunk),
@@ -581,6 +582,7 @@ class MergeRun(JournaledRun):
                 self._error,
                 None if self._update_outcome is None else dict(self._update_outcome),
             )
+            return {**document, "kept": list(self._kept)}
 
     def _fields(self) -> dict[str, Any]:
         in_flight = self._flight()
@@ -592,9 +594,11 @@ class MergeRun(JournaledRun):
                 for item in items
                 if item.id not in held
             ]
+        results = self.results()
+        del results["kept"]
         return {
             "anchor_id": self._anchor_id,
-            **self.results(),
+            **results,
             "in_flight": in_flight,
             "unsent": unsent,
             "people": _people_summary(self._people),
@@ -622,6 +626,16 @@ class MergeRun(JournaledRun):
         self._record(self._merged, item_id, kind, "", None)
         with self._lock:
             self._done["people_merged" if kind == "person" else "faces_assigned"] += 1
+
+    def _person_failed(self, person: MergePerson, error: str, view: MergeView | None, *, answered: bool) -> None:
+        """Record a failed person, and that it was `kept` where Immich answered and it still holds a face it had."""
+        self._failed_with(person.id, "person", error)
+        kept = view is not None and any(
+            (face := view.faces.get(item)) is not None and face.person_id == person.id for item in person.face_ids
+        )
+        if answered and kept:
+            with self._lock:
+                self._kept.append(person.id)
 
     def _failed_with(self, item_id: str, kind: str, error: str) -> None:
         self._record(self._failed, item_id, kind, "error", error)
@@ -769,10 +783,12 @@ class MergeRun(JournaledRun):
         self._mark_sent_all()
         answers: list[BulkIdResult] | None = None
         send_error: str | None = None
+        answered = True
         try:
             answers = self._executor.merge_people([self._anchor_id, *ids])
         except ImmichError as error:
             send_error = str(error)
+            answered = error.refused
         by_id = {answer.id: answer for answer in answers or []}
         if answers is not None:
             anchor_answer = by_id.get(self._anchor_id)
@@ -802,17 +818,17 @@ class MergeRun(JournaledRun):
         for person in chunk:
             answer = by_id.get(person.id)
             if answers is not None and answer is None:
-                self._failed_with(person.id, "person", "missing from Immich's answer")
+                self._person_failed(person, "missing from Immich's answer", view, answered=answered)
                 continue
             if answer is not None and not answer.success:
-                self._failed_with(person.id, "person", answer.error or "unknown")
+                self._person_failed(person, answer.error or "unknown", view, answered=answered)
                 continue
             problem = None if view is None else _unmerged(person, view.people, view.faces, self._anchor_id)
             if problem is None:
                 self._merged_ok(person.id, "person")
             else:
                 hard = True
-                self._failed_with(person.id, "person", send_error or f"verification failed: {problem}")
+                self._person_failed(person, send_error or f"verification failed: {problem}", view, answered=answered)
         self._land()
         self._save()
         with self._lock:
