@@ -59,6 +59,8 @@ jobs:
     uses: ./.github/workflows/test-frontend-task.yml
     permissions:
       contents: read
+    with:
+      branch: ${{ github.ref_name }}
 
   # Build, version, validate, and release the triggering branch.
   # Grants the write scopes the hub task needs (it declares none of its own except where a job genuinely writes, per its own header).
