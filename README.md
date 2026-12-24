@@ -838,6 +838,7 @@ It is the maintainer's first project built this way, and this section says so pl
 - **The agent writes most of the code, tests, and documentation.** It works from that specification and the rules in [AGENTS.md][agents].
 - **The maintainer validates the result.** Each feature is tested by hand against a disposable copy of a real Immich library before it is trusted.
 - **Automated gates check every change.** Linters, strict mypy and TypeScript type checks, and tests run on every change, and an independent agent review runs before each pull request.
+  GitHub Copilot also reviews the pull request that promotes `develop` to `main`.
 
 The [domain knowledge][domain] document records what was researched, tested, and rejected, and why the tool works the way it does.
 
@@ -861,12 +862,14 @@ The third-party tools, libraries, and actions this project depends on.
 - [actionlint][actionlint-link]: GitHub Actions workflow linter.
 - [Claude Code][claude-code-link]: AI coding agent that writes most of this project.
 - [Codecov][codecov-link]: Coverage reporting service.
+- [CodeRabbit][coderabbit-link]: AI code review service.
 - [cspell][cspell-link]: Spell checker.
 - [Docker][docker-link]: Container build and runtime platform.
 - [editorconfig-checker][editorconfig-checker-link]: Line-ending and whitespace linter.
 - [ESLint][eslint-link]: JavaScript and TypeScript linter, with [typescript-eslint][typescript-eslint-link] and the React Hooks plugin.
 - [FastAPI][fastapi-link]: Web framework for the backend.
 - [GitHub Actions][github-actions-link]: CI and automation runner.
+- [GitHub Copilot][github-copilot-link]: AI coding assistant and code reviewer.
 - [GitHub Dependabot][dependabot-link]: Dependency update bot.
 - [Hatchling][hatchling-link]: Python build backend.
 - [HTTPX][httpx-link]: HTTP client for the Immich API.
@@ -918,7 +921,6 @@ That package bundles FFmpeg libraries under the LGPL, and carries the license te
 [go-live]: #go-live
 [setup]: #setup
 [upgrading]: #upgrading-from-immichpeoplemerge
-[operations]: ./OPERATIONS.md
 
 <!-- Shields -->
 
@@ -951,11 +953,13 @@ That package bundles FFmpeg libraries under the LGPL, and carries the license te
 [history]: ./HISTORY.md
 [license]: ./LICENSE
 [openapi]: ./openapi.json
+[operations]: ./OPERATIONS.md
 
 <!-- External -->
 
 [actionlint-link]: https://github.com/rhysd/actionlint
 [claude-code-link]: https://claude.com/claude-code
+[coderabbit-link]: https://www.coderabbit.ai/
 [codecov-link]: https://about.codecov.io/
 [cspell-link]: https://cspell.org
 [dependabot-link]: https://github.com/dependabot
@@ -964,6 +968,7 @@ That package bundles FFmpeg libraries under the LGPL, and carries the license te
 [eslint-link]: https://eslint.org/
 [fastapi-link]: https://fastapi.tiangolo.com/
 [github-actions-link]: https://github.com/actions
+[github-copilot-link]: https://github.com/features/copilot
 [hatchling-link]: https://hatch.pypa.io/
 [httpx-link]: https://www.python-httpx.org/
 [immich-link]: https://immich.app
@@ -973,8 +978,8 @@ That package bundles FFmpeg libraries under the LGPL, and carries the license te
 [nbgv-link]: https://github.com/dotnet/Nerdbank.GitVersioning
 [nodejs-link]: https://nodejs.org/
 [numpy-link]: https://numpy.org/
-[paths-filter-link]: https://github.com/dorny/paths-filter
 [opencv-link]: https://github.com/opencv/opencv-python
+[paths-filter-link]: https://github.com/dorny/paths-filter
 [pillow-link]: https://python-pillow.org/
 [playwright-link]: https://playwright.dev/
 [postgresql-link]: https://www.postgresql.org/
