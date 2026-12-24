@@ -235,7 +235,7 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
       )}
       {orphans > 0 && (
         <p data-testid="undo-left-on-target" className="rounded bg-warn-bg px-3 py-2 text-warn-fg">
-          {plural(orphans, "face was", "faces were")} left on {anchorName}. The person an earlier undo recreated for {orphans === 1 ? "it" : "them"} was deleted or merged since, so this undo did not create another. Each face is listed under Left as they are. To move {orphans === 1 ? "it" : "them"}, reassign {orphans === 1 ? "it" : "them"} in Immich.
+          {plural(orphans, "face was", "faces were")} left on {anchorName}. The person {orphans === 1 ? "it goes" : "they go"} back to was deleted or merged since, so this undo did not create another. Each face is listed under Left as they are. To move {orphans === 1 ? "it" : "them"}, reassign {orphans === 1 ? "it" : "them"} in Immich.
         </p>
       )}
       {resent > 0 && (

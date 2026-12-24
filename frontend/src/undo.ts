@@ -78,7 +78,7 @@ const REASONS: Record<string, string> = {
   nothing_to_restore: "None of its faces are still on the anchor",
   run_ended: "The run ended before any of its faces moved back",
   already_restored: "An earlier undo already restored it",
-  restored_person_gone: "The person an earlier undo recreated was deleted or merged since, so its faces still on the target were left there",
+  restored_person_gone: "The person its faces go back to was deleted or merged since, so those still on the target were left there",
   gone: "No longer exists",
 };
 
@@ -114,7 +114,7 @@ const FEATURE_STATUS: Record<string, string> = {
   not_recorded: "feature face left to Immich, the journal did not record it",
   failed: "feature face could not be restored",
   unchanged: "feature face unchanged",
-  changed_since: "feature face kept, it has changed since the earlier undo",
+  changed_since: "feature face kept, it was changed in Immich since",
   pending: "feature face not reached",
 };
 

@@ -1858,8 +1858,9 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    It gives the anchor's three statuses, the holding person's id and whether it was deleted, and the loose faces released.
    For a version 1 merge it lists what could not be restored.
    That is the birth date, favorite flag, color, feature face, and the anchor's birth date.
-   The reasons are `not_merged`, `moved_since`, `unverifiable`, `nothing_to_restore`, `run_ended`, `gone`, `stopped`, `anchor_gone`, and `earlier_failure`.
-   A resume adds `already_restored` and `restored_person_gone`.
+   The reasons are `not_merged`, `moved_since`, `unverifiable`, `nothing_to_restore`, `run_ended`, `gone`, `stopped`, `anchor_gone`, `earlier_failure`, and `restored_person_gone`.
+   A resume adds `already_restored`.
+   A run with no earlier one gives `restored_person_gone` only for an emptied person that vanished during the run and had another face by then.
    A person that Immich had not deleted has the same old and new id.
    It marks each person an earlier run recreated as `resumed`, and `faces_resent` counts the faces it sent again.
    The Status page's history lists undo runs with the merges, newest first, each marked "Undo of merge N".

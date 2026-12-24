@@ -372,6 +372,7 @@ def _after_run(earlier: Earlier, row: state.UndoRow, listed: Collection[str]) ->
 
     A run that ended in a person's first face group never saw its cover.
     Immich gives a person with no cover the first face that moves to it, so that face stands for the cover then.
+    A merged person that Immich did not delete kept its cover, so no face stands for that.
     """
     payload, results = row.payload, row.results
     owner = {face: person["id"] for person in payload["people"] for face in person["face_ids"]}
@@ -388,7 +389,8 @@ def _after_run(earlier: Earlier, row: state.UndoRow, listed: Collection[str]) ->
         flying = tuple(face for face in unsure if owner.get(face) == old_id)
         left = _still_unsure(before.unsure, entry["face_ids"], flying)
         landed |= set(flying).intersection(listed)
-        cover = entry.get("cover") or before.cover or (flying[0] if flying else None)
+        first = flying[0] if flying and entry["new_id"] != old_id else None
+        cover = entry.get("cover") or before.cover or first
         settled = before.cover_settled or entry["feature_face"] not in ("pending", "failed")
         people[old_id] = EarlierPerson(entry["new_id"], landed, left, cover, settled)
         lost.pop(old_id, None)
@@ -529,14 +531,12 @@ def _reach_of(anchor_id: str, merge: state.LaterMerge) -> set[str]:
     return _faces_of(merge.payload, anchor_id, reached) | (held & reached)
 
 
-def _standing(
-    payload: dict[str, Any], people: Mapping[str, MergePerson], on_anchor: Collection[str], returned: Collection[str]
-) -> set[str]:
+def _standing(payload: dict[str, Any], people: Mapping[str, MergePerson], on_anchor: Collection[str]) -> set[str]:
     """The people that still exist and that a merge cannot have emptied.
 
     Immich moves all of a person's faces in one step, and can then fail to delete the person.
     So a person that a merge emptied holds none of the faces the merge lists, and some of those are on the anchor now.
-    A person in `returned`, which the merge's own undo has restored since, was emptied too, whatever it holds now.
+    `people` must hold every face of each of them, since one that the store leaves out shows that nothing moved.
     """
     emptied: set[str] = set()
     for person in payload.get("people", []):
@@ -544,7 +544,7 @@ def _standing(
         faces = set(person.get("face_ids", []))
         if now is not None and faces.isdisjoint(now.face_ids) and faces.intersection(on_anchor):
             emptied.add(now.id)
-    return people.keys() - emptied - set(returned)
+    return people.keys() - emptied
 
 
 def _took(results: dict[str, Any], reached_since: Collection[str], standing: Collection[str]) -> set[str]:
@@ -567,8 +567,9 @@ def _claimed(anchor: MergePerson, later: Sequence[state.LaterMerge], people: Map
     reached_since: set[str] = set()
     for merge in reversed(later):
         if merge.anchor_id == anchor.id and not merge.undone:
-            standing = _standing(merge.payload, people, anchor.face_ids, merge.returned)
-            faces |= _faces_of(merge.payload, anchor.id, _took(merge.results, reached_since, standing))
+            standing = _standing(merge.payload, people, anchor.face_ids)
+            took = _took(merge.results, reached_since, standing) | merge.returned
+            faces |= _faces_of(merge.payload, anchor.id, took)
         reached_since |= _reach_of(anchor.id, merge)
     return faces
 
@@ -655,15 +656,15 @@ def classify(
     face_ids += [face["id"] for face in recorded_faces if face["id"] in done]
     whole = [anchor_id, *(person.new_id for person in earlier.people.values()), *earlier.holdings]
     person_ids += [person["id"] for merge in here for person in merge.payload.get("people", [])]
-    view = workbench.merge_view([*whole, *person_ids], face_ids, every_face_of=whole)
+    view = workbench.merge_view([*whole, *person_ids], face_ids, every_face_of=[*whole, *person_ids])
     anchor = view.people.get(anchor_id)
     if anchor is None:
         raise RunRefused(409, "The anchor person no longer exists in Immich, so nothing can be moved back from it")
     on_anchor = set(anchor.face_ids)
     claimed = _claimed(anchor, later, view.people)
     reached_since = set[str]().union(*(_reach_of(anchor_id, merge) for merge in later))
-    took = _took(results, reached_since, _standing(payload, view.people, on_anchor, earlier.people))
-    took |= {old_id for old_id, prior in earlier.people.items() if prior.landed}
+    took = _took(results, reached_since, _standing(payload, view.people, on_anchor))
+    took |= {old_id for old_id, prior in earlier.people.items() if prior.landed or old_id in view.people}
 
     def skip_reason(face_id: str, *, loose: bool) -> str:
         if face_id in on_anchor:
