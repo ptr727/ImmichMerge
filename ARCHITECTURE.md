@@ -304,7 +304,7 @@ One container, one process.
 | `face_store` | exists | Embeddings in memory as one L2-normalized float32 matrix (N x D, with D taken from the data and 512 in Immich today). The matrix is indexed by face id, with per-face asset id, person id, and box alongside. A `FaceSource` protocol has a `FixtureSource` for tests and the Postgres source below, so most tests need no database. The store adopts a float32 C-contiguous matrix as it is, with spare rows after the used ones. New faces are appended into the spare rows, and vanished faces are swap-removed. The last used row moves into the gap across every per-row array. |
 | `postgres_source` | exists | `PostgresSource(url, owner)`, where the owner is a UUID or a resolver that runs inside the load, the production `FaceSource`. It holds the binary `COPY` reader and the preallocated matrix the faces land in, and it runs the queries in `immich_schema` over a read-only session. |
 | `candidates` | exists | The candidate engine (below) |
-| `undo` | exists | The undo of a live merge (Undo Flow). `read_earlier` folds the merge's earlier undo rows into what they left, and `resolve_lost` finds a person whose create was never answered. `classify` reads a merge's journal entry, and what those runs left, against Immich as it is now. `UndoRun` is the journal-first run that recreates each person and moves its faces back. It also releases loose faces through a holding person and restores the anchor. `UndoManager` checks and journals one. `DryRunUndoExecutor` is its dry-run executor, and the live one is the `ImmichClient` that `merge` names |
+| `undo` | exists | The undo of a live merge (Undo Flow). `read_earlier` folds the merge's earlier undo rows into what they left, and `resolve_lost` finds a person whose create was never answered. `classify` reads a merge's journal entry, and what those runs left, against Immich as it is now. `UndoRun` is the journal-first run that recreates each person that is gone and moves its faces back. It also releases loose faces through a holding person and restores the anchor. `UndoManager` checks and journals one. `DryRunUndoExecutor` is its dry-run executor, and the live one is the `ImmichClient` that `merge` names |
 | `merge` | exists | The run machinery every run kind shares (section 14, Apply). `Run` is a run on a background thread with Stop and its state document. `JournaledRun` adds the in-flight, unsent, and settled ids that a merge and an undo journal before each write, and the one face-group sender they share. `RunKind` says how a kind's journal rows read and how the startup sweep closes them. `RunManager` holds one run of any kind at a time, the run reads, and the startup sweep. Work that is not a run, such as the face detection request, can hold its slot too. The merge flow is built on it. Its `MergeExecutor` protocol is satisfied by `ImmichClient` for a live run and by `DryRunExecutor` for a dry one. Its `UndoExecutor` protocol holds the writes of an undo, and `LiveExecutor` combines the two for the environment's one `live_executor` factory. `MergeEnvironment.gate` decides a run's mode from the settings, the key, and the version, for a merge and an undo alike. `MergeManager` validates and classifies a merge, and `MergeRun` is the journal-first merge run, with chunking and verification |
 | `workbench` | exists | The face store, its source, and the candidate engine behind one lock. It holds the load state and the reads the API serializes: people, a person's faces, an asset's faces, and candidate search. Every re-read of assignments also brings the face set up to date. |
 | `media` | exists | Face crops cut from Immich previews and the disk cache that holds them |
@@ -391,7 +391,7 @@ Migration 13 takes the duplicate answers made before it into `decisions`.
 
 A dismissal is a pair of Immich ids, kept as they were when the user dismissed the card.
 `candidate_kind` is `person` or `face`, and the anchor, kind, and candidate are unique together.
-A merge deletes its source people, and an undo recreates each with a new id.
+A merge deletes its source people, and an undo recreates each deleted one with a new id.
 Neither changes a stored pair.
 A pair whose person or face no longer exists matches nothing and is kept.
 A read never deletes a pair.
@@ -1637,7 +1637,8 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
 
 An undo replays a live merge's journal entry in reverse, as a run of its own kind, `merge_undo`, with its own row in `merge_journal`.
 Immich offers no call that undoes a merge.
-The run recreates each merged person and moves its recorded faces back, one call at a time.
+The run recreates each merged person that is gone and moves its recorded faces back, one call at a time.
+A merged person that Immich emptied and failed to delete is not created, and takes its own faces back.
 It is not atomic, and a partial undo is journaled and reported like a partial merge.
 A stopped, failed, or interrupted undo is resumed by another run, which restores what is left (Resuming below).
 The kind is named `merge_undo` because the Orientation tab already runs a kind named `undo`.
@@ -1658,7 +1659,7 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    It also did where it restored an anchor field, which an undo of a merge that moved nothing can do.
    A write that failed as unverified counts too.
    The dialog reads the merge again when an undo ends, so it shows the server's answer.
-   The button opens a confirmation that states the counts the merge moved and that each restored person gets a new id.
+   The button opens a confirmation that states the counts the merge moved and that each recreated person gets a new id.
    It also states what a version 1 journal cannot restore.
    For a resume it names the unfinished run and says that a person already recreated is not created again.
    Confirming posts `POST /api/merge/{run_id}/undo`, and the dialog follows the run as a merge's does, with Stop, a progress view, and a report.
@@ -1683,7 +1684,10 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
 
    - **Did this merge take it?**
      At most one merge took each person, and only that merge's undo may recreate it.
-     A person whose old id still exists in Immich was not taken.
+     Immich moves a person's faces in one step and then deletes the person, which can fail.
+     So a person whose old id still exists was taken only where the merge emptied it.
+     Such a person holds none of the faces the merge lists, and at least one of them is on the anchor now.
+     One that an earlier run of the merge's undo gave a face back to stays taken.
      A merge that recorded a person or a loose face as merged took it.
      Any other merge may have taken only what it reached.
      That is what was in flight when it was interrupted, and a face whose write failed as unverified.
@@ -1741,6 +1745,8 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    A person's faces are read again just before its create.
    If none is on the anchor now, the person is skipped as `nothing_to_restore` and never created.
    If the anchor is gone, the run ends as `failed`.
+   A person that Immich emptied and did not delete is not created, and its faces move back to it under its old id.
+   Its fields are left as they are, and it is created only where Immich deleted it by its turn.
    Otherwise `POST /people` sends the name, birth date, hidden flag, favorite flag, and color, and the new id is journaled.
    A version 1 journal holds the name and the hidden flag alone, so only those are sent.
    The person's faces then move back with `PUT /faces/{newPersonId}` and `{"id": faceId}`, in groups of 50.
@@ -1852,8 +1858,11 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    It gives the anchor's three statuses, the holding person's id and whether it was deleted, and the loose faces released.
    For a version 1 merge it lists what could not be restored.
    That is the birth date, favorite flag, color, feature face, and the anchor's birth date.
-   The reasons are `not_merged`, `moved_since`, `unverifiable`, `nothing_to_restore`, `run_ended`, `gone`, `stopped`, `anchor_gone`, and `earlier_failure`.
-   A resume adds `already_restored` and `restored_person_gone`.
+   The reasons are `not_merged`, `moved_since`, `unverifiable`, `nothing_to_restore`, `run_ended`, `gone`, `stopped`, `anchor_gone`, `earlier_failure`, and `restored_person_gone`.
+   A resume adds `already_restored`.
+   A run with no earlier one gives `restored_person_gone` only for an emptied person that vanished during the run.
+   That person held another face when the run classified it, since one with no face is created again.
+   A person that Immich had not deleted has the same old and new id.
    It marks each person an earlier run recreated as `resumed`, and `faces_resent` counts the faces it sent again.
    The Status page's history lists undo runs with the merges, newest first, each marked "Undo of merge N".
    The merge's report then says which run undid it.
@@ -1868,10 +1877,11 @@ A face or person an earlier run restored that is still in place is not planned a
 Such a person is listed as `already_restored`.
 
 - **One person for each merged person.**
-  The rows map each merged person's old id to the person an earlier run recreated for it.
+  The rows map each merged person's old id to the one person that takes its faces.
+  That is the one an earlier run recreated for it, or the merged person itself where Immich had not deleted it.
   That person takes the rest of the faces, and nothing is created.
   It keeps the name and fields it has now, so a rename made meanwhile stays.
-- **A recreated person that is gone.**
+- **A restored person that is gone.**
   Where a face reached it, the user deleted it or merged it into someone, so it is not created again.
   That would split the merged person or reverse the user's choice.
   Its faces still on the anchor stay there, with the reason `restored_person_gone`.
@@ -1884,6 +1894,8 @@ Such a person is listed as `already_restored`.
   A crash, a 5xx answer, or a transport error can leave a person whose id is unknown.
   Faces move only after the answer, so such a person holds no face, and it was made after the run's `newest_person`.
   The resume looks among the people made since then that no undo run, of this merge or another, has journaled.
+  It also leaves out a person that a later merge lists with a face, since that one can be somebody else.
+  Where it was the lost one after all, two people of one name are left, and the user can merge them.
   It takes the one that holds no face and has every field the create sent.
   With no match the create never landed, or Immich deleted the empty person since, and the person is created.
   Merged people with equal fields send equal creates, so several people can match, and none is taken twice.
@@ -1895,7 +1907,7 @@ Such a person is listed as `already_restored`.
 - **A change made between the runs is kept.**
   A face an earlier run restored that is on the anchor again was put back there since, so it is skipped with `moved_since`.
   An anchor field that an earlier run cleared, or found empty, is settled, and a value there now is the user's.
-  A cover is set only where it is still the one the earlier run last saw, on the anchor and on a recreated person.
+  A cover is set only where it is still the one the earlier run last saw, on the anchor and on a restored person.
   The anchor may show another cover while the one the run last saw is still among its faces.
   The user picked that cover, so it is `changed_since`.
   A run cut off within a group can also move the cover away before it reads what Immich put in its place.
@@ -1929,17 +1941,15 @@ An undo reads the journal and Immich as it is now, which leaves these cases.
   An older merge undone first skips the faces the newer one claims, and its undo cannot run again once it has ended.
 - Where Immich gave no answer for a person, the tool cannot tell its own merge from one made by hand.
   The same holds for a merge journaled with no `kept` list.
-  Its undo may then recreate a person that the user merged by hand.
+  Its undo may then recreate a person that the user merged by hand, or give back every face the user moved off one.
 - A face in flight when an undo was cut off, then put back by hand with no later merge listing it, can move again.
 - One face in flight that was moved by hand can hold back its whole person.
   That happens where no face is known to have reached the recreated person, and Immich deleted it while it was empty.
   A later merge that lists that face has the same effect.
   So resume a cut-off undo first.
 - Immich can move a person's faces and then fail to delete the person.
-  While that empty person exists, the failed merge took nothing and claims nothing.
-  An older merge's undo can then return a face that the failed merge moved.
-  Where the person gets a new face and is merged again, the later merge took it, and the first merge's faces stay on the anchor.
-  Where other people of the failed merge did merge, undoing it before Immich deletes the empty person leaves that person's faces on the anchor.
+  Where that person gets a new face and is merged again, the later merge took it, and the first merge's faces stay on the anchor.
+  Where the user moves one of its old faces back to it by hand before the undo, the rest stay on the anchor too.
 - A person whose merges into two anchors both got no answer is recreated by neither undo, even where Immich finished the first one late.
   The newer merge counts as the one that took the person.
 - A loose face that an earlier run of an undo released, and a later merge then listed, can read `not_merged` in place of `moved_since`.

@@ -754,14 +754,23 @@ class UndoRow:
     results: dict[str, Any]
 
 
-def _live_undos(config_dir: Path, merge_id: int) -> list[tuple[int, str | None, str, str]]:
-    """The id, outcome, payload, and results of each live undo row that names the merge, oldest first."""
+def _live_undos(config_dir: Path, merge_id: int | None = None) -> list[UndoRow]:
+    """Each live undo row that names the merge, or that names any merge where none is given, oldest first."""
     with closing(open_state(config_dir)) as conn:
-        return conn.execute(
-            "SELECT id, outcome, payload_json, results_json FROM merge_journal WHERE kind = ? AND mode = 'live' "
-            "AND json_extract(payload_json, '$.merge_id') = ? ORDER BY id",
+        rows = conn.execute(
+            "SELECT id, outcome, payload_json, results_json FROM merge_journal WHERE kind = ?1 AND mode = 'live' "
+            "AND (?2 IS NULL OR json_extract(payload_json, '$.merge_id') = ?2) ORDER BY id",
             (MERGE_UNDO_KIND, merge_id),
         ).fetchall()
+    return [UndoRow(row[0], row[1], json.loads(row[2]), json.loads(row[3])) for row in rows]
+
+
+def _live_undos_by_merge(config_dir: Path) -> dict[int, list[UndoRow]]:
+    """Every live undo row by the merge it names, each merge's oldest first, in one read of the journal."""
+    found: dict[int, list[UndoRow]] = {}
+    for row in _live_undos(config_dir):
+        found.setdefault(row.payload["merge_id"], []).append(row)
+    return found
 
 
 def live_undo_rows(config_dir: Path, merge_id: int) -> list[UndoRow]:
@@ -769,9 +778,7 @@ def live_undo_rows(config_dir: Path, merge_id: int) -> list[UndoRow]:
 
     A dry run moved nothing, and a live run that wrote nothing left the merge as it was, so neither is listed.
     """
-    rows = _live_undos(config_dir, merge_id)
-    found = [UndoRow(row[0], row[1], json.loads(row[2]), json.loads(row[3])) for row in rows]
-    return [row for row in found if undo_wrote(row.results)]
+    return [row for row in _live_undos(config_dir, merge_id) if undo_wrote(row.results)]
 
 
 @dataclass(frozen=True)
@@ -790,23 +797,27 @@ class UndoState:
         return {"undo_run_id": self.finished, "unfinished_undo_id": self.unfinished}
 
 
-def undo_state(config_dir: Path, merge_id: int) -> UndoState:
+def _undo_state_of(rows: Sequence[UndoRow]) -> UndoState:
     """How far a merge is undone, from its live undo runs in order.
 
     A run that ends the undo may itself write nothing, where an earlier one already did it all.
     """
     unfinished: int | None = None
-    for journal_id, outcome, _payload, results_json in _live_undos(config_dir, merge_id):
-        results: dict[str, Any] = json.loads(results_json)
-        if undo_wrote(results):
-            unfinished = journal_id
-        if unfinished is not None and undo_ended(outcome, results):
-            return UndoState(journal_id, None)
+    for row in rows:
+        if undo_wrote(row.results):
+            unfinished = row.journal_id
+        if unfinished is not None and undo_ended(row.outcome, row.results):
+            return UndoState(row.journal_id, None)
     return UndoState(None, unfinished)
 
 
+def undo_state(config_dir: Path, merge_id: int) -> UndoState:
+    """How far a merge is undone."""
+    return _undo_state_of(_live_undos(config_dir, merge_id))
+
+
 def undo_created(config_dir: Path) -> frozenset[str]:
-    """The id of every person that a live undo run of any merge journaled as made, its holding persons included."""
+    """The id of every person that a live undo run of any merge restored, its holding persons included."""
     with closing(open_state(config_dir)) as conn:
         rows = conn.execute(
             "SELECT results_json FROM merge_journal WHERE kind = ? AND mode = 'live'", (MERGE_UNDO_KIND,)
@@ -823,19 +834,23 @@ def undo_created(config_dir: Path) -> frozenset[str]:
 
 @dataclass(frozen=True)
 class LaterMerge:
-    """A live merge that ran after another one, into whichever person, and whether it has been undone since."""
+    """A live merge that ran after another one, into whichever person, and whether it has been undone since.
+
+    `returned` holds the merged people that its own undo runs have restored so far.
+    """
 
     journal_id: int
     anchor_id: str
     payload: dict[str, Any]
     results: dict[str, Any]
     undone: bool = False
+    returned: frozenset[str] = frozenset()
 
 
 def later_merges(config_dir: Path, merge_id: int, anchor_id: str) -> list[LaterMerge]:
     """Each live merge that ran after the given one, into any person, oldest first.
 
-    `undone` is read only for a merge into the same anchor, since no other can hold a claim there.
+    `undone` and `returned` are read only for a merge into the same anchor, since no other can hold a claim there.
     """
     with closing(open_state(config_dir)) as conn:
         rows = conn.execute(
@@ -843,16 +858,14 @@ def later_merges(config_dir: Path, merge_id: int, anchor_id: str) -> list[LaterM
             "WHERE kind = ? AND mode = 'live' AND id > ? ORDER BY id",
             (MERGE_KIND, merge_id),
         ).fetchall()
-    return [
-        LaterMerge(
-            journal_id,
-            anchor,
-            json.loads(payload),
-            json.loads(results),
-            anchor == anchor_id and undo_state(config_dir, journal_id).finished is not None,
-        )
-        for journal_id, anchor, payload, results in rows
-    ]
+    undos = _live_undos_by_merge(config_dir) if rows else {}
+    later: list[LaterMerge] = []
+    for journal_id, anchor, payload, results in rows:
+        runs = undos.get(journal_id, []) if anchor == anchor_id else []
+        returned = frozenset(entry["old_id"] for run in runs for entry in run.results.get("restored", []))
+        undone = _undo_state_of(runs).finished is not None
+        later.append(LaterMerge(journal_id, anchor, json.loads(payload), json.loads(results), undone, returned))
+    return later
 
 
 def person_summary(person_id: str, name: str | None, feature_face_id: str | None) -> dict[str, Any]:
