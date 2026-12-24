@@ -458,9 +458,11 @@ def resolve_lost(
 
     A person it left holds no face, since faces follow only an answered create.
     Immich also made it after the run read its newest person.
-    No undo run journaled it, so it is not in `created`, which holds what the undo runs of every merge restored.
-    `listed` holds the people a later merge lists with a face, and none of them is taken for it.
-    One of them can be it, given a face since, or can be somebody else, and nothing tells the two apart.
+    None in `created` or `listed` is taken for it.
+    `created` holds the people that the undo runs of every merge restored, and no run of this merge learned its id.
+    `listed` holds the people a later merge lists with a face.
+    Such a person can be it, given a face since, or can be somebody else, and nothing tells the two apart.
+    The undo of that later merge restores the person under its own id, so it can be in `created` as well.
     A second person of one name can be merged by hand, but the mixed faces of two people are hard to separate.
     With no such person that has every field the create sent, the create never landed.
     Of several matches for lost creates with equal fields, each takes the oldest left, so none is taken twice.
