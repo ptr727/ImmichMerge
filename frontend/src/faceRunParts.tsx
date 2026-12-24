@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { faceUrl } from "./api";
-import { usePersonName } from "./hooks";
+import { personLabel, usePerson } from "./hooks";
 import { CheckIcon, WarnIcon } from "./icons";
 import { shortId } from "./merge";
 import { faceRunFraction, faceRunHeadline, faceRunProgress, faceRunTone, writeLabel } from "./moves";
@@ -11,8 +11,8 @@ import type { FaceMoveRun, FaceMoveUndoRun, MoveWriteKind, RunPerson } from "./t
 
 // A person as a run recorded them, else as they are read now.
 export function useRunName(id: string, recorded?: RunPerson | null): string {
-  const read = usePersonName(id);
-  if (!recorded) return read;
+  const read = usePerson(id || null);
+  if (!recorded) return personLabel(read, id);
   return recorded.name || "Unnamed";
 }
 
