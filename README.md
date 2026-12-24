@@ -235,7 +235,8 @@ Immich has no call that undoes a merge.
 The tool keeps a journal of every run, listed under Recent merges on the Status page.
 It can replay that journal to undo a live merge: open the merge's report and choose Undo this merge.
 Undo recreates each deleted person with its name, birth date, favorite flag, color, and feature face, and moves its faces back.
-A person whose faces Immich moved, but whom it failed to delete, keeps its id and gets its faces back.
+Immich can move a person's faces and fail to delete the person.
+One that still exists when the undo runs keeps its id and gets its faces back.
 Undo also returns the merge's loose faces to unassigned.
 Each recreated person gets a new id.
 Anything outside the tool that pointed at the old id, such as a link or a person shared with another user, does not follow.

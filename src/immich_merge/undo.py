@@ -160,7 +160,7 @@ class AnchorPlan:
     `settled` names the fields known to be empty at some moment since the merge, so a value there now is not its own.
     An earlier undo cleared one or found it empty, or a later merge found it empty.
     `hidden_later` says that a later merge, not undone since, hid the anchor too or found it hidden as asked.
-    `restored_before` holds the old ids of the people whose recreated person already holds a face of theirs.
+    `restored_before` holds the old ids of the people whose restored person already holds a face of theirs.
     `cover_due` says that an earlier undo moved the cover away, never put it back, and left the cover the anchor has.
     `cover_left` is the status of a cover that one moved away and that shows another cover than it left, or None.
     """
@@ -1085,7 +1085,7 @@ class UndoRun(JournaledRun):
         self._restore_anchor()
 
     def _restore_anchor_after_halt(self, halt: Halt) -> None:
-        """Still restore the anchor where people were recreated, so the run does not leave a name on two people.
+        """Still restore the anchor where people were restored, so the run does not leave a name on two people.
 
         It runs only where a face landed, and it gives up where the anchor no longer exists.
         After an unexpected exception it does not run, so the report shows the anchor as not reached.
@@ -1586,7 +1586,7 @@ def _clear_status(recorded: str | None, current: str | None, copied: str | None,
 
     The status is `restored` where the anchor had none before and holds the value Immich copied now.
     It is `kept` where the anchor had its own, and `unchanged` where it has none.
-    It is `changed_since` where the anchor holds another value, or none was copied from a person this undo recreates.
+    It is `changed_since` where the anchor holds another value, or none was copied from a person this undo restores.
     It is that too where the field is `settled`, so the value was put there since, whatever it is.
     """
     if recorded:

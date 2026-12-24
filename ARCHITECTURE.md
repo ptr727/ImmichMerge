@@ -1905,7 +1905,7 @@ Such a person is listed as `already_restored`.
 - **A change made between the runs is kept.**
   A face an earlier run restored that is on the anchor again was put back there since, so it is skipped with `moved_since`.
   An anchor field that an earlier run cleared, or found empty, is settled, and a value there now is the user's.
-  A cover is set only where it is still the one the earlier run last saw, on the anchor and on a recreated person.
+  A cover is set only where it is still the one the earlier run last saw, on the anchor and on a restored person.
   The anchor may show another cover while the one the run last saw is still among its faces.
   The user picked that cover, so it is `changed_since`.
   A run cut off within a group can also move the cover away before it reads what Immich put in its place.
