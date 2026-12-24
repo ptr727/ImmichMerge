@@ -24,7 +24,6 @@ jobs:
       pull-requests: read
     outputs:
       release: ${{ steps.filter.outputs.release }}
-      frontend: ${{ steps.filter.outputs.frontend }}
     steps:
       - name: Checkout code step
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,21 +45,10 @@ jobs:
               - '.python-version'
               - 'version.json'
               - '.dockerignore'
-            frontend:
-              - 'frontend/**'
-              - '.github/workflows/test-pull-request.yml'
-              - '.github/workflows/test-frontend-task.yml'
-              - 'src/**'
-              - 'tests/stub_*.py'
-              - 'tests/support.py'
-              - 'tests/synthetic*.py'
-              - 'pyproject.toml'
-              - 'uv.lock'
-              - '.python-version'
 
   validate:
     name: Validate sources job
-    uses: ptr727/ProjectTemplate/.github/workflows/validate-task.yml@fdfa69eed2e4699ed7d079ffebc3304e9a80ce4d # 2.0.1876
+    uses: ptr727/ProjectTemplate/.github/workflows/validate-task.yml@aae843c9953a6b8fb1e43799f5101f2e5612e210 # 2.0.1930
     permissions:
       contents: read
       pull-requests: read
@@ -78,7 +66,7 @@ jobs:
     name: Smoke build job
     needs: [changes]
     if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.release == 'true'
-    uses: ptr727/ProjectTemplate/.github/workflows/build-release-task.yml@fdfa69eed2e4699ed7d079ffebc3304e9a80ce4d # 2.0.1876
+    uses: ptr727/ProjectTemplate/.github/workflows/build-release-task.yml@aae843c9953a6b8fb1e43799f5101f2e5612e210 # 2.0.1930
     permissions:
       contents: read
     secrets:
@@ -99,17 +87,13 @@ jobs:
       # The logical branch therefore reads base_ref first and falls back to ref_name only on a non-PR trigger.
       branch: ${{ github.base_ref || github.ref_name }}
 
-  # It has a path filter of its own, since the specs are served from the stub server, the stub Immich, and the synthetic corpus.
-  # The release filter leaves all of those out.
   frontend:
     name: Frontend tests job
-    needs: [changes]
-    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.frontend == 'true'
     uses: ./.github/workflows/test-frontend-task.yml
     permissions:
       contents: read
 
-  # Treats a skipped smoke-build or frontend job (an unchanged target) as pass, and blocks on failure or cancelled (D1.5, D7.4).
+  # Treats a skipped smoke-build job (an unchanged target) as pass, and requires success from every other job (D1.2, D1.5).
   # Only a pull_request run takes the ruleset-bound name.
   # So a dispatch on a pull request's head cannot post the required check without that pull request's gates.
   check-workflow-status:
@@ -121,7 +105,7 @@ jobs:
       - name: Check workflow results step
         run: |
           set -Eeuo pipefail
-          for result in "changes:${{ needs.changes.result }}" "validate:${{ needs.validate.result }}"; do
+          for result in "changes:${{ needs.changes.result }}" "validate:${{ needs.validate.result }}" "frontend:${{ needs.frontend.result }}"; do
             name="${result%%:*}"
             value="${result#*:}"
             if [[ "$value" != "success" ]]; then
@@ -131,9 +115,5 @@ jobs:
           done
           if [[ "${{ needs.smoke-build.result }}" != "success" && "${{ needs.smoke-build.result }}" != "skipped" ]]; then
             echo "::error::Job 'smoke-build' did not succeed (${{ needs.smoke-build.result }})."
-            exit 1
-          fi
-          if [[ "${{ needs.frontend.result }}" != "success" && "${{ needs.frontend.result }}" != "skipped" ]]; then
-            echo "::error::Job 'frontend' did not succeed (${{ needs.frontend.result }})."
             exit 1
           fi

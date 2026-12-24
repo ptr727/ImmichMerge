@@ -31,7 +31,7 @@ jobs:
   # Single source of the release-gate decision (publish or not, stable or not), reused by every job below.
   plan:
     name: Plan release job
-    uses: ptr727/ProjectTemplate/.github/workflows/publish-plan-task.yml@fdfa69eed2e4699ed7d079ffebc3304e9a80ce4d # 2.0.1876
+    uses: ptr727/ProjectTemplate/.github/workflows/publish-plan-task.yml@aae843c9953a6b8fb1e43799f5101f2e5612e210 # 2.0.1930
     with:
       event_name: ${{ github.event_name }}
       actor: ${{ github.actor }}
@@ -42,7 +42,7 @@ jobs:
     name: Validate job
     needs: [plan]
     if: ${{ needs.plan.outputs.publish == 'true' }}
-    uses: ptr727/ProjectTemplate/.github/workflows/validate-task.yml@fdfa69eed2e4699ed7d079ffebc3304e9a80ce4d # 2.0.1876
+    uses: ptr727/ProjectTemplate/.github/workflows/validate-task.yml@aae843c9953a6b8fb1e43799f5101f2e5612e210 # 2.0.1930
     permissions:
       contents: read
       pull-requests: read
@@ -52,7 +52,6 @@ jobs:
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
-  # The pull request gate skips these suites when its path filter matches nothing, so a publish runs them unfiltered (D1.2).
   frontend:
     name: Frontend tests job
     needs: [plan]
@@ -67,7 +66,7 @@ jobs:
     name: Publish project release job
     needs: [plan, validate, frontend]
     if: ${{ needs.plan.outputs.publish == 'true' && needs.validate.result == 'success' && needs.frontend.result == 'success' }}
-    uses: ptr727/ProjectTemplate/.github/workflows/build-release-task.yml@fdfa69eed2e4699ed7d079ffebc3304e9a80ce4d # 2.0.1876
+    uses: ptr727/ProjectTemplate/.github/workflows/build-release-task.yml@aae843c9953a6b8fb1e43799f5101f2e5612e210 # 2.0.1930
     permissions:
       contents: write
       # The actions scope lets the reusable github-release job delete its release-asset-* transfer artifacts (D5.1).
@@ -97,7 +96,7 @@ jobs:
     if: ${{ needs.publish.result == 'success' }}
     permissions:
       contents: read
-    uses: ptr727/ProjectTemplate/.github/workflows/publish-docker-readme-task.yml@fdfa69eed2e4699ed7d079ffebc3304e9a80ce4d # 2.0.1876
+    uses: ptr727/ProjectTemplate/.github/workflows/publish-docker-readme-task.yml@aae843c9953a6b8fb1e43799f5101f2e5612e210 # 2.0.1930
     secrets:
       DOCKER_HUB_USERNAME: ${{ secrets.DOCKER_HUB_USERNAME }}
       DOCKER_HUB_ACCESS_TOKEN: ${{ secrets.DOCKER_HUB_ACCESS_TOKEN }}

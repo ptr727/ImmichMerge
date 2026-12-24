@@ -12,6 +12,7 @@ Find and merge similar people in Immich using face-embedding distance.
   - Can name or hide the person a merge from the Groups page keeps, and undo reverses it.
   - Resumes an undo that was stopped, failed, or was cut off by a restart, where before it could not be run again.
   - Undoing a merge leaves a face, name, birth date, or hidden flag that a later merge put on the same person. Before, it reversed those too.
+  - Undoing a merge returns what that merge took. A later merge holds a face only until it is undone. A person that a later merge took, or that Immich refused and you then merged by hand, is not created again.
   - Adds a Duplicates page that records which proposed photo pairs are copies, and exports the answers. It changes nothing in Immich, and needs the `smart_search` grant.
   - No longer reports a write as refused when Immich answers it with a server error, since the change may still have been applied.
   - Keeps the Orientation tab's accepted turns on the server, so a reload no longer drops them and another browser shows them.

@@ -166,7 +166,7 @@ describe("the report words", () => {
     expect(reasonText("moved_since")).toContain("moved since the merge");
     expect(reasonText("unverifiable")).toContain("Could not be placed");
     expect(reasonText("run_ended")).toContain("run ended before any of its faces moved back");
-    expect(reasonText("not_merged")).toContain("never merged");
+    expect(reasonText("not_merged")).toContain("not this merge's to undo");
     expect(reasonText("nothing_to_restore")).toBe("None of its faces are still on the anchor");
     expect(skippedText({ id: "p1", kind: "person", reason: "nothing_to_restore" })).toBe("None of its faces are still on the anchor. It was not recreated.");
     expect(skippedText({ id: "f1", kind: "face", reason: "moved_since" })).toBe(reasonText("moved_since"));

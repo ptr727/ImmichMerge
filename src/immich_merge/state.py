@@ -397,16 +397,35 @@ MIGRATIONS: list[str] = [
 ]
 
 
+def _schema_version(conn: sqlite3.Connection) -> int:
+    """The newest migration applied, 0 for a new file. It takes no write lock."""
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'schema_version'").fetchone() is None:
+        return 0
+    return int(conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] or 0)
+
+
 def open_state(config_dir: Path) -> sqlite3.Connection:
-    """Open state.db and apply any migrations not yet recorded."""
+    """Open state.db and apply any migrations not yet recorded.
+
+    Each migration and its version row are one transaction, which takes the write lock and then reads the version.
+    Another process may have migrated while this one waited. Autocommit is on until the schema is current,
+    since `executescript` then leaves an open transaction open. Closing on a failure rolls it back.
+    """
     config_dir.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(config_dir / "state.db")
-    conn.execute("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)")
-    row = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()
-    current: int = row[0] or 0
-    for index, script in enumerate(MIGRATIONS[current:], start=current + 1):
-        # One script per migration keeps the schema change and its version row in a single transaction.
-        conn.executescript(f"BEGIN;{script}INSERT INTO schema_version (version) VALUES ({index});COMMIT;")
+    conn = sqlite3.connect(config_dir / "state.db", autocommit=True)
+    try:
+        while _schema_version(conn) < len(MIGRATIONS):
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)")
+            current = _schema_version(conn)
+            if current < len(MIGRATIONS):
+                conn.executescript(MIGRATIONS[current])
+                conn.execute("INSERT INTO schema_version (version) VALUES (?)", (current + 1,))
+            conn.execute("COMMIT")
+        conn.autocommit = sqlite3.LEGACY_TRANSACTION_CONTROL
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 
@@ -468,7 +487,7 @@ MERGE_UNDO_KIND = "merge_undo"
 PEOPLE_KINDS = (MERGE_KIND, MERGE_UNDO_KIND)
 """The kinds of run whose end the decision record holds as a people outcome."""
 NOT_MERGED = "not_merged"
-"""The reason an undo skips a person or a face that the merge did not merge."""
+"""The reason an undo skips a person or a face that the merge did not take."""
 ALREADY_RESTORED = "already_restored"
 """The reason a resumed undo skips a person whom an earlier undo restored."""
 NOTHING_LEFT_TO_UNDO = (NOT_MERGED, ALREADY_RESTORED)
@@ -804,24 +823,35 @@ def undo_created(config_dir: Path) -> frozenset[str]:
 
 @dataclass(frozen=True)
 class LaterMerge:
-    """A live merge into the same anchor that ran after another one, and whether it has been undone since."""
+    """A live merge that ran after another one, into whichever person, and whether it has been undone since."""
 
+    journal_id: int
+    anchor_id: str
     payload: dict[str, Any]
     results: dict[str, Any]
     undone: bool = False
 
 
 def later_merges(config_dir: Path, merge_id: int, anchor_id: str) -> list[LaterMerge]:
-    """Each live merge into the anchor that ran after the given one, oldest first."""
+    """Each live merge that ran after the given one, into any person, oldest first.
+
+    `undone` is read only for a merge into the same anchor, since no other can hold a claim there.
+    """
     with closing(open_state(config_dir)) as conn:
         rows = conn.execute(
-            "SELECT id, payload_json, results_json FROM merge_journal WHERE kind = ? AND mode = 'live' "
-            "AND anchor_person_id = ? AND id > ? ORDER BY id",
-            (MERGE_KIND, anchor_id, merge_id),
+            "SELECT id, anchor_person_id, payload_json, results_json FROM merge_journal "
+            "WHERE kind = ? AND mode = 'live' AND id > ? ORDER BY id",
+            (MERGE_KIND, merge_id),
         ).fetchall()
     return [
-        LaterMerge(json.loads(payload), json.loads(results), undo_state(config_dir, journal_id).finished is not None)
-        for journal_id, payload, results in rows
+        LaterMerge(
+            journal_id,
+            anchor,
+            json.loads(payload),
+            json.loads(results),
+            anchor == anchor_id and undo_state(config_dir, journal_id).finished is not None,
+        )
+        for journal_id, anchor, payload, results in rows
     ]
 
 
