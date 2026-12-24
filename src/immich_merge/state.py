@@ -397,16 +397,35 @@ MIGRATIONS: list[str] = [
 ]
 
 
+def _schema_version(conn: sqlite3.Connection) -> int:
+    """The newest migration applied, 0 for a new file. It takes no write lock."""
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'schema_version'").fetchone() is None:
+        return 0
+    return int(conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] or 0)
+
+
 def open_state(config_dir: Path) -> sqlite3.Connection:
-    """Open state.db and apply any migrations not yet recorded."""
+    """Open state.db and apply any migrations not yet recorded.
+
+    Each migration and its version row are one transaction, which takes the write lock and then reads the version.
+    Another process may have migrated while this one waited. Autocommit is on until the schema is current,
+    since `executescript` then leaves an open transaction open. Closing on a failure rolls it back.
+    """
     config_dir.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(config_dir / "state.db")
-    conn.execute("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)")
-    row = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()
-    current: int = row[0] or 0
-    for index, script in enumerate(MIGRATIONS[current:], start=current + 1):
-        # One script per migration keeps the schema change and its version row in a single transaction.
-        conn.executescript(f"BEGIN;{script}INSERT INTO schema_version (version) VALUES ({index});COMMIT;")
+    conn = sqlite3.connect(config_dir / "state.db", autocommit=True)
+    try:
+        while _schema_version(conn) < len(MIGRATIONS):
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)")
+            current = _schema_version(conn)
+            if current < len(MIGRATIONS):
+                conn.executescript(MIGRATIONS[current])
+                conn.execute("INSERT INTO schema_version (version) VALUES (?)", (current + 1,))
+            conn.execute("COMMIT")
+        conn.autocommit = sqlite3.LEGACY_TRANSACTION_CONTROL
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 

@@ -33,12 +33,14 @@ packages = ["src/immich_merge"]
 
 [tool.ruff]
 line-length = 120
-extend-exclude = ["hub_fetch_run.py"]
+extend-exclude = ["./hub_fetch_run.py"]
+force-exclude = true
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "B", "UP", "N", "SIM", "RUF"]
 
 [tool.pyright]
+pythonPlatform = "Linux"
 include = ["src", "tests", "scripts"]
 strict = ["src"]
 
@@ -48,6 +50,7 @@ root = "scripts"
 extraPaths = ["tests"]
 
 [tool.mypy]
+platform = "linux"
 files = ["src"]
 strict = true
 
