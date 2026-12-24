@@ -217,14 +217,21 @@ def time_engine(seed: int) -> None:
             )
 
 
+def positive(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"{value} is less than 1")
+    return value
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--seeds", type=int, default=3)
-    parser.add_argument("--repeats", type=int, default=5)
+    parser.add_argument("--seeds", type=positive, default=3)
+    parser.add_argument("--repeats", type=positive, default=5)
     parser.add_argument("--lookalike-distance", type=float, default=0.6)
     parser.add_argument("--face-spread", type=float, default=0.1, help="how far a face sits from its mode")
-    parser.add_argument("--faces-left", type=int, help="the faces each other person keeps in that comparison")
-    parser.add_argument("--k", type=int, default=20, help="the k of the other-person comparison")
+    parser.add_argument("--faces-left", type=positive, help="the faces each other person keeps in that comparison")
+    parser.add_argument("--k", type=positive, default=20, help="the k of the other-person comparison")
     parser.add_argument("--statistic", choices=tuple(STATISTICS), default="mean")
     parser.add_argument("--other-only", action="store_true", help="skip the k comparison")
     parser.add_argument("--time", action="store_true", help="time the engine on the large corpus")

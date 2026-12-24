@@ -1,3 +1,4 @@
+import itertools
 import sqlite3
 from contextlib import closing
 from datetime import datetime
@@ -71,6 +72,12 @@ def distance(store: FaceStore, first: int, second: int) -> float:
 
 
 def check_against_brute_force(store: FaceStore, person: int, ranking: Ranking, neighbors: int) -> None:
+    """Check the ranking against distances computed one pair at a time.
+
+    Two faces can score the same, such as a pair that are each other's nearest.
+    A BLAS kernel may then give their float32 distances different last bits.
+    So the order is held to the ranking's own scores exactly, and to the brute-force scores within that error.
+    """
     mine = [row for row in range(len(store.face_ids)) if store.face_person[row] == person]
     named = [
         row
@@ -98,8 +105,12 @@ def check_against_brute_force(store: FaceStore, person: int, ranking: Ranking, n
         assert ranking.closer[position] == pytest.approx(closer[row], abs=1e-6)
     orders: tuple[tuple[Order, dict[int, float]], ...] = (("unlike", own), ("closer_to_other", closer))
     for order, score in orders:
-        expected = sorted(mine, key=lambda row: (-score[row], store.face_ids[row]))
-        assert [int(ranking.rows[p]) for p in ranking.positions(order)] == expected
+        values = ranking.own if order == "unlike" else ranking.closer
+        ids = [store.face_ids[row] for row in mine]
+        positions = ranking.positions(order).tolist()
+        assert positions == sorted(range(len(mine)), key=lambda p: (-values[p], ids[p]))
+        expected = [score[mine[p]] for p in positions]
+        assert all(first >= second - 2e-6 for first, second in itertools.pairwise(expected))
 
 
 @pytest.mark.parametrize("neighbors", [1, 5, 20, 100])
