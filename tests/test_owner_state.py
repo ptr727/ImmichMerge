@@ -21,6 +21,7 @@ from immich_merge.config import SettingsStore
 from immich_merge.immich_client import ImmichClient
 from immich_merge.immich_schema import DatabaseStatus
 from immich_merge.key_owner import KeyOwner
+from immich_merge.orientation import APPLY_KIND, sweep_edit_run
 from immich_merge.postgres_source import OwnerLookupError
 from immich_merge.state import (
     UNCLAIMED,
@@ -36,7 +37,7 @@ from immich_merge.workbench import Workbench
 
 OWNER_A = "a1111111-1111-4111-8111-111111111111"
 OWNER_B = "b2222222-2222-4222-8222-222222222222"
-ASSET_1, ASSET_2, ASSET_3, ASSET_4 = (f"c0000000-0000-4000-8000-00000000000{number}" for number in range(1, 5))
+ASSET_1, ASSET_2, ASSET_3, ASSET_4, ASSET_5 = (f"c0000000-0000-4000-8000-00000000000{number}" for number in range(1, 6))
 PERSON_1, PERSON_2, PERSON_3 = (f"d0000000-0000-4000-8000-00000000000{number}" for number in range(1, 4))
 FACE_1 = "e0000000-0000-4000-8000-000000000001"
 ROTATE = [{"action": "rotate", "parameters": {"angle": 90}}]
@@ -75,6 +76,7 @@ class World:
     move: int
     open_run: int
     change: int
+    ready: int
     request: int
     classifier: int
     turn: TurnItem
@@ -82,8 +84,11 @@ class World:
     pair: DuplicatePair
 
 
-def seed(user: UserState) -> World:
-    """Give the owner a row of every kind, the same keys for every owner."""
+def seed(user: UserState, tag: str = "b") -> World:
+    """Give the owner a row of every kind, the same keys for every owner.
+
+    `tag` is the edit fingerprint of the owner's flag, which tells one owner's answer from another's.
+    """
     live: dict[str, Any] = {"merged": [{"id": PERSON_2, "kind": "person"}]}
     merge, _ = state.start_merge(
         user, PERSON_1, {"people": [{"id": PERSON_2}]}, "live", {}, decisions=[_decision(PERSON_2)]
@@ -119,6 +124,13 @@ def seed(user: UserState) -> World:
         user, NewChange(open_run, ASSET_4, "live", [], ROTATE, "sha", [], "sent"), clear_proposal=False
     )
     request = state.journal_job_request(user, state.DETECTION_JOB, [ASSET_1], "live", VERSION, "pending")
+    ready = state.journal_change(
+        user, NewChange(open_run, ASSET_5, "live", [], ROTATE, "sha", [], "verified"), clear_proposal=False
+    )
+    state.set_ready(user, ready)
+    state.flag_suspect(user, ASSET_5, "flag", seen=state.Seen(edits_fingerprint=tag))
+    state.replace_bulk_turns(user, [TurnItem(ASSET_2, 180, "print")])
+    state.add_dismissal(user, PERSON_1, "person", PERSON_3)
     state.set_schedule_watermark(user, "2030-01-01T00:00:00Z")
     state.add_dismissal(user, PERSON_1, "person", PERSON_2)
     state.add_confirmations(user, PERSON_1, {FACE_1: {}})
@@ -128,7 +140,12 @@ def seed(user: UserState) -> World:
     state.store_duplicate_pair(user, pair)
     state.answer_duplicate_pair(user, ASSET_1, ASSET_2, "same")
     state.take_duplicate_seed(user)
-    return World(merge, move, open_run, change, request, classifier, turn, state.accepted_turns(user), pair)
+    return World(merge, move, open_run, change, ready, request, classifier, turn, state.accepted_turns(user), pair)
+
+
+def diverge(user: UserState) -> None:
+    """Give the owner a newer answer of a pair than the one another owner holds."""
+    state.clear_dismissal(user, PERSON_1, "person", PERSON_3)
 
 
 def _decision(candidate: str) -> state.Decision:
@@ -145,8 +162,14 @@ CALLS: dict[str, list[Call]] = {
     "accept_turn": [lambda u, w: state.accept_turn(u, w.turn)],
     "accepted_turns": [lambda u, w: state.accepted_turns(u)],
     "add_confirmations": [lambda u, w: state.add_confirmations(u, PERSON_1, {FACE_1: {}})],
-    "add_dismissal": [lambda u, w: state.add_dismissal(u, PERSON_1, "person", PERSON_2)],
-    "add_suspects": [lambda u, w: state.add_suspects(u, [Proposal(ASSET_4, "search")], set(), NO_MARK)],
+    "add_dismissal": [
+        lambda u, w: state.add_dismissal(u, PERSON_1, "person", PERSON_2),
+        lambda u, w: state.add_dismissal(u, PERSON_1, "person", PERSON_3),
+    ],
+    "add_suspects": [
+        lambda u, w: state.add_suspects(u, [Proposal(ASSET_4, "search")], set(), NO_MARK),
+        lambda u, w: state.add_suspects(u, [Proposal(ASSET_2, "clip", ASSET_4)], set(), NO_MARK),
+    ],
     "answer_duplicate_pair": [lambda u, w: state.answer_duplicate_pair(u, ASSET_1, ASSET_2, "different")],
     "asset_changes": [
         lambda u, w: state.asset_changes(u, outcomes=("sent",)),
@@ -169,7 +192,10 @@ CALLS: dict[str, list[Call]] = {
     "duplicate_answers": [lambda u, w: state.duplicate_answers(u)],
     "duplicate_pairs": [lambda u, w: state.duplicate_pairs(u, ENGINE)],
     "finish_merge": [lambda u, w: quiet(state.finish_merge(u, w.open_run, "completed", {}))],
-    "flag_suspect": [lambda u, w: state.flag_suspect(u, ASSET_1, "flag")],
+    "flag_suspect": [
+        lambda u, w: state.flag_suspect(u, ASSET_1, "flag"),
+        lambda u, w: state.flag_suspect(u, ASSET_5, "flag", seen=state.Seen(edits_fingerprint="b")),
+    ],
     "get_merge": [lambda u, w: state.get_merge(u, w.merge)],
     "get_merge_payload": [lambda u, w: state.get_merge_payload(u, w.merge)],
     "is_duplicate_asset": [lambda u, w: state.is_duplicate_asset(u, ASSET_1)],
@@ -214,7 +240,10 @@ CALLS: dict[str, list[Call]] = {
     "schedule_watermark": [lambda u, w: state.schedule_watermark(u)],
     "set_change_outcome": [lambda u, w: state.set_change_outcome(u, w.change, "unknown", "detail", w.turn)],
     "set_job_request_outcome": [lambda u, w: state.set_job_request_outcome(u, w.request, "refused", "detail")],
-    "set_ready": [lambda u, w: state.set_ready(u, w.change, expired=True)[1]],
+    "set_ready": [
+        lambda u, w: state.set_ready(u, w.change, expired=True),
+        lambda u, w: state.set_ready(u, w.ready),
+    ],
     "set_schedule_watermark": [lambda u, w: state.set_schedule_watermark(u, "2031-01-01T00:00:00Z")],
     "set_suspect_status": [
         lambda u, w: state.set_suspect_status(u, [ASSET_1], "dismissed", set(), {}, NO_MARK),
@@ -252,16 +281,78 @@ def test_every_function_that_takes_a_user_is_checked_for_isolation() -> None:
     assert takes_a_user() == set(CALLS)
 
 
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
+    """Set the time every stored row is stamped with, so two databases can be compared."""
+    stamp = [""]
+    monkeypatch.setattr(state, "now", lambda: stamp[0])
+
+    def to(day: str) -> None:
+        stamp[0] = f"2030-01-{day}T00:00:00+00:00"
+
+    return to
+
+
+@pytest.mark.parametrize("seeded", [False, True], ids=["b-empty", "b-seeded"])
 @pytest.mark.parametrize("name", sorted(CALLS))
-def test_one_owner_never_sees_or_changes_anothers_rows(tmp_path: Path, name: str) -> None:
+def test_one_owner_never_sees_or_changes_anothers_rows(
+    tmp_path: Path, clock: Callable[[str], None], name: str, seeded: bool
+) -> None:
+    """A call by B answers and stores what it would with no A, and leaves A's rows alone.
+
+    B with no rows is given A's ids.
+    B with rows of its own is seeded first, so its ids are those of a database of its own.
+    A's answers are then the newer ones.
+    """
     shared, alone = tmp_path / "shared", tmp_path / "alone"
-    world = seed(UserState(shared, OWNER_A))
-    before = dump(shared, OWNER_A)
     open_state(alone).close()
+    clock("01")
+    own = None
+    if seeded:
+        seed(UserState(shared, OWNER_B))
+        own = seed(UserState(alone, OWNER_B))
+    clock("02")
+    theirs = seed(UserState(shared, OWNER_A), tag="a")
+    diverge(UserState(shared, OWNER_A))
+    world = theirs if own is None else own
+    before = dump(shared, OWNER_A)
+    clock("03")
     for call in CALLS[name]:
         assert call(UserState(shared, OWNER_B), world) == call(UserState(alone, OWNER_B), world)
     assert dump(shared, OWNER_A) == before
     assert dump(shared, OWNER_B, VOLATILE) == dump(alone, OWNER_B, VOLATILE)
+
+
+def test_the_startup_sweep_closes_each_owners_changes_under_its_own_run(tmp_path: Path) -> None:
+    """B also holds a change filed under A's run id, which no run writes, to show the sweep reads by owner."""
+    a, b = UserState(tmp_path, OWNER_A), UserState(tmp_path, OWNER_B)
+
+    def sent(user: UserState, run_id: int) -> int:
+        change = NewChange(run_id, ASSET_1, "live", [], ROTATE, "sha", [], "sent")
+        return state.journal_change(user, change, clear_proposal=False)
+
+    runs: dict[str, int] = {}
+    changes: dict[str, int] = {}
+    for user in (a, b):
+        item = {"asset_id": ASSET_1, "turn": 90, "edits_fingerprint": "print", "outcome": "sent"}
+        runs[user.owner_id], _ = state.start_merge(user, None, {}, "live", {"items": [item]}, kind=APPLY_KIND)
+        changes[user.owner_id] = sent(user, runs[user.owner_id])
+    stray = sent(b, runs[OWNER_A])
+
+    def swept(user: UserState) -> dict[int, str | None]:
+        return {change.id: change.outcome for change in state.list_changes(user, None, 10)}
+
+    def only(conn: sqlite3.Connection, owner: str, journal: int, payload: Any, results: Any) -> dict[str, Any]:
+        return sweep_edit_run(conn, owner, journal, payload, results) if owner == OWNER_A else results
+
+    assert state.interrupt_open_merges(tmp_path, {APPLY_KIND: only}) == 2
+    assert swept(a) == {changes[OWNER_A]: "interrupted"}
+    assert swept(b) == {changes[OWNER_B]: "sent", stray: "sent"}
+    row = state.get_merge(a, runs[OWNER_A])
+    assert row is not None
+    assert [each["change_id"] for each in row["results"]["items"]] == [changes[OWNER_A]]
+    recorded = [each["run_id"] for each in state.list_decisions(b, 0, 100)[0] if each["action"] == "applied"]
+    assert recorded == []
 
 
 def test_two_owners_with_the_same_keys_do_not_touch_each_other(tmp_path: Path) -> None:

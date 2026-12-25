@@ -604,12 +604,22 @@ def test_only_a_landed_outcome_spends_the_turn_it_applied(tmp_path: Path, outcom
     assert held_turns(tmp_path) == ([] if spent else [(ASSET_A, 90, False)]) + [(ASSET_B, 90, False)]
 
 
-def test_the_reverse_person_pair_lookup_reads_the_dismissals_through_an_index(tmp_path: Path) -> None:
+def test_the_reverse_person_pair_lookup_reads_the_dismissals_through_an_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run: list[str] = []
+
+    def traced(config_dir: Path) -> sqlite3.Connection:
+        conn = open_state(config_dir)
+        conn.set_trace_callback(run.append)
+        return conn
+
+    monkeypatch.setattr(state, "open_state", traced)
+    state.dismissed_for(user_state(tmp_path), "x")
+    (statement,) = [each for each in run if "FROM dismissals" in each]
     with closing(open_state(tmp_path)) as conn:
-        plan = conn.execute(
-            "EXPLAIN QUERY PLAN SELECT 1 FROM dismissals WHERE candidate_kind = 'person' AND candidate_id = ?", ("x",)
-        ).fetchall()
-    assert "dismissals_candidate" in plan[0][3]
+        plan = [str(row[3]) for row in conn.execute(f"EXPLAIN QUERY PLAN {statement}")]
+    assert any("dismissals_candidate" in step for step in plan), plan
 
 
 def test_landed_changes_are_those_that_may_have_reached_immich_newest_first(tmp_path: Path) -> None:

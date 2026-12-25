@@ -2428,13 +2428,14 @@ def dismissed_for(user: UserState, anchor_id: str) -> list[tuple[str, str]]:
 
     A person pair stored under another anchor hides that anchor here too.
     A pair whose person or face no longer exists is returned like any other, and a read never deletes one.
+    The `+` keeps the unique index off the second arm, which would walk every dismissal the owner has.
     """
     owner = user.owner_id
     with closing(open_state(user.config_dir)) as conn:
         rows = conn.execute(
             "SELECT candidate_kind, candidate_id FROM dismissals WHERE owner_id = ?1 AND anchor_person_id = ?2 "
             "UNION SELECT 'person', anchor_person_id FROM dismissals "
-            "WHERE owner_id = ?1 AND candidate_kind = 'person' AND candidate_id = ?2 "
+            "WHERE +owner_id = ?1 AND candidate_kind = 'person' AND candidate_id = ?2 "
             "ORDER BY 1 DESC, 2",
             (owner, anchor_id),
         ).fetchall()
