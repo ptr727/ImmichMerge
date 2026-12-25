@@ -742,9 +742,10 @@ The UI shows load progress while the store is not ready.
 - **Targets:** under 5 s for a 2,000-face anchor and under 20 s for a 36,000-face anchor.
   Results are cached per anchor, cap, and assignment generation until assignments change.
   The targets are for the synthetic corpus below with its 20 named people.
-  The "Also close to" step below grows with the faces on named people, so where every person is named they are not met.
+  The "Also close to" step below grows with the faces on named people.
+  With every person named, the 2,000-face target is missed at cap 0.6, and the 36,000-face one can be.
 - **Measured** on a 64-core Linux host with the large synthetic corpus (348,000 faces, 146,000 people, 512 dimensions), store load 0.5 s.
-  Each figure is the range over repeated runs on a host with other load:
+  Each figure is the range over repeated runs on a host with other load, without the "Also close to" step:
 
   | Anchor faces | Cap | Method | Survivors | Seconds |
   | --- | --- | --- | --- | --- |
@@ -756,7 +757,7 @@ The UI shows load progress while the store is not ready.
   At cap 0.6 the exemplar filter keeps every face.
   So the 36,000-face search costs the exemplar pass (about 2.6 s) plus the full exact product (about 14 s).
   With 1,024 exemplars the sampling pass alone took about 9 s and pruned nothing more, which is why the default is 256.
-  The process peaked at 3.2 GB resident including the generator's own tables, and the store itself is about 0.7 GB.
+  The process peaked at 3.1 GiB resident, that step and the generator's own tables included, and the store itself is about 0.7 GB.
 - **Output per candidate:** kind, person id where there is one, name, hidden flag, and face count.
   It also carries best distance, best face (id, asset id, box), matched anchor face, and in-cap face count.
   Further fields are the photo date, a co-occurrence count, the in-cap distances, and a known-companion count.
@@ -770,7 +771,7 @@ The UI shows load progress while the store is not ready.
   Each merge and dismissal records the other distance, warned or not (Decision Record), so the margin can be scored from real answers.
   It is computed with the search, for the candidates in the cap only, so it is cached with the result and needs no second request.
   Its cost is the candidates' faces times the named faces, on top of the anchor search.
-  Measured on the large synthetic corpus below, on a host with other load, with its 20 people named:
+  Measured on the large synthetic corpus above, on a host with other load, with its 20 people named:
 
   | Anchor faces | Cap | Candidates' faces | Added seconds |
   | --- | --- | --- | --- |
