@@ -1182,7 +1182,7 @@ def start_journal(
 class RunKind:
     """What the manager knows of one kind of run beyond the `Run` it starts: how its journal rows read and close.
 
-    `document` answers a journal row's own fields of the kind's state document, given the config directory and the
+    `document` answers a journal row's own fields of the kind's state document, given the user's handle and the
     row as `state.get_merge` reads it.
     Its last argument is False for a history listing, which reads no payload.
     `sweep` amends an open row's results as the startup sweep sets the row `interrupted`, or is None to keep them.
