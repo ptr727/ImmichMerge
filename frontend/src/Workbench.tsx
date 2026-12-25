@@ -4,6 +4,9 @@ import CandidateGrid, { DENSITIES, GAP, PAD, type Density } from "./CandidateGri
 import DistanceSlider from "./DistanceSlider";
 import { cardKey, helpKey, lightboxKey, movedCursor, useDwell, useLightboxSteps, useReveal } from "./cardMechanics";
 import { useFacesStore, type FacesStore } from "./facesSession";
+import { AttachedMove, MoveNotices } from "./moveNotices";
+import { isFaceRun } from "./moves";
+import { useMoveRuns, type MoveRuns } from "./moveRuns";
 import FacesView, { type FacesKept } from "./FacesView";
 import { Chip, Segmented, chip } from "./controls";
 import { clearDismissals, dismissCandidate, getJson, messageOf, readCurrentRun, restoreCandidate } from "./api";
@@ -40,7 +43,7 @@ import {
   type Row,
   type SortKey,
 } from "./logic";
-import type { ActiveRun, Candidate, CandidatesResponse, FaceSettingsDocument, MergeRun, OtherRun, Person, Status } from "./types";
+import type { ActiveRun, Candidate, CandidatesResponse, FaceMoveRun, FaceMoveUndoRun, FaceSettingsDocument, MergeRun, OtherRun, Person, Status } from "./types";
 
 const EMPTY_BOUNDS = { min: 0, max: 0.6, initial: 0.4 };
 const EMPTY_BINS = new Array<number>(60).fill(0);
@@ -144,6 +147,12 @@ interface AnchorViewProps {
   mode: OpenMode;
   // Whether this view is the one on screen. While it is not, it keeps its state and draws and handles nothing.
   active: boolean;
+  // A dialog over this view, not its own, holds the keys.
+  blocked: boolean;
+  // A face move found running is handed to whoever follows it.
+  onFaceRun: (run: FaceMoveRun | FaceMoveUndoRun) => void;
+  // Counts the store reads that followed a live face move, after which the candidates are searched again.
+  revision: number;
   onView: (view: WorkbenchView) => void;
   // Back to the people browser, abandoning a search that is still running.
   onChangePerson: () => void;
@@ -155,7 +164,7 @@ interface AnchorViewProps {
   onKeep: (kept: RunEnd | null) => void;
 }
 
-function AnchorView({ status, anchorId, mode, active, onView, onChangePerson, onMerged, refresh, recheck, kept, onKeep }: AnchorViewProps) {
+function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceRun, onView, onChangePerson, onMerged, refresh, recheck, kept, onKeep }: AnchorViewProps) {
   const fetched = useCandidates(anchorId, recheck);
   const { error, loading, retry } = fetched;
   const data = fetched.data;
@@ -432,13 +441,14 @@ function AnchorView({ status, anchorId, mode, active, onView, onChangePerson, on
   const onOtherState = useCallback((run: ActiveRun) => setOtherRun(run.kind !== "merge" && run.state === "running" ? run : null), []);
   useMergePolling(otherRun?.run_id ?? null, onOtherState);
   const onCurrent = useCallback((run: ActiveRun | null) => {
+    if (run !== null && isFaceRun(run) && run.state === "running") onFaceRun(run);
     if (run === null || run.kind !== "merge") {
       setOtherRun(run !== null && run.state === "running" ? run : null);
       return;
     }
     setOtherRun(null);
     setDialog((previous) => previous ?? { kind: "run", run, readOnly: false });
-  }, []);
+  }, [onFaceRun]);
   const slotError = useCurrentRunPolling(otherRun !== null && isHeldRun(otherRun), onCurrent);
   const mergeInfo = status ? mergeMode(status) : null;
   const canMerge = counts.visible.length > 0 && mergeInfo !== null && otherRun === null;
@@ -539,7 +549,7 @@ function AnchorView({ status, anchorId, mode, active, onView, onChangePerson, on
 
   useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!active || dialog !== null || clearAsk !== null) return;
+      if (!active || blocked || dialog !== null || clearAsk !== null) return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       const target = event.target instanceof HTMLElement ? event.target : document.body;
       if (help) {
@@ -595,7 +605,18 @@ function AnchorView({ status, anchorId, mode, active, onView, onChangePerson, on
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, dialog, clearAsk, help, lightbox, gridEl, visible, sorted, rows, focusIndex, focusHidden, scoped, update, bandIds, focusCard, dismiss, stepLightbox, closeLightbox, openConfirm, onChangePerson]);
+  }, [active, blocked, dialog, clearAsk, help, lightbox, gridEl, visible, sorted, rows, focusIndex, focusHidden, scoped, update, bandIds, focusCard, dismiss, stepLightbox, closeLightbox, openConfirm, onChangePerson]);
+
+  // A face move read the store again, so the search runs again and the selection is kept, as after a merge.
+  const [searched, setSearched] = useState(revision);
+  const [first] = useState(revision);
+  if (searched !== revision) {
+    setSearched(revision);
+    setCarry({ anchorId, ids: scoped.selected, base: data, owner: null, view });
+  }
+  useEffect(() => {
+    if (searched !== first) retry();
+  }, [searched, first, retry]);
 
   const merge = mergeLabel(counts.visible, anchorName);
   const dataReady = data !== null;
@@ -920,18 +941,19 @@ function AnchorView({ status, anchorId, mode, active, onView, onChangePerson, on
 
 // With no anchor open a merge run that is still going reopens its progress view over the people browser.
 // The people browser offers no merge, so a run of another kind attaches nothing there.
-function AttachedRun({ onMerged, refresh }: { onMerged: () => void; refresh: () => Promise<RefreshResult> }) {
+function AttachedRun({ onMerged, refresh, onFaceRun }: { onMerged: () => void; refresh: () => Promise<RefreshResult>; onFaceRun: (run: FaceMoveRun | FaceMoveUndoRun) => void }) {
   const [run, setRun] = useState<MergeRun | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     getJson<ActiveRun>("/api/merge/current", controller.signal).then(
       (found) => {
         if (found.kind === "merge") setRun(found);
+        else if (isFaceRun(found) && found.state === "running") onFaceRun(found);
       },
       () => undefined,
     );
     return () => controller.abort();
-  }, []);
+  }, [onFaceRun]);
   if (run === null) return null;
   return (
     <MergeDialog
@@ -957,9 +979,10 @@ interface ReadyProps {
   keptFaces: FacesKept | null;
   onKeepFaces: (kept: FacesKept | null) => void;
   facesStore: FacesStore;
+  runs: MoveRuns;
 }
 
-function Ready({ status, refresh, recheck, kept, onKeep, keptFaces, onKeepFaces, facesStore }: ReadyProps) {
+function Ready({ status, refresh, recheck, kept, onKeep, keptFaces, onKeepFaces, facesStore, runs }: ReadyProps) {
   const route = useRoute();
   const browser = usePeopleBrowser();
   const { anchor, mode, view, open, close } = route;
@@ -972,54 +995,88 @@ function Ready({ status, refresh, recheck, kept, onKeep, keptFaces, onKeepFaces,
     onKeep(null);
     onKeepFaces(null);
   }, [anchor, onKeep, onKeepFaces]);
-  if (anchor === null) {
-    return (
-      <>
-        <PeopleBrowser session={browser} onOpen={(person, preset) => open(person.id, preset)} />
-        <AttachedRun onMerged={browser.invalidate} refresh={refresh} />
-      </>
-    );
-  }
-  const onView = (next: WorkbenchView) => open(anchor, mode, next);
-  // A move leaves the hidden candidate view's result out of date, so it is dropped and searched for again when next opened.
-  const onMoved = () => {
-    browser.invalidate();
-    setVisited(null);
-  };
+  // A live face move or undo that ended is followed by one read of the store, whatever is on screen.
+  const [revision, setRevision] = useState(0);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [noticeOpen, setNoticeOpen] = useState(false);
+  const { ended, settle, record } = runs;
+  const moved = ended.some((run) => run.mode === "live");
+  // The hidden candidate view's result is then out of date, so it is dropped and searched for again when next opened.
+  if (moved && view !== "candidates" && visited !== null) setVisited(null);
+  const invalidate = browser.invalidate;
+  useEffect(() => {
+    if (ended.length === 0) return;
+    ended.forEach(settle);
+    if (!moved) return;
+    invalidate();
+    void refresh().then(({ status: store, error }) => {
+      if (store !== null && store.state !== "ready") return;
+      clearJsonCache();
+      invalidate();
+      setFailure(error === null ? null : `The faces and candidates were not refreshed: ${error}`);
+      setRevision((previous) => previous + 1);
+    });
+  }, [ended, moved, settle, invalidate, refresh]);
+  const onView = (next: WorkbenchView) => anchor !== null && open(anchor, mode, next);
   return (
-    <>
-      {(view === "candidates" || visited === anchor) && (
-        <AnchorView
-          status={status}
-          anchorId={anchor}
-          mode={mode}
-          active={view === "candidates"}
-          onView={onView}
-          onChangePerson={close}
-          onMerged={browser.invalidate}
-          refresh={refresh}
-          recheck={recheck}
-          kept={kept}
-          onKeep={onKeep}
-        />
+    <div className="flex h-full min-h-0 flex-col">
+      {failure !== null && (
+        <p role="alert" data-testid="move-refresh-note" className="flex items-center gap-3 border-b border-line bg-bad-bg px-3 py-1.5 text-sm text-bad-fg">
+          <span className="flex-1">{failure}</span>
+          <button type="button" onClick={() => setFailure(null)} title="Hide this message" className="rounded bg-raised px-2.5 py-1 font-medium text-fg hover:bg-line focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none">
+            Dismiss
+          </button>
+        </p>
       )}
-      {view === "faces" && (
-        <FacesView
-          key={anchor}
-          status={status}
-          personId={anchor}
-          onView={onView}
-          onChangePerson={close}
-          onOpenPerson={(id) => open(id, mode, "faces")}
-          onMoved={onMoved}
-          refresh={refresh}
-          recheck={recheck}
-          kept={keptFaces}
-          onKeep={onKeepFaces}
-          store={facesStore}
-        />
-      )}
-    </>
+      <MoveNotices runs={runs} status={status} shown={view === "faces" ? anchor : null} attached={anchor === null} onDialog={setNoticeOpen} />
+      <div className="min-h-0 flex-1">
+        {anchor === null ? (
+          <>
+            <PeopleBrowser session={browser} onOpen={(person, preset) => open(person.id, preset)} />
+            <AttachedRun onMerged={browser.invalidate} refresh={refresh} onFaceRun={record} />
+            <AttachedMove runs={runs} status={status} />
+          </>
+        ) : (
+          <>
+            {(view === "candidates" || visited === anchor) && (
+              <AnchorView
+                status={status}
+                anchorId={anchor}
+                mode={mode}
+                active={view === "candidates"}
+                blocked={noticeOpen}
+                revision={revision}
+                onFaceRun={record}
+                onView={onView}
+                onChangePerson={close}
+                onMerged={browser.invalidate}
+                refresh={refresh}
+                recheck={recheck}
+                kept={kept}
+                onKeep={onKeep}
+              />
+            )}
+            {view === "faces" && (
+              <FacesView
+                key={anchor}
+                status={status}
+                personId={anchor}
+                blocked={noticeOpen}
+                revision={revision}
+                runs={runs}
+                onView={onView}
+                onChangePerson={close}
+                onOpenPerson={(id) => open(id, mode, "faces")}
+                recheck={recheck}
+                kept={keptFaces}
+                onKeep={onKeepFaces}
+                store={facesStore}
+              />
+            )}
+          </>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -1028,6 +1085,7 @@ export default function Workbench({ status }: { status: Status | null }) {
   const [kept, setKept] = useState<RunEnd | null>(null);
   const [keptFaces, setKeptFaces] = useState<FacesKept | null>(null);
   const facesStore = useFacesStore();
+  const runs = useMoveRuns();
   const ready = store.data?.state === "ready";
   useEffect(() => {
     if (ready) clearJsonCache();
@@ -1045,5 +1103,5 @@ export default function Workbench({ status }: { status: Status | null }) {
       />
     );
   }
-  return <Ready status={status} refresh={store.refresh} recheck={store.recheck} kept={kept} onKeep={setKept} keptFaces={keptFaces} onKeepFaces={setKeptFaces} facesStore={facesStore} />;
+  return <Ready status={status} refresh={store.refresh} recheck={store.recheck} kept={kept} onKeep={setKept} keptFaces={keptFaces} onKeepFaces={setKeptFaces} facesStore={facesStore} runs={runs} />;
 }

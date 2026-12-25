@@ -104,7 +104,8 @@ interface PhotoProps {
   tagAnchor?: boolean;
   faces: AssetFaces | null;
   failed: boolean;
-  onOpen: () => void;
+  // Absent where the viewer has nothing to open on.
+  onOpen?: () => void;
 }
 
 // The frame has a fixed ratio, so the photo loading never moves what is below it.
@@ -123,14 +124,16 @@ export function SourcePhoto({ assetId, faceId, anchorId, tagAnchor, faces, faile
             <FaceOverlay faces={upright} targetId={faceId} anchorId={anchorId} tagAnchor={tagAnchor} shown={shown} frame={size} />
           </div>
         )}
-        <button
-          type="button"
-          onClick={onOpen}
-          title="Open this photo in the photo viewer, zoomed to the face (Enter)"
-          className="absolute right-2 bottom-2 rounded bg-black/75 px-2 py-1 text-xs font-medium text-white hover:bg-black focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
-        >
-          Open photo (Enter)
-        </button>
+        {onOpen && (
+          <button
+            type="button"
+            onClick={onOpen}
+            title="Open this photo in the photo viewer, zoomed to the face (Enter)"
+            className="absolute right-2 bottom-2 rounded bg-black/75 px-2 py-1 text-xs font-medium text-white hover:bg-black focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+          >
+            Open photo (Enter)
+          </button>
+        )}
       </div>
     </div>
   );

@@ -1647,7 +1647,8 @@ The page is the workbench's second view of the open person, "This person's faces
   It stays mounted for the same person, draws nothing, and handles no key.
   So its result, slider, chips, and selection are there on the way back.
   A merge that finished meanwhile is reported then.
-  A live move drops it once the move is reported, so the candidates are searched again.
+  A live move or move undo that ends while it is hidden drops it, so the candidates are searched again when next shown.
+  One that ends while it is shown searches them again at once, and keeps the selection.
   It is not mounted for a person whose candidates were never opened, so opening the faces searches for none.
 - **The orders** are "Most unlike" (the default) and "Closer to someone else", the two of Outlier Faces in section 5.
   The first 500 faces load, and "Load more" adds 500 at a time up to 5,000.
@@ -1664,9 +1665,10 @@ The page is the workbench's second view of the open person, "This person's faces
   The inspector keeps it, `C`, Space, and Enter do nothing, and an arrow key goes to the nearest card.
   `C` on the focused face hands the focus to its neighbor.
 - **"This is them"** (`C`) acts on the selected faces in view, else on the focused face.
-  The faces change at once, and a refused request puts them back with the error above the grid.
+  The faces change at once, and a refused request puts them back, selected again, with the error above the grid.
   The answers are sent one after another, so taking one back never overtakes it.
-  An answer on its way is kept across a switch of view, and a refusal is shown on return.
+  An answer on its way is kept across a switch of view or of person.
+  What is pending and what was refused are held for each person, and the refusals of one add up until dismissed.
   The "N confirmed" chip shows the confirmed faces dimmed, and `C` on those takes the answer back.
   Nothing is written to Immich.
 - **"Move to..."** (`M`) acts on the selected faces in view, at most 500, the API's limit for one move.
@@ -1681,12 +1683,21 @@ The page is the workbench's second view of the open person, "This person's faces
   It links to the person the faces went to, and offers the undo.
   A simulation has neither.
   Where a new person's create was interrupted or unanswered, it says that a person may have been created.
-- **After a live move** the store is read again, as after a merge, and the view stays on the person.
+- **A started move or undo has one owner**, above both views and the people browser.
+  It takes the run from the moment the request is sent, follows it to its end, and acts on that end once.
+  So it does not matter which view is shown when the answer arrives, or whether a dialog is open.
+  No other move starts while a request is unanswered.
+- **After a live move or move undo** the store and the people list are read again, once for each run.
+  The view stays on the person.
   The faces the move took leave the selection, and every other selected face stays.
   A dry run changes nothing.
   A banner keeps the run's report a click away, and says when the move was undone or partly undone.
-- **A move or undo left open** by a switch of view or by the people browser is reported when the faces are shown again.
-  The store is read then.
+- **A move or undo left before its report was closed** is told wherever the user is in the workbench.
+  The faces of that person open its report again.
+  The people browser shows its progress and report, as it does a merge's.
+  The candidate view and another person's faces show a banner with "View report" once it ends.
+  No dialog opens over what is being done there.
+  A refusal that arrives after the dialog is gone is shown the same way.
 - **One run at a time.** While another run is active, the page names it, and no move starts.
   A move or move undo of this person that is running when the page opens shows its progress.
 - **Recent merges and moves** on the Status page lists moves and their undos with the merges.

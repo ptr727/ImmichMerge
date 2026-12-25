@@ -2,7 +2,7 @@ import { useCallback, useId, useRef, useState } from "react";
 import { ApiError, faceUrl, getJson, messageOf, postJson, readCurrentRun } from "./api";
 import { TILE, TileSheet } from "./ContactSheet";
 import { FaceRunProgress, Headline, MoveTarget, RunError, RunName, UnnamedPerson, unnamed, useRunName, WriteList } from "./faceRunParts";
-import { useDebounced, useJson } from "./hooks";
+import { useDebounced, useHere, useJson } from "./hooks";
 import { WarnIcon } from "./icons";
 import { activeRunName, DRY_RUN_REASON, formatCount, plural } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
@@ -31,6 +31,14 @@ interface Chosen {
 
 type Target = Chosen | { kind: "new" };
 
+// Who a dialog tells about its runs, so that they are followed after it is gone.
+export interface RunOwner {
+  send: (request: Promise<FaceMoveRun | FaceMoveUndoRun>) => void;
+  record: (run: FaceMoveRun | FaceMoveUndoRun) => void;
+  // A refusal that arrived after the dialog was gone.
+  refuse: (detail: string) => void;
+}
+
 const nameOf = (person: Person): string => person.name || unnamed(person.id);
 
 const faceKey = (face: OutlierFace): string => face.id;
@@ -57,7 +65,17 @@ function Choice({ group, id, face, name, note, checked, onChoose }: ChoiceProps)
   );
 }
 
-function Confirm({ request, status, onStarted, onCancel, onNotReady }: { request: MoveRequest; status: Status | null; onStarted: (run: FaceMoveRun) => void; onCancel: () => void; onNotReady?: () => void }) {
+interface ConfirmProps {
+  request: MoveRequest;
+  status: Status | null;
+  owner?: RunOwner;
+  onStarted: (run: FaceMoveRun) => void;
+  onCancel: () => void;
+  onNotReady?: () => void;
+}
+
+function Confirm({ request, status, owner, onStarted, onCancel, onNotReady }: ConfirmProps) {
+  const here = useHere();
   const { person, faces } = request;
   const group = useId();
   const [target, setTarget] = useState<Target | null>(null);
@@ -86,10 +104,13 @@ function Confirm({ request, status, onStarted, onCancel, onNotReady }: { request
       face_ids: faces.map(faceKey),
       ...(target.kind === "new" ? { new_person: { name: newName.trim() === "" ? null : newName.trim() } } : { target_id: target.id }),
     };
-    postJson<FaceMoveRun>("/api/face-moves", body).then(onStarted, (error: unknown) => {
+    const sent = postJson<FaceMoveRun>("/api/face-moves", body);
+    owner?.send(sent);
+    sent.then(onStarted, (error: unknown) => {
       setSending(false);
       const detail = error instanceof ApiError ? error.detail : messageOf(error);
       setRefusal(detail);
+      if (!here.current) owner?.refuse(`The move did not start: ${detail}`);
       if (!(error instanceof ApiError)) return;
       if (error.status === 503) onNotReady?.();
       // A held run slot is named, since its refusal does not say what holds it.
@@ -369,25 +390,25 @@ interface Props {
   onClose: (finished: FaceMoveRun | null, undone: boolean) => void;
   onOpenPerson?: (id: string) => void;
   onNotReady?: () => void;
-  // The runs the dialog started, which a caller that may unmount it keeps to open it again.
-  onStarted?: (move: FaceMoveRun, undo: FaceMoveUndoRun | null) => void;
+  owner?: RunOwner;
+  // Set where the run has not been reported yet, so that closing it reports it to the caller.
+  unreported?: boolean;
 }
 
-export default function MoveDialog({ request, initialRun, status, onClose, onOpenPerson, onNotReady, onStarted }: Props) {
+export default function MoveDialog({ request, initialRun, status, onClose, onOpenPerson, onNotReady, owner, unreported = false }: Props) {
   const [run, setRun] = useState<FaceMoveRun | null>(initialRun);
-  const started = useCallback(
-    (next: FaceMoveRun) => {
-      onStarted?.(next, null);
-      setRun(next);
-    },
-    [onStarted],
-  );
   const [undoing, setUndoing] = useState(false);
   const [undone, setUndone] = useState(false);
   const closed = useRef(false);
   // A report opened on a finished run changes nothing by closing, unlike one that ran here.
-  const ran = useRef(initialRun === null || initialRun.state === "running");
-  const onState = useCallback((next: FaceMoveRun) => setRun(next), []);
+  const ran = useRef(unreported || initialRun === null || initialRun.state === "running");
+  const onState = useCallback(
+    (next: FaceMoveRun) => {
+      owner?.record(next);
+      setRun(next);
+    },
+    [owner],
+  );
   const finish = () => {
     if (closed.current) return;
     closed.current = true;
@@ -395,7 +416,7 @@ export default function MoveDialog({ request, initialRun, status, onClose, onOpe
   };
   if (run === null) {
     if (request === null) return null;
-    return <Confirm request={request} status={status} onStarted={started} onCancel={finish} onNotReady={onNotReady} />;
+    return <Confirm request={request} status={status} owner={owner} onStarted={setRun} onCancel={finish} onNotReady={onNotReady} />;
   }
   if (run.state === "running") return <FaceRunProgress run={run} onState={onState} />;
   if (undoing) {
@@ -403,11 +424,8 @@ export default function MoveDialog({ request, initialRun, status, onClose, onOpe
       <MoveUndoDialog
         move={run}
         initialRun={null}
-        onStarted={(undo) => {
-          onStarted?.(run, undo);
-          // A simulated undo moves nothing, so the caller has nothing to read again.
-          if (undo.mode === "live") setUndone(true);
-        }}
+        owner={owner}
+        onStarted={() => setUndone(true)}
         onClose={(undoId) => {
           setUndoing(false);
           if (undoId === null) return;

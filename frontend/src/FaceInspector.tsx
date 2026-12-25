@@ -15,7 +15,7 @@ interface Props {
   // How many of the person's faces each own distance is a mean of.
   k: number;
   externalUrl: string | null;
-  onOpenLightbox: () => void;
+  onOpenLightbox?: () => void;
 }
 
 export default function FaceInspector({ face, personId, personName, k, externalUrl, onOpenLightbox }: Props) {

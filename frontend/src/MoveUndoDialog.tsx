@@ -3,10 +3,13 @@ import { ApiError, messageOf, postJson } from "./api";
 import { FaceRunProgress, Headline, RunError, RunName, useRunName, WriteList } from "./faceRunParts";
 import { formatCount, plural } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
+import type { RunOwner } from "./MoveDialog";
+import { useHere } from "./hooks";
 import { coverText, moveReason, onlyCoverFailed } from "./moves";
 import type { FaceMoveRun, FaceMoveUndoRun } from "./types";
 
-function Confirm({ move, onStarted, onCancel }: { move: FaceMoveRun; onStarted: (run: FaceMoveUndoRun) => void; onCancel: () => void }) {
+function Confirm({ move, owner, onStarted, onCancel }: { move: FaceMoveRun; owner?: RunOwner; onStarted: (run: FaceMoveUndoRun) => void; onCancel: () => void }) {
+  const here = useHere();
   const [sending, setSending] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const from = useRunName(move.person_id, move.person);
@@ -15,9 +18,13 @@ function Confirm({ move, onStarted, onCancel }: { move: FaceMoveRun; onStarted: 
   const send = () => {
     setSending(true);
     setRefusal(null);
-    postJson<FaceMoveUndoRun>(`/api/face-moves/${encodeURIComponent(move.run_id)}/undo`, {}).then(onStarted, (error: unknown) => {
+    const sent = postJson<FaceMoveUndoRun>(`/api/face-moves/${encodeURIComponent(move.run_id)}/undo`, {});
+    owner?.send(sent);
+    sent.then(onStarted, (error: unknown) => {
       setSending(false);
-      setRefusal(error instanceof ApiError ? error.detail : messageOf(error));
+      const detail = error instanceof ApiError ? error.detail : messageOf(error);
+      setRefusal(detail);
+      if (!here.current) owner?.refuse(`The undo did not start: ${detail}`);
     });
   };
   return (
@@ -127,19 +134,26 @@ interface Props {
   // The undo started inside this dialog, else null.
   onClose: (undoId: number | null) => void;
   onStarted?: (undo: FaceMoveUndoRun) => void;
+  owner?: RunOwner;
 }
 
-export default function MoveUndoDialog({ move, initialRun, onClose, onStarted }: Props) {
+export default function MoveUndoDialog({ move, initialRun, onClose, onStarted, owner }: Props) {
   const [run, setRun] = useState<FaceMoveUndoRun | null>(initialRun);
   const started = useRef<number | null>(null);
-  const onState = useCallback((next: FaceMoveUndoRun) => setRun(next), []);
+  const onState = useCallback(
+    (next: FaceMoveUndoRun) => {
+      owner?.record(next);
+      setRun(next);
+    },
+    [owner],
+  );
   const begun = useCallback((next: FaceMoveUndoRun) => {
     started.current = next.journal_id;
     onStarted?.(next);
     setRun(next);
   }, [onStarted]);
   const finish = () => onClose(started.current);
-  if (run === null) return move === null ? null : <Confirm move={move} onStarted={begun} onCancel={finish} />;
+  if (run === null) return move === null ? null : <Confirm move={move} owner={owner} onStarted={begun} onCancel={finish} />;
   if (run.state === "running") return <FaceRunProgress run={run} onState={onState} />;
   return <Report run={run} onClose={finish} />;
 }

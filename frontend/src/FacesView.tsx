@@ -5,18 +5,18 @@ import { DENSITIES, type Density } from "./CandidateGrid";
 import { Chip, chip } from "./controls";
 import FaceGrid from "./FaceGrid";
 import FaceInspector from "./FaceInspector";
-import { MoveTarget, RunName } from "./faceRunParts";
-import type { FacesStore, OpenRun } from "./facesSession";
+import type { FacesStore } from "./facesSession";
 import { cardKey, helpKey, lightboxKey, movedCursor, useDwell, useLightboxSteps, useReveal, type Cursor, type FocusOptions } from "./cardMechanics";
 import { CardSizeControl, InspectorPanel, InspectorToggle } from "./gridControls";
-import { clearJsonCache, useCurrentRunPolling, useMergePolling, usePerson, useSize, type RefreshResult } from "./hooks";
+import { useCurrentRunPolling, useMergePolling, usePerson, useSize } from "./hooks";
 import { PhotoViewer } from "./Lightbox";
 import { columnsFor, stretchedSize, withIds, withoutIds, type Row } from "./logic";
 import { activeRunName, formatCount, isHeldRun, plural } from "./merge";
 import MoveDialog, { type MoveRequest } from "./MoveDialog";
-import { CONFIRM_CHUNK, faceRunCounts, faceRunHeadline, faceRunTone, MOVE_KIND, MOVE_MAX, MOVE_UNDO_KIND, OUTLIER_MAX, OUTLIER_PAGE, otherDistance, outliersUrl } from "./moves";
+import { CONFIRM_CHUNK, isFaceRun, MOVE_KIND, MOVE_MAX, MOVE_UNDO_KIND, OUTLIER_MAX, OUTLIER_PAGE, otherDistance, outliersUrl } from "./moves";
 import MoveUndoDialog from "./MoveUndoDialog";
-import { RunBanner } from "./RunParts";
+import { MoveBanner } from "./moveNotices";
+import { useRunOwner, type MoveRuns, type StartedRun } from "./moveRuns";
 import PersonIdentity, { ViewSwitch } from "./PersonIdentity";
 import type { WorkbenchView } from "./people";
 import ShortcutHelp from "./ShortcutHelp";
@@ -42,24 +42,10 @@ export interface FacesKept {
 
 type Dialog = { kind: "move"; request: MoveRequest } | { kind: "run"; run: FaceMoveRun; readOnly: boolean } | { kind: "undo"; run: FaceMoveUndoRun };
 
-// The dialog of a run that was still open when the view was left.
-function reopened(open: OpenRun | undefined): Dialog | null {
-  if (open?.undo) return { kind: "undo", run: open.undo };
-  return open?.move ? { kind: "run", run: open.move, readOnly: false } : null;
-}
-
-function bannerHeadline(run: FaceMoveRun): string {
-  if (run.undo_run_id !== null) return "Move undone";
-  return run.unfinished_undo_id !== null ? "Move partly undone" : faceRunHeadline(run);
-}
-
-function MoveBanner({ run, onReport, onDismiss }: { run: FaceMoveRun; onReport: () => void; onDismiss: () => void }) {
-  const good = run.undo_run_id !== null || (run.unfinished_undo_id === null && faceRunTone(run) === "good");
-  return (
-    <RunBanner good={good} testId="move-banner" reportTitle="Open the report of this move. Nothing is sent to Immich by opening it." onReport={onReport} onDismiss={onDismiss}>
-      {bannerHeadline(run)}: {faceRunCounts(run)} from <RunName id={run.person_id} recorded={run.person} /> to <MoveTarget run={run} />
-    </RunBanner>
-  );
+// The dialog of a run whose report is still to be closed.
+function reopened({ move, undo }: StartedRun): Dialog | null {
+  if (undo) return { kind: "undo", run: undo };
+  return move ? { kind: "run", run: move, readOnly: false } : null;
 }
 
 interface Props {
@@ -68,22 +54,27 @@ interface Props {
   onView: (view: WorkbenchView) => void;
   onChangePerson: () => void;
   onOpenPerson: (id: string) => void;
-  // Faces moved, so the people browser's listing is out of date.
-  onMoved: () => void;
-  refresh: () => Promise<RefreshResult>;
+  // A dialog over this view, not its own, holds the keys.
+  blocked: boolean;
+  // Counts the store reads that followed a live move, after which the faces are ranked again.
+  revision: number;
+  runs: MoveRuns;
   recheck: () => void;
   kept: FacesKept | null;
   onKeep: (kept: FacesKept) => void;
   store: FacesStore;
 }
 
-export default function FacesView({ status, personId, onView, onChangePerson, onOpenPerson, onMoved, refresh, recheck, kept, onKeep, store }: Props) {
+export default function FacesView({ status, personId, onView, onChangePerson, onOpenPerson, blocked, revision, runs, recheck, kept, onKeep, store }: Props) {
   const [restored] = useState(() => (kept?.personId === personId ? kept : null));
   const [order, setOrder] = useState<OutlierOrder>(restored?.order ?? "unlike");
   const [showConfirmed, setShowConfirmed] = useState(restored?.showConfirmed ?? false);
   const [limit, setLimit] = useState(restored?.limit ?? OUTLIER_PAGE);
   const [banner, setBanner] = useState<FaceMoveRun | null>(restored?.banner ?? null);
-  const { session, overrides, setOverrides, refusal, setRefusal } = store;
+  const { session, overrides, setOverrides, refusals, refuse, dismissRefusals } = store;
+  const started = runs.runs.get(personId);
+  const { record } = runs;
+  const owner = useRunOwner(runs, personId);
   const [sel, setSel] = useState<Cursor<OutlierFace>>(() => ({
     selected: new Set([...(restored?.selected ?? []), ...session.owedTo(personId)]),
     focusId: restored?.focusId ?? null,
@@ -97,7 +88,9 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
   const [hover, setHover] = useState<OutlierFace | null>(null);
   const [lightbox, setLightbox] = useState<{ zoomed: boolean } | null>(null);
   const [help, setHelp] = useState(false);
-  const [dialog, setDialog] = useState<Dialog | null>(() => reopened(session.runs.get(personId)));
+  const [dialog, setDialog] = useState<Dialog | null>(null);
+  // A run started here and not reported yet opens its dialog, however late its start was answered.
+  if (dialog === null && started !== undefined) setDialog(reopened(started));
   const [problem, setProblem] = useState<string | null>(null);
   const { reveal, doReveal } = useReveal();
   const [gridEl, setGridEl] = useState<HTMLDivElement | null>(null);
@@ -108,7 +101,10 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
   const externalUrl = status?.immich.external_url ?? null;
   const { data, sequence, stale, error, sent, reload } = useOutliers(outliersUrl(personId, order, limit, showConfirmed), recheck);
 
-  const pending = useMemo(() => new Map([...overrides].filter(([, each]) => each.storedAt === null || sequence <= each.storedAt)), [overrides, sequence]);
+  const pending = useMemo(
+    () => new Map([...overrides].filter(([, each]) => each.personId === personId && (each.storedAt === null || sequence <= each.storedAt))),
+    [overrides, sequence, personId],
+  );
   const faces = useMemo(
     () =>
       (data?.faces ?? []).map((face) => {
@@ -147,6 +143,13 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
   // What `C` and its button act on: the selected faces in view, else the focused one.
   const answered = chosen.length > 0 ? chosen : focused !== null ? [focused] : [];
   const takingBack = answered.length > 0 && answered.every((face) => face.confirmed);
+  // The faces a live move took leave the selection, and every other selected face stays.
+  const taken = runs.taken.get(personId);
+  if (taken !== undefined && taken.some((id) => sel.selected.has(id))) setSel({ ...sel, selected: withoutIds(sel.selected, taken), rangeBase: null });
+  const { dropTaken } = runs;
+  useEffect(() => {
+    if (taken !== undefined && !taken.some((id) => sel.selected.has(id))) dropTaken(personId);
+  }, [taken, sel.selected, dropTaken, personId]);
   // The viewer shows the focused face, and closes where there is none.
   if (lightbox !== null && focused === null) setLightbox(null);
   useLayoutEffect(() => {
@@ -166,7 +169,7 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
       setSel((base) => movedCursor(base, visible, index, options, focusIndex, NONE));
       if (options.revealCard) doReveal(index, true);
     },
-    [visible, focusIndex, cancelDwell, doReveal],
+    [visible, focusIndex, cancelDwell, doReveal, setHover, setSel],
   );
 
   const latest = useRef({ visible, focusCard });
@@ -184,10 +187,10 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
       setHover(null);
       setSel((base) => (base.focusId === face.id ? base : { ...base, focusId: face.id, last: face, rangeId: face.id, rangeBase: null }));
     },
-    [cancelDwell],
+    [cancelDwell, setHover, setSel],
   );
 
-  const select = useCallback((ids: readonly string[]) => setSel((base) => ({ ...base, selected: withIds(base.selected, ids), rangeBase: null })), []);
+  const select = useCallback((ids: readonly string[]) => setSel((base) => ({ ...base, selected: withIds(base.selected, ids), rangeBase: null })), [setSel]);
   useLayoutEffect(() => session.show({ personId, reload, select }), [session, personId, reload, select]);
 
   const answer = () => {
@@ -199,9 +202,9 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
     const { generations } = session;
     const taken = new Map(ids.map((id) => [id, (generations.get(id) ?? 0) + 1]));
     for (const [id, generation] of taken) generations.set(id, generation);
-    setRefusal(null);
+    setProblem(null);
     setHover(null);
-    setOverrides((previous) => new Map([...previous, ...ids.map((id) => [id, { value, storedAt: null }] as const)]));
+    setOverrides((previous) => new Map([...previous, ...ids.map((id) => [id, { value, storedAt: null, personId }] as const)]));
     if (value && !showConfirmed) {
       const gone = new Set(ids);
       const first = visible.findIndex((face) => gone.has(face.id));
@@ -221,13 +224,13 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
         try {
           await postJson(url, { person_id: personId, face_ids: chunk });
           const storedAt = sent();
-          setOverrides((previous) => new Map([...previous, ...chunk.filter((id) => generations.get(id) === taken.get(id)).map((id) => [id, { value, storedAt }] as const)]));
+          setOverrides((previous) => new Map([...previous, ...chunk.filter((id) => generations.get(id) === taken.get(id)).map((id) => [id, { value, storedAt, personId }] as const)]));
         } catch (failure) {
           const rest = ids.slice(start).filter((id) => generations.get(id) === taken.get(id));
           setOverrides((previous) => new Map([...previous].filter(([id]) => !rest.includes(id))));
           const again = rest.filter((id) => wasSelected.includes(id));
           session.select(personId, again);
-          setRefusal({ personId, text: `${value ? "The answer could not be stored" : "The answer could not be taken back"}: ${messageOf(failure)}` });
+          refuse(personId, `${value ? "The answer could not be stored" : "The answer could not be taken back"}: ${messageOf(failure)}`);
           break;
         }
       }
@@ -254,19 +257,21 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
       (run) => {
         if (run === null || run.state !== "running") return;
         if ((run.kind === MOVE_KIND || run.kind === MOVE_UNDO_KIND) && run.person_id === personId) {
-          const held = session.runs.get(personId);
-          const open = run.kind === MOVE_KIND ? { move: run, undo: null } : { move: held?.move ?? null, undo: run };
-          session.runs.set(personId, open);
-          setDialog((previous) => previous ?? reopened(open));
-        } else setOtherRun(run);
+          record(run);
+        } else {
+          if (isFaceRun(run)) record(run);
+          setOtherRun(run);
+        }
       },
       () => undefined,
     );
     return () => controller.abort();
-  }, [session, personId]);
+  }, [record, personId]);
 
   const moveBlock =
-    otherRun !== null
+    runs.sending.size > 0
+      ? "A move is being started"
+      : otherRun !== null
       ? `${activeRunName(otherRun)} is active, so no faces can move until it ends.`
       : chosen.length === 0
         ? "Select the faces to move"
@@ -275,21 +280,11 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
           : person === null
             ? "Waiting to read this person before a move can start"
             : null;
-  const openMove = useCallback(() => {
+  const openMove = () => {
     if (moveBlock !== null || person === null) return;
     setDialog({ kind: "move", request: { person, faces: chosen } });
-  }, [moveBlock, person, chosen]);
-
-  // After a run the store reads Immich again, as after a merge, and the faces are ranked again.
-  const afterRun = () => {
-    onMoved();
-    void refresh().then(({ status: store, error: failure }) => {
-      if (store !== null && store.state !== "ready") return;
-      clearJsonCache();
-      if (failure !== null) setProblem(`The faces were not refreshed: ${failure}`);
-      reload();
-    });
   };
+
   const readRun = useCallback((runId: string) => getJson<FaceMoveRun>(`/api/merge/${encodeURIComponent(runId)}`), []);
   // The banner holds the run as it ended, and an undo since then changes what it says.
   const readBanner = useCallback(
@@ -301,32 +296,27 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
     },
     [readRun],
   );
+  const bannerId = banner?.run_id ?? null;
   useEffect(() => {
-    if (restored?.banner) readBanner(restored.banner.run_id);
-  }, [restored, readBanner]);
-  const onStarted = useCallback((move: FaceMoveRun, undo: FaceMoveUndoRun | null) => void session.runs.set(personId, { move, undo }), [session, personId]);
-  // Only the faces that a live run took leave the selection.
-  const settle = (move: FaceMoveRun) => {
-    setBanner(move);
-    if (move.mode !== "live") return;
-    setSel((base) => ({ ...base, selected: withoutIds(base.selected, move.moved.map((item) => item.id)), rangeBase: null }));
-  };
+    if (bannerId !== null) readBanner(bannerId);
+  }, [bannerId, revision, readBanner]);
+  // A view opened after the store read is new enough, so only a later read is one to rank again after.
+  const [opened] = useState(revision);
+  useEffect(() => {
+    if (revision !== opened) reload();
+  }, [revision, opened, reload]);
   const closeMove = (finished: FaceMoveRun | null, undone: boolean) => {
+    // A dialog that was only asking, or only reading an old report, has no run of its own to close.
+    const reported = dialog?.kind === "run" && !dialog.readOnly;
     setDialog(null);
-    session.runs.delete(personId);
-    if (finished !== null) settle(finished);
-    const shown = finished ?? (undone ? banner : null);
-    if (shown !== null && (undone || finished !== null)) readBanner(shown.run_id);
-    if (finished?.mode === "live" || undone) afterRun();
+    if (finished !== null || reported || undone) runs.close(personId);
+    if (finished !== null) setBanner(finished);
   };
-  const closeUndo = (undo: FaceMoveUndoRun) => {
-    const move = session.runs.get(personId)?.move ?? null;
+  const closeUndo = () => {
+    const move = started?.move ?? null;
     setDialog(null);
-    session.runs.delete(personId);
-    if (move !== null) settle(move);
-    const shown = move ?? banner;
-    if (shown !== null) readBanner(shown.run_id);
-    if (undo.mode === "live") afterRun();
+    runs.close(personId);
+    if (move !== null) setBanner(move);
   };
   const openReport = (run: FaceMoveRun) => {
     readRun(run.run_id).then(
@@ -343,7 +333,7 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
 
   useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (dialog !== null) return;
+      if (dialog !== null || blocked) return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       const target = event.target instanceof HTMLElement ? event.target : document.body;
       const key = event.key;
@@ -390,7 +380,8 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
   const paged = data !== null && data.total > OUTLIER_PAGE;
   const noMore =
     data === null || data.faces.length >= reviewable ? "Every face is loaded" : limit >= OUTLIER_MAX ? `At most ${formatCount(OUTLIER_MAX)} faces are loaded` : stale ? "The faces are being read" : null;
-  const shownProblem = problem ?? (refusal?.personId === personId ? refusal.text : null);
+  const refused = [...(refusals.get(personId) ?? []), ...(runs.refused.has(personId) ? [runs.refused.get(personId)] : [])];
+  const shownProblem = [...(problem === null ? [] : [problem]), ...refused].join(" ") || null;
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="faces-view">
@@ -486,7 +477,8 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
             title="Close this message"
             onClick={() => {
               setProblem(null);
-              setRefusal(null);
+              dismissRefusals(personId);
+              runs.dismissRefusal(personId);
             }} className="rounded bg-raised px-2.5 py-1 font-medium text-fg hover:bg-line focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none">
             Dismiss
           </button>
@@ -565,7 +557,7 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
         </div>
         {inspectorOpen && (
           <InspectorPanel fraction={fraction} onFraction={setFraction}>
-            <FaceInspector face={inspected} personId={personId} personName={name} k={data?.k ?? 0} externalUrl={externalUrl} onOpenLightbox={() => setLightbox({ zoomed: true })} />
+            <FaceInspector face={inspected} personId={personId} personName={name} k={data?.k ?? 0} externalUrl={externalUrl} onOpenLightbox={focused === null ? undefined : () => setLightbox({ zoomed: true })} />
           </InspectorPanel>
         )}
       </div>
@@ -604,14 +596,16 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
           onClose={closeMove}
           onOpenPerson={onOpenPerson}
           onNotReady={recheck}
-          onStarted={onStarted}
+          owner={owner}
+          unreported={dialog.kind === "run" && !dialog.readOnly}
         />
       )}
       {dialog?.kind === "undo" && (
         <MoveUndoDialog
           move={null}
           initialRun={dialog.run}
-          onClose={() => closeUndo(dialog.run)}
+          owner={owner}
+          onClose={closeUndo}
         />
       )}
     </div>
