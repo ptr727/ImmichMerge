@@ -211,6 +211,7 @@ function serve(server: Server): { posted: Posted[]; reads: string[] } {
       if (path === "/api/merge/7") return (server.runHeld ?? Promise.resolve()).then(() => answer(200, server.polled?.run_id === "7" ? server.polled : run));
       if (path === "/api/merge/8") return (server.runHeld ?? Promise.resolve()).then(() => answer(200, server.polled?.run_id === "8" ? server.polled : undone));
       if (path === "/api/merge/3" && server.current) return answer(200, server.current);
+      if (path === "/api/merge/9") return answer(200, server.polled?.run_id === "9" ? server.polled : server.current);
       if (path === "/api/people") {
         const q = params.get("q") ?? "";
         const people = Object.values(PEOPLE).filter((each) => (each.name ?? "").toLowerCase().includes(q.toLowerCase()));
@@ -1078,6 +1079,34 @@ describe("a move left before it ended", () => {
     await report();
     press("?");
     expect(screen.queryAllByRole("dialog")).toHaveLength(1);
+  });
+
+  it.each([
+    ["move", false],
+    ["undo", true],
+  ])("keeps following a newer move when the report of an older %s is closed", async (_name, undone) => {
+    const server: Server = { faces: FACES() };
+    const { posted } = await open(server);
+    await move("f1");
+    if (undone) {
+      fireEvent.click(screen.getByTestId("move-undo-open"));
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Undo move" })));
+    }
+    const read = undone ? 2 : 1;
+    await waitFor(() => expect(refreshes(posted)).toBe(read));
+    await navigate(workbenchHash("a", "unknown"));
+    server.current = { ...running(), run_id: "9", journal_id: 9 };
+    await navigate(workbenchHash("a", "unknown", "faces"));
+    await waitFor(() => expect(dialog()).toBeTruthy());
+    await closeReport();
+    expect(screen.getByRole("progressbar")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("Move failed");
+    server.polled = moveRun({ run_id: "9", journal_id: 9 });
+    await waitFor(() => expect(headline()).toContain("Move completed"), { timeout: 4000 });
+    await waitFor(() => expect(refreshes(posted)).toBe(read + 1));
+    await closeReport();
+    expect(screen.queryByTestId("merge-dialog")).toBeNull();
+    expect(refreshes(posted)).toBe(read + 1);
   });
 
   it("follows a run another view or a reload finds running", async () => {

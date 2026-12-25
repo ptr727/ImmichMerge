@@ -316,7 +316,7 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
     const move = started?.move ?? null;
     setDialog(null);
     runs.close(personId);
-    if (move !== null) setBanner(move);
+    if (move?.state === "done") setBanner(move);
   };
   const openReport = (run: FaceMoveRun) => {
     readRun(run.run_id).then(

@@ -71,7 +71,14 @@ export function useMoveRuns() {
   }, []);
   const refuse = useCallback((personId: string, detail: string) => setHeld((previous) => ({ ...previous, refused: new Map(previous.refused).set(personId, detail) })), []);
   const dismissRefusal = useCallback((personId: string) => setHeld((previous) => ({ ...previous, refused: without(previous.refused, personId) })), []);
-  const close = useCallback((personId: string) => setHeld((previous) => ({ ...previous, runs: without(previous.runs, personId) })), []);
+  const close = useCallback(
+    (personId: string) =>
+      setHeld((previous) => {
+        const each = previous.runs.get(personId);
+        return (each?.undo ?? each?.move)?.state === "running" ? previous : { ...previous, runs: without(previous.runs, personId) };
+      }),
+    [],
+  );
   const settle = useCallback(
     (run: AnyMoveRun) =>
       setHeld((previous) => {
