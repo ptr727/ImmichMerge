@@ -194,12 +194,23 @@ def test_every_turn_is_png_even_for_a_jpeg_and_exif_orientation_is_ignored() -> 
         assert first.size == (4, 2)
 
 
-def test_the_color_profile_is_dropped_since_the_service_fails_on_a_large_one() -> None:
+@pytest.mark.parametrize(
+    ("space", "size", "kept"),
+    [
+        (b"RGB ", 500, True),
+        (b"RGB ", 2**20, True),
+        (b"RGB ", 2**20 + 1, False),
+        (b"GRAY", 500, False),
+        (b"CMYK", 500, False),
+    ],
+)
+def test_the_color_profile_is_kept_unless_the_service_would_fail_on_it(space: bytes, size: int, kept: bool) -> None:
+    profile = (bytes(16) + space).ljust(size, b"\0")
     buffer = io.BytesIO()
-    Image.new("RGB", (4, 2)).save(buffer, format="JPEG", icc_profile=bytes(2**20 + 1))
+    Image.new("RGB", (4, 2)).save(buffer, format="JPEG", icc_profile=profile)
     for png in cd.turned_pngs(buffer.getvalue()):
         with Image.open(io.BytesIO(png)) as turned:
-            assert "icc_profile" not in turned.info
+            assert turned.info.get("icc_profile") == (profile if kept else None)
 
 
 def test_bytes_that_are_not_an_image_are_refused() -> None:

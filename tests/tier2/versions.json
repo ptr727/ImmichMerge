@@ -1,5 +1,5 @@
 {
-  "source": "Each entry copies the images from docker/docker-compose.yml at the version's own tag in github.com/immich-app/immich. The PostgreSQL 14 twin is the one exception: one entry, named <version>-pg14, for the highest tested version, on the PostgreSQL 14 database image.",
+  "source": "Each entry copies the images from docker/docker-compose.yml at the version's own tag in github.com/immich-app/immich. The PostgreSQL 14 twin is the one exception: one entry, named <version>-pg14, for the highest tested version, on the PostgreSQL 14 database image. From v4.0.1 that file names the PostgreSQL 19 image by tag alone, so its entry pins the digest the tag had when it was added.",
   "versions": {
     "4.0.0": {
       "tag": "v4.0.0",
@@ -7,9 +7,15 @@
       "database_image": "ghcr.io/immich-app/postgres:19-vectorchord1.5.0@sha256:863f1c5e9c787db7f8f3e3317eec2207d64d56e4798ef66b5cc7462f11e5cef4",
       "redis_image": "docker.io/valkey/valkey:9@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7"
     },
-    "4.0.0-pg14": {
-      "tag": "v4.0.0",
-      "reported": "4.0.0",
+    "4.0.1": {
+      "tag": "v4.0.1",
+      "reported": "4.0.1",
+      "database_image": "ghcr.io/immich-app/postgres:19-vectorchord1.5.0@sha256:a1c18549fff597b92a7b7dbe25aac3f0a284195b2ca49d89a5fb15a1a226e0c3",
+      "redis_image": "docker.io/valkey/valkey:9@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7"
+    },
+    "4.0.1-pg14": {
+      "tag": "v4.0.1",
+      "reported": "4.0.1",
       "database_image": "ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0@sha256:bcf63357191b76a916ae5eb93464d65c07511da41e3bf7a8416db519b40b1c23",
       "redis_image": "docker.io/valkey/valkey:9@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7"
     }

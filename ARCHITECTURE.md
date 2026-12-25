@@ -35,7 +35,7 @@ The design is sized against a large test library with these measured facts.
 
 | Fact | Value |
 | --- | --- |
-| Immich version | 4.0.0, the latest release, tagged on 2026-12-18 |
+| Immich version | 4.0.0, tagged on 2026-12-18 |
 | Live faces / embeddings | 349,421 / 349,406 |
 | People | 147,691, one library owner |
 | Named people | 284 |
@@ -130,8 +130,9 @@ Large counts of small clusters are its normal case, not an edge case.
 
 ### Immich 4.0 (read at tag `v4.0.0-rc.0` and the draft release and migration posts, then checked against `v4.0.0`)
 
-4.0.0 is the current release, and the only one supported.
+4.0.1 is the current release, and 4.0.0 and 4.0.1 are the supported ones.
 4.0.0 final changes no API route or table the tool uses since the release candidate, and Tier 2 runs it (section 12).
+4.0.1 changes neither, and changes how the machine-learning service reads color (section 12).
 
 - **What this design touches is unchanged in the release candidate.**
   `asset-face.table.ts`, `face-search.table.ts`, `person.table.ts`, and `person-group.table.ts` are byte-identical to 3.4.2.
@@ -2654,6 +2655,15 @@ No `v4.0.0` tag existed yet.
 - **The `v4.0.0` database image is PostgreSQL 19 with VectorChord 1.5.0,** from 14 and 0.4.3 in the release candidates.
   The tool reads that database directly.
   Tier 2 runs on that image, and its `PostgresSource` load confirms the `vector` to `real[]` cast there (section 8).
+- **`v4.0.1` changes no API route, table, or permission the tool uses.**
+  Compared with `v4.0.0` on 2026-12-25.
+  It adds no migration, and one route, on albums, which the tool does not call.
+  It raises the lowest VectorChord version from 0.3 to 0.4, and the PostgreSQL 14 image Tier 2 runs carries 0.4.3.
+  Its Compose file names the database image by tag, where `v4.0.0` pinned a digest.
+- **From `v4.0.1` the machine-learning service applies an image's color profile.**
+  It converts the pixels to sRGB before it encodes them (`models/transforms.py`), where `v4.0.0` ignored the profile.
+  Immich writes the preview of a photo with colors beyond sRGB in Display P3 by default, so the service reads those previews differently than before.
+  The Orientation tab therefore keeps the profile on the turned copies it sends, so the service reads them as it read the preview (section 14).
 - **The readiness baseline's edited preview for an asset with no edits.**
   Checked on Immich v3.4.2 and recorded on #6.
   `GET /assets/{id}/thumbnail?size=preview&edited=true` for an asset with no edits answers the original preview, not a 404.
@@ -2668,6 +2678,8 @@ No `v4.0.0` tag existed yet.
   The spike measured one model on one library (section 14, CLIP Detector, Spike Results).
   Public photos measured all three common models, and a classifier trained on them is untested on a library (section 14, Shipped Classifiers).
   Also whether a hardware-accelerated build of the service stays above the model check's 0.98 floor against rows another build wrote.
+  Also whether rows of wide-color photos that `v4.0.0` or earlier wrote stay above that floor on `v4.0.1`, which reads their color profile.
+  Where most fall below it, a scan ends as a model mismatch until smart search runs again.
   Also stage 1's recall and stage 2's angle choice on a library's own mis-rotated photos, since the spike stood in for them with turned copies.
 - **Box scaling onto real images** in Tier 2, on `fullsize`, and on `preview` for edited assets.
   Tier 2 covers the crop from `preview` on photos with an EXIF orientation (section 8).
@@ -3006,6 +3018,8 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   A stored row means Immich has drawn the asset's preview.
   It fetches each one's preview, `GET /assets/{id}/thumbnail` with `size=preview` and `edited=true`.
   It decodes the preview and sends it unturned and turned 90, 180, and 270 degrees clockwise, all four as lossless PNG.
+  Each copy keeps the preview's color profile, which the service applies from 4.0.1 on (section 12).
+  A profile over 1 MiB, or one for gray or CMYK, is dropped, since the service answers 500 to an RGB PNG that carries it.
   One format for every class keeps the image format from becoming a feature that predicts the label.
   Each answer is labeled with the turn that undoes the one applied.
   The labels assume the sampled photos are upright.
