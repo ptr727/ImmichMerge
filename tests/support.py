@@ -15,6 +15,7 @@ from immich_merge.api import Dependencies, create_app
 from immich_merge.config import Environment, SettingsStore
 from immich_merge.immich_client import ImmichClient
 from immich_merge.immich_schema import DatabaseStatus
+from immich_merge.state import UNCLAIMED, UserState
 from immich_merge.workbench import Workbench
 
 URL = "http://immich-server.example.invalid:2283"
@@ -120,3 +121,8 @@ def make_app(
         cache_max_bytes=cache_max_bytes,
     )
     return TestClient(create_app(deps)), workbench
+
+
+def user_state(config_dir: Path) -> UserState:
+    """The rows a test reads and writes: those of no resolved owner."""
+    return UserState(config_dir, UNCLAIMED)

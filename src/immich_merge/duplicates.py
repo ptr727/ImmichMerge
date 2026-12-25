@@ -15,7 +15,6 @@ import uuid
 from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 import cv2
@@ -53,7 +52,7 @@ from immich_merge.immich_schema import SMART_SEARCH_GRANTED, SMART_SEARCH_MISSIN
 from immich_merge.media import decode_rgb
 from immich_merge.orientation import DuplicateImage, ReadFailedError, SuspectError, SuspectReads
 from immich_merge.postgres_source import EmbeddingChunk
-from immich_merge.state import Client, DuplicateAnswer, DuplicateChoice, DuplicatePair
+from immich_merge.state import Client, DuplicateAnswer, DuplicateChoice, DuplicatePair, UserState
 
 ANSWER_SKIP = "skip"
 ANSWERS = (ANSWER_SAME, ANSWER_DIFFERENT, ANSWER_SKIP)
@@ -280,14 +279,14 @@ class Duplicates:
 
     def __init__(
         self,
-        config_dir: Path,
+        user: UserState,
         environment: DuplicateEnvironment | None,
         unconfigured: str,
         engines: Mapping[str, PairEngine] = ENGINES,
         *,
         photos: Callable[[Sequence[str]], Mapping[str, state.Photo]],
     ) -> None:
-        self._config_dir = config_dir
+        self._user = user
         self._environment = environment
         self._unconfigured = unconfigured
         self._engines = engines
@@ -314,12 +313,12 @@ class Duplicates:
                 "skipped": dict(progress.skipped),
                 "error": progress.error,
             }
-        answered = state.duplicate_answers(self._config_dir)
+        answered = state.duplicate_answers(self._user)
         answers = [held.answer for held in answered]
         document.update({answer: answers.count(answer) for answer in ANSWERS})
         document["revised"] = sum(held.revised for held in answered)
         document["exportable"] = sum(map(_exported, answered))
-        pairs = state.duplicate_pairs(self._config_dir, engine_key(self._engines))
+        pairs = state.duplicate_pairs(self._user, engine_key(self._engines))
         document["waiting"] = sum(answer is None for _, answer in pairs)
         return document
 
@@ -342,7 +341,10 @@ class Duplicates:
                 else:
                     self._stop = threading.Event()
                     self._thread = threading.Thread(
-                        target=self._run, args=(self._environment, self._stop), name="duplicates", daemon=True
+                        target=self._run,
+                        args=(self._environment, self._user.fixed(), self._stop),
+                        name="duplicates",
+                        daemon=True,
                     )
                     self._thread.start()
                     started = True
@@ -374,7 +376,7 @@ class Duplicates:
 
     def queue(self, limit: int) -> list[dict[str, Any]]:
         """The next pairs to answer, with their ids and recorded sizes and nothing the engines said."""
-        pairs = queue_order(state.duplicate_pairs(self._config_dir, engine_key(self._engines)))
+        pairs = queue_order(state.duplicate_pairs(self._user, engine_key(self._engines)))
         return [
             {
                 "first": pair.first,
@@ -397,7 +399,7 @@ class Duplicates:
             raise SuspectError(422, str(error)) from error
         if self._environment is None:
             raise SuspectError(503, self._unconfigured)
-        pair = state.answer_duplicate_pair(self._config_dir, *key, answer, client, self._photos(key))
+        pair = state.answer_duplicate_pair(self._user, *key, answer, client, self._photos(key))
         if pair is None:
             raise SuspectError(404, "That pair is not one the tool proposed")
         return {
@@ -415,16 +417,16 @@ class Duplicates:
         """
         lines = [
             json.dumps({"first": held.pair.first, "second": held.pair.second, "category": category})
-            for held in state.duplicate_answers(self._config_dir)
+            for held in state.duplicate_answers(self._user)
             if _exported(held) and (category := _category(held.answer, held.pair)) is not None
         ]
         return "".join(f"{line}\n" for line in lines)
 
     def has_asset(self, asset_id: str) -> bool:
         """Whether a proposed or answered pair holds the asset, so its picture can be shown."""
-        return state.is_duplicate_asset(self._config_dir, asset_id)
+        return state.is_duplicate_asset(self._user, asset_id)
 
-    def _run(self, environment: DuplicateEnvironment, stop: threading.Event) -> None:
+    def _run(self, environment: DuplicateEnvironment, user: UserState, stop: threading.Event) -> None:
         def checkpoint() -> None:
             if stop.is_set():
                 raise _StoppedError
@@ -433,7 +435,7 @@ class Duplicates:
         message: str | None = "The duplicate search ended unexpectedly"
         try:
             try:
-                self._search(environment, checkpoint)
+                self._search(environment, user, checkpoint)
                 outcome, message = FINISHED, None
             except _StoppedError:
                 outcome, message = STOPPED, None
@@ -447,16 +449,16 @@ class Duplicates:
                 self._progress.error = message
             self._lock.release()
 
-    def _search(self, environment: DuplicateEnvironment, checkpoint: Checkpoint) -> None:
+    def _search(self, environment: DuplicateEnvironment, user: UserState, checkpoint: Checkpoint) -> None:
         table = environment.reads.smart_search_state()
         if table == SMART_SEARCH_MISSING:
             raise _EndedError("The smart_search table is missing from Immich's database")
         if table != SMART_SEARCH_GRANTED:
             raise _EndedError("The database role has no SELECT on smart_search, which finding duplicates reads")
         key = engine_key(self._engines)
-        state.drop_stale_duplicate_pairs(self._config_dir, key)
-        known = state.known_duplicate_pairs(self._config_dir)
-        seed = state.take_duplicate_seed(self._config_dir)
+        state.drop_stale_duplicate_pairs(user, key)
+        known = state.known_duplicate_pairs(user)
+        seed = state.take_duplicate_seed(user)
         candidates = self._group_candidates(environment, known, seed, checkpoint)
         known |= {candidate.key for candidate in candidates}
         candidates += self._clip_candidates(environment, known, seed, RUN_PAIRS - len(candidates), checkpoint)
@@ -465,7 +467,7 @@ class Duplicates:
         with closing(environment.client()) as client, closing(self._judged(client, candidates, checkpoint)) as judged:
             for candidate, verdicts in judged:
                 state.store_duplicate_pair(
-                    self._config_dir,
+                    user,
                     DuplicatePair(
                         *candidate.key,
                         candidate.source,

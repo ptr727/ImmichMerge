@@ -7,7 +7,6 @@ Both send faces through the verified move that every run shares (`JournaledRun`)
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, ClassVar
 
 from immich_merge import state
@@ -32,6 +31,7 @@ from immich_merge.merge import (
     person_record,
     start_journal,
 )
+from immich_merge.state import UserState
 from immich_merge.undo import MOVED_SINCE, UNVERIFIABLE, DryRunUndoExecutor, claimed_after, still_unsure
 from immich_merge.workbench import MergePerson, MergeView, NotOnPerson, Workbench
 
@@ -72,13 +72,13 @@ class MoveRun(JournaledRun):
         not_attempted: list[dict[str, str]],
         executor: UndoExecutor,
         workbench: Workbench,
-        config_dir: Path,
+        user: UserState,
     ) -> None:
         super().__init__(
             journal_id=journal_id,
             started_at=started_at,
             mode=mode,
-            config_dir=config_dir,
+            user=user,
             anchor_id=source.id,
             workbench=workbench,
             settled={item["id"] for item in not_attempted},
@@ -127,7 +127,7 @@ class MoveRun(JournaledRun):
             finished = self._outcome is not None
         if not finished:
             return state.UndoState(None, None)
-        return state.move_undo_state(self._config_dir, self.journal_id)
+        return state.move_undo_state(self._user, self.journal_id)
 
     def _failed_with(self, item_id: str, kind: str, error: str) -> None:
         with self._lock:
@@ -268,12 +268,12 @@ def _move_people(source: MergePerson, target: MergePerson | None, new_person: Ne
     }
 
 
-def _move_document(config_dir: Path, row: dict[str, Any], detail: bool) -> dict[str, Any]:
+def _move_document(user: UserState, row: dict[str, Any], detail: bool) -> dict[str, Any]:
     """A move row's own fields; a history listing leaves out the people, which only the payload holds."""
     results: dict[str, Any] = row["results"]
     people: dict[str, Any] = {}
     if detail:
-        payload = state.get_merge_payload(config_dir, row["journal_id"])
+        payload = state.get_merge_payload(user, row["journal_id"])
         assert payload is not None
         source, target = payload["source"], payload["target"]
         people = {
@@ -289,7 +289,7 @@ def _move_document(config_dir: Path, row: dict[str, Any], detail: bool) -> dict[
         **results,
         "in_flight": results.get("in_flight", []),
         "unsent": results.get("unsent", []),
-        **state.move_undo_state(config_dir, row["journal_id"]).as_json(),
+        **state.move_undo_state(user, row["journal_id"]).as_json(),
     }
 
 
@@ -347,7 +347,7 @@ class MoveUndoPlan:
         }
 
 
-def classify_move_undo(config_dir: Path, move_id: int, workbench: Workbench) -> MoveUndoPlan:
+def classify_move_undo(user: UserState, move_id: int, workbench: Workbench) -> MoveUndoPlan:
     """Classify what a move did against a fresh re-read of Immich's assignments.
 
     A face is returned only where the move took it, it is on the target now, and no later run claims it.
@@ -357,8 +357,8 @@ def classify_move_undo(config_dir: Path, move_id: int, workbench: Workbench) -> 
     Nor is one that was in flight when a run ended and is found back on the source.
     Raises `RunRefused` where the source no longer exists, or where the move took nothing.
     """
-    payload = state.get_merge_payload(config_dir, move_id)
-    row = state.get_merge(config_dir, move_id)
+    payload = state.get_merge_payload(user, move_id)
+    row = state.get_merge(user, move_id)
     assert payload is not None
     assert row is not None
     results: dict[str, Any] = row["results"]
@@ -367,7 +367,7 @@ def classify_move_undo(config_dir: Path, move_id: int, workbench: Workbench) -> 
     moved, uncertain = state.move_faces(results)
     if target_id is None or not moved | uncertain:
         raise RunRefused(409, f"Move {move_id} moved no face, so there is nothing to undo")
-    rows = state.move_undo_rows(config_dir, move_id)
+    rows = state.move_undo_rows(user, move_id)
     returned = state.returned_faces(rows)
     groups: tuple[tuple[str, ...], ...] = ()
     for run in rows:
@@ -386,7 +386,7 @@ def classify_move_undo(config_dir: Path, move_id: int, workbench: Workbench) -> 
     on_target = set[str]() if target is None else set(target.face_ids)
     on_source = set(source.face_ids)
     owners = {face: known.person_id for face, known in view.faces.items()}
-    claimed = claimed_after(config_dir, move_id, target_id, owners)
+    claimed = claimed_after(user, move_id, target_id, owners)
     # An undo that was cut off returned each face it sent before one that is back.
     # Such a face counts as returned wherever it is now, unless it is on the target.
     # There the user may have put it back by hand, so it is neither taken nor called returned.
@@ -474,13 +474,13 @@ class MoveUndoRun(JournaledRun):
         plan: MoveUndoPlan,
         executor: UndoExecutor,
         workbench: Workbench,
-        config_dir: Path,
+        user: UserState,
     ) -> None:
         super().__init__(
             journal_id=journal_id,
             started_at=started_at,
             mode=mode,
-            config_dir=config_dir,
+            user=user,
             anchor_id=plan.source_id,
             workbench=workbench,
         )
@@ -652,7 +652,7 @@ def _undo_results(
     }
 
 
-def _undo_document(_config_dir: Path, row: dict[str, Any], _detail: bool) -> dict[str, Any]:
+def _undo_document(_user: UserState, row: dict[str, Any], _detail: bool) -> dict[str, Any]:
     """An undo row's own fields, which its results hold whole."""
     results: dict[str, Any] = row["results"]
     return {**results, "in_flight": results.get("in_flight", []), "unsent": results.get("unsent", [])}
@@ -767,8 +767,9 @@ class MoveManager:
             for face in eligible
         ]
         executor: UndoExecutor = self._env.live_executor() if mode == "live" else DryRunUndoExecutor()
+        user = self._env.user.fixed()
         journal_id, created = start_journal(
-            self._env.config_dir,
+            user,
             executor,
             source_id,
             payload,
@@ -789,30 +790,30 @@ class MoveManager:
             not_attempted=skipped,
             executor=executor,
             workbench=self._workbench,
-            config_dir=self._env.config_dir,
+            user=user,
         )
 
     def _begin_undo(self, move_id: int, client: state.Client) -> MoveUndoRun:
         """Classify and journal the undo of a move, under the run manager's lock; answer the unstarted run."""
-        config_dir = self._env.config_dir
-        row = state.get_merge(config_dir, move_id)
+        user = self._env.user.fixed()
+        row = state.get_merge(user, move_id)
         if row is None or row["kind"] != state.FACE_MOVE_KIND:
             raise RunRefused(404, f"{move_id} is not a face move")
         if row["mode"] != "live":
             raise RunRefused(422, f"Move {move_id} was a dry run, so it moved nothing to undo")
         if row["outcome"] is None:
             raise RunRefused(409, f"Move {move_id} is still running")
-        finished = state.move_undo_state(config_dir, move_id).finished
+        finished = state.move_undo_state(user, move_id).finished
         if finished is not None:
             raise RunRefused(409, f"Move {move_id} was already undone by run {finished}")
-        plan = classify_move_undo(config_dir, move_id, self._workbench)
+        plan = classify_move_undo(user, move_id, self._workbench)
         needs = ["face.update", *(["person.update"] if plan.cover_due else [])]
         mode = self._gate(needs, "undoing a face move")
         started = state.now()
         executor: UndoExecutor = self._env.live_executor() if mode == "live" else DryRunUndoExecutor()
         undone = {"anchor_id": plan.source_id, "move_id": move_id}
         journal_id, started_at = start_journal(
-            config_dir,
+            user,
             executor,
             plan.source_id,
             plan.payload(mode, started),
@@ -840,7 +841,7 @@ class MoveManager:
             plan=plan,
             executor=executor,
             workbench=self._workbench,
-            config_dir=config_dir,
+            user=user,
         )
 
 

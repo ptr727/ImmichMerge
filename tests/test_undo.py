@@ -12,13 +12,14 @@ from typing import Any
 import httpx
 import pytest
 from stub_immich import Library
-from support import ALL_PERMISSIONS, make_app
+from support import ALL_PERMISSIONS, make_app, user_state
 from synthetic import Corpus
 from test_merge import Live, Pause, wait_done
 
 from immich_merge import state
 from immich_merge.immich_client import ImmichClient, ImmichError
 from immich_merge.merge import ANCHOR_GONE, EARLIER_FAILURE, MERGE, Halt, MergeRun, RunManager, RunRefused
+from immich_merge.state import UserState
 from immich_merge.undo import (
     HOLDING_NAME,
     MAYBE_RETURNED,
@@ -175,14 +176,14 @@ def test_a_merge_document_states_its_payload_version(undoer: Undoer) -> None:
     assert merge["payload_version"] == 2
     assert undoer.client.get(f"/api/merge/{merge['run_id']}").json()["payload_version"] == 2
     config_dir = undoer.tmp_path / "cfg"
-    payload = state.get_merge_payload(config_dir, int(merge["journal_id"]))
+    payload = state.get_merge_payload(user_state(config_dir), int(merge["journal_id"]))
     assert payload is not None
     payload.pop("payload_version")
     with closing(sqlite3.connect(config_dir / "state.db")) as conn, conn:
         conn.execute(
             "UPDATE merge_journal SET payload_json = ? WHERE id = ?", (json.dumps(payload), merge["journal_id"])
         )
-    stored = state.get_merge_payload(config_dir, int(merge["journal_id"]))
+    stored = state.get_merge_payload(user_state(config_dir), int(merge["journal_id"]))
     assert stored is not None
     assert state.payload_version(stored) == 1
 
@@ -207,7 +208,7 @@ def test_the_journal_row_exists_and_names_the_merge_before_the_first_write(undoe
     assert seen
     first = seen[0]
     assert first[-1][1:] == (MERGE_UNDO_KIND, None, "live")
-    payload = state.get_merge_payload(undoer.tmp_path / "cfg", first[-1][0])
+    payload = state.get_merge_payload(user_state(undoer.tmp_path / "cfg"), first[-1][0])
     assert payload is not None
     assert (payload["payload_version"], payload["merge_id"], payload["merge_payload_version"]) == (
         1,
@@ -570,7 +571,7 @@ def test_a_version_1_journal_restores_only_the_name_and_the_hidden_flag(undoer: 
     )
     merge = undoer.run(sources)
     config_dir = undoer.tmp_path / "cfg"
-    payload = state.get_merge_payload(config_dir, int(merge["journal_id"]))
+    payload = state.get_merge_payload(user_state(config_dir), int(merge["journal_id"]))
     assert payload is not None
     payload["payload_version"] = 1
     payload.pop("anchor")
@@ -1016,9 +1017,9 @@ def test_the_anchor_vanishing_mid_run_ends_it(undoer: Undoer) -> None:
 def test_a_sweep_marks_an_open_undo_interrupted_and_keeps_its_results(tmp_path: Path) -> None:
     config_dir = tmp_path / "cfg"
     results = {"restored": [{"old_id": "a", "new_id": "b"}], "in_flight": [{"id": "x", "kind": "face"}]}
-    journal_id, _ = state.start_merge(config_dir, None, {"merge_id": 1}, "live", results, MERGE_UNDO_KIND)
-    runs = RunManager(config_dir, [MERGE, UNDO])
-    row = state.get_merge(config_dir, journal_id)
+    journal_id, _ = state.start_merge(user_state(config_dir), None, {"merge_id": 1}, "live", results, MERGE_UNDO_KIND)
+    runs = RunManager(user_state(config_dir), [MERGE, UNDO])
+    row = state.get_merge(user_state(config_dir), journal_id)
     assert row is not None
     assert row["outcome"] == "interrupted"
     assert row["results"] == {**results, "unsent": []}
@@ -1033,9 +1034,9 @@ def test_a_face_group_is_journaled_in_flight_before_its_first_call(undoer: Undoe
     flights: list[list[str]] = []
     original = state.save_merge_results
 
-    def recording(config_dir: Path, journal_id: int, results: dict[str, Any]) -> None:
+    def recording(user: UserState, journal_id: int, results: dict[str, Any]) -> None:
         flights.append([item["id"] for item in results["in_flight"]])
-        original(config_dir, journal_id, results)
+        original(user, journal_id, results)
 
     stored: list[tuple[dict[str, Any] | None, list[str]]] = []
 
@@ -1043,10 +1044,13 @@ def test_a_face_group_is_journaled_in_flight_before_its_first_call(undoer: Undoe
         if request.method == "PUT" and not stored:
             config_dir = undoer.tmp_path / "cfg"
             journal_id = undoer.rows()[-1][0]
-            row = state.get_merge(config_dir, journal_id)
+            row = state.get_merge(user_state(config_dir), journal_id)
             assert row is not None
             stored.append(
-                (state.get_merge_payload(config_dir, journal_id), [i["id"] for i in row["results"]["in_flight"]])
+                (
+                    state.get_merge_payload(user_state(config_dir), journal_id),
+                    [i["id"] for i in row["results"]["in_flight"]],
+                )
             )
 
     undoer.stub.before = at_put
@@ -1094,7 +1098,9 @@ def test_the_executor_is_released_when_the_journal_cannot_be_started(
 
 
 def test_an_open_merge_row_is_refused(undoer: Undoer) -> None:
-    journal_id, _ = state.start_merge(undoer.tmp_path / "cfg", undoer.anchor, {}, "live", {}, state.MERGE_KIND)
+    journal_id, _ = state.start_merge(
+        user_state(undoer.tmp_path / "cfg"), undoer.anchor, {}, "live", {}, state.MERGE_KIND
+    )
     response = undoer.post_undo(journal_id)
     assert response.status_code == 409
 
@@ -1281,7 +1287,7 @@ def test_a_feature_face_without_a_recorded_asset_is_not_restored(undoer: Undoer)
     library = undoer.library
     merge, sources = undoer.merged(1, 0)
     config_dir = undoer.tmp_path / "cfg"
-    payload = state.get_merge_payload(config_dir, int(merge["journal_id"]))
+    payload = state.get_merge_payload(user_state(config_dir), int(merge["journal_id"]))
     assert payload is not None
     payload["anchor"]["feature_face_asset_id"] = None
     with closing(sqlite3.connect(config_dir / "state.db")) as conn, conn:
@@ -1371,7 +1377,7 @@ def test_the_anchor_vanishing_during_the_feature_face_write_ends_the_run(undoer:
     assert "anchor" in document["error"]
     assert document["anchor"]["feature_face"] != "pending"
     assert not document.get("in_flight")
-    stored = state.get_merge(undoer.tmp_path / "cfg", int(document["journal_id"]))
+    stored = state.get_merge(user_state(undoer.tmp_path / "cfg"), int(document["journal_id"]))
     assert stored is not None
     assert not stored["results"].get("in_flight")
     assert not any(item["kind"] == "feature_face" and "unverified" in item["error"] for item in document["failed"])
@@ -1402,7 +1408,7 @@ def other_person(undoer: Undoer, *taken: str) -> str:
 
 def rewrite_merge_results(undoer: Undoer, merge: Doc, **changes: Any) -> None:
     config_dir = undoer.tmp_path / "cfg"
-    row = state.get_merge(config_dir, int(merge["journal_id"]))
+    row = state.get_merge(user_state(config_dir), int(merge["journal_id"]))
     assert row is not None
     results = {**row["results"], **changes}
     with closing(sqlite3.connect(config_dir / "state.db")) as conn, conn:
@@ -1414,10 +1420,10 @@ def rewrite_merge_results(undoer: Undoer, merge: Doc, **changes: Any) -> None:
 def forget_kept(undoer: Undoer, merge: Doc) -> None:
     """Make a merge's journal one that has no `kept` list at all."""
     config_dir = undoer.tmp_path / "cfg"
-    row = state.get_merge(config_dir, int(merge["journal_id"]))
+    row = state.get_merge(user_state(config_dir), int(merge["journal_id"]))
     assert row is not None
     results = {key: value for key, value in row["results"].items() if key != "kept"}
-    state.save_merge_results(config_dir, int(merge["journal_id"]), results)
+    state.save_merge_results(user_state(config_dir), int(merge["journal_id"]), results)
 
 
 def holding_id(undoer: Undoer) -> str:
@@ -1537,7 +1543,7 @@ def test_a_create_is_journaled_as_in_flight_with_the_person_name(undoer: Undoer)
 
     def peek(request: httpx.Request) -> None:
         if (request.method, request.url.path) == ("POST", "/api/people"):
-            rows = state.list_merges(config_dir, 1, MERGE_UNDO_KIND)
+            rows = state.list_merges(user_state(config_dir), 1, MERGE_UNDO_KIND)
             seen.append(rows[0]["results"]["in_flight"])
 
     undoer.stub.before = peek
@@ -1555,7 +1561,7 @@ def test_a_sweep_lists_what_an_interrupted_undo_never_sent() -> None:
         "in_flight": [{"id": "f2", "kind": "face"}],
         "holding": {"face_ids": ["l1"]},
     }
-    swept = sweep_undo(None, 1, payload, results)  # type: ignore[arg-type]
+    swept = sweep_undo(None, "", 1, payload, results)  # type: ignore[arg-type]
     assert swept["unsent"] == [
         {"id": "b", "kind": "person"},
         {"id": "f3", "kind": "face"},
@@ -1652,15 +1658,9 @@ def test_a_loose_face_is_undone_only_where_the_merge_assigned_it(undoer: Undoer)
     library = undoer.library
     merge, _ = undoer.merged(1, 3)
     kept, unassigned, released = undoer.loose[:3]
-    rewrite_merge_results(
-        undoer,
-        merge,
-        merged=[
-            item
-            for item in state.get_merge(undoer.tmp_path / "cfg", int(merge["journal_id"]))["results"]["merged"]  # type: ignore[index]
-            if item["id"] != kept
-        ],
-    )
+    stored = state.get_merge(user_state(undoer.tmp_path / "cfg"), int(merge["journal_id"]))
+    assert stored is not None
+    rewrite_merge_results(undoer, merge, merged=[item for item in stored["results"]["merged"] if item["id"] != kept])
     library.face_person[unassigned] = None
     document = undoer.undo(merge)
     reasons = {item["id"]: item["reason"] for item in document["skipped"]}
@@ -1779,7 +1779,7 @@ def test_a_face_the_store_leaves_out_is_verified_against_the_full_face_list(
 
 def test_an_in_flight_loose_face_that_is_unassigned_now_was_never_merged(undoer: Undoer) -> None:
     merge, _ = undoer.merged(1, 2)
-    row = state.get_merge(undoer.tmp_path / "cfg", int(merge["journal_id"]))
+    row = state.get_merge(user_state(undoer.tmp_path / "cfg"), int(merge["journal_id"]))
     assert row is not None
     face = undoer.loose[0]
     kept = [item for item in row["results"]["merged"] if item["id"] != face]
@@ -1797,7 +1797,7 @@ def test_the_holding_delete_is_journaled_as_sent_before_it_is_sent(undoer: Undoe
 
     def look(request: httpx.Request) -> None:
         if request.method == "DELETE":
-            row = state.get_merge(undoer.tmp_path / "cfg", undoer.rows()[-1][0])
+            row = state.get_merge(user_state(undoer.tmp_path / "cfg"), undoer.rows()[-1][0])
             assert row is not None
             seen.append({**row["results"]["holding"], "in_flight": row["results"]["in_flight"]})
 
@@ -1827,7 +1827,7 @@ def test_a_cover_the_undo_never_moved_is_left_alone_when_changed_during_the_run(
 
 def test_a_failed_unverified_merge_write_is_planned_for_the_undo(undoer: Undoer) -> None:
     merge, sources = undoer.merged(2, 0)
-    row = state.get_merge(undoer.tmp_path / "cfg", int(merge["journal_id"]))
+    row = state.get_merge(user_state(undoer.tmp_path / "cfg"), int(merge["journal_id"]))
     assert row is not None
     merged = row["results"]["merged"]
     kept = [item for item in merged if item["id"] != sources[1]]
@@ -1839,7 +1839,7 @@ def test_a_failed_unverified_merge_write_is_planned_for_the_undo(undoer: Undoer)
 
 def test_a_failed_merge_person_that_was_merged_is_planned_for_the_undo(undoer: Undoer) -> None:
     merge, sources = undoer.merged(2, 0)
-    row = state.get_merge(undoer.tmp_path / "cfg", int(merge["journal_id"]))
+    row = state.get_merge(user_state(undoer.tmp_path / "cfg"), int(merge["journal_id"]))
     assert row is not None
     kept = [item for item in row["results"]["merged"] if item["id"] != sources[1]]
     failed = [
@@ -2426,7 +2426,7 @@ def test_the_undos_of_later_merges_are_read_from_the_journal_once(
         return real(config_dir)
 
     monkeypatch.setattr(state, "open_state", counted)
-    later = state.later_merges(undoer.tmp_path / "cfg", merge["journal_id"], undoer.anchor)
+    later = state.later_merges(user_state(undoer.tmp_path / "cfg"), merge["journal_id"], undoer.anchor)
     assert [(item.undone, item.returned) for item in later] == [(True, {sources[1]}), (False, set())]
     assert len(opened) == 2
 
@@ -3103,11 +3103,11 @@ def test_a_field_a_later_merge_found_empty_is_settled_whatever_version_recorded_
 
 def test_an_undo_records_the_decision_and_its_end(undoer: Undoer) -> None:
     merge, _ = undoer.merged()
-    before = state.list_decisions(undoer.tmp_path / "cfg", 0, 100)[1]
+    before = state.list_decisions(user_state(undoer.tmp_path / "cfg"), 0, 100)[1]
     response = undoer.client.post(f"/api/merge/{merge['run_id']}/undo", json={}, headers={"ImmichMerge-Client": "page"})
     document = wait_done(undoer.client, response.json()["run_id"])
 
-    found, _ = state.list_decisions(undoer.tmp_path / "cfg", before, 100)
+    found, _ = state.list_decisions(user_state(undoer.tmp_path / "cfg"), before, 100)
 
     shown = [(each["action"], each["client"], each["bulk"], each["mode"], each["run_id"]) for each in found]
     run = document["journal_id"]
@@ -3121,16 +3121,16 @@ def test_an_undo_records_what_it_skipped_without_a_name(undoer: Undoer) -> None:
     for face in undoer.faces[sources[0]]:
         undoer.library.face_person[face] = undoer.sources[-1]
     undoer.undo(merge)
-    ended = state.list_decisions(undoer.tmp_path / "cfg", 0, 100)[0][-1]
+    ended = state.list_decisions(user_state(undoer.tmp_path / "cfg"), 0, 100)[0][-1]
     assert ended["action"] == "ended"
     assert ended["detail"]["not_landed"] != []
     assert all(set(each) == {"id", "kind", "why", "reason"} for each in ended["detail"]["not_landed"])
 
 
 def test_a_refused_undo_records_nothing(undoer: Undoer) -> None:
-    before = state.list_decisions(undoer.tmp_path / "cfg", 0, 100)[1]
+    before = state.list_decisions(user_state(undoer.tmp_path / "cfg"), 0, 100)[1]
     assert undoer.post_undo("999").status_code == 404
-    assert state.list_decisions(undoer.tmp_path / "cfg", 0, 100)[1] == before
+    assert state.list_decisions(user_state(undoer.tmp_path / "cfg"), 0, 100)[1] == before
 
 
 Missed = list[tuple[str, str, str, str | None]]
@@ -3138,7 +3138,7 @@ Missed = list[tuple[str, str, str, str | None]]
 
 def ends(undoer: Undoer) -> list[Doc]:
     """The `ended` records, without what tells a taken-in one from a live one."""
-    found, _ = state.list_decisions(undoer.tmp_path / "cfg", 0, 10_000)
+    found, _ = state.list_decisions(user_state(undoer.tmp_path / "cfg"), 0, 10_000)
     fields = ("decided_at", "mode", "run_id", "detail")
     return [{field: each[field] for field in fields} for each in found if each["action"] == "ended"]
 
@@ -3147,8 +3147,7 @@ def taken_in_again(undoer: Undoer) -> list[Doc]:
     """The `ended` records migration 12 writes for the journal as it is now."""
     with closing(sqlite3.connect(undoer.tmp_path / "cfg" / "state.db")) as conn:
         conn.executescript(
-            "BEGIN; DELETE FROM decisions; DROP INDEX decisions_candidate; DROP TABLE confirmations;"
-            "DELETE FROM schema_version WHERE version >= 12; COMMIT;"
+            f"BEGIN; DELETE FROM decisions; DROP INDEX decisions_candidate; {state.MIGRATIONS[11]} COMMIT;"
         )
     return ends(undoer)
 

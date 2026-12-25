@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 import pytest
+from support import user_state
 from synthetic import Corpus
 from test_merge import Pause, ids_of, wait_done
 from test_undo import Undoer, rewrite_merge_results
@@ -61,7 +62,10 @@ def outcome(
 
 
 def no_runs(harness: Undoer) -> bool:
-    return not (harness.tmp_path / "cfg" / "state.db").exists() or state.list_merges(harness.tmp_path / "cfg") == []
+    return (
+        not (harness.tmp_path / "cfg" / "state.db").exists()
+        or state.list_merges(user_state(harness.tmp_path / "cfg")) == []
+    )
 
 
 def anchor_of(harness: Undoer) -> Any:
@@ -69,7 +73,7 @@ def anchor_of(harness: Undoer) -> Any:
 
 
 def payload_of(harness: Undoer, merge: Doc) -> Doc:
-    payload = state.get_merge_payload(harness.tmp_path / "cfg", int(merge["journal_id"]))
+    payload = state.get_merge_payload(user_state(harness.tmp_path / "cfg"), int(merge["journal_id"]))
     assert payload is not None
     return payload
 
@@ -83,7 +87,7 @@ def test_a_name_alone_is_sent_once_after_the_merge(unnamed: Undoer) -> None:
     assert payload_of(unnamed, document)["anchor_update"] == {"name": NAME, "hide": False}
     kinds = [request.method for request in unnamed.stub.requests if request.method in ("POST", "PATCH")]
     assert kinds[-1] == "PATCH"
-    stored = state.get_merge(unnamed.tmp_path / "cfg", int(document["journal_id"]))
+    stored = state.get_merge(user_state(unnamed.tmp_path / "cfg"), int(document["journal_id"]))
     assert stored is not None
     assert stored["results"]["anchor_update"] == document["anchor_update"]
 
@@ -295,11 +299,11 @@ def test_a_sweep_leaves_an_update_in_flight_as_unknown(unnamed: Undoer, monkeypa
         running = unnamed.client.get(f"/api/merge/{run_id}").json()
         assert running["in_flight"] == [{"id": unnamed.anchor, "kind": "anchor"}]
         assert running["anchor_update"]["status"] == "pending"
-        row = state.get_merge(unnamed.tmp_path / "cfg", int(run_id))
+        row = state.get_merge(user_state(unnamed.tmp_path / "cfg"), int(run_id))
         assert row is not None
         assert row["results"]["in_flight"] == [{"id": unnamed.anchor, "kind": "anchor"}]
         assert state.interrupt_open_merges(unnamed.tmp_path / "cfg") == 1
-        swept = state.get_merge(unnamed.tmp_path / "cfg", int(run_id))
+        swept = state.get_merge(user_state(unnamed.tmp_path / "cfg"), int(run_id))
         assert swept is not None
         assert swept["outcome"] == "interrupted"
         assert swept["results"]["in_flight"] == [{"id": unnamed.anchor, "kind": "anchor"}]
@@ -385,7 +389,7 @@ def test_an_undo_clears_the_name_and_unhides_in_one_update(unnamed: Undoer) -> N
     assert (document["anchor"]["name"], document["anchor"]["hidden"]) == ("restored", "restored")
     assert patches(unnamed) == [{"name": "", "isHidden": False}]
     assert (anchor_of(unnamed).name, anchor_of(unnamed).is_hidden) == (None, False)
-    plan = state.get_merge_payload(unnamed.tmp_path / "cfg", int(document["journal_id"]))
+    plan = state.get_merge_payload(user_state(unnamed.tmp_path / "cfg"), int(document["journal_id"]))
     assert plan is not None
     assert (plan["anchor"]["set_name"], plan["anchor"]["set_hidden"]) == (NAME, True)
 
@@ -439,7 +443,7 @@ def test_an_undo_leaves_a_name_and_a_hidden_flag_the_user_changed_since(unnamed:
 def test_a_merge_journaled_before_the_update_existed_undoes_as_before(unnamed: Undoer) -> None:
     merge = run(unnamed, 2)
     config_dir = unnamed.tmp_path / "cfg"
-    payload = state.get_merge_payload(config_dir, int(merge["journal_id"]))
+    payload = state.get_merge_payload(user_state(config_dir), int(merge["journal_id"]))
     assert payload is not None
     assert "anchor_update" not in payload
     rewrite_merge_results(unnamed, merge)
@@ -487,7 +491,7 @@ def test_a_run_killed_before_the_update_leaves_a_hand_hidden_anchor_hidden_on_un
     with closing(sqlite3.connect(config_dir / "state.db")) as conn, conn:
         conn.execute("UPDATE merge_journal SET outcome = NULL, finished_at = NULL WHERE id = ?", (merge["journal_id"],))
     assert state.interrupt_open_merges(config_dir) == 1
-    swept = state.get_merge(config_dir, int(merge["journal_id"]))
+    swept = state.get_merge(user_state(config_dir), int(merge["journal_id"]))
     assert swept is not None
     assert swept["outcome"] == "interrupted"
     assert swept["results"]["anchor_update"]["status"] == "not_attempted"
@@ -507,7 +511,7 @@ def test_an_update_in_flight_at_the_sweep_becomes_unverified(unnamed: Undoer) ->
     with closing(sqlite3.connect(config_dir / "state.db")) as conn, conn:
         conn.execute("UPDATE merge_journal SET outcome = NULL, finished_at = NULL WHERE id = ?", (merge["journal_id"],))
     assert state.interrupt_open_merges(config_dir) == 1
-    swept = state.get_merge(config_dir, int(merge["journal_id"]))
+    swept = state.get_merge(user_state(config_dir), int(merge["journal_id"]))
     assert swept is not None
     assert swept["results"]["anchor_update"]["status"] == "unverified"
     document = unnamed.undo(merge)
@@ -527,7 +531,7 @@ def test_a_dry_run_update_in_flight_at_the_sweep_stays_simulated(unnamed: Undoer
             (json.dumps(payload), merge["journal_id"]),
         )
     assert state.interrupt_open_merges(config_dir) == 1
-    swept = state.get_merge(config_dir, int(merge["journal_id"]))
+    swept = state.get_merge(user_state(config_dir), int(merge["journal_id"]))
     assert swept is not None
     assert swept["results"]["anchor_update"]["status"] == "would_send"
 

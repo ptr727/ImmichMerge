@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from numpy.typing import NDArray
 from PIL import Image
 from stub_immich import KeyRecord, StubAsset, StubImmich
-from support import KEY, make_env, wait_for
+from support import KEY, make_env, user_state, wait_for
 from test_clip_scan import FakeImages, asset_id, png
 from test_duplicate_engines import graded, textured_scene
 
@@ -98,7 +98,7 @@ class Library:
 
     def build(self) -> Duplicates:
         environment = DuplicateEnvironment(self.reads, self.stub.suspect_reads(), lambda: self.images)
-        return Duplicates(self.config_dir, environment, "not configured", self.engines, photos=self.photos)
+        return Duplicates(user_state(self.config_dir), environment, "not configured", self.engines, photos=self.photos)
 
     def photos(self, asset_ids: Sequence[str]) -> Mapping[str, state.Photo]:
         with self.stub.suspect_reads().open() as session:
@@ -110,7 +110,9 @@ class Library:
         return self.search.document()
 
     def pairs(self) -> list[DuplicatePair]:
-        return [pair for pair, _ in state.duplicate_pairs(self.config_dir, duplicates.engine_key(self.engines))]
+        return [
+            pair for pair, _ in state.duplicate_pairs(user_state(self.config_dir), duplicates.engine_key(self.engines))
+        ]
 
 
 def twins(cosines: Sequence[float]) -> dict[str, NDArray[np.float32]]:
@@ -294,7 +296,7 @@ def test_an_unreadable_smart_search_is_the_documents_error(tmp_path: Path, table
 
 
 def test_a_search_with_no_database_says_what_is_missing(tmp_path: Path) -> None:
-    search = Duplicates(tmp_path, None, NO_DATABASE_URL, photos=lambda _ids: {})
+    search = Duplicates(user_state(tmp_path), None, NO_DATABASE_URL, photos=lambda _ids: {})
     document = search.find()
     assert (document["state"], document["error"]) == ("failed", NO_DATABASE_URL)
     assert search.find()["state"] == "failed"
@@ -415,7 +417,7 @@ def test_a_changed_answer_is_revised_for_good_and_not_exported(
 
 
 def records(config_dir: Path) -> list[dict[str, Any]]:
-    return state.list_decisions(config_dir, 0, 100)[0]
+    return state.list_decisions(user_state(config_dir), 0, 100)[0]
 
 
 def answered_blind(config_dir: Path) -> list[tuple[str, bool]]:
@@ -474,7 +476,7 @@ def test_an_answer_that_cannot_be_recorded_is_not_stored(tmp_path: Path, monkeyp
     monkeypatch.setattr(state, "record_decisions", refuse)
     with pytest.raises(sqlite3.OperationalError):
         library.search.answer(*key(1, 2), "same")
-    assert state.duplicate_answers(tmp_path) == []
+    assert state.duplicate_answers(user_state(tmp_path)) == []
 
 
 def test_an_unknown_pair_is_not_answered(tmp_path: Path) -> None:
@@ -498,9 +500,9 @@ def test_migration_upgrades_a_database_one_version_behind(tmp_path: Path) -> Non
             assert upgraded.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
         with pytest.raises(sqlite3.IntegrityError):
             upgraded.execute(
-                "INSERT INTO duplicate_answers VALUES ('b', 'a', 'same', 't', 'clip', 1, 1, 1, 1, 1, '{}', 'k', 0)"
+                "INSERT INTO duplicate_answers VALUES ('', 'b', 'a', 'same', 't', 'clip', 1, 1, 1, 1, 1, '{}', 'k', 0)"
             )
-    assert [state.take_duplicate_seed(tmp_path) for _ in range(3)] == [0, 1, 2]
+    assert [state.take_duplicate_seed(user_state(tmp_path)) for _ in range(3)] == [0, 1, 2]
 
 
 def make_client(tmp_path: Path, stub: StubImmich, reads: FakeReads, *, photo_reads: bool = True) -> TestClient:
@@ -624,7 +626,7 @@ def test_an_answer_with_no_photo_reads_configured_is_refused_and_not_stored(tmp_
         refused = client.post("/api/duplicates/answers", json=body)
         assert (refused.status_code, refused.json()) == (503, {"detail": NO_DATABASE_URL})
         assert client.get("/api/decisions").json()["decisions"] == []
-    assert state.duplicate_answers(tmp_path / "cfg") == []
+    assert state.duplicate_answers(user_state(tmp_path / "cfg")) == []
 
 
 def test_the_stub_library_proposes_pairs_on_which_the_engines_disagree(tmp_path: Path) -> None:
@@ -637,7 +639,7 @@ def test_the_stub_library_proposes_pairs_on_which_the_engines_disagree(tmp_path:
 
     stub.keys[KEY] = KeyRecord(["asset.view"])
     search = Duplicates(
-        tmp_path,
+        user_state(tmp_path),
         DuplicateEnvironment(stub.clip_reads(), stub.suspect_reads(), client),
         "not configured",
         photos=lambda _ids: {},
@@ -647,7 +649,7 @@ def test_the_stub_library_proposes_pairs_on_which_the_engines_disagree(tmp_path:
     assert search.document()["state"] == "finished"
     outcomes = {
         (pair.first, pair.second): {name: found["outcome"] for name, found in json.loads(pair.verdicts_json).items()}
-        for pair, _ in state.duplicate_pairs(tmp_path, duplicates.engine_key(ENGINES))
+        for pair, _ in state.duplicate_pairs(user_state(tmp_path), duplicates.engine_key(ENGINES))
     }
     names = [(stub_server.duplicate_asset(n), stub_server.duplicate_asset(n + 1)) for n in (1, 3, 5, 7)]
     assert [outcomes[name] for name in names] == [

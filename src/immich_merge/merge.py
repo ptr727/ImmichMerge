@@ -13,11 +13,11 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
-from pathlib import Path
 from typing import Any, ClassVar, Literal, Protocol, TypeVar
 
 from immich_merge import state
 from immich_merge.immich_client import BulkIdResult, ImmichError, check_uuid, has_permission
+from immich_merge.state import UserState
 from immich_merge.tested_versions import write_refusal
 from immich_merge.workbench import FaceRow, MergeFace, MergePerson, MergeView, OutlierFace, Workbench
 
@@ -155,12 +155,12 @@ class Run(ABC):
     kind: ClassVar[str]
     noun: ClassVar[str] = ""
 
-    def __init__(self, *, journal_id: int, started_at: str, mode: Mode, config_dir: Path) -> None:
+    def __init__(self, *, journal_id: int, started_at: str, mode: Mode, user: UserState) -> None:
         self.journal_id = journal_id
         self._started_at = started_at
         self._finished_at: str | None = None
         self._mode: Mode = mode
-        self._config_dir = config_dir
+        self._user = user
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -238,7 +238,7 @@ class Run(ABC):
         except Exception as error:
             self._add_error(f"Releasing the run failed: {type(error).__name__}: {error}")
         try:
-            finished = state.finish_merge(self._config_dir, self.journal_id, outcome, self.results())
+            finished = state.finish_merge(self._user, self.journal_id, outcome, self.results())
         except Exception as error:  # the journal is the record, so a failure to write it is reported in the document
             finished = state.now()
             self._add_error(f"The journal could not be written: {error}")
@@ -327,12 +327,12 @@ class JournaledRun(Run):
         journal_id: int,
         started_at: str,
         mode: Mode,
-        config_dir: Path,
+        user: UserState,
         anchor_id: str,
         workbench: Workbench,
         settled: Collection[str] = (),
     ) -> None:
-        super().__init__(journal_id=journal_id, started_at=started_at, mode=mode, config_dir=config_dir)
+        super().__init__(journal_id=journal_id, started_at=started_at, mode=mode, user=user)
         self._anchor_id = anchor_id
         self._workbench = workbench
         self._in_flight: list[dict[str, str]] = []
@@ -356,7 +356,7 @@ class JournaledRun(Run):
         """Write the results with the given in-flight ids, or the current ones."""
         with self._lock:
             flight = list(self._in_flight) if flight is None else flight
-        state.save_merge_results(self._config_dir, self.journal_id, {**self.results(), "in_flight": flight})
+        state.save_merge_results(self._user, self.journal_id, {**self.results(), "in_flight": flight})
 
     def _begin_write(self, items: list[dict[str, str]]) -> None:
         """Journal the ids about to be sent as in flight, and only then hold them in memory as in flight and unsent.
@@ -674,7 +674,7 @@ class MergeRun(JournaledRun):
         chunk_size: int,
         executor: MergeExecutor,
         workbench: Workbench,
-        config_dir: Path,
+        user: UserState,
         anchor_update: AnchorUpdate | None = None,
         anchor_hidden: bool = False,
     ) -> None:
@@ -682,7 +682,7 @@ class MergeRun(JournaledRun):
             journal_id=journal_id,
             started_at=started_at,
             mode=mode,
-            config_dir=config_dir,
+            user=user,
             anchor_id=anchor_id,
             workbench=workbench,
             settled={item["id"] for item in not_attempted},
@@ -744,7 +744,7 @@ class MergeRun(JournaledRun):
             finished = self._outcome is not None
         if not finished:
             return state.UndoState(None, None)
-        return state.undo_state(self._config_dir, self.journal_id)
+        return state.undo_state(self._user, self.journal_id)
 
     def _record(self, bucket: list[dict[str, str]], item_id: str, kind: str, key: str, value: str | None) -> None:
         entry = {"id": item_id, "kind": kind}
@@ -1033,7 +1033,7 @@ class MergeEnvironment:
     The server version is read as Immich reports it now, and is None when it cannot be read.
     """
 
-    config_dir: Path
+    user: UserState
     settings: Callable[[], tuple[bool, int]]
     permissions: Callable[[], list[str] | None]
     live_executor: Callable[[], LiveExecutor]
@@ -1160,7 +1160,7 @@ def _face_record(face: FaceRow, photos: Mapping[str, state.Photo]) -> dict[str, 
 
 
 def start_journal(
-    config_dir: Path,
+    user: UserState,
     executor: Closable,
     anchor_id: str,
     payload: dict[str, Any],
@@ -1172,7 +1172,7 @@ def start_journal(
 ) -> tuple[int, str]:
     """Journal a run and the decisions that started it, and close its executor where they cannot be written."""
     try:
-        return state.start_merge(config_dir, anchor_id, payload, mode, results, kind, decisions, unconfirmed)
+        return state.start_merge(user, anchor_id, payload, mode, results, kind, decisions, unconfirmed)
     except BaseException:
         executor.close()
         raise
@@ -1189,7 +1189,7 @@ class RunKind:
     """
 
     name: str
-    document: Callable[[Path, dict[str, Any], bool], dict[str, Any]]
+    document: Callable[[UserState, dict[str, Any], bool], dict[str, Any]]
     sweep: state.SweepHook | None = None
 
 
@@ -1202,15 +1202,17 @@ class RunManager:
     The one such work is the face detection request, whose rows in `immich_job_requests` it sweeps then too.
     """
 
-    def __init__(self, config_dir: Path, kinds: Sequence[RunKind]) -> None:
-        self._config_dir = config_dir
+    def __init__(self, user: UserState, kinds: Sequence[RunKind]) -> None:
+        self._user = user
         self._kinds = {kind.name: kind for kind in kinds}
         self._lock = threading.Lock()
         self._runs: dict[int, Run] = {}
         self._current: Run | None = None
         self._held: dict[str, Any] | None = None
-        state.interrupt_open_merges(config_dir, {kind.name: kind.sweep for kind in kinds if kind.sweep is not None})
-        state.unknown_pending_job_requests(config_dir)
+        state.interrupt_open_merges(
+            user.config_dir, {kind.name: kind.sweep for kind in kinds if kind.sweep is not None}
+        )
+        state.unknown_pending_job_requests(user.config_dir)
 
     def knows(self, kind: str) -> bool:
         """Whether runs of the kind are run here."""
@@ -1274,7 +1276,7 @@ class RunManager:
             run = self._runs.get(journal_id)
         if run is not None:
             return run.snapshot()
-        row = state.get_merge(self._config_dir, journal_id)
+        row = state.get_merge(self._user, journal_id)
         return None if row is None else self._journal_document(row, detail=True)
 
     def stop(self, run_id: str) -> dict[str, Any] | None:
@@ -1291,18 +1293,18 @@ class RunManager:
 
     def history(self, limit: int, kind: str) -> list[dict[str, Any]]:
         """The journal rows of one kind newest first, each as a state document without its payload."""
-        rows = state.list_merges(self._config_dir, limit, kind)
+        rows = state.list_merges(self._user, limit, kind)
         return [self._journal_document(row, detail=False) for row in rows]
 
     def _journal_document(self, row: dict[str, Any], *, detail: bool) -> dict[str, Any]:
         """A journal row as a state document; a row of a kind not run here has only the shared fields."""
         kind = self._kinds.get(row["kind"])
-        fields = {} if kind is None else kind.document(self._config_dir, row, detail)
+        fields = {} if kind is None else kind.document(self._user, row, detail)
         times = (row["created_at"], row["finished_at"])
         return _state_document(row["journal_id"], row["kind"], row["mode"], row["outcome"], fields, times)
 
 
-def _merge_document(config_dir: Path, row: dict[str, Any], detail: bool) -> dict[str, Any]:
+def _merge_document(user: UserState, row: dict[str, Any], detail: bool) -> dict[str, Any]:
     """A merge row's own fields; a history listing leaves out `people`, which only the payload holds."""
     results: dict[str, Any] = row["results"]
     return {
@@ -1317,16 +1319,16 @@ def _merge_document(config_dir: Path, row: dict[str, Any], detail: bool) -> dict
         "anchor_update": results.get("anchor_update"),
         "in_flight": results.get("in_flight", []),
         "unsent": results.get("unsent", []),
-        **state.undo_state(config_dir, row["journal_id"]).as_json(),
-        **_payload_fields(config_dir, row["journal_id"], detail=detail),
+        **state.undo_state(user, row["journal_id"]).as_json(),
+        **_payload_fields(user, row["journal_id"], detail=detail),
     }
 
 
-def _payload_fields(config_dir: Path, journal_id: int, *, detail: bool) -> dict[str, Any]:
+def _payload_fields(user: UserState, journal_id: int, *, detail: bool) -> dict[str, Any]:
     """The fields only a journal payload holds, which a history listing leaves out."""
     if not detail:
         return {}
-    payload = state.get_merge_payload(config_dir, journal_id)
+    payload = state.get_merge_payload(user, journal_id)
     return {"people": state.payload_people(payload), "payload_version": state.payload_version(payload)}
 
 
@@ -1351,7 +1353,7 @@ class MergeManager:
         self._workbench = workbench
         self._env = environment
         self._proposals = proposals
-        self.runs = RunManager(environment.config_dir, [MERGE]) if runs is None else runs
+        self.runs = RunManager(environment.user, [MERGE]) if runs is None else runs
 
     def start(
         self,
@@ -1459,8 +1461,9 @@ class MergeManager:
             for kind, item in chosen
         ]
         executor: MergeExecutor = self._env.live_executor() if mode == "live" else DryRunExecutor()
+        user = self._env.user.fixed()
         journal_id, created = start_journal(
-            self._env.config_dir,
+            user,
             executor,
             anchor,
             payload,
@@ -1486,7 +1489,7 @@ class MergeManager:
             chunk_size=chunk_size,
             executor=executor,
             workbench=self._workbench,
-            config_dir=self._env.config_dir,
+            user=user,
             anchor_update=update,
             anchor_hidden=anchor_person.is_hidden,
         )

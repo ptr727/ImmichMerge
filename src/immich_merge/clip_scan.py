@@ -15,7 +15,6 @@ import uuid
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Protocol, cast
 
 import numpy as np
@@ -60,7 +59,7 @@ from immich_merge.orientation import (
     resolve_owner_id,
 )
 from immich_merge.postgres_source import EmbeddingChunk, SmartSearchReads
-from immich_merge.state import Proposal
+from immich_merge.state import Proposal, UserState
 
 CLASSIFIER_FLOOR = 0.40
 MODEL_CHECK_FLOOR = 0.98
@@ -320,6 +319,7 @@ class _Plan:
     version: str
     machine_learning: MachineLearningApi
     images: ImageClient
+    user: UserState
     seed: int = 0
     dimension: int = 0
     stop: threading.Event = field(default_factory=threading.Event)
@@ -382,14 +382,14 @@ class ClipScan:
 
     def __init__(
         self,
-        config_dir: Path,
+        user: UserState,
         queue: Orientation | None,
         environment: ClipEnvironment | None,
         unconfigured: str,
         seed: Callable[[], int] = lambda: time.time_ns() % SEED_RANGE,
     ) -> None:
         self._seed = seed
-        self._config_dir = config_dir
+        self._user = user
         self._queue = queue
         self._environment = environment
         self._unconfigured = unconfigured
@@ -416,7 +416,7 @@ class ClipScan:
         with self._guard:
             document = self._snapshot()
         if document["state"] == IDLE:
-            latest = state.latest_clip_classifier(self._config_dir)
+            latest = state.latest_clip_classifier(self._user)
             document["classifier"] = None if latest is None else _classifier_json(latest)
         return document
 
@@ -554,7 +554,7 @@ class ClipScan:
         except BaseException:
             service.close()
             raise
-        return _Plan(model, version, service, images, self._seed())
+        return _Plan(model, version, service, images, self._user.fixed(), self._seed())
 
     def _run(self, plan: _Plan, handle: ScanHandle) -> None:
         outcome: str | None = FAILED
@@ -702,7 +702,7 @@ class ClipScan:
         So each phase of a scan counts its skips in a row from zero.
         """
         self._streak = 0
-        row = state.clip_classifier(self._config_dir, plan.model, plan.version)
+        row = state.clip_classifier(plan.user, plan.model, plan.version)
         if row is None or row.dimension != plan.dimension:
             return None
         references = cast("list[dict[str, Any]]", json.loads(row.reference_json)["assets"])
@@ -731,7 +731,7 @@ class ClipScan:
         assert self._environment is not None
         self._streak = 0
         self._set(phase="training", done=0, total=0)
-        queued = {row.asset_id for row in state.suspects(self._config_dir)}
+        queued = {row.asset_id for row in state.suspects(plan.user)}
         drawn = self._environment.reads.sample(2 * TRAINING_SAMPLE + len(queued), plan.seed)
         pool = [asset_id for asset_id in drawn if asset_id not in queued]
         if len(pool) < TRAINING_MINIMUM:
@@ -771,7 +771,7 @@ class ClipScan:
             for asset in training[:REFERENCE_COUNT]
         ]
         row_id = state.store_clip_classifier(
-            self._config_dir,
+            plan.user,
             plan.model,
             plan.version,
             plan.dimension,
@@ -802,10 +802,10 @@ class ClipScan:
                     if score < STAGE1_THRESHOLD
                 )
                 self._add(done=len(chunk.ids))
-        checked = state.clip_checked_ids(self._config_dir, active.row_id)
+        checked = state.clip_checked_ids(plan.user, active.row_id)
         likeliest = [asset_id for _, asset_id in sorted(scored) if asset_id not in checked]
-        self._mark = state.change_mark(self._config_dir)
-        takers, self._fixed = self._queue.turn_takers(likeliest)
+        self._mark = state.change_mark(plan.user)
+        takers, self._fixed = self._queue.bound(plan.user).turn_takers(likeliest)
         return dict(itertools.islice(takers.items(), CONFIRM_CAP))
 
     def _confirm(self, plan: _Plan, active: _Active, candidates: Mapping[str, str]) -> None:
@@ -824,7 +824,7 @@ class ClipScan:
             detector = {"name": "clip", "classifier_id": active.row_id, **active.info, "threshold": STAGE1_THRESHOLD}
             proposal = None if turn == 0 else Proposal(asset_id, "clip", None, turn, confidence, fingerprint, detector)
             outcome = state.record_clip_check(
-                self._config_dir,
+                plan.user,
                 active.row_id,
                 asset_id,
                 turn,

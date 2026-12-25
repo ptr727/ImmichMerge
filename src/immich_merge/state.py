@@ -402,7 +402,185 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (person_id, face_id)
     );
     """,
+    """
+    -- Every user row takes an owner, and the rows made before this migration have none yet.
+    -- A table whose key two users could share is rebuilt with the owner in that key.
+    ALTER TABLE merge_journal ADD COLUMN owner_id TEXT NOT NULL DEFAULT '';
+    ALTER TABLE asset_edit_changes ADD COLUMN owner_id TEXT NOT NULL DEFAULT '';
+    ALTER TABLE immich_job_requests ADD COLUMN owner_id TEXT NOT NULL DEFAULT '';
+    ALTER TABLE decisions ADD COLUMN owner_id TEXT NOT NULL DEFAULT '';
+    ALTER TABLE clip_classifiers ADD COLUMN owner_id TEXT NOT NULL DEFAULT '';
+    CREATE INDEX decisions_owner ON decisions (owner_id, id);
+
+    CREATE TABLE new_orientation_suspects (
+        owner_id TEXT NOT NULL,
+        asset_id TEXT,
+        source TEXT NOT NULL,
+        pair_asset_id TEXT,
+        proposed_turn INTEGER CHECK (proposed_turn IN (90, 180, 270)),
+        confidence REAL,
+        status TEXT NOT NULL CHECK (status IN ('pending', 'dismissed')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        proposal_fingerprint TEXT,
+        detector_json TEXT,
+        PRIMARY KEY (owner_id, asset_id)
+    );
+    INSERT INTO new_orientation_suspects SELECT '', * FROM orientation_suspects;
+    DROP TABLE orientation_suspects;
+    ALTER TABLE new_orientation_suspects RENAME TO orientation_suspects;
+
+    CREATE TABLE new_dismissals (
+        owner_id TEXT NOT NULL,
+        id INTEGER PRIMARY KEY,
+        created_at TEXT NOT NULL,
+        anchor_person_id TEXT NOT NULL,
+        candidate_kind TEXT NOT NULL CHECK (candidate_kind IN ('person', 'face')),
+        candidate_id TEXT NOT NULL,
+        UNIQUE (owner_id, anchor_person_id, candidate_kind, candidate_id)
+    );
+    INSERT INTO new_dismissals SELECT '', * FROM dismissals;
+    DROP TABLE dismissals;
+    ALTER TABLE new_dismissals RENAME TO dismissals;
+    CREATE INDEX dismissals_candidate ON dismissals (candidate_kind, candidate_id);
+
+    CREATE TABLE new_confirmations (
+        owner_id TEXT NOT NULL,
+        person_id TEXT NOT NULL,
+        face_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (owner_id, person_id, face_id)
+    );
+    INSERT INTO new_confirmations SELECT '', * FROM confirmations;
+    DROP TABLE confirmations;
+    ALTER TABLE new_confirmations RENAME TO confirmations;
+
+    CREATE TABLE new_duplicate_pairs (
+        owner_id TEXT NOT NULL,
+        first TEXT NOT NULL,
+        second TEXT NOT NULL,
+        source TEXT NOT NULL CHECK (source IN ('immich', 'clip')),
+        clip_score REAL NOT NULL,
+        first_width INTEGER NOT NULL,
+        first_height INTEGER NOT NULL,
+        second_width INTEGER NOT NULL,
+        second_height INTEGER NOT NULL,
+        verdicts_json TEXT NOT NULL,
+        engine_key TEXT NOT NULL,
+        scored_at TEXT NOT NULL,
+        PRIMARY KEY (owner_id, first, second),
+        CHECK (first < second)
+    );
+    INSERT INTO new_duplicate_pairs SELECT '', * FROM duplicate_pairs;
+    DROP TABLE duplicate_pairs;
+    ALTER TABLE new_duplicate_pairs RENAME TO duplicate_pairs;
+
+    CREATE TABLE new_duplicate_answers (
+        owner_id TEXT NOT NULL,
+        first TEXT NOT NULL,
+        second TEXT NOT NULL,
+        answer TEXT NOT NULL CHECK (answer IN ('same', 'different', 'skip')),
+        answered_at TEXT NOT NULL,
+        source TEXT NOT NULL,
+        clip_score REAL NOT NULL,
+        first_width INTEGER NOT NULL,
+        first_height INTEGER NOT NULL,
+        second_width INTEGER NOT NULL,
+        second_height INTEGER NOT NULL,
+        verdicts_json TEXT NOT NULL,
+        engine_key TEXT NOT NULL,
+        revised INTEGER NOT NULL DEFAULT 0 CHECK (revised IN (0, 1)),
+        PRIMARY KEY (owner_id, first, second),
+        CHECK (first < second)
+    );
+    INSERT INTO new_duplicate_answers SELECT '', * FROM duplicate_answers;
+    DROP TABLE duplicate_answers;
+    ALTER TABLE new_duplicate_answers RENAME TO duplicate_answers;
+
+    CREATE TABLE new_accepted_turns (
+        owner_id TEXT NOT NULL,
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        asset_id TEXT NOT NULL,
+        turn INTEGER NOT NULL CHECK (turn IN (90, 180, 270)),
+        edits_fingerprint TEXT NOT NULL,
+        bulk INTEGER NOT NULL CHECK (bulk IN (0, 1)),
+        accepted_at TEXT NOT NULL,
+        acceptances INTEGER NOT NULL DEFAULT 1
+    );
+    INSERT INTO new_accepted_turns SELECT '', * FROM accepted_turns;
+    -- The counter moves with the table, since it can be past every id still stored.
+    DELETE FROM sqlite_sequence WHERE name = 'new_accepted_turns';
+    UPDATE sqlite_sequence SET name = 'new_accepted_turns' WHERE name = 'accepted_turns';
+    DROP TABLE accepted_turns;
+    ALTER TABLE new_accepted_turns RENAME TO accepted_turns;
+    CREATE UNIQUE INDEX accepted_turns_asset ON accepted_turns (owner_id, asset_id);
+
+    CREATE TABLE new_orientation_schedule (
+        owner_id TEXT NOT NULL PRIMARY KEY,
+        watermark TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    INSERT INTO new_orientation_schedule SELECT '', watermark, updated_at FROM orientation_schedule;
+    DROP TABLE orientation_schedule;
+    ALTER TABLE new_orientation_schedule RENAME TO orientation_schedule;
+
+    CREATE TABLE new_duplicate_seed (
+        owner_id TEXT NOT NULL PRIMARY KEY,
+        next_seed INTEGER NOT NULL
+    );
+    INSERT INTO new_duplicate_seed SELECT '', next_seed FROM duplicate_seed;
+    DROP TABLE duplicate_seed;
+    ALTER TABLE new_duplicate_seed RENAME TO duplicate_seed;
+
+    CREATE TABLE key_owners (
+        key_sha256 TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        resolved_at TEXT NOT NULL
+    );
+    """,
 ]
+
+_OWNED_TABLES = (
+    "merge_journal",
+    "asset_edit_changes",
+    "immich_job_requests",
+    "decisions",
+    "clip_classifiers",
+    "orientation_suspects",
+    "dismissals",
+    "confirmations",
+    "duplicate_pairs",
+    "duplicate_answers",
+    "accepted_turns",
+    "orientation_schedule",
+    "duplicate_seed",
+)
+"""Every table whose rows belong to a user. `clip_checks` follows its classifier's owner."""
+
+
+UNCLAIMED = ""
+"""The owner of the rows of the configured key whose user is not known yet."""
+
+
+class UserState:
+    """One user's rows of state.db: the config directory that holds them, and who the user is."""
+
+    def __init__(self, config_dir: Path, owner: str | Callable[[], str]) -> None:
+        self.config_dir = config_dir
+        self._owner: Callable[[], str] = (lambda: owner) if isinstance(owner, str) else owner
+
+    @property
+    def owner_id(self) -> str:
+        return self._owner()
+
+    def fixed(self) -> UserState:
+        """This user's handle for work of several reads and writes, which keeps the owner it has now.
+
+        An unclaimed handle is answered as it is.
+        Its rows move to their user at the first lookup, so work begun before that has to follow them.
+        """
+        owner = self.owner_id
+        return self if owner == UNCLAIMED else UserState(self.config_dir, owner)
 
 
 def _schema_version(conn: sqlite3.Connection) -> int:
@@ -439,6 +617,29 @@ def open_state(config_dir: Path) -> sqlite3.Connection:
 
 def now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def remembered_owner(config_dir: Path, key_sha256: str) -> str | None:
+    """The user a key was last looked up as, or None. A missing state.db is left uncreated."""
+    if not (config_dir / "state.db").exists():
+        return None
+    with closing(open_state(config_dir)) as conn:
+        row = conn.execute("SELECT owner_id FROM key_owners WHERE key_sha256 = ?", (key_sha256,)).fetchone()
+    return None if row is None else str(row[0])
+
+
+def claim_rows(config_dir: Path, key_sha256: str, owner_id: str) -> None:
+    """Remember the key's user and give every unclaimed row to that user, in one transaction.
+
+    An unclaimed row replaces one the user already holds under the same key, since it is the newer one.
+    """
+    with _writing(config_dir) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO key_owners (key_sha256, owner_id, resolved_at) VALUES (?, ?, ?)",
+            (key_sha256, owner_id, now()),
+        )
+        for table in _OWNED_TABLES:
+            conn.execute(f"UPDATE OR REPLACE {table} SET owner_id = ? WHERE owner_id = ?", (owner_id, UNCLAIMED))
 
 
 def record_settings_change(config_dir: Path, before: dict[str, Any], after: dict[str, Any]) -> None:
@@ -511,7 +712,7 @@ NOTHING_LEFT_TO_UNDO = (NOT_MERGED, NOT_MOVED, ALREADY_RESTORED)
 
 
 def start_merge(
-    config_dir: Path,
+    user: UserState,
     anchor_id: str | None,
     payload: dict[str, Any],
     mode: str,
@@ -526,41 +727,50 @@ def start_merge(
     `decisions` are what the user decided by starting it, recorded in the same transaction with its mode and id.
     `unconfirmed` names faces whose stored confirmation as the anchor the same transaction deletes.
     """
+    owner = user.owner_id
     created = now()
-    with closing(open_state(config_dir)) as conn, conn:
+    with closing(open_state(user.config_dir)) as conn, conn:
         cursor = conn.execute(
-            "INSERT INTO merge_journal (created_at, anchor_person_id, payload_json, outcome, mode, results_json, kind) "
-            "VALUES (?, ?, ?, NULL, ?, ?, ?)",
-            (created, anchor_id, json.dumps(payload), mode, json.dumps(results), kind),
+            "INSERT INTO merge_journal "
+            "(owner_id, created_at, anchor_person_id, payload_json, outcome, mode, results_json, kind) "
+            "VALUES (?, ?, ?, ?, NULL, ?, ?, ?)",
+            (owner, created, anchor_id, json.dumps(payload), mode, json.dumps(results), kind),
         )
         journal_id = int(cursor.lastrowid or 0)
         conn.executemany(
-            f"DELETE FROM confirmations WHERE {_CONFIRMATION}", [(anchor_id, face) for face in unconfirmed]
+            f"DELETE FROM confirmations WHERE {_CONFIRMATION}", [(owner, anchor_id, face) for face in unconfirmed]
         )
-        record_decisions(conn, [replace(decision, mode=mode, run_id=journal_id) for decision in decisions])
+        record_decisions(conn, owner, [replace(decision, mode=mode, run_id=journal_id) for decision in decisions])
         return journal_id, created
 
 
-def save_merge_results(config_dir: Path, journal_id: int, results: dict[str, Any]) -> None:
+def save_merge_results(user: UserState, journal_id: int, results: dict[str, Any]) -> None:
     """Replace a journal row's results, which record what has been sent so far."""
-    with closing(open_state(config_dir)) as conn, conn:
-        conn.execute("UPDATE merge_journal SET results_json = ? WHERE id = ?", (json.dumps(results), journal_id))
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn, conn:
+        conn.execute(
+            "UPDATE merge_journal SET results_json = ? WHERE owner_id = ? AND id = ?",
+            (json.dumps(results), owner, journal_id),
+        )
 
 
-def finish_merge(config_dir: Path, journal_id: int, outcome: str, results: dict[str, Any]) -> str:
+def finish_merge(user: UserState, journal_id: int, outcome: str, results: dict[str, Any]) -> str:
     """Set a journal row's outcome and final results and return its finish time.
 
     The end of a merge or of its undo is recorded with it.
     """
+    owner = user.owner_id
     finished = now()
-    with _writing(config_dir) as conn:
+    with _writing(user.config_dir) as conn:
         conn.execute(
-            "UPDATE merge_journal SET outcome = ?, finished_at = ?, results_json = ? WHERE id = ?",
-            (outcome, finished, json.dumps(results), journal_id),
+            "UPDATE merge_journal SET outcome = ?, finished_at = ?, results_json = ? WHERE owner_id = ? AND id = ?",
+            (outcome, finished, json.dumps(results), owner, journal_id),
         )
-        row = conn.execute("SELECT kind, mode FROM merge_journal WHERE id = ?", (journal_id,)).fetchone()
+        row = conn.execute(
+            "SELECT kind, mode FROM merge_journal WHERE owner_id = ? AND id = ?", (owner, journal_id)
+        ).fetchone()
         if row is not None and row[0] in PEOPLE_KINDS:
-            record_decisions(conn, [_ended(journal_id, row[0], row[1], outcome, results)])
+            record_decisions(conn, owner, [_ended(journal_id, row[0], row[1], outcome, results)])
     return finished
 
 
@@ -619,16 +829,16 @@ def unsent_ids(
     return [{"id": item, "kind": kind} for item, kind in items if item not in accounted]
 
 
-SweepHook = Callable[[sqlite3.Connection, int, dict[str, Any], dict[str, Any]], dict[str, Any]]
+SweepHook = Callable[[sqlite3.Connection, str, int, dict[str, Any], dict[str, Any]], dict[str, Any]]
 """How the startup sweep closes an open row of one kind.
 
-It is given the sweep's connection, the row's id, its payload, and its results, and answers the results to store.
+It is given the sweep's connection, the row's owner, id, payload, and results, and answers the results to store.
 It runs in the sweep's transaction, so it may close rows of its own kind's tables there too.
 """
 
 
 def sweep_move(
-    _conn: sqlite3.Connection, _journal_id: int, payload: dict[str, Any], results: dict[str, Any]
+    _conn: sqlite3.Connection, _owner_id: str, _journal_id: int, payload: dict[str, Any], results: dict[str, Any]
 ) -> dict[str, Any]:
     """A row of a face move or of its undo keeps its `in_flight` ids and gains the faces never sent."""
     buckets = ("moved", "returned", "skipped", "failed", "not_attempted", "in_flight")
@@ -636,7 +846,7 @@ def sweep_move(
 
 
 def sweep_merge(
-    _conn: sqlite3.Connection, _journal_id: int, payload: dict[str, Any], results: dict[str, Any]
+    _conn: sqlite3.Connection, _owner_id: str, _journal_id: int, payload: dict[str, Any], results: dict[str, Any]
 ) -> dict[str, Any]:
     """A merge row keeps its `in_flight` chunk, which may have reached Immich.
 
@@ -671,20 +881,20 @@ def interrupt_open_merges(config_dir: Path, sweeps: Mapping[str, SweepHook] | No
     hooks: Mapping[str, SweepHook] = {MERGE_KIND: sweep_merge} if sweeps is None else sweeps
     with closing(open_state(config_dir)) as conn, conn:
         open_rows = conn.execute(
-            "SELECT id, kind, mode, payload_json, results_json FROM merge_journal WHERE outcome IS NULL"
+            "SELECT id, kind, mode, payload_json, results_json, owner_id FROM merge_journal WHERE outcome IS NULL"
         ).fetchall()
         finished = now()
-        for journal_id, kind, mode, payload_json, results_json in open_rows:
+        for journal_id, kind, mode, payload_json, results_json, owner in open_rows:
             results: dict[str, Any] = json.loads(results_json)
             hook = hooks.get(kind)
             if hook is not None:
-                results = hook(conn, journal_id, json.loads(payload_json), results)
+                results = hook(conn, owner, journal_id, json.loads(payload_json), results)
             conn.execute(
                 "UPDATE merge_journal SET outcome = 'interrupted', finished_at = ?, results_json = ? WHERE id = ?",
                 (finished, json.dumps(results), journal_id),
             )
             if kind in PEOPLE_KINDS:
-                record_decisions(conn, [_ended(journal_id, kind, mode, "interrupted", results)])
+                record_decisions(conn, owner, [_ended(journal_id, kind, mode, "interrupted", results)])
         return len(open_rows)
 
 
@@ -704,27 +914,34 @@ def _merge_row(row: tuple[Any, ...]) -> dict[str, Any]:
     }
 
 
-def list_merges(config_dir: Path, limit: int = 50, kind: str = MERGE_KIND) -> list[dict[str, Any]]:
+def list_merges(user: UserState, limit: int = 50, kind: str = MERGE_KIND) -> list[dict[str, Any]]:
     """Return the newest journal rows of one kind without their payload, newest first."""
-    with closing(open_state(config_dir)) as conn:
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
         rows = conn.execute(
-            f"SELECT {_MERGE_COLUMNS} FROM merge_journal WHERE kind = ? ORDER BY id DESC LIMIT ?",
-            (kind, limit),
+            f"SELECT {_MERGE_COLUMNS} FROM merge_journal WHERE owner_id = ? AND kind = ? ORDER BY id DESC LIMIT ?",
+            (owner, kind, limit),
         ).fetchall()
     return [_merge_row(row) for row in rows]
 
 
-def get_merge(config_dir: Path, journal_id: int) -> dict[str, Any] | None:
+def get_merge(user: UserState, journal_id: int) -> dict[str, Any] | None:
     """Return one journal row of any kind without its payload, or None."""
-    with closing(open_state(config_dir)) as conn:
-        row = conn.execute(f"SELECT {_MERGE_COLUMNS} FROM merge_journal WHERE id = ?", (journal_id,)).fetchone()
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
+        row = conn.execute(
+            f"SELECT {_MERGE_COLUMNS} FROM merge_journal WHERE owner_id = ? AND id = ?", (owner, journal_id)
+        ).fetchone()
     return None if row is None else _merge_row(row)
 
 
-def get_merge_payload(config_dir: Path, journal_id: int) -> dict[str, Any] | None:
+def get_merge_payload(user: UserState, journal_id: int) -> dict[str, Any] | None:
     """Return a journal row's payload, which holds what the run was confirmed with, or None for an absent row."""
-    with closing(open_state(config_dir)) as conn:
-        row = conn.execute("SELECT payload_json FROM merge_journal WHERE id = ?", (journal_id,)).fetchone()
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
+        row = conn.execute(
+            "SELECT payload_json FROM merge_journal WHERE owner_id = ? AND id = ?", (owner, journal_id)
+        ).fetchone()
     return None if row is None else cast("dict[str, Any]", json.loads(row[0]))
 
 
@@ -785,43 +1002,45 @@ class UndoRow:
     results: dict[str, Any]
 
 
-def _live_undos(config_dir: Path, kind: str, key: str, run_id: int | None = None) -> list[UndoRow]:
+def _live_undos(user: UserState, kind: str, key: str, run_id: int | None = None) -> list[UndoRow]:
     """Each live undo row of a kind whose payload names the run under `key`, oldest first.
 
     Every row of the kind is listed where no run is given.
     """
-    with closing(open_state(config_dir)) as conn:
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
         rows = conn.execute(
-            "SELECT id, outcome, payload_json, results_json FROM merge_journal WHERE kind = ?1 AND mode = 'live' "
+            "SELECT id, outcome, payload_json, results_json FROM merge_journal "
+            "WHERE owner_id = ?4 AND kind = ?1 AND mode = 'live' "
             "AND (?2 IS NULL OR json_extract(payload_json, ?3) = ?2) ORDER BY id",
-            (kind, run_id, f"$.{key}"),
+            (kind, run_id, f"$.{key}", owner),
         ).fetchall()
     return [UndoRow(row[0], row[1], json.loads(row[2]), json.loads(row[3])) for row in rows]
 
 
-def undos_of_older_runs(config_dir: Path, run_id: int) -> tuple[list[UndoRow], list[UndoRow]]:
+def undos_of_older_runs(user: UserState, run_id: int) -> tuple[list[UndoRow], list[UndoRow]]:
     """The live undo runs begun after a run, of runs before it: those of merges, then those of face moves."""
     merges, moves = (
-        [row for row in _live_undos(config_dir, kind, key) if row.journal_id > run_id and row.payload[key] < run_id]
+        [row for row in _live_undos(user, kind, key) if row.journal_id > run_id and row.payload[key] < run_id]
         for kind, key in ((MERGE_UNDO_KIND, "merge_id"), (FACE_MOVE_UNDO_KIND, "move_id"))
     )
     return merges, moves
 
 
-def _live_undos_by_merge(config_dir: Path) -> dict[int, list[UndoRow]]:
+def _live_undos_by_merge(user: UserState) -> dict[int, list[UndoRow]]:
     """Every live undo row by the merge it names, each merge's oldest first, in one read of the journal."""
     found: dict[int, list[UndoRow]] = {}
-    for row in _live_undos(config_dir, MERGE_UNDO_KIND, "merge_id"):
+    for row in _live_undos(user, MERGE_UNDO_KIND, "merge_id"):
         found.setdefault(row.payload["merge_id"], []).append(row)
     return found
 
 
-def live_undo_rows(config_dir: Path, merge_id: int) -> list[UndoRow]:
+def live_undo_rows(user: UserState, merge_id: int) -> list[UndoRow]:
     """The live undo runs of a merge that wrote something, oldest first.
 
     A dry run moved nothing, and a live run that wrote nothing left the merge as it was, so neither is listed.
     """
-    return [row for row in _live_undos(config_dir, MERGE_UNDO_KIND, "merge_id", merge_id) if undo_wrote(row.results)]
+    return [row for row in _live_undos(user, MERGE_UNDO_KIND, "merge_id", merge_id) if undo_wrote(row.results)]
 
 
 @dataclass(frozen=True)
@@ -854,16 +1073,18 @@ def _undo_state_of(rows: Sequence[UndoRow]) -> UndoState:
     return UndoState(None, unfinished)
 
 
-def undo_state(config_dir: Path, merge_id: int) -> UndoState:
+def undo_state(user: UserState, merge_id: int) -> UndoState:
     """How far a merge is undone."""
-    return _undo_state_of(_live_undos(config_dir, MERGE_UNDO_KIND, "merge_id", merge_id))
+    return _undo_state_of(_live_undos(user, MERGE_UNDO_KIND, "merge_id", merge_id))
 
 
-def undo_created(config_dir: Path) -> frozenset[str]:
+def undo_created(user: UserState) -> frozenset[str]:
     """The id of every person that a live undo run of any merge restored, its holding persons included."""
-    with closing(open_state(config_dir)) as conn:
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
         rows = conn.execute(
-            "SELECT results_json FROM merge_journal WHERE kind = ? AND mode = 'live'", (MERGE_UNDO_KIND,)
+            "SELECT results_json FROM merge_journal WHERE owner_id = ? AND kind = ? AND mode = 'live'",
+            (owner, MERGE_UNDO_KIND),
         ).fetchall()
     created: set[str] = set()
     for (results_json,) in rows:
@@ -890,18 +1111,19 @@ class LaterMerge:
     returned: frozenset[str] = frozenset()
 
 
-def later_merges(config_dir: Path, merge_id: int, anchor_id: str) -> list[LaterMerge]:
+def later_merges(user: UserState, merge_id: int, anchor_id: str) -> list[LaterMerge]:
     """Each live merge that ran after the given one, into any person, oldest first.
 
     `undone` and `returned` are read only for a merge into the same anchor, since no other can hold a claim there.
     """
-    with closing(open_state(config_dir)) as conn:
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
         rows = conn.execute(
             "SELECT id, anchor_person_id, payload_json, results_json FROM merge_journal "
-            "WHERE kind = ? AND mode = 'live' AND id > ? ORDER BY id",
-            (MERGE_KIND, merge_id),
+            "WHERE owner_id = ? AND kind = ? AND mode = 'live' AND id > ? ORDER BY id",
+            (owner, MERGE_KIND, merge_id),
         ).fetchall()
-    undos = _live_undos_by_merge(config_dir) if rows else {}
+    undos = _live_undos_by_merge(user) if rows else {}
     later: list[LaterMerge] = []
     for journal_id, anchor, payload, results in rows:
         runs = undos.get(journal_id, []) if anchor == anchor_id else []
@@ -911,17 +1133,18 @@ def later_merges(config_dir: Path, merge_id: int, anchor_id: str) -> list[LaterM
     return later
 
 
-def move_undo_rows(config_dir: Path, move_id: int) -> list[UndoRow]:
+def move_undo_rows(user: UserState, move_id: int) -> list[UndoRow]:
     """The live undo runs of a face move, oldest first."""
-    return _live_undos(config_dir, FACE_MOVE_UNDO_KIND, "move_id", move_id)
+    return _live_undos(user, FACE_MOVE_UNDO_KIND, "move_id", move_id)
 
 
-def _live_move_results(config_dir: Path) -> list[tuple[int, dict[str, Any]]]:
+def _live_move_results(user: UserState) -> list[tuple[int, dict[str, Any]]]:
     """The id and results of every live face move, oldest first."""
-    with closing(open_state(config_dir)) as conn:
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
         rows = conn.execute(
-            "SELECT id, results_json FROM merge_journal WHERE kind = ? AND mode = 'live' ORDER BY id",
-            (FACE_MOVE_KIND,),
+            "SELECT id, results_json FROM merge_journal WHERE owner_id = ? AND kind = ? AND mode = 'live' ORDER BY id",
+            (owner, FACE_MOVE_KIND),
         ).fetchall()
     return [(row[0], json.loads(row[1])) for row in rows]
 
@@ -945,14 +1168,14 @@ def move_undo_wrote(results: dict[str, Any]) -> bool:
     )
 
 
-def move_undo_state(config_dir: Path, move_id: int) -> UndoState:
+def move_undo_state(user: UserState, move_id: int) -> UndoState:
     """How far a face move is undone.
 
     A run ends the undo where it took every step, left no face the move took unreturned, and failed on no cover.
     A face it skipped may be free again once a later run is undone, so such a run does not end it.
     """
     unfinished: int | None = None
-    for row in move_undo_rows(config_dir, move_id):
+    for row in move_undo_rows(user, move_id):
         done = row.outcome in ("completed", "partial") and row.results.get("cover") != "failed"
         if done and row.results.get("remaining") == 0:
             return UndoState(row.journal_id, None)
@@ -981,19 +1204,19 @@ class LaterMove:
     returned: frozenset[str] = frozenset()
 
 
-def later_moves(config_dir: Path, run_id: int) -> list[LaterMove]:
+def later_moves(user: UserState, run_id: int) -> list[LaterMove]:
     """Each live face move that ran after the given run, oldest first."""
     later: list[LaterMove] = []
-    for journal_id, results in _live_move_results(config_dir):
+    for journal_id, results in _live_move_results(user):
         if journal_id > run_id:
-            returned = returned_faces(move_undo_rows(config_dir, journal_id))
+            returned = returned_faces(move_undo_rows(user, journal_id))
             later.append(LaterMove(journal_id, results.get("target_id"), results, returned))
     return later
 
 
-def move_created(config_dir: Path) -> frozenset[str]:
+def move_created(user: UserState) -> frozenset[str]:
     """The id of every person that a live face move created."""
-    moves = _live_move_results(config_dir)
+    moves = _live_move_results(user)
     return frozenset(results["target_id"] for _, results in moves if results.get("target_created"))
 
 
@@ -1078,31 +1301,33 @@ class Decision:
     run_id: int | None = None
 
 
-def record_decisions(conn: sqlite3.Connection, decisions: Sequence[Decision]) -> None:
+def record_decisions(conn: sqlite3.Connection, owner_id: str, decisions: Sequence[Decision]) -> None:
     """Add each decision to the record, in the caller's write transaction, so neither exists without the other."""
     stamp = now()
     version = get_version()
     conn.executemany(
-        "INSERT INTO decisions (decided_at, kind, action, client, bulk, mode, run_id, app_version, detail_json) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO decisions "
+        "(owner_id, decided_at, kind, action, client, bulk, mode, run_id, app_version, detail_json) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
-            (stamp, d.kind, d.action, d.client, d.bulk, d.mode, d.run_id, version, json.dumps(d.detail))
+            (owner_id, stamp, d.kind, d.action, d.client, d.bulk, d.mode, d.run_id, version, json.dumps(d.detail))
             for d in decisions
         ],
     )
 
 
-def list_decisions(config_dir: Path, after: int, limit: int) -> tuple[list[dict[str, Any]], int]:
+def list_decisions(user: UserState, after: int, limit: int) -> tuple[list[dict[str, Any]], int]:
     """Up to `limit` records with an id above `after`, oldest first, and the newest id of all, 0 for an empty record."""
-    with closing(open_state(config_dir)) as conn:
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
         conn.isolation_level = None
         conn.execute("BEGIN")
         rows = conn.execute(
             "SELECT id, decided_at, kind, action, client, bulk, mode, run_id, app_version, detail_json "
-            "FROM decisions WHERE id > ? ORDER BY id LIMIT ?",
-            (after, limit),
+            "FROM decisions WHERE owner_id = ? AND id > ? ORDER BY id LIMIT ?",
+            (owner, after, limit),
         ).fetchall()
-        newest = conn.execute("SELECT coalesce(max(id), 0) FROM decisions").fetchone()
+        newest = conn.execute("SELECT coalesce(max(id), 0) FROM decisions WHERE owner_id = ?", (owner,)).fetchone()
         conn.execute("COMMIT")
     found = [
         {
@@ -1205,68 +1430,83 @@ _SUSPECT_COLUMNS = (
 )
 
 
-def suspects(config_dir: Path) -> list[Suspect]:
+def suspects(user: UserState) -> list[Suspect]:
     """Every row of the queue, oldest first."""
-    with closing(open_state(config_dir)) as conn:
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
         rows = conn.execute(
-            f"SELECT {_SUSPECT_COLUMNS} FROM orientation_suspects ORDER BY created_at, asset_id"
+            f"SELECT {_SUSPECT_COLUMNS} FROM orientation_suspects WHERE owner_id = ? ORDER BY created_at, asset_id",
+            (owner,),
         ).fetchall()
     return [Suspect(*row) for row in rows]
 
 
-def pair_rows(config_dir: Path, asset_id: str) -> list[Suspect]:
+def pair_rows(user: UserState, asset_id: str) -> list[Suspect]:
     """The asset's queue row, if any, and each row that names it as its pair, which `pair_partners` reads."""
-    with closing(open_state(config_dir)) as conn:
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
         rows = conn.execute(
-            f"SELECT {_SUSPECT_COLUMNS} FROM orientation_suspects WHERE asset_id = ? OR pair_asset_id = ?",
-            (asset_id, asset_id),
+            f"SELECT {_SUSPECT_COLUMNS} FROM orientation_suspects "
+            "WHERE owner_id = ? AND (asset_id = ? OR pair_asset_id = ?)",
+            (owner, asset_id, asset_id),
         ).fetchall()
     return [Suspect(*row) for row in rows]
 
 
-def is_queued(config_dir: Path, asset_id: str) -> bool:
+def is_queued(user: UserState, asset_id: str) -> bool:
     """Whether the queue holds a row for the asset, whatever its status."""
-    with closing(open_state(config_dir)) as conn:
-        row = conn.execute("SELECT 1 FROM orientation_suspects WHERE asset_id = ?", (asset_id,)).fetchone()
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
+        row = conn.execute(
+            "SELECT 1 FROM orientation_suspects WHERE owner_id = ? AND asset_id = ?", (owner, asset_id)
+        ).fetchone()
     return row is not None
 
 
-def schedule_watermark(config_dir: Path) -> str | None:
+def schedule_watermark(user: UserState) -> str | None:
     """The newest asset creation time the scheduled scans have covered, or None before the first finished tick."""
-    with closing(open_state(config_dir)) as conn:
-        row = conn.execute("SELECT watermark FROM orientation_schedule WHERE id = 1").fetchone()
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
+        row = conn.execute("SELECT watermark FROM orientation_schedule WHERE owner_id = ?", (owner,)).fetchone()
     return None if row is None else str(row[0])
 
 
-def set_schedule_watermark(config_dir: Path, watermark: str) -> None:
+def set_schedule_watermark(user: UserState, watermark: str) -> None:
     """Store the scheduled scans' watermark, replacing the one before it."""
-    with closing(open_state(config_dir)) as conn, conn:
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn, conn:
         conn.execute(
-            "INSERT INTO orientation_schedule (id, watermark, updated_at) VALUES (1, ?, ?) "
-            "ON CONFLICT (id) DO UPDATE SET watermark = excluded.watermark, updated_at = excluded.updated_at",
-            (watermark, now()),
+            "INSERT INTO orientation_schedule (owner_id, watermark, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT (owner_id) DO UPDATE SET watermark = excluded.watermark, updated_at = excluded.updated_at",
+            (owner, watermark, now()),
         )
 
 
-def change_mark(config_dir: Path) -> ChangeMark:
+def change_mark(user: UserState) -> ChangeMark:
     """The edit change journal's mark, taken before a source or a status change reads anything.
 
     Both reads run in one read transaction, so a change that finishes between them cannot slip past the mark.
     """
-    with closing(open_state(config_dir)) as conn:
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
         conn.isolation_level = None
         conn.execute("BEGIN")
-        last = conn.execute("SELECT coalesce(max(id), 0) FROM asset_edit_changes").fetchone()
-        sent = conn.execute("SELECT DISTINCT asset_id FROM asset_edit_changes WHERE outcome = 'sent'").fetchall()
+        last = conn.execute(
+            "SELECT coalesce(max(id), 0) FROM asset_edit_changes WHERE owner_id = ?", (owner,)
+        ).fetchone()
+        sent = conn.execute(
+            "SELECT DISTINCT asset_id FROM asset_edit_changes WHERE owner_id = ? AND outcome = 'sent'", (owner,)
+        ).fetchall()
         conn.execute("COMMIT")
     return ChangeMark(int(last[0]), frozenset(str(row[0]) for row in sent))
 
 
-def _changed_since(conn: sqlite3.Connection, mark: ChangeMark) -> set[str]:
+def _changed_since(conn: sqlite3.Connection, owner_id: str, mark: ChangeMark) -> set[str]:
     """The assets a change journaled after the mark is for, or one in flight at the mark, a dry run's aside."""
     rows = conn.execute(
-        "SELECT DISTINCT asset_id FROM asset_edit_changes WHERE id > ? AND coalesce(outcome, '') <> 'simulated'",
-        (mark.last_id,),
+        "SELECT DISTINCT asset_id FROM asset_edit_changes "
+        "WHERE owner_id = ? AND id > ? AND coalesce(outcome, '') <> 'simulated'",
+        (owner_id, mark.last_id),
     ).fetchall()
     return {str(row[0]) for row in rows} | mark.in_flight
 
@@ -1277,7 +1517,7 @@ def _begin(conn: sqlite3.Connection) -> None:
     conn.execute("BEGIN IMMEDIATE")
 
 
-def add_suspects(config_dir: Path, proposals: list[Proposal], fixed: set[str], mark: ChangeMark) -> AddCounts:
+def add_suspects(user: UserState, proposals: list[Proposal], fixed: set[str], mark: ChangeMark) -> AddCounts:
     """Add a source's proposals to the queue, in one transaction, by the queue's rules (section 14, Suspects).
 
     A row that is `dismissed` is kept as it is, and so is one whose asset is in `fixed`.
@@ -1288,14 +1528,15 @@ def add_suspects(config_dir: Path, proposals: list[Proposal], fixed: set[str], m
     So a row's confidence always comes from its own source.
     A proposal's pair link replaces the row's.
     """
+    owner = user.owner_id
     counts = AddCounts()
     stamp = now()
-    with closing(open_state(config_dir)) as conn:
+    with closing(open_state(user.config_dir)) as conn:
         _begin(conn)
         try:
-            blocked = fixed | _changed_since(conn, mark)
+            blocked = fixed | _changed_since(conn, owner, mark)
             for proposal in proposals:
-                outcome = _add_one(conn, proposal, blocked, stamp)
+                outcome = _add_one(conn, owner, proposal, blocked, stamp)
                 if outcome == "added":
                     counts.added += 1
                 elif outcome == "updated":
@@ -1309,18 +1550,21 @@ def add_suspects(config_dir: Path, proposals: list[Proposal], fixed: set[str], m
     return counts
 
 
-def _add_one(conn: sqlite3.Connection, proposal: Proposal, blocked: set[str], stamp: str) -> str:
+def _add_one(conn: sqlite3.Connection, owner_id: str, proposal: Proposal, blocked: set[str], stamp: str) -> str:
     """Apply one proposal and say whether its row was added, updated, or kept."""
     if proposal.asset_id in blocked:
         return "kept"
     found = None if proposal.detector is None else json.dumps(proposal.detector)
     row = conn.execute(
-        f"SELECT {_SUSPECT_COLUMNS} FROM orientation_suspects WHERE asset_id = ?", (proposal.asset_id,)
+        f"SELECT {_SUSPECT_COLUMNS} FROM orientation_suspects WHERE owner_id = ? AND asset_id = ?",
+        (owner_id, proposal.asset_id),
     ).fetchone()
     if row is None:
         conn.execute(
-            f"INSERT INTO orientation_suspects ({_SUSPECT_COLUMNS}) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)",
+            f"INSERT INTO orientation_suspects (owner_id, {_SUSPECT_COLUMNS}) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)",
             (
+                owner_id,
                 proposal.asset_id,
                 proposal.source,
                 proposal.pair_asset_id,
@@ -1353,14 +1597,17 @@ def _add_one(conn: sqlite3.Connection, proposal: Proposal, blocked: set[str], st
         return "kept"
     conn.execute(
         "UPDATE orientation_suspects SET source = ?, proposed_turn = ?, confidence = ?, pair_asset_id = ?, "
-        "proposal_fingerprint = ?, detector_json = ?, updated_at = ? WHERE asset_id = ?",
-        (source, turn, confidence, pair, against, detector, stamp, proposal.asset_id),
+        "proposal_fingerprint = ?, detector_json = ?, updated_at = ? "
+        "WHERE owner_id = ? AND asset_id = ?",
+        (source, turn, confidence, pair, against, detector, stamp, owner_id, proposal.asset_id),
     )
     return "updated"
 
 
-def _suspect(conn: sqlite3.Connection, asset_id: str) -> Suspect | None:
-    row = conn.execute(f"SELECT {_SUSPECT_COLUMNS} FROM orientation_suspects WHERE asset_id = ?", (asset_id,))
+def _suspect(conn: sqlite3.Connection, owner_id: str, asset_id: str) -> Suspect | None:
+    row = conn.execute(
+        f"SELECT {_SUSPECT_COLUMNS} FROM orientation_suspects WHERE owner_id = ? AND asset_id = ?", (owner_id, asset_id)
+    )
     found = row.fetchone()
     return None if found is None else Suspect(*found)
 
@@ -1379,7 +1626,7 @@ def _proposed(row: Suspect | None) -> dict[str, Any] | None:
 
 
 def _shown_detail(
-    conn: sqlite3.Connection, asset_id: str, seen: Seen, answered: Mapping[str, Any] | None = None
+    conn: sqlite3.Connection, owner_id: str, asset_id: str, seen: Seen, answered: Mapping[str, Any] | None = None
 ) -> dict[str, Any]:
     """The record of a decision about a shown photo: the photo, what the user answered, and what was proposed."""
     return {
@@ -1388,45 +1635,52 @@ def _shown_detail(
         **(answered or {}),
         "edits": seen.edits,
         "edits_fingerprint": seen.edits_fingerprint,
-        "proposed": _proposed(_suspect(conn, asset_id)),
+        "proposed": _proposed(_suspect(conn, owner_id, asset_id)),
     }
 
 
-def dismiss_answers(config_dir: Path, asset_ids: Collection[str]) -> dict[str, DismissAnswer]:
-    """What each photo's newest dismissal record says of it, for those whose record holds an answer."""
+def dismiss_answers(user: UserState, asset_ids: Collection[str]) -> dict[str, DismissAnswer]:
+    """What each photo's newest dismissal record says of it, for those whose record holds an answer.
+
+    The `+` keeps the owner's index off, which would walk every record the owner has.
+    """
+    owner = user.owner_id
     if not asset_ids:
         return {}
-    with closing(open_state(config_dir)) as conn:
+    with closing(open_state(user.config_dir)) as conn:
         rows = conn.execute(
             "SELECT json_extract(detail_json, '$.asset_id'), json_extract(detail_json, '$.answer'), MAX(id) "
-            "FROM decisions WHERE json_extract(detail_json, '$.asset_id') IN (SELECT value FROM json_each(?)) "
+            "FROM decisions WHERE +owner_id = ? "
+            "AND json_extract(detail_json, '$.asset_id') IN (SELECT value FROM json_each(?)) "
             "AND kind = 'turn' AND action = 'dismiss' GROUP BY 1",
-            (json.dumps(sorted(set(asset_ids))),),
+            (owner, json.dumps(sorted(set(asset_ids)))),
         ).fetchall()
     return {asset_id: answer for asset_id, answer, _ in rows if answer is not None}
 
 
-def _last_answer(conn: sqlite3.Connection, asset_id: str) -> tuple[str, int | None, int | None, str | None] | None:
+def _last_answer(
+    conn: sqlite3.Connection, owner_id: str, asset_id: str
+) -> tuple[str, int | None, int | None, str | None] | None:
     """The newest answer recorded of the photo, as its action, bulk, turn, and edit fingerprint, outcomes aside."""
     row = conn.execute(
         "SELECT action, bulk, json_extract(detail_json, '$.turn'), json_extract(detail_json, '$.edits_fingerprint') "
-        "FROM decisions WHERE json_extract(detail_json, '$.asset_id') = ? AND kind = 'turn' "
+        "FROM decisions WHERE owner_id = ? AND json_extract(detail_json, '$.asset_id') = ? AND kind = 'turn' "
         "AND action NOT IN ('applied', 'undone') ORDER BY id DESC LIMIT 1",
-        (asset_id,),
+        (owner_id, asset_id),
     ).fetchone()
     return None if row is None else tuple(row)
 
 
-def _flag_stands(conn: sqlite3.Connection, row: Suspect, seen: Seen) -> bool:
+def _flag_stands(conn: sqlite3.Connection, owner_id: str, row: Suspect, seen: Seen) -> bool:
     """Whether the row is as a flag left it and that flag is still the photo's last answer."""
     if row.status != "pending" or _proposed(row) is not None:
         return False
-    last = _last_answer(conn, row.asset_id)
+    last = _last_answer(conn, owner_id, row.asset_id)
     return last is not None and (last[0], last[3]) == ("flag", seen.edits_fingerprint)
 
 
 def flag_suspect(
-    config_dir: Path, asset_id: str, source: str, client: Client = "script", seen: Seen | None = None
+    user: UserState, asset_id: str, source: str, client: Client = "script", seen: Seen | None = None
 ) -> bool:
     """Put a workbench flag on the queue and return whether it added the row.
 
@@ -1434,30 +1688,32 @@ def flag_suspect(
     A flag is the user's own request, so it changes a dismissed row too, and a fix is read live, so it stays one.
     The flag is recorded, with the proposal it replaces, unless the same flag still stands.
     """
+    owner = user.owner_id
     stamp = now()
     seen = seen or Seen()
-    with _writing(config_dir) as conn:
-        row = _suspect(conn, asset_id)
-        if row is None or not _flag_stands(conn, row, seen):
-            detail = _shown_detail(conn, asset_id, seen)
-            record_decisions(conn, [Decision("turn", "flag", detail, client, bulk=False)])
+    with _writing(user.config_dir) as conn:
+        row = _suspect(conn, owner, asset_id)
+        if row is None or not _flag_stands(conn, owner, row, seen):
+            detail = _shown_detail(conn, owner, asset_id, seen)
+            record_decisions(conn, owner, [Decision("turn", "flag", detail, client, bulk=False)])
         if row is not None:
             conn.execute(
                 "UPDATE orientation_suspects SET status = 'pending', proposed_turn = NULL, confidence = NULL, "
-                "proposal_fingerprint = NULL, detector_json = NULL, updated_at = ? WHERE asset_id = ?",
-                (stamp, asset_id),
+                "proposal_fingerprint = NULL, detector_json = NULL, updated_at = ? "
+                "WHERE owner_id = ? AND asset_id = ?",
+                (stamp, owner, asset_id),
             )
             return False
         conn.execute(
-            f"INSERT INTO orientation_suspects ({_SUSPECT_COLUMNS}) "
-            "VALUES (?, ?, NULL, NULL, NULL, 'pending', ?, ?, NULL, NULL)",
-            (asset_id, source, stamp, stamp),
+            f"INSERT INTO orientation_suspects (owner_id, {_SUSPECT_COLUMNS}) "
+            "VALUES (?, ?, ?, NULL, NULL, NULL, 'pending', ?, ?, NULL, NULL)",
+            (owner, asset_id, source, stamp, stamp),
         )
         return True
 
 
 def set_suspect_status(
-    config_dir: Path,
+    user: UserState,
     asset_ids: list[str],
     status: str,
     blocked: set[str],
@@ -1476,28 +1732,30 @@ def set_suspect_status(
     So is one that a change journaled since `mark` is for, or one of its `partners`, since its status may be read
     before that change.
     """
+    owner = user.owner_id
     changed: list[str] = []
     stamp = now()
     seen = seen or {}
-    with _writing(config_dir) as conn:
-        moved = _changed_since(conn, mark)
+    with _writing(user.config_dir) as conn:
+        moved = _changed_since(conn, owner, mark)
         for asset_id in asset_ids:
             if asset_id in blocked or asset_id in moved or not moved.isdisjoint(partners.get(asset_id, ())):
                 continue
             cursor = conn.execute(
-                "UPDATE orientation_suspects SET status = ?, updated_at = ? WHERE asset_id = ? AND status <> ?",
-                (status, stamp, asset_id, status),
+                "UPDATE orientation_suspects SET status = ?, updated_at = ? "
+                "WHERE owner_id = ? AND asset_id = ? AND status <> ?",
+                (status, stamp, owner, asset_id, status),
             )
             if cursor.rowcount:
                 changed.append(asset_id)
-                conn.execute("DELETE FROM accepted_turns WHERE asset_id = ?", (asset_id,))
+                conn.execute("DELETE FROM accepted_turns WHERE owner_id = ? AND asset_id = ?", (owner, asset_id))
         bulk = len(set(asset_ids)) > 1 if bulk is None else bulk
         if status == "dismissed":
             records = [
                 Decision(
                     "turn",
                     "dismiss",
-                    _shown_detail(conn, asset_id, seen.get(asset_id, Seen()), {"answer": answer}),
+                    _shown_detail(conn, owner, asset_id, seen.get(asset_id, Seen()), {"answer": answer}),
                     client,
                     bulk,
                 )
@@ -1505,7 +1763,7 @@ def set_suspect_status(
             ]
         else:
             records = [Decision("turn", "restore", {"asset_id": asset_id}, client, bulk) for asset_id in changed]
-        record_decisions(conn, records)
+        record_decisions(conn, owner, records)
     return changed
 
 
@@ -1527,11 +1785,11 @@ class AcceptedTurn(TurnItem):
     acceptances: int
 
 
-_TURN_MATCH = "asset_id = ? AND turn = ? AND edits_fingerprint = ?"
+_TURN_MATCH = "owner_id = ? AND asset_id = ? AND turn = ? AND edits_fingerprint = ?"
 _INSERT_TURN = (
-    "INSERT INTO accepted_turns (asset_id, turn, edits_fingerprint, bulk, accepted_at) "
-    "SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS "
-    "(SELECT 1 FROM orientation_suspects WHERE asset_id = ?1 AND status = 'pending')"
+    "INSERT INTO accepted_turns (owner_id, asset_id, turn, edits_fingerprint, bulk, accepted_at) "
+    "SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE EXISTS "
+    "(SELECT 1 FROM orientation_suspects WHERE owner_id = ?1 AND asset_id = ?2 AND status = 'pending')"
 )
 
 
@@ -1539,25 +1797,28 @@ def _turn_key(item: TurnItem) -> tuple[str, int, str]:
     return item.asset_id, item.turn, item.edits_fingerprint
 
 
-def accepted_turns(config_dir: Path) -> list[AcceptedTurn]:
+def accepted_turns(user: UserState) -> list[AcceptedTurn]:
     """Every stored accepted turn, in the order they were accepted."""
-    with closing(open_state(config_dir)) as conn:
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
         rows = conn.execute(
-            "SELECT asset_id, turn, edits_fingerprint, id, bulk, acceptances FROM accepted_turns ORDER BY id"
+            "SELECT asset_id, turn, edits_fingerprint, id, bulk, acceptances FROM accepted_turns "
+            "WHERE owner_id = ? ORDER BY id",
+            (owner,),
         ).fetchall()
     return [AcceptedTurn(str(row[0]), int(row[1]), str(row[2]), int(row[3]), bool(row[4]), int(row[5])) for row in rows]
 
 
-def stored_turns(config_dir: Path, items: Sequence[TurnItem]) -> set[TurnItem]:
+def stored_turns(user: UserState, items: Sequence[TurnItem]) -> set[TurnItem]:
     """The items stored as accepted now, each with the same turn and fingerprint."""
-    stored = {_turn_key(turn) for turn in accepted_turns(config_dir)}
+    stored = {_turn_key(turn) for turn in accepted_turns(user)}
     return {item for item in items if _turn_key(item) in stored}
 
 
 def _accepted(
-    conn: sqlite3.Connection, item: TurnItem, client: Client, seen: Mapping[str, Seen], bulk: bool
+    conn: sqlite3.Connection, owner_id: str, item: TurnItem, client: Client, seen: Mapping[str, Seen], bulk: bool
 ) -> Decision:
-    detail = _shown_detail(conn, item.asset_id, seen.get(item.asset_id, Seen()), {"turn": item.turn})
+    detail = _shown_detail(conn, owner_id, item.asset_id, seen.get(item.asset_id, Seen()), {"turn": item.turn})
     return Decision("turn", "accept", detail, client, bulk)
 
 
@@ -1566,31 +1827,33 @@ def _taken_back(asset_id: str, turn: int, client: Client, bulk: bool) -> Decisio
 
 
 def accept_turn(
-    config_dir: Path, item: TurnItem, client: Client = "script", seen: Mapping[str, Seen] | None = None
+    user: UserState, item: TurnItem, client: Client = "script", seen: Mapping[str, Seen] | None = None
 ) -> bool:
     """Store a turn the user accepted, replacing the asset's earlier one, and return False where it is not pending.
 
     The same turn accepted again keeps its place, and one a bulk accept took becomes the user's own.
     It is recorded, unless the turn is held and the photo's last answer is the user's own accept of it.
     """
+    owner = user.owner_id
     seen = seen or {}
-    with _writing(config_dir) as conn:
+    with _writing(user.config_dir) as conn:
         kept = conn.execute(
-            f"UPDATE accepted_turns SET bulk = 0, acceptances = acceptances + 1 WHERE {_TURN_MATCH}", _turn_key(item)
+            f"UPDATE accepted_turns SET bulk = 0, acceptances = acceptances + 1 WHERE {_TURN_MATCH}",
+            (owner, *_turn_key(item)),
         )
         if kept.rowcount:
-            if _last_answer(conn, item.asset_id) != ("accept", 0, item.turn, item.edits_fingerprint):
-                record_decisions(conn, [_accepted(conn, item, client, seen, False)])
+            if _last_answer(conn, owner, item.asset_id) != ("accept", 0, item.turn, item.edits_fingerprint):
+                record_decisions(conn, owner, [_accepted(conn, owner, item, client, seen, False)])
             return True
-        conn.execute("DELETE FROM accepted_turns WHERE asset_id = ?", (item.asset_id,))
-        stored = bool(conn.execute(_INSERT_TURN, (*_turn_key(item), 0, now())).rowcount)
+        conn.execute("DELETE FROM accepted_turns WHERE owner_id = ? AND asset_id = ?", (owner, item.asset_id))
+        stored = bool(conn.execute(_INSERT_TURN, (owner, *_turn_key(item), 0, now())).rowcount)
         if stored:
-            record_decisions(conn, [_accepted(conn, item, client, seen, False)])
+            record_decisions(conn, owner, [_accepted(conn, owner, item, client, seen, False)])
         return stored
 
 
 def replace_bulk_turns(
-    config_dir: Path,
+    user: UserState,
     items: Sequence[TurnItem],
     client: Client = "script",
     seen: Mapping[str, Seen] | None = None,
@@ -1605,64 +1868,72 @@ def replace_bulk_turns(
     Any other turn the request no longer names is recorded as taken back where it is dropped.
     Then each one new to the set, or no longer the photo's last answer, is recorded as accepted.
     """
+    owner = user.owner_id
     stamp = now()
     seen = seen or {}
     wanted = {(item.asset_id, item.turn) for item in (items if named is None else named)}
-    held = "SELECT asset_id, turn, edits_fingerprint FROM accepted_turns WHERE bulk = 1 ORDER BY id"
-    with _writing(config_dir) as conn:
-        before = [(str(row[0]), int(row[1]), str(row[2])) for row in conn.execute(held).fetchall()]
-        conn.execute("DELETE FROM accepted_turns WHERE bulk = 1")
+    held = "SELECT asset_id, turn, edits_fingerprint FROM accepted_turns WHERE owner_id = ? AND bulk = 1 ORDER BY id"
+    with _writing(user.config_dir) as conn:
+        before = [(str(row[0]), int(row[1]), str(row[2])) for row in conn.execute(held, (owner,)).fetchall()]
+        conn.execute("DELETE FROM accepted_turns WHERE owner_id = ? AND bulk = 1", (owner,))
         conn.executemany(
             f"UPDATE accepted_turns SET acceptances = acceptances + 1 WHERE {_TURN_MATCH}",
-            [_turn_key(item) for item in items],
+            [(owner, *_turn_key(item)) for item in items],
         )
         conn.executemany(
-            f"{_INSERT_TURN} AND NOT EXISTS (SELECT 1 FROM accepted_turns WHERE asset_id = ?1)",
-            [(*_turn_key(item), 1, stamp) for item in items],
+            f"{_INSERT_TURN} AND NOT EXISTS (SELECT 1 FROM accepted_turns WHERE owner_id = ?1 AND asset_id = ?2)",
+            [(owner, *_turn_key(item), 1, stamp) for item in items],
         )
         outdated = {_turn_key(item) for item in stale}
         records = [
             _taken_back(key[0], key[1], client, True) for key in before if key[:2] not in wanted and key not in outdated
         ]
-        added = {(str(row[0]), int(row[1]), str(row[2])) for row in conn.execute(held).fetchall()} - set(before)
+        added = {(str(row[0]), int(row[1]), str(row[2])) for row in conn.execute(held, (owner,)).fetchall()} - set(
+            before
+        )
         for item in items:
-            if conn.execute(f"SELECT 1 FROM accepted_turns WHERE {_TURN_MATCH}", _turn_key(item)).fetchone() is None:
+            if (
+                conn.execute(f"SELECT 1 FROM accepted_turns WHERE {_TURN_MATCH}", (owner, *_turn_key(item))).fetchone()
+                is None
+            ):
                 continue
-            last = _last_answer(conn, item.asset_id)
+            last = _last_answer(conn, owner, item.asset_id)
             stands = last is not None and (last[0], last[2], last[3]) == ("accept", item.turn, item.edits_fingerprint)
             if _turn_key(item) in added or not stands:
-                records.append(_accepted(conn, item, client, seen, True))
-        record_decisions(conn, records)
+                records.append(_accepted(conn, owner, item, client, seen, True))
+        record_decisions(conn, owner, records)
 
 
-def remove_turns(config_dir: Path, asset_ids: Sequence[str], client: Client = "script") -> int:
+def remove_turns(user: UserState, asset_ids: Sequence[str], client: Client = "script") -> int:
     """Delete the accepted turn of each asset, record each as taken back, and return how many had one."""
-    with _writing(config_dir) as conn:
+    owner = user.owner_id
+    with _writing(user.config_dir) as conn:
         removed = conn.execute(
-            "DELETE FROM accepted_turns WHERE asset_id IN (SELECT value FROM json_each(?)) "
+            "DELETE FROM accepted_turns WHERE owner_id = ? AND asset_id IN (SELECT value FROM json_each(?)) "
             "RETURNING id, asset_id, turn",
-            (json.dumps(list(asset_ids)),),
+            (owner, json.dumps(list(asset_ids))),
         ).fetchall()
         bulk = len(set(asset_ids)) > 1
-        record_decisions(conn, [_taken_back(str(row[1]), int(row[2]), client, bulk) for row in sorted(removed)])
+        record_decisions(conn, owner, [_taken_back(str(row[1]), int(row[2]), client, bulk) for row in sorted(removed)])
         return len(removed)
 
 
-def drop_turns(config_dir: Path, turns: Sequence[AcceptedTurn]) -> None:
+def drop_turns(user: UserState, turns: Sequence[AcceptedTurn]) -> None:
     """Delete each turn as it was read, so one accepted since, the same turn again included, stays."""
-    with closing(open_state(config_dir)) as conn, conn:
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn, conn:
         conn.executemany(
-            "DELETE FROM accepted_turns WHERE id = ? AND acceptances = ?",
-            [(turn.id, turn.acceptances) for turn in turns],
+            "DELETE FROM accepted_turns WHERE owner_id = ? AND id = ? AND acceptances = ?",
+            [(owner, turn.id, turn.acceptances) for turn in turns],
         )
 
 
-def spend_turn(conn: sqlite3.Connection, item: TurnItem) -> None:
+def spend_turn(conn: sqlite3.Connection, owner_id: str, item: TurnItem) -> None:
     """Delete the accepted turn an apply has landed, in the transaction that records its outcome.
 
     Another turn accepted for the asset meanwhile is not the one applied, so it stays for the next read to judge.
     """
-    conn.execute(f"DELETE FROM accepted_turns WHERE {_TURN_MATCH}", _turn_key(item))
+    conn.execute(f"DELETE FROM accepted_turns WHERE {_TURN_MATCH}", (owner_id, *_turn_key(item)))
 
 
 DETECTION_JOB = "refresh-faces"
@@ -1765,20 +2036,23 @@ def _outcome_record(
     return Decision("turn", action, detail, mode=mode or None, run_id=run_id)
 
 
-def journal_change(config_dir: Path, change: NewChange, *, clear_proposal: bool) -> int:
+def journal_change(user: UserState, change: NewChange, *, clear_proposal: bool) -> int:
     """Journal a change and, where asked, clear its suspect's proposal, in one transaction; return the change's id.
 
     A live change clears the proposal, since a turn is relative to the edits it was proposed against.
     A dry run clears nothing, and its `simulated` outcome is final, so it is recorded here.
     """
-    with closing(open_state(config_dir)) as conn:
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
         _begin(conn)
         try:
             cursor = conn.execute(
-                "INSERT INTO asset_edit_changes (run_id, created_at, asset_id, mode, before_json, after_json, "
+                "INSERT INTO asset_edit_changes "
+                "(owner_id, run_id, created_at, asset_id, mode, before_json, after_json, "
                 "baseline_sha256, ready_at, face_ids_json, outcome, detail, undo_of) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, NULL, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, NULL, ?)",
                 (
+                    owner,
                     change.run_id,
                     now(),
                     change.asset_id,
@@ -1792,10 +2066,11 @@ def journal_change(config_dir: Path, change: NewChange, *, clear_proposal: bool)
                 ),
             )
             if clear_proposal:
-                _clear_proposal(conn, change.asset_id)
+                _clear_proposal(conn, owner, change.asset_id)
             if change.outcome == "simulated":
                 record_decisions(
                     conn,
+                    owner,
                     [
                         _outcome_record(
                             int(cursor.lastrowid or 0),
@@ -1816,13 +2091,13 @@ def journal_change(config_dir: Path, change: NewChange, *, clear_proposal: bool)
     return int(cursor.lastrowid or 0)
 
 
-def _clear_proposal(conn: sqlite3.Connection, asset_id: str) -> None:
+def _clear_proposal(conn: sqlite3.Connection, owner_id: str, asset_id: str) -> None:
     """Drop a suspect's proposed turn with its confidence and edit fingerprint, keeping the rest of its row."""
     conn.execute(
         "UPDATE orientation_suspects SET proposed_turn = NULL, confidence = NULL, proposal_fingerprint = NULL, "
         "detector_json = NULL, updated_at = ? "
-        "WHERE asset_id = ? AND (proposed_turn IS NOT NULL OR confidence IS NOT NULL)",
-        (now(), asset_id),
+        "WHERE owner_id = ? AND asset_id = ? AND (proposed_turn IS NOT NULL OR confidence IS NOT NULL)",
+        (now(), owner_id, asset_id),
     )
 
 
@@ -1833,44 +2108,54 @@ def _change_record(change: EditChange, outcome: str) -> Decision:
 
 
 def set_change_outcome(
-    config_dir: Path, change_id: int, outcome: str, detail: str | None, applied: TurnItem | None = None
+    user: UserState, change_id: int, outcome: str, detail: str | None, applied: TurnItem | None = None
 ) -> None:
     """Record a change's outcome in place, on the row step 5 journaled, which `change_mark`'s race guard relies on.
 
     `applied` is the accepted turn an apply sent, which is spent where the outcome is a landed one.
     An outcome that differs from the one the row held is recorded.
     """
-    with _writing(config_dir) as conn:
-        row = conn.execute(f"SELECT {_CHANGE_COLUMNS} FROM asset_edit_changes WHERE id = ?", (change_id,)).fetchone()
-        conn.execute("UPDATE asset_edit_changes SET outcome = ?, detail = ? WHERE id = ?", (outcome, detail, change_id))
+    owner = user.owner_id
+    with _writing(user.config_dir) as conn:
+        row = conn.execute(
+            f"SELECT {_CHANGE_COLUMNS} FROM asset_edit_changes WHERE owner_id = ? AND id = ?",
+            (owner, change_id),
+        ).fetchone()
+        conn.execute(
+            "UPDATE asset_edit_changes SET outcome = ?, detail = ? WHERE owner_id = ? AND id = ?",
+            (outcome, detail, owner, change_id),
+        )
         if row is not None and row[10] != outcome:
-            record_decisions(conn, [_change_record(_change(row), outcome)])
+            record_decisions(conn, owner, [_change_record(_change(row), outcome)])
         if applied is not None and outcome in LANDED_OUTCOMES:
-            spend_turn(conn, applied)
+            spend_turn(conn, owner, applied)
 
 
-def set_ready(config_dir: Path, change_id: int, *, expired: bool = False) -> tuple[str, bool]:
+def set_ready(user: UserState, change_id: int, *, expired: bool = False) -> tuple[str, bool]:
     """Record that a change is ready, once, and answer its `ready_at` and whether it expired.
 
     `ready_at` never moves after it is first set, so a second reader gets the first one's answer.
     An expired change also gains `REDRAW_EXPIRED` in its detail, after any detail its outcome recorded.
     """
+    owner = user.owner_id
     stamp = now()
-    with closing(open_state(config_dir)) as conn, conn:
+    with closing(open_state(user.config_dir)) as conn, conn:
         conn.execute(
             "UPDATE asset_edit_changes SET ready_at = ?, "
             "detail = CASE WHEN ? THEN coalesce(detail || '; ', '') || ? ELSE detail END "
-            "WHERE id = ? AND ready_at IS NULL",
-            (stamp, expired, REDRAW_EXPIRED, change_id),
+            "WHERE owner_id = ? AND id = ? AND ready_at IS NULL",
+            (stamp, expired, REDRAW_EXPIRED, owner, change_id),
         )
-        row = conn.execute("SELECT ready_at, detail FROM asset_edit_changes WHERE id = ?", (change_id,)).fetchone()
+        row = conn.execute(
+            "SELECT ready_at, detail FROM asset_edit_changes WHERE owner_id = ? AND id = ?", (owner, change_id)
+        ).fetchone()
     if row is None or row[0] is None:
         return stamp, expired
     return str(row[0]), REDRAW_EXPIRED in (row[1] or "")
 
 
 def asset_changes(
-    config_dir: Path, asset_ids: Collection[str] | None = None, outcomes: tuple[str, ...] = LANDED_OUTCOMES
+    user: UserState, asset_ids: Collection[str] | None = None, outcomes: tuple[str, ...] = LANDED_OUTCOMES
 ) -> dict[str, list[EditChange]]:
     """Each asset's changes whose outcome is in `outcomes`, applies and undos together, newest first.
 
@@ -1878,16 +2163,17 @@ def asset_changes(
     By default it reads the landed changes, whose outcome is one of `LANDED_OUTCOMES`, since each may have reached
     Immich.
     """
+    owner = user.owner_id
     if asset_ids is not None and not asset_ids:
         return {}
     marks = ", ".join("?" for _ in outcomes)
-    query = f"SELECT {_CHANGE_COLUMNS} FROM asset_edit_changes WHERE outcome IN ({marks})"
-    params: tuple[str, ...] = outcomes
+    query = f"SELECT {_CHANGE_COLUMNS} FROM asset_edit_changes WHERE owner_id = ? AND outcome IN ({marks})"
+    params: tuple[str, ...] = (owner, *outcomes)
     if asset_ids is not None:
         # One JSON parameter, so a listing of any size stays under SQLite's limit on bound variables.
         query += " AND asset_id IN (SELECT value FROM json_each(?))"
-        params = (*outcomes, json.dumps(sorted(set(asset_ids))))
-    with closing(open_state(config_dir)) as conn:
+        params = (*params, json.dumps(sorted(set(asset_ids))))
+    with closing(open_state(user.config_dir)) as conn:
         rows = conn.execute(f"{query} ORDER BY id DESC", params).fetchall()
     found: dict[str, list[EditChange]] = {}
     for row in rows:
@@ -1896,49 +2182,56 @@ def asset_changes(
     return found
 
 
-def list_changes(config_dir: Path, asset_id: str | None, limit: int) -> list[EditChange]:
+def list_changes(user: UserState, asset_id: str | None, limit: int) -> list[EditChange]:
     """The journal's changes newest first, of one asset or of every asset."""
-    with closing(open_state(config_dir)) as conn:
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
         if asset_id is None:
             rows = conn.execute(
-                f"SELECT {_CHANGE_COLUMNS} FROM asset_edit_changes ORDER BY id DESC LIMIT ?", (limit,)
+                f"SELECT {_CHANGE_COLUMNS} FROM asset_edit_changes WHERE owner_id = ? ORDER BY id DESC LIMIT ?",
+                (owner, limit),
             ).fetchall()
         else:
             rows = conn.execute(
-                f"SELECT {_CHANGE_COLUMNS} FROM asset_edit_changes WHERE asset_id = ? ORDER BY id DESC LIMIT ?",
-                (asset_id, limit),
+                f"SELECT {_CHANGE_COLUMNS} FROM asset_edit_changes WHERE owner_id = ? AND asset_id = ? "
+                "ORDER BY id DESC LIMIT ?",
+                (owner, asset_id, limit),
             ).fetchall()
     return [_change(row) for row in rows]
 
 
-def interrupt_sent_changes(conn: sqlite3.Connection, journal_id: int) -> dict[str, tuple[int, str | None, str | None]]:
+def interrupt_sent_changes(
+    conn: sqlite3.Connection, owner_id: str, journal_id: int
+) -> dict[str, tuple[int, str | None, str | None]]:
     """Set each change a run left `sent` to `interrupted`, in the startup sweep's transaction.
 
     Answer each change the run journaled, by its asset, as its id, outcome, and detail after that update.
     """
     closed = conn.execute(
-        "UPDATE asset_edit_changes SET outcome = 'interrupted' WHERE run_id = ? AND outcome = 'sent' "
+        "UPDATE asset_edit_changes SET outcome = 'interrupted' WHERE owner_id = ? AND run_id = ? AND outcome = 'sent' "
         f"RETURNING {_CHANGE_COLUMNS}",
-        (journal_id,),
+        (owner_id, journal_id),
     ).fetchall()
-    record_decisions(conn, [_change_record(_change(row), "interrupted") for row in sorted(closed)])
+    record_decisions(conn, owner_id, [_change_record(_change(row), "interrupted") for row in sorted(closed)])
     rows = conn.execute(
-        "SELECT asset_id, id, outcome, detail FROM asset_edit_changes WHERE run_id = ? ORDER BY id", (journal_id,)
+        "SELECT asset_id, id, outcome, detail FROM asset_edit_changes WHERE owner_id = ? AND run_id = ? ORDER BY id",
+        (owner_id, journal_id),
     ).fetchall()
     return {str(asset_id): (int(change_id), outcome, detail) for asset_id, change_id, outcome, detail in rows}
 
 
-def open_detection_requests(config_dir: Path, asset_id: str, since: str | None) -> list[str]:
+def open_detection_requests(user: UserState, asset_id: str, since: str | None) -> list[str]:
     """The creation times of the face detection requests for the asset still open, journaled at or after `since`.
 
     A request is open while its outcome is `pending`, `sent`, or `unknown`, and `since` None takes every one.
     """
+    owner = user.owner_id
     outcomes = ", ".join("?" for _ in DETECTION_OPEN_OUTCOMES)
-    with closing(open_state(config_dir)) as conn:
+    with closing(open_state(user.config_dir)) as conn:
         rows = conn.execute(
-            f"SELECT created_at, asset_ids_json FROM immich_job_requests WHERE name = ? "
+            f"SELECT created_at, asset_ids_json FROM immich_job_requests WHERE owner_id = ? AND name = ? "
             f"AND outcome IN ({outcomes}) AND created_at >= ? ORDER BY id",
-            (DETECTION_JOB, *DETECTION_OPEN_OUTCOMES, since or ""),
+            (owner, DETECTION_JOB, *DETECTION_OPEN_OUTCOMES, since or ""),
         ).fetchall()
     return [str(created) for created, ids_json in rows if asset_id in json.loads(ids_json or "[]")]
 
@@ -1977,32 +2270,38 @@ def _job_request(row: tuple[Any, ...]) -> JobRequest:
 
 
 def journal_job_request(
-    config_dir: Path, name: str, asset_ids: list[str], mode: str, version: str | None, outcome: str
+    user: UserState, name: str, asset_ids: list[str], mode: str, version: str | None, outcome: str
 ) -> int:
     """Journal one asset job request with its outcome so far, `pending` for one about to be sent; return its id."""
-    with closing(open_state(config_dir)) as conn, conn:
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn, conn:
         cursor = conn.execute(
-            "INSERT INTO immich_job_requests (created_at, name, asset_ids_json, mode, immich_version, outcome, detail) "
-            "VALUES (?, ?, ?, ?, ?, ?, NULL)",
-            (now(), name, json.dumps(asset_ids), mode, version, outcome),
+            "INSERT INTO immich_job_requests "
+            "(owner_id, created_at, name, asset_ids_json, mode, immich_version, outcome, detail) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, NULL)",
+            (owner, now(), name, json.dumps(asset_ids), mode, version, outcome),
         )
         return int(cursor.lastrowid or 0)
 
 
-def set_job_request_outcome(config_dir: Path, request_id: int, outcome: str, detail: str | None) -> None:
+def set_job_request_outcome(user: UserState, request_id: int, outcome: str, detail: str | None) -> None:
     """Record a journaled job request's outcome once Immich answered it, or did not."""
-    with closing(open_state(config_dir)) as conn, conn:
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn, conn:
         conn.execute(
-            "UPDATE immich_job_requests SET outcome = ?, detail = ? WHERE id = ?", (outcome, detail, request_id)
+            "UPDATE immich_job_requests SET outcome = ?, detail = ? WHERE owner_id = ? AND id = ?",
+            (outcome, detail, owner, request_id),
         )
 
 
-def job_requests(config_dir: Path, request_ids: Collection[int]) -> list[JobRequest]:
+def job_requests(user: UserState, request_ids: Collection[int]) -> list[JobRequest]:
     """The given job requests, in the order they were journaled."""
-    with closing(open_state(config_dir)) as conn:
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
         rows = conn.execute(
-            f"SELECT {_JOB_COLUMNS} FROM immich_job_requests WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",
-            (json.dumps(sorted(set(request_ids))),),
+            f"SELECT {_JOB_COLUMNS} FROM immich_job_requests "
+            "WHERE owner_id = ? AND id IN (SELECT value FROM json_each(?)) ORDER BY id",
+            (owner, json.dumps(sorted(set(request_ids)))),
         ).fetchall()
     return [_job_request(row) for row in rows]
 
@@ -2022,18 +2321,20 @@ def unknown_pending_job_requests(config_dir: Path) -> int:
         return cursor.rowcount
 
 
-def last_detection_request(config_dir: Path) -> str | None:
+def last_detection_request(user: UserState) -> str | None:
     """The creation time of the newest face detection request that may have reached Immich, or None."""
+    owner = user.owner_id
     outcomes = ", ".join("?" for _ in DETECTION_OPEN_OUTCOMES)
-    with closing(open_state(config_dir)) as conn:
+    with closing(open_state(user.config_dir)) as conn:
         row = conn.execute(
-            f"SELECT max(created_at) FROM immich_job_requests WHERE name = ? AND outcome IN ({outcomes})",
-            (DETECTION_JOB, *DETECTION_OPEN_OUTCOMES),
+            f"SELECT max(created_at) FROM immich_job_requests "
+            f"WHERE owner_id = ? AND name = ? AND outcome IN ({outcomes})",
+            (owner, DETECTION_JOB, *DETECTION_OPEN_OUTCOMES),
         ).fetchone()
     return None if row is None or row[0] is None else str(row[0])
 
 
-_CONFIRMATION = "person_id = ? AND face_id = ?"
+_CONFIRMATION = "owner_id = ? AND person_id = ? AND face_id = ?"
 
 
 def pair_detail(anchor_id: str, kind: str, candidate_id: str) -> dict[str, Any]:
@@ -2042,22 +2343,25 @@ def pair_detail(anchor_id: str, kind: str, candidate_id: str) -> dict[str, Any]:
 
 
 _DISMISSED_PAIR = (
-    "candidate_kind = ?1 AND ((anchor_person_id = ?2 AND candidate_id = ?3) OR "
+    "owner_id = ?4 AND candidate_kind = ?1 AND ((anchor_person_id = ?2 AND candidate_id = ?3) OR "
     "(?1 = 'person' AND anchor_person_id = ?3 AND candidate_id = ?2))"
 )
 """The stored rows of one pair. A person pair holds both ways, so it matches in either orientation."""
 _RECORDED_PAIR = (
-    "kind = 'person' AND json_extract(detail_json, '$.candidate_id') IN (?2, ?3) "
+    "+owner_id = ?4 AND kind = 'person' AND json_extract(detail_json, '$.candidate_id') IN (?2, ?3) "
     "AND json_extract(detail_json, '$.candidate_kind') = ?1 "
     "AND (json_extract(detail_json, '$.anchor_id') = ?2 AND json_extract(detail_json, '$.candidate_id') = ?3 OR "
     "?1 = 'person' AND json_extract(detail_json, '$.anchor_id') = ?3 "
     "AND json_extract(detail_json, '$.candidate_id') = ?2)"
 )
-"""The records of one pair, matched the same way as its stored rows."""
+"""The records of one pair, matched the same way as its stored rows.
+
+The `+` keeps the owner's index off, which would walk every record the owner has.
+"""
 
 
 def add_dismissal(
-    config_dir: Path,
+    user: UserState,
     anchor_id: str,
     kind: str,
     candidate_id: str,
@@ -2068,25 +2372,27 @@ def add_dismissal(
 
     It is recorded with what was proposed, unless the pair is stored either way and that is still its last answer.
     """
-    pair = (kind, anchor_id, candidate_id)
-    with _writing(config_dir) as conn:
+    owner = user.owner_id
+    pair = (kind, anchor_id, candidate_id, owner)
+    with _writing(user.config_dir) as conn:
         stored = conn.execute(f"SELECT 1 FROM dismissals WHERE {_DISMISSED_PAIR}", pair).fetchone()
         last = conn.execute(
             f"SELECT action FROM decisions WHERE {_RECORDED_PAIR} ORDER BY id DESC LIMIT 1", pair
         ).fetchone()
         conn.execute(
-            "INSERT OR IGNORE INTO dismissals (created_at, anchor_person_id, candidate_kind, candidate_id) "
-            "VALUES (?, ?, ?, ?)",
-            (now(), anchor_id, kind, candidate_id),
+            "INSERT OR IGNORE INTO dismissals (owner_id, created_at, anchor_person_id, candidate_kind, candidate_id) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (owner, now(), anchor_id, kind, candidate_id),
         )
         if stored is None or last != ("not_same",):
             detail = {**pair_detail(anchor_id, kind, candidate_id), "proposed": proposed}
-            record_decisions(conn, [Decision("person", "not_same", detail, client, bulk=False)])
+            record_decisions(conn, owner, [Decision("person", "not_same", detail, client, bulk=False)])
 
 
-def _delete_dismissals(config_dir: Path, where: str, parameters: tuple[str, ...], client: Client, *, bulk: bool) -> int:
+def _delete_dismissals(user: UserState, where: str, parameters: tuple[str, ...], client: Client, *, bulk: bool) -> int:
     """Delete the matching pairs, record each as taken back, once where it is stored both ways, and count the rows."""
-    with _writing(config_dir) as conn:
+    owner = user.owner_id
+    with _writing(user.config_dir) as conn:
         rows = conn.execute(
             f"DELETE FROM dismissals WHERE {where} RETURNING id, anchor_person_id, candidate_kind, candidate_id",
             parameters,
@@ -2096,98 +2402,110 @@ def _delete_dismissals(config_dir: Path, where: str, parameters: tuple[str, ...]
             sides = sorted((anchor_id, candidate_id)) if kind == "person" else (anchor_id, candidate_id)
             detail = pair_detail(anchor_id, kind, candidate_id)
             records.setdefault((kind, *sides), Decision("person", "take_back", detail, client, bulk))
-        record_decisions(conn, list(records.values()))
+        record_decisions(conn, owner, list(records.values()))
         return len(rows)
 
 
-def clear_dismissal(config_dir: Path, anchor_id: str, kind: str, candidate_id: str, client: Client = "script") -> int:
+def clear_dismissal(user: UserState, anchor_id: str, kind: str, candidate_id: str, client: Client = "script") -> int:
     """Delete one pair the user takes back, record that, and return how many rows went.
 
     A person pair holds both ways, so it is deleted in both orientations.
     """
-    return _delete_dismissals(config_dir, _DISMISSED_PAIR, (kind, anchor_id, candidate_id), client, bulk=False)
+    return _delete_dismissals(user, _DISMISSED_PAIR, (kind, anchor_id, candidate_id, user.owner_id), client, bulk=False)
 
 
-def clear_dismissals(config_dir: Path, anchor_id: str, client: Client = "script") -> int:
+def clear_dismissals(user: UserState, anchor_id: str, client: Client = "script") -> int:
     """Delete every pair that hides something under an anchor, the person pairs stored the other way round included.
 
     The user asked for all of them at once, so each is recorded as taken back, in bulk.
     """
-    where = "anchor_person_id = ?1 OR (candidate_kind = 'person' AND candidate_id = ?1)"
-    return _delete_dismissals(config_dir, where, (anchor_id,), client, bulk=True)
+    where = "owner_id = ?2 AND (anchor_person_id = ?1 OR (candidate_kind = 'person' AND candidate_id = ?1))"
+    return _delete_dismissals(user, where, (anchor_id, user.owner_id), client, bulk=True)
 
 
-def dismissed_for(config_dir: Path, anchor_id: str) -> list[tuple[str, str]]:
+def dismissed_for(user: UserState, anchor_id: str) -> list[tuple[str, str]]:
     """Return the (kind, id) of every candidate hidden under an anchor, people before faces, each in id order.
 
     A person pair stored under another anchor hides that anchor here too.
     A pair whose person or face no longer exists is returned like any other, and a read never deletes one.
     """
-    with closing(open_state(config_dir)) as conn:
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
         rows = conn.execute(
-            "SELECT candidate_kind, candidate_id FROM dismissals WHERE anchor_person_id = ? "
+            "SELECT candidate_kind, candidate_id FROM dismissals WHERE owner_id = ?1 AND anchor_person_id = ?2 "
             "UNION SELECT 'person', anchor_person_id FROM dismissals "
-            "WHERE candidate_kind = 'person' AND candidate_id = ? "
+            "WHERE owner_id = ?1 AND candidate_kind = 'person' AND candidate_id = ?2 "
             "ORDER BY 1 DESC, 2",
-            (anchor_id, anchor_id),
+            (owner, anchor_id),
         ).fetchall()
     return [(str(kind), str(candidate_id)) for kind, candidate_id in rows]
 
 
 def add_confirmations(
-    config_dir: Path, person_id: str, proposed: Mapping[str, Mapping[str, Any]], client: Client = "script"
+    user: UserState, person_id: str, proposed: Mapping[str, Mapping[str, Any]], client: Client = "script"
 ) -> None:
     """Store that each face of `proposed`, by face id, is the person; one already stored stays as it is.
 
     Each is recorded with what was shown, unless it is stored and that is still the pair's last answer.
     """
-    with _writing(config_dir) as conn:
+    owner = user.owner_id
+    with _writing(user.config_dir) as conn:
         records: list[Decision] = []
         for face_id, shown in proposed.items():
-            pair = ("face", person_id, face_id)
-            stored = conn.execute(f"SELECT 1 FROM confirmations WHERE {_CONFIRMATION}", (person_id, face_id)).fetchone()
+            pair = ("face", person_id, face_id, owner)
+            stored = conn.execute(
+                f"SELECT 1 FROM confirmations WHERE {_CONFIRMATION}", (owner, person_id, face_id)
+            ).fetchone()
             last = conn.execute(
                 f"SELECT action FROM decisions WHERE {_RECORDED_PAIR} ORDER BY id DESC LIMIT 1", pair
             ).fetchone()
             conn.execute(
-                "INSERT OR IGNORE INTO confirmations (person_id, face_id, created_at) VALUES (?, ?, ?)",
-                (person_id, face_id, now()),
+                "INSERT OR IGNORE INTO confirmations (owner_id, person_id, face_id, created_at) VALUES (?, ?, ?, ?)",
+                (owner, person_id, face_id, now()),
             )
             if stored is None or last != ("confirm",):
                 detail = {**pair_detail(person_id, "face", face_id), "proposed": shown}
                 records.append(Decision("person", "confirm", detail, client, bulk=len(proposed) > 1))
-        record_decisions(conn, records)
+        record_decisions(conn, owner, records)
 
 
-def clear_confirmations(config_dir: Path, person_id: str, face_ids: Sequence[str], client: Client = "script") -> int:
+def clear_confirmations(user: UserState, person_id: str, face_ids: Sequence[str], client: Client = "script") -> int:
     """Take back the stored answer of each face, record each one taken back, and return how many there were."""
+    owner = user.owner_id
     wanted = list(dict.fromkeys(face_ids))
-    with _writing(config_dir) as conn:
+    with _writing(user.config_dir) as conn:
         records = [
             Decision("person", "unconfirm", pair_detail(person_id, "face", face_id), client, bulk=len(wanted) > 1)
             for face_id in wanted
-            if conn.execute(f"DELETE FROM confirmations WHERE {_CONFIRMATION}", (person_id, face_id)).rowcount
+            if conn.execute(f"DELETE FROM confirmations WHERE {_CONFIRMATION}", (owner, person_id, face_id)).rowcount
         ]
-        record_decisions(conn, records)
+        record_decisions(conn, owner, records)
         return len(records)
 
 
-def confirmed_faces(config_dir: Path, person_id: str) -> set[str]:
+def confirmed_faces(user: UserState, person_id: str) -> set[str]:
     """The faces stored as being the person, those since moved away or gone included."""
-    with closing(open_state(config_dir)) as conn:
-        rows = conn.execute("SELECT face_id FROM confirmations WHERE person_id = ?", (person_id,)).fetchall()
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
+        rows = conn.execute(
+            "SELECT face_id FROM confirmations WHERE owner_id = ? AND person_id = ?", (owner, person_id)
+        ).fetchall()
     return {str(row[0]) for row in rows}
 
 
-def unpair(config_dir: Path, asset_ids: list[str]) -> list[str]:
+def unpair(user: UserState, asset_ids: list[str]) -> list[str]:
     """Clear the pair link on both rows of each given asset's pair, and return the given ids that had one, in order.
 
     A turn the duplicate scan proposed goes with the link.
     It was the turn that made the copy match its partner, which a fix to the partner has changed since.
     """
+    owner = user.owner_id
     stamp = now()
-    with closing(open_state(config_dir)) as conn, conn:
-        rows = conn.execute("SELECT asset_id, pair_asset_id FROM orientation_suspects WHERE pair_asset_id IS NOT NULL")
+    with closing(open_state(user.config_dir)) as conn, conn:
+        rows = conn.execute(
+            "SELECT asset_id, pair_asset_id FROM orientation_suspects WHERE owner_id = ? AND pair_asset_id IS NOT NULL",
+            (owner,),
+        )
         linked = {str(asset) for row in rows for asset in row}
         changed = [asset_id for asset_id in asset_ids if asset_id in linked]
         for asset_id in changed:
@@ -2195,8 +2513,8 @@ def unpair(config_dir: Path, asset_ids: list[str]) -> list[str]:
                 "UPDATE orientation_suspects SET pair_asset_id = NULL, updated_at = ?, "
                 "proposed_turn = CASE source WHEN 'duplicates' THEN NULL ELSE proposed_turn END, "
                 "confidence = CASE source WHEN 'duplicates' THEN NULL ELSE confidence END "
-                "WHERE pair_asset_id IS NOT NULL AND (asset_id = ? OR pair_asset_id = ?)",
-                (stamp, asset_id, asset_id),
+                "WHERE owner_id = ? AND pair_asset_id IS NOT NULL AND (asset_id = ? OR pair_asset_id = ?)",
+                (stamp, owner, asset_id, asset_id),
             )
     return changed
 
@@ -2221,26 +2539,31 @@ _CLASSIFIER_COLUMNS = (
 )
 
 
-def clip_classifier(config_dir: Path, model_name: str, immich_version: str) -> ClipClassifier | None:
+def clip_classifier(user: UserState, model_name: str, immich_version: str) -> ClipClassifier | None:
     """The newest classifier stored for the model and server version, or None where there is none."""
-    with closing(open_state(config_dir)) as conn:
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
         row = conn.execute(
-            f"SELECT {_CLASSIFIER_COLUMNS} FROM clip_classifiers WHERE model_name = ? AND immich_version = ? "
+            f"SELECT {_CLASSIFIER_COLUMNS} FROM clip_classifiers "
+            "WHERE owner_id = ? AND model_name = ? AND immich_version = ? "
             "ORDER BY id DESC LIMIT 1",
-            (model_name, immich_version),
+            (owner, model_name, immich_version),
         ).fetchone()
     return None if row is None else ClipClassifier(*row)
 
 
-def latest_clip_classifier(config_dir: Path) -> ClipClassifier | None:
+def latest_clip_classifier(user: UserState) -> ClipClassifier | None:
     """The most recently trained classifier of any key, which the idle document shows."""
-    with closing(open_state(config_dir)) as conn:
-        row = conn.execute(f"SELECT {_CLASSIFIER_COLUMNS} FROM clip_classifiers ORDER BY id DESC LIMIT 1").fetchone()
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
+        row = conn.execute(
+            f"SELECT {_CLASSIFIER_COLUMNS} FROM clip_classifiers WHERE owner_id = ? ORDER BY id DESC LIMIT 1", (owner,)
+        ).fetchone()
     return None if row is None else ClipClassifier(*row)
 
 
 def store_clip_classifier(
-    config_dir: Path,
+    user: UserState,
     model_name: str,
     immich_version: str,
     dimension: int,
@@ -2253,29 +2576,47 @@ def store_clip_classifier(
 
     The old one stays until this commits, so a failed retrain leaves it in place.
     """
-    with closing(open_state(config_dir)) as conn, conn:
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn, conn:
         columns = _CLASSIFIER_COLUMNS.removeprefix("id, ")
         cursor = conn.execute(
-            f"INSERT INTO clip_classifiers ({columns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (model_name, immich_version, dimension, weights, reference_json, sample_count, holdout_accuracy, now()),
+            f"INSERT INTO clip_classifiers (owner_id, {columns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                owner,
+                model_name,
+                immich_version,
+                dimension,
+                weights,
+                reference_json,
+                sample_count,
+                holdout_accuracy,
+                now(),
+            ),
         )
         stored = int(cursor.lastrowid or 0)
-        replaced = "SELECT id FROM clip_classifiers WHERE model_name = ? AND immich_version = ? AND id <> ?"
-        arguments = (model_name, immich_version, stored)
+        replaced = (
+            "SELECT id FROM clip_classifiers WHERE owner_id = ? AND model_name = ? AND immich_version = ? AND id <> ?"
+        )
+        arguments = (owner, model_name, immich_version, stored)
         conn.execute(f"DELETE FROM clip_checks WHERE classifier_id IN ({replaced})", arguments)
         conn.execute(f"DELETE FROM clip_classifiers WHERE id IN ({replaced})", arguments)
     return stored
 
 
-def clip_checked_ids(config_dir: Path, classifier_id: int) -> set[str]:
+def clip_checked_ids(user: UserState, classifier_id: int) -> set[str]:
     """The assets stage 2 already checked with the classifier."""
-    with closing(open_state(config_dir)) as conn:
-        rows = conn.execute("SELECT asset_id FROM clip_checks WHERE classifier_id = ?", (classifier_id,)).fetchall()
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
+        rows = conn.execute(
+            "SELECT asset_id FROM clip_checks "
+            "WHERE classifier_id = (SELECT id FROM clip_classifiers WHERE owner_id = ? AND id = ?)",
+            (owner, classifier_id),
+        ).fetchall()
     return {str(row[0]) for row in rows}
 
 
 def record_clip_check(
-    config_dir: Path,
+    user: UserState,
     classifier_id: int,
     asset_id: str,
     best_turn: int,
@@ -2290,19 +2631,20 @@ def record_clip_check(
     A proposal the queue's rules keep out gets no check row, so a later scan considers the asset again.
     So does an asset with a change journaled since the mark, a candidate with no proposal included.
     """
+    owner = user.owner_id
     stamp = now()
-    with closing(open_state(config_dir)) as conn:
+    with closing(open_state(user.config_dir)) as conn:
         _begin(conn)
         try:
             outcome: str | None = None
-            changed = _changed_since(conn, mark)
+            changed = _changed_since(conn, owner, mark)
             if proposal is not None:
-                outcome = _add_one(conn, proposal, fixed | changed, stamp)
+                outcome = _add_one(conn, owner, proposal, fixed | changed, stamp)
             if (proposal is None and asset_id not in changed) or (proposal is not None and outcome != "kept"):
                 conn.execute(
                     "INSERT OR REPLACE INTO clip_checks (asset_id, classifier_id, best_turn, confidence, checked_at) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (asset_id, classifier_id, best_turn, confidence, stamp),
+                    "SELECT ?, id, ?, ?, ? FROM clip_classifiers WHERE owner_id = ? AND id = ?",
+                    (asset_id, best_turn, confidence, stamp, owner, classifier_id),
                 )
             conn.execute("COMMIT")
         except BaseException:
@@ -2358,38 +2700,46 @@ def _pair_values(pair: DuplicatePair) -> tuple[Any, ...]:
     )
 
 
-def store_duplicate_pair(config_dir: Path, pair: DuplicatePair) -> None:
+def store_duplicate_pair(user: UserState, pair: DuplicatePair) -> None:
     """Add one judged pair, replacing a row of the same two assets."""
-    with closing(open_state(config_dir)) as conn, conn:
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn, conn:
         conn.execute(
-            f"INSERT OR REPLACE INTO duplicate_pairs ({_PAIR_COLUMNS}, scored_at) VALUES ({_PAIR_MARKS}, ?)",
-            (*_pair_values(pair), now()),
+            f"INSERT OR REPLACE INTO duplicate_pairs (owner_id, {_PAIR_COLUMNS}, scored_at) "
+            f"VALUES (?, {_PAIR_MARKS}, ?)",
+            (owner, *_pair_values(pair), now()),
         )
 
 
-def drop_stale_duplicate_pairs(config_dir: Path, engine_key: str) -> None:
+def drop_stale_duplicate_pairs(user: UserState, engine_key: str) -> None:
     """Remove every pair judged by other engines or versions, so their verdicts are never mixed with new ones."""
-    with closing(open_state(config_dir)) as conn, conn:
-        conn.execute("DELETE FROM duplicate_pairs WHERE engine_key <> ?", (engine_key,))
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn, conn:
+        conn.execute("DELETE FROM duplicate_pairs WHERE owner_id = ? AND engine_key <> ?", (owner, engine_key))
 
 
-def duplicate_pairs(config_dir: Path, engine_key: str) -> list[tuple[DuplicatePair, str | None]]:
+def duplicate_pairs(user: UserState, engine_key: str) -> list[tuple[DuplicatePair, str | None]]:
     """Every pair the given engines judged, with its answer, None while it waits."""
+    owner = user.owner_id
     columns = ", ".join(f"p.{column}" for column in _PAIR_COLUMNS.split(", "))
-    with closing(open_state(config_dir)) as conn:
+    with closing(open_state(user.config_dir)) as conn:
         rows = conn.execute(
             f"SELECT {columns}, a.answer FROM duplicate_pairs p "
-            "LEFT JOIN duplicate_answers a ON a.first = p.first AND a.second = p.second WHERE p.engine_key = ?",
-            (engine_key,),
+            "LEFT JOIN duplicate_answers a ON a.owner_id = p.owner_id AND a.first = p.first AND a.second = p.second "
+            "WHERE p.owner_id = ? AND p.engine_key = ?",
+            (owner, engine_key),
         ).fetchall()
     return [(_pair(row), row[10]) for row in rows]
 
 
-def known_duplicate_pairs(config_dir: Path) -> set[tuple[str, str]]:
+def known_duplicate_pairs(user: UserState) -> set[tuple[str, str]]:
     """Every pair that is queued or answered, a skipped one included."""
-    with closing(open_state(config_dir)) as conn:
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
         rows = conn.execute(
-            "SELECT first, second FROM duplicate_pairs UNION SELECT first, second FROM duplicate_answers"
+            "SELECT first, second FROM duplicate_pairs WHERE owner_id = ?1 "
+            "UNION SELECT first, second FROM duplicate_answers WHERE owner_id = ?1",
+            (owner,),
         ).fetchall()
     return {(str(row[0]), str(row[1])) for row in rows}
 
@@ -2418,7 +2768,7 @@ def _duplicate_record(
 
 
 def answer_duplicate_pair(
-    config_dir: Path,
+    user: UserState,
     first: str,
     second: str,
     answer: DuplicateChoice,
@@ -2431,13 +2781,15 @@ def answer_duplicate_pair(
     Such an answer showed the engines' verdicts, so the next one is not blind.
     An answer unlike the stored one is recorded, with `photos` identifying the two files.
     """
-    with closing(open_state(config_dir)) as conn:
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
         _begin(conn)
         try:
             row = None
             for table in ("duplicate_pairs", "duplicate_answers"):
                 row = conn.execute(
-                    f"SELECT {_PAIR_COLUMNS} FROM {table} WHERE first = ? AND second = ?", (first, second)
+                    f"SELECT {_PAIR_COLUMNS} FROM {table} WHERE owner_id = ? AND first = ? AND second = ?",
+                    (owner, first, second),
                 ).fetchone()
                 if row is not None:
                     break
@@ -2446,16 +2798,17 @@ def answer_duplicate_pair(
                 return None
             pair = _pair(row)
             held = conn.execute(
-                "SELECT answer, revised FROM duplicate_answers WHERE first = ? AND second = ?", (first, second)
+                "SELECT answer, revised FROM duplicate_answers WHERE owner_id = ? AND first = ? AND second = ?",
+                (owner, first, second),
             ).fetchone()
             revised = held is not None and bool(held[1] or (held[0] != "skip" and held[0] != answer))
             conn.execute(
-                f"INSERT OR REPLACE INTO duplicate_answers ({_PAIR_COLUMNS}, answer, answered_at, revised) "
-                f"VALUES ({_PAIR_MARKS}, ?, ?, ?)",
-                (*_pair_values(pair), answer, now(), revised),
+                f"INSERT OR REPLACE INTO duplicate_answers (owner_id, {_PAIR_COLUMNS}, answer, answered_at, revised) "
+                f"VALUES (?, {_PAIR_MARKS}, ?, ?, ?)",
+                (owner, *_pair_values(pair), answer, now(), revised),
             )
             if held is None or held[0] != answer:
-                record_decisions(conn, [_duplicate_record(pair, answer, client, photos or {}, not revised)])
+                record_decisions(conn, owner, [_duplicate_record(pair, answer, client, photos or {}, not revised)])
             conn.execute("COMMIT")
         except BaseException:
             conn.execute("ROLLBACK")
@@ -2463,32 +2816,37 @@ def answer_duplicate_pair(
     return pair
 
 
-def duplicate_answers(config_dir: Path) -> list[DuplicateAnswer]:
+def duplicate_answers(user: UserState) -> list[DuplicateAnswer]:
     """Every answer, by pair."""
-    with closing(open_state(config_dir)) as conn:
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
         rows = conn.execute(
-            f"SELECT {_PAIR_COLUMNS}, answer, revised FROM duplicate_answers ORDER BY first, second"
+            f"SELECT {_PAIR_COLUMNS}, answer, revised FROM duplicate_answers WHERE owner_id = ? ORDER BY first, second",
+            (owner,),
         ).fetchall()
     return [DuplicateAnswer(_pair(row), row[10], bool(row[11])) for row in rows]
 
 
-def is_duplicate_asset(config_dir: Path, asset_id: str) -> bool:
+def is_duplicate_asset(user: UserState, asset_id: str) -> bool:
     """Whether a queued or answered pair holds the asset."""
-    with closing(open_state(config_dir)) as conn:
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
         row = conn.execute(
-            "SELECT 1 FROM duplicate_pairs WHERE first = ?1 OR second = ?1 "
-            "UNION ALL SELECT 1 FROM duplicate_answers WHERE first = ?1 OR second = ?1 LIMIT 1",
-            (asset_id,),
+            "SELECT 1 FROM duplicate_pairs WHERE owner_id = ?2 AND (first = ?1 OR second = ?1) "
+            "UNION ALL SELECT 1 FROM duplicate_answers WHERE owner_id = ?2 AND (first = ?1 OR second = ?1) LIMIT 1",
+            (asset_id, owner),
         ).fetchone()
     return row is not None
 
 
-def take_duplicate_seed(config_dir: Path) -> int:
+def take_duplicate_seed(user: UserState) -> int:
     """The seed of this search, 0 the first time, and leave the next one for the search after it."""
-    with closing(open_state(config_dir)) as conn:
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
         row = conn.execute(
-            "INSERT INTO duplicate_seed (id, next_seed) VALUES (1, 1) "
-            "ON CONFLICT (id) DO UPDATE SET next_seed = next_seed + 1 RETURNING next_seed - 1"
+            "INSERT INTO duplicate_seed (owner_id, next_seed) VALUES (?, 1) "
+            "ON CONFLICT (owner_id) DO UPDATE SET next_seed = next_seed + 1 RETURNING next_seed - 1",
+            (owner,),
         ).fetchone()
         conn.commit()
     return int(row[0])

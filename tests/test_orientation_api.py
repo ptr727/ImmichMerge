@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from stub_immich import STUB_USER_ID, KeyRecord, Library, StubAsset, StubImmich, face_queues
-from support import KEY, make_env, run_end
+from support import KEY, make_env, run_end, user_state
 from synthetic import Corpus
 from synthetic_images import render_scene
 
@@ -21,7 +21,7 @@ from immich_merge.fingerprint import edits_fingerprint
 from immich_merge.immich_client import ImmichClient
 from immich_merge.immich_schema import DatabaseStatus
 from immich_merge.orientation import NOT_ADMITTED, PostgresSuspectReads
-from immich_merge.state import open_state
+from immich_merge.state import UserState, open_state
 from immich_merge.workbench import Workbench
 
 
@@ -134,7 +134,10 @@ def test_the_import_route_is_gone_and_the_import_source_still_lists(tmp_path: Pa
     client = make_client(tmp_path, make_stub())
     assert client.post("/api/orientation/import", json={"csv": "asset_id,turn,confidence\n"}).status_code in (404, 405)
     state.add_suspects(
-        tmp_path / "cfg", [state.Proposal(A, "import", None, 90, 0.5)], set(), state.change_mark(tmp_path / "cfg")
+        user_state(tmp_path / "cfg"),
+        [state.Proposal(A, "import", None, 90, 0.5)],
+        set(),
+        state.change_mark(user_state(tmp_path / "cfg")),
     )
     listed = client.get("/api/orientation/suspects", params={"source": "import"}).json()
     assert [row["asset_id"] for row in listed["suspects"]] == [A]
@@ -351,10 +354,10 @@ def test_a_turn_accepted_again_while_a_read_finds_it_out_of_date_is_kept(
     stub.assets[A].edits = [{"action": "rotate", "parameters": {"angle": 180}}]
     drop = state.drop_turns
 
-    def accepted_again_first(config_dir: Path, stale: list[state.AcceptedTurn]) -> None:
+    def accepted_again_first(user: UserState, stale: list[state.AcceptedTurn]) -> None:
         stub.assets[A].edits = []
         accept(client, A)
-        drop(config_dir, stale)
+        drop(user, stale)
 
     monkeypatch.setattr(state, "drop_turns", accepted_again_first)
     assert turns(client) == []
@@ -383,7 +386,7 @@ def test_the_apply_route_refuses_a_turn_another_browser_removed_and_a_landed_one
     assert client.get("/api/merges", params={"kind": "apply"}).json() == []
     done = finished(client, client.post("/api/orientation/apply", json={"items": body["items"][1:]}).json())
     assert done["outcome"] == "completed"
-    assert state.accepted_turns(tmp_path / "cfg") == []
+    assert state.accepted_turns(user_state(tmp_path / "cfg")) == []
 
 
 def test_an_apply_and_its_undo_run_through_the_routes_and_list_apart_from_merges(tmp_path: Path) -> None:
