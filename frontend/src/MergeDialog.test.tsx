@@ -30,6 +30,7 @@ const person: Candidate = {
   co_occurrence: 0,
   in_cap_distances: [0.3],
   known_companions: 0,
+  also_close_to: null,
 };
 
 const info: ConfirmInfo = {

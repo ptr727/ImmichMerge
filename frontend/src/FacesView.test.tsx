@@ -58,6 +58,7 @@ const candidate: Candidate = {
   co_occurrence: 0,
   in_cap_distances: [0.25],
   known_companions: 0,
+  also_close_to: null,
 };
 
 const moveRun = (patch: Partial<FaceMoveRun> = {}): FaceMoveRun => ({

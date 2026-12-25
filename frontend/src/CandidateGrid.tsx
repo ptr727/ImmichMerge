@@ -22,6 +22,9 @@ export function describeCandidate(candidate: Candidate, distance = true): string
   if (candidate.co_occurrence > 0) {
     parts.push(`warning: shares ${candidate.co_occurrence} ${candidate.co_occurrence === 1 ? "photo" : "photos"} with the anchor`);
   }
+  if (candidate.also_close_to !== null) {
+    parts.push(`warning: also close to ${candidate.also_close_to.name}, distance ${candidate.also_close_to.distance.toFixed(2)}`);
+  }
   return parts.join(", ");
 }
 

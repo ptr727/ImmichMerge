@@ -8,6 +8,7 @@ collect it. It runs on Linux and macOS. On Windows the `resource` module is abse
 import argparse
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -42,18 +43,24 @@ def main() -> int:
     parser.add_argument("--budget", type=float, default=DEFAULT_BUDGET)
     parser.add_argument("--max-exemplars", type=int, default=DEFAULT_MAX_EXEMPLARS)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--name-everyone", action="store_true", help="name every person, the most the warning compares")
     args = parser.parse_args()
 
     started = time.perf_counter()
     corpus = synthetic.large(args.seed)
     print(f"generate corpus: {time.perf_counter() - started:.1f} s")
-    source = FixtureSource(corpus.faces, corpus.assignments)
+    assignments = corpus.assignments
+    if args.name_everyone:
+        people = [replace(person, name=person.name or person.id) for person in assignments.people]
+        assignments = replace(assignments, people=people)
+    source = FixtureSource(corpus.faces, assignments)
     started = time.perf_counter()
     store = FaceStore.from_source(source)
     load_seconds = time.perf_counter() - started
     print(
         f"store load: {load_seconds:.2f} s, {len(store.face_ids)} faces, {len(store.people)} people, "
-        f"{int((store.face_person < 0).sum())} loose, dimension {store.dimension}"
+        f"{int((store.face_person < 0).sum())} loose, dimension {store.dimension}, "
+        f"{sum(person.name is not None for person in store.people)} people named"
     )
     engine = CandidateEngine(store, budget=args.budget, max_exemplars=args.max_exemplars)
     columns = ("anchor faces", "method", "survivors", "candidates", "seconds", "target", "rss MB")

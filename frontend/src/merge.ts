@@ -202,13 +202,20 @@ export function listedWarning<K extends string>(key: K, text: string, labels: re
   return { key, text, items: labels.slice(0, SHOWN_ITEMS), more: Math.max(0, labels.length - SHOWN_ITEMS) };
 }
 
-export interface MergeWarning extends ListedWarning<"co-occurrence" | "named" | "hidden" | "out-of-view" | "no-face-update"> {
+export interface MergeWarning extends ListedWarning<"co-occurrence" | "close-to-other" | "named" | "hidden" | "out-of-view" | "no-face-update"> {
   count: number;
 }
 
-function warning(key: MergeWarning["key"], text: (count: number) => string, found: readonly Candidate[]): MergeWarning | null {
+const itemLabel = (candidate: Candidate): string => `${candidateLabel(candidate)} (${shortId(candidate.id)})`;
+
+function warning(
+  key: MergeWarning["key"],
+  text: (count: number) => string,
+  found: readonly Candidate[],
+  label: (candidate: Candidate) => string = itemLabel,
+): MergeWarning | null {
   if (found.length === 0) return null;
-  const labels = found.map((candidate) => `${candidateLabel(candidate)} (${shortId(candidate.id)})`);
+  const labels = found.map(label);
   return { ...listedWarning(key, text(found.length), labels), count: found.length };
 }
 
@@ -220,6 +227,12 @@ export function mergeWarnings(chosen: readonly Candidate[], hiddenSelected: read
       "co-occurrence",
       (count) => `${plural(count, "selected candidate shares", "selected candidates share")} a photo with the anchor, so they may be a different person.`,
       chosen.filter((candidate) => candidate.co_occurrence > 0),
+    ),
+    warning(
+      "close-to-other",
+      (count) => `${plural(count, "selected candidate is", "selected candidates are")} also close to another named person, so they may be that person.`,
+      chosen.filter((candidate) => candidate.also_close_to !== null),
+      (candidate) => `${itemLabel(candidate)}, also close to ${candidate.also_close_to?.name}`,
     ),
     warning(
       "named",

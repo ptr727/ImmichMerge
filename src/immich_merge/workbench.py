@@ -168,12 +168,23 @@ class MergeView:
 
 
 @dataclass(frozen=True)
+class ClosestOther:
+    """The nearest named person but the anchor and itself, with that person's nearest face."""
+
+    person_id: str
+    distance: float
+    face: FaceRow
+
+
+@dataclass(frozen=True)
 class ClosestFaces:
     """The closest pair of faces between a person or loose face and an anchor, and their distance."""
 
     distance: float
     face: FaceRow
     anchor_face: FaceRow
+    other: ClosestOther | None
+    """At any distance, and None with no other named person."""
 
 
 @dataclass(frozen=True)
@@ -683,11 +694,18 @@ class Workbench:
         """
         with self._lock:
             store, engine = self._ready()
+
+            def face(face_id: str) -> FaceRow:
+                return _face_row(store, face_id, store.face_index[face_id])
+
             return {
                 key: ClosestFaces(
                     match.distance,
-                    _face_row(store, match.face_id, store.face_index[match.face_id]),
-                    _face_row(store, match.anchor_face_id, store.face_index[match.anchor_face_id]),
+                    face(match.face_id),
+                    face(match.anchor_face_id),
+                    None
+                    if match.other is None
+                    else ClosestOther(match.other.person_id, match.other.distance, face(match.other.face_id)),
                 )
                 for key, match in engine.match(anchor_id, person_ids, face_ids).items()
             }

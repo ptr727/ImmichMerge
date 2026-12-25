@@ -22,6 +22,7 @@ Find and merge similar people in Immich using face-embedding distance.
   - Documents the HTTP API for scripts in `openapi.json`, with one full pass in the README. `GET /api/status` answers `api_version`, which rises when the API changes.
   - Adds a **This person's faces** view to the workbench. It ranks a person's faces by how unlike the rest each is, and stores the ones you confirm.
   - Moves wrong faces from that view to another person or to a new one, with undo. Undoing a merge leaves a face that a later move put on the same person.
+  - Warns when a merge candidate is nearly as close to another named person, or closer. The card, the inspector, and the confirmation say so, and a filter chip shows only those candidates.
   - Tested against Immich 4.0.0 and 4.0.1, on the PostgreSQL 19 and 14 images.
 
 - Version 0.2:

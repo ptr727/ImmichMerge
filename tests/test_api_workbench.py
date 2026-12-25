@@ -2,7 +2,7 @@ import asyncio
 import io
 import threading
 from collections.abc import Callable, Generator, Mapping, Sequence
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -176,10 +176,11 @@ def test_person_faces_default_and_near(tmp_path: Path, corpus: Corpus) -> None:
     assert client.get(f"/api/people/{person}/faces?limit=0").status_code == 422
 
 
-def test_candidates_match_the_engine(tmp_path: Path, corpus: Corpus) -> None:
+@pytest.mark.parametrize("identity", [0, 2])
+def test_candidates_match_the_engine(tmp_path: Path, corpus: Corpus, identity: int) -> None:
     stub = library_stub(corpus)
     client, _ = make_app(tmp_path, stub)
-    anchor = corpus.largest_person[0]
+    anchor = corpus.largest_person[identity]
     body = client.get("/api/candidates", params={"anchor": anchor, "cap": 0.4}).json()
     expected = CandidateEngine(FaceStore.from_source(stub.face_source())).search(anchor, 0.4)
     assert body["anchor_id"] == anchor
@@ -211,6 +212,7 @@ def test_candidates_match_the_engine(tmp_path: Path, corpus: Corpus) -> None:
             "co_occurrence": candidate.co_occurrence,
             "in_cap_distances": list(candidate.in_cap_distances),
             "known_companions": candidate.known_companions,
+            "also_close_to": None if candidate.also_close_to is None else asdict(candidate.also_close_to),
         }
 
 

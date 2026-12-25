@@ -1,7 +1,7 @@
-import { HiddenIcon, LooseIcon, WarnIcon } from "./icons";
+import { CloseToOtherIcon, HiddenIcon, LooseIcon, WarnIcon } from "./icons";
 import type { Candidate } from "./types";
 
-// The marks a candidate carries on its card and on the merge contact sheet: loose, hidden, and shares a photo with the anchor.
+// The marks a candidate carries on its card and on the merge contact sheet.
 export default function CandidateMarks({ candidate }: { candidate: Candidate }) {
   return (
     <span className="flex gap-1">
@@ -22,6 +22,14 @@ export default function CandidateMarks({ candidate }: { candidate: Candidate }) 
         >
           <WarnIcon />
           {candidate.co_occurrence}
+        </span>
+      )}
+      {candidate.also_close_to !== null && (
+        <span
+          title={`Also close to ${candidate.also_close_to.name}: ${candidate.also_close_to.distance.toFixed(2)}, against ${candidate.best_distance.toFixed(2)} to the anchor`}
+          className="rounded bg-black/75 p-0.5 text-sky-300"
+        >
+          <CloseToOtherIcon />
         </span>
       )}
     </span>

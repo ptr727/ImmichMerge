@@ -17,6 +17,13 @@ from numpy.typing import NDArray
 from immich_merge.face_store import LOOSE, FaceStore, PersonRecord
 
 IndexArray = NDArray[np.intp]
+FloatArray = NDArray[np.float64]
+
+CLOSE_MARGIN = 0.05
+"""A candidate warns when another named person is at most this much farther than the anchor, in cosine distance.
+
+Provisional. ARCHITECTURE.md section 5, Candidate Engine, holds its source.
+"""
 
 # Absorbs float32 rounding in the exemplar filter.
 # The distance slack is in Euclidean units.
@@ -39,6 +46,99 @@ def row_step(block_cells: int, width: int, dimension: int) -> int:
     return max(1, min(block_cells // width, block_cells // dimension))
 
 
+def _skip(sims: NDArray[np.float32], first: IndexArray, end: IndexArray) -> None:
+    """Set each row's columns from `first` to before `end` to -inf, one assignment per run of rows that share them."""
+    first = np.clip(first, 0, sims.shape[1])
+    end = np.clip(end, 0, sims.shape[1])
+    if not (end > first).any():
+        return
+    starts = np.flatnonzero(np.r_[True, (first[1:] != first[:-1]) | (end[1:] != end[:-1])])
+    stops = np.r_[starts[1:], first.size]
+    used = end[starts] > first[starts]
+    runs = (starts[used], stops[used], first[starts[used]], end[starts[used]])
+    for top, bottom, left, right in zip(*(cast(list[int], run.tolist()) for run in runs), strict=True):
+        sims[top:bottom, left:right] = -np.inf
+
+
+def nearest_faces(
+    embeddings: NDArray[np.float32],
+    rows: IndexArray,
+    targets: IndexArray,
+    *,
+    skip: tuple[IndexArray, IndexArray] | None = None,
+    block_cells: int = DEFAULT_BLOCK_CELLS,
+    target_block: int = DEFAULT_ANCHOR_BLOCK,
+) -> tuple[FloatArray, IndexArray]:
+    """The distance from each face of `rows` to the nearest face of `targets`, and its position in `targets`.
+
+    Both sides are gathered a block at a time, since each can be most of the library.
+    `skip` gives each row the positions in `targets`, from a first to before an end, that it never matches.
+    With no target to match, a distance is NaN and a position -1.
+    Rows are held a whole number of steps at a time, so how many are held does not change the shape of any product.
+    """
+    best = np.full(rows.size, -np.inf, dtype=np.float32)
+    position = np.full(rows.size, -1, dtype=np.intp)
+    if targets.size and rows.size:
+        width = min(targets.size, target_block)
+        step = row_step(block_cells, width, embeddings.shape[1])
+        held = step * max(1, block_cells // embeddings.shape[1] // step)
+        for low in range(0, rows.size, held):
+            faces = embeddings[rows[low : low + held]]
+            for first in range(0, targets.size, width):
+                others = embeddings[targets[first : first + width]].T
+                for start in range(0, faces.shape[0], step):
+                    sims = faces[start : start + step] @ others
+                    lines = slice(low + start, low + start + sims.shape[0])
+                    if skip is not None:
+                        _skip(sims, skip[0][lines] - first, skip[1][lines] - first)
+                    local = sims.argmax(axis=1)
+                    top = sims[np.arange(local.size), local]
+                    better = top > best[lines]
+                    best[lines][better] = top[better]
+                    position[lines][better] = local[better] + first
+    distance = np.maximum(0.0, 1.0 - best.astype(np.float64))
+    distance[position < 0] = np.nan
+    return distance, position
+
+
+def nearest_named_faces(
+    store: FaceStore,
+    rows: IndexArray,
+    excluded: Sequence[int],
+    *,
+    skip_own: bool = False,
+    block_cells: int = DEFAULT_BLOCK_CELLS,
+    target_block: int = DEFAULT_ANCHOR_BLOCK,
+) -> tuple[FloatArray, IndexArray]:
+    """For each face of `rows`, the nearest face of any named person but the `excluded` person rows.
+
+    With `skip_own` a face never matches a face of its own person either.
+    Returns its distance and its row in the store, hidden named people included. With no such face the distance
+    is NaN and the row -1. It reads the store, so the caller holds the lock that guards it.
+    With `skip_own` both sides go in person order, so each person's faces are one run that its own rows skip.
+    """
+    wanted = np.array([person.name is not None for person in store.people], dtype=np.bool_)
+    wanted[list(excluded)] = False
+    assigned = np.flatnonzero(store.face_person != LOOSE)
+    targets = assigned[wanted[store.face_person[assigned]]]
+    order: IndexArray = np.arange(rows.size, dtype=np.intp)
+    skip: tuple[IndexArray, IndexArray] | None = None
+    if skip_own:
+        targets = targets[np.argsort(store.face_person[targets], kind="stable")]
+        order = np.argsort(store.face_person[rows], kind="stable")
+        own = store.face_person[rows[order]]
+        theirs = store.face_person[targets]
+        skip = (np.searchsorted(theirs, own), np.searchsorted(theirs, own, side="right"))
+    nearest, position = nearest_faces(
+        store.embeddings, rows[order], targets, skip=skip, block_cells=block_cells, target_block=target_block
+    )
+    distance = np.empty(rows.size, dtype=np.float64)
+    distance[order] = nearest
+    found = np.full(rows.size, -1, dtype=np.intp)
+    found[order[position >= 0]] = targets[position[position >= 0]]
+    return distance, found
+
+
 class UnknownAnchorError(KeyError):
     """The anchor person id is not in the store."""
 
@@ -48,6 +148,17 @@ class FaceRef:
     id: str
     asset_id: str
     box: tuple[int, int, int, int]
+
+
+@dataclass(frozen=True)
+class OtherNamed:
+    """The nearest named person, other than the anchor, to a person or loose face, and that person's nearest face."""
+
+    person_id: str
+    name: str
+    is_hidden: bool
+    distance: float
+    face_id: str
 
 
 @dataclass(frozen=True)
@@ -68,6 +179,8 @@ class Candidate:
     in_cap_distances: tuple[float, ...]
     # Distinct named people, other than the anchor and the candidate, on any photo holding one of its faces.
     known_companions: int
+    also_close_to: OtherNamed | None
+    """Set only where that person is within CLOSE_MARGIN of the best distance, or closer than the anchor."""
 
     @property
     def id(self) -> str:
@@ -94,6 +207,8 @@ class Match:
     distance: float
     face_id: str
     anchor_face_id: str
+    other: OtherNamed | None
+    """The nearest named person but the anchor and itself, at any distance."""
 
 
 class CandidateEngine:
@@ -158,15 +273,16 @@ class CandidateEngine:
         if not anchor_rows.size or not rows.size:
             return {}
         people_count = len(store.people)
-        groups = np.concatenate([store.face_person[owned], people_count + np.arange(loose.size)])
+        groups = np.concatenate([store.face_person[owned], people_count + np.arange(loose.size)]).astype(np.intp)
         distance, matched = self._nearest(rows, anchor_rows)
+        others = self._other_named(anchor_row, rows, groups)
         order = np.lexsort((rows, distance, groups))
         present, first = np.unique(groups[order], return_index=True)
         found: dict[tuple[Literal["person", "face"], str], Match] = {}
         for group, best in zip(cast(list[int], present.tolist()), order[first].tolist(), strict=True):
             face_id = store.face_ids[int(rows[best])]
             anchor_face_id = store.face_ids[int(anchor_rows[matched[best]])]
-            match = Match(float(distance[best]), face_id, anchor_face_id)
+            match = Match(float(distance[best]), face_id, anchor_face_id, others.get(group))
             if group < people_count:
                 found["person", store.people[group].id] = match
             else:
@@ -282,6 +398,8 @@ class CandidateEngine:
         in_cap = np.bincount(groups, minlength=group_count)[present]
         co_occurrence = self._co_occurrence(anchor_rows, candidate_rows, group_of_face, present, group_count)[present]
         companions = self._known_companions(anchor_row, group_of_face, present, group_count)[present]
+        faces = np.flatnonzero(np.isin(group_of_face, present))
+        others = self._other_named(anchor_row, faces, group_of_face[faces])
         rounded = cast(list[float], np.round(distance.astype(np.float64), 4).tolist())
         ends = [*cast(list[int], first.tolist()[1:]), len(rounded)]
         people_count = len(store.people)
@@ -291,6 +409,9 @@ class CandidateEngine:
             face_asset = store.assets[int(store.face_asset[row])]
             box = store.boxes[row]
             person: PersonRecord | None = store.people[group] if group < people_count else None
+            other = others.get(group)
+            if other is not None and other.distance - float(distance[first[slot]]) > CLOSE_MARGIN:
+                other = None
             found.append(
                 Candidate(
                     kind="person" if person is not None else "face",
@@ -310,10 +431,37 @@ class CandidateEngine:
                     co_occurrence=int(co_occurrence[slot]),
                     in_cap_distances=tuple(rounded[int(first[slot]) : ends[slot]]),
                     known_companions=int(companions[slot]),
+                    also_close_to=other,
                 )
             )
         found.sort(key=lambda candidate: (candidate.best_distance, candidate.id))
         return tuple(found)
+
+    def _other_named(self, anchor_row: int, rows: IndexArray, groups: IndexArray) -> dict[int, OtherNamed]:
+        """Per group, the nearest face of a named person but the anchor and the group's own.
+
+        `groups` runs parallel to `rows`. A group with no such face has no entry.
+        A caller passes every face of a candidate, not only those in the cap, as a search from that person would.
+        """
+        store = self._store
+        distance, faces = nearest_named_faces(
+            store,
+            rows,
+            [anchor_row],
+            skip_own=True,
+            block_cells=self._block_cells,
+            target_block=self._anchor_block,
+        )
+        matched = np.flatnonzero(faces >= 0)
+        order = matched[np.lexsort((rows[matched], distance[matched], groups[matched]))]
+        present, first = np.unique(groups[order], return_index=True)
+        found: dict[int, OtherNamed] = {}
+        for group, best in zip(cast(list[int], present.tolist()), order[first].tolist(), strict=True):
+            face = int(faces[best])
+            person = store.people[int(store.face_person[face])]
+            name = cast(str, person.name)
+            found[group] = OtherNamed(person.id, name, person.is_hidden, float(distance[best]), store.face_ids[face])
+        return found
 
     def _groups(self) -> tuple[IndexArray, int]:
         """Candidate group per face: the person row, or a fresh group above the people for each loose face."""

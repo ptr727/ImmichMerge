@@ -511,8 +511,11 @@ A person pair is the same pair either way round.
 Clearing a pair stored both ways records one `take_back`.
 An id the merge does not attempt has no `merge` record, though it counts for `bulk`.
 
-The `proposed` of a merge or a dismissal is `{distance, model, default_distance_cap, found_by, face, anchor_face}`.
+The `proposed` of a merge or a dismissal is `{distance, model, default_distance_cap, found_by, face, anchor_face, other}`.
 `face` and `anchor_face` are the closest pair of faces and `distance` is theirs, whether or not it is within a cap.
+`other` is `{person_id, distance, face}` for the nearest named person but the anchor and the candidate, warned about or not.
+It is measured as the candidate's `also_close_to` is (Candidate Engine below), `face` is that person's face, and it holds no name.
+It is null where there is no other named person, and a record made before the field existed lacks the key.
 They are computed again for the chosen items alone, as a merge deletes the person they belong to.
 Each holds `face_id`, the fields of its photo, its `box`, and the `image_width` and `image_height` the box is measured in.
 `model` is the face model Immich is set to, null without an admin key or where Immich refuses it the config.
@@ -755,6 +758,28 @@ The UI shows load progress while the store is not ready.
 - **Output per candidate:** kind, person id where there is one, name, hidden flag, and face count.
   It also carries best distance, best face (id, asset id, box), matched anchor face, and in-cap face count.
   Further fields are the photo date, a co-occurrence count, the in-cap distances, and a known-companion count.
+  `also_close_to` is null, or `{person_id, name, is_hidden, distance, face_id}`, where `face_id` is that person's matched face.
+- **Also close to** warns that a candidate is nearly as close to another named person as to the anchor, or closer ([#298][issue-298]).
+  The other distance is the smallest from any of the candidate's faces, in the cap or not, to any face of another named person.
+  That person is neither the anchor nor the candidate, and hidden named people count, so it is what a search from them would show.
+  A loose face gets the same warning, and an unnamed anchor works the same way.
+  The candidate is warned when `other distance - best distance <= CLOSE_MARGIN`, 0.05 in cosine distance, and the server owns the rule.
+  The maintainer set the margin on 2026-12-25 as provisional, one distance band of the grid, since no recorded decision held that distance.
+  Each merge and dismissal records the other distance, warned or not (Decision Record), so the margin can be scored from real answers.
+  It is computed with the search, for the candidates in the cap only, so it is cached with the result and needs no second request.
+  Its cost is the candidates' faces times the named faces, on top of the anchor search.
+  Measured on the large synthetic corpus below, on a host with other load, with its 20 people named:
+
+  | Anchor faces | Cap | Candidates' faces | Added seconds |
+  | --- | --- | --- | --- |
+  | 1,934 | 0.6 | 40,266 | 2.1 to 3.1 |
+  | 35,030 | 0.6 | 7,170 | 0.2 |
+  | 1,934 | 0.3 | 266 | 0.1 to 0.2 |
+  | 35,030 | 0.3 | 4,970 | 0.1 |
+
+  With all 146,156 people named, the most it can compare, the rows above added these instead.
+  In table order they are 18 to 25 s, about 3 s, about 1 s, and 2 to 3 s.
+  `scripts/bench_candidates.py --name-everyone` measures that case.
 - **Co-occurrence** is the number of photos containing both an anchor face and a candidate face.
   One person rarely appears twice in a photo, so a nonzero count is a strong "different person" warning.
 - **In-cap distances** are the best distance of each of the candidate's faces that lies within the cap, ascending and rounded to 4 decimals.
@@ -900,7 +925,7 @@ The page's decisions are under Outlier Page Decisions in section 7.
   It gives that person, the face, and `distance`.
   `typical_distance` is the mean distance to that person's nearest faces, over up to `k` of them.
   A person with fewer than `k` faces gives all of theirs.
-  The calculation is `nearest_named_faces`, which [#298][issue-298] can call for candidates.
+  The calculation is `nearest_named_faces` in `candidates.py`, which the candidate search also calls (Candidate Engine above).
 - **Orders.**
   `unlike`, the default, is `own_distance` descending.
   `closer_to_other` is how much smaller the distance to the other person is than the own one, largest first.
@@ -1218,7 +1243,7 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `GET /api/people?q=&limit=&offset=&named=&hidden=&min_faces=&sort=` | `{total, people}` for people with at least one face, where `total` counts the filtered set and `people` is the page. `q` matches a name substring or an id prefix. `limit` is 1 to 500 with a default of 50, and `offset` is 0 or more. `named` is `named`, `unnamed`, or `all` (default). `hidden` is a bool that defaults to true and means hidden people are included. `min_faces` is 1 or more. `sort=name` (the default) puts named people first by name and then unnamed by face count. `sort=faces` is face count descending with ties by name. Any other value answers 422. Each person has `id`, `name`, `is_hidden`, `face_count`, and `thumbnail_face_id`, which is the feature face when Immich has one, else the first face. |
 | `GET /api/people/{id}` | One person of the same shape |
 | `GET /api/people/{id}/faces?near=&limit=` | `{person_id, total, faces}`, each face with `id`, `asset_id`, `box`, `image_width`, `image_height`, and `photo_date`. Faces are ordered by distance in time from `near`, else by date ascending. |
-| `GET /api/candidates?anchor=&cap=` | The engine's result for the anchor. `cap` defaults to `default_distance_cap` and an explicit one outside 0 to 1 answers 422. The document holds `anchor_id`, `cap`, `method`, `anchor_faces`, `candidate_faces`, `survivors`, `seconds`, `assignment_generation`, `dismissed`, and `candidates`. `dismissed` lists `{kind, id}` for every stored dismissal of the anchor, people before faces. It is read from `state.db` on each request and never held with the cached result. A pair that matches no candidate is listed too. Each candidate is as in the candidate engine's output with ISO 8601 dates, including `in_cap_distances` and `known_companions`. |
+| `GET /api/candidates?anchor=&cap=` | The engine's result for the anchor. `cap` defaults to `default_distance_cap` and an explicit one outside 0 to 1 answers 422. The document holds `anchor_id`, `cap`, `method`, `anchor_faces`, `candidate_faces`, `survivors`, `seconds`, `assignment_generation`, `dismissed`, and `candidates`. `dismissed` lists `{kind, id}` for every stored dismissal of the anchor, people before faces. It is read from `state.db` on each request and never held with the cached result. A pair that matches no candidate is listed too. Each candidate is as in the candidate engine's output with ISO 8601 dates, including `in_cap_distances`, `known_companions`, and `also_close_to`. |
 | `POST /api/groups` | Body `{cap?, method?}`, with `cap` defaulting to 0.30 (0 to 0.5, else 422) and `method` `single` or `majority` (default, else 422). Starts grouping the unnamed, visible people (Groups of Unnamed People) and answers 202 with the status document. A cached result for the settings and the current assignment generation answers `done` at once. A run already going for them is reported as it is. 503 until the store is ready. |
 | `GET /api/groups/status` | `{run, state, cap, method, assignment_generation, done, total, seconds, error, groups}`. `run` names the started run, and is null for a cached result. `state` is `idle`, `running`, `done`, `error`, or `cancelled`, `done` and `total` count face blocks, and `groups` is the group count once done. It answers while the store loads. |
 | `POST /api/groups/stop` | Body `{}`. Asks the run to stop at its next block and answers the status document, which a finished run answers unchanged. |
@@ -1493,11 +1518,14 @@ It starts no job, since every follow-up in the table above is a library-wide run
 - **Grid:** a virtualized contact sheet, grouped under distance-band headers.
   Each card is a square face crop with a distance badge and a face-count badge when above 1.
   A mark distinguishes a loose face from a person, and a warning mark shows co-occurrence.
+  A mark of its own shape, two heads, shows a candidate also close to another named person, and names both distances on hover.
   There are three density levels.
   A filter chip shows people, loose faces, or both (the default).
 - **Inspector:** resizable, about 35 percent of the width, collapsible.
   It shows the focused candidate: the candidate face beside the anchor face it matched, and the source photo with every face boxed and named.
   It also shows the candidate's other faces and anchor faces closest in date to this photo.
+  For a candidate also close to another named person, a note names them with both distances, beside their matched face.
+  It says where the candidate is closer to them than to the anchor, and where they are hidden in Immich.
   Links open the person and the photo in Immich.
 - **Lightbox:** a full-viewport photo viewer that opens zoomed to the face, steps through candidates with the arrow keys, and toggles selection without leaving it.
   The wheel zooms at the pointer and a drag pans, up to 12 times the fitted photo.
@@ -1522,7 +1550,7 @@ It starts no job, since every follow-up in the table above is a library-wide run
    The merged ids leave the selection, and failed and not-attempted ones stay selected.
    A banner above the grid states the outcome (see "Merge Flow").
 7. **Named candidates are hidden by default.**
-   Selecting one, or one with a co-occurrence warning, is called out in the confirmation.
+   Selecting one, or one with a co-occurrence or "also close to" warning, is called out in the confirmation.
 
 ### Keyboard
 
@@ -1571,6 +1599,9 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
 - **Defaults of the chips:** both kinds shown, "Unnamed only" on or off by the preset, "Hidden" on, and a minimum of 1 face.
   Hidden people are included and carry the hidden mark.
   A new anchor or preset starts the chips again from the preset.
+  "Near another person" is off by default and shows only the candidates with `also_close_to`.
+  Its count is those that pass every other filter and the slider, so it is what pressing it shows.
+  The chip is there while that count is above 0 or while it is pressed.
   Sort is Distance by default.
   Distance sort groups cards under 0.05 band headers.
   Matching faces, Known people in photo, Face count, and Date sort give one list with no headers.
@@ -1803,6 +1834,7 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
      The button is disabled and reads "Merge".
    - warnings, each counted and listed.
      They cover selected candidates that share a photo with the anchor, and named people among the sources.
+     They cover selected candidates also close to another named person, each listed with that person's name.
      Immich keeps the anchor's name and copies a source's name only where the anchor has none.
      They also cover hidden people, and selected candidates the slider or a filter hides, which are not sent.
    - loose faces that a live key without `face.update` cannot assign.
@@ -2517,7 +2549,7 @@ No other operating system is required.
 ## 10. Future Features
 
 Each entry links its issue.
-Undo, persistent dismissals, and unnamed duplicate groups are built, and the others are planned.
+Login through Immich is planned, and the others are built.
 
 - **Undo for merges** ([#294][issue-294]).
   Built in version 0.2, and described under Undo Flow in section 7.
@@ -2536,6 +2568,8 @@ Undo, persistent dismissals, and unnamed duplicate groups are built, and the oth
   The page is described under Outlier Page Decisions in section 7.
 - **"Also close to" warning** ([#298][issue-298]).
   Show when a candidate is nearly as close to another named person.
+  Built.
+  The rule is described under Candidate Engine in section 5, and what shows it in section 7.
 - **Login through Immich** and multi-user support ([#299][issue-299]).
 
 ## 11. Implementation Phases

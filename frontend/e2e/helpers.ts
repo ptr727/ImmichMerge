@@ -89,6 +89,7 @@ export interface CandidateSummary {
   best_distance: number;
   known_companions: number;
   in_cap_distances: number[];
+  also_close_to: { name: string; distance: number } | null;
 }
 
 export async function candidatesOf(base: string, anchor: string): Promise<CandidateSummary[]> {
