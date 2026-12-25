@@ -35,18 +35,23 @@ UNRAISED = (
     f"    {UPDATE}"
 )
 
-SERVER_ROUTES = frozenset({"GET /api/face-settings/changes", "PUT /api/settings"})
-"""The routes under /api and /img that act on what the whole server shares."""
+SERVER_ROUTES = frozenset({"PUT /api/settings"})
+"""The routes under /api and /img that act only on what the whole server shares."""
 KEY_ROUTES = frozenset(
     {
         "GET /api/status",
         "GET /api/face-settings",
         "POST /api/face-settings/preview",
         "POST /api/face-settings/apply",
+        "GET /api/face-settings/changes",
         "GET /api/merge/current",
     }
 )
-"""The routes that serve only the configured key's user, or that user's run, and must be placed before sign-in."""
+"""The routes that must be placed before sign-in.
+
+The status and the face settings, their changes included, show the configured key or its user's preferences.
+The active run is answered whoever started it.
+"""
 
 
 def contract(node: Any) -> Any:
