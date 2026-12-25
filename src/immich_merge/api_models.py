@@ -17,7 +17,7 @@ from immich_merge.merge import Mode
 from immich_merge.orientation import Source, Status
 from immich_merge.workbench import State
 
-API_VERSION = 6
+API_VERSION = 7
 """The version of the supported API, raised by one whenever `openapi.json` changes in anything but its wording."""
 
 type Kind = Literal["person", "face"]
@@ -281,6 +281,16 @@ class Dismissal(TypedDict):
     id: str
 
 
+class AlsoCloseTo(TypedDict):
+    """Another named person a candidate is nearly as close to as to the anchor, or closer."""
+
+    person_id: str
+    name: str
+    is_hidden: bool
+    distance: float
+    face_id: str
+
+
 class Candidate(TypedDict):
     """A person or an unassigned face near the anchor."""
 
@@ -298,6 +308,7 @@ class Candidate(TypedDict):
     co_occurrence: int
     in_cap_distances: list[float]
     known_companions: int
+    also_close_to: AlsoCloseTo | None
 
 
 class CandidatesAnswer(TypedDict):

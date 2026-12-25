@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { faceUrl, flagSideways, immichLink, messageOf } from "./api";
-import { WarnIcon } from "./icons";
+import { CloseToOtherIcon, WarnIcon } from "./icons";
 import { useJson, useSize } from "./hooks";
 import FaceOverlay from "./FaceOverlay";
 import { fitRect, matchingCount, verifyPhoto } from "./logic";
 import { candidateLabel, plural } from "./merge";
-import type { AssetFaces, Candidate, Person, PersonFaces } from "./types";
+import type { AlsoCloseTo, AssetFaces, Candidate, Person, PersonFaces } from "./types";
 
 const dateFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium" });
 
@@ -140,6 +140,23 @@ export function SourcePhoto({ assetId, faceId, anchorId, tagAnchor, faces, faile
   );
 }
 
+function AlsoClose({ other, anchorDistance }: { other: AlsoCloseTo; anchorDistance: number }) {
+  const theirs = other.distance.toFixed(2);
+  const ours = anchorDistance.toFixed(2);
+  return (
+    <div className="mt-2 flex items-start gap-2 rounded border border-warn-fg bg-warn-bg p-2 text-xs text-warn-fg" role="note">
+      <CloseToOtherIcon className="mt-0.5 shrink-0" />
+      <p className="min-w-0 flex-1">
+        {other.distance < anchorDistance
+          ? `Closer to ${other.name} (${theirs}) than to the anchor (${ours}), so it may be ${other.name}.`
+          : `Also close to ${other.name} (${theirs}), nearly as close as to the anchor (${ours}).`}
+        {other.is_hidden && ` ${other.name} is hidden in Immich.`}
+      </p>
+      <img src={faceUrl(other.face_id, 160)} alt={`Matched ${other.name} face`} className="h-16 w-16 shrink-0 rounded object-cover ring-1 ring-line" />
+    </div>
+  );
+}
+
 interface Props {
   candidate: Candidate | null;
   anchor: Person | null;
@@ -200,6 +217,7 @@ export default function Inspector({ candidate, anchor, anchorId, externalUrl, ma
             </span>
           </p>
         )}
+        {candidate.also_close_to !== null && <AlsoClose other={candidate.also_close_to} anchorDistance={candidate.best_distance} />}
       </section>
       <section aria-label="Source photo">
         <Label>Source photo</Label>

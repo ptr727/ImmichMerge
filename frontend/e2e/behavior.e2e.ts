@@ -336,6 +336,40 @@ test("the inspector and notice follow the shown result while another anchor load
   await expect(page.locator("[data-candidate-id]")).toHaveCount(0);
 });
 
+test("a candidate also close to another named person is marked, explained, and filtered to", async ({ page }) => {
+  let anchor = "";
+  let warned: string[] = [];
+  let other = "";
+  for (const person of await people(BASE, 50)) {
+    if (!person.name) continue;
+    const found = (await candidatesOf(BASE, person.id)).filter((candidate) => candidate.also_close_to !== null);
+    if (found.length === 0) continue;
+    anchor = person.id;
+    warned = found.map((candidate) => candidate.id);
+    other = found[0].also_close_to?.name ?? "";
+    break;
+  }
+  expect(anchor).not.toBe("");
+  await openWorkbench(page, BASE, anchor);
+  await setSlider(page, 1);
+  const chip = page.getByRole("button", { name: /near others$/ });
+  await chip.click();
+  await expect(chip).toHaveAttribute("aria-pressed", "true");
+  const shown = Number(/\d+/.exec((await chip.textContent()) ?? "")?.[0]);
+  expect(shown).toBeGreaterThan(0);
+  await expect(page.getByTestId("candidate-count")).toContainText(`${shown} candidate`);
+  const card = page.locator(`[data-candidate-id="${warned[0]}"]`);
+  await expect(card.locator(`[title^="Also close to ${other}:"]`)).toBeVisible();
+  await card.focus();
+  const note = page.getByTestId("inspector").getByRole("note").filter({ hasText: other });
+  await expect(note).toBeVisible();
+  const theirs = note.getByRole("img", { name: `Matched ${other} face` });
+  await expect.poll(() => theirs.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  const photo = page.getByRole("img", { name: "Source photo" });
+  await expect.poll(() => photo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  await page.screenshot({ path: `${OUT}/close-to-another.png` });
+});
+
 test("a Shift range shrinks back when the focus returns", async ({ page }) => {
   await openWorkbench(page, BASE, await pickAnchor());
   await page.locator('[data-index="0"]').focus();

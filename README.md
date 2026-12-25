@@ -4,6 +4,7 @@ Find and merge similar people in Immich using face-embedding distance.
 
 ImmichMerge is a self-hosted web app for Immich users.
 It finds every person and unassigned face similar to a chosen person and lets you visually verify the candidates and merge them in bulk.
+It warns where a candidate shares a photo with that person, or is nearly as close to another named person.
 It also finds photos stored the wrong way up and fixes them with a rotate edit Immich can undo.
 It also explains Immich's face recognition settings.
 It runs as a container beside Immich, and the [Setup][setup] section below gives every step.
@@ -44,6 +45,7 @@ A release is published weekly on Monday, or on demand.
 - Can name or hide the person a merge from the Groups page keeps, and undo reverses it.
 - Resumes an undo that was stopped, failed, or was cut off by a restart, where before it could not be run again.
 - No longer reports a write as refused when Immich answers it with a server error, since the change may still have been applied.
+- Warns when a merge candidate is nearly as close to another named person, or closer.
 - Documents the HTTP API for scripts, with a version number that rises when the API changes.
 - Tested against Immich 4.0.0 and 4.0.1, on the PostgreSQL 19 and 14 images.
 
@@ -552,6 +554,8 @@ So is each answer on the Duplicates page, and each change of it.
 Each record of a turn holds what was proposed at the time and the photo's edits.
 It identifies the photo by its Immich id, its file's SHA-1, and its EXIF orientation and size.
 Each record of a merge or a "not the same person" holds the two closest faces, how far apart they are, and their photos in the same way.
+It also holds the nearest other named person's id, that person's nearest face with its photo in the same way, and the distance.
+Those are stored whether or not a warning showed.
 It also holds the face model where an admin key is set, and the distance cap the page had found them at.
 Each record of a duplicate answer holds both photos' ids, SHA-1s, and sizes, and what the tool made of the pair.
 It also says whether you had been shown that before you answered.
@@ -754,7 +758,7 @@ The tool still lists a person you dismissed for the anchor, and names it under `
 ANCHOR="<person id>"
 if get "/api/candidates?anchor=$ANCHOR&cap=0.4" > candidates.json; then
   jq -c '[.dismissed[] | select(.kind == "person") | .id] as $dismissed | .candidates[] | select(.kind == "person")
-    | {id, name, best_distance, co_occurrence, dismissed: IN(.id; $dismissed[])}' candidates.json
+    | {id, name, best_distance, co_occurrence, also_close_to: .also_close_to.name, dismissed: IN(.id; $dismissed[])}' candidates.json
 else
   cat candidates.json
 fi
@@ -762,11 +766,12 @@ fi
 
 Choose the people to merge, and look at the list this prints.
 It takes the unnamed people within 0.3 that are never in one photo with the anchor, and leaves out the ones you dismissed.
+It also leaves out the ones nearly as close to another named person, which `also_close_to` names.
 A distance alone does not prove two people are the same, so check a new choice of numbers on the Workbench page first.
 
 ```shell
 people="$(jq -c '[.dismissed[] | select(.kind == "person") | .id] as $dismissed | [.candidates[]
-  | select(.kind == "person" and .name == null and .best_distance <= 0.3 and .co_occurrence == 0)
+  | select(.kind == "person" and .name == null and .best_distance <= 0.3 and .co_occurrence == 0 and .also_close_to == null)
   | .id | select(IN($dismissed[]) | not)]' candidates.json)"
 echo "$people"
 ```

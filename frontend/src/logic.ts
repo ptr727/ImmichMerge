@@ -13,6 +13,7 @@ export type SortKey = "distance" | "matching" | "companions" | "faces" | "date";
 export interface Filters {
   kind: KindFilter;
   unnamedOnly: boolean;
+  closeOnly: boolean;
   includeHidden: boolean;
   minFaces: number;
   maxDistance: number;
@@ -45,6 +46,7 @@ export function filterCandidates(candidates: readonly Candidate[], filters: Filt
       !(filters.hide?.has(candidate.id) ?? false) &&
       (filters.kind === "both" || candidate.kind === filters.kind) &&
       (!filters.unnamedOnly || !isNamed(candidate)) &&
+      (!filters.closeOnly || candidate.also_close_to !== null) &&
       (filters.includeHidden || !candidate.is_hidden) &&
       candidate.face_count >= filters.minFaces,
   );

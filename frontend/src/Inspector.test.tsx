@@ -39,6 +39,7 @@ function candidate(assetId: string): Candidate {
     co_occurrence: 0,
     in_cap_distances: [0.2],
     known_companions: 0,
+    also_close_to: null,
   };
 }
 
@@ -70,6 +71,31 @@ afterEach(() => {
   cleanup();
   clearJsonCache();
   vi.unstubAllGlobals();
+});
+
+describe("Inspector close to another person", () => {
+  const box = (distance: number, is_hidden = false) => {
+    serve(null);
+    const found = { ...candidate("a"), also_close_to: { person_id: "s", name: "Sam", is_hidden, distance, face_id: "sam-face" } };
+    render(<Inspector candidate={found} anchor={null} anchorId="anchor" externalUrl={null} maxDistance={0.5} />);
+    return screen.getByRole("note");
+  };
+
+  it("names the person, both distances, and shows their matched face", () => {
+    const note = box(0.23);
+    expect(note.textContent).toBe("Also close to Sam (0.23), nearly as close as to the anchor (0.20).");
+    expect(within(note).getByRole("img", { name: "Matched Sam face" }).getAttribute("src")).toContain("/img/face/sam-face?s=160");
+  });
+
+  it("says closer where the other person is closer than the anchor, and that they are hidden", () => {
+    expect(box(0.11, true).textContent).toBe("Closer to Sam (0.11) than to the anchor (0.20), so it may be Sam. Sam is hidden in Immich.");
+  });
+
+  it("has no box where the candidate is not warned", () => {
+    serve(null);
+    render(<Inspector candidate={candidate("a")} anchor={null} anchorId="anchor" externalUrl={null} maxDistance={0.5} />);
+    expect(screen.queryByRole("note")).toBeNull();
+  });
 });
 
 describe("Inspector source photo", () => {

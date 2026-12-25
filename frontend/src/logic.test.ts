@@ -52,11 +52,12 @@ function candidate(id: string, distance: number, extra: Partial<Candidate> = {})
     co_occurrence: 0,
     in_cap_distances: [distance],
     known_companions: 0,
+    also_close_to: null,
     ...extra,
   };
 }
 
-const open: Filters = { kind: "both", unnamedOnly: false, includeHidden: true, minFaces: 1, maxDistance: 1 };
+const open: Filters = { kind: "both", unnamedOnly: false, closeOnly: false, includeHidden: true, minFaces: 1, maxDistance: 1 };
 
 describe("banding", () => {
   it("puts an exact band edge in the upper band and labels the band", () => {
@@ -107,6 +108,14 @@ describe("filtering and sorting", () => {
     expect(filterCandidates(list, { ...open, unnamedOnly: true }).map((c) => c.id)).toEqual(["a", "c", "d"]);
     expect(filterCandidates(list, { ...open, includeHidden: false }).map((c) => c.id)).toEqual(["a", "b", "d"]);
     expect(filterCandidates(list, { ...open, minFaces: 2 }).map((c) => c.id)).toEqual(["c"]);
+  });
+
+  it("keeps only the candidates also close to another person, with every other filter still applied", () => {
+    const other = { person_id: "s", name: "Sam", is_hidden: false, distance: 0.3, face_id: "s-face" };
+    const warned = [candidate("w", 0.3, { also_close_to: other }), candidate("h", 0.3, { also_close_to: other, is_hidden: true }), candidate("p", 0.3)];
+    expect(filterCandidates(warned, { ...open, closeOnly: true }).map((c) => c.id)).toEqual(["w", "h"]);
+    expect(filterCandidates(warned, { ...open, closeOnly: true, includeHidden: false }).map((c) => c.id)).toEqual(["w"]);
+    expect(filterCandidates(warned, { ...open, closeOnly: true, maxDistance: 0.2 })).toEqual([]);
   });
 
   it("keeps a candidate exactly at the slider value", () => {

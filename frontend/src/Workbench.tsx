@@ -101,6 +101,7 @@ interface View {
   slider: number;
   kind: KindFilter;
   unnamedOnly: boolean;
+  closeOnly: boolean;
   includeHidden: boolean;
   minFaces: number;
   sort: SortKey;
@@ -186,14 +187,15 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
   // The chips start at the preset the person card chose, and a new anchor or preset starts them again.
   const presetKey = `${anchorId}|${mode}`;
   const [restored] = useState<View | null>(() => (kept?.carry?.anchorId === anchorId ? kept.carry.view : null));
-  const preset = { key: presetKey, kind: "both" as KindFilter, ...presetChips(mode) };
-  const [chips, setChips] = useState<{ key: string; kind: KindFilter; unnamedOnly: boolean }>(() =>
-    restored === null ? preset : { key: presetKey, kind: restored.kind, unnamedOnly: restored.unnamedOnly },
+  const preset = { key: presetKey, kind: "both" as KindFilter, closeOnly: false, ...presetChips(mode) };
+  const [chips, setChips] = useState<{ key: string; kind: KindFilter; unnamedOnly: boolean; closeOnly: boolean }>(() =>
+    restored === null ? preset : { key: presetKey, kind: restored.kind, unnamedOnly: restored.unnamedOnly, closeOnly: restored.closeOnly },
   );
   const live = chips.key === presetKey ? chips : preset;
-  const { kind, unnamedOnly } = live;
+  const { kind, unnamedOnly, closeOnly } = live;
   const setKind = (value: KindFilter) => setChips({ ...live, kind: value });
   const setUnnamedOnly = (update: (previous: boolean) => boolean) => setChips({ ...live, unnamedOnly: update(live.unnamedOnly) });
+  const setCloseOnly = (update: (previous: boolean) => boolean) => setChips({ ...live, closeOnly: update(live.closeOnly) });
   const [includeHidden, setIncludeHidden] = useState(restored?.includeHidden ?? true);
   const [minFaces, setMinFaces] = useState(restored?.minFaces ?? 1);
   const [sort, setSort] = useState<SortKey>(restored?.sort ?? "distance");
@@ -243,7 +245,7 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
   const marker = useMemo(() => (faceSettings.loading ? null : immichMarker(faceSettings.data)), [faceSettings.loading, faceSettings.data]);
   const bounds = useMemo(() => (data ? sliderBounds(data.candidates, data.cap, marker?.distance ?? null) : EMPTY_BOUNDS), [data, marker]);
   const sliderValue = data && override?.owner === data ? override.value : bounds.initial;
-  const view = useMemo<View>(() => ({ slider: sliderValue, kind, unnamedOnly, includeHidden, minFaces, sort }), [sliderValue, kind, unnamedOnly, includeHidden, minFaces, sort]);
+  const view = useMemo<View>(() => ({ slider: sliderValue, kind, unnamedOnly, closeOnly, includeHidden, minFaces, sort }), [sliderValue, kind, unnamedOnly, closeOnly, includeHidden, minFaces, sort]);
   const seed = useCallback(
     (previous: Selection): Selection => {
       const fresh = refocused(emptySelection(data), previous);
@@ -265,8 +267,8 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
   const hover = hoverState !== null && hoverState.owner === data ? hoverState.candidate : null;
 
   const chipFilters = useMemo<Filters>(
-    () => ({ kind, unnamedOnly, includeHidden, minFaces, maxDistance: Number.POSITIVE_INFINITY, hide: showDismissed ? undefined : scoped.dismissed }),
-    [kind, unnamedOnly, includeHidden, minFaces, showDismissed, scoped.dismissed],
+    () => ({ kind, unnamedOnly, closeOnly, includeHidden, minFaces, maxDistance: Number.POSITIVE_INFINITY, hide: showDismissed ? undefined : scoped.dismissed }),
+    [kind, unnamedOnly, closeOnly, includeHidden, minFaces, showDismissed, scoped.dismissed],
   );
   // Only the dismissals that match a candidate of this result count, since a stored pair for a person or face that is gone matches nothing.
   const dismissedCount = useMemo(() => (data ? data.candidates.filter((candidate) => scoped.dismissed.has(candidate.id)).length : 0), [data, scoped.dismissed]);
@@ -278,6 +280,8 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
     [data, chipFilters, bounds],
   );
   const visible = useMemo(() => filterCandidates(sorted, { ...chipFilters, maxDistance: sliderValue }), [sorted, chipFilters, sliderValue]);
+  const anyClose = useMemo(() => data?.candidates.some((candidate) => candidate.also_close_to !== null) ?? false, [data]);
+  const closeCount = useMemo(() => visible.filter((candidate) => candidate.also_close_to !== null).length, [visible]);
 
   const { size: cardSize } = DENSITIES[density];
   const { width: gridWidth } = useSize(gridEl);
@@ -667,6 +671,11 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
           <Chip pressed={includeHidden} onClick={() => setIncludeHidden((previous) => !previous)} title="Include the candidates hidden in Immich. This filters the view only.">
             Hidden
           </Chip>
+          {(anyClose || closeOnly) && (
+            <Chip pressed={closeOnly} onClick={() => setCloseOnly((previous) => !previous)} title="Show only the candidates that are also close to another named person. This filters the view only.">
+              {`${formatCount(closeCount)} near others`}
+            </Chip>
+          )}
           <span className="inline-flex items-center gap-1" role="group" aria-label="Dismissed candidates">
             <Chip
               pressed={showDismissed}

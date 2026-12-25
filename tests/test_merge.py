@@ -19,6 +19,7 @@ from synthetic import Corpus
 
 from immich_merge import state
 from immich_merge.api import Dependencies, create_app
+from immich_merge.candidates import CLOSE_MARGIN, Candidate
 from immich_merge.config import SettingsStore
 from immich_merge.immich_client import ImmichClient, ImmichError
 from immich_merge.immich_schema import DatabaseStatus
@@ -1476,6 +1477,60 @@ def recorder(tmp_path: Path, corpus: Corpus) -> Recorder:
     return Recorder(tmp_path, corpus)
 
 
+def assert_other_recorded(recorder: Recorder, shown: Candidate, proposed: Doc) -> None:
+    """The nearest other named person is recorded with that person's face, whether or not the card warned."""
+    other = proposed["other"]
+    assert set(other) == {"person_id", "distance", "face"}
+    assert other["person_id"] not in (recorder.anchor, shown.id)
+    if shown.also_close_to is None:
+        assert other["distance"] - shown.best_distance > CLOSE_MARGIN
+    else:
+        assert other["person_id"] == shown.also_close_to.person_id
+        assert other["distance"] == pytest.approx(shown.also_close_to.distance, abs=1e-6)
+        assert other["face"]["face_id"] == shown.also_close_to.face_id
+    face = recorder.workbench.face(other["face"]["face_id"])
+    assert other["face"]["asset_id"] == face.asset_id
+    assert other["face"]["sha1"] == f"sha-{face.asset_id}"
+    assert other["face"]["box"] == list(face.box)
+
+
+@pytest.mark.parametrize("decision", ["merge", "dismissal"])
+def test_a_decision_records_the_other_person_in_and_out_of_the_margin(
+    tmp_path: Path, corpus: Corpus, decision: str
+) -> None:
+    recorder = Recorder(tmp_path, corpus)
+    recorder.anchor = corpus.largest_person[2]
+    found = recorder.workbench.search(recorder.anchor, 1.0).result.candidates
+    close = next(each for each in found if each.kind == "person" and each.also_close_to is not None)
+    clear = next(each for each in found if each.kind == "person" and each.also_close_to is None)
+    for shown in (close, clear):
+        if decision == "merge":
+            wait_done(recorder.client, recorder.post([shown.id], []).json()["run_id"])
+        else:
+            pair = {"anchor_id": recorder.anchor, "kind": shown.kind, "id": shown.id}
+            assert recorder.client.post("/api/dismissals", json=pair, headers=PAGE).status_code == 200
+        (record,) = [each for each in recorder.records() if each["detail"].get("candidate_id") == shown.id]
+        assert_other_recorded(recorder, shown, record["detail"]["proposed"])
+
+
+@pytest.mark.parametrize("decision", ["merge", "dismissal"])
+def test_a_decision_with_no_other_named_person_records_none(recorder: Recorder, decision: str) -> None:
+    library = recorder.stub.library
+    assert library is not None
+    for person in library.people.values():
+        person.name = None
+    recorder.workbench.search(recorder.anchor, 1.0)
+    shown = recorder.person
+    if decision == "merge":
+        wait_done(recorder.client, recorder.post([shown.id], []).json()["run_id"])
+    else:
+        pair = {"anchor_id": recorder.anchor, "kind": shown.kind, "id": shown.id}
+        assert recorder.client.post("/api/dismissals", json=pair, headers=PAGE).status_code == 200
+    proposed = recorder.records()[0]["detail"]["proposed"]
+    assert proposed["distance"] == pytest.approx(shown.best_distance, abs=1e-6)
+    assert proposed["other"] is None
+
+
 def test_a_merge_records_each_item_with_what_was_proposed(recorder: Recorder) -> None:
     found_by = {"source": "candidates", "cap": 0.45}
     response = recorder.post([recorder.person.id], [recorder.face.id], found_by=found_by)
@@ -1506,6 +1561,7 @@ def test_a_merge_records_each_item_with_what_was_proposed(recorder: Recorder) ->
             "image_height": row.image_height,
         }
         assert proposed["anchor_face"]["face_id"] == shown.anchor_face_id
+        assert_other_recorded(recorder, shown, proposed)
     assert ended["detail"] == {"run_kind": "merge", "outcome": document["outcome"], "not_landed": []}
     assert [call for call, _ in recorder.stub.read_calls].count("photos") == 1
 
@@ -1588,3 +1644,4 @@ def test_a_dismissal_records_what_was_proposed(recorder: Recorder) -> None:
     assert (record["action"], record["mode"], record["run_id"]) == ("not_same", None, None)
     proposed = record["detail"]["proposed"]
     assert (proposed["face"]["face_id"], proposed["found_by"]) == (recorder.face.id, found_by)
+    assert_other_recorded(recorder, recorder.face, proposed)
