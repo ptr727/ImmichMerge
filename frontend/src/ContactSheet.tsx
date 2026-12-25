@@ -15,10 +15,12 @@ interface SheetProps<T> {
   keyOf: (item: T) => string;
   // The tile's content, drawn in a square of `TILE` pixels.
   tile: (item: T) => ReactNode;
+  // Takes only the height its rows need, up to the usual one.
+  fit?: boolean;
 }
 
 // One tile per item, virtualized so thousands of them stay smooth.
-export function TileSheet<T>({ items, keyOf, tile }: SheetProps<T>) {
+export function TileSheet<T>({ items, keyOf, tile, fit }: SheetProps<T>) {
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const { width } = useSize(scroller);
   const columns = Math.max(1, Math.floor((width - GAP) / (TILE + GAP)));
@@ -26,7 +28,7 @@ export function TileSheet<T>({ items, keyOf, tile }: SheetProps<T>) {
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({ count: rowCount, getScrollElement: () => scroller, estimateSize: () => TILE + GAP, overscan: 3 });
   return (
-    <div ref={setScroller} data-testid="contact-sheet" data-count={items.length} className="h-52 overflow-y-auto rounded border border-line bg-surface">
+    <div ref={setScroller} data-testid="contact-sheet" data-count={items.length} className={`${fit ? "max-h-52 shrink-0" : "h-52"} overflow-y-auto rounded border border-line bg-surface`}>
       <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
         {virtualizer.getVirtualItems().map((row) => (
           <div key={row.key} className="absolute left-0 flex" style={{ top: row.start, height: TILE, gap: GAP, paddingLeft: GAP }}>

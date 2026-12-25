@@ -430,16 +430,127 @@ export interface OrientationRun {
   finished_at: string | null;
 }
 
-// A face move or its undo, which no page shows yet beyond naming it while it holds the run slot.
-export interface FaceMoveRun {
+// The nearest face of another named person, and how near that person's faces are.
+// `distance` is to the face `face_id`, and `typical_distance` the mean to that person's nearest faces, null where the ranked person has one face.
+export interface OtherPerson {
+  person_id: string;
+  name: string;
+  is_hidden: boolean;
+  face_id: string;
+  distance: number;
+  typical_distance: number | null;
+}
+
+export interface OutlierFace extends PersonFace {
+  // Null where the person has no other face.
+  own_distance: number | null;
+  closest_own_face_id: string | null;
+  confirmed: boolean;
+  other: OtherPerson | null;
+}
+
+export type OutlierOrder = "unlike" | "closer_to_other";
+
+// `total` and `confirmed` count the whole person, not the faces answered.
+export interface OutliersAnswer {
+  person_id: string;
+  assignment_generation: number;
+  k: number;
+  total: number;
+  confirmed: number;
+  seconds: number;
+  faces: OutlierFace[];
+}
+
+export type FaceMoveReason =
+  | "gone"
+  | "moved_since"
+  | "unverifiable"
+  | "stopped"
+  | "anchor_gone"
+  | "target_gone"
+  | "last_face"
+  | "earlier_failure"
+  | "not_moved"
+  | "already_restored";
+
+export type RestoreStatus =
+  | "pending"
+  | "restored"
+  | "kept"
+  | "unchanged"
+  | "changed_since"
+  | "maybe_moved"
+  | "later_merge"
+  | "not_restored"
+  | "not_recorded"
+  | "failed";
+
+export interface FaceItem {
+  id: string;
+  kind: "face";
+}
+
+export interface FaceSkip extends FaceItem {
+  reason: FaceMoveReason;
+}
+
+export type MoveWriteKind = "face" | "new_person" | "feature_face";
+
+export interface MoveFailure {
+  id: string;
+  kind: MoveWriteKind;
+  error: string;
+}
+
+export interface MoveFlight {
+  id: string;
+  kind: MoveWriteKind;
+  action?: "create" | "update";
+}
+
+interface FaceRunBase {
   run_id: string;
   journal_id: number;
-  kind: "face_move" | "face_move_undo";
   state: "running" | "done";
   mode: MergeMode | null;
   outcome: MergeOutcome | null;
+  person_id: string;
+  target_id: string | null;
+  totals: { faces: number };
+  failed: MoveFailure[];
+  not_attempted: FaceSkip[];
+  in_flight: MoveFlight[];
+  unsent: FaceItem[];
+  error: string | null;
   started_at: string;
   finished_at: string | null;
+}
+
+// The history leaves out `person`, `target`, and `new_person`.
+export interface FaceMoveRun extends FaceRunBase {
+  kind: "face_move";
+  person?: RunPerson;
+  target?: RunPerson | null;
+  new_person?: { name: string | null } | null;
+  target_created: boolean;
+  done: { faces_moved: number };
+  moved: FaceItem[];
+  undo_run_id: number | null;
+  unfinished_undo_id: number | null;
+}
+
+export interface FaceMoveUndoRun extends FaceRunBase {
+  kind: "face_move_undo";
+  target_id: string;
+  move_id: number;
+  done: { faces_returned: number };
+  returned: FaceItem[];
+  skipped: FaceSkip[];
+  cover: RestoreStatus;
+  remaining: number;
+  target_emptied: boolean;
+  resumes: number[];
 }
 
 export interface HeldRun {
@@ -455,7 +566,7 @@ export interface HeldRun {
 }
 
 // What `GET /api/merge/current` answers: the active run, whatever its kind.
-export type ActiveRun = MergeRun | UndoRun | FaceMoveRun | OrientationRun | HeldRun;
+export type ActiveRun = MergeRun | UndoRun | FaceMoveRun | FaceMoveUndoRun | OrientationRun | HeldRun;
 
 export type OtherRun = Exclude<ActiveRun, MergeRun>;
 

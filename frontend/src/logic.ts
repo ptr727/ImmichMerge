@@ -172,7 +172,7 @@ export function bandRange(rows: readonly Row[], index: number): { first: number;
 }
 
 export function rangeIds(
-  visible: readonly Candidate[],
+  visible: readonly { id: string }[],
   from: number,
   to: number,
   dismissed: ReadonlySet<string>,
@@ -190,7 +190,7 @@ export function rangeIds(
 // Recomputing from that base lets the range shrink when the focus moves back.
 export function applyRange(
   base: ReadonlySet<string>,
-  visible: readonly Candidate[],
+  visible: readonly { id: string }[],
   from: number,
   to: number,
   dismissed: ReadonlySet<string>,
@@ -203,7 +203,7 @@ export function firstMatching(sorted: readonly Candidate[], filters: Filters): C
 }
 
 // The visible card closest in sorted order to a candidate that the slider or a chip has hidden.
-export function nearestVisible(sorted: readonly Candidate[], visible: readonly Candidate[], id: string): number {
+export function nearestVisible(sorted: readonly { id: string }[], visible: readonly { id: string }[], id: string): number {
   if (visible.length === 0) return -1;
   const position = new Map(sorted.map((candidate, index) => [candidate.id, index]));
   const target = position.get(id) ?? 0;

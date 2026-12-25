@@ -10,18 +10,21 @@ interface Props {
   frame: { width: number; height: number };
   // Set when an ancestor scales the overlay by the `--s` custom property, so borders and labels stay a fixed on-screen size.
   scaled?: boolean;
+  // Whether the faces of `anchorId` say "Anchor", which only the candidate views do.
+  tagAnchor?: boolean;
 }
 
 function labelFor(face: AssetFace, anchorId: string): string {
-  return [face.person_id === anchorId ? "Anchor" : null, face.name || (face.person_id === null ? "Loose" : "Unnamed")]
+  return [face.person_id === anchorId ? "Anchor" : null,face.name || (face.person_id === null ? "Loose" : "Unnamed")]
     .filter((part) => part !== null)
     .join(": ");
 }
 
 // Draws a box per face with its name label, placed so labels never overlap and hidden when no spot is free.
-export default function FaceOverlay({ faces, targetId, anchorId, shown, frame, scaled = false }: Props) {
+export default function FaceOverlay({ faces, targetId, anchorId, shown, frame, scaled = false, tagAnchor = true }: Props) {
   const entries = faces.map((face) => {
-    const label = labelFor(face, anchorId);
+    // A loose face has no person, so a null tag id must not match it.
+    const label = labelFor(face, tagAnchor ? anchorId : "");
     return { face, label, rect: boxRect(face.box, face.image_width, face.image_height, shown) };
   });
   const boxes: LabelBox[] = entries.map((entry) => ({ id: entry.face.id, rect: entry.rect, width: labelWidth(entry.label) }));

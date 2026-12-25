@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import RecentMerges from "./RecentMerges";
 import { IdleObserver } from "./testStubs";
-import type { MergeRun, UndoRun } from "./types";
+import type { FaceMoveRun, FaceMoveUndoRun, MergeRun, UndoRun } from "./types";
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", IdleObserver);
@@ -60,10 +60,65 @@ const undo: UndoRun = {
   finished_at: "2026-01-01T00:03:00+00:00",
 };
 
+const move: FaceMoveRun = {
+  run_id: "6",
+  journal_id: 6,
+  kind: "face_move",
+  state: "done",
+  mode: "live",
+  outcome: "completed",
+  person_id: "from",
+  target_id: "to",
+  totals: { faces: 2 },
+  done: { faces_moved: 2 },
+  target_created: false,
+  moved: [
+    { id: "face-1", kind: "face" },
+    { id: "face-2", kind: "face" },
+  ],
+  failed: [],
+  not_attempted: [],
+  in_flight: [],
+  unsent: [],
+  undo_run_id: null,
+  unfinished_undo_id: null,
+  error: null,
+  started_at: "2026-01-01T00:04:00+00:00",
+  finished_at: "2026-01-01T00:05:00+00:00",
+};
+
+const moveUndo: FaceMoveUndoRun = {
+  run_id: "7",
+  journal_id: 7,
+  kind: "face_move_undo",
+  state: "done",
+  mode: "live",
+  outcome: "partial",
+  move_id: 6,
+  person_id: "from",
+  target_id: "to",
+  totals: { faces: 2 },
+  done: { faces_returned: 1 },
+  returned: [],
+  skipped: [],
+  failed: [],
+  not_attempted: [],
+  in_flight: [],
+  unsent: [],
+  cover: "unchanged",
+  remaining: 1,
+  target_emptied: false,
+  resumes: [],
+  error: null,
+  started_at: "2026-01-01T00:06:00+00:00",
+  finished_at: "2026-01-01T00:07:00+00:00",
+};
+
 const answer = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
 
 function serve(): ReturnType<typeof vi.fn> {
   const mock = vi.fn((url: string) => {
+    if (url.includes("kind=face_move")) return answer([]);
     if (url.startsWith("/api/merges") && url.includes("kind=merge_undo")) return answer([undo]);
     if (url.startsWith("/api/merges")) return answer([merge]);
     if (url === "/api/merge/5") return answer(undo);
@@ -103,6 +158,7 @@ describe("RecentMerges", () => {
     const mock = serve();
     const running = { ...undo, state: "running", outcome: null } as UndoRun;
     mock.mockImplementation((url: string) => {
+      if (url.includes("kind=face_move")) return answer([]);
       if (url.startsWith("/api/merges") && url.includes("kind=merge_undo")) return answer([running]);
       if (url.startsWith("/api/merges")) return answer([merge]);
       if (url === "/api/merge/5") return answer(running);
@@ -123,7 +179,7 @@ describe("RecentMerges", () => {
       if (init?.method === "POST") return answer({ ...undo, state: "running", outcome: null });
       if (url === "/api/merge/5") return answer(undo);
       if (url === "/api/merge/4") return answer(undoable);
-      if (url.includes("kind=merge_undo")) return answer([]);
+      if (url.includes("kind=merge_undo") || url.includes("kind=face_move")) return answer([]);
       if (url.startsWith("/api/merges")) return answer([undoable]);
       return answer({ name: "Anchor Person" });
     });
@@ -147,6 +203,35 @@ describe("RecentMerges", () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve(JSON.stringify({ detail: "Immich is down" })) })));
     render(<RecentMerges />);
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Immich is down"));
+  });
+
+  it("lists moves and their undos among the merges, and opens each as its report", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url.includes("kind=face_move_undo")) return answer([moveUndo]);
+        if (url.includes("kind=face_move")) return answer([move]);
+        if (url.includes("kind=merge_undo")) return answer([]);
+        if (url.startsWith("/api/merges")) return answer([merge]);
+        if (url === "/api/merge/6") return answer(move);
+        if (url === "/api/merge/7") return answer(moveUndo);
+        return answer({ name: "Anchor Person" });
+      }),
+    );
+    render(<RecentMerges />);
+    await waitFor(() => expect(screen.getAllByRole("button")).toHaveLength(3));
+    const rows = screen.getAllByRole("button");
+    expect(rows.map((row) => row.getAttribute("data-kind"))).toEqual(["face_move_undo", "face_move", "merge"]);
+    expect(rows[0].textContent).toContain("Undo of move 6");
+    expect(rows[0].textContent).toContain("1 of 2 faces");
+    expect(rows[1].textContent).toContain("2 of 2 faces");
+    expect(rows[1].getAttribute("title")).toBe("Open the report of this move. Opening it sends nothing to Immich.");
+    await act(async () => fireEvent.click(screen.getAllByRole("button")[1]));
+    await waitFor(() => expect(screen.getByTestId("face-run-headline")).toBeTruthy());
+    expect(screen.getByTestId("move-undo-open")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await act(async () => fireEvent.click(screen.getAllByRole("button")[0]));
+    await waitFor(() => expect(screen.getByTestId("face-run-headline")).toBeTruthy());
   });
 
   it("says each row opens a report that sends nothing to Immich", async () => {

@@ -421,6 +421,18 @@ export function usePeople(query: PeopleQuery, epoch = 0): PeopleListing {
   return { total, pages, error: current.error, ensure };
 }
 
+// Whether the component is still mounted, for an answer that may arrive after it is gone.
+export function useHere(): RefObject<boolean> {
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+  return here;
+}
+
 // Polls a run's state until the caller passes null, and stops with the component.
 // A failed poll is reported and retried.
 export function useMergePolling<T extends { state: string } = MergeRun>(runId: string | null, onState: (run: T) => void): string | null {
