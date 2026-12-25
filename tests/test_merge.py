@@ -1211,7 +1211,7 @@ class Kinds:
         transport = self.stub.transport()
         workbench = Workbench(self.stub.face_source())
         workbench.load()
-        self.runs = RunManager(user_state(self.config), [MERGE, PROBE])
+        self.runs = RunManager(self.config, [MERGE, PROBE])
         self.merges = MergeManager(
             workbench,
             MergeEnvironment(
@@ -1232,7 +1232,7 @@ class Kinds:
         return self.runs.launch(lambda: begin_probe(self.config, self.probes))
 
     def finished(self, run_id: str) -> dict[str, Any]:
-        return run_end(lambda: self.runs.get(run_id))
+        return run_end(lambda: self.runs.get(user_state(self.config), run_id))
 
 
 def test_a_run_of_another_kind_refuses_a_merge_with_409(tmp_path: Path, corpus: Corpus) -> None:
@@ -1269,7 +1269,7 @@ def test_a_merge_refuses_a_run_of_another_kind_with_409(tmp_path: Path, corpus: 
     finally:
         pause.release.set()
     assert kinds.finished(merge["run_id"])["outcome"] == "completed"
-    assert kinds.merges.get(merge["run_id"]) == kinds.runs.get(merge["run_id"])
+    assert kinds.merges.get(merge["run_id"]) == kinds.runs.get(user_state(kinds.config), merge["run_id"])
     probe = kinds.probe()
     kinds.probes[0].release.set()
     assert kinds.finished(probe["run_id"])["outcome"] == "completed"
@@ -1278,19 +1278,35 @@ def test_a_merge_refuses_a_run_of_another_kind_with_409(tmp_path: Path, corpus: 
 def test_a_run_of_another_kind_is_stopped_and_read_through_the_run_reads(tmp_path: Path, corpus: Corpus) -> None:
     kinds = Kinds(tmp_path, corpus)
     probe = kinds.probe()
-    stopping = kinds.runs.stop(probe["run_id"])
+    stopping = kinds.runs.stop(user_state(kinds.config), probe["run_id"])
     assert stopping is not None
     assert stopping["kind"] == "probe"
     kinds.probes[0].release.set()
     document = kinds.finished(probe["run_id"])
     assert (document["kind"], document["outcome"], document["probe"]) == ("probe", "stopped", True)
-    again = RunManager(user_state(kinds.config), [MERGE, PROBE])
-    stored = again.get(probe["run_id"])
+    again = RunManager(kinds.config, [MERGE, PROBE])
+    stored = again.get(user_state(kinds.config), probe["run_id"])
     assert stored is not None
     assert (stored["kind"], stored["outcome"], stored["detail"]) == ("probe", "stopped", True)
-    listed = again.history(10, "probe")
+    listed = again.history(user_state(kinds.config), 10, "probe")
     assert [(row["run_id"], row["detail"]) for row in listed] == [(probe["run_id"], False)]
-    assert again.history(10, MERGE.name) == []
+    assert again.history(user_state(kinds.config), 10, MERGE.name) == []
+
+
+def test_a_run_of_another_owner_is_unknown_to_the_run_reads(tmp_path: Path, corpus: Corpus) -> None:
+    kinds = Kinds(tmp_path, corpus)
+    other = UserState(kinds.config, "b2222222-2222-4222-8222-222222222222")
+    probe = kinds.probe()
+    try:
+        assert kinds.runs.get(other, probe["run_id"]) is None
+        assert kinds.runs.stop(other, probe["run_id"]) is None
+        assert kinds.runs.history(other, 10, "probe") == []
+    finally:
+        kinds.probes[0].release.set()
+    assert kinds.finished(probe["run_id"])["outcome"] == "completed"
+    assert kinds.runs.get(other, probe["run_id"]) is None
+    assert kinds.runs.history(other, 10, "probe") == []
+    assert [row["run_id"] for row in kinds.runs.history(user_state(kinds.config), 10, "probe")] == [probe["run_id"]]
 
 
 def test_the_startup_sweep_closes_open_rows_of_every_kind(tmp_path: Path, corpus: Corpus) -> None:
@@ -1299,8 +1315,8 @@ def test_the_startup_sweep_closes_open_rows_of_every_kind(tmp_path: Path, corpus
     merge_id, _ = start_merge(user_state(config), "a" * 8, {"people": [person]}, "live", {})
     probe_id, _ = start_merge(user_state(config), None, {}, "live", {"error": None}, kind="probe")
     unknown_id, _ = start_merge(user_state(config), None, {}, "live", {"done": 1}, kind="unknown")
-    runs = RunManager(user_state(config), [MERGE, PROBE])
-    merge, probe, unknown = (runs.get(str(item)) for item in (merge_id, probe_id, unknown_id))
+    runs = RunManager(config, [MERGE, PROBE])
+    merge, probe, unknown = (runs.get(user_state(config), str(item)) for item in (merge_id, probe_id, unknown_id))
     assert merge is not None and probe is not None and unknown is not None
     assert [document["outcome"] for document in (merge, probe, unknown)] == ["interrupted"] * 3
     assert merge["unsent"] == [{"id": "p1", "kind": "person"}]
@@ -1376,7 +1392,7 @@ def test_a_raising_hook_still_releases_the_run_slot(tmp_path: Path, corpus: Corp
         return runs[-1]
 
     probe = kinds.runs.launch(begin)
-    kinds.runs.stop(probe["run_id"])
+    kinds.runs.stop(user_state(kinds.config), probe["run_id"])
     runs[0].release.set()
     document = kinds.finished(probe["run_id"])
     expected = {

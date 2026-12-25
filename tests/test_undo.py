@@ -1018,12 +1018,12 @@ def test_a_sweep_marks_an_open_undo_interrupted_and_keeps_its_results(tmp_path: 
     config_dir = tmp_path / "cfg"
     results = {"restored": [{"old_id": "a", "new_id": "b"}], "in_flight": [{"id": "x", "kind": "face"}]}
     journal_id, _ = state.start_merge(user_state(config_dir), None, {"merge_id": 1}, "live", results, MERGE_UNDO_KIND)
-    runs = RunManager(user_state(config_dir), [MERGE, UNDO])
+    runs = RunManager(config_dir, [MERGE, UNDO])
     row = state.get_merge(user_state(config_dir), journal_id)
     assert row is not None
     assert row["outcome"] == "interrupted"
     assert row["results"] == {**results, "unsent": []}
-    document = runs.get(str(journal_id))
+    document = runs.get(user_state(config_dir), str(journal_id))
     assert document is not None
     assert (document["kind"], document["outcome"], document["merge_id"]) == (MERGE_UNDO_KIND, "interrupted", None)
     assert document["in_flight"] == results["in_flight"]
