@@ -332,27 +332,29 @@ def test_the_startup_sweep_closes_each_owners_changes_under_its_own_run(tmp_path
         return state.journal_change(user, change, clear_proposal=False)
 
     runs: dict[str, int] = {}
+    merges: dict[str, int] = {}
     changes: dict[str, int] = {}
     for user in (a, b):
         item = {"asset_id": ASSET_1, "turn": 90, "edits_fingerprint": "print", "outcome": "sent"}
         runs[user.owner_id], _ = state.start_merge(user, None, {}, "live", {"items": [item]}, kind=APPLY_KIND)
         changes[user.owner_id] = sent(user, runs[user.owner_id])
+        merges[user.owner_id], _ = state.start_merge(user, PERSON_1, {}, "live", {})
     stray = sent(b, runs[OWNER_A])
 
     def swept(user: UserState) -> dict[int, str | None]:
         return {change.id: change.outcome for change in state.list_changes(user, None, 10)}
 
-    def only(conn: sqlite3.Connection, owner: str, journal: int, payload: Any, results: Any) -> dict[str, Any]:
-        return sweep_edit_run(conn, owner, journal, payload, results) if owner == OWNER_A else results
+    def recorded(user: UserState) -> list[tuple[str, int | None]]:
+        return [(each["action"], each["run_id"]) for each in state.list_decisions(user, 0, 100)[0]]
 
-    assert state.interrupt_open_merges(tmp_path, {APPLY_KIND: only}) == 2
+    assert state.interrupt_open_merges(tmp_path, {APPLY_KIND: sweep_edit_run, state.MERGE_KIND: state.sweep_merge}) == 4
     assert swept(a) == {changes[OWNER_A]: "interrupted"}
-    assert swept(b) == {changes[OWNER_B]: "sent", stray: "sent"}
-    row = state.get_merge(a, runs[OWNER_A])
-    assert row is not None
-    assert [each["change_id"] for each in row["results"]["items"]] == [changes[OWNER_A]]
-    recorded = [each["run_id"] for each in state.list_decisions(b, 0, 100)[0] if each["action"] == "applied"]
-    assert recorded == []
+    assert swept(b) == {changes[OWNER_B]: "interrupted", stray: "sent"}
+    for user in (a, b):
+        row = state.get_merge(user, runs[user.owner_id])
+        assert row is not None
+        assert [each["change_id"] for each in row["results"]["items"]] == [changes[user.owner_id]]
+        assert recorded(user) == [("applied", runs[user.owner_id]), ("ended", merges[user.owner_id])]
 
 
 def test_two_owners_with_the_same_keys_do_not_touch_each_other(tmp_path: Path) -> None:

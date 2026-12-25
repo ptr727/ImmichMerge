@@ -574,9 +574,10 @@ The record has limits for whoever measures a method against it.
 A script reads it with `GET /api/decisions?after=0`, oldest first and up to 1,000 at a time with `limit`.
 Ask again with `after` set to the last `id` you read until the list is empty.
 The list and `newest` cover only the decisions of the user whose API key the tool holds.
-After you give the tool another user's key, keep a separate `id` for that user, starting at 0.
-With a key the tool has not used before, `newest` is 0 until Immich first answers, so keep your `id` and ask again later.
-With the same user, a `newest` above 0 but below your `id` means `state.db` was replaced, so start again from 0.
+Keep a separate `id` for each user whose key you give the tool, starting at 0.
+Start again from 0 whenever `newest` is below the `id` you keep for that user.
+That happens when `state.db` was replaced, and with a new key before Immich first answers.
+After a new key you read the same records again under the same ids, so do not count an `id` twice.
 A script's own decisions are recorded as `script`, unless it sends the header `ImmichMerge-Client: replay` when it repeats old ones.
 Treat an export as private, since it says which photos your library holds.
 
