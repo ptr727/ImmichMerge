@@ -48,7 +48,8 @@ import type { ActiveRun, Candidate, CandidatesResponse, FaceMoveRun, FaceMoveUnd
 const EMPTY_BOUNDS = { min: 0, max: 0.6, initial: 0.4 };
 const EMPTY_BINS = new Array<number>(60).fill(0);
 
-// Everything here belongs to one result, identified by the response object, so a new response starts clean.
+// The selection belongs to one result, identified by the response object.
+// The focus is carried to the next result of the same person.
 interface Selection {
   owner: CandidatesResponse | null;
   selected: Set<string>;
@@ -73,7 +74,7 @@ const emptySelection = (owner: CandidatesResponse | null): Selection => ({
 function refocused(fresh: Selection, previous: Selection): Selection {
   const { owner } = fresh;
   if (owner === null || previous.owner?.anchor_id !== owner.anchor_id) return fresh;
-  const last = owner.candidates.find((candidate) => candidate.id === previous.focusId) ?? previous.last;
+  const last = owner.candidates.find((candidate) => candidate.id === previous.focusId) ?? null;
   return { ...fresh, focusId: previous.focusId, last, rangeId: previous.rangeId };
 }
 
@@ -243,13 +244,16 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
   const bounds = useMemo(() => (data ? sliderBounds(data.candidates, data.cap, marker?.distance ?? null) : EMPTY_BOUNDS), [data, marker]);
   const sliderValue = data && override?.owner === data ? override.value : bounds.initial;
   const view = useMemo<View>(() => ({ slider: sliderValue, kind, unnamedOnly, includeHidden, minFaces, sort }), [sliderValue, kind, unnamedOnly, includeHidden, minFaces, sort]);
-  const seeded = useMemo<Selection>(() => {
-    const fresh = refocused(emptySelection(data), sel);
-    if (data === null || carry === null || carry.owner !== data) return fresh;
-    const present = new Set(data.candidates.map((candidate) => candidate.id));
-    return { ...fresh, selected: new Set([...carry.ids].filter((id) => present.has(id) && !fresh.dismissed.has(id))) };
-  }, [data, carry, sel]);
-  const scoped = sel.owner === data ? sel : seeded;
+  const seed = useCallback(
+    (previous: Selection): Selection => {
+      const fresh = refocused(emptySelection(data), previous);
+      if (data === null || carry === null || carry.owner !== data) return fresh;
+      const present = new Set(data.candidates.map((candidate) => candidate.id));
+      return { ...fresh, selected: new Set([...carry.ids].filter((id) => present.has(id) && !fresh.dismissed.has(id))) };
+    },
+    [data, carry],
+  );
+  const scoped = useMemo(() => (sel.owner === data ? sel : seed(sel)), [sel, data, seed]);
   if (data !== null && sel.owner !== null && sel.owner.anchor_id !== data.anchor_id) setSel(emptySelection(null));
   const carryBinding = carry !== null && carry.owner === null && data !== null && data !== carry.base && data.anchor_id === carry.anchorId;
   if (carry !== null && carry.anchorId !== anchorId) setCarry(null);
@@ -294,15 +298,15 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
   }, [sorted, scoped.focusId]);
   const resting = useMemo(() => firstMatching(sorted, chipFilters), [sorted, chipFilters]);
   // The inspector never follows the slider: a hidden focus keeps its last card, and no focus shows the first card.
-  const inspected = hover ?? (scoped.focusId === null ? resting : (focused ?? scoped.last));
+  const inspected = hover ?? (scoped.focusId === null ? resting : (focused ?? scoped.last ?? resting));
   const counts = useMemo(() => selectionCounts(scoped.selected, visible), [scoped.selected, visible]);
   const anchorName = nameOf(anchor);
 
   const update = useCallback(
     (change: (base: Selection) => Selection) => {
-      setSel((previous) => change(previous.owner === data ? previous : seeded));
+      setSel((previous) => change(previous.owner === data ? previous : seed(previous)));
     },
-    [data, seeded],
+    [data, seed],
   );
 
   const bandIds = useCallback((band: { first: number; last: number }) => rangeIds(visible, band.first, band.last, scoped.dismissed), [visible, scoped.dismissed]);
@@ -400,9 +404,9 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
 
   const { stepLightbox, closeLightbox } = useLightboxSteps(visible.length, focusIndex, focusCard, doReveal, setLightbox);
 
-  const latest = useRef({ visible, focusCard, data, seeded });
+  const latest = useRef({ visible, focusCard, data, seed });
   useLayoutEffect(() => {
-    latest.current = { visible, focusCard, data, seeded };
+    latest.current = { visible, focusCard, data, seed };
   });
 
   const clearAll = useCallback(() => {
@@ -420,7 +424,7 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
         // A result that arrived behind the question carries the server's own set, so only the result asked about is emptied.
         setSel((previous) => {
           if (previous.owner === owner) return { ...previous, dismissed: new Set() };
-          return latest.current.data === owner ? { ...latest.current.seeded, dismissed: new Set() } : previous;
+          return latest.current.data === owner ? { ...latest.current.seed(previous), dismissed: new Set() } : previous;
         });
       } catch (failure) {
         setClearAsk(null);

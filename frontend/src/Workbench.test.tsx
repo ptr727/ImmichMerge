@@ -1082,6 +1082,53 @@ describe("the focus across a new search", () => {
     expect(chosen()).toEqual(["c1"]);
   });
 
+  it.each([
+    ["an arrow", false, []],
+    ["Shift and an arrow", true, ["c2"]],
+  ])("goes to a card it knew, not one only the new search lists, on %s", async (_name, shift, selected) => {
+    const server = await openOnThird();
+    press("ArrowLeft");
+    press("ArrowLeft");
+    await searchAgain(server, ["c2", "c3", "n0"]);
+    press("ArrowRight", shift);
+    expect(focused()).toBe("c2");
+    expect(chosen()).toEqual(selected);
+  });
+
+  it("keeps the cards an earlier Shift range selected once the slider hides its start", async () => {
+    const spread = result("anchor-a", ids);
+    spread.candidates[2].best_distance = 0.3;
+    serve({ people, candidates: { "anchor-a": spread } });
+    window.history.replaceState(null, "", workbenchHash("anchor-a", "unknown"));
+    render(<Workbench status={status} />);
+    await waitFor(() => expect(order()).toEqual(["c0", "c1", "c3", "c2"]));
+    for (let step = 0; step < 4; step += 1) press("ArrowRight");
+    press("ArrowLeft", true);
+    press("ArrowLeft", true);
+    expect(chosen()).toEqual(["c1", "c3", "c2"]);
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "0.25" } });
+    press("ArrowLeft", true);
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "0.4" } });
+    expect(chosen()).toEqual(["c0", "c1", "c3", "c2"]);
+  });
+
+  it("shows the first card in the inspector once a merge took the focused one", async () => {
+    const server = await openOnThird();
+    const inspected = () => screen.getByTestId("inspector").getAttribute("data-candidate");
+    press(" ");
+    expect(inspected()).toBe("c2");
+    server.mergeAnswer = { code: 202, body: run("anchor-a", "running", ["c2"]) };
+    server.polled = run("anchor-a", "done", ["c2"]);
+    press("m");
+    fireEvent.click(await screen.findByRole("button", { name: "Merge 1 person" }));
+    const close = await screen.findByRole("button", { name: "Close" }, { timeout: 3000 });
+    server.candidates["anchor-a"] = result("anchor-a", ["c0", "c1", "c3"]);
+    fireEvent.click(close);
+    await waitFor(() => expect(order()).toEqual(["c0", "c1", "c3"]));
+    expect(focused()).toBeNull();
+    expect(inspected()).toBe("c0");
+  });
+
   it("leaves the keys nothing to act on where the candidate is gone, until an arrow goes to the nearest card", async () => {
     const server = await openOnThird();
     await searchAgain(server, ["c0", "c3"]);

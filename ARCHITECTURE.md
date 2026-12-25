@@ -1601,9 +1601,9 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
   So it shrinks when the focus moves back.
 - **The focus** stays on its candidate through a new result of the same anchor, and so does an open viewer.
   A result of another anchor starts the focus over.
-- **A focused card that the slider hides**, or that a new result no longer lists, keeps the inspector on its last card.
-  Space, X, A, and Enter then do nothing.
+- **A focused card that the slider hides**, or that a new result no longer lists, makes Space, X, A, and Enter do nothing.
   The next arrow key moves focus to the nearest visible card.
+  The inspector keeps a hidden card, and shows the first card in place of one that is no longer listed.
   A viewer open on a candidate that is no longer listed closes.
 - **The hover dwell** starts only on a pointer that moved, so scrolling under a resting pointer does not swap the inspector.
 - **Dismissed cards** are hidden by default and drop out of the selection.
