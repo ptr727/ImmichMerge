@@ -1042,6 +1042,46 @@ describe("the focus across a new search", () => {
     expect(chosen()).toEqual(["c2", "c3", "c4"]);
   });
 
+  it("keeps the start of a Shift range that is in view, shrinking as the focus moves back", async () => {
+    await openOnThird();
+    press("ArrowRight", true);
+    press("ArrowLeft", true);
+    expect(chosen()).toEqual(["c2"]);
+    press("ArrowLeft", true);
+    expect(chosen()).toEqual(["c1", "c2"]);
+  });
+
+  it("starts a Shift range at the nearest card where the focused one and the range start are gone", async () => {
+    const server = await openOnThird();
+    await searchAgain(server, ["c0", "c1", "c3", "c4"]);
+    press("ArrowRight", true);
+    expect(chosen()).toEqual(["c1"]);
+    press("ArrowRight", true);
+    expect(chosen()).toEqual(["c1", "c3"]);
+    press("ArrowRight", true);
+    press("ArrowLeft", true);
+    expect(chosen()).toEqual(["c1", "c3"]);
+  });
+
+  it("starts a Shift range at the nearest card where the slider hides the focused one and the range start", async () => {
+    const spread = result("anchor-a", ids);
+    spread.candidates[2].best_distance = 0.3;
+    spread.candidates[3].best_distance = 0.31;
+    serve({ people, candidates: { "anchor-a": spread } });
+    window.history.replaceState(null, "", workbenchHash("anchor-a", "unknown"));
+    render(<Workbench status={status} />);
+    await waitFor(() => expect(order()).toEqual(ids));
+    for (let step = 0; step < 3; step += 1) press("ArrowRight");
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "0.25" } });
+    expect(order()).toEqual(["c0", "c1"]);
+    press("ArrowLeft", true);
+    expect(chosen()).toEqual(["c1"]);
+    press("ArrowLeft", true);
+    expect(chosen()).toEqual(["c0", "c1"]);
+    press("ArrowRight", true);
+    expect(chosen()).toEqual(["c1"]);
+  });
+
   it("leaves the keys nothing to act on where the candidate is gone, until an arrow goes to the nearest card", async () => {
     const server = await openOnThird();
     await searchAgain(server, ["c0", "c3"]);

@@ -77,10 +77,10 @@ export function movedCursor<T extends { id: string }>(
   let rangeBase: Set<string> | null = null;
   if (options.range) {
     const from = base.rangeId === null ? -1 : visible.findIndex((each) => each.id === base.rangeId);
-    const start = from >= 0 ? from : Math.max(0, focusIndex);
+    const start = from >= 0 ? from : focusIndex >= 0 ? focusIndex : index;
     rangeBase = (base.rangeBase as Set<string> | null) ?? new Set(base.selected);
     selected = applyRange(rangeBase, visible, start, index, dismissed);
-    rangeId = base.rangeId ?? visible[start].id;
+    rangeId = visible[start].id;
   } else if (options.toggle && !dismissed.has(card.id)) {
     selected = toggled(selected, card.id);
   }
