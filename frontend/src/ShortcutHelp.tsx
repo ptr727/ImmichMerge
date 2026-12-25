@@ -23,6 +23,19 @@ const keys: [string, string][] = [
   ["?", "Show this help"],
 ];
 
+const faceKeys: [string, string][] = [
+  ["Arrows", "Move focus"],
+  ["Space", "Toggle selection"],
+  ["Shift + arrows or click", "Select a range"],
+  ["C", "This is them: confirm the selected or focused faces, or take the answer back"],
+  ["M", "Move the selected faces to another person, after a confirmation"],
+  ["Enter", "Open the photo viewer"],
+  ["Z", "In the viewer, toggle between face and whole photo"],
+  ["Left, Right", "In the viewer, step through faces"],
+  ["Esc", "Close the viewer, this help, or a dialog, else clear the selection, else return to the people browser"],
+  ["?", "Show this help"],
+];
+
 const orientationKeys: [string, string][] = [
   ["Arrows", "Move focus between cards"],
   ["2, 3, 4", "Pick a turn of 90°, 180°, or 270° clockwise"],
@@ -71,10 +84,14 @@ interface Props {
   orientation?: boolean;
   // The Duplicates page's keys, which win over `browser`.
   duplicates?: boolean;
+  // The keys of the workbench's view of a person's own faces.
+  faces?: boolean;
 }
 
-export default function ShortcutHelp({ onClose, browser = false, orientation = false, duplicates = false }: Props) {
-  const [title, rows] = duplicates
+export default function ShortcutHelp({ onClose, browser = false, orientation = false, duplicates = false, faces = false }: Props) {
+  const [title, rows] = faces
+    ? ["This person's faces", faceKeys]
+    : duplicates
     ? ["Duplicates", duplicatesKeys]
     : orientation
       ? ["Orientation", orientationKeys]

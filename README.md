@@ -85,6 +85,7 @@ See [Release History][history] for complete release notes and older versions.
   - [5. Turn Off Dry Run](#5-turn-off-dry-run)
   - [Configuration](#configuration)
   - [Upgrading from ImmichPeopleMerge](#upgrading-from-immichpeoplemerge)
+- [Checking a Person's Faces](#checking-a-persons-faces)
 - [The Orientation Tab](#the-orientation-tab)
   - [Automatic Scans](#automatic-scans)
   - [What Each Source Finds](#what-each-source-finds)
@@ -166,8 +167,8 @@ The key belongs to your account, and the tool reads and merges that account's pe
 | `asset.download` | Zoom a photo up to its original resolution. Without it a zoomed photo stays at preview resolution |
 | `asset.read` | Smart search on the Orientation tab |
 | `person.merge` | Merges people. Without it every merge is a dry run |
-| `face.update` | Puts a loose face on a person. Without it loose faces are view-only, and an undo is refused |
-| `person.create`, `person.update`, `person.delete` | Undo a merge, together with `face.update`. Undo recreates each deleted person, sets its fields, and deletes a temporary person that returns loose faces to unassigned. A key lacking any of the four is refused before anything changes |
+| `face.update` | Puts a face on a person. Without it loose faces are view-only, and an undo and a face move are refused |
+| `person.create`, `person.update`, `person.delete` | Undo a merge, together with `face.update`. Undo recreates each deleted person, sets its fields, and deletes a temporary person that returns loose faces to unassigned. A key lacking any of the four is refused before anything changes. A face move to a new person needs `person.create` too, and its undo needs `person.update` only to put a cover photo back |
 | `asset.edit.get`, `asset.edit.create`, `asset.edit.delete` | Read, add, and remove the rotate edit of the Orientation tab. Without all three every fix and undo is a dry run |
 | `job.create` | Asks Immich to detect faces again on a photo the tool fixed. Without it that request is off |
 | `userPreference.read`, `userPreference.update` | Show and change your People preferences on the Settings page |
@@ -232,7 +233,7 @@ Then turn dry run off in the Settings page, under This tool.
 You can instead set `"dry_run": false` in `config/settings.json`, which the tool creates the first time the page loads and applies without a restart.
 The file belongs to uid 1000, so edit it with `sudo` if that is not your user.
 Immich has no call that undoes a merge.
-The tool keeps a journal of every run, listed under Recent merges on the Status page.
+The tool keeps a journal of every run, listed under Recent merges and moves on the Status page.
 It can replay that journal to undo a live merge: open the merge's report and choose Undo this merge.
 Undo recreates each deleted person with its name, birth date, favorite flag, color, and feature face, and moves its faces back.
 Immich can move a person's faces and fail to delete the person.
@@ -297,6 +298,16 @@ The old image has been removed from Docker Hub, so a deployment that still names
 Everything else stays as it is: the `config` and `cache` directories, the secret files, and the `peoplemerge_ro` database role.
 The compose file and the service can keep their old names too.
 If you do rename the service, remove the old container first, since both publish the same port.
+
+## Checking a Person's Faces
+
+In the workbench, **This person's faces** lists the open person's own faces, the ones least like the rest first.
+The order **Closer to someone else** lists first the faces that are nearer to another named person.
+Select the faces that are right and press `C`, **This is them**, to hide them from the list, which writes nothing to Immich.
+Select the faces that are wrong and press `M`, **Move to...**, then choose a suggested person, search for one, or create a new one.
+With dry run on, the move is only simulated.
+A live move needs `face.update`, and `person.create` for a new person.
+Its report offers the undo, and so does Recent merges and moves on the Status page later.
 
 ## The Orientation Tab
 
@@ -530,11 +541,12 @@ Skipped and changed answers are not in it.
 
 ## The Decision Record
 
-The tool keeps a record of each decision about turning a photo, merging people, or a duplicate pair.
+The tool keeps a record of each decision about turning a photo, merging people, moving faces, or a duplicate pair.
 A later detector or setting can then be measured against your answers.
 It records each turn you accept or take back, each photo you dismiss, restore, or flag, and what each apply and undo came to.
 It also records each person and face you merge, and each merge you undo, dry runs included.
 A candidate you say is not the same person is recorded too, and so is taking that back.
+So is each face you confirm as a person, each face you move, and each move you undo.
 So is each answer on the Duplicates page, and each change of it.
 Each record of a turn holds what was proposed at the time and the photo's edits.
 It identifies the photo by its Immich id, its file's SHA-1, and its EXIF orientation and size.
@@ -853,9 +865,10 @@ Report bugs and ask questions in [GitHub Issues][issues-link].
 
 ## Contributing
 
-Issues from people and from AI agents are welcome, and only a collaborator opens a pull request.
+Bug reports, ideas, and questions from people and from AI agents are welcome in [GitHub Issues][issues-link].
+Only a collaborator, or one of the repository's own bots, opens a pull request.
 People and agents are held to the same bar.
-[CONTRIBUTING.md][contributing] explains how to write an issue and a pull request, with guidance for agents doing either.
+[CONTRIBUTING.md][contributing] explains how to write an issue, with guidance for agents, and what a collaborator's pull request owes.
 
 ## 3rd Party Tools
 

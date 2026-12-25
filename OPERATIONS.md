@@ -19,7 +19,7 @@ uv run pytest
 
 mypy is the type checker CI runs, configured by `[tool.mypy]` in `pyproject.toml`.
 pyright runs only in the editor, through Pylance, so CI does not catch its errors.
-`uvx pyright@latest --pythonpath .venv/bin/python` checks the whole project from the command line, and should report none.
+`uv run --no-project --isolated --with pyright pyright --pythonpath .venv/bin/python` checks the whole project from the command line, and should report none.
 `pytest` skips the Tier 2 suite unless `scripts/tier2.py` set its environment.
 It skips the database-gated tests unless `IMMICHMERGE_TEST_DATABASE_URL` is set, so a plain run needs neither Docker nor a database.
 
@@ -59,7 +59,9 @@ So run it before pushing a change to what it covers.
 
 CI also runs markdownlint, cspell over `README.md` and `HISTORY.md`, actionlint, editorconfig-checker, shellcheck, shfmt, and the fleet prose gate, from the hub's reusable validate workflow.
 `uv run --no-project python hub_fetch_run.py scripts/docker_lint.py` runs the Docker-hosted linters among them from this checkout.
-The hooks in `.pre-commit-config.yaml` run ruff, mypy, the prose gate, and the line-ending gate on each commit, once `uv tool install pre-commit` and then `pre-commit install` have enabled them.
+The hooks in `.pre-commit-config.yaml` run ruff, mypy, the prose gate, and the line-ending gate on each commit.
+Install the runner with `uv tool install pre-commit` once per host.
+Enable the hooks once per clone with `python3 hub_fetch_run.py scripts/enable_hooks.py`.
 
 ## Runbooks
 
@@ -142,7 +144,8 @@ Check those in Immich before merging them again.
   It also names any table the database role cannot read, and why `settings.json` could not be read.
 - **`/healthz`** is the endpoint the container health check probes.
 - **A failed browser spec** reports its error in the run's output.
-  CI uploads `frontend/test-results` as the `playwright-test-results` artifact when the frontend job fails.
+  CI uploads `frontend/test-results` as the `playwright-test-results-<branch>` artifact when the frontend job fails.
+  `<branch>` is the target branch on a pull request and the run's own branch otherwise, with each `/` written as `-`.
 - **A Tier 2 run** logs every wait as met, timed out, or the check itself failing, so a stalled run names its wait.
 
 ## Tool Usage
@@ -157,6 +160,10 @@ Check those in Immich before merging them again.
 - **`scripts/bench_candidates.py`** times the candidate engine on the large synthetic corpus, run as `uv run python scripts/bench_candidates.py`.
   It is a measurement, not a test, so pytest does not collect it.
   It imports the corpus generator from `tests/` itself, so it needs no `PYTHONPATH`.
+- **`scripts/outlier_bench.py`** measures the outlier face ranking on synthetic faces, run as `uv run python scripts/outlier_bench.py`.
+  It compares the neighbor counts, and `--faces-left` keeps only that many faces of each other person.
+  `--time` times the ranking on the large synthetic corpus instead.
+  It calls no Immich server.
 - **`scripts/clip_spike.py`** measures the CLIP orientation detector on a real library, run as `uv run python scripts/clip_spike.py`.
   It writes nothing to Immich, but it sends about five `/predict` requests per sampled asset.
   So run it against a non-production copy.
@@ -216,7 +223,8 @@ Each script and `frontend/e2e/run.sh` lists its options with `--help`.
 - `tests/` holds the pytest suite, the stub Immich, and the synthetic corpus generator, none of which the image holds.
 - `tests/tier2/` holds the Tier 2 suite, its Compose files, its version list, and its corpus manifest.
 - `frontend/e2e/` holds the Playwright specs and `run.sh`.
-- `scripts/` holds the Tier 2 driver, the corpus fetch, the candidate benchmark, the CLIP spike, the duplicate photo benchmark, and the turn classifier training.
+- `scripts/` holds the Tier 2 driver and the corpus fetch.
+  It also holds the candidate and outlier ranking benchmarks, the CLIP spike, the duplicate photo benchmark, and the turn classifier training.
 - `Docker/` holds the Dockerfile, the example `compose.yml`, and the Docker Hub README.
 - `DOMAIN.md` holds the research, its methods, and its results, and a new experiment's result goes there.
 - `ARCHITECTURE.md` holds the design and its decisions, and the README's Configuration section documents the tool's configuration.

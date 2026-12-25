@@ -17,7 +17,7 @@ from immich_merge.merge import Mode
 from immich_merge.orientation import Source, Status
 from immich_merge.workbench import State
 
-API_VERSION = 4
+API_VERSION = 6
 """The version of the supported API, raised by one whenever `openapi.json` changes in anything but its wording."""
 
 type Kind = Literal["person", "face"]
@@ -222,6 +222,52 @@ class PersonFaces(TypedDict):
     person_id: str
     total: int
     faces: list[PersonFace]
+
+
+class OtherPerson(TypedDict):
+    """The nearest face of another named person, and how near that person's faces are.
+
+    `distance` is to the face `face_id`.
+    `typical_distance` is the mean distance to up to k of that person's nearest faces.
+    A person with fewer faces gives all they have, and a ranked person with one face gives null.
+    """
+
+    person_id: str
+    name: str
+    is_hidden: bool
+    face_id: str
+    distance: float
+    typical_distance: float | None
+
+
+class OutlierFace(PersonFace):
+    """One of a person's faces and how unlike the rest it is, null where the person has no other face."""
+
+    own_distance: float | None
+    closest_own_face_id: str | None
+    confirmed: bool
+    other: OtherPerson | None
+
+
+class OutliersAnswer(TypedDict):
+    """A person's faces, most unusual first. `total` and `confirmed` count the whole person, not the page."""
+
+    person_id: str
+    assignment_generation: int
+    k: int
+    total: int
+    confirmed: int
+    seconds: float
+    faces: list[OutlierFace]
+
+
+class Confirmations(TypedDict):
+    person_id: str
+    face_ids: list[str]
+
+
+class ClearedConfirmations(Confirmations):
+    cleared: int
 
 
 class FaceCrop(TypedDict):
@@ -509,6 +555,119 @@ class MergeUndoRun(TypedDict):
     finished_at: str | None
 
 
+type FaceMoveReason = Literal[
+    "gone",
+    "moved_since",
+    "unverifiable",
+    "stopped",
+    "anchor_gone",
+    "target_gone",
+    "last_face",
+    "earlier_failure",
+    "not_moved",
+    "already_restored",
+]
+
+
+class FaceItem(TypedDict):
+    id: str
+    kind: Literal["face"]
+
+
+class FaceSkip(FaceItem):
+    reason: FaceMoveReason
+
+
+class MoveFailure(TypedDict):
+    id: str
+    kind: Literal["face", "new_person", "feature_face"]
+    error: str
+
+
+class MoveFlight(TypedDict):
+    """A write that may have reached Immich: a face, the create of the new person, or the cover."""
+
+    id: str
+    kind: Literal["face", "new_person", "feature_face"]
+    action: NotRequired[Literal["create", "update"]]
+
+
+class MoveTotals(TypedDict):
+    faces: int
+
+
+class MovedCount(TypedDict):
+    faces_moved: int
+
+
+class NewPersonName(TypedDict):
+    name: str | None
+
+
+class FaceMoveRun(TypedDict):
+    """A move of faces from one person to another. The history leaves out `person`, `target`, and `new_person`."""
+
+    run_id: str
+    journal_id: int
+    kind: Literal["face_move"]
+    state: RunPhase
+    mode: Mode | None
+    outcome: Outcome | None
+    person_id: str
+    person: NotRequired[RunPerson]
+    target: NotRequired[RunPerson | None]
+    new_person: NotRequired[NewPersonName | None]
+    target_id: str | None
+    target_created: bool
+    cover_left: str | None
+    totals: MoveTotals
+    done: MovedCount
+    moved: list[FaceItem]
+    failed: list[MoveFailure]
+    not_attempted: list[FaceSkip]
+    error: str | None
+    in_flight: list[MoveFlight]
+    unsent: list[FaceItem]
+    undo_run_id: int | None
+    unfinished_undo_id: int | None
+    started_at: str
+    finished_at: str | None
+
+
+class ReturnedCount(TypedDict):
+    faces_returned: int
+
+
+class FaceMoveUndoRun(TypedDict):
+    """An undo of a face move. `remaining` counts the faces the move took that no undo has returned."""
+
+    run_id: str
+    journal_id: int
+    kind: Literal["face_move_undo"]
+    state: RunPhase
+    mode: Mode | None
+    outcome: Outcome | None
+    move_id: int
+    person_id: str
+    target_id: str
+    totals: MoveTotals
+    done: ReturnedCount
+    returned: list[FaceItem]
+    returned_before: list[str]
+    skipped: list[FaceSkip]
+    failed: list[MoveFailure]
+    not_attempted: list[FaceSkip]
+    cover: RestoreStatus
+    remaining: int
+    target_emptied: bool
+    error: str | None
+    resumes: list[int]
+    in_flight: list[MoveFlight]
+    unsent: list[FaceItem]
+    started_at: str
+    finished_at: str | None
+
+
 class AssetTotals(TypedDict):
     assets: int
 
@@ -565,8 +724,12 @@ class HeldRun(TypedDict):
     finished_at: None
 
 
-type Run = Annotated[MergeRun | MergeUndoRun | ApplyRun | UndoRun, Field(discriminator="kind")]
-type ActiveRun = Annotated[MergeRun | MergeUndoRun | ApplyRun | UndoRun | HeldRun, Field(discriminator="kind")]
+type Run = Annotated[
+    MergeRun | MergeUndoRun | FaceMoveRun | FaceMoveUndoRun | ApplyRun | UndoRun, Field(discriminator="kind")
+]
+type ActiveRun = Annotated[
+    MergeRun | MergeUndoRun | FaceMoveRun | FaceMoveUndoRun | ApplyRun | UndoRun | HeldRun, Field(discriminator="kind")
+]
 
 
 class AssetEdit(TypedDict):

@@ -267,7 +267,10 @@ export const heldRunName = (run: HeldRun): string => `${/^[aeiou]/i.test(run.wor
 export function activeRunName(run: ActiveRun): string {
   if (isHeldRun(run)) return heldRunName(run);
   if (run.kind === "merge") return "A workbench merge";
-  return run.kind === "merge_undo" ? "A merge undo run" : `An Orientation tab ${run.kind} run`;
+  if (run.kind === "merge_undo") return "A merge undo run";
+  if (run.kind === "face_move") return "A face move";
+  if (run.kind === "face_move_undo") return "A face move undo";
+  return `An Orientation tab ${run.kind} run`;
 }
 
 const REASONS: Record<string, string> = {

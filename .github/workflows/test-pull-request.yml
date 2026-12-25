@@ -48,7 +48,7 @@ jobs:
 
   validate:
     name: Validate sources job
-    uses: ptr727/ProjectTemplate/.github/workflows/validate-task.yml@aae843c9953a6b8fb1e43799f5101f2e5612e210 # 2.0.1930
+    uses: ptr727/ProjectTemplate/.github/workflows/validate-task.yml@438acec4d44fe46177a2c70e74e2eb7794fd1f41 # 2.0.1940
     permissions:
       contents: read
       pull-requests: read
@@ -66,7 +66,7 @@ jobs:
     name: Smoke build job
     needs: [changes]
     if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.release == 'true'
-    uses: ptr727/ProjectTemplate/.github/workflows/build-release-task.yml@aae843c9953a6b8fb1e43799f5101f2e5612e210 # 2.0.1930
+    uses: ptr727/ProjectTemplate/.github/workflows/build-release-task.yml@438acec4d44fe46177a2c70e74e2eb7794fd1f41 # 2.0.1940
     permissions:
       contents: read
     secrets:
@@ -92,6 +92,8 @@ jobs:
     uses: ./.github/workflows/test-frontend-task.yml
     permissions:
       contents: read
+    with:
+      branch: ${{ github.base_ref || github.ref_name }}
 
   # Treats a skipped smoke-build job (an unchanged target) as pass, and requires success from every other job (D1.2, D1.5).
   # Only a pull_request run takes the ruleset-bound name.

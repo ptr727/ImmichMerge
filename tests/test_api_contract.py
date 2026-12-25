@@ -176,6 +176,10 @@ def test_every_supported_route_answers_and_fits_its_model(
     ok(client, "GET", f"/api/people/{anchor}")
     ok(client, "GET", f"/api/people/{anchor}/faces")
     ok(client, "GET", "/api/candidates", params={"anchor": anchor, "cap": 1.0})
+    outlier = ok(client, "GET", f"/api/people/{anchor}/outliers")["faces"][0]
+    confirmation = {"person_id": anchor, "face_ids": [outlier["id"]]}
+    ok(client, "POST", "/api/confirmations", json=confirmation)
+    ok(client, "POST", "/api/confirmations/clear", json=confirmation)
     ok(client, "POST", "/api/groups", json={"cap": 0.5})
     ok(client, "POST", "/api/groups/stop", json={})
     wait_for(lambda: ok(client, "GET", "/api/groups/status")["state"] != "running")
@@ -203,6 +207,14 @@ def test_every_supported_route_answers_and_fits_its_model(
     finish(client, merge)
     finish(client, ok(client, "POST", f"/api/merge/{merge['run_id']}/undo", json={}))
     ok(client, "GET", "/api/merges")
+
+    moved = ok(client, "GET", f"/api/people/{anchor}/faces")["faces"][0]["id"]
+    for target in ({"target_id": others[1]}, {"new_person": {"name": "Someone Else"}}):
+        move = ok(client, "POST", "/api/face-moves", json={"person_id": anchor, "face_ids": [moved], **target})
+        finish(client, move)
+        finish(client, ok(client, "POST", f"/api/face-moves/{move['run_id']}/undo", json={}))
+    ok(client, "GET", "/api/merges", params={"kind": "face_move"})
+    ok(client, "GET", "/api/merges", params={"kind": "face_move_undo"})
 
     ok(client, "POST", "/api/orientation/scan", json={"source": "duplicates"})
     ok(client, "POST", "/api/orientation/search", json={"prompt": "a sideways photo", "limit": 5})

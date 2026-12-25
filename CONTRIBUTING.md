@@ -1,7 +1,8 @@
 # Contributing to ImmichMerge <!-- omit from toc -->
 
-Issues are welcome from people and from AI agents.
-Only a collaborator opens a pull request, per [GOVERNANCE.md "PR Review Etiquette"][governance-pr-review].
+Bug reports, ideas, and questions from people and from AI agents are welcome in [GitHub Issues][issues].
+Only a collaborator, or one of the repository's own bots, opens a pull request, per [GOVERNANCE.md "PR Review Etiquette"][governance-pr-review].
+Anyone else files an issue.
 People and AI agents are held to the same bar, and the guidance below applies to both.
 The sections for agents add what an agent most often gets wrong.
 
@@ -46,6 +47,8 @@ A good issue is one problem, stated so the maintainer can reproduce it.
 
 ## Writing a Pull Request
 
+This section is for collaborators.
+
 - **Target `develop`.** Every change reaches `main` through `develop`.
 - **Keep it focused.** One change per pull request, with no unrelated reformatting or renaming.
 - **Link the issue it resolves**, or explain the problem in the description where there is none.
@@ -60,7 +63,6 @@ A green build is necessary, and it is not by itself enough.
 ### Guidance for AI Agents Writing a Pull Request
 
 - **Say that an agent wrote it.** Name the agent in the description, and name the person responsible for the change.
-- **A person reviews an outside contributor's change before it opens.** Outside means anyone but the maintainer. Such a contributor's agent opens a pull request only once that person has read the change and stands behind it. The maintainer's own agents skip this step.
 - **Follow the repository's rules, not your defaults.** [AGENTS.md][agents] and the files it points to set the code style, the comment style, and the workflow.
 - **Never test against a live Immich library.** Use the stub server, the test fixtures, or a disposable copy of a library, since the tool can merge people.
 - **Report verification honestly.** State which checks ran and which did not, and never describe an unrun check as passing.
@@ -86,5 +88,6 @@ Use constructed examples instead, such as `immich-server` and `example.invalid`.
 [architecture]: ./ARCHITECTURE.md
 [domain]: ./DOMAIN.md
 [governance-pr-review]: ./GOVERNANCE.md#pr-review-etiquette
+[issues]: https://github.com/ptr727/ImmichMerge/issues
 [readme]: ./README.md
 [readme-built]: ./README.md#how-this-project-is-built

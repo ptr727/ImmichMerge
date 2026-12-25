@@ -9,11 +9,11 @@ import type { AssetFaces, Candidate, Person, PersonFaces } from "./types";
 
 const dateFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium" });
 
-function Label({ children }: { children: string }) {
+export function Label({ children }: { children: string }) {
   return <h3 className="mb-1.5 text-[11px] font-semibold tracking-wide text-muted uppercase">{children}</h3>;
 }
 
-function FaceTile({ id, caption, size }: { id: string | null; caption: string; size: 160 | 320 }) {
+export function FaceTile({ id, caption, size }: { id: string | null; caption: string; size: 160 | 320 }) {
   return (
     <figure className="w-40 shrink-0">
       <div className="aspect-square w-full overflow-hidden rounded-md bg-raised ring-1 ring-line">
@@ -69,7 +69,7 @@ export const SIDEWAYS_TITLE = "Add this photo to the Orientation tab's queue to 
 export const flagResult = (state: FlagState): string | null =>
   state.kind === "done" ? (state.added ? "Flagged. It is on the Orientation tab." : "Already queued. Its proposed turn is cleared.") : null;
 
-function FlagSideways({ assetId }: { assetId: string }) {
+export function FlagSideways({ assetId }: { assetId: string }) {
   const { state, flag } = useFlagSideways(assetId);
   const result = flagResult(state);
   return (
@@ -98,18 +98,21 @@ function FlagSideways({ assetId }: { assetId: string }) {
 }
 
 interface PhotoProps {
-  candidate: Candidate;
+  assetId: string;
+  faceId: string;
   anchorId: string;
+  tagAnchor?: boolean;
   faces: AssetFaces | null;
   failed: boolean;
-  onOpen: () => void;
+  // Absent where the viewer has nothing to open on.
+  onOpen?: () => void;
 }
 
 // The frame has a fixed ratio, so the photo loading never moves what is below it.
-function SourcePhoto({ candidate, anchorId, faces, failed, onOpen }: PhotoProps) {
+export function SourcePhoto({ assetId, faceId, anchorId, tagAnchor, faces, failed, onOpen }: PhotoProps) {
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
   const size = useSize(frame);
-  const { src, faces: upright } = verifyPhoto(candidate.best_face.asset_id, faces, failed);
+  const { src, faces: upright } = verifyPhoto(assetId, faces, failed);
   const reference = upright?.[0];
   const shown = reference ? fitRect(size.width, size.height, reference.image_width, reference.image_height) : null;
   return (
@@ -118,17 +121,19 @@ function SourcePhoto({ candidate, anchorId, faces, failed, onOpen }: PhotoProps)
         {src !== null && <img src={src} alt="Source photo" className="h-full w-full object-contain" draggable={false} />}
         {upright && reference && shown && (
           <div className="absolute inset-0" data-testid="photo-boxes">
-            <FaceOverlay faces={upright} targetId={candidate.best_face.id} anchorId={anchorId} shown={shown} frame={size} />
+            <FaceOverlay faces={upright} targetId={faceId} anchorId={anchorId} tagAnchor={tagAnchor} shown={shown} frame={size} />
           </div>
         )}
-        <button
-          type="button"
-          onClick={onOpen}
-          title="Open this photo in the photo viewer, zoomed to the face (Enter)"
-          className="absolute right-2 bottom-2 rounded bg-black/75 px-2 py-1 text-xs font-medium text-white hover:bg-black focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
-        >
-          Open photo (Enter)
-        </button>
+        {onOpen && (
+          <button
+            type="button"
+            onClick={onOpen}
+            title="Open this photo in the photo viewer, zoomed to the face (Enter)"
+            className="absolute right-2 bottom-2 rounded bg-black/75 px-2 py-1 text-xs font-medium text-white hover:bg-black focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+          >
+            Open photo (Enter)
+          </button>
+        )}
       </div>
     </div>
   );
@@ -197,7 +202,7 @@ export default function Inspector({ candidate, anchor, anchorId, externalUrl, ma
       </section>
       <section aria-label="Source photo">
         <Label>Source photo</Label>
-        <SourcePhoto candidate={candidate} anchorId={anchorId} faces={asset.data} failed={asset.error !== null} onOpen={onOpenLightbox} />
+        <SourcePhoto assetId={candidate.best_face.asset_id} faceId={candidate.best_face.id} anchorId={anchorId} faces={asset.data} failed={asset.error !== null} onOpen={onOpenLightbox} />
         <FlagSideways assetId={candidate.best_face.asset_id} />
         <p className="mt-1.5 text-xs text-muted">
           {dated ? `${dateFormat.format(new Date(candidate.photo_date))}, ` : ""}

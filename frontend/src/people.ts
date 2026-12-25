@@ -53,6 +53,12 @@ export function presetChips(mode: OpenMode): { unnamedOnly: boolean } {
   return { unnamedOnly: mode === "unknown" };
 }
 
-export function workbenchHash(anchor: string | null, mode: OpenMode = "unknown"): string {
-  return anchor === null ? "#/workbench" : `#/workbench?anchor=${encodeURIComponent(anchor)}&mode=${mode}`;
+// What the workbench shows of the open person: the candidates for it, or its own faces.
+export type WorkbenchView = "candidates" | "faces";
+
+export const viewFrom = (value: string | null): WorkbenchView => (value === "faces" ? "faces" : "candidates");
+
+export function workbenchHash(anchor: string | null, mode: OpenMode = "unknown", view: WorkbenchView = "candidates"): string {
+  if (anchor === null) return "#/workbench";
+  return `#/workbench?anchor=${encodeURIComponent(anchor)}&mode=${mode}${view === "faces" ? "&view=faces" : ""}`;
 }

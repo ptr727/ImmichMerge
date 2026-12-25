@@ -636,6 +636,7 @@ The [operations document][operations-tools] says how to run each script and what
 | Script | Experiment |
 | --- | --- |
 | `scripts/bench_candidates.py` | Candidate search speed on synthetic data |
+| `scripts/outlier_bench.py` | Finding faces of other people mixed into one person, on synthetic data |
 | `scripts/clip_spike.py` | Sideways photo detection on a library copy |
 | `scripts/turn_classifier.py` | Classifier training and scoring on public photos |
 | `scripts/rotation_bench.py` | Ready-made rotation models on the classifier's public photos |
@@ -644,12 +645,23 @@ The [operations document][operations-tools] says how to run each script and what
 When an experiment is repeated or a new one is run, add its date, its method, and its limits here.
 Keep a result that a later one replaces, and say what replaced it.
 
+**Outlier faces, 2026-12-23, `scripts/outlier_bench.py`.**
+
+- Method: faces of other synthetic identities are mixed into a person of 30 to 4,000 faces.
+  It compares the neighbor count k and the mean against the median, then three ways of using another named person's distance.
+  A run with `--faces-left` leaves the other person only 1, 3, or 10 faces.
+- Limits: synthetic faces show the geometry only, and not how real faces behave.
+  Their appearance modes are of equal size, so a rare appearance of one person was not measured.
+  Only the identities that gave a mixed-in face stand as other named people.
+- Results and the choices made from them are in the architecture document's [Outlier Faces][architecture-outliers].
+
 <!-- Repo -->
 
 [architecture]: ./ARCHITECTURE.md
 [architecture-candidate]: ./ARCHITECTURE.md#candidate-engine
 [architecture-clip]: ./ARCHITECTURE.md#clip-detector
 [architecture-groups]: ./ARCHITECTURE.md#groups-of-unnamed-people
+[architecture-outliers]: ./ARCHITECTURE.md#outlier-faces
 [architecture-shipped]: ./ARCHITECTURE.md#shipped-classifiers
 [architecture-survey]: ./ARCHITECTURE.md#existing-tools-surveyed
 [operations-tools]: ./OPERATIONS.md#tool-usage

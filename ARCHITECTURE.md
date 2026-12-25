@@ -304,9 +304,11 @@ One container, one process.
 | `face_store` | exists | Embeddings in memory as one L2-normalized float32 matrix (N x D, with D taken from the data and 512 in Immich today). The matrix is indexed by face id, with per-face asset id, person id, and box alongside. A `FaceSource` protocol has a `FixtureSource` for tests and the Postgres source below, so most tests need no database. The store adopts a float32 C-contiguous matrix as it is, with spare rows after the used ones. New faces are appended into the spare rows, and vanished faces are swap-removed. The last used row moves into the gap across every per-row array. |
 | `postgres_source` | exists | `PostgresSource(url, owner)`, where the owner is a UUID or a resolver that runs inside the load, the production `FaceSource`. It holds the binary `COPY` reader and the preallocated matrix the faces land in, and it runs the queries in `immich_schema` over a read-only session. |
 | `candidates` | exists | The candidate engine (below) |
+| `outliers` | exists | The ranking of one person's faces by how unlike the rest each is, and the nearest face of another named person (Outlier Faces below) |
 | `undo` | exists | The undo of a live merge (Undo Flow). `read_earlier` folds the merge's earlier undo rows into what they left, and `resolve_lost` finds a person whose create was never answered. `classify` reads a merge's journal entry, and what those runs left, against Immich as it is now. `UndoRun` is the journal-first run that recreates each person that is gone and moves its faces back. It also releases loose faces through a holding person and restores the anchor. `UndoManager` checks and journals one. `DryRunUndoExecutor` is its dry-run executor, and the live one is the `ImmichClient` that `merge` names |
-| `merge` | exists | The run machinery every run kind shares (section 14, Apply). `Run` is a run on a background thread with Stop and its state document. `JournaledRun` adds the in-flight, unsent, and settled ids that a merge and an undo journal before each write, and the one face-group sender they share. `RunKind` says how a kind's journal rows read and how the startup sweep closes them. `RunManager` holds one run of any kind at a time, the run reads, and the startup sweep. Work that is not a run, such as the face detection request, can hold its slot too. The merge flow is built on it. Its `MergeExecutor` protocol is satisfied by `ImmichClient` for a live run and by `DryRunExecutor` for a dry one. Its `UndoExecutor` protocol holds the writes of an undo, and `LiveExecutor` combines the two for the environment's one `live_executor` factory. `MergeEnvironment.gate` decides a run's mode from the settings, the key, and the version, for a merge and an undo alike. `MergeManager` validates and classifies a merge, and `MergeRun` is the journal-first merge run, with chunking and verification |
-| `workbench` | exists | The face store, its source, and the candidate engine behind one lock. It holds the load state and the reads the API serializes: people, a person's faces, an asset's faces, and candidate search. Every re-read of assignments also brings the face set up to date. |
+| `moves` | exists | A move of faces from one person to another and its undo (Moving Faces below), as run kinds of `merge`'s machinery and journal. `classify_move_undo` reads a move's journal entry against Immich as it is now. `MoveRun` and `MoveUndoRun` are the runs, and `MoveManager` checks and journals both |
+| `merge` | exists | The run machinery every run kind shares (section 14, Apply). `Run` is a run on a background thread with Stop and its state document. `JournaledRun` adds the in-flight, unsent, and settled ids that a run journals before each write. It also holds the one face-group sender, the verified move of faces between two people, and the cover write. `RunKind` says how a kind's journal rows read and how the startup sweep closes them. `RunManager` holds one run of any kind at a time, the run reads, and the startup sweep. Work that is not a run, such as the face detection request, can hold its slot too. The merge flow is built on it. Its `MergeExecutor` protocol is satisfied by `ImmichClient` for a live run and by `DryRunExecutor` for a dry one. Its `UndoExecutor` protocol holds the writes of an undo, and `LiveExecutor` combines the two for the environment's one `live_executor` factory. `MergeEnvironment.gate` decides a run's mode from the settings, the key, and the version, for a merge and an undo alike. `MergeManager` validates and classifies a merge, and `MergeRun` is the journal-first merge run, with chunking and verification |
+| `workbench` | exists | The face store, its source, the candidate engine, and the outlier ranking behind one lock. It holds the load state and the reads the API serializes: people, a person's faces, an asset's faces, and candidate search. Every re-read of assignments also brings the face set up to date. |
 | `media` | exists | Face crops cut from Immich previews and the disk cache that holds them |
 | `duplicate_engines` | exists | Pure image code that judges whether two pictures are copies, behind a `PairEngine` protocol, and the category of an answered pair (section 15) |
 | `keeper_rules` | exists | Pure code that chooses which copy of a duplicate group to keep, by ordered criteria, with the reason for the choice (section 15) |
@@ -381,6 +383,7 @@ Migration 10 adds `acceptances` to `accepted_turns` (section 14, State and Route
 Migration 11 adds the `decisions` table (Decision Record below) and `detector_json` to `orientation_suspects`.
 Migration 12 takes the merges, undos, and dismissals made before it into `decisions`, and adds an index on its candidate.
 Migration 13 takes the duplicate answers made before it into `decisions`.
+Migration 14 adds the `confirmations` table (Outlier Faces below).
 
 | Table | Columns |
 | --- | --- |
@@ -388,6 +391,7 @@ Migration 13 takes the duplicate answers made before it into `decisions`.
 | `immich_config_changes` | `id`, `created_at`, `path`, `before_json`, `after_json`, `outcome` |
 | `settings_audit` | `id`, `created_at`, `before_json`, `after_json` |
 | `dismissals` | `id`, `created_at`, `anchor_person_id`, `candidate_kind`, `candidate_id` |
+| `confirmations` | `person_id`, `face_id`, `created_at` |
 
 A dismissal is a pair of Immich ids, kept as they were when the user dismissed the card.
 `candidate_kind` is `person` or `face`, and the anchor, kind, and candidate are unique together.
@@ -399,6 +403,16 @@ A person pair holds both ways, so it hides the second person under the first, an
 A face pair is one-way, since a loose face is never an anchor.
 Clearing a person pair deletes it in both orientations.
 A dismissal is local state, so `dry_run`, the untested-version gate, and an active run do not apply to it.
+
+A confirmation is the answer that a face is the person it is on, stored by the person's and the face's Immich ids.
+The pair is unique, and storing and clearing it are idempotent.
+It has effect only while the face is on that person.
+It stays when the face moves away, and counts again if the face returns.
+A live face move is the exception: it deletes the confirmation of each face it sends (Moving Faces below).
+A merge that deletes the person leaves the row, and nothing carries it to the anchor.
+So the anchor's review shows that face again.
+An undo recreates a deleted person with a new id, so the old row does not apply to it either.
+Like a dismissal, it is local state.
 
 ### Decision Record
 
@@ -414,7 +428,7 @@ It is `duplicate` for an answer on a pair of photos.
 | `kind`, `action` | What was decided. Python types limit them rather than a CHECK, since SQLite cannot change one |
 | `client` | `page`, `script`, `replay`, or `journal` for a row a migration took in, and null for an outcome |
 | `bulk` | Whether the request named more than one photo, person, or face. Always for a bulk accept and what it drops, and for a clear of all dismissals. Null for an outcome |
-| `mode`, `run_id` | For an outcome, a merge, or its undo, `live` or `dry_run` and the run's `merge_journal` row |
+| `mode`, `run_id` | For an outcome, a merge, a face move, or an undo of either, `live` or `dry_run` and the run's `merge_journal` row |
 | `app_version` | The tool's version, null for a row taken in |
 | `detail_json` | The fields below |
 
@@ -469,16 +483,34 @@ The actions of kind `person`, where the pair is `anchor_id`, `candidate_kind` (`
 | `merge` | A merge started, one record for each person and face it sends, a dry run included | The pair, `proposed` |
 | `not_same` | A candidate dismissed, unless that is already the pair's last answer and still stored | The pair, `proposed` |
 | `take_back` | A stored dismissal the user clears, one by one or all at once | The pair |
+| `confirm` | A face confirmed as its person, unless it is stored and that is still the pair's last answer | The pair, `proposed` |
+| `unconfirm` | A stored confirmation the user clears | The pair |
 | `undo_merge` | An undo of a merge started, a resumed one included | `anchor_id`, `merge_id` |
-| `ended` | The end of a merge or of its undo | `run_kind`, `outcome`, `not_landed` |
+| `move` | A face move started, one record for each face it sends, a dry run included | The pair, `target_id`, `target_created`, `proposed` |
+| `undo_move` | An undo of a face move started | `anchor_id`, `move_id` |
+| `ended` | The end of a merge, a face move, or an undo of either | `run_kind`, `outcome`, `not_landed` |
 
 No record of this kind holds a name.
+The pair of a confirmation has the person as `anchor_id`, `face` as `candidate_kind`, and the face as `candidate_id`.
+Its `proposed` is `{own_distance, k, model, face, own_face, other}`, what the outlier ranking showed (Outlier Faces below).
+`face` and `own_face`, the nearest of the person's other faces, hold the fields of `proposed.face` below.
+`other` is `{person_id, distance, typical_distance, face}`, and null where there is no other named person.
+`own_distance` is null and `own_face` too for a person with one face.
+A confirmation whose evidence cannot be read is refused with 502, and nothing is stored.
+A dismissal and a confirmation of one pair each count as another answer for the other.
+A live `move` ends an earlier `confirm` of the same pair, so a reader of the record treats that answer as taken back.
+A dry-run `move`, which its `mode` says, ends none.
+A live move deletes the stored confirmation and adds no `unconfirm` record.
+It does so for a face that a stopped or failed move never sent too, since the decision to move it stands.
+The pair of a move has the person the face leaves as `anchor_id` and the face as `candidate_id`.
+Its `target_id` is null where the move creates the person, which `target_created` says.
+Its `proposed` is what `confirm` records, read before the first write.
 A person pair is the same pair either way round.
 `merge` and `not_same` record it the way the request gave it, and `take_back` the way the dismissal was stored.
 Clearing a pair stored both ways records one `take_back`.
 An id the merge does not attempt has no `merge` record, though it counts for `bulk`.
 
-`proposed` is `{distance, model, default_distance_cap, found_by, face, anchor_face}`.
+The `proposed` of a merge or a dismissal is `{distance, model, default_distance_cap, found_by, face, anchor_face}`.
 `face` and `anchor_face` are the closest pair of faces and `distance` is theirs, whether or not it is within a cap.
 They are computed again for the chosen items alone, as a merge deletes the person they belong to.
 Each holds `face_id`, the fields of its photo, its `box`, and the `image_width` and `image_height` the box is measured in.
@@ -490,8 +522,9 @@ The workbench sends its slider's value when the card is dismissed or the confirm
 The Groups page sends the cap its group was found at.
 `proposed` is null where the face store holds no face to compare, as for a dismissed id that is gone.
 
-The `merge` and `undo_merge` records are written in the transaction that adds the run's journal row, before the first write to Immich.
-The evidence is read before that, and a read that fails refuses the merge or the dismissal with 502.
+The `merge`, `move`, `undo_merge`, and `undo_move` records are written in the transaction that adds the run's journal row.
+That is before the first write to Immich.
+The evidence is read before that, and a read that fails refuses the merge, the move, or the dismissal with 502.
 `ended` is written with the run's outcome, by the startup sweep for a run cut off by a restart.
 `not_landed` lists `{id, kind, why, reason}` once for each person and face whose decision the run left undone, or cannot tell.
 `why` is `failed`, `unverified` for a call whose result could not be read, `not_attempted`, `skipped`, `in_flight`, `unsent`, or `held`.
@@ -848,6 +881,233 @@ This mode finds those splits, so the whole set merges in one action.
   The undo restores both (Undo Flow).
   Every grouping route reads Immich's data only through the store and writes nothing.
 
+### Outlier Faces
+
+Ranks one person's faces by how unlike the rest of them each is, so that a wrong face comes first ([#297][issue-297]).
+It lives in `outliers.py`.
+The ranking, the stored answers, the move with its undo, and the page are built.
+The page's decisions are under Outlier Page Decisions in section 7.
+
+- **Own distance.**
+  A face's `own_distance` is the mean cosine distance to its 20 nearest faces among the person's others.
+  A person with 20 faces or fewer compares each face with all the others, and `k` says how many that is.
+  A person with one face has no own distance.
+  A centroid is never used, since it fails for a person whose faces span decades.
+  A face is left out of its own neighbors by its row, so an identical face still counts.
+- **The other person.**
+  For every face, the closest face of any named person but this one is found, hidden named people included.
+  It gives that person, the face, and `distance`.
+  `typical_distance` is the mean distance to that person's nearest faces, over up to `k` of them.
+  A person with fewer than `k` faces gives all of theirs.
+  The calculation is `nearest_named_faces`, which [#298][issue-298] can call for candidates.
+- **Orders.**
+  `unlike`, the default, is `own_distance` descending.
+  `closer_to_other` is how much smaller the distance to the other person is than the own one, largest first.
+  The own side is `own_distance` itself, and is never cut to the other person's face count.
+  A face with no value for the order comes last, and ties go by face id.
+- **Cost and cache.**
+  The faces are compared in blocks sized by the engine's `row_step`, so no n by n matrix is held.
+  Each block's nearest faces are selected on up to 8 threads, since NumPy partitions on one core.
+  The ranking is cached in memory per (person, assignment generation), eight at most.
+  Both orders share it, and a confirmation changes only what is filtered from it.
+  A confirmation reads the cached ranking where there is one.
+  Otherwise it computes the named faces alone, through the same functions, and caches nothing.
+
+**Measurement of k.**
+`scripts/outlier_bench.py` mixes faces of other identities into a person of 30, 100, 1,000, or 4,000 synthetic faces.
+It sums three seeds with five trials for each size and kind.
+A group is one face of the other identity and the faces nearest to it, which is the hardest group to find.
+The other identity is unrelated, or a look-alike at distance 0.6.
+The columns count the mixed-in faces ranked in the top N, with N the number mixed in.
+The last counts those in the top 5 percent.
+
+| k | Statistic | Group of 5 | Group of 10 | Group of 10, look-alike | 30-face person | All kinds | All kinds, top 5 percent |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | either | 44.0 | 45.7 | 27.2 | 17.4 | 42.3 | 48.9 |
+| 3 | mean | 54.3 | 53.0 | 38.3 | 36.7 | 65.1 | 66.1 |
+| 3 | median | 55.7 | 52.5 | 38.7 | 25.1 | 59.4 | 61.9 |
+| 5 | mean | 100 | 56.5 | 44.5 | 56.8 | 78.5 | 73.5 |
+| 5 | median | 63.3 | 55.8 | 45.0 | 37.2 | 69.2 | 68.0 |
+| 10 | mean | 100 | 100 | 75.0 | 78.3 | 94.6 | 79.9 |
+| 10 | median | 100 | 61.8 | 52.8 | 56.5 | 81.4 | 75.2 |
+| 20 | mean | 100 | 100 | 100 | 100 | 100 | 81.0 |
+| 20 | median | 100 | 100 | 100 | 100 | 100 | 81.0 |
+
+A single face of another person is found at every k.
+A group is its own nearest neighbors, so it is found only where k is well above its size.
+So k is 20, the largest tried.
+The mean is used, since a median of k sees nothing of a group above about half of k.
+The mean and the median scored alike at 20.
+The top 5 percent of a 30-face person is 2 faces, which caps the last column.
+
+**Measurement of the two distances.**
+The table counts the person's own faces flagged at the threshold that catches the same share of the mixed-in faces.
+Each row is of 769,500 own faces.
+Face spread is how far a synthetic face sits from its appearance mode.
+
+| Look-alike distance, face spread | Recall | Own distance alone | Nearest single face of the other | Mean of up to 20 on each side |
+| --- | --- | --- | --- | --- |
+| 0.6, 0.1 | 100% | 0 | 0 | 0 |
+| 0.3, 0.3 | 100% | 385 | 0 | 0 |
+| 0.1, 0.3 | 100% | 7,794 | 1,022 | 441 |
+| 0.1, 0.3 | 90% | 6,604 | 513 | 342 |
+| 0.1, 0.5 | 100% | 113,325 | 43,184 | 2,134 |
+| 0.1, 0.5 | 90% | 103,147 | 25,046 | 1,153 |
+
+So `closer_to_other` compares a mean with a mean.
+
+**The other person with few faces left.**
+Most of a person's faces can be on the wrong person, leaving only a few on their own.
+`scripts/outlier_bench.py --faces-left` keeps that many faces of each other person, chosen at random.
+The last column is the rule that was rejected, which also cuts the own mean to that number.
+Each row is of 769,500 own faces, at the threshold that catches every mixed-in face.
+
+| Look-alike distance, face spread | Faces left | Own distance alone | Nearest single face of the other | Mean of up to 20 on each side | Own mean cut to the faces left |
+| --- | --- | --- | --- | --- | --- |
+| 0.3, 0.1 | 1 | 212 | 0 | 0 | 5 |
+| 0.3, 0.1 | 3 | 212 | 0 | 0 | 0 |
+| 0.3, 0.1 | 10 | 212 | 0 | 0 | 0 |
+| 0.3, 0.3 | 1 | 385 | 25 | 25 | 2,740 |
+| 0.3, 0.3 | 3 | 385 | 3 | 0 | 9 |
+| 0.3, 0.3 | 10 | 385 | 1 | 0 | 1 |
+| 0.1, 0.1 | 1 | 2,071 | 50,112 | 50,112 | 50,138 |
+| 0.1, 0.1 | 3 | 2,071 | 95,329 | 10,638 | 23,283 |
+| 0.1, 0.1 | 10 | 2,071 | 60,468 | 1,501 | 2,159 |
+| 0.1, 0.3 | 1 | 7,794 | 51,756 | 51,756 | 61,423 |
+| 0.1, 0.3 | 3 | 7,794 | 84,923 | 21,571 | 28,933 |
+| 0.1, 0.3 | 10 | 7,794 | 46,182 | 2,301 | 2,772 |
+
+Cutting the own mean makes a wrong face's own side the distance to the other wrong faces beside it.
+Its difference then falls to about zero, so it no longer stands clear of the person's own faces.
+With a look-alike at 0.1 and 1 or 3 faces left, both rules flag more own faces than own distance alone.
+So `closer_to_other` can do worse than `unlike` where the other person is very like this one and nearly empty.
+
+**Limits.**
+Synthetic faces show the geometry only, and not how real faces behave.
+A group of more than 20 faces of one other person can sit wholly among its own neighbors, which `unlike` then misses.
+An appearance the person has in fewer than 20 faces, such as a few childhood photos, ranks as unusual.
+The synthetic appearance modes are of equal size, so that was not measured.
+
+**Timing.**
+Measured on a 64-core Linux host with the large synthetic corpus, over three runs.
+The host was loaded by other work, with a load average near 90.
+In the same conditions the candidate search of the 35,030-face anchor took 25 s, against its 13.5 to 18.6 s above.
+The corpus names 20 people, so the second row of each size names every person as the worst case.
+
+| Person's faces | Named people | Seconds |
+| --- | --- | --- |
+| 1,934 | 20 | 0.6 to 1.0 |
+| 1,934 | 146,156 | 2.0 to 3.3 |
+| 35,030 | 20 | 5.4 to 6.5 |
+| 35,030 | 146,156 | 22 to 28 |
+
+### Moving Faces
+
+Moves some of one person's faces to another person, existing or new, and undoes that ([#297][issue-297]).
+It lives in `moves.py`.
+A move is a run of kind `face_move` and its undo one of kind `face_move_undo`.
+Both use the merge's run machinery and journal, with the person the faces leave as the row's anchor.
+Moving a face to no person is [#439][issue-439].
+
+**Refusals**, all before anything is journaled.
+404 for an unknown person, and 422 for both targets, no target, the person itself, or an empty new name.
+422 too for a selection that would leave the person with no face, those the store leaves out included.
+Moving every face is a merge, and Immich deletes a person with no faces at night (section 12).
+409 where none of the faces is on the person now.
+A live move needs `face.update`, and `person.create` for a new person, and otherwise the mode is decided as a merge's is.
+
+**The move.**
+A face that is not on the person now is not attempted: `moved_since` where it is elsewhere, and `gone` where it is not.
+A face on the person that the store leaves out is `unverifiable`, since it cannot be shown or compared.
+The journal row records both people, each face with its asset, and the person's cover, before any write.
+A new person is then created, journaled as in flight as kind `new_person`, and its id is journaled as soon as it is known.
+A create that ends in a 5xx answer or a transport error ends the run as `failed` with no face sent.
+The report says that a person with no faces may exist, which Immich removes at night.
+The faces go out in groups of 50, each re-read before and verified after, by the sender the merge undo uses.
+Stop is checked before the create and between groups, never between the create and the first group.
+A move halts as `failed` where sending the next group would leave the person with no face, with reason `last_face`.
+That is checked before the create too, so no person is made only to stay empty.
+A face that leaves the person between that re-read and the write can still leave it with none.
+The move records as `cover_left` the cover the person showed at the last re-read that verified a group.
+
+**The undo** moves the faces the move took back to the person they came from.
+A face is returned only where all of these hold.
+
+- The move took it.
+  It recorded the face as moved, or it cannot vouch for the write and the face is on the target now.
+- It is on the target now.
+- No newer run claims it.
+- No earlier run of the undo landed it, as far as the inference below can tell.
+
+A newer live merge or face move that recorded the face as moved claims it, wherever it went.
+A newer face move that cannot vouch for its write claims it where it was to go to the same target.
+It claims it too where the face is on the newer move's own target now, since that write landed.
+That second kind of claim, on either target, is not made where an undo of an older run holds the face against the newer move.
+The newer move's undo cannot take the face then, and neither undo could finish.
+A newer merge that cannot vouch for its write claims the face only where it was to go to the same target.
+A claim ends once the newer run's own undo returned the face.
+A merge's claim also ends once its undo ended, and only a run of that undo that wrote something, or one after it, ends it.
+An undo begun after a run, of an older run, claims a face it returned, found back, restored, or may have sent there.
+That holds against the undo of a merge too, also where no move is involved.
+
+A face that an earlier run of the undo returned is never taken again.
+Nor is one that was in flight when a run ended and is found back on the person it came from.
+A face sent before such a one in the same group had landed, so it counts as returned where it is off the target.
+One on the target now may have been put back by hand, which cannot be told from a write that did not land.
+It is skipped with `moved_since`, never sent, and keeps the undo open.
+A face that a later run of the undo sent or returned leaves the earlier group, and proves nothing about it.
+A face that a newer run claims is neither that proof nor counted this way, since that run may be what put it there.
+The undo can run again after a partial, stopped, failed, or interrupted run, and does what is left.
+It is finished, and answers 409, once a run left no face the move took unreturned and failed on no cover.
+It answers 409 where the person the faces came from is gone, and recreates nothing.
+Where the target is gone, every face is skipped.
+
+The cover is put back only where the move took the cover face, the face is back, and the person shows `cover_left`.
+Any other cover is left.
+Its status is `maybe_moved` where the move ended with a face in flight or unverified, since that cover may be the move's own.
+It is `changed_since` where the move ended with no such face.
+Neither is a failure, and neither keeps the undo open.
+Moves of one person undone newest first put each cover back.
+Undone oldest first, they can end on a cover that is the person's own but not the original one.
+Only putting a cover back needs `person.update`, and the undo needs no `person.delete`.
+A person the move created is left where the undo empties it, and Immich removes it at night.
+
+The undo of a merge knows about moves.
+A face that a newer live move put on the merge's anchor is a newer decision, so that undo leaves it there.
+A face that such a move put on a person the merge undo restored is no proof of what that undo sent before it.
+A person a move created is never taken for the lost create of a merge undo.
+
+The state document of a move holds `person_id`, `target_id`, `target_created`, `totals`, `done`, `moved`, `failed`,
+`not_attempted`, `error`, `in_flight`, `unsent`, `undo_run_id`, and `unfinished_undo_id`.
+One read by id adds `person`, `target`, and `new_person`.
+That of an undo holds `move_id`, `person_id`, `target_id`, `totals`, `done`, `returned`, `returned_before`, `skipped`,
+`failed`, `not_attempted`, `cover`, `remaining`, `target_emptied`, `error`, `resumes`, `in_flight`, and `unsent`.
+
+**Limits.**
+
+- A person that a merge removed and its undo recreated has a new id.
+  A move that named the old id cannot be undone to it, so the undo answers 409 or skips the faces.
+- A create that was never answered has no id in the journal.
+  An undo of a merge may then take that empty person for one of its own lost creates, where its fields match.
+  It holds no face, so reusing it mixes nobody's faces.
+- Merge S into A, move a face from A to B, and undo the merge, which skips that face.
+  Undoing the move afterwards puts the face on A, and the merge cannot be undone again.
+  Undo the move first, or move the face to the restored person with a face move.
+- After a cut-off undo with one face in flight, a face put back on the target by hand reads as one that never returned.
+  Running the undo again takes it again.
+- After a cut-off undo, faces on the target that may have been put back by hand are left there, and the undo stays open.
+  A face move takes them back.
+- A newer merge onto the move's target can land nothing and still keep its claim on a face it lists.
+  That happens where its write got a 5xx answer or a transport error, and also where it was cut off before its write.
+  It keeps the claim also after an undo of that merge that wrote nothing, whether that undo ended `completed` or `partial`.
+  The move's undo then leaves the face on the target and stays open, and a face move takes it back.
+- A move can be cut off after a face landed, and before that was saved.
+  Where its target is then merged away, and that merge undone, the target has a new id.
+  The move's undo reports the face as `not_moved` and is finished, with the face on the recreated target.
+  A face move takes it back.
+- A move's write may have landed, as far as its journal shows, where it did not.
+  Where the user then moves the face to the target by hand, the move's undo takes it back to the source.
+
 ### Images
 
 - `GET /img/face/{faceId}?s=160|320` returns a square crop with about 40 percent padding.
@@ -964,6 +1224,9 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `GET /api/groups?cap=&method=` | The cached result for the settings, with the same `cap` default and limit, at the current assignment generation, else 404 with no result to show. The document holds `cap`, `method`, `assignment_generation`, `eligible_people`, `eligible_faces`, `links`, `seconds`, and `groups`. Each group has `target_id`, `total_faces`, `max_distance`, and `people`, each with `id`, `face_count`, and `face` (`id`, `asset_id`, `box`). |
 | `POST /api/dismissals` | Body `{anchor_id, kind, id}`, with `kind` `person` or `face`, and the optional `found_by` of the decision record. Stores the dismissal, which is idempotent, and answers the entry. 422 for an empty id, an unknown kind, or an extra field. It never answers 404, since a stored pair may name a person that is gone. 502 where the evidence for the record cannot be read, and 503 until the store is ready. |
 | `POST /api/dismissals/clear` | Body `{anchor_id, kind, id}`. Clears one dismissal, both orientations for a person, and answers the entry with `cleared`, the number of rows deleted. It is a POST rather than a DELETE with a body because the browser client sends JSON bodies on POST and PUT only. |
+| `GET /api/people/{id}/outliers?order=&limit=&confirmed=` | The person's faces, most unusual first (Outlier Faces). `order` is `unlike` (default) or `closer_to_other`, and `limit` is 1 to 5,000 with a default of 500. `confirmed` defaults to false, which leaves confirmed faces out. It re-reads assignments first. The document holds `person_id`, `assignment_generation`, `k`, `total`, `confirmed` (the number of the person's faces that are confirmed), `seconds`, and `faces`. Each face has the fields of `/api/people/{id}/faces`, `own_distance`, `closest_own_face_id`, `confirmed`, and `other`, which is `{person_id, name, is_hidden, face_id, distance, typical_distance}` or null. 404 for an unknown person, 422 for another `order` or `limit`, 502 where the assignments cannot be read, and 503 until the store is ready. |
+| `POST /api/confirmations` | Body `{person_id, face_ids}`, with 1 to 500 ids. Stores each face as being that person and answers the body, repeated ids once. 422, with nothing stored, where any face is not on that person at the time, which includes an unknown person. 502 where the evidence for the record cannot be read, and 503 until the store is ready. |
+| `POST /api/confirmations/clear` | The same body. Clears each stored confirmation and answers the body with `cleared`, the number cleared. It does not check where the faces are, and answers while the store loads. 422 for an invalid body. |
 | `POST /api/dismissals/clear-all` | Body `{anchor_id}`. Clears every pair that hides something under the anchor, which includes the person pairs stored the other way round, and answers `{cleared}`. |
 | `GET /api/pipeline` | The pipeline document: `{checks, queues, queues_error, queues_url, steps}` (section 16). It answers while the store loads, and reports every failed read in the document. It reads the admin config and queues with the admin key, and starts nothing. `work=false` leaves out the orientation count |
 | `GET /api/assets/{id}/faces` | `{asset_id, photo_date, edited, edits_key, faces}`. `edited` says the verify views show the edited preview, which they do for any asset with an edit. `edits_key` is a fingerprint of the asset's edit list, empty for none. Each face has its box, image size, person id, name, and hidden flag. It has `box_edited` too, true for a box in the edited preview's space. And it has `view_box`, the box on the shown preview. That box is clipped to it and null where nothing is left. `view_width` and `view_height` give that preview's size (Images) |
@@ -971,8 +1234,10 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `POST /api/merge/{run_id}/undo` | Body `{}`. Starts an undo of the live merge with that journal id (Undo Flow), and answers 202 with the undo run's state document, of kind `merge_undo`. 404 for an id that is not a merge, and 422 for a dry-run merge. 403 when a live undo meets an untested Immich version or a key whose permissions Immich does not report. 403 too for a key lacking `person.create`, `person.update`, `face.update`, or `person.delete`. 409 for an anchor that no longer exists or a merge that is already undone. 409 too for a resume that cannot tell whether an earlier create landed, with the ids to look at. 409 too for an active run of any kind, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails, as for a merge. |
 | `GET /api/merge/current` | The active run's state document, whatever its kind, or the held document while the face detection request holds the slot (section 14), else 404 |
 | `GET /api/merge/{run_id}` | A run's state document, of any kind, from memory for a run started since the process began and else from the journal. 404 for an unknown id. |
+| `POST /api/face-moves` | Body `{person_id, face_ids, target_id}` or `{person_id, face_ids, new_person: {name}}`, with 1 to 500 ids and a `name` that may be null. Starts a face move (Moving Faces) and answers 202 with its state document. 404 for an unknown person. 422 for an invalid request or a selection that leaves the person no face. 409 where no face is on the person, or while a run of any kind is active. 403, 502, and 503 as for a merge |
+| `POST /api/face-moves/{run_id}/undo` | Body `{}`. Starts the undo of a live face move and answers 202 with its state document. 404 for an id that is not a move, and 422 for a dry run. 409 for one still running or already undone, one that moved no face, a person that is gone, or an active run. 403, 502, and 503 as for a merge |
 | `POST /api/merge/{run_id}/stop` | Body `{}`. Asks the run to stop after its current chunk or face group, or a run of another kind after its current item. It answers the state document, which a finished run answers unchanged. 404 for an unknown id. |
-| `GET /api/merges?limit=&kind=` | Journal rows of one kind newest first as state documents, `limit` 1 to 500 with a default of 50, with no payload. `kind` defaults to `merge`, and a kind the tool does not run answers 422. `merge_undo` lists the undo runs of merges |
+| `GET /api/merges?limit=&kind=` | Journal rows of one kind newest first as state documents, `limit` 1 to 500 with a default of 50, with no payload. `kind` defaults to `merge`, and a kind the tool does not run answers 422. `merge_undo` lists the undo runs of merges, `face_move` the face moves, and `face_move_undo` their undos |
 | `GET /img/face/{faceId}?s=` | The face crop. `s` is 160 or 320 and any other value answers 422. |
 | `GET /img/asset/{assetId}?size=&edited=` | The asset proxy. `size` is `preview` or `fullsize`, and `edited` is a bool that defaults to false. |
 | `/api/orientation/...` | The Orientation tab's routes (section 14, State and Routes) |
@@ -991,9 +1256,9 @@ Production wiring uses `PostgresSource` once a database URL, an Immich URL, and 
 ### Scripts
 
 A script may rely on the routes one full pass needs, and on nothing else.
-They are the status, the settings, the store and its refresh, people, candidates, groups, dismissals, and the decision record.
-A merge, its undo, the run routes, and the Orientation tab's routes are the rest.
-A request that decides about a turn, a merge, its undo, or a dismissal can name its sender in the `ImmichMerge-Client` header.
+They are the status, the settings, the store and its refresh, people, candidates, groups, dismissals, outliers, confirmations, and the decision record.
+A merge, a face move, their undos, the run routes, and the Orientation tab's routes are the rest.
+A request can name its sender in the `ImmichMerge-Client` header. That covers a turn, a merge, a face move, their undos, a dismissal, and a confirmation.
 The sender is `page`, `script`, or `replay`.
 Without it the sender is `script`, and any other value answers 422. The pages send `page`.
 Every other route is internal and can change at any time.
@@ -1265,10 +1530,12 @@ It starts no job, since every follow-up in the table above is a library-wide run
 | X | Dismiss the candidate for this anchor, stored across sessions, or clear a shown dismissal |
 | Enter | Open the lightbox |
 | Z | Toggle zoom between face and whole photo |
-| M | Open the merge confirmation |
+| C | On a person's faces, say the faces are that person, or take that back |
+| M | Open the merge confirmation, or on a person's faces the move dialog |
 | Esc | Close, else clear the selection, else return to the people browser |
 | ? | Shortcut help |
 
+On a person's faces `A` and `X` do nothing.
 The Duplicates page has keys of its own, listed under Page in section 15.
 
 In the people browser the arrows move focus over the cards.
@@ -1371,6 +1638,71 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
   So there is no true progress to show, and no progress bar.
 - **Themes:** the `dark` class on the root follows `settings.theme`, and every page paints with semantic color tokens.
 
+### Outlier Page Decisions
+
+The page is the workbench's second view of the open person, "This person's faces", beside "Candidates" ([#297][issue-297]).
+
+- **The view is in the URL** as `view=faces`, so a reload and Back keep it, and a URL without it shows the candidates.
+- **The candidate view keeps its state** while the faces are shown.
+  It stays mounted for the same person, draws nothing, and handles no key.
+  So its result, slider, chips, and selection are there on the way back.
+  A merge that finished meanwhile is reported then.
+  A live move or move undo that ends while it is hidden drops it, so the candidates are searched again when next shown.
+  One that ends while it is shown searches them again at once, and keeps the selection.
+  It is not mounted for a person whose candidates were never opened, so opening the faces searches for none.
+- **The orders** are "Most unlike" (the default) and "Closer to someone else", the two of Outlier Faces in section 5.
+  The first 500 faces load, and "Load more" adds 500 at a time up to 5,000.
+  The header counts the faces shown of the faces there are.
+- **A card** shows the face, its own distance, and the nearest other named person with that person's distance.
+  A face nearer to that person than to its own carries a mark that is a shape and the word "Closer".
+  The distance to the other person is the mean to their nearest faces, or to their closest face where there is no mean.
+  A small card keeps the own distance and the mark, and has the rest in its title and accessible name.
+- **The inspector** shows the face beside the person's closest face to it and the other person's closest face, with both distances in words.
+  The source photo has its boxes, without the "Anchor" label.
+- **Selection** is by face id, and survives the order, "Load more", and the confirmed chip.
+  A selected face that is not in view is counted apart and is never acted on.
+- **A focused face that leaves the grid** leaves no focus.
+  The inspector keeps it, `C`, Space, and Enter do nothing, and an arrow key goes to the nearest card.
+  `C` on the focused face hands the focus to its neighbor.
+- **"This is them"** (`C`) acts on the selected faces in view, else on the focused face.
+  The faces change at once, and a refused request puts them back, selected again, with the error above the grid.
+  The answers are sent one after another, so taking one back never overtakes it.
+  An answer on its way is kept across a switch of view or of person.
+  What is pending and what was refused are held for each person, and the refusals of one add up until dismissed.
+  The "N confirmed" chip shows the confirmed faces dimmed, and `C` on those takes the answer back.
+  Nothing is written to Immich.
+- **"Move to..."** (`M`) acts on the selected faces in view, at most 500, the API's limit for one move.
+  The dialog suggests the people the chosen faces are closest to, searches every person including unnamed ones, and offers a new person.
+  Nothing is chosen in advance.
+  An unnamed person is shown with a picture, a face count, and the tail of the id, and a chosen one stays listed.
+  With dry run on it says the move is simulated.
+  Where the key or the Immich version forbids the move, it says why, and a move is never turned into a simulation on its own.
+  The API refuses a move that would leave the person with no face.
+  The page leaves that to the API, since it does not know the faces the store leaves out.
+- **The report** lists what moved, failed, was not attempted, may have moved, and was not sent, with a plain sentence for each reason.
+  It links to the person the faces went to, and offers the undo.
+  A simulation has neither.
+  Where a new person's create was interrupted or unanswered, it says that a person may have been created.
+- **A started move or undo has one owner**, above both views and the people browser.
+  It takes the run from the moment the request is sent, follows it to its end, and acts on that end once.
+  So it does not matter which view is shown when the answer arrives, or whether a dialog is open.
+  No other move starts while a request is unanswered.
+- **After a live move or move undo** the store and the people list are read again, once for each run.
+  The view stays on the person.
+  The faces the move took leave the selection, and every other selected face stays.
+  A dry run changes nothing.
+  A banner keeps the run's report a click away, and says when the move was undone or partly undone.
+- **A move or undo left before its report was closed** is told wherever the user is in the workbench.
+  The faces of that person open its report again.
+  The people browser shows its progress and report, as it does a merge's.
+  The candidate view and another person's faces show a banner with "View report" once it ends.
+  No dialog opens over what is being done there.
+  A refusal that arrives after the dialog is gone is shown the same way.
+- **One run at a time.** While another run is active, the page names it, and no move starts.
+  A move or move undo of this person that is running when the page opens shows its progress.
+- **Recent merges and moves** on the Status page lists moves and their undos with the merges.
+  An old move can be opened, undone, or resumed there.
+
 ### People Browser
 
 - **It is the workbench's view when no anchor is chosen.**
@@ -1442,7 +1774,7 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
 - **After a run** the open group closes and the page shows the run's banner, which opens its report.
   A live run reads the store again and asks for the result again, so the list shows the out of date notice.
   A stopped or halted run sends no name or hide, and the report says so (Merge Flow).
-  Recent merges on the Status page lists the run, where its undo is offered.
+  Recent merges and moves on the Status page lists the run, where its undo is offered.
 
 ### Merge Flow
 
@@ -1714,6 +2046,7 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    A face moved after the classification is skipped at that group's re-read.
    A person with no face to restore is not recreated, with reason `nothing_to_restore`.
    A face that a newer merge claims is skipped with `moved_since`, and undoing that merge returns it.
+     A face that a newer face move put on the anchor is skipped the same way (Moving Faces).
    A loose face the merge assigned is restored when it is on the anchor now.
    One that is on another person or unassigned now is `moved_since`, and one the store no longer holds is `gone`.
    A loose face the merge did not take is `not_merged`.
@@ -1759,6 +2092,8 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    A 5xx answer or a transport error may follow a write that landed.
    Neither stops the run on a face when that re-read shows the face landed, and the faces after it follow.
    Only a refusal, or a face the re-read shows elsewhere, stops it.
+   An undo's face whose own call was not answered, and that is still where it was, is `unverified`, as the write can still land.
+   A merge records its own such face as a verification failure.
    The merge's face groups use the same sender, and both record a face that no longer exists as failed without stopping.
    Then `PATCH /people/{newId}` sets `featureFaceAssetId` from the recorded asset id, only when the recorded feature face is among the faces restored.
    A re-read checks that the person's feature face is the recorded one, and it decides after a 5xx answer or a transport error too.
@@ -2140,6 +2475,7 @@ No other operating system is required.
   The specs cover the confirmation, a live merge with a loose face, a dry run, and Stop.
   They also cover a reload during a run, a partial failure that keeps the failed person selected, and Esc returning to the browser.
   Cancel and Esc on the confirmation are checked by a route spy that counts the posts to `/api/merge`.
+  The faces specs share the `merge` stub and undo every move they make, so the other specs find the library as it was.
   The progress, partial-report, and live-confirmation screenshots serve state documents built from real candidate ids, since a live run per screenshot would use up the library.
 - **Repeatability:** `frontend/e2e/run.sh` runs the stubs and Playwright in containers on a private network that it creates and removes.
   The synthetic corpora hold at most about 5,000 candidates for one anchor.
@@ -2165,6 +2501,9 @@ Undo, persistent dismissals, and unnamed duplicate groups are built, and the oth
   The backend is described under Groups of Unnamed People in section 5, and the page under Groups Page in section 7.
 - **Remove wrong faces** ([#297][issue-297]).
   Review a person's outlier faces and move them out.
+  Built.
+  The ranking, the stored confirmations, and the move with its undo are described in section 5.
+  The page is described under Outlier Page Decisions in section 7.
 - **"Also close to" warning** ([#298][issue-298]).
   Show when a candidate is nearly as close to another named person.
 - **Login through Immich** and multi-user support ([#299][issue-299]).
@@ -3684,3 +4023,4 @@ The banner reads `GET /api/pipeline?work=false`, which leaves out the orientatio
 [issue-331]: https://github.com/ptr727/ImmichMerge/issues/331
 [issue-333]: https://github.com/ptr727/ImmichMerge/issues/333
 [issue-334]: https://github.com/ptr727/ImmichMerge/issues/334
+[issue-439]: https://github.com/ptr727/ImmichMerge/issues/439

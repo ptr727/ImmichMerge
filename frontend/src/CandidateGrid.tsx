@@ -1,27 +1,20 @@
-import { useVirtualizer } from "@tanstack/react-virtual";
-import { memo, useEffect, useLayoutEffect, useRef } from "react";
+import { memo } from "react";
 import { faceUrl } from "./api";
 import CandidateMarks from "./CandidateMarks";
 import { CheckIcon, DismissIcon } from "./icons";
 import { bandLabel, isNamed, rowIndexOf, sortLabel, type Row, type SortKey } from "./logic";
 import { candidateLabel } from "./merge";
 import type { Candidate } from "./types";
+import VirtualGrid, { GAP, PAD, type Reveal } from "./VirtualGrid";
 
-export const GAP = 8;
+export { GAP, PAD, type Reveal };
 export const BAND_HEIGHT = 40;
-export const PAD = 12;
 export type Density = "small" | "medium" | "large";
 export const DENSITIES: Record<Density, { size: number; image: 160 | 320; label: string }> = {
   small: { size: 76, image: 160, label: "Small" },
   medium: { size: 108, image: 160, label: "Medium" },
   large: { size: 168, image: 320, label: "Large" },
 };
-
-export interface Reveal {
-  index: number;
-  nonce: number;
-  focus: boolean;
-}
 
 export function describeCandidate(candidate: Candidate, distance = true): string {
   const parts = [candidateLabel(candidate), ...(distance ? [`distance ${candidate.best_distance.toFixed(2)}`] : []), `${candidate.face_count} ${candidate.face_count === 1 ? "face" : "faces"}`];
@@ -155,132 +148,66 @@ interface GridProps {
 export default function CandidateGrid(props: GridProps) {
   const { scrollEl, setScrollEl, rows, visible, density, columns, cardSize: size, focusIndex, reveal } = props;
   const { image } = DENSITIES[density];
-  const pendingFocus = useRef<number | null>(null);
-  const focusRow = rowIndexOf(rows, focusIndex);
 
-  // The virtualizer's functions are only used inside this component, so skipping the compiler's memoization is safe.
-  // eslint-disable-next-line react-hooks/incompatible-library
-  const virtualizer = useVirtualizer({
-    count: rows.length,
-    getScrollElement: () => scrollEl,
-    estimateSize: (index) => (rows[index].type === "band" ? BAND_HEIGHT : size + GAP),
-    overscan: 8,
-    paddingStart: PAD,
-    paddingEnd: PAD,
-  });
-
-  // Row heights depend on the density, which the virtualizer caches until it is told to measure again.
-  useLayoutEffect(() => {
-    virtualizer.measure();
-  }, [virtualizer, size, rows]);
-
-  useEffect(() => {
-    if (reveal === null) return;
-    const row = rowIndexOf(rows, reveal.index);
-    if (row >= 0) virtualizer.scrollToIndex(row, { align: "auto" });
-    pendingFocus.current = reveal.focus ? reveal.index : null;
-    // The reveal is a one-shot request keyed by its nonce.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reveal?.nonce]);
-
-  // Runs after every render because the target card may only exist once the scroll has rendered its row.
-  useEffect(() => {
-    if (pendingFocus.current === null) return;
-    const element = scrollEl?.querySelector<HTMLElement>(`[data-index="${pendingFocus.current}"]`);
-    if (element) {
-      element.focus({ preventScroll: true });
-      pendingFocus.current = null;
-    }
-  });
-
-  const items = virtualizer.getVirtualItems();
-  const focusRendered = items.some((item) => item.index === focusRow);
-
-  return (
-    <div
-      ref={setScrollEl}
-      role="grid"
-      aria-multiselectable="true"
-      aria-label="Candidates"
-      aria-rowcount={rows.length}
-      aria-colcount={columns}
-      tabIndex={focusRendered ? -1 : 0}
-      data-testid="grid"
-      onFocus={(event) => {
-        if (event.target === event.currentTarget && focusIndex >= 0) {
-          pendingFocus.current = focusIndex;
-          virtualizer.scrollToIndex(Math.max(0, focusRow), { align: "auto" });
-        }
-      }}
-      className="relative h-full overflow-y-auto overscroll-contain outline-none"
-    >
-      <div style={{ height: virtualizer.getTotalSize(), position: "relative", width: "100%" }}>
-        {items.map((item) => {
-          const row = rows[item.index];
-          if (row === undefined) return null;
+  const renderRow = (row: Row) =>
+    row.type === "band" ? (
+      <div role="gridcell" className="flex h-full items-end justify-between border-b border-line pb-1.5">
+        <h3 className="text-sm font-semibold tabular-nums">
+          {bandLabel(row.band)} <span className="font-normal text-muted">({row.count})</span>
+        </h3>
+        <button
+          type="button"
+          onClick={() => props.onBandToggle(row)}
+          title={props.bandAllSelected(row) ? "Take every candidate in this band out of the merge selection" : "Add every candidate in this band to the merge selection (A)"}
+          className="rounded px-2 py-0.5 text-xs font-medium text-accent hover:bg-raised focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+        >
+          {props.bandAllSelected(row) ? "Clear band" : "Select band"}
+          <span className="sr-only"> {bandLabel(row.band)}</span>
+        </button>
+      </div>
+    ) : (
+      <div className="flex" style={{ gap: GAP }}>
+        {Array.from({ length: row.last - row.first + 1 }, (_, offset) => {
+          const index = row.first + offset;
+          const candidate = visible[index];
           return (
-            <div
-              key={item.key}
-              role="row"
-              aria-rowindex={item.index + 1}
-              style={{
-                position: "absolute",
-                top: 0,
-                left: 0,
-                width: "100%",
-                height: item.size,
-                transform: `translateY(${item.start}px)`,
-                paddingInline: PAD,
-              }}
-            >
-              {row.type === "band" ? (
-                <div role="gridcell" className="flex h-full items-end justify-between border-b border-line pb-1.5">
-                  <h3 className="text-sm font-semibold tabular-nums">
-                    {bandLabel(row.band)} <span className="font-normal text-muted">({row.count})</span>
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={() => props.onBandToggle(row)}
-                    title={props.bandAllSelected(row) ? "Take every candidate in this band out of the merge selection" : "Add every candidate in this band to the merge selection (A)"}
-                    className="rounded px-2 py-0.5 text-xs font-medium text-accent hover:bg-raised focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
-                  >
-                    {props.bandAllSelected(row) ? "Clear band" : "Select band"}
-                    <span className="sr-only"> {bandLabel(row.band)}</span>
-                  </button>
-                </div>
-              ) : (
-                <div className="flex" style={{ gap: GAP }}>
-                  {Array.from({ length: row.last - row.first + 1 }, (_, offset) => {
-                    const index = row.first + offset;
-                    const candidate = visible[index];
-                    return (
-                      <Card
-                        key={candidate.id}
-                        candidate={candidate}
-                        index={index}
-                        size={size}
-                        image={image}
-                        compact={density === "small"}
-                        sort={props.sort}
-                        footerBound={props.footerBound}
-                        selected={props.selected.has(candidate.id)}
-                        dismissed={props.dismissed.has(candidate.id)}
-                        focused={index === focusIndex}
-                        onClick={props.onCardClick}
-                        onMove={props.onCardMove}
-                        onLeave={props.onCardLeave}
-                        onFocus={props.onCardFocus}
-                        hint={props.cardHint}
-                        distance={props.showDistance}
-                      />
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+            <Card
+              key={candidate.id}
+              candidate={candidate}
+              index={index}
+              size={size}
+              image={image}
+              compact={density === "small"}
+              sort={props.sort}
+              footerBound={props.footerBound}
+              selected={props.selected.has(candidate.id)}
+              dismissed={props.dismissed.has(candidate.id)}
+              focused={index === focusIndex}
+              onClick={props.onCardClick}
+              onMove={props.onCardMove}
+              onLeave={props.onCardLeave}
+              onFocus={props.onCardFocus}
+              hint={props.cardHint}
+              distance={props.showDistance}
+            />
           );
         })}
       </div>
-    </div>
+    );
+
+  return (
+    <VirtualGrid
+      scrollEl={scrollEl}
+      setScrollEl={setScrollEl}
+      label="Candidates"
+      rows={rows}
+      rowHeight={(row) => (row.type === "band" ? BAND_HEIGHT : size + GAP)}
+      cardSize={size}
+      columns={columns}
+      rowOf={(index) => rowIndexOf(rows, index)}
+      focusIndex={focusIndex}
+      reveal={reveal}
+      renderRow={renderRow}
+    />
   );
 }

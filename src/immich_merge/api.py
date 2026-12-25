@@ -60,6 +60,7 @@ from immich_merge.media import (
     view_box,
 )
 from immich_merge.merge import MERGE, MergeEnvironment, MergeManager, ProposalReader, RunManager, RunRefused
+from immich_merge.moves import MAX_FACES, MOVE, MOVE_UNDO, MoveManager, NewPerson
 from immich_merge.orientation import (
     APPLY,
     UNDO,
@@ -73,13 +74,17 @@ from immich_merge.orientation import (
 )
 from immich_merge.orientation_api import ClientHeader, build_router
 from immich_merge.orientation_schedule import ScanSchedule
+from immich_merge.outliers import Order
 from immich_merge.postgres_source import OwnerLookupError, PostgresSource
 from immich_merge.state import (
     Photo,
+    add_confirmations,
     add_dismissal,
+    clear_confirmations,
     clear_dismissal,
     clear_dismissals,
     config_changes,
+    confirmed_faces,
     dismissed_for,
     list_decisions,
     record_settings_change,
@@ -89,9 +94,12 @@ from immich_merge.undo import UNDO as MERGE_UNDO
 from immich_merge.undo import UndoManager
 from immich_merge.workbench import (
     AssetFace,
+    FaceRow,
     NamedFilter,
     NotLoading,
+    NotOnPerson,
     NotReady,
+    OutlierFace,
     PeopleSort,
     PersonRow,
     StoreStatus,
@@ -509,6 +517,25 @@ class MergeBody(BaseModel):
     found_by: FoundBy | None = None
 
 
+class NewPersonBody(BaseModel):
+    """The person a face move creates, named or not."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = None
+
+
+class FaceMoveBody(BaseModel):
+    """A move of faces off a person, to `target_id` or to a new person, one of the two."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    person_id: str = Field(min_length=1)
+    face_ids: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1, max_length=MAX_FACES)
+    target_id: str | None = None
+    new_person: NewPersonBody | None = None
+
+
 class DismissalBody(BaseModel):
     """One dismissed candidate, or the pair to clear. A model, so a non-JSON content type is refused like a merge's."""
 
@@ -531,6 +558,15 @@ class DismissalsBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     anchor_id: str = Field(min_length=1)
+
+
+class ConfirmationsBody(BaseModel):
+    """Faces stored as being a person, or those answers to take back."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    person_id: str = Field(min_length=1)
+    face_ids: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1, max_length=500)
 
 
 class _AssetProxy:
@@ -743,7 +779,7 @@ def create_app(deps: Dependencies) -> FastAPI:
         current = deps.settings.get()
         return current.dry_run, current.merge_chunk_size
 
-    runs = RunManager(deps.env.config_dir, [MERGE, MERGE_UNDO, APPLY, UNDO])
+    runs = RunManager(deps.env.config_dir, [MERGE, MERGE_UNDO, MOVE, MOVE_UNDO, APPLY, UNDO])
     merge_environment = MergeEnvironment(
         deps.env.config_dir,
         tool_settings,
@@ -777,6 +813,7 @@ def create_app(deps: Dependencies) -> FastAPI:
     proposals = ProposalReader(workbench, original_photos, face_model, lambda: deps.settings.get().default_distance_cap)
     merges = MergeManager(workbench, merge_environment, runs, proposals)
     undos = UndoManager(workbench, merge_environment, runs)
+    moves = MoveManager(workbench, merge_environment, runs, proposals)
 
     def queue_status() -> list[dict[str, Any]] | None:
         """Immich's queue status, None where the admin key is not set or cannot read queues."""
@@ -995,6 +1032,32 @@ def create_app(deps: Dependencies) -> FastAPI:
         except RunRefused as error:
             raise HTTPException(status_code=error.status, detail=error.detail) from error
 
+    @app.post("/api/face-moves", status_code=202, **answers(models.FaceMoveRun, 403, 404, 409, 422, 502, 503))
+    def start_face_move(body: FaceMoveBody, client: ClientHeader = "script") -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        try:
+            return moves.start(
+                body.person_id,
+                body.face_ids,
+                body.target_id,
+                None if body.new_person is None else NewPerson(body.new_person.name),
+                client,
+            )
+        except RunRefused as error:
+            raise HTTPException(status_code=error.status, detail=error.detail) from error
+
+    @app.post(
+        "/api/face-moves/{run_id}/undo",
+        status_code=202,
+        **answers(models.FaceMoveUndoRun, 403, 404, 409, 422, 502, 503),
+    )
+    def start_face_move_undo(  # pyright: ignore[reportUnusedFunction]
+        run_id: str, _body: EmptyBody, client: ClientHeader = "script"
+    ) -> dict[str, Any]:
+        try:
+            return moves.undo(run_id, client)
+        except RunRefused as error:
+            raise HTTPException(status_code=error.status, detail=error.detail) from error
+
     @app.get("/api/merge/current", **answers(models.ActiveRun, 404))
     def current_merge() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         document = runs.current()
@@ -1055,18 +1118,46 @@ def create_app(deps: Dependencies) -> FastAPI:
         return {
             "person_id": result.person_id,
             "total": result.total,
-            "faces": [
-                {
-                    "id": face.id,
-                    "asset_id": face.asset_id,
-                    "box": _box_json(face.box),
-                    "image_width": face.image_width,
-                    "image_height": face.image_height,
-                    "photo_date": face.photo_date.isoformat(),
-                }
-                for face in result.faces
-            ],
+            "faces": [_face_json(face) for face in result.faces],
         }
+
+    @app.get("/api/people/{person_id}/outliers", **answers(models.OutliersAnswer, 404, 422, 502, 503))
+    def get_outliers(  # pyright: ignore[reportUnusedFunction]
+        person_id: str,
+        order: Order = "unlike",
+        limit: int = Query(500, ge=1, le=5000),
+        confirmed: bool = False,
+    ) -> dict[str, Any]:
+        stored = confirmed_faces(deps.env.config_dir, person_id)
+        try:
+            result = workbench.outliers(person_id, order, limit, stored, include_confirmed=confirmed)
+        except UnknownIdError as error:
+            raise _not_found(error) from error
+        return {
+            "person_id": result.person_id,
+            "assignment_generation": result.assignment_generation,
+            "k": result.k,
+            "total": result.total,
+            "confirmed": result.confirmed,
+            "seconds": result.seconds,
+            "faces": [_outlier_json(each) for each in result.faces],
+        }
+
+    @app.post("/api/confirmations", **answers(models.Confirmations, 422, 502, 503))
+    def add_confirmation(body: ConfirmationsBody, client: ClientHeader = "script") -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        face_ids = list(dict.fromkeys(body.face_ids))
+        try:
+            k, shown = workbench.shown_faces(body.person_id, face_ids)
+        except NotOnPerson as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        add_confirmations(deps.env.config_dir, body.person_id, proposals.shown(k, shown), client)
+        return {"person_id": body.person_id, "face_ids": face_ids}
+
+    @app.post("/api/confirmations/clear", **answers(models.ClearedConfirmations, 422))
+    def clear_confirmation(body: ConfirmationsBody, client: ClientHeader = "script") -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        face_ids = list(dict.fromkeys(body.face_ids))
+        cleared = clear_confirmations(deps.env.config_dir, body.person_id, face_ids, client)
+        return {"person_id": body.person_id, "face_ids": face_ids, "cleared": cleared}
 
     def _cap(cap: float | None, maximum: float, default: float) -> float:
         """An explicit cap in (0, maximum], else `default`."""
@@ -1263,6 +1354,37 @@ def create_app(deps: Dependencies) -> FastAPI:
             app.mount("/assets", StaticFiles(directory=assets), name="assets")
 
     return app
+
+
+def _face_json(face: FaceRow) -> dict[str, Any]:
+    return {
+        "id": face.id,
+        "asset_id": face.asset_id,
+        "box": _box_json(face.box),
+        "image_width": face.image_width,
+        "image_height": face.image_height,
+        "photo_date": face.photo_date.isoformat(),
+    }
+
+
+def _outlier_json(each: OutlierFace) -> dict[str, Any]:
+    other = each.other
+    return {
+        **_face_json(each.face),
+        "own_distance": each.own_distance,
+        "closest_own_face_id": None if each.closest_own_face is None else each.closest_own_face.id,
+        "confirmed": each.confirmed,
+        "other": None
+        if other is None
+        else {
+            "person_id": other.person_id,
+            "name": other.name,
+            "is_hidden": other.is_hidden,
+            "face_id": other.face.id,
+            "distance": other.distance,
+            "typical_distance": other.typical_distance,
+        },
+    }
 
 
 def _person_json(person: PersonRow) -> dict[str, Any]:
