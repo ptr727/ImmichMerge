@@ -607,6 +607,7 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
       )}
       {dialog?.kind === "undo" && (
         <MoveUndoDialog
+          key={dialog.run.run_id}
           move={null}
           initialRun={dialog.run}
           owner={owner}

@@ -239,12 +239,13 @@ const press = (key: string, shiftKey = false) => fireEvent.keyDown(document.body
 const cards = () => [...document.querySelectorAll<HTMLElement>('[role="grid"] [data-face]')].map((card) => card.getAttribute("data-face"));
 const counted = () => screen.getByTestId("face-count").textContent;
 const selected = () => screen.getByTestId("selected-count").textContent;
+const facesShown = () => waitFor(() => expect(cards().length).toBeGreaterThan(0));
 
 async function open(server: Server, config = status): Promise<{ posted: Posted[]; reads: string[] }> {
   const served = serve(server);
   window.history.replaceState(null, "", workbenchHash("a", "unknown", "faces"));
   render(<Workbench status={config} />);
-  await waitFor(() => expect(screen.getByTestId("grid")).toBeTruthy());
+  await facesShown();
   return served;
 }
 
@@ -422,7 +423,7 @@ describe("the two views of one person", () => {
     press("ArrowRight", true);
     expect(selected()).toBe("1 selected");
     await view("This person's faces");
-    await waitFor(() => expect(screen.getByTestId("grid")).toBeTruthy());
+    await facesShown();
     expect(screen.queryByTestId("candidate-count")).toBeNull();
     const focus = vi.spyOn(HTMLElement.prototype, "focus");
     for (const key of ["x", "a", "m", "?"]) press(key);
@@ -467,7 +468,7 @@ describe("the two views of one person", () => {
       window.history.pushState(null, "", workbenchHash("a", "unknown", "faces"));
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
-    await waitFor(() => expect(screen.getByTestId("grid")).toBeTruthy());
+    await facesShown();
     expect(screen.queryByTestId("merge-dialog")).toBeNull();
     server.current = done;
     await view("Candidates");
@@ -739,7 +740,7 @@ describe("a move and what follows it", () => {
     render(<Workbench status={groupsStatus({ permissions: [] }, true)} />);
     await waitFor(() => expect(screen.getByTestId("candidate-count")).toBeTruthy());
     await navigate(workbenchHash("a", "unknown", "faces"));
-    await waitFor(() => expect(screen.getByTestId("grid")).toBeTruthy());
+    await facesShown();
     await move("f1", "f2");
     await closeReport();
     expect(selected()).toBe("2 selected");
@@ -754,7 +755,7 @@ describe("a move and what follows it", () => {
     render(<Workbench status={status} />);
     await waitFor(() => expect(screen.getByTestId("candidate-count")).toBeTruthy());
     await navigate(workbenchHash("a", "unknown", "faces"));
-    await waitFor(() => expect(screen.getByTestId("grid")).toBeTruthy());
+    await facesShown();
     await move("f1");
     await closeReport();
     await waitFor(() => expect(refreshes(posted)).toBe(1));
@@ -781,7 +782,7 @@ describe("a move and what follows it", () => {
     await waitFor(() => expect(refreshes(posted)).toBe(1));
     await navigate(away);
     await navigate(workbenchHash("a", "unknown", "faces"));
-    await waitFor(() => expect(screen.getByTestId("grid")).toBeTruthy());
+    await facesShown();
     expect(screen.queryByTestId("merge-dialog")).toBeNull();
   });
 
@@ -803,7 +804,7 @@ describe("a move and what follows it", () => {
     // The closed report took the run with it.
     await navigate(workbenchHash("a", "unknown"));
     await navigate(workbenchHash("a", "unknown", "faces"));
-    await waitFor(() => expect(screen.getByTestId("grid")).toBeTruthy());
+    await facesShown();
     expect(screen.queryByTestId("merge-dialog")).toBeNull();
   });
 
@@ -1015,7 +1016,7 @@ describe("a move left before it ended", () => {
     const note = screen.getByTestId("move-not-started");
     expect(note.textContent).toContain("Person A: The move did not start: Another run is active");
     await navigate(workbenchHash("a", "unknown", "faces"));
-    await waitFor(() => expect(screen.getByTestId("grid")).toBeTruthy());
+    await facesShown();
     expect(document.body.textContent).toContain("The move did not start: Another run is active");
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     await navigate(away);
@@ -1030,7 +1031,7 @@ describe("a move left before it ended", () => {
     await move("f1");
     await navigate(workbenchHash("a", "unknown"));
     await navigate(workbenchHash("a", "unknown", "faces"));
-    await waitFor(() => expect(screen.getByTestId("grid")).toBeTruthy());
+    await facesShown();
     fireEvent.click(card("f2"));
     expect((screen.getByRole("button", { name: "Move to... (M)" }) as HTMLButtonElement).disabled).toBe(true);
     await act(async () => start.release());
@@ -1137,6 +1138,35 @@ describe("a move left before it ended", () => {
     await navigate("#/workbench");
     expect(screen.queryByTestId("merge-dialog")).toBeNull();
     expect(screen.queryByTestId("move-banner")).toBeNull();
+  });
+
+  it.each(["running", "done"] as const)("tells a newer %s undo of the move once the older undo's report is closed", async (state) => {
+    const server: Server = { faces: FACES(), undoPatch: { outcome: "partial" } };
+    const { posted } = await open(server);
+    await move("f1");
+    fireEvent.click(screen.getByTestId("move-undo-open"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Undo move" })));
+    await waitFor(() => expect(refreshes(posted)).toBe(2));
+    await navigate(workbenchHash("a", "unknown"));
+    const resumed: FaceMoveUndoRun = { ...undoRun, run_id: "9", journal_id: 9 };
+    server.current = { ...resumed, state: "running", outcome: null };
+    await navigate(workbenchHash("a", "unknown", "faces"));
+    await waitFor(() => expect(dialog().textContent).toContain("Run 8"));
+    if (state === "done") {
+      server.polled = resumed;
+      await waitFor(() => expect(refreshes(posted)).toBe(3), { timeout: 4000 });
+    }
+    await closeReport();
+    if (state === "running") {
+      expect(screen.getByRole("progressbar")).toBeTruthy();
+      server.polled = resumed;
+      await waitFor(() => expect(dialog().textContent).toContain("Run 9"), { timeout: 4000 });
+    }
+    expect(dialog().textContent).toContain("Run 9");
+    expect(dialog().textContent).not.toContain("Run 8");
+    await closeReport();
+    expect(screen.queryByTestId("merge-dialog")).toBeNull();
+    expect(banner()).toContain("Move completed");
   });
 
   it("follows a run another view or a reload finds running", async () => {
