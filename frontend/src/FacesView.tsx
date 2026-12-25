@@ -308,15 +308,18 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
   const closeMove = (finished: FaceMoveRun | null, undone: boolean) => {
     // A dialog that was only asking, or only reading an old report, has no run of its own to close.
     const reported = dialog?.kind === "run" && !dialog.readOnly;
+    const shown = finished ?? (dialog?.kind === "run" ? dialog.run : null);
     setDialog(null);
-    if (finished !== null || reported || undone) runs.close(personId);
+    const last = undone && started?.undo?.move_id === shown?.journal_id ? started?.undo : shown;
+    if ((finished !== null || reported || undone) && last) runs.close(personId, last.run_id);
     if (finished !== null) setBanner(finished);
   };
   const closeUndo = () => {
     const move = started?.move ?? null;
     setDialog(null);
-    runs.close(personId);
-    if (move?.state === "done") setBanner(move);
+    if (dialog?.kind !== "undo") return;
+    runs.close(personId, dialog.run.run_id);
+    if (move !== null && move.journal_id === dialog.run.move_id) setBanner(move);
   };
   const openReport = (run: FaceMoveRun) => {
     readRun(run.run_id).then(

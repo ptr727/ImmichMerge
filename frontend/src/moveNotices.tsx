@@ -53,7 +53,9 @@ function Notice({ personId, started, runs, status, onDialog }: { personId: strin
   useEffect(() => {
     if (latest !== null) tell(latest);
   }, [latest, tell]);
-  const dismiss = () => runs.close(personId);
+  const dismiss = () => {
+    if (latest !== null) runs.close(personId, latest);
+  };
   return (
     <>
       {/* No banner while the undo runs, since dismissing it would drop the undo before its end. */}
@@ -113,8 +115,8 @@ export function AttachedMove({ runs, status }: { runs: MoveRuns; status: Status 
 function Attached({ personId, started, runs, status }: { personId: string; started: StartedRun; runs: MoveRuns; status: Status | null }) {
   const owner = useRunOwner(runs, personId);
   const { move, undo } = started;
-  const close = () => runs.close(personId);
-  if (undo !== null) return <MoveUndoDialog key={undo.run_id} move={null} initialRun={undo} owner={owner} onClose={close} />;
+  const close = (run: { run_id: string }) => runs.close(personId, run.run_id);
+  if (undo !== null) return <MoveUndoDialog key={undo.run_id} move={null} initialRun={undo} owner={owner} onClose={() => close(undo)} />;
   if (move === null) return null;
-  return <MoveDialog key={move.run_id} request={null} initialRun={move} status={status} owner={owner} unreported onClose={close} />;
+  return <MoveDialog key={move.run_id} request={null} initialRun={move} status={status} owner={owner} unreported onClose={() => close(move)} />;
 }

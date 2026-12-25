@@ -1109,6 +1109,36 @@ describe("a move left before it ended", () => {
     expect(refreshes(posted)).toBe(read + 1);
   });
 
+  it.each([
+    ["move", false],
+    ["undo", true],
+  ])("tells a newer move that ended behind an older %s report, once, when that is closed", async (_name, undone) => {
+    const server: Server = { faces: FACES() };
+    const { posted } = await open(server);
+    await move("f1");
+    if (undone) {
+      fireEvent.click(screen.getByTestId("move-undo-open"));
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Undo move" })));
+    }
+    const read = undone ? 2 : 1;
+    await waitFor(() => expect(refreshes(posted)).toBe(read));
+    await navigate(workbenchHash("a", "unknown"));
+    server.current = { ...running(), run_id: "9", journal_id: 9 };
+    await navigate(workbenchHash("a", "unknown", "faces"));
+    server.polled = moveRun({ run_id: "9", journal_id: 9, totals: { faces: 7 }, done: { faces_moved: 7 } });
+    await waitFor(() => expect(refreshes(posted)).toBe(read + 1), { timeout: 4000 });
+    await closeReport();
+    expect(dialog().textContent).toContain("Run 9");
+    if (undone) expect(screen.queryByTestId("move-banner")).toBeNull();
+    await closeReport();
+    expect(screen.queryByTestId("merge-dialog")).toBeNull();
+    expect(banner()).toContain("7 of 7 faces");
+    fireEvent.click(within(screen.getByTestId("move-banner")).getByRole("button", { name: "Dismiss" }));
+    await navigate("#/workbench");
+    expect(screen.queryByTestId("merge-dialog")).toBeNull();
+    expect(screen.queryByTestId("move-banner")).toBeNull();
+  });
+
   it("follows a run another view or a reload finds running", async () => {
     const server: Server = { faces: FACES(), current: running() };
     serve(server);
