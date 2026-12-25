@@ -2282,7 +2282,7 @@ Such a person is listed as `already_restored`.
   They must be put back in Immich itself.
   A face put back with `Move to...` is claimed by that move, so it stays, and the resume ends the undo.
   A loose face that a run recorded as released stays proof wherever it is.
-  One that the store no longer holds is no proof.
+  A face that no run recorded as released, and that the store no longer holds, is no proof.
   The rest are sent again, and the report says how many.
   The groups of several runs that were cut off are kept apart, since a face of one proves nothing about another.
   A face stays in doubt until a run records it or sends it again.

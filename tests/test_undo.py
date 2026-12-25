@@ -4198,3 +4198,27 @@ def test_a_loose_face_recorded_as_released_stays_proof_wherever_it_went(undoer: 
         proof, "moved_since"
     )
     assert owner(undoer, back) == undoer.anchor
+
+
+@pytest.mark.parametrize("by_person", [False, True])
+def test_a_face_that_a_later_merge_lists_is_no_proof_for_the_ones_sent_before_it(
+    undoer: Undoer, by_person: bool
+) -> None:
+    faces = undoer.loose[:3]
+    merge = undoer.run([], faces)
+    killed(undoer, merge, moves_face, landed=False)
+    first, second, last = faces
+    if by_person:
+        other = other_person(undoer)
+        put(undoer, last, other)
+        later = merge_into(undoer, undoer.anchor, [other])
+    else:
+        put(undoer, last, None)
+        later = undoer.run([], [last])
+    assert later["outcome"] == "completed" and owner(undoer, last) == undoer.anchor
+    document = undoer.undo(merge)
+    assert owners(undoer, [first, second]) == {None}
+    assert owner(undoer, last) == undoer.anchor
+    assert document["outcome"] == "partial"
+    assert [(item["id"], item["reason"]) for item in document["skipped"]] == [(last, "moved_since")]
+    assert undo_marks(undoer, merge) == (document["journal_id"], None)

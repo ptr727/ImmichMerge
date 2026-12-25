@@ -328,6 +328,7 @@ class Earlier:
     `lost` maps an old id to its create that may have landed unanswered.
     `holdings` holds the holding persons not known to be deleted.
     `released` holds the loose faces that reached one, and `loose_unsure` the groups in flight when a run ended.
+    `recorded` holds only the loose faces a run recorded on a holding person, without those a later merge lists.
     `settled` names the anchor's fields that a run cleared or found empty.
     `cover_moved` is the anchor's cover that a run moved away without putting the recorded one back.
     `anchor_cover` is the cover the anchor last showed after that.
@@ -342,6 +343,7 @@ class Earlier:
     settled: frozenset[str] = frozenset()
     cover_moved: str | None = None
     anchor_cover: str | None = None
+    recorded: frozenset[str] = frozenset()
 
 
 def read_earlier(rows: Iterable[state.UndoRow], later: Sequence[state.LaterMerge] = ()) -> Earlier:
@@ -428,6 +430,7 @@ def _after_run(earlier: Earlier, row: state.UndoRow, listed: Collection[str]) ->
         earlier.settled | settled_fields,
         cover_moved,
         anchor_cover,
+        earlier.recorded | released,
     )
 
 
@@ -719,7 +722,7 @@ def classify(
     A face they restored that is on the anchor again was put back there since, so it is left.
     A face on the anchor that only the order of the sends shows as returned is left too, as `maybe_returned`.
     It may never have moved back, so such a skip keeps the undo open (`state.undo_ended`).
-    A loose face the store no longer holds shows nothing about where it got to, so it is no proof for the others.
+    A loose face that no run recorded as released, and that the store no longer holds, is no proof for the others.
     Raises `RunRefused` where the anchor no longer exists.
     """
     earlier = earlier or Earlier()
@@ -821,7 +824,7 @@ def classify(
         if face not in on_anchor and ((known := view.faces.get(face)) is None or known.person_id is None)
     }
     unassigned = {face for face in released if face in view.faces}
-    inferred_loose = landed_by_order(earlier.loose_unsure, held | earlier.released | unassigned)
+    inferred_loose = landed_by_order(earlier.loose_unsure, held | earlier.recorded | unassigned)
     doubted |= inferred_loose - earlier.released - claimed
     withheld_loose = claimed | earlier.released | inferred_loose
     loose = tuple(
