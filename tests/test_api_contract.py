@@ -35,18 +35,18 @@ UNRAISED = (
     f"    {UPDATE}"
 )
 
-SERVER_ROUTES = frozenset(
+SERVER_ROUTES = frozenset({"GET /api/face-settings/changes", "PUT /api/settings"})
+"""The routes under /api and /img that act on what the whole server shares."""
+KEY_ROUTES = frozenset(
     {
         "GET /api/status",
         "GET /api/face-settings",
         "POST /api/face-settings/preview",
         "POST /api/face-settings/apply",
-        "GET /api/face-settings/changes",
-        "PUT /api/settings",
         "GET /api/merge/current",
     }
 )
-"""The routes under /api and /img that answer the same for every user."""
+"""The routes that serve only the configured key's user, or that user's run, and must be placed before sign-in."""
 
 
 def contract(node: Any) -> Any:
@@ -112,7 +112,7 @@ def test_the_status_answers_the_version_of_the_api(tmp_path: Path, document: dic
     assert client.get("/api/status").json()["api_version"] == API_VERSION == int(document["info"]["version"])
 
 
-def test_every_api_and_image_route_takes_the_user_or_is_a_server_route(tmp_path: Path) -> None:
+def test_every_api_and_image_route_takes_the_user_or_is_listed(tmp_path: Path) -> None:
     app = make_client(tmp_path, make_stub()).app
     assert isinstance(app, FastAPI)
     without: set[str] = set()
@@ -122,7 +122,7 @@ def test_every_api_and_image_route_takes_the_user_or_is_a_server_route(tmp_path:
         calls = [] if dependant is None else [each.call for each in dependant.dependencies]
         if path.startswith(("/api/", "/img/")) and current_user not in calls:
             without.update(f"{method} {path}" for method in route.methods or ())
-    assert without == SERVER_ROUTES
+    assert without == SERVER_ROUTES | KEY_ROUTES
 
 
 @pytest.mark.parametrize(
