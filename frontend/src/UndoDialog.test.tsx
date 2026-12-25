@@ -364,6 +364,45 @@ describe("UndoDialog", () => {
     expect(screen.getByTestId("undo-holding").textContent).toContain("was sent, but whether it took effect could not be checked");
   });
 
+  it("says an undo that left a face it cannot place is not finished and can be resumed", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const open: UndoRun = { ...done, outcome: "partial", skipped: [{ id: "face-1", kind: "face", reason: "maybe_returned", person_id: "aaaaaaaa-1" }] };
+    render(<UndoDialog merge={null} initialRun={open} onClose={vi.fn()} />);
+    expect(screen.getByTestId("undo-headline").textContent).toBe("Undo left some people or faces as they are, and is not finished");
+    expect(screen.getByTestId("undo-left").textContent).toContain("offers to undo the rest");
+    expect(screen.getByTestId("undo-skipped").textContent).toContain("May never have moved back, or was put back by hand");
+  });
+
+  const inDoubt = (...people: (string | null)[]): UndoRun => ({
+    ...done,
+    outcome: "partial",
+    skipped: people.map((person_id, index) => ({ id: `face-${index}`, kind: "face", reason: "maybe_returned", person_id })),
+  });
+  const doubtNote = (run: UndoRun) => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    render(<UndoDialog merge={null} initialRun={run} onClose={vi.fn()} />);
+    return screen.queryByTestId("undo-maybe-returned")?.textContent ?? null;
+  };
+
+  it("says how to finish an undo that left a person's faces it cannot place", () => {
+    const note = doubtNote(inDoubt("aaaaaaaa-1", null));
+    expect(note).toMatch(/^2 faces may never have moved back, or were put back by hand, so they were left on .+ and this undo stays open\./);
+    expect(note).toMatch(/move them off .+ with Move to\.\.\., then resume the undo\./);
+    expect(note).toContain("in Immich, not with Move to..., and resume the undo.");
+    expect(note).toContain("Or, where you moved a face to the restored person in Immich by hand");
+  });
+
+  it("names no restored person where only loose faces are in doubt", () => {
+    const note = doubtNote(inDoubt(null));
+    expect(note).toMatch(/^1 face may never have moved back, or was put back by hand, so it was left on /);
+    expect(note).toMatch(/move it off .+ with Move to\.\.\., then resume the undo\.$/);
+    expect(note).not.toContain("restored person");
+  });
+
+  it("shows no such note in a dry run", () => {
+    expect(doubtNote({ ...inDoubt("aaaaaaaa-1"), mode: "dry_run" })).toBeNull();
+  });
+
   it("marks a dry run in its report", () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
     render(<UndoDialog merge={null} initialRun={{ ...done, mode: "dry_run", outcome: "simulated" }} onClose={vi.fn()} />);

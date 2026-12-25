@@ -316,7 +316,7 @@ function Report({ run, lookup, onClose, onUndo }: { run: MergeRun; lookup: Reado
       )}
       {isResumable(run) && (
         <p className="rounded bg-warn-bg px-3 py-2 text-warn-fg" data-testid="report-unfinished-undo">
-          Undo run {run.unfinished_undo_id} did not finish, so this merge may be only partly undone. Resume undo restores the rest.
+          Undo run {run.unfinished_undo_id} did not finish, so this merge may be only partly undone. Resume undo restores what it can of the rest.
         </p>
       )}
     </Modal>
