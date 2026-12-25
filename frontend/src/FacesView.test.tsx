@@ -815,6 +815,17 @@ describe("a move and what follows it", () => {
     await waitFor(() => expect(screen.getByRole("dialog").textContent).toContain(title));
   });
 
+  it.each([
+    ["refused", "Immich refused the face", "up to 1 face back"],
+    ["unanswered", "unverified: the request timed out", "up to 2 faces back"],
+  ])("counts a %s face in the undo dialog only where it may have moved", async (_name, error, counted) => {
+    const movePatch: Partial<FaceMoveRun> = { outcome: "partial", moved: [{ id: "f1", kind: "face" }], failed: [{ id: "f2", kind: "face", error }], done: { faces_moved: 1 } };
+    await open({ faces: FACES(), movePatch });
+    await move("f1", "f2");
+    fireEvent.click(screen.getByTestId("move-undo-open"));
+    expect(screen.getByTestId("move-undo-summary").textContent).toContain(counted);
+  });
+
   it("says the move was undone, or partly, after an undo from its report", async () => {
     const server: Server = { faces: FACES(), afterUndo: { unfinished_undo_id: 8 } };
     const { posted } = await open(server);
