@@ -30,6 +30,7 @@ import uvicorn
 from numpy.typing import NDArray
 from PIL import Image, ImageEnhance
 from stub_immich import KeyRecord, Library, StubAsset, StubImmich, queue_row
+from support import user_state
 from synthetic_images import render_scene, textured_scene
 
 from immich_merge import state
@@ -255,9 +256,11 @@ def seed_orientation(stub: StubImmich, config_dir: Path) -> None:
             partner = None if pair is None else orientation_asset(pair)
             against = edits_fingerprint(photo.edits) if source == "clip" else None
             proposals.append(state.Proposal(orientation_asset(photo.n), source, partner, turn, confidence, against))
-    state.add_suspects(config_dir, proposals, set(), state.change_mark(config_dir))
+    state.add_suspects(user_state(config_dir), proposals, set(), state.change_mark(user_state(config_dir)))
     dismissed = [orientation_asset(photo.n) for photo in ORIENTATION_PHOTOS if photo.dismissed]
-    state.set_suspect_status(config_dir, dismissed, "dismissed", set(), {}, state.change_mark(config_dir))
+    state.set_suspect_status(
+        user_state(config_dir), dismissed, "dismissed", set(), {}, state.change_mark(user_state(config_dir))
+    )
     with closing(state.open_state(config_dir)) as conn:
         for photo in ORIENTATION_PHOTOS:
             if photo.fixed:

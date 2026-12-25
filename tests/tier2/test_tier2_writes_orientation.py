@@ -14,6 +14,7 @@ import psycopg
 import pytest
 from conftest import Tier2, finished, settled, turn_errors
 from PIL import ExifTags, Image
+from support import user_state
 
 from immich_merge import state
 from immich_merge.fingerprint import edits_fingerprint
@@ -29,13 +30,13 @@ def preview(client: ImmichClient, asset_id: str, *, edited: bool) -> Image.Image
 
 @pytest.fixture
 def runs(tmp_path: Path) -> RunManager:
-    return RunManager(tmp_path, [APPLY, UNDO])
+    return RunManager(user_state(tmp_path), [APPLY, UNDO])
 
 
 @pytest.fixture
 def orientation(tier2: Tier2, client: ImmichClient, tmp_path: Path, runs: RunManager) -> Orientation:
     return Orientation(
-        tmp_path,
+        user_state(tmp_path),
         PostgresSuspectReads(tier2.database_url, lambda: tier2.owner_id),
         lambda: ImmichClient(tier2.url, tier2.api_key),
         RunEnvironment(
@@ -72,7 +73,7 @@ def test_a_decision_records_the_uploaded_files_sha1_orientation_and_size(
 
     for key in (plain, turned):
         orientation.flag(tier2.assets[key])
-    of_plain, of_turned = [each["detail"] for each in state.list_decisions(tmp_path, 0, 10)[0]]
+    of_plain, of_turned = [each["detail"] for each in state.list_decisions(user_state(tmp_path), 0, 10)[0]]
 
     assert of_plain["sha1"] == hashlib.sha1(uploaded.read_bytes()).hexdigest()
     assert of_plain["exif_orientation"] == plain_orientation
@@ -104,7 +105,7 @@ def test_immich_turns_a_photo_clockwise_by_the_applied_turn_and_undo_restores_it
 
     def redrawn() -> bool:
         """Whether the app sees Immich's new preview of the newest change, the signal its own runs wait on."""
-        ready_at, expired = orientation.ready(state.list_changes(tmp_path, asset_id, 1)[0], client)
+        ready_at, expired = orientation.ready(state.list_changes(user_state(tmp_path), asset_id, 1)[0], client)
         assert not expired
         return ready_at is not None
 

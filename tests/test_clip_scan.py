@@ -16,6 +16,7 @@ from fake_reads import FakeReads
 from numpy.typing import NDArray
 from PIL import Image
 from stub_immich import StubAsset, StubImmich
+from support import user_state
 
 from immich_merge import clip_scan, orientation, postgres_source, state
 from immich_merge.clip_scan import STAGE1_THRESHOLD, ClipEnvironment, ClipScan, ScanHandle
@@ -137,8 +138,8 @@ class Library:
         self.version_error: ImmichError | None = None
         self.opened = 0
         self.connected: list[Sequence[str]] = []
-        self.queue = Orientation(tmp_path, self.stub.suspect_reads(), self.stub_client)
-        self.scan = ClipScan(tmp_path, self.queue, self.environment(), "not configured", lambda: SEED)
+        self.queue = Orientation(user_state(tmp_path), self.stub.suspect_reads(), self.stub_client)
+        self.scan = ClipScan(user_state(tmp_path), self.queue, self.environment(), "not configured", lambda: SEED)
 
     def stub_client(self) -> ImmichClient:
         return ImmichClient("http://immich.example.invalid", "key", transport=self.stub.transport())
@@ -165,7 +166,7 @@ class Library:
         return ClipEnvironment(self.reads, admin_config, connect, client, version)
 
     def rebuild(self) -> None:
-        self.scan = ClipScan(self.config_dir, self.queue, self.environment(), "", lambda: SEED)
+        self.scan = ClipScan(user_state(self.config_dir), self.queue, self.environment(), "", lambda: SEED)
 
     def run(self) -> dict[str, Any]:
         self.scan.start()
@@ -183,7 +184,8 @@ class Library:
 
     def rows(self) -> dict[str, tuple[str, int | None, float | None]]:
         return {
-            row.asset_id: (row.source, row.proposed_turn, row.confidence) for row in state.suspects(self.config_dir)
+            row.asset_id: (row.source, row.proposed_turn, row.confidence)
+            for row in state.suspects(user_state(self.config_dir))
         }
 
     def checks(self) -> dict[str, tuple[int, float | None]]:
@@ -194,7 +196,7 @@ class Library:
 
 def reference_ids(library: Library) -> list[str]:
     """The reference assets of the classifier stored for the test model."""
-    row = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "4.0.0")
+    row = state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0")
     assert row is not None
     return [reference["asset_id"] for reference in json.loads(row.reference_json)["assets"]]
 
@@ -220,7 +222,7 @@ def test_a_scan_proposes_the_turn_and_writes_each_check_with_its_proposal(librar
     listed = library.queue.page("clip", "pending", "any", 10, 0)["suspects"]
     assert [entry["proposal_current"] for entry in listed] == [True, True, True]
     library.queue.dismiss([asset_id(5)])
-    (record,), _ = state.list_decisions(library.config_dir, 0, 10)
+    (record,), _ = state.list_decisions(user_state(library.config_dir), 0, 10)
     detector = record["detail"]["proposed"]["detector"]
     assert detector.pop("classifier_id") > 0
     assert detector == {
@@ -265,7 +267,7 @@ def test_a_confirmed_candidate_that_is_upright_gets_a_check_and_no_proposal(libr
     library.reads.stored[asset_id(8)] = embedding_of(turned)
     document = library.run()
     assert document["state"] == "finished"
-    stored = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "4.0.0")
+    stored = state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0")
     assert stored is not None
     scorer = clip_scan.unpack_weights(stored.weights, stored.dimension)
     assert scorer.upright_probability(library.reads.stored[asset_id(8)][None])[0] < clip_scan.STAGE1_THRESHOLD
@@ -277,7 +279,7 @@ def test_a_confirmed_candidate_that_is_upright_gets_a_check_and_no_proposal(libr
 
 def test_a_later_scan_reuses_the_classifier_and_confirms_only_new_candidates(library: Library) -> None:
     library.run()
-    first = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "4.0.0")
+    first = state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0")
     assert first is not None
     checked = library.checks()
     turned = png(photo(8).transpose(CLOCKWISE[90]))
@@ -287,7 +289,7 @@ def test_a_later_scan_reuses_the_classifier_and_confirms_only_new_candidates(lib
     document = library.run()
     assert document["state"] == "finished"
     assert library.ml.calls == clip_scan.MODEL_CHECK_SAMPLE + clip_scan.REFERENCE_COUNT + 4
-    assert state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "4.0.0") == first
+    assert state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0") == first
     assert set(library.checks()) - set(checked) == {asset_id(8)}
     assert {asset: value for asset, value in library.checks().items() if asset in checked} == checked
     assert library.rows()[asset_id(8)][1] == 270
@@ -310,16 +312,18 @@ def test_the_idle_document_shows_the_stored_classifier(library: Library) -> None
         "model_check": None,
     }
     library.run()
-    again = ClipScan(library.config_dir, library.queue, library.environment(), "")
+    again = ClipScan(user_state(library.config_dir), library.queue, library.environment(), "")
     assert again.document()["state"] == "idle"
     assert again.document()["classifier"]["holdout_accuracy"] > 0.9
 
 
 def test_a_candidate_the_queue_would_not_take_is_not_confirmed(library: Library, tmp_path: Path) -> None:
-    mark = state.change_mark(tmp_path)
-    state.add_suspects(tmp_path, [Proposal(asset_id(5), "search"), Proposal(asset_id(6), "search")], set(), mark)
-    state.set_suspect_status(tmp_path, [asset_id(6)], "dismissed", set(), {}, mark)
-    state.add_suspects(tmp_path, [Proposal(asset_id(7), "import", None, 90, 0.5)], set(), mark)
+    mark = state.change_mark(user_state(tmp_path))
+    state.add_suspects(
+        user_state(tmp_path), [Proposal(asset_id(5), "search"), Proposal(asset_id(6), "search")], set(), mark
+    )
+    state.set_suspect_status(user_state(tmp_path), [asset_id(6)], "dismissed", set(), {}, mark)
+    state.add_suspects(user_state(tmp_path), [Proposal(asset_id(7), "import", None, 90, 0.5)], set(), mark)
     document = library.run()
     assert document["state"] == "finished"
     rows = library.rows()
@@ -339,7 +343,7 @@ def test_a_scan_confirms_at_most_the_cap_and_the_next_scan_takes_the_rest(
     assert document["state"] == "finished"
     assert document["total"] == 2
     assert len(library.checks()) == 2
-    stored = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "4.0.0")
+    stored = state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0")
     assert stored is not None
     scorer = clip_scan.unpack_weights(stored.weights, stored.dimension)
     ranked = sorted(
@@ -372,7 +376,7 @@ def test_embeddings_that_differ_from_the_stored_ones_end_the_scan_as_a_mismatch(
     assert document["model_check"]["answers"] == 20
     assert document["model_check"]["median_cosine"] == pytest.approx(-1.0)
     assert document["model_check"]["below_floor_share"] == 1.0
-    assert state.latest_clip_classifier(library.config_dir) is None
+    assert state.latest_clip_classifier(user_state(library.config_dir)) is None
 
 
 def test_one_stale_embedding_does_not_fail_the_check_but_is_reported(library: Library) -> None:
@@ -399,20 +403,20 @@ def test_a_classifier_below_the_floor_is_not_stored(tmp_path: Path) -> None:
     document = library.run()
     assert document["state"] == "failed"
     assert "below the floor of 40%" in document["error"]
-    assert state.latest_clip_classifier(library.config_dir) is None
+    assert state.latest_clip_classifier(user_state(library.config_dir)) is None
     assert library.checks() == {}
 
 
 def test_a_reference_answer_that_drifts_retires_the_classifier(library: Library) -> None:
     library.run()
-    first = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "4.0.0")
+    first = state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0")
     assert first is not None
     library.ml.embed = lambda image: -embedding_of(image)
     library.reads.stored = {asset: -vector for asset, vector in library.reads.stored.items()}
     library.ml.calls = 0
     document = library.run()
     assert document["state"] == "finished"
-    second = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "4.0.0")
+    second = state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0")
     assert second is not None
     assert second.id != first.id
     assert library.ml.calls > 4 * clip_scan.TRAINING_MINIMUM
@@ -427,13 +431,13 @@ def delete_references(library: Library, count: int) -> None:
 
 def test_a_library_that_lost_every_reference_retires_the_classifier_and_does_not_fail(library: Library) -> None:
     library.run()
-    first = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "4.0.0")
+    first = state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0")
     assert first is not None
     assert len(reference_ids(library)) == clip_scan.REFERENCE_COUNT
     delete_references(library, clip_scan.REFERENCE_COUNT)
     document = library.run()
     assert (document["state"], document["error"]) == ("finished", None)
-    second = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "4.0.0")
+    second = state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0")
     assert second is not None
     assert second.id != first.id
     assert document["unscored"] == clip_scan.REFERENCE_COUNT - clip_scan.REFERENCE_MINIMUM + 1
@@ -453,15 +457,15 @@ def test_a_skip_beside_the_lost_references_does_not_end_the_scan(tmp_path: Path,
 
 def test_the_fewest_reference_answers_allowed_keep_the_classifier(library: Library) -> None:
     library.run()
-    first = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "4.0.0")
+    first = state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0")
     delete_references(library, clip_scan.REFERENCE_COUNT - clip_scan.REFERENCE_MINIMUM)
     assert library.run()["state"] == "finished"
-    assert state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "4.0.0") == first
+    assert state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0") == first
 
 
 def test_candidates_that_fail_after_lost_references_do_not_end_the_scan(library: Library) -> None:
     library.run()
-    first = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "4.0.0")
+    first = state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0")
     lost = clip_scan.REFERENCE_COUNT - clip_scan.REFERENCE_MINIMUM
     kept = [n for n in range(8, COUNT + 1) if asset_id(n) not in reference_ids(library)]
     for n in kept[: clip_scan.SKIP_RUN_LIMIT - lost]:
@@ -471,12 +475,12 @@ def test_candidates_that_fail_after_lost_references_do_not_end_the_scan(library:
     document = library.run()
     assert (document["state"], document["error"]) == ("finished", None)
     assert document["unscored"] >= clip_scan.SKIP_RUN_LIMIT
-    assert state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "4.0.0") == first
+    assert state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0") == first
 
 
 def test_a_classifier_stored_with_five_references_is_replaced_without_checking_them(library: Library) -> None:
     library.run()
-    first = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "4.0.0")
+    first = state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0")
     assert first is not None
     five = json.loads(first.reference_json)["assets"][:5]
     with closing(state.open_state(library.config_dir)) as conn, conn:
@@ -484,7 +488,7 @@ def test_a_classifier_stored_with_five_references_is_replaced_without_checking_t
     library.images.fetched.clear()
     library.scoring_began_at.clear()
     assert library.run()["state"] == "finished"
-    second = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "4.0.0")
+    second = state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0")
     assert second is not None
     assert second.id != first.id
     assert len(reference_ids(library)) == clip_scan.REFERENCE_COUNT
@@ -493,13 +497,13 @@ def test_a_classifier_stored_with_five_references_is_replaced_without_checking_t
 
 def test_a_failed_retrain_leaves_the_old_classifier_in_place(library: Library) -> None:
     library.run()
-    first = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "4.0.0")
+    first = state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0")
     assert first is not None
     delete_references(library, clip_scan.REFERENCE_COUNT)
     library.ml.hook = lambda call: (_ for _ in ()).throw(MachineLearningServiceError("down")) if call > 40 else None
     document = library.run()
     assert document["state"] == "failed"
-    assert state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "4.0.0") == first
+    assert state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0") == first
 
 
 def test_an_asset_that_fails_on_its_own_is_skipped_and_left_for_a_later_scan(library: Library) -> None:
@@ -584,7 +588,7 @@ def test_too_few_assets_to_train_on_ends_the_scan_without_a_classifier(tmp_path:
     document = library.run()
     assert document["state"] == "finished"
     assert "too few to train on" in document["error"]
-    assert state.latest_clip_classifier(tmp_path) is None
+    assert state.latest_clip_classifier(user_state(tmp_path)) is None
 
 
 def test_a_model_check_that_reaches_fewer_than_five_answers_fails(library: Library) -> None:
@@ -768,7 +772,7 @@ def test_an_unreachable_service_answers_503(library: Library) -> None:
 
     environment = library.environment()
     library.scan = ClipScan(
-        library.config_dir,
+        user_state(library.config_dir),
         library.queue,
         ClipEnvironment(environment.reads, environment.admin_config, down, environment.client, environment.version),
         "",
@@ -777,7 +781,7 @@ def test_an_unreachable_service_answers_503(library: Library) -> None:
 
 
 def test_an_unconfigured_scan_answers_503_with_its_reason(tmp_path: Path) -> None:
-    scan = ClipScan(tmp_path, None, None, "No database URL is configured")
+    scan = ClipScan(user_state(tmp_path), None, None, "No database URL is configured")
     with pytest.raises(SuspectError) as error:
         scan.start()
     assert (error.value.status, error.value.detail) == (503, "No database URL is configured")
@@ -785,7 +789,7 @@ def test_an_unconfigured_scan_answers_503_with_its_reason(tmp_path: Path) -> Non
 
 def test_the_weights_survive_the_store(library: Library) -> None:
     library.run()
-    row = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "4.0.0")
+    row = state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0")
     assert row is not None
     classifier = clip_scan.unpack_weights(row.weights, row.dimension)
     assert clip_scan.pack_weights(classifier) == row.weights
@@ -794,9 +798,9 @@ def test_the_weights_survive_the_store(library: Library) -> None:
 
 
 def test_the_clip_source_sorts_after_duplicates_and_before_the_rest(library: Library) -> None:
-    mark = state.change_mark(library.config_dir)
+    mark = state.change_mark(user_state(library.config_dir))
     state.add_suspects(
-        library.config_dir,
+        user_state(library.config_dir),
         [
             Proposal(asset_id(1), "search"),
             Proposal(asset_id(2), "clip", None, 90, 0.4),
@@ -823,7 +827,7 @@ def test_a_corrupt_preview_is_skipped_before_it_reaches_the_service() -> None:
 
 def test_a_reference_answer_of_another_dimension_after_the_check_is_a_service_failure(library: Library) -> None:
     library.run()
-    first = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "4.0.0")
+    first = state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0")
     assert first is not None
 
     def shrink(call: int) -> None:
@@ -835,13 +839,13 @@ def test_a_reference_answer_of_another_dimension_after_the_check_is_a_service_fa
     document = library.run()
     assert document["state"] == "failed"
     assert "dimensions, where the stored embeddings hold" in document["error"]
-    assert state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "4.0.0") == first
+    assert state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0") == first
 
 
 def test_a_failed_version_read_ends_the_start_naming_the_error(library: Library) -> None:
     library.version_error = ImmichError("version unreadable", 500)
     refused(library, 502, "version unreadable")
-    assert state.latest_clip_classifier(library.config_dir) is None
+    assert state.latest_clip_classifier(user_state(library.config_dir)) is None
 
 
 def test_a_stop_that_lands_during_the_preparation_is_honored(library: Library) -> None:
@@ -852,7 +856,7 @@ def test_a_stop_that_lands_during_the_preparation_is_honored(library: Library) -
         return environment.connect(urls)
 
     library.scan = ClipScan(
-        library.config_dir,
+        user_state(library.config_dir),
         library.queue,
         ClipEnvironment(environment.reads, environment.admin_config, connect, environment.client, environment.version),
         "",
@@ -883,7 +887,7 @@ def test_a_candidate_whose_asset_shows_fixed_is_not_confirmed(library: Library) 
     rotate = [{"action": "rotate", "parameters": {"angle": 90}}]
     library.stub.assets[asset_id(5)].edits = rotate
     state.journal_change(
-        library.config_dir,
+        user_state(library.config_dir),
         state.NewChange(None, asset_id(5), "live", [], rotate, "baseline", [], "verified", None),
         clear_proposal=False,
     )
@@ -900,10 +904,10 @@ def test_a_candidate_whose_asset_shows_fixed_is_not_confirmed(library: Library) 
 def test_training_leaves_out_the_assets_already_in_the_queue(tmp_path: Path) -> None:
     library = Library(tmp_path, count=150)
     queued = [Proposal(asset_id(n), "search") for n in range(1, 31)]
-    state.add_suspects(tmp_path, queued, set(), state.change_mark(tmp_path))
+    state.add_suspects(user_state(tmp_path), queued, set(), state.change_mark(user_state(tmp_path)))
     document = library.run()
     assert document["state"] == "finished"
-    row = state.clip_classifier(tmp_path, "ViT-Test__synthetic", "4.0.0")
+    row = state.clip_classifier(user_state(tmp_path), "ViT-Test__synthetic", "4.0.0")
     assert row is not None
     assert row.sample_count == 120
     trained = {reference["asset_id"] for reference in json.loads(row.reference_json)["assets"]}
@@ -978,7 +982,7 @@ def test_a_shutdown_that_lands_during_the_start_is_honored_and_later_starts_are_
 
     environment = library.environment()
     library.scan = ClipScan(
-        library.config_dir,
+        user_state(library.config_dir),
         library.queue,
         ClipEnvironment(environment.reads, config, environment.connect, environment.client, environment.version),
         "",
@@ -1003,7 +1007,7 @@ def test_a_client_that_raises_on_close_does_not_leave_the_scan_running(library: 
 
 def test_a_reference_that_now_carries_an_edit_is_left_out_of_the_median(library: Library) -> None:
     library.run()
-    first = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "4.0.0")
+    first = state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0")
     assert first is not None
     references = reference_ids(library)
     spare = clip_scan.REFERENCE_COUNT - clip_scan.REFERENCE_MINIMUM
@@ -1012,10 +1016,10 @@ def test_a_reference_that_now_carries_an_edit_is_left_out_of_the_median(library:
     document = library.run()
     assert document["state"] == "finished"
     assert library.ml.calls == clip_scan.MODEL_CHECK_SAMPLE + clip_scan.REFERENCE_MINIMUM
-    assert state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "4.0.0") == first
+    assert state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0") == first
     library.reads.edited_ids = set(references[: spare + 1])
     library.run()
-    second = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "4.0.0")
+    second = state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0")
     assert second is not None
     assert second.id != first.id
 
@@ -1147,7 +1151,7 @@ def test_a_skipped_asset_in_training_is_replaced_from_the_sample(
     document = library.run()
     assert document["state"] == "finished"
     assert document["unscored"] >= 1
-    row = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "4.0.0")
+    row = state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0")
     assert row is not None
     assert row.sample_count == 110
 
@@ -1159,7 +1163,7 @@ def test_a_connection_failure_in_the_reference_check_ends_the_scan_and_retires_n
     library: Library, failure: Exception
 ) -> None:
     library.run()
-    first = state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "4.0.0")
+    first = state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0")
     assert first is not None
     if isinstance(failure, ImmichError):
         for reference in json.loads(first.reference_json)["assets"]:
@@ -1169,8 +1173,8 @@ def test_a_connection_failure_in_the_reference_check_ends_the_scan_and_retires_n
     library.ml.calls = 0
     document = library.run()
     assert document["state"] == "failed"
-    assert state.clip_classifier(library.config_dir, "ViT-Test__synthetic", "4.0.0") == first
-    latest = state.latest_clip_classifier(library.config_dir)
+    assert state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0") == first
+    latest = state.latest_clip_classifier(user_state(library.config_dir))
     assert latest is not None
     assert latest.id == first.id
 
@@ -1187,7 +1191,7 @@ def test_a_start_shows_a_running_document_while_it_checks_and_a_refusal_restores
         return environment.connect(urls)
 
     library.scan = ClipScan(
-        library.config_dir,
+        user_state(library.config_dir),
         library.queue,
         ClipEnvironment(environment.reads, environment.admin_config, connect, environment.client, environment.version),
         "",
@@ -1213,7 +1217,7 @@ def test_a_malformed_service_url_is_an_ordinary_503(library: Library) -> None:
         "machineLearning": {"enabled": True, "urls": ["http://ml:30o3"], "clip": {"enabled": True, "modelName": "m"}}
     }
     library.scan = ClipScan(
-        library.config_dir,
+        user_state(library.config_dir),
         library.queue,
         ClipEnvironment(
             environment.reads, environment.admin_config, real_connect, environment.client, environment.version

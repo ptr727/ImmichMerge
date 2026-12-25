@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 import pytest
 from stub_immich import StubImmich
+from support import user_state
 from test_orientation_runs import A, B, C, Harness, asset_id, make_stub, only
 
 from immich_merge import orientation, state
@@ -308,7 +309,7 @@ def test_a_live_request_is_refused_with_403_before_anything_is_journaled(
         harness.queue.refresh_faces([A])
     assert refused.value.status == 403
     assert reason in refused.value.detail
-    assert state.job_requests(tmp_path, range(100)) == []
+    assert state.job_requests(user_state(tmp_path), range(100)) == []
     assert harness.runs.current() is None
 
 
@@ -392,10 +393,10 @@ def test_the_request_is_refused_with_409_while_a_run_is_active(tmp_path: Path) -
 
 
 def test_a_request_left_pending_becomes_unknown_at_startup(tmp_path: Path) -> None:
-    pending = state.journal_job_request(tmp_path, "refresh-faces", [A], "live", "4.0.0", "pending")
-    sent = state.journal_job_request(tmp_path, "refresh-faces", [B], "live", "4.0.0", "sent")
-    RunManager(tmp_path, [APPLY, UNDO])
-    first, second = state.job_requests(tmp_path, [pending, sent])
+    pending = state.journal_job_request(user_state(tmp_path), "refresh-faces", [A], "live", "4.0.0", "pending")
+    sent = state.journal_job_request(user_state(tmp_path), "refresh-faces", [B], "live", "4.0.0", "sent")
+    RunManager(user_state(tmp_path), [APPLY, UNDO])
+    first, second = state.job_requests(user_state(tmp_path), [pending, sent])
     assert (first.outcome, first.detail) == ("unknown", "interrupted before Immich answered")
     assert (second.outcome, second.detail) == ("sent", None)
 

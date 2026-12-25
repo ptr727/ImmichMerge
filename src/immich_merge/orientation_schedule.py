@@ -11,7 +11,6 @@ import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 from immich_merge import state
@@ -26,6 +25,7 @@ from immich_merge.orientation import (
     busy_queues,
     utc_now,
 )
+from immich_merge.state import UserState
 
 FIRST_TICK_DELAY = timedelta(minutes=5)
 CLIP_NOT_CONFIGURED = "The CLIP scan is not configured"
@@ -115,7 +115,7 @@ class ScanSchedule:
 
     def __init__(
         self,
-        config_dir: Path,
+        user: UserState,
         interval_hours: int,
         queue: Orientation | None,
         unconfigured: str,
@@ -125,7 +125,7 @@ class ScanSchedule:
         first_delay: timedelta = FIRST_TICK_DELAY,
         clip: ClipScan | None = None,
     ) -> None:
-        self._config_dir = config_dir
+        self._user = user
         self._interval = timedelta(hours=interval_hours)
         self._queue = queue
         self._unconfigured = unconfigured
@@ -253,10 +253,12 @@ class ScanSchedule:
             busy_check[0] = bool(busy)
             if busy:
                 return "skipped", f"Immich is busy: {', '.join(busy)}", {}
-        newest = self._queue.newest_created_at()
-        stored = state.schedule_watermark(self._config_dir)
+        user = self._user.fixed()
+        queue = self._queue.bound(user)
+        newest = queue.newest_created_at()
+        stored = state.schedule_watermark(user)
         context = TickContext(
-            self._queue,
+            queue,
             None if stored is None else {"createdAfter": stored},
             None if newest is None else watermark_text(newest),
             self._clip,
@@ -269,5 +271,5 @@ class ScanSchedule:
         except (SuspectError, ReadFailedError, ImmichError) as error:
             return "failed", _reason(error), {**steps, **context.partial}
         if context.newest is not None:
-            state.set_schedule_watermark(self._config_dir, context.newest)
+            state.set_schedule_watermark(user, context.newest)
         return "ran", None, steps

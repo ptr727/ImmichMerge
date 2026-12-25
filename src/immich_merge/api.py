@@ -51,6 +51,7 @@ from immich_merge.immich_client import (
     has_permission,
 )
 from immich_merge.immich_schema import DatabaseStatus, check_database
+from immich_merge.key_owner import KeyOwner, owner_resolver
 from immich_merge.media import (
     CACHE_MAX_BYTES,
     ImageCache,
@@ -75,9 +76,10 @@ from immich_merge.orientation import (
 from immich_merge.orientation_api import ClientHeader, build_router
 from immich_merge.orientation_schedule import ScanSchedule
 from immich_merge.outliers import Order
-from immich_merge.postgres_source import OwnerLookupError, PostgresSource
+from immich_merge.postgres_source import PostgresSource
 from immich_merge.state import (
     Photo,
+    UserState,
     add_confirmations,
     add_dismissal,
     clear_confirmations,
@@ -110,9 +112,6 @@ from immich_merge.workbench import (
 NO_DATABASE_URL = "No database URL is configured, so there is no face source"
 NO_IMMICH_URL = "No Immich URL is configured (IMMICH_URL), so the owner of the faces cannot be resolved"
 NO_OWNER_KEY = "No Immich API key is configured, so the owner of the faces cannot be resolved"
-KEY_CANNOT_READ_USER = (
-    "The API key cannot read its user, so the owner of the faces is unknown (the key needs user.read)"
-)
 FACE_MODEL_PATH = ("machineLearning", "facialRecognition", "modelName")
 FACE_SIZES = (160, 320)
 # Only raster types a browser displays safely are relayed, so a proxied image can never carry script.
@@ -214,6 +213,7 @@ class Dependencies:
     the key is not set. `clip_reads` is the CLIP scan's, under the same rule.
     `duplicate_reads` is the duplicate search's embeddings, `clip_reads` where it is None.
     `machine_learning` finds and binds the machine-learning service, which production reads from the admin config.
+    `key_owner` owns the rows of `state.db`, and the database reads resolve their owner through it.
     """
 
     env: Environment
@@ -226,6 +226,7 @@ class Dependencies:
     clip_reads: ClipReads | None = None
     duplicate_reads: ClipReads | None = None
     machine_learning: MachineLearningConnect | None = None
+    key_owner: KeyOwner = field(default_factory=KeyOwner)
 
 
 def _closing[T](client: ImmichApi, read: Callable[[ImmichApi], T]) -> T:
@@ -753,6 +754,7 @@ def create_app(deps: Dependencies) -> FastAPI:
     app = FastAPI(title="ImmichMerge", version=str(models.API_VERSION), docs_url=None, redoc_url=None)
     app.add_middleware(_NoSniff)
     workbench = deps.workbench
+    user = UserState(deps.env.config_dir, deps.key_owner.known)
     cache_holder: list[ImageCache] = []
     cache_lock = threading.Lock()
 
@@ -779,9 +781,9 @@ def create_app(deps: Dependencies) -> FastAPI:
         current = deps.settings.get()
         return current.dry_run, current.merge_chunk_size
 
-    runs = RunManager(deps.env.config_dir, [MERGE, MERGE_UNDO, MOVE, MOVE_UNDO, APPLY, UNDO])
+    runs = RunManager(user, [MERGE, MERGE_UNDO, MOVE, MOVE_UNDO, APPLY, UNDO])
     merge_environment = MergeEnvironment(
-        deps.env.config_dir,
+        user,
         tool_settings,
         key_permissions,
         immich_client,
@@ -847,7 +849,7 @@ def create_app(deps: Dependencies) -> FastAPI:
         None
         if deps.orientation_reads is None
         else Orientation(
-            deps.env.config_dir,
+            user,
             deps.orientation_reads,
             immich_client,
             RunEnvironment(
@@ -890,7 +892,7 @@ def create_app(deps: Dependencies) -> FastAPI:
         return _with_client(deps.env, deps.client_factory, deps.env.admin_api_key, lambda client: client.admin_config())
 
     clip = ClipScan(
-        deps.env.config_dir,
+        user,
         queue,
         None
         if queue is None or deps.clip_reads is None
@@ -904,7 +906,7 @@ def create_app(deps: Dependencies) -> FastAPI:
         _unconfigured_reason(deps.env),
     )
     schedule = ScanSchedule(
-        deps.env.config_dir,
+        user,
         deps.env.scan_interval_hours,
         queue,
         _unconfigured_reason(deps.env),
@@ -914,7 +916,7 @@ def create_app(deps: Dependencies) -> FastAPI:
 
     embeddings = deps.duplicate_reads or deps.clip_reads
     duplicates = Duplicates(
-        deps.env.config_dir,
+        user,
         None
         if deps.orientation_reads is None or embeddings is None
         else DuplicateEnvironment(embeddings, deps.orientation_reads, immich_client),
@@ -955,7 +957,7 @@ def create_app(deps: Dependencies) -> FastAPI:
     def get_decisions(  # pyright: ignore[reportUnusedFunction]
         after: int = Query(0, ge=0, le=2**63 - 1), limit: int = Query(500, ge=1, le=1000)
     ) -> dict[str, Any]:
-        found, newest = list_decisions(deps.env.config_dir, after, limit)
+        found, newest = list_decisions(user, after, limit)
         return {"decisions": found, "newest": newest}
 
     @app.get("/api/pipeline", include_in_schema=False)
@@ -1128,7 +1130,7 @@ def create_app(deps: Dependencies) -> FastAPI:
         limit: int = Query(500, ge=1, le=5000),
         confirmed: bool = False,
     ) -> dict[str, Any]:
-        stored = confirmed_faces(deps.env.config_dir, person_id)
+        stored = confirmed_faces(user, person_id)
         try:
             result = workbench.outliers(person_id, order, limit, stored, include_confirmed=confirmed)
         except UnknownIdError as error:
@@ -1150,13 +1152,13 @@ def create_app(deps: Dependencies) -> FastAPI:
             k, shown = workbench.shown_faces(body.person_id, face_ids)
         except NotOnPerson as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
-        add_confirmations(deps.env.config_dir, body.person_id, proposals.shown(k, shown), client)
+        add_confirmations(user, body.person_id, proposals.shown(k, shown), client)
         return {"person_id": body.person_id, "face_ids": face_ids}
 
     @app.post("/api/confirmations/clear", **answers(models.ClearedConfirmations, 422))
     def clear_confirmation(body: ConfirmationsBody, client: ClientHeader = "script") -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         face_ids = list(dict.fromkeys(body.face_ids))
-        cleared = clear_confirmations(deps.env.config_dir, body.person_id, face_ids, client)
+        cleared = clear_confirmations(user, body.person_id, face_ids, client)
         return {"person_id": body.person_id, "face_ids": face_ids, "cleared": cleared}
 
     def _cap(cap: float | None, maximum: float, default: float) -> float:
@@ -1173,7 +1175,7 @@ def create_app(deps: Dependencies) -> FastAPI:
         except UnknownIdError as error:
             raise _not_found(error) from error
         result = searched.result
-        stored = dismissed_for(deps.env.config_dir, result.anchor_id)
+        stored = dismissed_for(user, result.anchor_id)
         return {
             "anchor_id": result.anchor_id,
             "cap": result.cap,
@@ -1238,19 +1240,19 @@ def create_app(deps: Dependencies) -> FastAPI:
         people, faces = ([body.id], []) if body.kind == "person" else ([], [body.id])
         found_by = None if body.found_by is None else body.found_by.model_dump()
         proposed = proposals.read(body.anchor_id, people, faces, found_by).get((body.kind, body.id))
-        add_dismissal(deps.env.config_dir, body.anchor_id, body.kind, body.id, client, proposed)
+        add_dismissal(user, body.anchor_id, body.kind, body.id, client, proposed)
         return {"anchor_id": body.anchor_id, "kind": body.kind, "id": body.id}
 
     @app.post("/api/dismissals/clear", **answers(models.ClearedDismissal, 422))
     def clear_one_dismissal(  # pyright: ignore[reportUnusedFunction]
         body: DismissalBody, client: ClientHeader = "script"
     ) -> dict[str, str | int]:
-        cleared = clear_dismissal(deps.env.config_dir, body.anchor_id, body.kind, body.id, client)
+        cleared = clear_dismissal(user, body.anchor_id, body.kind, body.id, client)
         return {"anchor_id": body.anchor_id, "kind": body.kind, "id": body.id, "cleared": cleared}
 
     @app.post("/api/dismissals/clear-all", **answers(models.Cleared, 422))
     def clear_all_dismissals(body: DismissalsBody, client: ClientHeader = "script") -> dict[str, int]:  # pyright: ignore[reportUnusedFunction]
-        return {"cleared": clear_dismissals(deps.env.config_dir, body.anchor_id, client)}
+        return {"cleared": clear_dismissals(user, body.anchor_id, client)}
 
     @app.get("/api/assets/{asset_id}/faces", include_in_schema=False)
     def get_asset_faces(asset_id: str) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
@@ -1405,7 +1407,11 @@ def default_app_dependencies(env: Environment, client_factory: ClientFactory = _
     the workbench stays unconfigured and says which is missing. The owner is looked up when the load runs. An
     Immich that is down at startup therefore delays the load and never leaves the workbench unconfigured.
     """
-    reads = _database_reads(env, client_factory)
+    lookup = None
+    if env.immich_url is not None and env.api_key is not None:
+        lookup = owner_resolver(env.immich_url, env.api_key, client_factory)
+    owner = KeyOwner(env.config_dir, env.api_key, lookup)
+    reads = _database_reads(env, owner)
     return Dependencies(
         env=env,
         settings=SettingsStore(env.config_dir),
@@ -1415,6 +1421,7 @@ def default_app_dependencies(env: Environment, client_factory: ClientFactory = _
         else Workbench(reads[0]),
         orientation_reads=None if reads is None else reads[1],
         clip_reads=None if reads is None else reads[2],
+        key_owner=owner,
     )
 
 
@@ -1429,54 +1436,16 @@ def _unconfigured_reason(env: Environment) -> str:
     return "The Orientation tab's database reads are not configured"
 
 
-def _database_reads(
-    env: Environment, client_factory: ClientFactory
-) -> tuple[PostgresSource, SuspectReads, ClipReads] | None:
-    """The face store's source, the Orientation tab's reads, and the CLIP scan's, sharing one owner lookup.
+def _database_reads(env: Environment, owner: KeyOwner) -> tuple[PostgresSource, SuspectReads, ClipReads] | None:
+    """The face store's source, the Orientation tab's reads, and the CLIP scan's, sharing one `KeyOwner`.
 
     It answers None while unconfigured.
     """
     if env.database_url is None or env.immich_url is None or env.api_key is None:
         return None
-    owner = _remembered(_owner_resolver(env.immich_url, env.api_key, client_factory))
-    source = PostgresSource(env.database_url, owner)
-    return source, PostgresSuspectReads(env.database_url, owner), PostgresClipReads(env.database_url, owner)
-
-
-def _remembered(resolve: Callable[[], str]) -> Callable[[], str]:
-    """A resolver that keeps the first owner it finds, so the face store and the Orientation tab look it up once."""
-    lock = threading.Lock()
-    found: list[str] = []
-
-    def remembered() -> str:
-        with lock:
-            if not found:
-                found.append(resolve())
-            return found[0]
-
-    return remembered
-
-
-def _owner_resolver(url: str, key: str, client_factory: ClientFactory) -> Callable[[], str]:
-    """A resolver for the key's user id, classifying each failure as one a later attempt may fix or not."""
-
-    def resolve() -> str:
-        client = client_factory(url, key)
-        try:
-            owner_id = client.my_user().get("id")
-        except ImmichError as error:
-            # Unreachable (no status), a timeout, or a 5xx may pass once Immich is up.
-            # Any answer that names the key, or any other 4xx, will not.
-            retryable = error.status is None or error.status >= 500
-            if error.status in (401, 403):
-                raise OwnerLookupError(f"{KEY_CANNOT_READ_USER}: {error}", retryable=False) from error
-            raise OwnerLookupError(
-                f"The API key's user could not be looked up: {error}", retryable=retryable
-            ) from error
-        finally:
-            client.close()
-        if not isinstance(owner_id, str):
-            raise OwnerLookupError(f"{KEY_CANNOT_READ_USER}: the user has no id", retryable=False)
-        return owner_id
-
-    return resolve
+    source = PostgresSource(env.database_url, owner.resolve)
+    return (
+        source,
+        PostgresSuspectReads(env.database_url, owner.resolve),
+        PostgresClipReads(env.database_url, owner.resolve),
+    )

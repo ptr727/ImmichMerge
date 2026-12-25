@@ -3,7 +3,7 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
-from support import library_stub, make_app
+from support import library_stub, make_app, user_state
 from synthetic import Corpus
 
 from immich_merge.state import (
@@ -24,7 +24,7 @@ def test_migration_adds_the_dismissals_table(tmp_path: Path) -> None:
     with closing(open_state(tmp_path)) as conn:
         columns = [row[1] for row in conn.execute("PRAGMA table_info(dismissals)")]
         versions = [row[0] for row in conn.execute("SELECT version FROM schema_version")]
-    assert columns == ["id", "created_at", "anchor_person_id", "candidate_kind", "candidate_id"]
+    assert columns == ["owner_id", "id", "created_at", "anchor_person_id", "candidate_kind", "candidate_id"]
     assert versions == list(range(1, len(MIGRATIONS) + 1))
 
 
@@ -39,7 +39,10 @@ def test_migration_upgrades_a_database_one_version_behind(tmp_path: Path) -> Non
         assert upgraded.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == len(MIGRATIONS)
 
 
-INSERT_ROW = "INSERT INTO dismissals (created_at, anchor_person_id, candidate_kind, candidate_id) VALUES (?, ?, ?, ?)"
+INSERT_ROW = (
+    "INSERT INTO dismissals (owner_id, created_at, anchor_person_id, candidate_kind, candidate_id) "
+    "VALUES ('', ?, ?, ?, ?)"
+)
 
 
 def test_the_table_refuses_an_unknown_kind_and_a_duplicate_pair(tmp_path: Path) -> None:
@@ -52,72 +55,77 @@ def test_the_table_refuses_an_unknown_kind_and_a_duplicate_pair(tmp_path: Path) 
 
 
 def test_adding_a_pair_twice_stores_one_row(tmp_path: Path) -> None:
-    add_dismissal(tmp_path, "a", "person", "b")
-    add_dismissal(tmp_path, "a", "person", "b")
+    add_dismissal(user_state(tmp_path), "a", "person", "b")
+    add_dismissal(user_state(tmp_path), "a", "person", "b")
     with closing(open_state(tmp_path)) as conn:
         assert conn.execute("SELECT COUNT(*) FROM dismissals").fetchone()[0] == 1
 
 
 def test_a_person_dismissal_holds_both_ways(tmp_path: Path) -> None:
-    add_dismissal(tmp_path, "a", "person", "b")
-    assert dismissed_for(tmp_path, "a") == [("person", "b")]
-    assert dismissed_for(tmp_path, "b") == [("person", "a")]
-    assert dismissed_for(tmp_path, "c") == []
+    add_dismissal(user_state(tmp_path), "a", "person", "b")
+    assert dismissed_for(user_state(tmp_path), "a") == [("person", "b")]
+    assert dismissed_for(user_state(tmp_path), "b") == [("person", "a")]
+    assert dismissed_for(user_state(tmp_path), "c") == []
 
 
 def test_a_face_dismissal_is_one_way(tmp_path: Path) -> None:
-    add_dismissal(tmp_path, "a", "face", "f1")
-    assert dismissed_for(tmp_path, "a") == [("face", "f1")]
-    assert dismissed_for(tmp_path, "f1") == []
+    add_dismissal(user_state(tmp_path), "a", "face", "f1")
+    assert dismissed_for(user_state(tmp_path), "a") == [("face", "f1")]
+    assert dismissed_for(user_state(tmp_path), "f1") == []
 
 
 def test_a_read_lists_people_before_faces_in_id_order(tmp_path: Path) -> None:
-    add_dismissal(tmp_path, "a", "face", "f2")
-    add_dismissal(tmp_path, "a", "person", "z")
-    add_dismissal(tmp_path, "a", "face", "f1")
-    add_dismissal(tmp_path, "m", "person", "a")
-    assert dismissed_for(tmp_path, "a") == [("person", "m"), ("person", "z"), ("face", "f1"), ("face", "f2")]
+    add_dismissal(user_state(tmp_path), "a", "face", "f2")
+    add_dismissal(user_state(tmp_path), "a", "person", "z")
+    add_dismissal(user_state(tmp_path), "a", "face", "f1")
+    add_dismissal(user_state(tmp_path), "m", "person", "a")
+    assert dismissed_for(user_state(tmp_path), "a") == [
+        ("person", "m"),
+        ("person", "z"),
+        ("face", "f1"),
+        ("face", "f2"),
+    ]
 
 
 def test_clearing_a_person_deletes_both_orientations(tmp_path: Path) -> None:
-    add_dismissal(tmp_path, "a", "person", "b")
-    add_dismissal(tmp_path, "b", "person", "a")
-    add_dismissal(tmp_path, "a", "person", "c")
-    assert clear_dismissal(tmp_path, "a", "person", "b") == 2
-    assert dismissed_for(tmp_path, "a") == [("person", "c")]
-    assert dismissed_for(tmp_path, "b") == []
-    assert clear_dismissal(tmp_path, "b", "person", "a") == 0
+    add_dismissal(user_state(tmp_path), "a", "person", "b")
+    add_dismissal(user_state(tmp_path), "b", "person", "a")
+    add_dismissal(user_state(tmp_path), "a", "person", "c")
+    assert clear_dismissal(user_state(tmp_path), "a", "person", "b") == 2
+    assert dismissed_for(user_state(tmp_path), "a") == [("person", "c")]
+    assert dismissed_for(user_state(tmp_path), "b") == []
+    assert clear_dismissal(user_state(tmp_path), "b", "person", "a") == 0
 
 
 def test_clearing_from_the_dismissed_side_clears_the_stored_row(tmp_path: Path) -> None:
-    add_dismissal(tmp_path, "a", "person", "b")
-    assert clear_dismissal(tmp_path, "b", "person", "a") == 1
-    assert dismissed_for(tmp_path, "a") == []
+    add_dismissal(user_state(tmp_path), "a", "person", "b")
+    assert clear_dismissal(user_state(tmp_path), "b", "person", "a") == 1
+    assert dismissed_for(user_state(tmp_path), "a") == []
 
 
 def test_clearing_a_face_leaves_a_person_with_the_same_id(tmp_path: Path) -> None:
-    add_dismissal(tmp_path, "a", "face", "x")
-    add_dismissal(tmp_path, "a", "person", "x")
-    assert clear_dismissal(tmp_path, "a", "face", "x") == 1
-    assert dismissed_for(tmp_path, "a") == [("person", "x")]
+    add_dismissal(user_state(tmp_path), "a", "face", "x")
+    add_dismissal(user_state(tmp_path), "a", "person", "x")
+    assert clear_dismissal(user_state(tmp_path), "a", "face", "x") == 1
+    assert dismissed_for(user_state(tmp_path), "a") == [("person", "x")]
 
 
 def test_clear_all_removes_every_row_that_hides_something_under_the_anchor(tmp_path: Path) -> None:
-    add_dismissal(tmp_path, "a", "person", "b")
-    add_dismissal(tmp_path, "a", "face", "f1")
-    add_dismissal(tmp_path, "c", "person", "a")
-    add_dismissal(tmp_path, "c", "face", "a")
-    add_dismissal(tmp_path, "c", "person", "d")
-    assert clear_dismissals(tmp_path, "a") == 3
-    assert dismissed_for(tmp_path, "a") == []
-    assert dismissed_for(tmp_path, "c") == [("person", "d"), ("face", "a")]
-    assert dismissed_for(tmp_path, "b") == []
+    add_dismissal(user_state(tmp_path), "a", "person", "b")
+    add_dismissal(user_state(tmp_path), "a", "face", "f1")
+    add_dismissal(user_state(tmp_path), "c", "person", "a")
+    add_dismissal(user_state(tmp_path), "c", "face", "a")
+    add_dismissal(user_state(tmp_path), "c", "person", "d")
+    assert clear_dismissals(user_state(tmp_path), "a") == 3
+    assert dismissed_for(user_state(tmp_path), "a") == []
+    assert dismissed_for(user_state(tmp_path), "c") == [("person", "d"), ("face", "a")]
+    assert dismissed_for(user_state(tmp_path), "b") == []
 
 
 def test_a_pair_naming_a_missing_person_is_kept_and_read_unchanged(tmp_path: Path) -> None:
-    add_dismissal(tmp_path, "gone-anchor", "person", "gone-person")
+    add_dismissal(user_state(tmp_path), "gone-anchor", "person", "gone-person")
     for _ in range(2):
-        assert dismissed_for(tmp_path, "gone-anchor") == [("person", "gone-person")]
+        assert dismissed_for(user_state(tmp_path), "gone-anchor") == [("person", "gone-person")]
     with closing(open_state(tmp_path)) as conn:
         assert conn.execute("SELECT COUNT(*) FROM dismissals").fetchone()[0] == 1
 
@@ -224,7 +232,7 @@ def test_a_dismissal_ignores_dry_run_and_works_with_no_key(tmp_path: Path, corpu
 
 
 def recorded(config_dir: Path) -> list[tuple[str, str | None, bool | None, str, str]]:
-    found, _ = list_decisions(config_dir, 0, 100)
+    found, _ = list_decisions(user_state(config_dir), 0, 100)
     return [
         (
             each["action"],
@@ -238,26 +246,26 @@ def recorded(config_dir: Path) -> list[tuple[str, str | None, bool | None, str, 
 
 
 def test_the_same_answer_again_is_recorded_once_either_way_round(tmp_path: Path) -> None:
-    add_dismissal(tmp_path, "a", "person", "b", "page")
-    add_dismissal(tmp_path, "a", "person", "b", "page")
-    add_dismissal(tmp_path, "b", "person", "a", "page")
-    add_dismissal(tmp_path, "a", "face", "b", "page")
+    add_dismissal(user_state(tmp_path), "a", "person", "b", "page")
+    add_dismissal(user_state(tmp_path), "a", "person", "b", "page")
+    add_dismissal(user_state(tmp_path), "b", "person", "a", "page")
+    add_dismissal(user_state(tmp_path), "a", "face", "b", "page")
     assert recorded(tmp_path) == [("not_same", "page", False, "a", "b"), ("not_same", "page", False, "a", "b")]
 
 
 def test_an_answer_given_again_after_another_is_recorded(tmp_path: Path) -> None:
-    add_dismissal(tmp_path, "a", "person", "b", "page")
-    clear_dismissal(tmp_path, "b", "person", "a", "page")
-    add_dismissal(tmp_path, "a", "person", "b", "page")
+    add_dismissal(user_state(tmp_path), "a", "person", "b", "page")
+    clear_dismissal(user_state(tmp_path), "b", "person", "a", "page")
+    add_dismissal(user_state(tmp_path), "a", "person", "b", "page")
     merge = Decision("person", "merge", pair_detail("b", "person", "a"), "page", bulk=False)
-    start_merge(tmp_path, "b", {}, "live", {}, decisions=[merge])
-    add_dismissal(tmp_path, "a", "person", "b", "page")
+    start_merge(user_state(tmp_path), "b", {}, "live", {}, decisions=[merge])
+    add_dismissal(user_state(tmp_path), "a", "person", "b", "page")
     assert [each[0] for each in recorded(tmp_path)] == ["not_same", "take_back", "not_same", "merge", "not_same"]
 
 
 def test_a_take_back_is_recorded_only_where_a_pair_was_stored(tmp_path: Path) -> None:
-    clear_dismissal(tmp_path, "a", "person", "b", "page")
-    clear_dismissals(tmp_path, "a", "page")
+    clear_dismissal(user_state(tmp_path), "a", "person", "b", "page")
+    clear_dismissals(user_state(tmp_path), "a", "page")
     assert recorded(tmp_path) == []
 
 
@@ -268,8 +276,8 @@ def test_clearing_all_takes_each_pair_back_once_in_bulk(tmp_path: Path) -> None:
         ("c", "person", "a"),
         ("a", "face", "f"),
     ):
-        add_dismissal(tmp_path, anchor, kind, candidate, "page")
-    assert clear_dismissals(tmp_path, "a", "page") == 4
+        add_dismissal(user_state(tmp_path), anchor, kind, candidate, "page")
+    assert clear_dismissals(user_state(tmp_path), "a", "page") == 4
     assert recorded(tmp_path)[-3:] == [
         ("take_back", "page", True, "a", "b"),
         ("take_back", "page", True, "c", "a"),
@@ -293,7 +301,7 @@ def test_the_routes_record_who_sent_the_decision(tmp_path: Path, corpus: Corpus)
         ("not_same", "script", False, anchor, other),
         ("take_back", "page", True, anchor, other),
     ]
-    first, _, second, _ = list_decisions(tmp_path / "cfg", 0, 100)[0]
+    first, _, second, _ = list_decisions(user_state(tmp_path / "cfg"), 0, 100)[0]
     assert first["detail"]["proposed"]["found_by"] == found_by
     assert second["detail"]["proposed"]["found_by"] is None
 
@@ -302,7 +310,7 @@ def test_a_dismissal_of_what_the_store_does_not_hold_has_no_proposal(tmp_path: P
     client, _ = make_app(tmp_path, library_stub(corpus))
     pair = {"anchor_id": corpus.largest_person[0], "kind": "face", "id": "no-such-face"}
     assert client.post("/api/dismissals", json=pair).status_code == 200
-    assert list_decisions(tmp_path / "cfg", 0, 100)[0][0]["detail"]["proposed"] is None
+    assert list_decisions(user_state(tmp_path / "cfg"), 0, 100)[0][0]["detail"]["proposed"] is None
 
 
 @pytest.mark.parametrize("found_by", [{"source": "elsewhere", "cap": 0.3}, {"source": "groups", "cap": 1.1}])

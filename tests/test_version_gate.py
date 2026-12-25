@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+from support import user_state
 from synthetic import Corpus
 from test_merge import Live
 
@@ -102,7 +103,7 @@ def test_a_version_outside_the_range_is_refused_before_the_journal(
     assert format_version(version) in detail
     assert "IMMICHMERGE_ALLOW_UNTESTED_VERSION" in detail
     assert not live.writes()
-    assert list_merges(tmp_path / "cfg") == []
+    assert list_merges(user_state(tmp_path / "cfg")) == []
     # Browsing still works.
     assert live.client.get("/api/status").status_code == 200
 
@@ -114,7 +115,7 @@ def test_an_unreadable_version_is_refused(tmp_path: Path, corpus: Corpus) -> Non
     assert response.status_code == 403
     assert "could not be read" in response.json()["detail"]
     assert not live.writes()
-    assert list_merges(tmp_path / "cfg") == []
+    assert list_merges(user_state(tmp_path / "cfg")) == []
 
 
 def test_the_override_lifts_the_gate(tmp_path: Path, corpus: Corpus) -> None:

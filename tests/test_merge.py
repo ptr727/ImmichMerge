@@ -14,7 +14,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from stub_immich import KeyRecord, StubAsset, StubImmich
-from support import KEY, URL, library_stub, make_app, make_env, run_end
+from support import KEY, URL, library_stub, make_app, make_env, run_end, user_state
 from synthetic import Corpus
 
 from immich_merge import state
@@ -37,6 +37,7 @@ from immich_merge.merge import (
     _unmerged,
 )
 from immich_merge.state import (
+    UserState,
     finish_merge,
     get_merge,
     interrupt_open_merges,
@@ -126,9 +127,9 @@ def record_flights(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     """Record the in-flight ids of every journal write a run makes, in order."""
     flights: list[list[str]] = []
 
-    def recording(config_dir: Path, journal_id: int, results: dict[str, Any]) -> None:
+    def recording(user: UserState, journal_id: int, results: dict[str, Any]) -> None:
         flights.append(ids_of(results["in_flight"]))
-        save_merge_results(config_dir, journal_id, results)
+        save_merge_results(user, journal_id, results)
 
     monkeypatch.setattr("immich_merge.state.save_merge_results", recording)
     return flights
@@ -170,7 +171,7 @@ def test_120_people_merge_in_three_sequential_chunks(tmp_path: Path, corpus: Cor
     assert document["chunk"] == {"index": 3, "count": 3}
     assert ids_of(document["merged"]) == sources
     assert document["failed"] == document["not_attempted"] == []
-    row = get_merge(live.tmp_path / "cfg", int(str(document["journal_id"])))
+    row = get_merge(user_state(live.tmp_path / "cfg"), int(str(document["journal_id"])))
     assert row is not None
     assert row["outcome"] == "completed"
     assert ids_of(row["results"]["merged"]) == sources
@@ -470,7 +471,7 @@ def test_assigning_faces_without_face_update_is_refused_before_the_journal(tmp_p
     response = live.start(live.sources[:2], live.loose[:1])
     assert response.status_code == 403
     assert "face.update" in response.json()["detail"]
-    assert not (tmp_path / "cfg" / "state.db").exists() or list_merges(tmp_path / "cfg") == []
+    assert not (tmp_path / "cfg" / "state.db").exists() or list_merges(user_state(tmp_path / "cfg")) == []
     assert not live.writes()
     # The same key may merge people alone.
     assert live.start(live.sources[:2]).status_code == 202
@@ -482,7 +483,7 @@ def test_unknown_key_permissions_refuse_a_live_run_before_it_is_classified(live:
     assert response.status_code == 403
     assert "whether it holds person.merge is unknown" in response.json()["detail"]
     assert not live.writes()
-    assert list_merges(live.tmp_path / "cfg") == []
+    assert list_merges(user_state(live.tmp_path / "cfg")) == []
     absent = {"anchor_id": str(uuid.uuid4()), "person_ids": live.sources[:2]}
     assert live.client.post("/api/merge", json=absent).status_code == 403
     assert live.client.put("/api/settings", json={"dry_run": True}).status_code == 200
@@ -496,7 +497,7 @@ def test_a_failed_permission_read_is_refused_with_502(live: Live) -> None:
     response = live.start(live.sources[:2])
     assert response.status_code == 502
     assert not live.writes()
-    assert list_merges(live.tmp_path / "cfg") == []
+    assert list_merges(user_state(live.tmp_path / "cfg")) == []
 
 
 def test_gone_and_reassigned_ids_are_not_attempted_and_never_sent(live: Live) -> None:
@@ -565,15 +566,15 @@ def test_a_second_start_while_one_runs_answers_409(tmp_path: Path, corpus: Corpu
     pause.release.set()
     wait_done(live.client, run_id)
     assert live.client.get("/api/merge/current").status_code == 404
-    assert len(list_merges(live.tmp_path / "cfg")) == 1
+    assert len(list_merges(user_state(live.tmp_path / "cfg"))) == 1
     assert live.start(live.sources[3:5]).status_code == 202
 
 
 def test_startup_marks_open_journal_rows_interrupted(tmp_path: Path, corpus: Corpus) -> None:
     config = tmp_path / "cfg"
-    journal_id, _ = start_merge(config, "a" * 8, {}, "live", {"merged": [{"id": "x", "kind": "person"}]})
+    journal_id, _ = start_merge(user_state(config), "a" * 8, {}, "live", {"merged": [{"id": "x", "kind": "person"}]})
     client, _ = make_app(tmp_path, library_stub(corpus))
-    row = get_merge(config, journal_id)
+    row = get_merge(user_state(config), journal_id)
     assert row is not None
     assert (row["outcome"], row["finished_at"] is None) == ("interrupted", False)
     document = client.get(f"/api/merge/{journal_id}").json()
@@ -659,8 +660,8 @@ def test_a_finished_run_serves_each_persons_name_and_feature_face_from_the_journ
         ]
     }
     merged = [{"id": item, "kind": "person"} for item in (named, unnamed, faceless)]
-    journal_id, _ = start_merge(config, "a" * 8, payload, "live", {})
-    finish_merge(config, journal_id, "completed", {"merged": merged})
+    journal_id, _ = start_merge(user_state(config), "a" * 8, payload, "live", {})
+    finish_merge(user_state(config), journal_id, "completed", {"merged": merged})
     client, _ = make_app(tmp_path, library_stub(corpus))
     document = client.get(f"/api/merge/{journal_id}").json()
     assert document["people"] == [
@@ -673,8 +674,8 @@ def test_a_finished_run_serves_each_persons_name_and_feature_face_from_the_journ
 
 def test_a_run_with_no_readable_payload_serves_no_people(tmp_path: Path, corpus: Corpus) -> None:
     config = tmp_path / "cfg"
-    journal_id, _ = start_merge(config, "a" * 8, {}, "live", {})
-    finish_merge(config, journal_id, "completed", {})
+    journal_id, _ = start_merge(user_state(config), "a" * 8, {}, "live", {})
+    finish_merge(user_state(config), journal_id, "completed", {})
     client, _ = make_app(tmp_path, library_stub(corpus))
     assert client.get(f"/api/merge/{journal_id}").json()["people"] == []
 
@@ -700,7 +701,7 @@ def test_a_text_plain_post_is_refused_without_a_journal_row_or_immich_call(live:
     response = live.client.post("/api/merge", content=body, headers={"content-type": "text/plain"})
     assert response.status_code == 422
     assert live.stub.requests == []
-    assert not (live.tmp_path / "cfg" / "state.db").exists() or list_merges(live.tmp_path / "cfg") == []
+    assert not (live.tmp_path / "cfg" / "state.db").exists() or list_merges(user_state(live.tmp_path / "cfg")) == []
     form = live.client.post("/api/merge", content=body, headers={"content-type": "application/x-www-form-urlencoded"})
     assert form.status_code == 422
     stop = live.client.post("/api/merge/1/stop", content="{}", headers={"content-type": "text/plain"})
@@ -725,7 +726,7 @@ def test_requests_are_validated(live: Live) -> None:
     assert post({"anchor_id": live.anchor, "person_ids": people, "extra": 1}).status_code == 422
     assert post({"anchor_id": str(uuid.uuid4()), "person_ids": people}).status_code == 404
     assert not live.writes()
-    assert list_merges(live.tmp_path / "cfg") == []
+    assert list_merges(user_state(live.tmp_path / "cfg")) == []
     # An uppercase UUID is accepted and recorded in its canonical form.
     document = wait_done(live.client, post({"anchor_id": live.anchor, "person_ids": [upper]}).json()["run_id"])
     assert ids_of(document["merged"]) == [people[0]]
@@ -902,7 +903,7 @@ def test_a_failed_person_is_journaled_as_kept_only_where_immich_answered_and_it_
     live.stub.merge_fail_ids = {source}
     document = live.run([source])
     assert [each["id"] for each in document["failed"]] == [source]
-    stored = state.get_merge(tmp_path / "cfg", document["journal_id"])
+    stored = state.get_merge(user_state(tmp_path / "cfg"), document["journal_id"])
     assert stored is not None
     assert stored["results"]["kept"] == ([source] if kept else [])
     assert "kept" not in document
@@ -1099,7 +1100,7 @@ def test_a_snapshot_is_done_only_with_an_outcome(live: Live, tmp_path: Path) -> 
         chunk_size=50,
         executor=DryRunExecutor(),
         workbench=live.workbench,
-        config_dir=tmp_path,
+        user=user_state(tmp_path),
     )
     run._finished.set()
     document = run.snapshot()
@@ -1132,7 +1133,7 @@ def test_initial_results_and_a_runs_results_differ_only_by_the_in_flight_key(tmp
     assert initial["in_flight"] == []
     live = Live(tmp_path, corpus)
     document = live.run(live.sources[:2])
-    stored = state.get_merge(tmp_path / "cfg", document["journal_id"])
+    stored = state.get_merge(user_state(tmp_path / "cfg"), document["journal_id"])
     assert stored is not None
     assert list(stored["results"]) == list(initial)[:-1]
     assert "kept" not in document
@@ -1145,7 +1146,7 @@ def test_an_unreadable_key_refuses_a_live_run_with_a_bad_gateway(live: Live) -> 
     response = live.start(live.sources[:2])
     assert response.status_code == 502
     assert response.json()["detail"].startswith("Reading the API key's permissions: ")
-    assert list_merges(live.tmp_path / "cfg") == []
+    assert list_merges(user_state(live.tmp_path / "cfg")) == []
 
 
 class ProbeRun(Run):
@@ -1154,7 +1155,7 @@ class ProbeRun(Run):
     kind = "probe"
 
     def __init__(self, journal_id: int, started_at: str, config_dir: Path) -> None:
-        super().__init__(journal_id=journal_id, started_at=started_at, mode="dry_run", config_dir=config_dir)
+        super().__init__(journal_id=journal_id, started_at=started_at, mode="dry_run", user=user_state(config_dir))
         self.release = threading.Event()
 
     def results(self) -> dict[str, Any]:
@@ -1181,12 +1182,12 @@ class ProbeRun(Run):
         return None
 
 
-def probe_document(_config_dir: Path, row: dict[str, Any], detail: bool) -> dict[str, Any]:
+def probe_document(_user: UserState, row: dict[str, Any], detail: bool) -> dict[str, Any]:
     return {"probe": True, "detail": detail, **row["results"]}
 
 
 def probe_sweep(
-    _conn: sqlite3.Connection, _journal_id: int, _payload: dict[str, Any], results: dict[str, Any]
+    _conn: sqlite3.Connection, _owner_id: str, _journal_id: int, _payload: dict[str, Any], results: dict[str, Any]
 ) -> dict[str, Any]:
     return {**results, "swept": True}
 
@@ -1195,7 +1196,7 @@ PROBE = RunKind("probe", probe_document, probe_sweep)
 
 
 def begin_probe(config_dir: Path, runs: list[ProbeRun]) -> ProbeRun:
-    journal_id, created = start_merge(config_dir, None, {}, "dry_run", {"error": None}, kind="probe")
+    journal_id, created = start_merge(user_state(config_dir), None, {}, "dry_run", {"error": None}, kind="probe")
     run = ProbeRun(journal_id, created, config_dir)
     runs.append(run)
     return run
@@ -1210,11 +1211,11 @@ class Kinds:
         transport = self.stub.transport()
         workbench = Workbench(self.stub.face_source())
         workbench.load()
-        self.runs = RunManager(self.config, [MERGE, PROBE])
+        self.runs = RunManager(user_state(self.config), [MERGE, PROBE])
         self.merges = MergeManager(
             workbench,
             MergeEnvironment(
-                self.config,
+                user_state(self.config),
                 lambda: (False, 50),
                 lambda: ["person.merge", "face.update"],
                 lambda: ImmichClient(URL, KEY, transport=transport),
@@ -1249,7 +1250,7 @@ def test_a_run_of_another_kind_refuses_a_merge_with_409(tmp_path: Path, corpus: 
         kinds.probes[0].release.set()
     assert kinds.finished(probe["run_id"])["outcome"] == "completed"
     assert kinds.stub.merge_calls == []
-    assert list_merges(kinds.config) == []
+    assert list_merges(user_state(kinds.config)) == []
     merge = kinds.merges.start(kinds.anchor, kinds.sources[:2], [])
     assert kinds.finished(merge["run_id"])["outcome"] == "completed"
 
@@ -1264,7 +1265,7 @@ def test_a_merge_refuses_a_run_of_another_kind_with_409(tmp_path: Path, corpus: 
             kinds.probe()
         assert (refused.value.status, refused.value.detail) == (409, "A merge run is active")
         assert kinds.probes == []
-        assert list_merges(kinds.config, kind="probe") == []
+        assert list_merges(user_state(kinds.config), kind="probe") == []
     finally:
         pause.release.set()
     assert kinds.finished(merge["run_id"])["outcome"] == "completed"
@@ -1283,7 +1284,7 @@ def test_a_run_of_another_kind_is_stopped_and_read_through_the_run_reads(tmp_pat
     kinds.probes[0].release.set()
     document = kinds.finished(probe["run_id"])
     assert (document["kind"], document["outcome"], document["probe"]) == ("probe", "stopped", True)
-    again = RunManager(kinds.config, [MERGE, PROBE])
+    again = RunManager(user_state(kinds.config), [MERGE, PROBE])
     stored = again.get(probe["run_id"])
     assert stored is not None
     assert (stored["kind"], stored["outcome"], stored["detail"]) == ("probe", "stopped", True)
@@ -1295,10 +1296,10 @@ def test_a_run_of_another_kind_is_stopped_and_read_through_the_run_reads(tmp_pat
 def test_the_startup_sweep_closes_open_rows_of_every_kind(tmp_path: Path, corpus: Corpus) -> None:
     config = tmp_path / "cfg"
     person = {"id": "p1", "name": "", "feature_face_id": None, "face_ids": []}
-    merge_id, _ = start_merge(config, "a" * 8, {"people": [person]}, "live", {})
-    probe_id, _ = start_merge(config, None, {}, "live", {"error": None}, kind="probe")
-    unknown_id, _ = start_merge(config, None, {}, "live", {"done": 1}, kind="unknown")
-    runs = RunManager(config, [MERGE, PROBE])
+    merge_id, _ = start_merge(user_state(config), "a" * 8, {"people": [person]}, "live", {})
+    probe_id, _ = start_merge(user_state(config), None, {}, "live", {"error": None}, kind="probe")
+    unknown_id, _ = start_merge(user_state(config), None, {}, "live", {"done": 1}, kind="unknown")
+    runs = RunManager(user_state(config), [MERGE, PROBE])
     merge, probe, unknown = (runs.get(str(item)) for item in (merge_id, probe_id, unknown_id))
     assert merge is not None and probe is not None and unknown is not None
     assert [document["outcome"] for document in (merge, probe, unknown)] == ["interrupted"] * 3
@@ -1328,8 +1329,8 @@ def test_each_state_document_carries_its_kind(live: Live) -> None:
 def test_the_merge_history_lists_merges_only_unless_kind_names_another(live: Live) -> None:
     config = live.tmp_path / "cfg"
     document = live.run(live.sources[:2])
-    other_id, _ = start_merge(config, None, {}, "dry_run", {}, kind="probe")
-    finish_merge(config, other_id, "completed", {})
+    other_id, _ = start_merge(user_state(config), None, {}, "dry_run", {}, kind="probe")
+    finish_merge(user_state(config), other_id, "completed", {})
     assert [row["run_id"] for row in live.client.get("/api/merges").json()] == [document["run_id"]]
     assert [row["run_id"] for row in live.client.get("/api/merges?kind=merge").json()] == [document["run_id"]]
     refused = live.client.get("/api/merges?kind=probe")
@@ -1370,7 +1371,7 @@ def test_a_raising_hook_still_releases_the_run_slot(tmp_path: Path, corpus: Corp
     runs: list[BrokenProbeRun] = []
 
     def begin() -> BrokenProbeRun:
-        journal_id, created = start_merge(kinds.config, None, {}, "dry_run", {"error": None}, kind="probe")
+        journal_id, created = start_merge(user_state(kinds.config), None, {}, "dry_run", {"error": None}, kind="probe")
         runs.append(BrokenProbeRun(journal_id, created, kinds.config, broken))
         return runs[-1]
 
@@ -1384,7 +1385,7 @@ def test_a_raising_hook_still_releases_the_run_slot(tmp_path: Path, corpus: Corp
         "close": ("stopped", "Releasing the run failed: RuntimeError: close broke"),
     }[broken]
     assert (document["outcome"], document["error"], kinds.runs.current()) == (*expected, None)
-    row = get_merge(kinds.config, int(probe["run_id"]))
+    row = get_merge(user_state(kinds.config), int(probe["run_id"]))
     assert row is not None
     assert (row["outcome"], row["results"]["error"]) == expected
     merge = kinds.merges.start(kinds.anchor, kinds.sources[:2], [])
@@ -1469,7 +1470,7 @@ class Recorder:
         return self.client.post("/api/merge", json=body, headers=PAGE)
 
     def records(self) -> list[Doc]:
-        return state.list_decisions(self.config, 0, 1000)[0]
+        return state.list_decisions(user_state(self.config), 0, 1000)[0]
 
 
 @pytest.fixture
@@ -1610,8 +1611,8 @@ def test_evidence_that_cannot_be_read_refuses_the_decision_before_anything_is_wr
     pair = {"anchor_id": recorder.anchor, "kind": "person", "id": recorder.person.id}
     assert recorder.client.post("/api/dismissals", json=pair, headers=PAGE).status_code == 502
     assert recorder.records() == []
-    assert list_merges(recorder.config, 10) == []
-    assert state.dismissed_for(recorder.config, recorder.anchor) == []
+    assert list_merges(user_state(recorder.config), 10) == []
+    assert state.dismissed_for(user_state(recorder.config), recorder.anchor) == []
     assert merge_calls(recorder.stub) == []
     assert recorder.client.get("/api/merge/current").status_code == 404
 

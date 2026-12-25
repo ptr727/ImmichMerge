@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 import pytest
 from numpy.typing import NDArray
-from support import library_stub, make_app
+from support import library_stub, make_app, user_state
 from synthetic import Corpus
 from test_merge import PAGE, Recorder
 
@@ -257,33 +257,34 @@ def test_migration_adds_the_confirmations_table(tmp_path: Path) -> None:
     with closing(open_state(tmp_path)) as upgraded:
         columns = [row[1] for row in upgraded.execute("PRAGMA table_info(confirmations)")]
         assert upgraded.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == len(MIGRATIONS)
-    assert columns == ["person_id", "face_id", "created_at"]
+    assert columns == ["owner_id", "person_id", "face_id", "created_at"]
 
 
 def answers(config: Path) -> list[tuple[str, bool, str]]:
     return [
-        (each["action"], each["bulk"], each["detail"]["candidate_id"]) for each in list_decisions(config, 0, 100)[0]
+        (each["action"], each["bulk"], each["detail"]["candidate_id"])
+        for each in list_decisions(user_state(config), 0, 100)[0]
     ]
 
 
 def test_storing_and_clearing_are_idempotent_and_record_each_change_once(tmp_path: Path) -> None:
-    add_confirmations(tmp_path, "p", {"f": {"own_distance": 0.5}}, "page")
-    add_confirmations(tmp_path, "p", {"f": {}, "g": {}}, "page")
-    assert confirmed_faces(tmp_path, "p") == {"f", "g"}
-    assert confirmed_faces(tmp_path, "q") == set()
-    assert clear_confirmations(tmp_path, "p", ["f", "f", "none"], "page") == 1
-    assert clear_confirmations(tmp_path, "p", ["f"], "page") == 0
-    assert confirmed_faces(tmp_path, "p") == {"g"}
+    add_confirmations(user_state(tmp_path), "p", {"f": {"own_distance": 0.5}}, "page")
+    add_confirmations(user_state(tmp_path), "p", {"f": {}, "g": {}}, "page")
+    assert confirmed_faces(user_state(tmp_path), "p") == {"f", "g"}
+    assert confirmed_faces(user_state(tmp_path), "q") == set()
+    assert clear_confirmations(user_state(tmp_path), "p", ["f", "f", "none"], "page") == 1
+    assert clear_confirmations(user_state(tmp_path), "p", ["f"], "page") == 0
+    assert confirmed_faces(user_state(tmp_path), "p") == {"g"}
     assert answers(tmp_path) == [("confirm", False, "f"), ("confirm", True, "g"), ("unconfirm", True, "f")]
-    first = list_decisions(tmp_path, 0, 100)[0][0]["detail"]
+    first = list_decisions(user_state(tmp_path), 0, 100)[0][0]["detail"]
     assert first == {"anchor_id": "p", "candidate_kind": "face", "candidate_id": "f", "proposed": {"own_distance": 0.5}}
 
 
 def test_a_confirmation_and_a_dismissal_of_one_pair_each_count_as_another_answer(tmp_path: Path) -> None:
-    add_dismissal(tmp_path, "p", "face", "f")
-    add_confirmations(tmp_path, "p", {"f": {}})
-    add_dismissal(tmp_path, "p", "face", "f")
-    add_confirmations(tmp_path, "p", {"f": {}})
+    add_dismissal(user_state(tmp_path), "p", "face", "f")
+    add_confirmations(user_state(tmp_path), "p", {"f": {}})
+    add_dismissal(user_state(tmp_path), "p", "face", "f")
+    add_confirmations(user_state(tmp_path), "p", {"f": {}})
     assert [each[0] for each in answers(tmp_path)] == ["not_same", "confirm", "not_same", "confirm"]
 
 
@@ -392,7 +393,7 @@ def test_a_confirmation_whose_evidence_cannot_be_read_stores_nothing(reviewed: R
         reviewed.stub.fail_routes.add("/api/admin/config")
     assert reviewed.confirm([top]).status_code == 502
     assert reviewed.records() == []
-    assert confirmed_faces(reviewed.config, reviewed.anchor) == set()
+    assert confirmed_faces(user_state(reviewed.config), reviewed.anchor) == set()
 
 
 def test_a_face_that_is_not_on_the_person_refuses_the_whole_request(reviewed: Reviewed) -> None:
@@ -404,7 +405,7 @@ def test_a_face_that_is_not_on_the_person_refuses_the_whole_request(reviewed: Re
     body = {"person_id": "gone", "face_ids": [mine]}
     assert reviewed.client.post("/api/confirmations", json=body).status_code == 422
     assert reviewed.records() == []
-    assert confirmed_faces(reviewed.config, reviewed.anchor) == set()
+    assert confirmed_faces(user_state(reviewed.config), reviewed.anchor) == set()
     assert reviewed.confirm([reviewed.face.best_face.id], "/api/confirmations/clear").json()["cleared"] == 0
 
 

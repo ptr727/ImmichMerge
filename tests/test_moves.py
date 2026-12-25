@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 import pytest
 from stub_immich import StubPerson
-from support import make_app
+from support import make_app, user_state
 from synthetic import Corpus
 from test_merge import wait_done
 from test_undo import UNDO_KEYS, Match, Undoer, nth
@@ -196,8 +196,8 @@ def test_a_move_to_an_existing_person_moves_records_and_clears(mover: Mover) -> 
     )
     assert move["done"] == {"faces_moved": 2}
     assert {mover.owner(face) for face in faces} == {target}
-    assert state.confirmed_faces(mover.tmp_path / "cfg", source) == set()
-    payload = state.get_merge_payload(mover.tmp_path / "cfg", move["journal_id"])
+    assert state.confirmed_faces(user_state(mover.tmp_path / "cfg"), source) == set()
+    payload = state.get_merge_payload(user_state(mover.tmp_path / "cfg"), move["journal_id"])
     assert payload is not None
     assert (payload["source"]["id"], payload["target"]["id"], payload["new_person"]) == (source, target, None)
     assert payload["source"]["feature_face_id"] == mover.faces[source][0]
@@ -371,7 +371,7 @@ def test_a_dry_move_writes_nothing_and_keeps_confirmations(mover: Mover) -> None
     move = mover.move(source, faces, new="Nobody")
     assert (move["mode"], move["outcome"]) == ("dry_run", "simulated")
     assert len(mover.writes_of("PUT", "POST", "PATCH", "DELETE")) == before
-    assert state.confirmed_faces(mover.tmp_path / "cfg", source) == {faces[0]}
+    assert state.confirmed_faces(user_state(mover.tmp_path / "cfg"), source) == {faces[0]}
     assert {item["mode"] for item in mover.decisions() if item["action"] in ("move", "ended")} == {"dry_run"}
     assert mover.post_back(move).status_code == 422
 

@@ -294,7 +294,8 @@ One container, one process.
 | Module | Status | Responsibility |
 | --- | --- | --- |
 | `config` | exists | Environment and secret files, `Settings` model, and `SettingsStore` with live reload |
-| `state` | exists | SQLite `state.db` creation and schema-versioned migrations |
+| `state` | exists | SQLite `state.db`: its schema-versioned migrations and every read and write of its rows. A user's rows are reached through a `UserState`, which names their owner |
+| `key_owner` | exists | `KeyOwner`, the Immich user of the configured API key, looked up once per process and remembered in `state.db`. The face store, the Orientation tab's reads, the CLIP scan's reads, and the app's `UserState` share one |
 | `fingerprint` | exists | The stable hash a write's confirmation compares: the settings write's over the config read, and the Orientation tab's over an asset's edit list (section 14) |
 | `immich_schema` | exists | The only module containing SQL. Names every table and column read, checks on request that each exists, and reports counts. It also holds the face, count, assignment, people, and person-faces queries that `postgres_source` runs, all scoped to one owner. The Orientation tab's image, edit, and face count reads live there too, scoped the same way. The CLIP detector's `smart_search` count, training sample, model-check sample, and stage-1 reads live there as well (section 14). The schema check and `postgres_source` both read through the read-only session it opens. |
 | `immich_client` | exists | REST client: server version, current user, key permissions, admin config, user preferences, and queues. It also makes the writes of a merge and an undo, `merge_people`, `reassign_face`, `create_person`, `update_person`, and `delete_person`, and reads `asset_image` with a streaming variant. It also holds the Orientation tab's calls: an asset's edits read, replaced, and cleared, the face detection request, and smart search. A second client there calls Immich's machine-learning service for the CLIP detector, with no key (section 14, CLIP Detector). Each id it puts in a path is checked where it enters. `merge` checks a merge's ids as UUIDs. An asset route serves only an asset of the face store, the orientation queue, or a duplicate pair. |
@@ -385,17 +386,56 @@ Migration 11 adds the `decisions` table (Decision Record below) and `detector_js
 Migration 12 takes the merges, undos, and dismissals made before it into `decisions`, and adds an index on its candidate.
 Migration 13 takes the duplicate answers made before it into `decisions`.
 Migration 14 adds the `confirmations` table (Outlier Faces below).
+Migration 15 gives every user's row an owner, `owner_id`, the Immich user's id (Owners below).
+It adds the column to `merge_journal`, `asset_edit_changes`, `immich_job_requests`, `decisions`, and `clip_classifiers`.
+It rebuilds `dismissals`, `confirmations`, and the tables of sections 14 and 15 whose key two users could share, with `owner_id` first in that key.
+It adds the `key_owners` table and an index on `decisions` by owner.
+Every row made before it keeps its values and takes an empty owner.
 
 | Table | Columns |
 | --- | --- |
-| `merge_journal` | `id`, `created_at`, `anchor_person_id`, `payload_json`, `outcome`, `mode`, `finished_at`, `results_json`, `kind` |
+| `merge_journal` | `id`, `created_at`, `anchor_person_id`, `payload_json`, `outcome`, `mode`, `finished_at`, `results_json`, `kind`, `owner_id` |
 | `immich_config_changes` | `id`, `created_at`, `path`, `before_json`, `after_json`, `outcome` |
 | `settings_audit` | `id`, `created_at`, `before_json`, `after_json` |
-| `dismissals` | `id`, `created_at`, `anchor_person_id`, `candidate_kind`, `candidate_id` |
-| `confirmations` | `person_id`, `face_id`, `created_at` |
+| `dismissals` | `owner_id`, `id`, `created_at`, `anchor_person_id`, `candidate_kind`, `candidate_id` |
+| `confirmations` | `owner_id`, `person_id`, `face_id`, `created_at` |
+| `key_owners` | `key_sha256` (primary key), `owner_id`, `resolved_at` |
+
+#### Owners
+
+A row of `state.db` belongs either to one Immich user or to the server.
+`immich_config_changes` and `settings_audit` are the server's.
+`clip_checks` belongs to its classifier's owner.
+Every other table but `key_owners` and `schema_version` holds users' rows, and every statement on one names `owner_id`.
+A row id of another owner reads as an id that does not exist.
+Cursors, counts, newest values, and watermarks are per owner.
+The startup sweeps of open runs and pending job requests cover every owner's rows.
+Each decision a sweep records takes the owner of its run's row.
+
+The configured API key's user owns that key's rows.
+`KeyOwner` looks the user up in Immich once per process, when a read of Immich's database first needs it.
+The empty owner means a row of the configured key whose user is not known yet.
+The first successful lookup does two things in one transaction.
+It stores the key's SHA-256 with the user in `key_owners`, and gives the user every row with an empty owner.
+Where the user already holds a row under the same key, the unclaimed row replaces it, since it is the newer one.
+A failed transaction keeps nothing, and the next lookup tries again.
+
+Scoping a read or write never calls Immich.
+It takes the looked-up user, else the user `key_owners` holds for the key, else the empty owner.
+So an earlier release's `state.db` works while Immich is down, and the owner is still known after a restart while Immich is down.
+A key of another user reaches only that user's rows.
+After a key change, the stored history reads as empty until the first successful lookup for the new key.
+That lookup needs the database URL, the Immich URL, and a key that holds `user.read`.
+With no key configured the owner is empty.
+The key and its hash are never logged or answered.
+
+A run, a CLIP scan, a duplicate search, and a scheduled tick each keep the owner they started with.
+Work that started with an empty owner follows its rows to the user when they are claimed.
+
+#### Stored Pairs
 
 A dismissal is a pair of Immich ids, kept as they were when the user dismissed the card.
-`candidate_kind` is `person` or `face`, and the anchor, kind, and candidate are unique together.
+`candidate_kind` is `person` or `face`, and the owner, anchor, kind, and candidate are unique together.
 A merge deletes its source people, and an undo recreates each deleted one with a new id.
 Neither changes a stored pair.
 A pair whose person or face no longer exists matches nothing and is kept.
@@ -406,7 +446,7 @@ Clearing a person pair deletes it in both orientations.
 A dismissal is local state, so `dry_run`, the untested-version gate, and an active run do not apply to it.
 
 A confirmation is the answer that a face is the person it is on, stored by the person's and the face's Immich ids.
-The pair is unique, and storing and clearing it are idempotent.
+The pair is unique for its owner, and storing and clearing it are idempotent.
 It has effect only while the face is on that person.
 It stays when the face moves away, and counts again if the face returns.
 A live face move is the exception: it deletes the confirmation of each face it sends (Moving Faces below).
@@ -418,13 +458,15 @@ Like a dismissal, it is local state.
 ### Decision Record
 
 `decisions` in `state.db` is an append-only record of review decisions, so that a later detector, model, or threshold can be scored against real answers.
-Nothing updates or deletes a row, and nothing sends one anywhere or writes one to the log.
+Nothing deletes a row, and nothing sends one anywhere or writes one to the log.
+The one update is the claim of an unclaimed row, which sets its `owner_id` (Owners above).
 `kind` is `turn` for a decision about turning a photo, and `person` for one about who a person or a face is.
 It is `duplicate` for an answer on a pair of photos.
 
 | Column | Meaning |
 | --- | --- |
 | `id` | The order of recording, never given twice |
+| `owner_id` | Whose decision it is |
 | `decided_at` | When it was decided, which for a row a migration took in is older than its order |
 | `kind`, `action` | What was decided. Python types limit them rather than a CHECK, since SQLite cannot change one |
 | `client` | `page`, `script`, `replay`, or `journal` for a row a migration took in, and null for an outcome |
@@ -1249,7 +1291,7 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | Route | Answer |
 | --- | --- |
 | `GET /api/status` | `{api_version, tool, settings, immich, key, admin_key, modes, version_check, database}`. `api_version` is the version of the supported API (Scripts) |
-| `GET /api/decisions?after=&limit=` | `{decisions, newest}`. `decisions` holds the decision record's rows with an id above `after` (default 0), oldest first. `limit` is 1 to 1,000 with a default of 500. Each row is `{id, decided_at, kind, action, client, bulk, mode, run_id, app_version, detail}` (Decision Record). `newest` is the highest id of all, 0 for an empty record. A `newest` below the caller's last id means `state.db` was replaced. It answers while the store loads and while the Orientation tab is unconfigured |
+| `GET /api/decisions?after=&limit=` | `{decisions, newest}`. `decisions` holds the decision record's rows with an id above `after` (default 0), oldest first. `limit` is 1 to 1,000 with a default of 500. Each row is `{id, decided_at, kind, action, client, bulk, mode, run_id, app_version, detail}` (Decision Record). `newest` is the highest id of the key's user (Owners), 0 where that user has no record. It is 0 with a new key until Immich first answers. A `newest` below the caller's last id has one of three causes. `state.db` was replaced, the key is another user's, or a new key awaits Immich's first answer. It answers while the store loads and while the Orientation tab is unconfigured |
 | `GET /api/store` | The workbench state (`unconfigured`, `loading`, `ready`, `error`, or `cancelled`), its error, and the counts: faces, people, named people, loose faces, dimension, and assignment generation. While loading, `expected_faces` is the number of faces the load reads, once the source has counted them, and `null` before that and outside `loading` |
 | `POST /api/store/cancel` | Body `{}`, a JSON object with no fields, so a cross-site form post is refused with 422. Sets a flag that the load thread checks between its steps (faces, assignments, the store, publishing). It returns the document, which still reads `loading` until the thread notices. A load that saw the flag publishes nothing and the state becomes `cancelled`. Outside `loading` it answers 409. |
 | `POST /api/refresh` | Body `{}`, the same empty JSON object as the cancel request, so a cross-site form post is refused with 422. Re-reads assignments and returns the same document. In the `error` and `cancelled` states it restarts the background load instead and returns the document, which then reads `loading`. In `loading` and `unconfigured` it answers 503. |
@@ -3196,9 +3238,10 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
 **State and routes.**
 
 - A new migration adds two tables to `state.db`.
-  `clip_classifiers` holds `id`, `model_name`, `immich_version`, `dimension`, `weights`, `reference_json`, `sample_count`, `holdout_accuracy`, and `trained_at`.
+  `clip_classifiers` holds `id`, `model_name`, `immich_version`, `dimension`, `weights`, `reference_json`, `sample_count`, `holdout_accuracy`, `trained_at`, and `owner_id`.
   `reference_json` holds the 20 reference asset ids and the service's answer for each.
   `clip_checks` holds `asset_id`, `classifier_id`, `best_turn`, `confidence`, and `checked_at`, one row per asset and classifier.
+  A classifier has an owner, and its checks are read and written through it.
 - `POST /api/orientation/clip` takes the body `{}`, starts the scan in the background, and answers 202.
   The empty body is the cross-site form guard every other body-less POST route carries (section 5, HTTP API).
   It answers 409 while a CLIP scan runs.
@@ -3768,15 +3811,18 @@ An id is never given twice.
 A read deletes an out-of-date turn only where its `id` and `acceptances` still match, so a later acceptance stays.
 One turn to an asset is a rule of its index rather than its table.
 So a later migration can add a column to the key.
+Migration 15 adds `owner_id` to each of these tables but `clip_checks` (section 5, Owners).
+It puts the owner into the key of each rebuilt table.
+The ids of `asset_edit_changes`, `immich_job_requests`, and `clip_classifiers` stay their keys.
 
 | Table | Columns |
 | --- | --- |
-| `orientation_suspects` | `asset_id` (primary key), `source`, `pair_asset_id`, `proposed_turn`, `confidence`, `status` (`pending` or `dismissed`, with `fixed` and `partner fixed` read rather than stored), `created_at`, `updated_at`, `proposal_fingerprint`, `detector_json` |
-| `accepted_turns` | `id` (the order of acceptance), `asset_id` (unique), `turn`, `edits_fingerprint`, `bulk` (whether a bulk accept took it), `accepted_at`, `acceptances` (how often the row's turn was accepted) |
-| `asset_edit_changes` | `id`, `run_id` (a `merge_journal` row), `created_at`, `asset_id`, `mode`, `before_json`, `after_json`, `baseline_sha256`, `ready_at`, `face_ids_json`, `outcome`, `detail`, `undo_of` |
-| `immich_job_requests` | `id`, `created_at`, `name`, `asset_ids_json`, `mode`, `immich_version`, `outcome`, `detail` |
-| `orientation_schedule` | `id` (always 1), `watermark` (the newest asset creation time covered, in UTC, stored only after a tick that ran with no step failed), `updated_at` |
-| `clip_classifiers` | `id`, `model_name`, `immich_version`, `dimension`, `weights`, `reference_json`, `sample_count`, `holdout_accuracy`, `trained_at` |
+| `orientation_suspects` | `owner_id` and `asset_id` (primary key), `source`, `pair_asset_id`, `proposed_turn`, `confidence`, `status` (`pending` or `dismissed`, with `fixed` and `partner fixed` read rather than stored), `created_at`, `updated_at`, `proposal_fingerprint`, `detector_json` |
+| `accepted_turns` | `owner_id`, `id` (the order of acceptance), `asset_id`, `turn`, `edits_fingerprint`, `bulk` (whether a bulk accept took it), `accepted_at`, `acceptances`. An owner holds one row per asset. `acceptances` counts how often its turn was accepted |
+| `asset_edit_changes` | `id`, `run_id` (a `merge_journal` row), `created_at`, `asset_id`, `mode`, `before_json`, `after_json`, `baseline_sha256`, `ready_at`, `face_ids_json`, `outcome`, `detail`, `undo_of`, `owner_id` |
+| `immich_job_requests` | `id`, `created_at`, `name`, `asset_ids_json`, `mode`, `immich_version`, `outcome`, `detail`, `owner_id` |
+| `orientation_schedule` | `owner_id` (primary key), `watermark` (the newest asset creation time covered, in UTC, stored only after a tick that ran with no step failed), `updated_at` |
+| `clip_classifiers` | `id`, `model_name`, `immich_version`, `dimension`, `weights`, `reference_json`, `sample_count`, `holdout_accuracy`, `trained_at`, `owner_id` |
 | `clip_checks` | `asset_id`, `classifier_id`, `best_turn`, `confidence`, `checked_at`, one row per asset and classifier |
 
 The routes follow the HTTP API rules in section 5, with JSON bodies only.
@@ -4013,12 +4059,13 @@ The pair on screen stays first when the queue is read again.
 
 Migration 8 adds three tables to `state.db`.
 Each pair is stored with its ids in order.
+Migration 15 puts `owner_id` into each table's primary key (section 5, Owners).
 
 | Table | Columns |
 | --- | --- |
-| `duplicate_pairs` | `first` and `second` (primary key), `source` (`immich` or `clip`), `clip_score`, both recorded sizes, `verdicts_json`, `engine_key`, `scored_at` |
-| `duplicate_answers` | `first` and `second` (primary key), `answer` (`same`, `different`, or `skip`), `answered_at`, a copy of the pair's columns, and `revised` |
-| `duplicate_seed` | `id` (always 1), `next_seed` |
+| `duplicate_pairs` | `owner_id`, `first`, and `second` (primary key), `source` (`immich` or `clip`), `clip_score`, both recorded sizes, `verdicts_json`, `engine_key`, `scored_at` |
+| `duplicate_answers` | `owner_id`, `first`, and `second` (primary key), `answer` (`same`, `different`, or `skip`), `answered_at`, a copy of the pair's columns, and `revised` |
+| `duplicate_seed` | `owner_id` (primary key), `next_seed` |
 
 The routes follow the HTTP API rules in section 5, with JSON bodies only, and all answer while the face store loads.
 

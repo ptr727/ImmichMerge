@@ -9,6 +9,7 @@ from typing import Any
 import psycopg
 import pytest
 from conftest import Tier2, finished, portrait_people
+from support import user_state
 
 from immich_merge import state
 from immich_merge.immich_client import ImmichClient, ImmichError
@@ -31,7 +32,7 @@ def manager(tier2: Tier2, tmp_path: Path, workbench: Workbench) -> MergeManager:
     return MergeManager(
         workbench,
         MergeEnvironment(
-            config_dir=tmp_path,
+            user=user_state(tmp_path),
             settings=lambda: (False, 50),
             permissions=lambda: permissions,
             live_executor=lambda: ImmichClient(tier2.url, tier2.api_key),
@@ -62,7 +63,7 @@ def test_a_real_merge_moves_every_face_and_writes_the_journal(
     assert document["outcome"] == "completed", document
     assert sorted(item["id"] for item in document["merged"]) == sources
     assert document["failed"] == [] and document["not_attempted"] == []
-    row = state.get_merge(tmp_path, document["journal_id"])
+    row = state.get_merge(user_state(tmp_path), document["journal_id"])
     assert row is not None
     assert (row["outcome"], row["mode"], row["anchor_id"]) == ("completed", "live", anchor)
     assert sorted(item["id"] for item in row["results"]["merged"]) == sources
@@ -123,7 +124,7 @@ def test_a_face_is_assigned_to_a_person_through_the_real_route(
         document = finished(manager.get, started["run_id"])
         assert document["outcome"] == "completed", document
         assert [item["id"] for item in document["merged"]] == [face]
-        row = state.get_merge(tmp_path, document["journal_id"])
+        row = state.get_merge(user_state(tmp_path), document["journal_id"])
         assert row is not None and row["outcome"] == "completed"
     with db.cursor() as cur:
         cur.execute('SELECT "personGroupId"::text FROM asset_face WHERE id = %s::uuid', (face,))

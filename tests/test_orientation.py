@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from PIL import Image
 from stub_immich import KeyRecord, StubAsset, StubImmich
+from support import user_state
 from synthetic_images import render_scene
 
 from immich_merge import orientation, state
@@ -59,7 +60,7 @@ def make_stub(assets: dict[str, StubAsset] | None = None) -> StubImmich:
 
 def make_queue(tmp_path: Path, stub: StubImmich) -> Orientation:
     transport = stub.transport()
-    return Orientation(tmp_path, stub.suspect_reads(), lambda: ImmichClient(URL, KEY, transport=transport))
+    return Orientation(user_state(tmp_path), stub.suspect_reads(), lambda: ImmichClient(URL, KEY, transport=transport))
 
 
 def journal_change(
@@ -67,12 +68,14 @@ def journal_change(
 ) -> int:
     """A change row as the apply and undo runs journal it, with no run behind it."""
     return state.journal_change(
-        config_dir, NewChange(None, asset, "live", [], after, "baseline", [], outcome, undo_of), clear_proposal=False
+        user_state(config_dir),
+        NewChange(None, asset, "live", [], after, "baseline", [], outcome, undo_of),
+        clear_proposal=False,
     )
 
 
 def rows(config_dir: Path) -> dict[str, Suspect]:
-    return {row.asset_id: row for row in suspects(config_dir)}
+    return {row.asset_id: row for row in suspects(user_state(config_dir))}
 
 
 def rotated_pair(seed: int = 1) -> tuple[Image.Image, Image.Image]:
@@ -174,14 +177,19 @@ def test_a_scan_adds_nothing_for_an_asset_the_owner_scoped_read_rejects(tmp_path
     stub.assets[B].owned = False
     answer = make_queue(tmp_path, stub).scan_duplicates()
     assert answer["pairs"] == 0
-    assert suspects(tmp_path) == []
+    assert suspects(user_state(tmp_path)) == []
 
 
 def test_a_scan_leaves_a_dismissed_or_fixed_copy_alone_and_skips_scoring_when_neither_takes_a_turn(
     tmp_path: Path,
 ) -> None:
     stub = pair_stub()
-    add_suspects(tmp_path, [Proposal(A, "search"), Proposal(B, "import", None, 90, 0.5)], set(), change_mark(tmp_path))
+    add_suspects(
+        user_state(tmp_path),
+        [Proposal(A, "search"), Proposal(B, "import", None, 90, 0.5)],
+        set(),
+        change_mark(user_state(tmp_path)),
+    )
     with closing(open_state(tmp_path)) as conn, conn:
         conn.execute("UPDATE orientation_suspects SET status = 'dismissed' WHERE asset_id = ?", (A,))
     answer = make_queue(tmp_path, stub).scan_duplicates()
@@ -198,7 +206,7 @@ def test_a_scan_that_cannot_fetch_a_thumbnail_still_links_the_pair(tmp_path: Pat
     answer = make_queue(tmp_path, stub).scan_duplicates()
     assert (answer["added"], answer["unscored"]) == (2, 1)
     assert "HTTP 500" in answer["error"]
-    assert {row.proposed_turn for row in suspects(tmp_path)} == {None}
+    assert {row.proposed_turn for row in suspects(user_state(tmp_path))} == {None}
     assert rows(tmp_path)[A].pair_asset_id == B
 
 
@@ -237,7 +245,7 @@ def test_a_search_queues_only_admitted_images_with_no_turn(tmp_path: Path) -> No
     stub.smart_results = [A, B, C, D, E, "not-a-uuid", A.upper()]
     answer = make_queue(tmp_path, stub).search("a photo rotated sideways", 50)
     assert answer == {"results": 7, "rejected": 6, "added": 1, "updated": 0, "kept": 0}
-    (row,) = suspects(tmp_path)
+    (row,) = suspects(user_state(tmp_path))
     assert (row.asset_id, row.source, row.proposed_turn) == (A, "search", None)
     body = json.loads(stub.requests[0].content)
     assert body == {"query": "a photo rotated sideways", "size": 50, "filter": {}}
@@ -302,10 +310,10 @@ def test_dismiss_and_restore_act_only_on_a_suspect_showing_pending_or_dismissed(
         }
     )
     add_suspects(
-        tmp_path,
+        user_state(tmp_path),
         [Proposal(A, "duplicates", B), Proposal(B, "duplicates"), Proposal(C, "search")],
         set(),
-        change_mark(tmp_path),
+        change_mark(user_state(tmp_path)),
     )
     journal_change(tmp_path, A, "verified", ROTATE_90)
     queue = make_queue(tmp_path, stub)
@@ -341,9 +349,9 @@ def listing_stub() -> StubImmich:
 
 def test_the_listing_sorts_by_confidence_within_a_source_and_counts_every_source_and_status(tmp_path: Path) -> None:
     stub = listing_stub()
-    mark = change_mark(tmp_path)
+    mark = change_mark(user_state(tmp_path))
     add_suspects(
-        tmp_path,
+        user_state(tmp_path),
         [
             Proposal(A, "search"),
             Proposal(B, "import", None, 90, 0.2),
@@ -392,7 +400,7 @@ def test_a_proposal_is_current_only_while_the_edits_are_those_it_was_made_agains
         Proposal(D, "import", None, 90, 0.7),
         Proposal(E, "search"),
     ]
-    add_suspects(tmp_path, proposals, set(), change_mark(tmp_path))
+    add_suspects(user_state(tmp_path), proposals, set(), change_mark(user_state(tmp_path)))
 
     def current() -> dict[str, bool]:
         return {
@@ -407,7 +415,7 @@ def test_a_proposal_is_current_only_while_the_edits_are_those_it_was_made_agains
 
 def test_a_copy_counts_as_paired_where_only_the_other_rows_link_names_it(tmp_path: Path) -> None:
     proposals = [Proposal(A, "duplicates", B, 90, 0.5), Proposal(B, "clip", None, 90, 0.9), Proposal(C, "search")]
-    add_suspects(tmp_path, proposals, set(), change_mark(tmp_path))
+    add_suspects(user_state(tmp_path), proposals, set(), change_mark(user_state(tmp_path)))
     queue = make_queue(tmp_path, listing_stub())
 
     def paired() -> dict[str, bool]:
@@ -420,7 +428,7 @@ def test_a_copy_counts_as_paired_where_only_the_other_rows_link_names_it(tmp_pat
 
 def test_unpair_drops_the_turn_the_duplicate_scan_proposed_and_keeps_any_other(tmp_path: Path) -> None:
     proposals = [Proposal(A, "duplicates", B, 90, 0.5), Proposal(B, "clip", A, 270, 0.9, edits_fingerprint([]))]
-    add_suspects(tmp_path, proposals, set(), change_mark(tmp_path))
+    add_suspects(user_state(tmp_path), proposals, set(), change_mark(user_state(tmp_path)))
     make_queue(tmp_path, listing_stub()).unpair([A])
     queued = rows(tmp_path)
     assert (queued[A].proposed_turn, queued[A].confidence) == (None, None)
@@ -431,10 +439,10 @@ def test_unpair_drops_the_turn_the_duplicate_scan_proposed_and_keeps_any_other(t
 def test_the_listing_filters_and_pages(tmp_path: Path) -> None:
     stub = listing_stub()
     add_suspects(
-        tmp_path,
+        user_state(tmp_path),
         [Proposal(asset, "import", None, 90, 0.1 * n) for n, asset in enumerate((A, B, C, D, E))],
         set(),
-        change_mark(tmp_path),
+        change_mark(user_state(tmp_path)),
     )
     queue = make_queue(tmp_path, stub)
     assert [entry["asset_id"] for entry in queue.page("import", None, "none", 10, 0)["suspects"]] == [E, D, A]
@@ -451,7 +459,9 @@ def test_the_listing_filters_and_pages(tmp_path: Path) -> None:
 
 def test_the_listing_drops_a_row_whose_asset_the_read_no_longer_admits(tmp_path: Path) -> None:
     stub = listing_stub()
-    add_suspects(tmp_path, [Proposal(A, "search"), Proposal(B, "search")], set(), change_mark(tmp_path))
+    add_suspects(
+        user_state(tmp_path), [Proposal(A, "search"), Proposal(B, "search")], set(), change_mark(user_state(tmp_path))
+    )
     stub.assets[A].trashed = True
     page = make_queue(tmp_path, stub).page(None, None, "any", 10, 0)
     assert [entry["asset_id"] for entry in page["suspects"]] == [B]
@@ -467,7 +477,7 @@ def test_an_empty_queue_reads_nothing_but_the_journal(tmp_path: Path) -> None:
 
 def test_a_fix_shows_whatever_its_outcome_said_and_an_undone_one_shows_pending_again(tmp_path: Path) -> None:
     stub = listing_stub()
-    add_suspects(tmp_path, [Proposal(B, "import", None, 90, 0.5)], set(), change_mark(tmp_path))
+    add_suspects(user_state(tmp_path), [Proposal(B, "import", None, 90, 0.5)], set(), change_mark(user_state(tmp_path)))
     queue = make_queue(tmp_path, stub)
     journal_change(tmp_path, B, "unknown", ROTATE_90)
     assert queue.page(None, None, "any", 10, 0)["suspects"][0]["status"] == "fixed"
@@ -477,7 +487,7 @@ def test_a_fix_shows_whatever_its_outcome_said_and_an_undone_one_shows_pending_a
 
 def test_a_queued_image_is_served_only_while_the_read_admits_it(tmp_path: Path) -> None:
     stub = listing_stub()
-    add_suspects(tmp_path, [Proposal(A, "search")], set(), change_mark(tmp_path))
+    add_suspects(user_state(tmp_path), [Proposal(A, "search")], set(), change_mark(user_state(tmp_path)))
     queue = make_queue(tmp_path, stub)
     assert queue.is_queued_image(A)
     assert not queue.is_queued_image(B)
@@ -597,7 +607,9 @@ def test_a_thumbnail_that_is_not_an_image_leaves_its_pair_unscored(
 
 def test_the_queue_table_rejects_a_turn_that_is_not_a_quarter_turn(tmp_path: Path) -> None:
     with pytest.raises(sqlite3.IntegrityError):
-        add_suspects(tmp_path, [Proposal(A, "import", None, 0, 0.5)], set(), change_mark(tmp_path))
+        add_suspects(
+            user_state(tmp_path), [Proposal(A, "import", None, 0, 0.5)], set(), change_mark(user_state(tmp_path))
+        )
 
 
 @pytest.mark.parametrize(
@@ -629,7 +641,7 @@ def test_a_search_result_names_only_a_built_in_prompt_as_its_detector(tmp_path: 
     queue = make_queue(tmp_path, stub)
     queue.search(prompt, 5)
     queue.dismiss([A])
-    (record,), _ = state.list_decisions(tmp_path, 0, 10)
+    (record,), _ = state.list_decisions(user_state(tmp_path), 0, 10)
     assert record["detail"]["proposed"] == {
         "source": "search",
         "turn": None,
@@ -645,12 +657,14 @@ def test_a_row_takes_the_detector_of_the_turn_it_takes_and_a_live_change_clears_
         return None if stored is None else json.loads(stored)["name"]
 
     def add(proposal: Proposal) -> None:
-        add_suspects(tmp_path, [proposal], set(), change_mark(tmp_path))
+        add_suspects(user_state(tmp_path), [proposal], set(), change_mark(user_state(tmp_path)))
 
     add(Proposal(A, "search", detector={"name": "search"}))
     add(Proposal(A, "duplicates", B, detector={"name": "duplicates"}))
     assert detector() == "search"
     add(Proposal(A, "clip", None, 90, 0.9, "f", {"name": "clip"}))
     assert detector() == "clip"
-    state.journal_change(tmp_path, NewChange(None, A, "live", [], ROTATE_90, "x", [], "sent"), clear_proposal=True)
+    state.journal_change(
+        user_state(tmp_path), NewChange(None, A, "live", [], ROTATE_90, "x", [], "sent"), clear_proposal=True
+    )
     assert detector() is None
