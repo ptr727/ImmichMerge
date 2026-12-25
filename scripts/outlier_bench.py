@@ -27,9 +27,9 @@ from numpy.typing import NDArray
 from turn_classifier import positive
 
 from immich_merge import interrupt
-from immich_merge.candidates import IndexArray
+from immich_merge.candidates import IndexArray, nearest_faces
 from immich_merge.face_store import FaceStore, FixtureSource
-from immich_merge.outliers import OutlierEngine, nearest_faces, neighbor_distances
+from immich_merge.outliers import OutlierEngine, neighbor_distances
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tests"))
 import synthetic

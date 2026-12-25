@@ -1121,7 +1121,12 @@ class ProposalReader:
         closest = self.workbench.closest_faces(anchor_id, person_ids, face_ids)
         if not closest:
             return {}
-        assets = {face.asset_id for each in closest.values() for face in (each.face, each.anchor_face)}
+        assets = {
+            face.asset_id
+            for each in closest.values()
+            for face in (each.face, each.anchor_face, each.other.face if each.other else None)
+            if face is not None
+        }
         photos = self.photos(sorted(assets))
         shared = {"model": self.model(), "default_distance_cap": self.default_cap(), "found_by": found_by}
         return {
@@ -1130,6 +1135,13 @@ class ProposalReader:
                 **shared,
                 "face": _face_record(each.face, photos),
                 "anchor_face": _face_record(each.anchor_face, photos),
+                "other": None
+                if each.other is None
+                else {
+                    "person_id": each.other.person_id,
+                    "distance": each.other.distance,
+                    "face": _face_record(each.other.face, photos),
+                },
             }
             for key, each in closest.items()
         }

@@ -160,6 +160,14 @@ export interface PeopleQuery {
 
 export type Box = [number, number, number, number];
 
+export interface AlsoCloseTo {
+  person_id: string;
+  name: string;
+  is_hidden: boolean;
+  distance: number;
+  face_id: string;
+}
+
 export interface Candidate {
   kind: "person" | "face";
   id: string;
@@ -178,6 +186,7 @@ export interface Candidate {
   in_cap_distances: number[];
   // Distinct named people other than the anchor and this candidate on any photo holding one of its faces.
   known_companions: number;
+  also_close_to: AlsoCloseTo | null;
 }
 
 export interface DismissedEntry {

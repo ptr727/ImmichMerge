@@ -44,6 +44,14 @@ export const WarnIcon = ({ className }: IconProps) => (
   </Svg>
 );
 
+export const CloseToOtherIcon = ({ className }: IconProps) => (
+  <Svg className={className}>
+    <circle cx="6" cy="5.5" r="2.5" />
+    <path d="M1.8 13.5c0-2.6 1.9-4 4.2-4s4.2 1.4 4.2 4" />
+    <path d="M10.2 3.2a2.5 2.5 0 0 1 0 4.6M11.8 9.8c1.5.6 2.4 1.9 2.4 3.7" />
+  </Svg>
+);
+
 export const CheckIcon = ({ className }: IconProps) => (
   <Svg className={className}>
     <path d="M3 8.5l3.2 3.2L13 4.8" />

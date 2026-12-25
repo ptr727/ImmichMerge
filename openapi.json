@@ -55,6 +55,40 @@
                     }
                 ]
             },
+            "AlsoCloseTo": {
+                "description": "Another named person a candidate is nearly as close to as to the anchor, or closer.",
+                "properties": {
+                    "distance": {
+                        "title": "Distance",
+                        "type": "number"
+                    },
+                    "face_id": {
+                        "title": "Face Id",
+                        "type": "string"
+                    },
+                    "is_hidden": {
+                        "title": "Is Hidden",
+                        "type": "boolean"
+                    },
+                    "name": {
+                        "title": "Name",
+                        "type": "string"
+                    },
+                    "person_id": {
+                        "title": "Person Id",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "person_id",
+                    "name",
+                    "is_hidden",
+                    "distance",
+                    "face_id"
+                ],
+                "title": "AlsoCloseTo",
+                "type": "object"
+            },
             "AnchorFields": {
                 "properties": {
                     "hide": {
@@ -356,6 +390,16 @@
             "Candidate": {
                 "description": "A person or an unassigned face near the anchor.",
                 "properties": {
+                    "also_close_to": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/AlsoCloseTo"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
+                    },
                     "anchor_face_id": {
                         "title": "Anchor Face Id",
                         "type": "string"
@@ -442,7 +486,8 @@
                     "photo_date",
                     "co_occurrence",
                     "in_cap_distances",
-                    "known_companions"
+                    "known_companions",
+                    "also_close_to"
                 ],
                 "title": "Candidate",
                 "type": "object"
@@ -5301,7 +5346,7 @@
     },
     "info": {
         "title": "ImmichMerge",
-        "version": "6"
+        "version": "7"
     },
     "openapi": "3.1.0",
     "paths": {

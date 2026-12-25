@@ -90,6 +90,7 @@ function candidate(id: string, distance: number): Candidate {
     co_occurrence: 0,
     in_cap_distances: [distance],
     known_companions: 0,
+    also_close_to: null,
   };
 }
 
@@ -946,6 +947,70 @@ describe("Stored dismissals", () => {
     expect(dismissals[2].body).toEqual({ anchor_id: "anchor-a", kind: "person", id: "c1", found_by: FOUND_BY });
     expect(chipLabel()).toBe("0 dismissed");
     counted("2 candidates");
+  });
+});
+
+describe("the close-to-another chip", () => {
+  const sam = { person_id: "sam", name: "Sam", is_hidden: false, distance: 0.23, face_id: "sam-face" };
+  function warned(anchorId: string): CandidatesResponse {
+    const found = result(anchorId, ["c0", "c1", "c2"]);
+    found.candidates = found.candidates.map((each, index) => (index === 0 ? each : { ...each, also_close_to: sam }));
+    return found;
+  }
+  const people = { "anchor-a": personOf("anchor-a", "Person A"), "anchor-b": personOf("anchor-b", "Person B") };
+  const chip = () => screen.queryByRole("button", { name: /near others$/ });
+  const count = () => screen.getByTestId("candidate-count").textContent;
+
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1200);
+  });
+
+  async function open(found: CandidatesResponse): Promise<void> {
+    serve({ people, candidates: { "anchor-a": found, "anchor-b": warned("anchor-b") } });
+    window.history.replaceState(null, "", workbenchHash("anchor-a", "unknown"));
+    render(<Workbench status={status} />);
+    await waitFor(() => expect(count()).toBe("3 candidates"));
+  }
+
+  it("is absent when no candidate is warned", async () => {
+    await open(result("anchor-a", ["c0", "c1", "c2"]));
+    expect(chip()).toBeNull();
+  });
+
+  it("stays, counting 0, when the slider is below every warned card", async () => {
+    await open(warned("anchor-a"));
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "0.2" } });
+    expect(count()).toBe("0 candidates");
+    expect(chip()?.textContent).toBe("0 near others");
+    expect(chip()?.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("counts what pressing it shows, keeps the other filters, and leaves a hidden selection out of view", async () => {
+    await open(warned("anchor-a"));
+    expect(chip()?.textContent).toBe("2 near others");
+    press("ArrowRight", true);
+    expect(screen.getByTestId("selected-count").textContent).toBe("1 selected");
+
+    fireEvent.click(chip() as HTMLElement);
+    expect(count()).toBe("2 candidates");
+    expect(chip()?.getAttribute("aria-pressed")).toBe("true");
+    expect(chip()?.textContent).toBe("2 near others");
+    press("Escape");
+
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Min faces" }), { target: { value: "3" } });
+    expect(chip()?.textContent).toBe("0 near others");
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Min faces" }), { target: { value: "1" } });
+    fireEvent.click(chip() as HTMLElement);
+    expect(count()).toBe("3 candidates");
+  });
+
+  it("starts released again for a new anchor", async () => {
+    await open(warned("anchor-a"));
+    fireEvent.click(chip() as HTMLElement);
+    showAnchor("anchor-b");
+    await waitFor(() => expect(count()).toBe("3 candidates"));
+    expect(chip()?.getAttribute("aria-pressed")).toBe("false");
   });
 });
 

@@ -31,6 +31,7 @@ export function groupCandidates(group: PersonGroup): Candidate[] {
       co_occurrence: 0,
       in_cap_distances: [group.max_distance],
       known_companions: 0,
+      also_close_to: null,
     }));
 }
 

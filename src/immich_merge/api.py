@@ -6,7 +6,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, MutableMapping, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Annotated, Any, Literal, Protocol
 
@@ -1204,6 +1204,7 @@ def create_app(deps: Dependencies) -> FastAPI:
                     "co_occurrence": candidate.co_occurrence,
                     "in_cap_distances": list(candidate.in_cap_distances),
                     "known_companions": candidate.known_companions,
+                    "also_close_to": None if candidate.also_close_to is None else asdict(candidate.also_close_to),
                 }
                 for candidate in result.candidates
             ],

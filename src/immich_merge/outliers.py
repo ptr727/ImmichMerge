@@ -3,7 +3,6 @@
 import os
 import time
 from collections import OrderedDict
-from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Literal
@@ -11,8 +10,15 @@ from typing import Literal
 import numpy as np
 from numpy.typing import NDArray
 
-from immich_merge.candidates import DEFAULT_ANCHOR_BLOCK, DEFAULT_BLOCK_CELLS, DEFAULT_CACHE_SIZE, IndexArray, row_step
-from immich_merge.face_store import LOOSE, FaceStore
+from immich_merge.candidates import (
+    DEFAULT_BLOCK_CELLS,
+    DEFAULT_CACHE_SIZE,
+    FloatArray,
+    IndexArray,
+    nearest_named_faces,
+    row_step,
+)
+from immich_merge.face_store import FaceStore
 
 NEIGHBORS = 20
 """Chosen by measurement (ARCHITECTURE.md section 5, Outlier Faces)."""
@@ -22,7 +28,6 @@ THREADED_CELLS = 4 * 1024 * 1024
 """A smaller block is partitioned inline, since handing it to the threads costs more than it saves."""
 _SELECT_POOL = ThreadPoolExecutor(SELECT_THREADS, "outlier-select")
 
-FloatArray = NDArray[np.float64]
 Order = Literal["unlike", "closer_to_other"]
 
 
@@ -76,57 +81,6 @@ def neighbor_distances(
         top = np.sort(sims[:, targets.size - k :], axis=1)[:, ::-1]
         found[start : start + step] = np.maximum(0.0, 1.0 - top.astype(np.float64))
     return found, closest
-
-
-def nearest_faces(
-    embeddings: NDArray[np.float32],
-    rows: IndexArray,
-    targets: IndexArray,
-    *,
-    block_cells: int = DEFAULT_BLOCK_CELLS,
-    target_block: int = DEFAULT_ANCHOR_BLOCK,
-) -> tuple[FloatArray, IndexArray]:
-    """The distance from each face of `rows` to the nearest face of `targets`, and its position in `targets`.
-
-    The targets are gathered a block at a time, since they can be most of the library. With no target every
-    distance is NaN and every position -1.
-    """
-    best = np.full(rows.size, -np.inf, dtype=np.float32)
-    position = np.full(rows.size, -1, dtype=np.intp)
-    if targets.size:
-        faces = embeddings[rows]
-        width = min(targets.size, target_block)
-        step = row_step(block_cells, width, embeddings.shape[1])
-        for first in range(0, targets.size, width):
-            others = embeddings[targets[first : first + width]].T
-            for start in range(0, rows.size, step):
-                sims = faces[start : start + step] @ others
-                local = sims.argmax(axis=1)
-                top = sims[np.arange(local.size), local]
-                better = top > best[start : start + step]
-                best[start : start + step][better] = top[better]
-                position[start : start + step][better] = local[better] + first
-    distance = np.maximum(0.0, 1.0 - best.astype(np.float64))
-    distance[position < 0] = np.nan
-    return distance, position
-
-
-def nearest_named_faces(
-    store: FaceStore, rows: IndexArray, excluded: Sequence[int], *, block_cells: int = DEFAULT_BLOCK_CELLS
-) -> tuple[FloatArray, IndexArray]:
-    """For each face of `rows`, the nearest face of any named person but the `excluded` person rows.
-
-    Returns its distance and its row in the store, hidden named people included. With no such face the distance
-    is NaN and the row -1. It reads the store, so the caller holds the lock that guards it.
-    """
-    wanted = np.array([person.name is not None for person in store.people], dtype=np.bool_)
-    wanted[list(excluded)] = False
-    assigned = np.flatnonzero(store.face_person != LOOSE)
-    targets = assigned[wanted[store.face_person[assigned]]]
-    distance, position = nearest_faces(store.embeddings, rows, targets, block_cells=block_cells)
-    found = np.full(rows.size, -1, dtype=np.intp)
-    found[position >= 0] = targets[position[position >= 0]]
-    return distance, found
 
 
 @dataclass(frozen=True)

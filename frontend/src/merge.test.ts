@@ -47,6 +47,7 @@ function candidate(id: string, extra: Partial<Candidate> = {}): Candidate {
     co_occurrence: 0,
     in_cap_distances: [0.3],
     known_companions: 0,
+    also_close_to: null,
     ...extra,
   };
 }
@@ -260,6 +261,15 @@ describe("mergeWarnings", () => {
     ]);
     expect(found[0].items[0]).toContain("Unnamed person");
     expect(found[1].text).toContain("keeps the anchor's name");
+  });
+
+  it("counts the selected candidates also close to another person and names both sides", () => {
+    const sam = { person_id: "s", name: "Sam", is_hidden: false, distance: 0.32, face_id: "s-face" };
+    const chosen = [candidate("a", { name: "Pat", also_close_to: sam }), loose("c", { also_close_to: { ...sam, name: "Kim" } }), candidate("d")];
+    const found = mergeWarnings(chosen, [candidate("z", { also_close_to: sam })], live).find((item) => item.key === "close-to-other");
+    expect(found?.count).toBe(2);
+    expect(found?.text).toContain("2 selected candidates are also close to another named person");
+    expect(found?.items).toEqual([expect.stringMatching(/^Pat \(.*\), also close to Sam$/), expect.stringMatching(/^Loose face \(.*\), also close to Kim$/)]);
   });
 
   it("caps the list and counts the rest", () => {

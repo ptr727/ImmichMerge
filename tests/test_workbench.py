@@ -923,6 +923,9 @@ def test_the_closest_faces_are_the_ones_a_search_shows(corpus: Corpus) -> None:
     assert closest.distance == pytest.approx(shown.best_distance, abs=1e-6)
     assert (closest.face.id, closest.anchor_face.id) == (shown.best_face.id, shown.anchor_face_id)
     assert closest.face == bench.face(shown.best_face.id)
+    assert closest.other is not None
+    assert closest.other.face == bench.face(closest.other.face.id)
+    assert closest.other.person_id not in (anchor, shown.id)
 
 
 def test_the_closest_faces_need_a_ready_store() -> None:
