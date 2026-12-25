@@ -56,7 +56,8 @@ function Notice({ personId, started, runs, status, onDialog }: { personId: strin
   const dismiss = () => runs.close(personId);
   return (
     <>
-      {undo?.state === "done" ? (
+      {/* No banner while the undo runs, since dismissing it would drop the undo before its end. */}
+      {undo?.state === "running" ? null : undo?.state === "done" ? (
         <UndoBanner run={undo} onReport={() => show(true)} onDismiss={dismiss} />
       ) : (
         move !== null && <MoveBanner run={move} onReport={() => show(true)} onDismiss={dismiss} />

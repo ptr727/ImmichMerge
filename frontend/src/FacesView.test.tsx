@@ -139,6 +139,8 @@ interface Server {
   // Holds every read of the current run, or the answer to Stop, which then says the move is still running.
   currentHeld?: Promise<void>;
   stopHeld?: Promise<void>;
+  // What Stop answers with, else the move still running.
+  stopAnswer?: FaceMoveRun;
   // Answers a read of the store that follows a run.
   refreshAnswer?: { code: number; body: unknown };
 }
@@ -164,7 +166,7 @@ function serve(server: Server): { posted: Posted[]; reads: string[] } {
       reads.push(url);
       if (init?.method === "POST") posted.push({ path, body: init.body ? JSON.parse(String(init.body)) : null });
       if (path === "/api/refresh" && server.refreshAnswer) return answer(server.refreshAnswer.code, server.refreshAnswer.body);
-      if (path === "/api/merge/7/stop") return (server.stopHeld ?? Promise.resolve()).then(() => answer(200, running()));
+      if (path === "/api/merge/7/stop") return (server.stopHeld ?? Promise.resolve()).then(() => answer(200, server.stopAnswer ?? running()));
       if (path === "/api/merge/8/stop") return (server.stopHeld ?? Promise.resolve()).then(() => answer(200, { ...undoRun, state: "running", outcome: null }));
       if (path === "/api/store" || path === "/api/refresh") return answer(200, groupsStore);
       if (path.endsWith("/outliers")) {
@@ -207,7 +209,7 @@ function serve(server: Server): { posted: Posted[]; reads: string[] } {
       }
       if (path === "/api/merge/current") return (server.currentHeld ?? Promise.resolve()).then(() => (server.current ? answer(200, server.current) : answer(404, { detail: "No run" })));
       if (path === "/api/merge/7") return (server.runHeld ?? Promise.resolve()).then(() => answer(200, server.polled?.run_id === "7" ? server.polled : run));
-      if (path === "/api/merge/8") return answer(200, server.polled?.run_id === "8" ? server.polled : undone);
+      if (path === "/api/merge/8") return (server.runHeld ?? Promise.resolve()).then(() => answer(200, server.polled?.run_id === "8" ? server.polled : undone));
       if (path === "/api/merge/3" && server.current) return answer(200, server.current);
       if (path === "/api/people") {
         const q = params.get("q") ?? "";
@@ -1234,6 +1236,53 @@ describe("a late or refused answer", () => {
     expect(screen.queryByTestId("merge-dialog") === null).toBe(close);
   });
 
+  it("to Stop that says done reopens no report that was closed", async () => {
+    const stop = deferred();
+    const server: Server = { faces: FACES(), movePatch: running(), stopHeld: stop.promise, stopAnswer: moveRun() };
+    await open(server);
+    await move("f1");
+    fireEvent.click(screen.getByRole("button", { name: /^Stop/ }));
+    server.polled = moveRun();
+    await waitFor(() => expect(headline()).toContain("completed"), { timeout: 4000 });
+    await closeReport();
+    await act(async () => stop.release());
+    expect(screen.queryByTestId("merge-dialog")).toBeNull();
+  });
+
+  it("to Stop that lands with the final poll leaves the run ended", async () => {
+    const answers = deferred();
+    const server: Server = { faces: FACES(), movePatch: running() };
+    const { posted, reads } = await open(server);
+    await move("f1");
+    server.runHeld = answers.promise;
+    server.stopHeld = answers.promise;
+    server.polled = moveRun();
+    // The dialog and the owner each have a read in flight before Stop is pressed.
+    await waitFor(() => expect(reads.filter((url) => url === "/api/merge/7").length).toBeGreaterThan(1), { timeout: 4000 });
+    fireEvent.click(screen.getByRole("button", { name: /^Stop/ }));
+    await act(async () => answers.release());
+    expect(headline()).toContain("completed");
+    await waitFor(() => expect(refreshes(posted)).toBe(1));
+  });
+
+  it("to Stop that lands with the final poll leaves the undo ended", async () => {
+    const answers = deferred();
+    const server: Server = { faces: FACES(), undoPatch: { state: "running", outcome: null } };
+    const { posted, reads } = await open(server);
+    await move("f1");
+    await waitFor(() => expect(refreshes(posted)).toBe(1));
+    fireEvent.click(screen.getByTestId("move-undo-open"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Undo move" })));
+    server.runHeld = answers.promise;
+    server.stopHeld = answers.promise;
+    server.polled = { ...undoRun, outcome: "completed", done: { faces_returned: 1 }, remaining: 0, skipped: [] };
+    await waitFor(() => expect(reads.filter((url) => url === "/api/merge/8").length).toBeGreaterThan(1), { timeout: 4000 });
+    fireEvent.click(screen.getByRole("button", { name: /^Stop/ }));
+    await act(async () => answers.release());
+    expect(headline()).toContain("Undo completed");
+    await waitFor(() => expect(refreshes(posted)).toBe(2));
+  });
+
   it("to Stop reopens no undo that has ended", async () => {
     const stop = deferred();
     const server: Server = { faces: FACES(), undoPatch: { state: "running", outcome: null }, stopHeld: stop.promise };
@@ -1323,6 +1372,40 @@ describe("what follows a move left behind", () => {
     expect(confirmations(posted)).toEqual([]);
     await navigate("#/workbench");
     expect(screen.queryByTestId("merge-dialog")).toBeNull();
+  });
+
+  it.each(AWAY)("offers nothing to dismiss on %s while the undo runs, then tells its end", async (_name, away) => {
+    const server: Server = { faces: FACES(), others: OTHERS(), undoPatch: { state: "running", outcome: null } };
+    const { posted } = await open(server);
+    await move("f1");
+    await waitFor(() => expect(refreshes(posted)).toBe(1));
+    fireEvent.click(screen.getByTestId("move-undo-open"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Undo move" })));
+    await navigate(away);
+    expect(screen.queryByTestId("move-banner")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+    server.polled = { ...undoRun, outcome: "completed", done: { faces_returned: 1 }, remaining: 0, skipped: [] };
+    await waitFor(() => expect(refreshes(posted)).toBe(2), { timeout: 4000 });
+    if (away !== "#/workbench") expect(banner()).toContain("Undo completed");
+  });
+
+  it("keeps the progress of an undo started from the banner's report", async () => {
+    const start = deferred();
+    const server: Server = { faces: FACES(), startHeld: start.promise, undoPatch: { state: "running", outcome: null } };
+    const { posted } = await open(server);
+    await move("f1");
+    await navigate(workbenchHash("a", "unknown"));
+    await act(async () => start.release());
+    await report();
+    fireEvent.click(screen.getByTestId("move-undo-open"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Undo move" })));
+    expect(screen.getByRole("progressbar")).toBeTruthy();
+    expect(screen.queryByTestId("move-banner")).toBeNull();
+    server.polled = { ...undoRun, outcome: "completed", done: { faces_returned: 1 }, remaining: 0, skipped: [] };
+    await waitFor(() => expect(headline()).toContain("Undo completed"), { timeout: 4000 });
+    await closeReport();
+    expect(banner()).toContain("Undo completed");
+    await waitFor(() => expect(refreshes(posted)).toBe(2));
   });
 
   it("closes an undo started from an old report with that report", async () => {
