@@ -15,7 +15,7 @@ from stub_immich import KeyRecord, StubAsset, StubImmich
 from support import KEY, make_env, wait_for
 from test_clip_scan import asset_id, embedding_of, photo, png
 
-from immich_merge import api, clip_scan
+from immich_merge import clip_scan, user_context
 from immich_merge.api import NO_DATABASE_URL, Dependencies, create_app
 from immich_merge.clip_scan import MachineLearningApi
 from immich_merge.config import SettingsStore
@@ -219,7 +219,7 @@ def test_the_machine_learning_url_override_reaches_the_connector(
 def test_the_shutdown_waits_one_shared_deadline_for_the_tick_and_the_scan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(api, "STOP_JOIN_SECONDS", 1.0)
+    monkeypatch.setattr(user_context, "STOP_JOIN_SECONDS", 1.0)
     service = HeldMachineLearning()
     client = make_client(tmp_path, make_stub(), service, admin_api_key=ADMIN)
     started = 0.0

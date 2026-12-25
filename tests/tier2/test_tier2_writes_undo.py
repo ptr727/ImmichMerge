@@ -5,6 +5,7 @@ It puts the anchor's name and birth date back before it ends.
 """
 
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -223,7 +224,7 @@ def test_an_undo_cut_off_twice_is_resumed_onto_the_people_it_already_recreated(
     def stop() -> None:
         running = manager.runs.current()
         assert running is not None
-        manager.runs.stop(running["run_id"])
+        manager.runs.stop(user_state(tmp_path), running["run_id"])
 
     monkeypatch.setattr(StoppingClient, "stop", staticmethod(stop))
     merged = finished(manager.get, manager.start(anchor, sources, loose)["run_id"])
@@ -280,13 +281,16 @@ def test_a_real_face_move_and_its_undo_put_faces_and_cover_back(
         server_version=client.server_version_or_none,
         allow_untested_version=False,
     )
-    runs = RunManager(user_state(tmp_path), [MOVE, MOVE_UNDO])
+    runs = RunManager(tmp_path, [MOVE, MOVE_UNDO])
     moves = MoveManager(workbench, environment, runs)
     before = person_rows(db, [source, target])
     faces_before = {person: faces_of(db, person) for person in (source, target)}
     chosen = taken[:2]
     for new_person in (None, NewPerson("Tier2 Moved"), NewPerson(None)):
-        move = finished(runs.get, moves.start(source, chosen, None if new_person else target, new_person)["run_id"])
+        move = finished(
+            partial(runs.get, user_state(tmp_path)),
+            moves.start(source, chosen, None if new_person else target, new_person)["run_id"],
+        )
         assert move["outcome"] == "completed", move
         moved_to = move["target_id"]
         assert faces_of(db, moved_to) >= set(chosen)
@@ -294,7 +298,7 @@ def test_a_real_face_move_and_its_undo_put_faces_and_cover_back(
         assert person_rows(db, [source])[source][5] != before[source][5]
         if new_person:
             assert person_rows(db, [moved_to])[moved_to][0] == (new_person.name or "")
-        undo = finished(runs.get, moves.undo(str(move["journal_id"]))["run_id"])
+        undo = finished(partial(runs.get, user_state(tmp_path)), moves.undo(str(move["journal_id"]))["run_id"])
         assert (undo["outcome"], undo["cover"], undo["remaining"]) == ("completed", "restored", 0), undo
         assert faces_of(db, source) == faces_before[source]
         assert person_rows(db, [source])[source][5] == before[source][5], undo

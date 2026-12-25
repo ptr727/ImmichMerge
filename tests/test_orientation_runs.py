@@ -88,7 +88,7 @@ class Harness:
         self.store: NotReady | None = None
         self.clock = Clock()
         self.config_dir = tmp_path
-        self.runs = RunManager(user_state(tmp_path), [APPLY, UNDO])
+        self.runs = RunManager(tmp_path, [APPLY, UNDO])
         wire = transport or stub.transport()
 
         def after_run() -> None:
@@ -124,7 +124,7 @@ class Harness:
 
     def finish(self, document: dict[str, Any]) -> dict[str, Any]:
         """Wait at most five seconds for a run to end and answer its final document."""
-        return run_end(lambda: self.runs.get(document["run_id"]), 5)
+        return run_end(lambda: self.runs.get(user_state(self.config_dir), document["run_id"]), 5)
 
     def apply(self, asset: str, turn: int = 90, fingerprint: str | None = None) -> dict[str, Any]:
         live = self.stub.assets[asset].edits
@@ -576,9 +576,9 @@ def test_the_startup_sweep_marks_a_sent_change_interrupted(tmp_path: Path) -> No
     verified = state.journal_change(
         user_state(tmp_path), NewChange(journal_id, B, "live", [], ROTATE_90, "x", [], "verified"), clear_proposal=True
     )
-    RunManager(user_state(tmp_path), [APPLY, UNDO])
+    RunManager(tmp_path, [APPLY, UNDO])
     assert state.list_changes(user_state(tmp_path), A, 1)[0].outcome == "interrupted"
-    document = RunManager(user_state(tmp_path), [APPLY, UNDO]).get(str(journal_id))
+    document = RunManager(tmp_path, [APPLY, UNDO]).get(user_state(tmp_path), str(journal_id))
     assert document is not None
     assert document["outcome"] == "interrupted"
     assert [item["outcome"] for item in document["items"]] == ["interrupted", "verified", "not attempted"]
@@ -793,7 +793,7 @@ def test_the_startup_sweep_spends_the_turn_of_an_interrupted_apply(tmp_path: Pat
     journal_id, _ = state.start_merge(user_state(tmp_path), None, {"items": items}, "live", {"items": items}, "apply")
     change = NewChange(journal_id, A, "live", [], ROTATE_90, "x", [], "sent")
     state.journal_change(user_state(tmp_path), change, clear_proposal=True)
-    RunManager(user_state(tmp_path), [APPLY, UNDO])
+    RunManager(tmp_path, [APPLY, UNDO])
     assert [turn.asset_id for turn in state.accepted_turns(user_state(tmp_path))] == [B]
 
 
@@ -818,7 +818,7 @@ def test_a_stop_leaves_the_rest_not_attempted(tmp_path: Path) -> None:
         if request.method == "PUT":
             current = runs[0].current()
             assert current is not None
-            runs[0].stop(current["run_id"])
+            runs[0].stop(user_state(tmp_path), current["run_id"])
         return stub.handle(request)
 
     harness = Harness(tmp_path, stub, httpx.MockTransport(stopping))
@@ -1058,8 +1058,8 @@ def test_the_startup_sweep_records_each_change_it_closes_once(tmp_path: Path) ->
     change = NewChange(journal_id, A, "live", [], ROTATE_90, "x", [], "sent")
     change_id = state.journal_change(user_state(tmp_path), change, clear_proposal=True)
     assert state.list_decisions(user_state(tmp_path), 0, 10) == ([], 0)
-    RunManager(user_state(tmp_path), [APPLY, UNDO])
-    RunManager(user_state(tmp_path), [APPLY, UNDO])
+    RunManager(tmp_path, [APPLY, UNDO])
+    RunManager(tmp_path, [APPLY, UNDO])
     (record,), newest = state.list_decisions(user_state(tmp_path), 0, 10)
     assert newest == record["id"]
     assert (record["action"], record["mode"], record["run_id"]) == ("applied", "live", journal_id)
@@ -1186,7 +1186,7 @@ def test_a_record_that_cannot_be_added_rolls_its_decision_back(tmp_path: Path, c
         elif change == "outcome":
             state.set_change_outcome(user_state(tmp_path), change_id, "verified", None)
         else:
-            RunManager(user_state(tmp_path), [APPLY, UNDO])
+            RunManager(tmp_path, [APPLY, UNDO])
 
     with pytest.raises(sqlite3.IntegrityError, match="full"):
         decide()

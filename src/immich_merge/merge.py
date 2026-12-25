@@ -13,6 +13,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Any, ClassVar, Literal, Protocol, TypeVar
 
 from immich_merge import state
@@ -171,6 +172,10 @@ class Run(ABC):
     @property
     def running(self) -> bool:
         return not self._finished.is_set()
+
+    @property
+    def owner_id(self) -> str:
+        return self._user.owner_id
 
     def start(self) -> None:
         """Begin executing on a background thread."""
@@ -1198,21 +1203,19 @@ class RunManager:
 
     It starts runs, keeps the ones started since the process began, and answers for older ones from the journal.
     It sweeps every kind's open rows at its construction, so every kind is given then.
+    One serves every user, and a run read answers only for the owner of the handle it is given.
     Work that is not a journaled run can hold the same slot through `hold`.
     The one such work is the face detection request, whose rows in `immich_job_requests` it sweeps then too.
     """
 
-    def __init__(self, user: UserState, kinds: Sequence[RunKind]) -> None:
-        self._user = user
+    def __init__(self, config_dir: Path, kinds: Sequence[RunKind]) -> None:
         self._kinds = {kind.name: kind for kind in kinds}
         self._lock = threading.Lock()
         self._runs: dict[int, Run] = {}
         self._current: Run | None = None
         self._held: dict[str, Any] | None = None
-        state.interrupt_open_merges(
-            user.config_dir, {kind.name: kind.sweep for kind in kinds if kind.sweep is not None}
-        )
-        state.unknown_pending_job_requests(user.config_dir)
+        state.interrupt_open_merges(config_dir, {kind.name: kind.sweep for kind in kinds if kind.sweep is not None})
+        state.unknown_pending_job_requests(config_dir)
 
     def knows(self, kind: str) -> bool:
         """Whether runs of the kind are run here."""
@@ -1267,39 +1270,43 @@ class RunManager:
             return run.snapshot()
         return None if held is None else dict(held)
 
-    def get(self, run_id: str) -> dict[str, Any] | None:
-        """A run's state document from memory or the journal, or None for an unknown id."""
+    def get(self, user: UserState, run_id: str) -> dict[str, Any] | None:
+        """A run's state document from memory or the journal, or None for an id the user has no run of."""
         if not run_id.isdecimal():
             return None
         journal_id = int(run_id)
-        with self._lock:
-            run = self._runs.get(journal_id)
+        run = self._started(user, journal_id)
         if run is not None:
             return run.snapshot()
-        row = state.get_merge(self._user, journal_id)
-        return None if row is None else self._journal_document(row, detail=True)
+        row = state.get_merge(user, journal_id)
+        return None if row is None else self._journal_document(user, row, detail=True)
 
-    def stop(self, run_id: str) -> dict[str, Any] | None:
-        """Ask a running run to stop after its current item; answer its document, or None for an unknown id."""
-        document = self.get(run_id)
+    def stop(self, user: UserState, run_id: str) -> dict[str, Any] | None:
+        """Ask a running run to stop after its current item; answer its document, or None as `get` does."""
+        document = self.get(user, run_id)
         if document is None:
             return None
-        with self._lock:
-            run = self._runs.get(int(run_id))
+        run = self._started(user, int(run_id))
         if run is not None:
             run.request_stop()
             return run.snapshot()
         return document
 
-    def history(self, limit: int, kind: str) -> list[dict[str, Any]]:
-        """The journal rows of one kind newest first, each as a state document without its payload."""
-        rows = state.list_merges(self._user, limit, kind)
-        return [self._journal_document(row, detail=False) for row in rows]
+    def history(self, user: UserState, limit: int, kind: str) -> list[dict[str, Any]]:
+        """The user's journal rows of one kind newest first, each as a state document without its payload."""
+        rows = state.list_merges(user, limit, kind)
+        return [self._journal_document(user, row, detail=False) for row in rows]
 
-    def _journal_document(self, row: dict[str, Any], *, detail: bool) -> dict[str, Any]:
+    def _started(self, user: UserState, journal_id: int) -> Run | None:
+        """The user's run of this id among those started since the process began."""
+        with self._lock:
+            run = self._runs.get(journal_id)
+        return run if run is not None and run.owner_id == user.owner_id else None
+
+    def _journal_document(self, user: UserState, row: dict[str, Any], *, detail: bool) -> dict[str, Any]:
         """A journal row as a state document; a row of a kind not run here has only the shared fields."""
         kind = self._kinds.get(row["kind"])
-        fields = {} if kind is None else kind.document(self._user, row, detail)
+        fields = {} if kind is None else kind.document(user, row, detail)
         times = (row["created_at"], row["finished_at"])
         return _state_document(row["journal_id"], row["kind"], row["mode"], row["outcome"], fields, times)
 
@@ -1353,7 +1360,7 @@ class MergeManager:
         self._workbench = workbench
         self._env = environment
         self._proposals = proposals
-        self.runs = RunManager(environment.user, [MERGE]) if runs is None else runs
+        self.runs = RunManager(environment.user.config_dir, [MERGE]) if runs is None else runs
 
     def start(
         self,
@@ -1377,7 +1384,7 @@ class MergeManager:
 
     def get(self, run_id: str) -> dict[str, Any] | None:
         """A run's state document, whatever its kind, for a caller holding this manager alone; see `RunManager.get`."""
-        return self.runs.get(run_id)
+        return self.runs.get(self._env.user, run_id)
 
     def _begin(
         self,
