@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearJsonCache } from "./hooks";
 import { workbenchHash } from "./people";
 import { IdleObserver } from "./testStubs";
-import type { ActiveRun, Candidate, CandidatesResponse, MergeRun, OrientationRun, Person, Status, StoreStatus } from "./types";
+import type { ActiveRun, Candidate, CandidatesResponse, FaceMoveRun, MergeRun, OrientationRun, Person, Status, StoreStatus } from "./types";
 import Workbench, { useRoute } from "./Workbench";
 
 beforeEach(() => {
@@ -980,5 +980,159 @@ describe("Workbench hover text", () => {
     expect(merge().getAttribute("title")).toBe(
       "Open the merge confirmation for the selected candidates (M). Nothing is sent to Immich until you confirm, and the confirmation says whether dry run applies.",
     );
+  });
+});
+
+describe("the focus across a new search", () => {
+  const people = { "anchor-a": personOf("anchor-a", "Person A"), "anchor-b": personOf("anchor-b", "Person B") };
+  const ids = ["c0", "c1", "c2", "c3"];
+  const focused = () => document.querySelector('[data-candidate-id][tabindex="0"]')?.getAttribute("data-candidate-id") ?? null;
+  const chosen = () => [...document.querySelectorAll('[data-candidate-id][data-selected="true"]')].map((each) => each.getAttribute("data-candidate-id"));
+  const order = () => [...document.querySelectorAll("[data-candidate-id]")].map((each) => each.getAttribute("data-candidate-id"));
+  const viewer = () => screen.queryByTestId("lightbox");
+
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1200);
+  });
+
+  async function openOnThird(): Promise<Server> {
+    const server: Server = { people, candidates: { "anchor-a": result("anchor-a", ids) } };
+    serve(server);
+    window.history.replaceState(null, "", workbenchHash("anchor-a", "unknown"));
+    render(<Workbench status={status} />);
+    await waitFor(() => expect(order()).toEqual(ids));
+    for (let step = 0; step < 3; step += 1) press("ArrowRight");
+    expect(focused()).toBe("c2");
+    return server;
+  }
+
+  async function searchAgain(server: Server, next: readonly string[]): Promise<void> {
+    server.candidates["anchor-a"] = result("anchor-a", next);
+    showAnchor("anchor-b");
+    showAnchor("anchor-a");
+    await waitFor(() => expect(order()).toEqual(next));
+  }
+
+  it("stays on its candidate, which Space then selects and the viewer keeps showing", async () => {
+    const server = await openOnThird();
+    press("Enter");
+    expect(viewer()?.textContent).toContain("3 of 4");
+    await searchAgain(server, ["c3", "c1", "c0", "c2"]);
+    expect(viewer()?.textContent).toContain("4 of 4");
+    press("Escape");
+    expect(focused()).toBe("c2");
+    press(" ");
+    expect(chosen()).toEqual(["c2"]);
+  });
+
+  it("stays through two results that nothing touched", async () => {
+    const server = await openOnThird();
+    await searchAgain(server, ["c0", "c1", "c3"]);
+    await searchAgain(server, ["c2", "c0", "c1", "c3"]);
+    expect(focused()).toBe("c2");
+  });
+
+  it("starts a Shift range where the last move began", async () => {
+    const server = await openOnThird();
+    press("ArrowRight", true);
+    await searchAgain(server, [...ids, "c4"]);
+    press("ArrowRight", true);
+    expect(focused()).toBe("c4");
+    expect(chosen()).toEqual(["c2", "c3", "c4"]);
+  });
+
+  it("leaves the keys nothing to act on where the candidate is gone, until an arrow goes to the nearest card", async () => {
+    const server = await openOnThird();
+    await searchAgain(server, ["c0", "c3"]);
+    expect(focused()).toBeNull();
+    press(" ");
+    expect(chosen()).toEqual([]);
+    press("ArrowLeft");
+    expect(focused()).toBe("c3");
+  });
+
+  it("closes the viewer where the candidate is gone, and the keys are the grid's again", async () => {
+    const server = await openOnThird();
+    press("Enter");
+    await searchAgain(server, ["c0", "c3"]);
+    expect(viewer()).toBeNull();
+    press("ArrowLeft");
+    expect(focused()).toBe("c3");
+    expect(viewer()).toBeNull();
+  });
+
+  it("starts at the first card for another person, and again on the way back", async () => {
+    const server = await openOnThird();
+    server.candidates["anchor-b"] = result("anchor-b", ["p0", "p1", "c2"]);
+    showAnchor("anchor-b");
+    await waitFor(() => expect(order()).toEqual(["p0", "p1", "c2"]));
+    expect(focused()).toBe("p0");
+    delete server.candidates["anchor-b"];
+    showAnchor("anchor-a");
+    await waitFor(() => expect(order()).toEqual(ids));
+    expect(focused()).toBe("c0");
+  });
+
+  it("stays beside the ids a run left selected", async () => {
+    const server = await openOnThird();
+    press(" ");
+    press("ArrowRight");
+    press(" ");
+    press("ArrowLeft");
+    server.mergeAnswer = { code: 202, body: run("anchor-a", "running", ["c2", "c3"]) };
+    server.polled = { ...run("anchor-a", "done", ["c2"]), outcome: "stopped", not_attempted: [{ id: "c3", kind: "person", reason: "stopped" }] };
+    press("m");
+    fireEvent.click(await screen.findByRole("button", { name: "Merge 2 people" }));
+    const close = await screen.findByRole("button", { name: "Close" }, { timeout: 3000 });
+    server.candidates["anchor-a"] = result("anchor-a", ["c3", "c0", "c1"]);
+    fireEvent.click(close);
+    await waitFor(() => expect(order()).toEqual(["c3", "c0", "c1"]));
+    expect(chosen()).toEqual(["c3"]);
+    expect(focused()).toBeNull();
+  });
+
+  it("keeps the viewer open when a face move ends and the candidate sits past the default slider", async () => {
+    const wide = result("anchor-a", ["c0", "c1"]);
+    wide.candidates[1].best_distance = 0.45;
+    const moving: FaceMoveRun = {
+      run_id: "7",
+      journal_id: 7,
+      kind: "face_move",
+      state: "running",
+      mode: "live",
+      outcome: null,
+      person_id: "anchor-b",
+      target_id: "anchor-a",
+      totals: { faces: 1 },
+      done: { faces_moved: 0 },
+      target_created: false,
+      moved: [],
+      failed: [],
+      not_attempted: [],
+      in_flight: [],
+      unsent: [],
+      error: null,
+      started_at: "2026-01-01T00:00:00+00:00",
+      finished_at: null,
+      undo_run_id: null,
+      unfinished_undo_id: null,
+    };
+    const server: Server = { people, candidates: { "anchor-a": wide }, current: moving, polled: moving };
+    serve(server);
+    window.history.replaceState(null, "", workbenchHash("anchor-a", "unknown"));
+    render(<Workbench status={status} />);
+    await waitFor(() => expect(screen.getByTestId("candidate-count").textContent).toBe("1 candidate"));
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "0.5" } });
+    press("ArrowRight");
+    press("ArrowRight");
+    press("Enter");
+    expect(viewer()?.textContent).toContain("2 of 2");
+    const next = structuredClone(wide);
+    next.candidates.unshift(candidate("c9", 0.2));
+    server.candidates["anchor-a"] = next;
+    server.current = undefined;
+    server.polled = { ...moving, state: "done", outcome: "completed", finished_at: "2026-01-01T00:01:00+00:00" };
+    await waitFor(() => expect(viewer()?.textContent).toContain("3 of 3"), { timeout: 4000 });
   });
 });

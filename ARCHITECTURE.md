@@ -1599,8 +1599,12 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
   A URL with no anchor shows the people browser, not the previous grid.
 - **A Shift range** is the selection before the range plus the cards from its start to the focus.
   So it shrinks when the focus moves back.
-- **A focused card that the slider hides** keeps the inspector on its last card and makes Space, X, A, and Enter do nothing.
+- **The focus** stays on its candidate through a new result of the same anchor, and so does an open viewer.
+  A result of another anchor starts the focus over.
+- **A focused card that the slider hides**, or that a new result no longer lists, keeps the inspector on its last card.
+  Space, X, A, and Enter then do nothing.
   The next arrow key moves focus to the nearest visible card.
+  A viewer open on a candidate that is no longer listed closes.
 - **The hover dwell** starts only on a pointer that moved, so scrolling under a resting pointer does not swap the inspector.
 - **Dismissed cards** are hidden by default and drop out of the selection.
   The "N dismissed" chip in the filter row counts the candidates of the held result that are dismissed, and shows them dimmed and unselectable.

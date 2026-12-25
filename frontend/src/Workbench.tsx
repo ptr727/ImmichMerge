@@ -70,6 +70,13 @@ const emptySelection = (owner: CandidatesResponse | null): Selection => ({
   rangeBase: null,
 });
 
+function refocused(fresh: Selection, previous: Selection): Selection {
+  const { owner } = fresh;
+  if (owner === null || previous.owner?.anchor_id !== owner.anchor_id) return fresh;
+  const last = owner.candidates.find((candidate) => candidate.id === previous.focusId) ?? previous.last;
+  return { ...fresh, focusId: previous.focusId, last, rangeId: previous.rangeId };
+}
+
 // Every selection edit outside a Shift range drops the range's base, so the next range adds to the edited selection.
 const withSelected = (base: Selection, selected: Set<string>): Selection => ({ ...base, selected, rangeBase: null });
 
@@ -236,16 +243,17 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
   const bounds = useMemo(() => (data ? sliderBounds(data.candidates, data.cap, marker?.distance ?? null) : EMPTY_BOUNDS), [data, marker]);
   const sliderValue = data && override?.owner === data ? override.value : bounds.initial;
   const view = useMemo<View>(() => ({ slider: sliderValue, kind, unnamedOnly, includeHidden, minFaces, sort }), [sliderValue, kind, unnamedOnly, includeHidden, minFaces, sort]);
-  // A new result starts clean, except right after a run, when the failed and unattempted ids stay selected.
   const seeded = useMemo<Selection>(() => {
-    if (data === null || carry === null || carry.owner !== data) return emptySelection(data);
+    const fresh = refocused(emptySelection(data), sel);
+    if (data === null || carry === null || carry.owner !== data) return fresh;
     const present = new Set(data.candidates.map((candidate) => candidate.id));
-    const fresh = emptySelection(data);
     return { ...fresh, selected: new Set([...carry.ids].filter((id) => present.has(id) && !fresh.dismissed.has(id))) };
-  }, [data, carry]);
+  }, [data, carry, sel]);
   const scoped = sel.owner === data ? sel : seeded;
+  if (data !== null && sel.owner !== null && sel.owner.anchor_id !== data.anchor_id) setSel(emptySelection(null));
+  const carryBinding = carry !== null && carry.owner === null && data !== null && data !== carry.base && data.anchor_id === carry.anchorId;
   if (carry !== null && carry.anchorId !== anchorId) setCarry(null);
-  else if (carry !== null && carry.owner === null && data !== null && data !== carry.base && data.anchor_id === carry.anchorId) {
+  else if (carryBinding) {
     setCarry({ ...carry, owner: data });
     setOverride({ owner: data, value: override !== null && override.owner === carry.base ? override.value : carry.view.slider });
   }
@@ -279,6 +287,11 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
   const focusHidden = scoped.focusId !== null && focusedAt < 0;
   const focusIndex = focusHidden ? -1 : focusedAt >= 0 ? focusedAt : visible.length > 0 ? 0 : -1;
   const focused = focusIndex >= 0 ? visible[focusIndex] : null;
+  if (lightbox !== null && focused === null && !carryBinding) setLightbox(null);
+  const ranked = useRef<readonly Candidate[]>([]);
+  useLayoutEffect(() => {
+    if (sorted.some((candidate) => candidate.id === scoped.focusId)) ranked.current = sorted;
+  }, [sorted, scoped.focusId]);
   const resting = useMemo(() => firstMatching(sorted, chipFilters), [sorted, chipFilters]);
   // The inspector never follows the slider: a hidden focus keeps its last card, and no focus shows the first card.
   const inspected = hover ?? (scoped.focusId === null ? resting : (focused ?? scoped.last));
@@ -590,7 +603,7 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
         event.preventDefault();
         return;
       }
-      if (cardKey(event, { target, rows, cards: sorted, visible, focusId: scoped.focusId, focusIndex, focusCard, open: () => setLightbox({ zoomed: true }) })) return;
+      if (cardKey(event, { target, rows, cards: ranked.current, visible, focusId: scoped.focusId, focusIndex, focusCard, open: () => setLightbox({ zoomed: true }) })) return;
       if (key === "a" || key === "A") {
         const band = bandRange(rows, focusIndex);
         if (band !== null) {
