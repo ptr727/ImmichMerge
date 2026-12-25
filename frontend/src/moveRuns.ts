@@ -38,14 +38,16 @@ function without<V>(map: ReadonlyMap<string, V>, key: string): ReadonlyMap<strin
 }
 
 // An answer that says a run is running never replaces one that says it ended.
-const newer = <T extends AnyMoveRun>(held: T | null | undefined, run: T): T => (held?.run_id === run.run_id && held.state === "done" ? held : run);
+export const newer = <T extends AnyMoveRun>(held: T | null | undefined, run: T): T => (held?.run_id === run.run_id && held.state === "done" ? held : run);
 
 function recorded(previous: Held, run: AnyMoveRun): Held {
+  // A late answer to Stop says running of a run that has ended, whose report may be closed.
+  if (run.state === "running" && previous.settled.has(run.run_id)) return previous;
   const held = previous.runs.get(run.person_id);
   const next: StartedRun =
     run.kind === MOVE_KIND
-      ? { move: newer(held?.move, run), undo: held?.move?.run_id === run.run_id ? held.undo : null }
-      : { move: held?.move ?? null, undo: newer(held?.undo, run) };
+      ? { move: run, undo: held?.move?.run_id === run.run_id ? held.undo : null }
+      : { move: held?.move ?? null, undo: run };
   if (held && held.move === next.move && held.undo === next.undo) return previous;
   return { ...previous, runs: new Map(previous.runs).set(run.person_id, next) };
 }

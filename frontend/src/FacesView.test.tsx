@@ -136,6 +136,11 @@ interface Server {
   startHeld?: Promise<void>;
   // The faces of Person B, whose faces view reads nothing else of its own.
   others?: OutlierFace[];
+  // Holds every read of the current run, or the answer to Stop, which then says the move is still running.
+  currentHeld?: Promise<void>;
+  stopHeld?: Promise<void>;
+  // Answers a read of the store that follows a run.
+  refreshAnswer?: { code: number; body: unknown };
 }
 
 interface Posted {
@@ -158,6 +163,9 @@ function serve(server: Server): { posted: Posted[]; reads: string[] } {
       const params = new URLSearchParams(query);
       reads.push(url);
       if (init?.method === "POST") posted.push({ path, body: init.body ? JSON.parse(String(init.body)) : null });
+      if (path === "/api/refresh" && server.refreshAnswer) return answer(server.refreshAnswer.code, server.refreshAnswer.body);
+      if (path === "/api/merge/7/stop") return (server.stopHeld ?? Promise.resolve()).then(() => answer(200, running()));
+      if (path === "/api/merge/8/stop") return (server.stopHeld ?? Promise.resolve()).then(() => answer(200, { ...undoRun, state: "running", outcome: null }));
       if (path === "/api/store" || path === "/api/refresh") return answer(200, groupsStore);
       if (path.endsWith("/outliers")) {
         const order = params.get("order") ?? "";
@@ -197,7 +205,7 @@ function serve(server: Server): { posted: Posted[]; reads: string[] } {
         run = { ...run, ...server.afterUndo };
         return answer(202, undone);
       }
-      if (path === "/api/merge/current") return server.current ? answer(200, server.current) : answer(404, { detail: "No run" });
+      if (path === "/api/merge/current") return (server.currentHeld ?? Promise.resolve()).then(() => (server.current ? answer(200, server.current) : answer(404, { detail: "No run" })));
       if (path === "/api/merge/7") return (server.runHeld ?? Promise.resolve()).then(() => answer(200, server.polled?.run_id === "7" ? server.polled : run));
       if (path === "/api/merge/8") return answer(200, server.polled?.run_id === "8" ? server.polled : undone);
       if (path === "/api/merge/3" && server.current) return answer(200, server.current);
@@ -1165,5 +1173,167 @@ describe("what a switch of view keeps", () => {
     await act(async () => first.release());
     expect(document.body.textContent).not.toContain("1 confirmed");
     await act(async () => second.release());
+  });
+});
+
+const headline = () => screen.queryByTestId("face-run-headline")?.textContent ?? "";
+const moveButton = () => screen.getByRole("button", { name: "Move to... (M)" }) as HTMLButtonElement;
+const cancel = () => act(async () => fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" })));
+
+describe("one dialog for each run", () => {
+  it("draws the run that became known behind a confirmation once that is closed", async () => {
+    const current = deferred();
+    const server: Server = { faces: FACES(), current: running(), currentHeld: current.promise };
+    await open(server);
+    fireEvent.click(card("f1"));
+    await waitFor(() => expect(moveButton().disabled).toBe(false));
+    press("m");
+    expect(screen.getByTestId("move-send")).toBeTruthy();
+    await act(async () => current.release());
+    server.current = undefined;
+    await cancel();
+    expect(dialog().textContent).toContain("Moving faces");
+    server.polled = moveRun();
+    await waitFor(() => expect(headline()).toContain("completed"), { timeout: 4000 });
+    await closeReport();
+    expect(screen.queryByTestId("merge-dialog")).toBeNull();
+  });
+
+  it("draws the run that became known behind an old report once that is closed", async () => {
+    const server: Server = { faces: FACES() };
+    await open(server);
+    await move("f1");
+    await closeReport();
+    await navigate(workbenchHash("a", "unknown"));
+    const current = deferred();
+    server.current = moveRun({ run_id: "9", journal_id: 9, state: "running", outcome: null });
+    server.currentHeld = current.promise;
+    await navigate(workbenchHash("a", "unknown", "faces"));
+    await act(async () => fireEvent.click(await screen.findByRole("button", { name: "View report" })));
+    await act(async () => current.release());
+    await closeReport();
+    expect(dialog().textContent).toContain("Moving faces");
+  });
+});
+
+describe("a late or refused answer", () => {
+  it.each([
+    ["left open", false],
+    ["closed", true],
+  ])("to Stop reopens no run whose report is %s", async (_name, close) => {
+    const stop = deferred();
+    const server: Server = { faces: FACES(), movePatch: running(), stopHeld: stop.promise };
+    await open(server);
+    await move("f1");
+    fireEvent.click(screen.getByRole("button", { name: /^Stop/ }));
+    server.polled = moveRun();
+    await waitFor(() => expect(headline()).toContain("completed"), { timeout: 4000 });
+    if (close) await closeReport();
+    await act(async () => stop.release());
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.queryByTestId("merge-dialog") === null).toBe(close);
+  });
+
+  it("to Stop reopens no undo that has ended", async () => {
+    const stop = deferred();
+    const server: Server = { faces: FACES(), undoPatch: { state: "running", outcome: null }, stopHeld: stop.promise };
+    await open(server);
+    await move("f1");
+    fireEvent.click(screen.getByTestId("move-undo-open"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Undo move" })));
+    fireEvent.click(screen.getByRole("button", { name: /^Stop/ }));
+    server.polled = { ...undoRun, outcome: "completed", done: { faces_returned: 1 }, remaining: 0, skipped: [] };
+    await waitFor(() => expect(headline()).toContain("Undo completed"), { timeout: 4000 });
+    await act(async () => stop.release());
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("to a start leaves the next move free", async () => {
+    await open({ faces: FACES(), moveAnswer: { code: 409, body: { detail: "Another run is active" } } });
+    await move("f1");
+    await cancel();
+    expect(moveButton().disabled).toBe(false);
+  });
+
+  it("to a start is told by the open dialog alone", async () => {
+    await open({ faces: FACES(), moveAnswer: { code: 409, body: { detail: "Another run is active" } } });
+    await move("f1");
+    await cancel();
+    expect(document.body.textContent).not.toContain("did not start");
+    await navigate(workbenchHash("a", "unknown"));
+    expect(screen.queryByTestId("move-not-started")).toBeNull();
+  });
+});
+
+describe("what follows a move left behind", () => {
+  it("keeps the candidates selected through the search that follows", async () => {
+    const server: Server = { faces: FACES(), candidates: [candidate], movePatch: running() };
+    const { reads } = await open(server);
+    await move("f1");
+    await navigate(workbenchHash("a", "unknown"));
+    await waitFor(() => expect(screen.getByTestId("candidate-count")).toBeTruthy());
+    fireEvent.click(document.querySelector('[data-candidate-id="c"]')!);
+    expect(screen.getByRole("button", { name: /^Merge 1/ })).toBeTruthy();
+    server.polled = moveRun();
+    await waitFor(() => expect(candidateReads(reads)).toBe(2), { timeout: 4000 });
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Merge 1/ })).toBeTruthy());
+  });
+
+  it("carries no candidate selection to another person", async () => {
+    const server: Server = { faces: FACES(), candidates: [candidate], movePatch: running() };
+    const { reads } = await open(server);
+    await move("f1");
+    await navigate(workbenchHash("a", "unknown"));
+    await waitFor(() => expect(screen.getByTestId("candidate-count")).toBeTruthy());
+    fireEvent.click(document.querySelector('[data-candidate-id="c"]')!);
+    const held = deferred();
+    const served = globalThis.fetch;
+    let asked = 0;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (!url.startsWith("/api/candidates") || !url.includes("anchor=b")) return served(url, init);
+      asked += 1;
+      return held.promise.then(() => served(url, init));
+    });
+    server.polled = moveRun();
+    await navigate(workbenchHash("b", "unknown"));
+    // The move ends and the search for B starts again before B's first result arrives.
+    await waitFor(() => expect(asked).toBe(2), { timeout: 4000 });
+    await act(async () => held.release());
+    await waitFor(() => expect(screen.getByTestId("candidate-count")).toBeTruthy());
+    await waitFor(() => expect(candidateReads(reads)).toBeGreaterThan(1));
+    expect(screen.queryByRole("button", { name: /^Merge 1/ })).toBeNull();
+  });
+
+  it("says that the store could not be read again", async () => {
+    await open({ faces: FACES(), refreshAnswer: { code: 500, body: { detail: "No disk" } } });
+    await move("f1");
+    await waitFor(() => expect(screen.getByTestId("move-refresh-note").textContent).toContain("No disk"));
+  });
+
+  it("holds the keys of another person's faces under its report, and is not told again over the people browser", async () => {
+    const start = deferred();
+    const server: Server = { faces: FACES(), others: OTHERS(), startHeld: start.promise };
+    const { posted } = await open(server);
+    await move("f1");
+    await navigate(workbenchHash("b", "unknown", "faces"));
+    await waitFor(() => expect(cards()).toContain("g1"));
+    await act(async () => start.release());
+    await report();
+    await act(async () => void press("c"));
+    expect(confirmations(posted)).toEqual([]);
+    await navigate("#/workbench");
+    expect(screen.queryByTestId("merge-dialog")).toBeNull();
+  });
+
+  it("closes an undo started from an old report with that report", async () => {
+    await open({ faces: FACES() });
+    await move("f1");
+    await closeReport();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "View report" })));
+    fireEvent.click(screen.getByTestId("move-undo-open"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Undo move" })));
+    await closeReport();
+    await closeReport();
+    expect(screen.queryByTestId("merge-dialog")).toBeNull();
   });
 });

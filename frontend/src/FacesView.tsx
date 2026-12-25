@@ -590,6 +590,8 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
       {help && <ShortcutHelp faces onClose={() => setHelp(false)} />}
       {dialog !== null && dialog.kind !== "undo" && (
         <MoveDialog
+          // A dialog that closed is never reused for another run.
+          key={dialog.kind === "run" ? `${dialog.readOnly}-${dialog.run.run_id}` : "confirm"}
           request={dialog.kind === "move" ? dialog.request : null}
           initialRun={dialog.kind === "run" ? dialog.run : null}
           status={status}

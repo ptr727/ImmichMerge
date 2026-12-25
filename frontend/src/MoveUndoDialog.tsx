@@ -6,6 +6,7 @@ import Modal, { buttonClass, primaryClass } from "./Modal";
 import type { RunOwner } from "./MoveDialog";
 import { useHere } from "./hooks";
 import { coverText, moveReason, onlyCoverFailed } from "./moves";
+import { newer } from "./moveRuns";
 import type { FaceMoveRun, FaceMoveUndoRun } from "./types";
 
 function Confirm({ move, owner, onStarted, onCancel }: { move: FaceMoveRun; owner?: RunOwner; onStarted: (run: FaceMoveUndoRun) => void; onCancel: () => void }) {
@@ -143,7 +144,7 @@ export default function MoveUndoDialog({ move, initialRun, onClose, onStarted, o
   const onState = useCallback(
     (next: FaceMoveUndoRun) => {
       owner?.record(next);
-      setRun(next);
+      setRun((held) => newer(held, next));
     },
     [owner],
   );

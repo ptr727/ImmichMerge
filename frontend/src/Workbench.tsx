@@ -612,7 +612,8 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
   const [first] = useState(revision);
   if (searched !== revision) {
     setSearched(revision);
-    setCarry({ anchorId, ids: scoped.selected, base: data, owner: null, view });
+    // A result of the person opened before has a selection that is not this person's.
+    if (data?.anchor_id === anchorId) setCarry({ anchorId, ids: scoped.selected, base: data, owner: null, view });
   }
   useEffect(() => {
     if (searched !== first) retry();

@@ -7,6 +7,7 @@ import { WarnIcon } from "./icons";
 import { activeRunName, DRY_RUN_REASON, formatCount, plural } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import { isMoveResumable, isMoveUndoable, isUnverified, moveMode, moveReason, suggestions } from "./moves";
+import { newer } from "./moveRuns";
 import MoveUndoDialog from "./MoveUndoDialog";
 import { flightText } from "./undo";
 import { peopleUrl, SEARCH_DEBOUNCE_MS } from "./people";
@@ -405,7 +406,7 @@ export default function MoveDialog({ request, initialRun, status, onClose, onOpe
   const onState = useCallback(
     (next: FaceMoveRun) => {
       owner?.record(next);
-      setRun(next);
+      setRun((held) => newer(held, next));
     },
     [owner],
   );
