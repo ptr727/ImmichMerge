@@ -1129,6 +1129,17 @@ describe("the focus across a new search", () => {
     expect(inspected()).toBe("c0");
   });
 
+  it("offers to open the inspector's photo only where a card is focused", async () => {
+    const server = await openOnThird();
+    const offered = () => screen.queryByRole("button", { name: "Open photo (Enter)" });
+    expect(offered()).not.toBeNull();
+    await searchAgain(server, ["c0", "c3"]);
+    expect(screen.getByTestId("inspector").getAttribute("data-candidate")).toBe("c0");
+    expect(offered()).toBeNull();
+    press("ArrowRight");
+    expect(offered()).not.toBeNull();
+  });
+
   it("leaves the keys nothing to act on where the candidate is gone, until an arrow goes to the nearest card", async () => {
     const server = await openOnThird();
     await searchAgain(server, ["c0", "c3"]);

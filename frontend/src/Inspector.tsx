@@ -146,7 +146,7 @@ interface Props {
   externalUrl: string | null;
   // The slider value, which sets how many of the candidate's faces count as in range.
   maxDistance: number;
-  onOpenLightbox: () => void;
+  onOpenLightbox?: () => void;
   showDistance?: boolean;
 }
 

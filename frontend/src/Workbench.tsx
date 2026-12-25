@@ -890,7 +890,7 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
         {inspectorOpen ? (
           <InspectorPanel fraction={fraction} onFraction={setFraction}>
             {resultAnchor !== null && (
-              <Inspector candidate={inspected} anchor={anchor} anchorId={resultAnchor} externalUrl={externalUrl} maxDistance={sliderValue} onOpenLightbox={() => setLightbox({ zoomed: true })} />
+              <Inspector candidate={inspected} anchor={anchor} anchorId={resultAnchor} externalUrl={externalUrl} maxDistance={sliderValue} onOpenLightbox={focused === null ? undefined : () => setLightbox({ zoomed: true })} />
             )}
             {resultAnchor === null && (
               <p className="p-6 text-center text-sm text-muted" data-testid="inspector-empty">
