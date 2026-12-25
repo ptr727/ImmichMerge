@@ -9,7 +9,7 @@ Version = tuple[int, int, int]
 # Mirrors the lowest and highest `reported` value in tests/tier2/versions.json; a test keeps the two equal.
 # Immich 4.0.0 release candidates report 4.0.0, so a release candidate and the final release are the same version here.
 TESTED_LOWEST: Version = (4, 0, 0)
-TESTED_HIGHEST: Version = (4, 0, 0)
+TESTED_HIGHEST: Version = (4, 0, 1)
 
 _VERSION = re.compile(r"^\s*v?(\d+)\.(\d+)\.(\d+)\s*$")
 

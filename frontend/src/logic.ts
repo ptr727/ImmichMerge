@@ -210,7 +210,9 @@ export function nearestVisible(sorted: readonly { id: string }[], visible: reado
   let best = 0;
   let distance = Number.POSITIVE_INFINITY;
   visible.forEach((candidate, index) => {
-    const gap = Math.abs((position.get(candidate.id) ?? 0) - target);
+    const at = position.get(candidate.id);
+    if (at === undefined) return;
+    const gap = Math.abs(at - target);
     if (gap < distance) {
       distance = gap;
       best = index;

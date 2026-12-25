@@ -15,6 +15,7 @@ from immich_merge.media import CLOCKWISE, decode_rgb
 
 QUARTER_TURNS = 4
 LOG_FLOOR = 1e-12
+PNG_PROFILE_MAX = 2**20
 HOLDOUT_FRACTION = 0.2
 DEFAULT_L2 = 1e-4
 DEFAULT_ITERATIONS = 400
@@ -204,16 +205,20 @@ def turned_pngs(image_bytes: bytes) -> list[bytes]:
 
     The EXIF orientation is deliberately not applied, since the machine-learning service ignores it.
     The unturned image is re-encoded too, so no class is told apart by its file format.
-    The color profile is dropped. The service ignores it, but answers 500 to a PNG whose profile is over 1 MB.
+    The color profile is kept, since from Immich 4.0.1 the service applies it, as it does to the preview Immich encodes.
+    One over PNG_PROFILE_MAX, or not of RGB, is dropped, since the service answers 500 to an RGB PNG that carries it.
     """
     try:
         image = decode_rgb(image_bytes)
     except (OSError, ValueError) as error:
         raise ImageDecodeError("the image could not be decoded") from error
+    profile = image.info.get("icc_profile")
+    if profile is not None and (len(profile) > PNG_PROFILE_MAX or profile[16:20] != b"RGB "):
+        profile = None
     methods = (None, CLOCKWISE[90], CLOCKWISE[180], CLOCKWISE[270])
     encoded: list[bytes] = []
     for method in methods:
         buffer = io.BytesIO()
-        (image if method is None else image.transpose(method)).save(buffer, format="PNG", icc_profile=None)
+        (image if method is None else image.transpose(method)).save(buffer, format="PNG", icc_profile=profile)
         encoded.append(buffer.getvalue())
     return encoded

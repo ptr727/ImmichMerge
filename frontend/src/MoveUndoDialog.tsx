@@ -5,7 +5,7 @@ import { formatCount, plural } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import type { RunOwner } from "./MoveDialog";
 import { useHere } from "./hooks";
-import { coverText, moveReason, onlyCoverFailed } from "./moves";
+import { coverText, moveReason, onlyCoverFailed, takenFaces } from "./moves";
 import { newer } from "./moveRuns";
 import type { FaceMoveRun, FaceMoveUndoRun } from "./types";
 
@@ -15,7 +15,7 @@ function Confirm({ move, owner, onStarted, onCancel }: { move: FaceMoveRun; owne
   const [refusal, setRefusal] = useState<string | null>(null);
   const from = useRunName(move.person_id, move.person);
   const resuming = move.unfinished_undo_id !== null;
-  const took = new Set([...move.moved, ...move.in_flight, ...move.failed].filter((item) => item.kind === "face").map((item) => item.id)).size;
+  const took = takenFaces(move).size;
   const send = () => {
     setSending(true);
     setRefusal(null);

@@ -122,9 +122,13 @@ export const writeLabel = (kind: MoveWriteKind): string => WRITE_LABEL[kind] ?? 
 
 export const isUnverified = (error: string): boolean => error.startsWith("unverified");
 
+export function takenFaces(run: FaceMoveRun): ReadonlySet<string> {
+  const writes = [...run.moved, ...run.in_flight, ...run.failed.filter((item) => isUnverified(item.error))];
+  return new Set(writes.filter((item) => item.kind === "face").map((item) => item.id));
+}
+
 export function isMoveUndoable(run: FaceMoveRun): boolean {
-  const took = run.moved.length > 0 || run.in_flight.some((item) => item.kind === "face") || run.failed.some((item) => item.kind === "face" && isUnverified(item.error));
-  return run.mode === "live" && run.state === "done" && run.undo_run_id === null && took;
+  return run.mode === "live" && run.state === "done" && run.undo_run_id === null && takenFaces(run).size > 0;
 }
 
 export const isMoveResumable = (run: FaceMoveRun): boolean => isMoveUndoable(run) && run.unfinished_undo_id !== null;
