@@ -232,4 +232,14 @@ describe("resuming an undo", () => {
     expect(leftToResume({ ...undo, outcome: "partial", failed: failed("face") })).toBe(false);
     for (const kind of ["holding", "anchor", "feature_face"]) expect(leftToResume({ ...undo, outcome: "partial", failed: failed(kind) })).toBe(true);
   });
+
+  it("is left by an undo that skipped a face it cannot place, which is then not called finished", () => {
+    const skipped = (reason: string, person_id: string | null) => ({ id: "f1", kind: "face" as const, reason, person_id });
+    const open: UndoRun = { ...undo, outcome: "partial", skipped: [skipped("maybe_returned", "p1")] };
+    expect(leftToResume(open)).toBe(true);
+    expect(leftToResume({ ...open, skipped: [skipped("moved_since", "p1")] })).toBe(false);
+    expect(leftToResume({ ...open, mode: "dry_run" })).toBe(false);
+    expect(undoHeadline(open)).toBe("Undo left some people or faces as they are, and is not finished");
+    for (const person of ["p1", null]) expect(skippedText(skipped("maybe_returned", person))).toBe("May never have moved back, or was put back by hand");
+  });
 });

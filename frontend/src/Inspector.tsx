@@ -24,12 +24,13 @@ export function FaceTile({ id, caption, size }: { id: string | null; caption: st
   );
 }
 
-function Strip({ title, faces, empty }: { title: string; faces: PersonFaces | null; empty: string }) {
+function Strip({ title, faces, error, empty }: { title: string; faces: PersonFaces | null; error: string | null; empty: string }) {
   return (
     <section aria-label={title}>
       <Label>{title}</Label>
       <div className="flex h-14 gap-1.5 overflow-hidden">
-        {faces === null && Array.from({ length: 6 }, (_, index) => <div key={index} className="skeleton aspect-square h-14 shrink-0 rounded" />)}
+        {error !== null && <p className="self-center text-xs text-muted">Faces could not be loaded: {error}</p>}
+        {faces === null && error === null && Array.from({ length: 6 }, (_, index) => <div key={index} className="skeleton aspect-square h-14 shrink-0 rounded" />)}
         {faces?.faces.map((face) => (
           <img
             key={face.id}
@@ -211,8 +212,8 @@ export default function Inspector({ candidate, anchor, anchorId, externalUrl, ma
           {asset.error !== null ? `. Faces could not be loaded: ${asset.error}` : ""}
         </p>
       </section>
-      {candidate.kind === "person" && <Strip title="Other faces of this candidate" faces={own.data} empty="No other faces." />}
-      <Strip title="Anchor faces nearest in date" faces={anchors.data} empty="No faces." />
+      {candidate.kind === "person" && <Strip title="Other faces of this candidate" faces={own.data} error={own.error} empty="No other faces." />}
+      <Strip title="Anchor faces nearest in date" faces={anchors.data} error={anchors.error} empty="No faces." />
       {(personLink || photoLink || anchorLink) && (
         <nav aria-label="Open in Immich" className="flex flex-wrap gap-x-4 gap-y-1 border-t border-line pt-3 text-sm">
           {personLink && (

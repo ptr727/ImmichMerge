@@ -504,6 +504,8 @@ ALREADY_RESTORED = "already_restored"
 """The reason a resumed undo skips a person whom an earlier undo restored."""
 NOT_MOVED = "not_moved"
 """The reason the undo of a move skips a face that the move did not take."""
+MAYBE_RETURNED = "maybe_returned"
+"""The reason an undo of a merge skips a face on the anchor that an earlier undo may have returned."""
 NOTHING_LEFT_TO_UNDO = (NOT_MERGED, NOT_MOVED, ALREADY_RESTORED)
 """The reasons of a skip that leaves no decision undone, which the end of an undo does not list."""
 
@@ -764,11 +766,13 @@ REPEATABLE_KINDS = ("holding", "anchor", "feature_face")
 def undo_ended(outcome: str | None, results: dict[str, Any]) -> bool:
     """Whether an undo run took every step and left no failed write that a resume makes again.
 
-    A `partial` run took every step, so only what failed in it decides.
+    A `partial` run took every step, so only what failed in it decides, and whether it left a face it cannot place.
+    That is one skipped as `maybe_returned`, which may never have moved back.
     A stopped, failed, interrupted, or running one did not.
     """
     repeatable = any(entry.get("kind") in REPEATABLE_KINDS for entry in results.get("failed", []))
-    return outcome in ("completed", "partial") and not repeatable
+    doubted = any(entry.get("reason") == MAYBE_RETURNED for entry in results.get("skipped", []))
+    return outcome in ("completed", "partial") and not repeatable and not doubted
 
 
 @dataclass(frozen=True)
