@@ -15,7 +15,9 @@ const REPEATABLE_KINDS = ["holding", "anchor", "feature_face"];
 
 export function leftToResume(run: UndoRun): boolean {
   if (run.mode !== "live" || run.state !== "done") return false;
-  return run.outcome !== "completed" && (run.outcome !== "partial" || run.failed.some((item) => REPEATABLE_KINDS.includes(item.kind)));
+  if (run.outcome === "completed") return false;
+  if (run.outcome !== "partial") return true;
+  return run.failed.some((item) => REPEATABLE_KINDS.includes(item.kind)) || run.skipped.some((item) => item.reason === "maybe_returned");
 }
 
 export interface UndoScope {
@@ -74,6 +76,7 @@ export function scopeText(scope: UndoScope): string {
 const REASONS: Record<string, string> = {
   not_merged: "Is not this merge's to undo, so it was left alone",
   moved_since: "Was moved since the merge, so it was left where it is",
+  maybe_returned: "May never have moved back, or was put back by hand, so it was left and the undo stays open. Use Move to... to move it to the restored person",
   unverifiable: "Could not be placed in Immich, so it was left alone",
   nothing_to_restore: "None of its faces are still on the anchor",
   run_ended: "The run ended before any of its faces moved back",
@@ -86,7 +89,10 @@ export function reasonText(reason: string): string {
   return REASONS[reason] ?? mergeReasonText(reason);
 }
 
+const MAYBE_RETURNED_LOOSE = "May never have moved back, or was put back by hand, so it was left and the undo stays open. Use Move to... to move it off this person";
+
 export function skippedText(item: UndoSkipped): string {
+  if (item.reason === "maybe_returned" && item.person_id === null) return MAYBE_RETURNED_LOOSE;
   const reason = reasonText(item.reason);
   if (item.kind !== "person") return reason;
   if (item.removed_id) return `${reason}. It was recreated as ${shortId(item.removed_id)} and removed.`;
@@ -159,7 +165,8 @@ const HEADLINES: Record<string, string> = {
 };
 
 export function undoHeadline(run: UndoRun): string {
-  const text = HEADLINES[run.outcome ?? "failed"] ?? "undo ended";
+  const open = run.outcome === "partial" && leftToResume(run);
+  const text = open ? "undo left some people or faces as they are, and is not finished" : (HEADLINES[run.outcome ?? "failed"] ?? "undo ended");
   return run.mode === "dry_run" ? `Simulated ${text}` : `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
 

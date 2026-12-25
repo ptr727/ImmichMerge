@@ -364,6 +364,15 @@ describe("UndoDialog", () => {
     expect(screen.getByTestId("undo-holding").textContent).toContain("was sent, but whether it took effect could not be checked");
   });
 
+  it("says an undo that left a face it cannot place is not finished and can be resumed", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const open: UndoRun = { ...done, outcome: "partial", skipped: [{ id: "face-1", kind: "face", reason: "maybe_returned", person_id: "aaaaaaaa-1" }] };
+    render(<UndoDialog merge={null} initialRun={open} onClose={vi.fn()} />);
+    expect(screen.getByTestId("undo-headline").textContent).toBe("Undo left some people or faces as they are, and is not finished");
+    expect(screen.getByTestId("undo-left").textContent).toContain("offers to undo the rest");
+    expect(screen.getByTestId("undo-skipped").textContent).toContain("May never have moved back, or was put back by hand");
+  });
+
   it("marks a dry run in its report", () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
     render(<UndoDialog merge={null} initialRun={{ ...done, mode: "dry_run", outcome: "simulated" }} onClose={vi.fn()} />);

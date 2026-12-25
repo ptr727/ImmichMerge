@@ -21,6 +21,7 @@ from immich_merge.immich_client import ImmichClient, ImmichError
 from immich_merge.merge import ANCHOR_GONE, EARLIER_FAILURE, MERGE, Halt, MergeRun, RunManager, RunRefused
 from immich_merge.undo import (
     HOLDING_NAME,
+    MAYBE_RETURNED,
     UNDO,
     DryRunUndoExecutor,
     Earlier,
@@ -1613,6 +1614,11 @@ def test_an_undo_ends_only_where_it_took_every_step_and_left_no_write_to_repeat(
     assert state.undo_ended(outcome, {"failed": failed}) is ended
 
 
+@pytest.mark.parametrize(("reason", "ended"), [("moved_since", True), ("maybe_returned", False)])
+def test_an_undo_that_left_a_face_it_cannot_place_does_not_end(reason: str, ended: bool) -> None:
+    assert state.undo_ended("partial", {"skipped": [{"id": "f", "kind": "face", "reason": reason}]}) is ended
+
+
 def test_only_what_a_merge_recorded_as_merged_is_undone(undoer: Undoer) -> None:
     library = undoer.library
     merge, sources = undoer.merged(2, 0)
@@ -2620,10 +2626,13 @@ def test_a_face_in_flight_that_must_have_landed_is_not_sent_again(undoer: Undoer
     killed(undoer, merge, nth(moves_face, 2), landed=True)
     back, *rest = undoer.faces[sources[0]]
     undoer.library.face_person[back] = undoer.anchor
+    skipped = {"id": back, "kind": "face", "person_id": sources[0], "reason": "maybe_returned"}
     document = undoer.undo(merge)
-    assert undoer.library.face_person[back] == undoer.anchor
-    assert {"id": back, "kind": "face", "person_id": sources[0], "reason": "moved_since"} in document["skipped"]
     assert document["faces_resent"] == len(rest) - 1
+    for run in (document, undoer.undo(merge)):
+        assert skipped in run["skipped"]
+    assert undoer.library.face_person[back] == undoer.anchor
+    assert undo_marks(undoer, merge)[0] is None
 
 
 def test_the_anchor_step_a_restart_cut_off_runs_on_the_resume(undoer: Undoer) -> None:
@@ -3993,3 +4002,116 @@ def test_a_loose_face_released_before_and_listed_since_reads_as_not_merged(
     later = undoer.run([], [face])
     assert later["outcome"] == "completed"
     assert skipped_for(undoer.undo(merge), face) == {"not_merged"}
+
+
+def left_in_doubt(undoer: Undoer) -> tuple[Doc, str, Doc, list[str], str]:
+    """An undo cut off before any face landed, then one late face moved by hand, then the undo resumed."""
+    source = max(undoer.sources, key=lambda person: len(undoer.faces[person]))
+    merge = undoer.run([source])
+    first = killed(undoer, merge, moves_face, landed=False)
+    new_id = first["restored"][0]["new_id"]
+    *doubted, late = undoer.faces[source]
+    assert len(doubted) >= 2
+    put(undoer, late, new_id)
+    document = undoer.undo(merge)
+    assert document["outcome"] == "partial"
+    assert {item["id"] for item in document["skipped"] if item["reason"] == "maybe_returned"} == set(doubted)
+    assert owners(undoer, doubted) == {undoer.anchor}
+    assert undo_marks(undoer, merge) == (None, first["journal_id"])
+    return merge, source, first, doubted, late
+
+
+def test_a_late_face_moved_by_hand_leaves_the_undo_open_until_it_is_put_back(undoer: Undoer) -> None:
+    merge, source, first, _, late = left_in_doubt(undoer)
+    put(undoer, late, undoer.anchor)
+    document = undoer.undo(merge)
+    assert document["outcome"] == "completed"
+    assert_as_before(undoer, document, [source], first)
+    assert undo_marks(undoer, merge) == (document["journal_id"], None)
+
+
+def test_faces_left_in_doubt_and_moved_by_hand_finish_the_undo(undoer: Undoer) -> None:
+    merge, _, first, doubted, _ = left_in_doubt(undoer)
+    for face in doubted:
+        put(undoer, face, first["restored"][0]["new_id"])
+    undoer.stub.requests.clear()
+    document = undoer.undo(merge)
+    assert document["outcome"] == "completed"
+    assert not undoer.writes_of("PUT", "POST")
+    assert undo_marks(undoer, merge) == (document["journal_id"], None)
+
+
+def test_a_loose_face_left_in_doubt_keeps_the_undo_open(undoer: Undoer) -> None:
+    merge = undoer.run([], undoer.loose[:3])
+    first = killed(undoer, merge, moves_face, landed=False)
+    *doubted, late = undoer.loose[:3]
+    put(undoer, late, None)
+    document = undoer.undo(merge)
+    reasons = {item["id"]: item["reason"] for item in document["skipped"]}
+    assert reasons == dict.fromkeys(doubted, "maybe_returned")
+    assert owners(undoer, doubted) == {undoer.anchor}
+    assert first["journal_id"] < document["journal_id"]
+    assert undo_marks(undoer, merge) == (None, document["journal_id"])
+    for face in doubted:
+        put(undoer, face, None)
+    document = undoer.undo(merge)
+    assert document["outcome"] == "completed"
+    assert undo_marks(undoer, merge) == (document["journal_id"], None)
+
+
+@pytest.mark.parametrize(
+    ("landed", "claim", "reason"),
+    [((), False, MAYBE_RETURNED), ((), True, "moved_since"), (("first",), False, "moved_since")],
+)
+def test_only_a_face_that_the_order_alone_shows_returned_is_in_doubt(
+    landed: tuple[str, ...], claim: bool, reason: str
+) -> None:
+    anchor = MergePerson("anchor", None, False, None, ("first", "loose"))
+    new = MergePerson("new", "S", False, None, ("second",))
+    view = MergeView(0, {"anchor": anchor, "new": new}, {"proof": MergeFace("proof", "asset", None)})
+    payload = {
+        "payload_version": 2,
+        "people": [{"id": "src", "name": "S", "is_hidden": False, "face_ids": ["first", "second"]}],
+        "faces": [{"id": "loose", "asset_id": "asset"}, {"id": "proof", "asset_id": "asset"}],
+    }
+    results = {"merged": [{"id": item, "kind": "person"} for item in ("src", "loose", "proof")]}
+    earlier = Earlier(
+        people={"src": EarlierPerson("new", frozenset(landed), (("first", "second"),))},
+        released=frozenset(face for face in ("loose",) if landed),
+        loose_unsure=(("loose", "proof"),),
+    )
+    moved = {"moved": [{"id": "first"}, {"id": "loose"}]}
+    moves = [state.LaterMove(2, "anchor", moved)] if claim else []
+    plan = classify(1, payload, results, FakeBench(view), "anchor", earlier, moves=moves)
+    assert [(face, why) for face, _, why in plan.skipped_faces] == [("first", reason)]
+    assert plan.loose_skipped == (("loose", reason),)
+    assert plan.loose == ()
+
+
+@pytest.mark.parametrize("fate", ["late", "kept", "deleted"])
+def test_an_empty_person_that_an_unanswered_write_may_reach_is_kept(
+    undoer: Undoer, monkeypatch: pytest.MonkeyPatch, fate: str
+) -> None:
+    library = undoer.library
+    merge, sources = undoer.merged(1, 0)
+    face, *rest = undoer.faces[sources[0]]
+    answer_500(monkeypatch, "reassign_face", lambda _person, sent: sent == face, apply=False)
+    first = undoer.undo(merge)
+    assert first["outcome"] == "failed"
+    assert entry(first["failed"], "id", face)["error"].startswith("unverified")
+    [restored] = first["restored"]
+    new_id = restored["new_id"]
+    assert restored["face_ids"] == [] and new_id in library.people
+    assert not undoer.writes_of("DELETE")
+    assert undo_marks(undoer, merge) == (None, first["journal_id"])
+    monkeypatch.undo()
+    if fate == "late":
+        put(undoer, face, new_id)
+    elif fate == "deleted":
+        del library.people[new_id]
+    document = undoer.undo(merge)
+    assert document["outcome"] == "completed"
+    [again] = document["restored"]
+    assert (again["new_id"] == new_id) is (fate != "deleted")
+    assert set(undoer.faces_of(again["new_id"])) == {face, *rest}
+    assert undo_marks(undoer, merge) == (document["journal_id"], None)

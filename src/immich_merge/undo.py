@@ -48,6 +48,7 @@ HOLDING_NAME = "ImmichMerge undo holding"
 UNDO_PERMISSIONS = ("person.create", "person.update", "face.update", "person.delete")
 NOT_MERGED = state.NOT_MERGED
 MOVED_SINCE = "moved_since"
+MAYBE_RETURNED = state.MAYBE_RETURNED
 UNVERIFIABLE = "unverifiable"
 NOTHING_TO_RESTORE = "nothing_to_restore"
 RUN_ENDED = "run_ended"
@@ -715,6 +716,8 @@ def classify(
     Immich deletes a person with no faces by itself each night, so one that no face reached is created again.
     That is one with no face known to have reached it, whose faces in flight are all on the anchor.
     A face they restored that is on the anchor again was put back there since, so it is left.
+    A face on the anchor that only the order of the sends shows as returned is left too, as `maybe_returned`.
+    It may never have moved back, so such a skip keeps the undo open (`state.undo_ended`).
     Raises `RunRefused` where the anchor no longer exists.
     """
     earlier = earlier or Earlier()
@@ -739,9 +742,11 @@ def classify(
     took = _took(results, reached_since, _standing(payload, view.people, on_anchor))
     took |= {old_id for old_id, prior in earlier.people.items() if prior.landed or old_id in view.people}
 
+    doubted: set[str] = set()
+
     def skip_reason(face_id: str, *, loose: bool) -> str:
         if face_id in on_anchor:
-            return MOVED_SINCE
+            return MAYBE_RETURNED if face_id in doubted else MOVED_SINCE
         known: MergeFace | None = view.faces.get(face_id)
         if known is None:
             return GONE if loose else UNVERIFIABLE
@@ -773,7 +778,9 @@ def classify(
         gone = prior is not None and target is None and not unreached
         # A face that a newer face move put on the restored person is no proof of what this undo landed.
         proof = there if prior is None else there - _moved_onto(prior.new_id, moves)
-        returned = set[str]() if prior is None else prior.landed | landed_by_order(prior.unsure, proof)
+        inferred = set[str]() if prior is None else landed_by_order(prior.unsure, proof) - prior.landed
+        returned = set[str]() if prior is None else prior.landed | inferred
+        doubted |= inferred - claimed
         withheld = claimed | returned
         if not there.isdisjoint(faces):
             restored_before.add(old_id)
@@ -811,7 +818,9 @@ def classify(
         for face in earlier.released | loose_unsure
         if face not in on_anchor and ((known := view.faces.get(face)) is None or known.person_id is None)
     }
-    withheld_loose = claimed | earlier.released | landed_by_order(earlier.loose_unsure, held | released)
+    inferred_loose = landed_by_order(earlier.loose_unsure, held | released)
+    doubted |= inferred_loose - earlier.released - claimed
+    withheld_loose = claimed | earlier.released | inferred_loose
     loose = tuple(
         LooseFace(face["id"], face["asset_id"])
         for face in recorded_faces
@@ -1288,11 +1297,14 @@ class UndoRun(JournaledRun):
     def _remove_if_empty(self, person: PersonPlan, entry: dict[str, Any], reason: str) -> None:
         """Delete a recreated person that no face landed on, where nothing is in flight that may have landed one.
 
+        One that a face failed `unverified` against is kept too, since Immich can still apply that write.
+        It stays listed as restored with no faces, and a resume uses it.
         The report names the person as created and removed with `reason`, or, where the delete fails, names its new id.
         """
         with self._lock:
             empty = not entry["face_ids"]
-        if not empty or self._flight():
+            unanswered = any(item["id"] in person.faces and state.is_unverified(item) for item in self._failed)
+        if not empty or unanswered or self._flight():
             return
         new_id = entry["new_id"]
         item = {"id": new_id, "kind": "person", "action": "delete", **({"name": person.name} if person.name else {})}

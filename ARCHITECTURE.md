@@ -1994,6 +1994,7 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    `undo_run_id` is the journal id of the live undo run that ended the undo, or null.
    `unfinished_undo_id` is the newest live undo run that wrote something, where none has ended the undo, or null.
    A run ends the undo where it took every step, its outcome being `completed` or `partial`, and it or an earlier run wrote something.
+   A run that skipped a face as `maybe_returned` does not end it (Resuming, below).
    A `partial` run took every step too, and its report names what it left, such as a face moved since the merge.
    One kind of `partial` run does not end the undo, since a resume makes its failed write again.
    That is a run where a cover, an anchor field, or the delete of the holding person failed.
@@ -2122,6 +2123,9 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    That failure is recorded after the error as its own text.
    A stopped run therefore still ends `stopped`, and its unsettled items still read `stopped`.
    A person left empty is deleted with `DELETE /people/{id}`, journaled as its own write.
+   It is kept where a face sent to it failed as `unverified`, since Immich can still apply that write.
+   The report lists it as restored with no faces, and the undo stays open.
+   A resume uses it, or creates it again where Immich has deleted it and the face is still on the anchor.
    That happens when its faces left between the reads, or when the run halted, was stopped, or failed before any face landed.
    The report then lists it as created and removed.
    The reason is `nothing_to_restore` where no face was still on the anchor, and `run_ended` where the run ended before a face moved back.
@@ -2204,7 +2208,7 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    It gives the anchor's three statuses, the holding person's id and whether it was deleted, and the loose faces released.
    For a version 1 merge it lists what could not be restored.
    That is the birth date, favorite flag, color, feature face, and the anchor's birth date.
-   The reasons are `not_merged`, `moved_since`, `unverifiable`, `nothing_to_restore`, `run_ended`, `gone`, `stopped`, `anchor_gone`, `earlier_failure`, and `restored_person_gone`.
+   The reasons are `not_merged`, `moved_since`, `maybe_returned`, `unverifiable`, `nothing_to_restore`, `run_ended`, `gone`, `stopped`, `anchor_gone`, `earlier_failure`, and `restored_person_gone`.
    A resume adds `already_restored`.
    A run with no earlier one gives `restored_person_gone` only for an emptied person that vanished during the run.
    That person held another face when the run classified it, since one with no face is created again.
@@ -2267,11 +2271,18 @@ Such a person is listed as `already_restored`.
   So a later face of a group found on the new person shows that the earlier ones of that group landed.
   A merge lists only faces that are off its anchor, the anchor's own entry in a merge of the anchor into another person aside.
   So one that a merge begun after that run lists had left the anchor, and was returned.
-  Those are left where they are.
+  Neither kind is sent again.
+  One that only the order shows as returned, and that is on the anchor now, may never have moved back.
+  A later face moved to the new person by hand looks the same as one the run landed there.
+  It is skipped as `maybe_returned`, unless a newer merge or face move claims it, which leaves it `moved_since`.
+  The run is then `partial`, and the undo stays open.
+  A loose face is judged the same way, by the loose faces sent after it.
+  A later resume ends the undo once each such face is off the anchor, through `Move to...` or by hand.
+  Where the later faces that showed it are back on the anchor, the resume sends it again instead.
   The rest are sent again, and the report says how many.
   The groups of several runs that were cut off are kept apart, since a face of one proves nothing about another.
   A face stays in doubt until a run records it or sends it again.
-  So a face of that group that someone put back by hand can move again.
+  So where no later face of its group shows it returned, a face that someone put back by hand can move again.
   Nothing in Immich or the journal tells the two cases apart.
 - **A holding person that was left.**
   The resume uses it for the rest of the loose faces and then deletes it.
@@ -2288,7 +2299,11 @@ An undo reads the journal and Immich as it is now, which leaves these cases.
 - Where Immich gave no answer for a person, the tool cannot tell its own merge from one made by hand.
   The same holds for a merge journaled with no `kept` list.
   Its undo may then recreate a person that the user merged by hand, or give back every face the user moved off one.
-- A face in flight when an undo was cut off, then put back by hand with no later merge listing it, can move again.
+- A face in flight when an undo was cut off, then put back by hand, can move again where nothing shows it returned.
+  That is where no later face of its group reads as returned, and no later merge lists it.
+- A face skipped as `maybe_returned` that someone put back on purpose keeps the undo open while it is on the anchor.
+- A loose face whose write went unanswered, and that Immich applies after the merge's re-read, stays on the anchor.
+  The undo skips it as `not_merged`, since it cannot tell it from one that the user or recognition assigned later.
 - One face in flight that was moved by hand can hold back its whole person.
   That happens where no face is known to have reached the recreated person, and Immich deleted it while it was empty.
   A later merge that lists that face has the same effect.

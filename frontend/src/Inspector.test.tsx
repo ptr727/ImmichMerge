@@ -180,3 +180,48 @@ describe("Inspector hover text", () => {
     expect(screen.getByRole("button", { name: "Open photo (Enter)" }).getAttribute("title")).toBe("Open this photo in the photo viewer, zoomed to the face (Enter)");
   });
 });
+
+describe("Inspector face rows", () => {
+  const rows = ["Other faces of this candidate", "Anchor faces nearest in date"];
+  const of = (id: string): Candidate => ({ ...candidate("photo"), kind: "person", id, person_id: id });
+  const shown = (id: string) => <Inspector candidate={of(id)} anchor={null} anchorId="anchor" externalUrl={null} maxDistance={0.5} />;
+  const row = (name: string) => screen.getByRole("region", { name });
+  const placeholders = (name: string) => row(name).querySelectorAll(".skeleton").length;
+
+  function serveRows(down: () => boolean): void {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) =>
+        Promise.resolve(
+          down() && url.startsWith("/api/people/")
+            ? { ok: false, status: 404, text: () => Promise.resolve('{"detail":"Not found"}') }
+            : { ok: true, status: 200, json: () => Promise.resolve({ person_id: "p", total: 0, faces: [], asset_id: "photo", edited: false }) },
+        ),
+      ),
+    );
+  }
+
+  it("says when a row's faces could not be loaded, and clears it once a retry reads them", async () => {
+    let down = true;
+    serveRows(() => down);
+    render(shown("one"));
+    for (const name of rows) await waitFor(() => expect(row(name).textContent).toContain("Faces could not be loaded: Not found"));
+    for (const name of rows) expect(placeholders(name)).toBe(0);
+    down = false;
+    act(() => clearJsonCache());
+    for (const name of rows) await waitFor(() => expect(placeholders(name) === 0 && !row(name).textContent?.includes("could not be loaded")).toBe(true));
+    expect(row(rows[0]!).textContent).toContain("No other faces.");
+  });
+
+  it("drops the failure when another candidate is shown", async () => {
+    let down = true;
+    serveRows(() => down);
+    const { rerender } = render(shown("one"));
+    for (const name of rows) await waitFor(() => expect(row(name).textContent).toContain("could not be loaded"));
+    down = false;
+    rerender(shown("two"));
+    expect(row(rows[0]!).textContent).not.toContain("could not be loaded");
+    expect(placeholders(rows[0]!)).toBe(6);
+    await waitFor(() => expect(row(rows[0]!).textContent).toContain("No other faces."));
+  });
+});
