@@ -206,14 +206,14 @@ def turned_pngs(image_bytes: bytes) -> list[bytes]:
     The EXIF orientation is deliberately not applied, since the machine-learning service ignores it.
     The unturned image is re-encoded too, so no class is told apart by its file format.
     The color profile is kept, since from Immich 4.0.1 the service applies it, as it does to the preview Immich encodes.
-    One over PNG_PROFILE_MAX is dropped, since the service answers 500 to a PNG that carries it.
+    One over PNG_PROFILE_MAX, or not of RGB, is dropped, since the service answers 500 to an RGB PNG that carries it.
     """
     try:
         image = decode_rgb(image_bytes)
     except (OSError, ValueError) as error:
         raise ImageDecodeError("the image could not be decoded") from error
     profile = image.info.get("icc_profile")
-    if profile is not None and len(profile) > PNG_PROFILE_MAX:
+    if profile is not None and (len(profile) > PNG_PROFILE_MAX or profile[16:20] != b"RGB "):
         profile = None
     methods = (None, CLOCKWISE[90], CLOCKWISE[180], CLOCKWISE[270])
     encoded: list[bytes] = []

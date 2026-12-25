@@ -3019,7 +3019,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   It fetches each one's preview, `GET /assets/{id}/thumbnail` with `size=preview` and `edited=true`.
   It decodes the preview and sends it unturned and turned 90, 180, and 270 degrees clockwise, all four as lossless PNG.
   Each copy keeps the preview's color profile, which the service applies from 4.0.1 on (section 12).
-  A profile over 1 MiB is dropped, since the service answers 500 to a PNG that carries one.
+  A profile over 1 MiB, or one for gray or CMYK, is dropped, since the service answers 500 to an RGB PNG that carries it.
   One format for every class keeps the image format from becoming a feature that predicts the label.
   Each answer is labeled with the turn that undoes the one applied.
   The labels assume the sampled photos are upright.
