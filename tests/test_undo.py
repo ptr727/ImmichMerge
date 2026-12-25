@@ -30,6 +30,7 @@ from immich_merge.undo import (
     UndoRun,
     classify,
     emptied_later,
+    read_earlier,
     sweep_undo,
 )
 from immich_merge.undo import UNDO_KIND as MERGE_UNDO_KIND
@@ -4115,3 +4116,85 @@ def test_an_empty_person_that_an_unanswered_write_may_reach_is_kept(
     assert (again["new_id"] == new_id) is (fate != "deleted")
     assert set(undoer.faces_of(again["new_id"])) == {face, *rest}
     assert undo_marks(undoer, merge) == (document["journal_id"], None)
+
+
+@pytest.mark.parametrize("loose", [False, True])
+def test_a_doubted_face_is_never_sent_however_often_the_undo_is_resumed(undoer: Undoer, loose: bool) -> None:
+    source = max(undoer.sources, key=lambda person: len(undoer.faces[person]))
+    faces = undoer.loose[:3] if loose else undoer.faces[source]
+    merge = undoer.run([], faces) if loose else undoer.run([source])
+    first = killed(undoer, merge, nth(moves_face, len(faces)), landed=True)
+    back = faces[0]
+    put(undoer, back, undoer.anchor)
+    for _ in range(3):
+        document = undoer.undo(merge)
+        reasons = {item["id"]: item["reason"] for item in document["skipped"] if item["kind"] == "face"}
+        assert reasons[back] == "maybe_returned"
+        assert document["faces_resent"] == 0
+        assert owner(undoer, back) == undoer.anchor
+        finished, unfinished = undo_marks(undoer, merge)
+        assert finished is None and unfinished is not None and unfinished >= first["journal_id"]
+
+
+def test_a_loose_face_deleted_since_is_no_proof_for_the_ones_sent_before_it(undoer: Undoer) -> None:
+    faces = undoer.loose[:3]
+    merge = undoer.run([], faces)
+    killed(undoer, merge, moves_face, landed=False)
+    del undoer.library.face_person[faces[-1]]
+    document = undoer.undo(merge)
+    assert document["outcome"] == "completed"
+    assert document["faces_resent"] == 2
+    assert owners(undoer, faces[:2]) == {None}
+    assert undo_marks(undoer, merge) == (document["journal_id"], None)
+
+
+def test_a_late_face_put_back_with_a_face_move_is_left_and_the_undo_ends(undoer: Undoer) -> None:
+    merge, _, first, doubted, late = left_in_doubt(undoer)
+    new_id = first["restored"][0]["new_id"]
+    put(undoer, undoer.loose[0], new_id)
+    body = {"person_id": new_id, "face_ids": [late], "target_id": undoer.anchor}
+    response = undoer.client.post("/api/face-moves", json=body)
+    assert response.status_code == 202, response.text
+    assert wait_done(undoer.client, response.json()["run_id"])["outcome"] == "completed"
+    document = undoer.undo(merge)
+    assert document["outcome"] == "partial"
+    reasons = {item["id"]: item["reason"] for item in document["skipped"] if item["kind"] == "face"}
+    assert reasons == {late: "moved_since"}
+    assert owner(undoer, late) == undoer.anchor
+    assert owners(undoer, doubted) == {new_id}
+    assert undo_marks(undoer, merge) == (document["journal_id"], None)
+    assert undoer.post_undo(merge).status_code == 409
+
+
+def test_a_face_found_held_stays_as_proof_and_a_face_sent_again_does_not() -> None:
+    def run(journal_id: int, held: list[str], recorded: list[str], flying: list[str]) -> state.UndoRow:
+        payload = {"anchor_id": "a", "people": [], "held_faces": held, "anchor": {"start_feature_face_id": None}}
+        results = {
+            "restored": [],
+            "failed": [],
+            "in_flight": [{"id": face, "kind": "face"} for face in flying],
+            "holding": {"id": "h", "face_ids": recorded, "deleted": True},
+            "anchor": {"feature_face": "unchanged"},
+        }
+        return state.UndoRow(journal_id, None, payload, results)
+
+    earlier = read_earlier([run(2, [], [], ["x", "y", "z"]), run(3, ["z"], ["x", "z"], [])])
+    assert earlier.loose_unsure == (("y", "z"),)
+    assert earlier.released == {"x", "z"}
+
+
+def test_a_loose_face_recorded_as_released_stays_proof_wherever_it_went(undoer: Undoer) -> None:
+    faces = undoer.loose[:3]
+    merge = undoer.run([], faces)
+    killed(undoer, merge, nth(moves_face, 3), landed=True)
+    back, *proof = faces
+    put(undoer, back, undoer.anchor)
+    undoer.undo(merge)
+    other = other_person(undoer)
+    for face in proof:
+        put(undoer, face, other)
+    document = undoer.undo(merge)
+    assert {item["id"]: item["reason"] for item in document["skipped"]} == {back: "maybe_returned"} | dict.fromkeys(
+        proof, "moved_since"
+    )
+    assert owner(undoer, back) == undoer.anchor

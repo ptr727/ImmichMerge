@@ -244,7 +244,7 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
       {live && doubted.length > 0 && (
         <p data-testid="undo-maybe-returned" className="rounded bg-warn-bg px-3 py-2 text-warn-fg">
           {plural(doubted.length, "face", "faces")} may never have moved back, or {one ? "was" : "were"} put back by hand, so {one ? "it was" : "they were"} left on {anchorName} and this undo stays open. To finish it, move {one ? "it" : "them"} off {anchorName} with Move to..., then resume the undo.
-          {doubtedOfPeople && ` Or, where you moved a face to the restored person by hand, put that face back on ${anchorName} and resume the undo.`}
+          {doubtedOfPeople && ` Or, where you moved a face to the restored person in Immich by hand, put that face back on ${anchorName} in Immich, not with Move to..., and resume the undo.`}
         </p>
       )}
       {resent > 0 && (

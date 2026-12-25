@@ -388,7 +388,8 @@ describe("UndoDialog", () => {
     const note = doubtNote(inDoubt("aaaaaaaa-1", null));
     expect(note).toMatch(/^2 faces may never have moved back, or were put back by hand, so they were left on .+ and this undo stays open\./);
     expect(note).toMatch(/move them off .+ with Move to\.\.\., then resume the undo\./);
-    expect(note).toContain("Or, where you moved a face to the restored person by hand");
+    expect(note).toContain("in Immich, not with Move to..., and resume the undo.");
+    expect(note).toContain("Or, where you moved a face to the restored person in Immich by hand");
   });
 
   it("names no restored person where only loose faces are in doubt", () => {

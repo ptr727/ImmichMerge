@@ -377,6 +377,7 @@ def _after_run(earlier: Earlier, row: state.UndoRow, listed: Collection[str]) ->
     A run that ended in a person's first face group never saw its cover.
     Immich gives a person with no cover the first face that moves to it, so that face stands for the cover then.
     A merged person that Immich did not delete kept its cover, so no face stands for that.
+    A loose face the run found on the holding person was not sent by it, so it stays in its group as proof.
     """
     payload, results = row.payload, row.results
     owner = {face: person["id"] for person in payload["people"] for face in person["face_ids"]}
@@ -423,7 +424,7 @@ def _after_run(earlier: Earlier, row: state.UndoRow, listed: Collection[str]) ->
         lost,
         tuple(holdings),
         earlier.released | released | set(loose).intersection(listed),
-        still_unsure(earlier.loose_unsure, released, loose),
+        still_unsure(earlier.loose_unsure, released - set(payload["held_faces"]), loose),
         earlier.settled | settled_fields,
         cover_moved,
         anchor_cover,
@@ -718,6 +719,7 @@ def classify(
     A face they restored that is on the anchor again was put back there since, so it is left.
     A face on the anchor that only the order of the sends shows as returned is left too, as `maybe_returned`.
     It may never have moved back, so such a skip keeps the undo open (`state.undo_ended`).
+    A loose face the store no longer holds shows nothing about where it got to, so it is no proof for the others.
     Raises `RunRefused` where the anchor no longer exists.
     """
     earlier = earlier or Earlier()
@@ -818,7 +820,8 @@ def classify(
         for face in earlier.released | loose_unsure
         if face not in on_anchor and ((known := view.faces.get(face)) is None or known.person_id is None)
     }
-    inferred_loose = landed_by_order(earlier.loose_unsure, held | released)
+    unassigned = {face for face in released if face in view.faces}
+    inferred_loose = landed_by_order(earlier.loose_unsure, held | earlier.released | unassigned)
     doubted |= inferred_loose - earlier.released - claimed
     withheld_loose = claimed | earlier.released | inferred_loose
     loose = tuple(
