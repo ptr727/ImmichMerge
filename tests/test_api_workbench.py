@@ -176,8 +176,8 @@ def test_person_faces_default_and_near(tmp_path: Path, corpus: Corpus) -> None:
     assert client.get(f"/api/people/{person}/faces?limit=0").status_code == 422
 
 
-@pytest.mark.parametrize("identity", [0, 2])
-def test_candidates_match_the_engine(tmp_path: Path, corpus: Corpus, identity: int) -> None:
+@pytest.mark.parametrize(("identity", "some_warned"), [(0, False), (2, True)])
+def test_candidates_match_the_engine(tmp_path: Path, corpus: Corpus, identity: int, some_warned: bool) -> None:
     stub = library_stub(corpus)
     client, _ = make_app(tmp_path, stub)
     anchor = corpus.largest_person[identity]
@@ -192,6 +192,8 @@ def test_candidates_match_the_engine(tmp_path: Path, corpus: Corpus, identity: i
     assert body["assignment_generation"] == 0
     assert body["seconds"] >= 0
     assert len(body["candidates"]) == len(expected.candidates) > 0
+    if some_warned:
+        assert any(each["also_close_to"] is not None for each in body["candidates"])
     for row, candidate in zip(body["candidates"], expected.candidates, strict=True):
         assert row == {
             "kind": candidate.kind,

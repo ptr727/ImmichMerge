@@ -4,13 +4,16 @@ from datetime import datetime
 import numpy as np
 import pytest
 import synthetic
+from numpy.typing import NDArray
 
+from immich_merge import candidates as candidates_module
 from immich_merge.candidates import (
     CLOSE_MARGIN,
     Candidate,
     CandidateEngine,
     SearchResult,
     UnknownAnchorError,
+    nearest_faces,
 )
 from immich_merge.face_store import (
     AssetRecord,
@@ -352,14 +355,14 @@ def test_gathered_blocks_stay_within_block_cells(monkeypatch: pytest.MonkeyPatch
     corpus, store = build()
     block_cells = store.dimension * 40
     sizes: list[int] = []
-    original = CandidateEngine._gather  # pyright: ignore[reportPrivateUsage]
+    original = candidates_module._gather  # pyright: ignore[reportPrivateUsage]
 
-    def spy(self: CandidateEngine, rows: np.ndarray) -> np.ndarray:  # type: ignore[type-arg]
-        block = original(self, rows)
+    def spy(embeddings: NDArray[np.float32], rows: NDArray[np.intp]) -> NDArray[np.float32]:
+        block = original(embeddings, rows)
         sizes.append(int(block.size))
         return block
 
-    monkeypatch.setattr(CandidateEngine, "_gather", spy)
+    monkeypatch.setattr(candidates_module, "_gather", spy)
     anchor_id = corpus.largest_person[0]
     for engine in (
         CandidateEngine(store, block_cells=block_cells),
@@ -368,6 +371,20 @@ def test_gathered_blocks_stay_within_block_cells(monkeypatch: pytest.MonkeyPatch
         assert_matches(store, engine.search(anchor_id, 0.5), anchor_id, 0.5)
     assert sizes
     assert max(sizes) <= block_cells
+
+
+def test_skip_ranges_hold_at_every_step_and_block() -> None:
+    """At these sizes the rows go 12 to a held block, 4 to a step, and the targets 12 to a block."""
+    generator = np.random.default_rng(0)
+    embeddings = generator.standard_normal((40, 4)).astype(np.float32)
+    embeddings /= np.linalg.norm(embeddings, axis=1, keepdims=True)
+    person = np.sort(generator.integers(0, 6, 40))
+    rows = np.arange(40, dtype=np.intp)
+    skip = (np.searchsorted(person, person), np.searchsorted(person, person, side="right"))
+    distance, position = nearest_faces(embeddings, rows, rows, skip=skip, block_cells=48, target_block=12)
+    dots = np.where(person[:, None] == person[None, :], -np.inf, embeddings @ embeddings.T)
+    assert position.tolist() == dots.argmax(axis=1).tolist()
+    np.testing.assert_allclose(distance, 1.0 - dots.max(axis=1), atol=1e-6)
 
 
 def test_co_occurrence_counts_photos_not_faces() -> None:

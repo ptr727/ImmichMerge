@@ -60,6 +60,11 @@ def _skip(sims: NDArray[np.float32], first: IndexArray, end: IndexArray) -> None
         sims[top:bottom, left:right] = -np.inf
 
 
+def _gather(embeddings: NDArray[np.float32], rows: IndexArray) -> NDArray[np.float32]:
+    """Copy the embeddings of `rows`. Every large gather goes through here so its size stays bounded."""
+    return embeddings[rows]
+
+
 def nearest_faces(
     embeddings: NDArray[np.float32],
     rows: IndexArray,
@@ -79,13 +84,13 @@ def nearest_faces(
     best = np.full(rows.size, -np.inf, dtype=np.float32)
     position = np.full(rows.size, -1, dtype=np.intp)
     if targets.size and rows.size:
-        width = min(targets.size, target_block)
+        width = min(targets.size, target_block, max(1, block_cells // embeddings.shape[1]))
         step = row_step(block_cells, width, embeddings.shape[1])
         held = step * max(1, block_cells // embeddings.shape[1] // step)
         for low in range(0, rows.size, held):
-            faces = embeddings[rows[low : low + held]]
+            faces = _gather(embeddings, rows[low : low + held])
             for first in range(0, targets.size, width):
-                others = embeddings[targets[first : first + width]].T
+                others = _gather(embeddings, targets[first : first + width]).T
                 for start in range(0, faces.shape[0], step):
                     sims = faces[start : start + step] @ others
                     lines = slice(low + start, low + start + sims.shape[0])
@@ -257,7 +262,8 @@ class CandidateEngine:
     ) -> dict[tuple[Literal["person", "face"], str], Match]:
         """The closest pair of faces for each given person and face, whatever its distance, by kind and id.
 
-        Only their own faces are compared, so the cost follows what is asked and not the library.
+        Only their own faces are compared with the anchor's, so that part of the cost follows what is asked.
+        Finding the nearest other named person also reads every named person's faces.
         One the store does not hold, or that is the anchor's own, is left out, and so is a person with no store face.
         """
         store = self._store
@@ -344,39 +350,19 @@ class CandidateEngine:
         step = self._row_step(count)
         keep = np.empty(candidate_rows.size, dtype=np.bool_)
         for start in range(0, candidate_rows.size, step):
-            block = self._gather(candidate_rows[start : start + step])
+            block = _gather(self._store.embeddings, candidate_rows[start : start + step])
             keep[start : start + step] = (block @ exemplars >= threshold).any(axis=1)
         return candidate_rows[keep]
 
     def _row_step(self, width: int) -> int:
         return row_step(self._block_cells, width, self._store.dimension)
 
-    def _gather(self, rows: IndexArray) -> NDArray[np.float32]:
-        """Copy the embeddings of `rows`. Every large gather goes through here so its size stays bounded."""
-        return self._store.embeddings[rows]
-
     def _nearest(self, rows: IndexArray, anchor_rows: IndexArray) -> tuple[NDArray[np.float32], IndexArray]:
         """Distance from each row to its nearest anchor face, and which anchor face (an index into anchor_rows)."""
-        anchors = self._store.embeddings[anchor_rows]
-        anchor_step = min(anchors.shape[0], self._anchor_block)
-        row_step = self._row_step(anchor_step)
-        best_dot = np.empty(rows.size, dtype=np.float32)
-        best_anchor = np.empty(rows.size, dtype=np.intp)
-        for start in range(0, rows.size, row_step):
-            block = self._gather(rows[start : start + row_step])
-            run_dot = np.full(block.shape[0], -np.inf, dtype=np.float32)
-            run_anchor = np.zeros(block.shape[0], dtype=np.intp)
-            line: IndexArray = np.arange(block.shape[0], dtype=np.intp)
-            for anchor_start in range(0, anchors.shape[0], anchor_step):
-                sims = block @ anchors[anchor_start : anchor_start + anchor_step].T
-                local = sims.argmax(axis=1)
-                top = sims[line, local]
-                better = top > run_dot
-                run_dot[better] = top[better]
-                run_anchor[better] = local[better] + anchor_start
-            best_dot[start : start + row_step] = run_dot
-            best_anchor[start : start + row_step] = run_anchor
-        return np.maximum(0.0, 1.0 - best_dot).astype(np.float32), best_anchor
+        distance, position = nearest_faces(
+            self._store.embeddings, rows, anchor_rows, block_cells=self._block_cells, target_block=self._anchor_block
+        )
+        return distance.astype(np.float32), position
 
     def _rank(
         self, anchor_row: int, anchor_rows: IndexArray, candidate_rows: IndexArray, survivors: IndexArray, cap: float

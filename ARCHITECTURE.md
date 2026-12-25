@@ -741,6 +741,8 @@ The UI shows load progress while the store is not ready.
   Its value is in skipping most of the product at small caps, because a large cap lets nearly every face survive.
 - **Targets:** under 5 s for a 2,000-face anchor and under 20 s for a 36,000-face anchor.
   Results are cached per anchor, cap, and assignment generation until assignments change.
+  The targets are for the synthetic corpus below with its 20 named people.
+  The "Also close to" step below grows with the faces on named people, so where every person is named they are not met.
 - **Measured** on a 64-core Linux host with the large synthetic corpus (348,000 faces, 146,000 people, 512 dimensions), store load 0.5 s.
   Each figure is the range over repeated runs on a host with other load:
 
@@ -780,6 +782,16 @@ The UI shows load progress while the store is not ready.
   With all 146,156 people named, the most it can compare, the rows above added these instead.
   In table order they are 18 to 25 s, about 3 s, about 1 s, and 2 to 3 s.
   `scripts/bench_candidates.py --name-everyone` measures that case.
+  A merge or a dismissal computes `other` again for the chosen items, which reads every named person's faces too.
+  Measured for a dismissal of one item on the same corpus, under heavy other load, with the anchor of 1,934 or 35,030 faces:
+
+  | Dismissed | 20 people named | Everyone named |
+  | --- | --- | --- |
+  | A loose face | 0.1 s | 1.4 to 2 s |
+  | A person of 10 faces | 0.2 to 0.3 s | 1.7 to 3.2 s |
+  | A person of 870 faces | 0.3 to 0.8 s | 4 to 6.5 s |
+
+  These are the whole comparison, the anchor's included.
 - **Co-occurrence** is the number of photos containing both an anchor face and a candidate face.
   One person rarely appears twice in a photo, so a nonzero count is a strong "different person" warning.
 - **In-cap distances** are the best distance of each of the candidate's faces that lies within the cap, ascending and rounded to 4 decimals.
@@ -1599,9 +1611,10 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
 - **Defaults of the chips:** both kinds shown, "Unnamed only" on or off by the preset, "Hidden" on, and a minimum of 1 face.
   Hidden people are included and carry the hidden mark.
   A new anchor or preset starts the chips again from the preset.
-  "Near another person" is off by default and shows only the candidates with `also_close_to`.
-  Its count is those that pass every other filter and the slider, so it is what pressing it shows.
-  The chip is there while that count is above 0 or while it is pressed.
+  "Near others" is off by default and shows only the candidates with `also_close_to`.
+  Its count is those that pass every other filter and the slider, so it is what pressing it shows, and it may be 0.
+  The chip is there where any candidate of the held result is warned, or while it is pressed.
+  So dragging the slider never adds or removes it.
   Sort is Distance by default.
   Distance sort groups cards under 0.05 band headers.
   Matching faces, Known people in photo, Face count, and Date sort give one list with no headers.

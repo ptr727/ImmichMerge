@@ -280,7 +280,7 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
     [data, chipFilters, bounds],
   );
   const visible = useMemo(() => filterCandidates(sorted, { ...chipFilters, maxDistance: sliderValue }), [sorted, chipFilters, sliderValue]);
-  // Every other filter has passed these, so the chip's count is what pressing it shows.
+  const anyClose = useMemo(() => data?.candidates.some((candidate) => candidate.also_close_to !== null) ?? false, [data]);
   const closeCount = useMemo(() => visible.filter((candidate) => candidate.also_close_to !== null).length, [visible]);
 
   const { size: cardSize } = DENSITIES[density];
@@ -671,9 +671,9 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
           <Chip pressed={includeHidden} onClick={() => setIncludeHidden((previous) => !previous)} title="Include the candidates hidden in Immich. This filters the view only.">
             Hidden
           </Chip>
-          {(closeCount > 0 || closeOnly) && (
+          {(anyClose || closeOnly) && (
             <Chip pressed={closeOnly} onClick={() => setCloseOnly((previous) => !previous)} title="Show only the candidates that are also close to another named person. This filters the view only.">
-              {`${formatCount(closeCount)} near another person`}
+              {`${formatCount(closeCount)} near others`}
             </Chip>
           )}
           <span className="inline-flex items-center gap-1" role="group" aria-label="Dismissed candidates">

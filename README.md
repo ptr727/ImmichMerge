@@ -554,6 +554,8 @@ So is each answer on the Duplicates page, and each change of it.
 Each record of a turn holds what was proposed at the time and the photo's edits.
 It identifies the photo by its Immich id, its file's SHA-1, and its EXIF orientation and size.
 Each record of a merge or a "not the same person" holds the two closest faces, how far apart they are, and their photos in the same way.
+It also holds the nearest other named person's id, that person's nearest face with its photo in the same way, and the distance.
+Those are stored whether or not a warning showed.
 It also holds the face model where an admin key is set, and the distance cap the page had found them at.
 Each record of a duplicate answer holds both photos' ids, SHA-1s, and sizes, and what the tool made of the pair.
 It also says whether you had been shown that before you answered.

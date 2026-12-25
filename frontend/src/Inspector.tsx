@@ -140,7 +140,6 @@ export function SourcePhoto({ assetId, faceId, anchorId, tagAnchor, faces, faile
   );
 }
 
-// The other person's matched face sits beside the text, so the two can be compared by eye.
 function AlsoClose({ other, anchorDistance }: { other: AlsoCloseTo; anchorDistance: number }) {
   const theirs = other.distance.toFixed(2);
   const ours = anchorDistance.toFixed(2);

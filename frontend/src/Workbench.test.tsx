@@ -952,14 +952,13 @@ describe("Stored dismissals", () => {
 
 describe("the close-to-another chip", () => {
   const sam = { person_id: "sam", name: "Sam", is_hidden: false, distance: 0.23, face_id: "sam-face" };
-  // The second and third cards are warned, at 0.215 and 0.22.
   function warned(anchorId: string): CandidatesResponse {
     const found = result(anchorId, ["c0", "c1", "c2"]);
     found.candidates = found.candidates.map((each, index) => (index === 0 ? each : { ...each, also_close_to: sam }));
     return found;
   }
   const people = { "anchor-a": personOf("anchor-a", "Person A"), "anchor-b": personOf("anchor-b", "Person B") };
-  const chip = () => screen.queryByRole("button", { name: /near another person$/ });
+  const chip = () => screen.queryByRole("button", { name: /near others$/ });
   const count = () => screen.getByTestId("candidate-count").textContent;
 
   beforeEach(() => {
@@ -979,21 +978,28 @@ describe("the close-to-another chip", () => {
     expect(chip()).toBeNull();
   });
 
+  it("stays, counting 0, when the slider is below every warned card", async () => {
+    await open(warned("anchor-a"));
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "0.2" } });
+    expect(count()).toBe("0 candidates");
+    expect(chip()?.textContent).toBe("0 near others");
+    expect(chip()?.getAttribute("aria-pressed")).toBe("false");
+  });
+
   it("counts what pressing it shows, keeps the other filters, and leaves a hidden selection out of view", async () => {
     await open(warned("anchor-a"));
-    expect(chip()?.textContent).toBe("2 near another person");
+    expect(chip()?.textContent).toBe("2 near others");
     press("ArrowRight", true);
     expect(screen.getByTestId("selected-count").textContent).toBe("1 selected");
 
     fireEvent.click(chip() as HTMLElement);
     expect(count()).toBe("2 candidates");
     expect(chip()?.getAttribute("aria-pressed")).toBe("true");
-    expect(chip()?.textContent).toBe("2 near another person");
+    expect(chip()?.textContent).toBe("2 near others");
     press("Escape");
 
     fireEvent.change(screen.getByRole("spinbutton", { name: "Min faces" }), { target: { value: "3" } });
-    // It stays while pressed, so it can be released, though nothing passes the other filters.
-    expect(chip()?.textContent).toBe("0 near another person");
+    expect(chip()?.textContent).toBe("0 near others");
     fireEvent.change(screen.getByRole("spinbutton", { name: "Min faces" }), { target: { value: "1" } });
     fireEvent.click(chip() as HTMLElement);
     expect(count()).toBe("3 candidates");

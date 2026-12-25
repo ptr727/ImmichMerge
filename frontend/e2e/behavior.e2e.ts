@@ -352,7 +352,7 @@ test("a candidate also close to another named person is marked, explained, and f
   expect(anchor).not.toBe("");
   await openWorkbench(page, BASE, anchor);
   await setSlider(page, 1);
-  const chip = page.getByRole("button", { name: /near another person$/ });
+  const chip = page.getByRole("button", { name: /near others$/ });
   await chip.click();
   await expect(chip).toHaveAttribute("aria-pressed", "true");
   const shown = Number(/\d+/.exec((await chip.textContent()) ?? "")?.[0]);

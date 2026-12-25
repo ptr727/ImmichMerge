@@ -44,7 +44,6 @@ export const WarnIcon = ({ className }: IconProps) => (
   </Svg>
 );
 
-// Two overlapping heads read as "may be someone else", apart from the warning triangle.
 export const CloseToOtherIcon = ({ className }: IconProps) => (
   <Svg className={className}>
     <circle cx="6" cy="5.5" r="2.5" />
