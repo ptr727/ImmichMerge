@@ -1326,6 +1326,10 @@ An apply takes only turns that are stored as accepted (section 14), so a script 
   `person.create` recreates a person, `person.update` sets its fields and feature face, and `face.update` moves its faces back.
   `person.delete` deletes the holding person that returns loose faces to unassigned.
   A key lacking any of the four is refused with 403 naming it, before anything is journaled.
+- **Main key permissions for a face move and its undo:**
+  `face.update` moves the faces, and moves them back.
+  A move to a new person needs `person.create` too.
+  A live undo with a cover picture to put back needs `person.update` too, and is refused without it.
 - **Main key permissions for the Orientation tab:**
   `asset.edit.get` reads an asset's edits, and `asset.edit.create` writes them.
   `asset.edit.delete` removes an asset's only edit, which a turn back to 0 or an undo can need.
@@ -1951,8 +1955,10 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
    A banner above the grid then states the result ("Merged 37 people and 12 faces into the anchor", "Simulated: ...", or "Merge stopped: 50 of 120 people merged"), with "View report" and a dismiss button.
    A completed or simulated result names the anchor the run recorded, even when a reattached run ends while another anchor is open.
    A partial, failed, stopped, or interrupted outcome uses the attention style, and the banner stays until it is dismissed or the anchor changes.
-   The Status page lists the ten newest runs, merges and undo runs together, with time, anchor, mode, outcome, and counts.
-   It reads `GET /api/merges?limit=10` and the same with `kind=merge_undo`, and a click opens that report read-only.
+   The Status page lists the ten newest runs, merges, face moves, and the undos of both together.
+   Each shows its time, anchor or the two ends of a move, mode, outcome, and counts.
+   It reads `GET /api/merges?limit=10` and the same with `kind=merge_undo`, `kind=face_move`, and `kind=face_move_undo`.
+   A click opens that report read-only.
    A merge's report offers its undo (Undo Flow).
    The journal records the outcome, which is the first rule that applies:
 
@@ -3983,7 +3989,7 @@ The items are built from the `/api/status` reads plus the admin config.
 | `asset.download` (full resolution on zoom) | Duplicates, people | None |
 | `asset.read` (smart search) | Orientation | None |
 | `person.merge` | People | People |
-| `face.update` (loose faces, and undo) | People | None, since a merge of people works without it |
+| `face.update` (loose faces, face moves, and undo) | People | None, since a merge of people works without it |
 | `person.create`, `person.update`, `face.update`, `person.delete` (undo) | People | None |
 | `asset.edit.get`, `asset.edit.create`, `asset.edit.delete` | Orientation | Orientation |
 | `job.create` | Orientation | None |
