@@ -291,6 +291,13 @@ describe("hidden focus", () => {
     expect(nearestVisible(sorted, [], "b")).toBe(-1);
   });
 
+  it("passes over a card the old order does not list, unless it lists none of them", () => {
+    const order = [{ id: "a" }, { id: "b" }, { id: "c" }];
+    expect(nearestVisible(order, [{ id: "c" }, { id: "n" }], "a")).toBe(0);
+    expect(nearestVisible(order, [{ id: "n" }, { id: "c" }], "a")).toBe(1);
+    expect(nearestVisible(order, [{ id: "n" }, { id: "m" }], "b")).toBe(0);
+  });
+
   it("finds the default inspector card without looking at the slider", () => {
     expect(firstMatching(sorted, open)?.id).toBe("a");
     expect(firstMatching(sorted, { ...open, minFaces: 9 })).toBeNull();
