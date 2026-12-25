@@ -1,4 +1,4 @@
-import { formatCount, grants, plural, type Tone } from "./merge";
+import { formatCount, grants, keyUnknown, plural, unknownKeyBlock, untestedReason, type Tone } from "./merge";
 import type { ActiveRun, FaceMoveReason, FaceMoveRun, FaceMoveUndoRun, MoveWriteKind, OutlierFace, OutlierOrder, OtherPerson, RestoreStatus, Status } from "./types";
 
 export const OUTLIER_PAGE = 500;
@@ -63,18 +63,14 @@ const BLOCK_REMEDY = "Turn dry run on in Settings, This tool, to simulate.";
 // A key that lacks a permission does not downgrade a move to a dry run, as it does a merge.
 export function moveMode(status: Status, newPerson: boolean): MoveModeInfo {
   if (status.settings.dry_run) return { dryRun: true, blocked: null };
-  const { permissions } = status.key;
-  if (permissions === null) return { dryRun: false, blocked: `The API key's permissions could not be read, so whether it can move faces is unknown. ${BLOCK_REMEDY}` };
-  const missing = ["face.update", ...(newPerson ? ["person.create"] : [])].filter((name) => !grants(permissions, name));
+  const needed = ["face.update", ...(newPerson ? ["person.create"] : [])];
+  if (keyUnknown(status)) return { dryRun: false, blocked: unknownKeyBlock(status, needed.join(" and "), "moving faces is off") };
+  const missing = needed.filter((name) => !grants(status.key.permissions, name));
   if (missing.length > 0) return { dryRun: false, blocked: `The API key lacks ${missing.join(", ")}, which moving faces needs. ${BLOCK_REMEDY}` };
   const check = status.version_check;
   if (check.merge_allowed) return { dryRun: false, blocked: null };
-  const version = status.immich.version;
-  const subject = version === null ? "The Immich version could not be read, so it cannot be checked against" : `Immich ${version} is outside`;
-  return {
-    dryRun: false,
-    blocked: `${subject} the range this release was tested on (${check.tested_lowest} to ${check.tested_highest}), so writes to Immich are off. Set IMMICHMERGE_ALLOW_UNTESTED_VERSION=true to write anyway. ${BLOCK_REMEDY}`,
-  };
+  const remedy = "Turn dry run on in Settings, This tool, to simulate, or set IMMICHMERGE_ALLOW_UNTESTED_VERSION=true to write anyway.";
+  return { dryRun: false, blocked: untestedReason(status.immich.version, check, "writes to Immich are off", remedy) };
 }
 
 const MOVE_REASONS: Record<FaceMoveReason, string> = {
@@ -92,7 +88,7 @@ const MOVE_REASONS: Record<FaceMoveReason, string> = {
 
 const UNDO_REASONS: Record<FaceMoveReason, string> = {
   gone: "No longer exists in Immich",
-  moved_since: "Is not where the move put it, or may have been put back by hand, so it was left. A move takes it back.",
+  moved_since: "Is not where the move put it, or may have been put back by hand, so it was left. Use Move to... to move it back.",
   unverifiable: "Could not be checked in Immich, so it was left alone",
   stopped: "Not reached, the undo was stopped",
   anchor_gone: "Not sent, the person it came from no longer exists",
@@ -135,10 +131,6 @@ export const isMoveResumable = (run: FaceMoveRun): boolean => isMoveUndoable(run
 
 export const isFaceRun = (run: ActiveRun): run is FaceMoveRun | FaceMoveUndoRun => run.kind === MOVE_KIND || run.kind === MOVE_UNDO_KIND;
 
-export function untakenFaces(run: FaceMoveRun): string[] {
-  return [...run.failed.filter((item) => item.kind === "face"), ...run.not_attempted, ...run.unsent].map((item) => item.id);
-}
-
 const MOVE_HEADLINES: Record<string, string> = {
   completed: "Move completed",
   simulated: "Simulated move completed",
@@ -157,7 +149,12 @@ const UNDO_HEADLINES: Record<string, string> = {
   interrupted: "Undo was interrupted before it finished",
 };
 
+// An undo that returned every face and failed only to put the cover picture back.
+export const onlyCoverFailed = (run: FaceMoveRun | FaceMoveUndoRun): boolean =>
+  run.kind === MOVE_UNDO_KIND && run.cover === "failed" && run.remaining === 0 && run.not_attempted.length === 0 && run.failed.every((item) => item.kind === "feature_face");
+
 export function faceRunHeadline(run: FaceMoveRun | FaceMoveUndoRun): string {
+  if (onlyCoverFailed(run) && run.outcome === "partial") return "Undo moved every face back, but the cover picture could not be put back";
   const text = (run.kind === MOVE_KIND ? MOVE_HEADLINES : UNDO_HEADLINES)[run.outcome ?? "failed"] ?? "The run ended";
   return run.mode === "dry_run" && !text.startsWith("Simulated") ? `Simulated: ${text.toLowerCase()}` : text;
 }

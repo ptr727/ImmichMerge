@@ -1,16 +1,15 @@
 import { useCallback, useRef, useState } from "react";
 import { ApiError, messageOf, postJson } from "./api";
-import { FaceRunProgress, Headline, RunError, useRunName, WriteList } from "./faceRunParts";
+import { FaceRunProgress, Headline, RunError, RunName, useRunName, WriteList } from "./faceRunParts";
 import { formatCount, plural } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
-import { coverText, moveReason } from "./moves";
+import { coverText, moveReason, onlyCoverFailed } from "./moves";
 import type { FaceMoveRun, FaceMoveUndoRun } from "./types";
 
 function Confirm({ move, onStarted, onCancel }: { move: FaceMoveRun; onStarted: (run: FaceMoveUndoRun) => void; onCancel: () => void }) {
   const [sending, setSending] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const from = useRunName(move.person_id, move.person);
-  const to = useRunName(move.target_id ?? "", move.target);
   const resuming = move.unfinished_undo_id !== null;
   const took = new Set([...move.moved, ...move.in_flight, ...move.failed].filter((item) => item.kind === "face").map((item) => item.id)).size;
   const send = () => {
@@ -44,11 +43,12 @@ function Confirm({ move, onStarted, onCancel }: { move: FaceMoveRun; onStarted: 
     >
       <p data-testid="move-undo-summary">
         {resuming
-          ? `Undo run ${move.unfinished_undo_id} did not finish. Resuming moves what is left back to ${from} from ${to}.`
-          : `Undoing moves up to ${plural(took, "face", "faces")} back to ${from} from ${to}.`}
+          ? `Undo run ${move.unfinished_undo_id} did not finish. Resuming moves what is left back to `
+          : `Undoing moves up to ${plural(took, "face", "faces")} back to `}
+        <RunName id={move.person_id} recorded={move.person} /> from <RunName id={move.target_id ?? ""} recorded={move.target} />.
       </p>
       <ul className="list-disc space-y-1 pl-5 text-muted">
-        <li>A face that was moved since, or that cannot be checked, is left where it is. A later move takes it back.</li>
+        <li>A face that was moved since, or that cannot be checked, is left where it is. Use Move to... to move it back.</li>
         <li>Where the move took the face that was {from}&apos;s cover picture, the cover is put back if nothing changed it since.</li>
         {move.target_created && <li>The person the move created is not deleted. Where this leaves it with no face, Immich removes it at night.</li>}
         <li>An undo that stops or fails can be run again, and does what is left.</li>
@@ -63,7 +63,6 @@ function Confirm({ move, onStarted, onCancel }: { move: FaceMoveRun; onStarted: 
 }
 
 function Report({ run, onClose }: { run: FaceMoveUndoRun; onClose: () => void }) {
-  const from = useRunName(run.person_id);
   const to = useRunName(run.target_id);
   const rows = (items: readonly { id: string }[], detail: string | null) => items.map((item) => ({ id: item.id, kind: "face" as const, detail }));
   const skipped = run.skipped.map((item) => ({ id: item.id, kind: item.kind, detail: moveReason(item.reason, true) }));
@@ -82,7 +81,7 @@ function Report({ run, onClose }: { run: FaceMoveUndoRun; onClose: () => void })
     >
       <Headline run={run} />
       <p className="text-xs text-muted">
-        Undo of move {run.move_id}, back to {from} from {to}, started {new Date(run.started_at).toLocaleString()}
+        Undo of move {run.move_id}, back to <RunName id={run.person_id} /> from <RunName id={run.target_id} />, started {new Date(run.started_at).toLocaleString()}
         {run.mode === "dry_run" && ", dry run, nothing was sent to Immich"}
       </p>
       <RunError run={run} />
@@ -92,9 +91,17 @@ function Report({ run, onClose }: { run: FaceMoveUndoRun; onClose: () => void })
       <WriteList title="Not attempted" rows={notAttempted} testId="undo-not-attempted" />
       {inFlight.length > 0 && <WriteList title={run.mode === "dry_run" ? "In flight when interrupted" : "May have moved"} rows={inFlight} testId="undo-in-flight" />}
       {run.unsent.length > 0 && <WriteList title="Not sent to Immich" rows={rows(run.unsent, null)} testId="undo-unsent" />}
-      <p className="text-xs text-muted" data-testid="undo-cover">
-        {coverText(run.cover)}
-      </p>
+      {/* A simulation answers that the cover needed no change, whatever a live undo would do. */}
+      {run.mode !== "dry_run" && (
+        <p className="text-xs text-muted" data-testid="undo-cover">
+          {coverText(run.cover)}
+        </p>
+      )}
+      {onlyCoverFailed(run) && (
+        <p data-testid="undo-cover-retry" className="rounded bg-warn-bg px-3 py-2 text-warn-fg">
+          The undo can be run again to put the cover picture back, from the move&apos;s report or from Recent merges and moves on the Status page.
+        </p>
+      )}
       {run.mode !== "dry_run" && run.remaining > 0 && (
         <p data-testid="undo-remaining" className="rounded bg-warn-bg px-3 py-2 text-warn-fg">
           {plural(run.remaining, "face the move took is", "faces the move took are")} not back. The undo can be run again, from the move&apos;s report or from Recent merges and moves on the
@@ -102,12 +109,12 @@ function Report({ run, onClose }: { run: FaceMoveUndoRun; onClose: () => void })
         </p>
       )}
       {run.target_emptied && (
-        <p data-testid="undo-emptied" className="rounded bg-warn-bg px-3 py-2 text-warn-fg">
+        <p data-testid="undo-emptied" className="rounded bg-warn-bg px-3 py-2 text-warn-fg first-letter:uppercase">
           {to} now has no face, and Immich removes such a person at night.
         </p>
       )}
       <p className="text-xs text-muted">
-        Journal entry {run.journal_id}, {formatCount(run.done.faces_returned)} of {plural(run.totals.faces, "face", "faces")} moved back
+        Run {run.journal_id}, {formatCount(run.done.faces_returned)} of {plural(run.totals.faces, "face", "faces")} moved back
       </p>
     </Modal>
   );
@@ -119,16 +126,18 @@ interface Props {
   initialRun: FaceMoveUndoRun | null;
   // The undo started inside this dialog, else null.
   onClose: (undoId: number | null) => void;
+  onStarted?: (undo: FaceMoveUndoRun) => void;
 }
 
-export default function MoveUndoDialog({ move, initialRun, onClose }: Props) {
+export default function MoveUndoDialog({ move, initialRun, onClose, onStarted }: Props) {
   const [run, setRun] = useState<FaceMoveUndoRun | null>(initialRun);
   const started = useRef<number | null>(null);
   const onState = useCallback((next: FaceMoveUndoRun) => setRun(next), []);
   const begun = useCallback((next: FaceMoveUndoRun) => {
     started.current = next.journal_id;
+    onStarted?.(next);
     setRun(next);
-  }, []);
+  }, [onStarted]);
   const finish = () => onClose(started.current);
   if (run === null) return move === null ? null : <Confirm move={move} onStarted={begun} onCancel={finish} />;
   if (run.state === "running") return <FaceRunProgress run={run} onState={onState} />;

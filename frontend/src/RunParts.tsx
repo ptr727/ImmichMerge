@@ -1,11 +1,51 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useState, type ReactNode } from "react";
-import { messageOf, postJson } from "./api";
+import { faceUrl, messageOf, postJson } from "./api";
 import { useMergePolling } from "./hooks";
+import { CheckIcon, DismissIcon, WarnIcon } from "./icons";
 import { formatCount } from "./merge";
 import Modal, { buttonClass } from "./Modal";
 
 export const ROW_HEIGHT = 44;
+
+export function Thumbnail({ face }: { face: string | null }) {
+  const [broken, setBroken] = useState(false);
+  // A face that no longer exists answers 404, and the placeholder stands in for the broken image.
+  if (face === null || broken) return <span className="h-8 w-8 shrink-0 rounded bg-raised ring-1 ring-line" aria-hidden="true" data-testid="report-placeholder" />;
+  return <img src={faceUrl(face, 160)} alt="" width={32} height={32} onError={() => setBroken(true)} className="h-8 w-8 shrink-0 rounded object-cover ring-1 ring-line" />;
+}
+
+interface BannerProps {
+  good: boolean;
+  testId: string;
+  runAnchor?: string;
+  reportTitle: string;
+  onReport: () => void;
+  onDismiss: () => void;
+  children: ReactNode;
+}
+
+// The line above the grid after a run.
+export function RunBanner({ good, testId, runAnchor, reportTitle, onReport, onDismiss, children }: BannerProps) {
+  return (
+    <div
+      role="status"
+      data-testid={testId}
+      data-run-anchor={runAnchor}
+      data-tone={good ? "good" : "attention"}
+      className={`flex items-center gap-3 border-b border-line px-3 py-2 text-sm ${good ? "bg-ok-bg text-ok-fg" : "bg-warn-bg text-warn-fg"}`}
+    >
+      {good ? <CheckIcon className="h-4 w-4 shrink-0" /> : <WarnIcon className="h-4 w-4 shrink-0" />}
+      <span className="min-w-0 flex-1 font-medium">{children}</span>
+      <button type="button" onClick={onReport} title={reportTitle} className={buttonClass}>
+        View report
+      </button>
+      <button type="button" onClick={onDismiss} aria-label="Dismiss" title="Hide this line" className={`${buttonClass} flex items-center px-2`}>
+        <DismissIcon />
+      </button>
+    </div>
+  );
+}
 
 interface ProgressProps<T extends { state: string; run_id: string }> {
   run: T;

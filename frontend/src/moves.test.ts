@@ -13,7 +13,6 @@ import {
   outliersUrl,
   ownSentence,
   suggestions,
-  untakenFaces,
 } from "./moves";
 import { groupsStatus } from "./testStubs";
 import type { FaceMoveReason, FaceMoveRun, OtherPerson, OutlierFace, RestoreStatus, Status } from "./types";
@@ -104,12 +103,16 @@ describe("what a move may do", () => {
     expect(moveMode(status({ permissions: null }, true), true)).toEqual({ dryRun: true, blocked: null });
   });
 
-  it("is refused, and never downgraded, in the words the API answers with", () => {
+  it("is refused, and never downgraded, naming what is missing", () => {
     const remedy = " Turn dry run on in Settings, This tool, to simulate.";
     expect(moveMode(status({ permissions: ["person.read"] }), false).blocked).toBe(`The API key lacks face.update, which moving faces needs.${remedy}`);
     expect(moveMode(status({ permissions: ["face.update"] }), true).blocked).toBe(`The API key lacks person.create, which moving faces needs.${remedy}`);
     expect(moveMode(status({ permissions: [] }), true).blocked).toBe(`The API key lacks face.update, person.create, which moving faces needs.${remedy}`);
-    expect(moveMode(status({ permissions: null }), false).blocked).toBe(`The API key's permissions could not be read, so whether it can move faces is unknown.${remedy}`);
+    expect(moveMode(status({ permissions: null }), false).blocked).toBe(
+      "The API key's permissions could not be read, so whether it holds face.update is unknown, so moving faces is off until that is resolved. Turn dry run on in Settings, This tool, to simulate meanwhile.",
+    );
+    const none = status({ permissions: null });
+    expect(moveMode({ ...none, key: { ...none.key, present: false } }, true).blocked).toContain("No API key is set (set IMMICH_API_KEY or IMMICH_API_KEY_FILE), so moving faces is off");
     expect(moveMode(status({ permissions: full }), true)).toEqual({ dryRun: false, blocked: null });
   });
 
@@ -121,7 +124,7 @@ describe("what a move may do", () => {
       version_check: { ...base.version_check, tested_lowest: "4.0.0", tested_highest: "4.0.0", merge_allowed: false },
     };
     expect(moveMode(untested, false).blocked).toBe(
-      "Immich 9.0.0 is outside the range this release was tested on (4.0.0 to 4.0.0), so writes to Immich are off. Set IMMICHMERGE_ALLOW_UNTESTED_VERSION=true to write anyway. Turn dry run on in Settings, This tool, to simulate.",
+      "Immich 9.0.0 is outside the range this release was tested on (4.0.0 to 4.0.0), so writes to Immich are off. Turn dry run on in Settings, This tool, to simulate, or set IMMICHMERGE_ALLOW_UNTESTED_VERSION=true to write anyway.",
     );
   });
 });
@@ -150,10 +153,6 @@ describe("what a finished move leaves", () => {
     started_at: "2026-01-01T00:00:00+00:00",
     finished_at: "2026-01-01T00:01:00+00:00",
   };
-
-  it("keeps the faces it did not take", () => {
-    expect(untakenFaces(run)).toEqual(["b", "c", "d"]);
-  });
 
   it("offers an undo for what it took, or may have taken, and a resume for one left unfinished", () => {
     expect(isMoveUndoable(run)).toBe(true);

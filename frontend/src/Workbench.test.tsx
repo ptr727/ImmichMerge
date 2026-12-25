@@ -293,6 +293,24 @@ describe("AnchorView", () => {
     expect(merges[0]).toEqual({ anchor_id: "anchor-a", person_ids: ["c0"], face_ids: [], found_by: FOUND_BY });
   });
 
+  it("keeps a run started in the confirmation across a switch to the faces view and back", async () => {
+    const { merges } = await mismatch({ mergeAnswer: { code: 202, body: run("anchor-a", "running", ["c0"]) }, polled: run("anchor-a", "running", ["c0"]) });
+    press("m");
+    fireEvent.click(await screen.findByRole("button", { name: "Merge 1 person" }));
+    await waitFor(() => expect(merges).toHaveLength(1));
+    await act(async () => undefined);
+    const view = (next: "faces" | "candidates") =>
+      act(async () => {
+        window.history.pushState(null, "", workbenchHash("anchor-b", "unknown", next));
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+    await view("faces");
+    expect(screen.queryByTestId("merge-dialog")).toBeNull();
+    await view("candidates");
+    expect(screen.queryByTestId("merge-anchor")).toBeNull();
+    expect(screen.getByTestId("merge-dialog")).toBeTruthy();
+  });
+
   it("keeps the confirmation's anchor and candidates when the loading anchor's result arrives behind it", async () => {
     const later = deferred<CandidatesResponse>();
     const { merges } = await mismatch({ later: { "anchor-b": later.promise } });

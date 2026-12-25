@@ -5,25 +5,26 @@ import { DENSITIES, type Density } from "./CandidateGrid";
 import { Chip, chip } from "./controls";
 import FaceGrid from "./FaceGrid";
 import FaceInspector from "./FaceInspector";
-import { useRunName } from "./faceRunParts";
+import { MoveTarget, RunName } from "./faceRunParts";
+import type { FacesStore, OpenRun } from "./facesSession";
+import { cardKey, helpKey, lightboxKey, movedCursor, useDwell, useLightboxSteps, useReveal, type Cursor, type FocusOptions } from "./cardMechanics";
 import { CardSizeControl, InspectorPanel, InspectorToggle } from "./gridControls";
 import { clearJsonCache, useCurrentRunPolling, useMergePolling, usePerson, useSize, type RefreshResult } from "./hooks";
-import { CheckIcon, DismissIcon, WarnIcon } from "./icons";
 import { PhotoViewer } from "./Lightbox";
-import { applyRange, columnsFor, moveFocus, stretchedSize, toggled, withIds, withoutIds, type MoveKey, type Row } from "./logic";
+import { columnsFor, stretchedSize, withIds, withoutIds, type Row } from "./logic";
 import { activeRunName, formatCount, isHeldRun, plural } from "./merge";
-import { buttonClass } from "./Modal";
 import MoveDialog, { type MoveRequest } from "./MoveDialog";
-import { CONFIRM_CHUNK, faceRunCounts, faceRunHeadline, faceRunTone, MOVE_KIND, MOVE_MAX, MOVE_UNDO_KIND, OUTLIER_MAX, OUTLIER_PAGE, otherDistance, outliersUrl, untakenFaces } from "./moves";
+import { CONFIRM_CHUNK, faceRunCounts, faceRunHeadline, faceRunTone, MOVE_KIND, MOVE_MAX, MOVE_UNDO_KIND, OUTLIER_MAX, OUTLIER_PAGE, otherDistance, outliersUrl } from "./moves";
 import MoveUndoDialog from "./MoveUndoDialog";
+import { RunBanner } from "./RunParts";
 import PersonIdentity, { ViewSwitch } from "./PersonIdentity";
 import type { WorkbenchView } from "./people";
 import ShortcutHelp from "./ShortcutHelp";
 import type { ActiveRun, FaceMoveRun, FaceMoveUndoRun, OutlierFace, OutlierOrder, Status } from "./types";
 import { useOutliers } from "./useOutliers";
-import { GAP, PAD, type Reveal } from "./VirtualGrid";
+import { GAP, PAD } from "./VirtualGrid";
 
-const HOVER_DWELL_MS = 300;
+const NONE: ReadonlySet<string> = new Set();
 
 // What outlives this view, across a switch of view and the store reload after a move.
 export interface FacesKept {
@@ -32,44 +33,32 @@ export interface FacesKept {
   showConfirmed: boolean;
   limit: number;
   selected: ReadonlySet<string>;
+  focusId: string | null;
+  last: OutlierFace | null;
+  // The faces as they were ranked while the focused one was among them.
+  ranked: readonly OutlierFace[];
   banner: FaceMoveRun | null;
-}
-
-// A confirmation that the grid shows ahead of the server's answer.
-interface Override {
-  value: boolean;
-  // The last request sent when the server took it, after which an answer holds it, else null.
-  storedAt: number | null;
 }
 
 type Dialog = { kind: "move"; request: MoveRequest } | { kind: "run"; run: FaceMoveRun; readOnly: boolean } | { kind: "undo"; run: FaceMoveUndoRun };
 
-interface Selection {
-  selected: ReadonlySet<string>;
-  focusId: string | null;
-  last: OutlierFace | null;
-  rangeId: string | null;
-  rangeBase: ReadonlySet<string> | null;
+// The dialog of a run that was still open when the view was left.
+function reopened(open: OpenRun | undefined): Dialog | null {
+  if (open?.undo) return { kind: "undo", run: open.undo };
+  return open?.move ? { kind: "run", run: open.move, readOnly: false } : null;
+}
+
+function bannerHeadline(run: FaceMoveRun): string {
+  if (run.undo_run_id !== null) return "Move undone";
+  return run.unfinished_undo_id !== null ? "Move partly undone" : faceRunHeadline(run);
 }
 
 function MoveBanner({ run, onReport, onDismiss }: { run: FaceMoveRun; onReport: () => void; onDismiss: () => void }) {
-  const from = useRunName(run.person_id, run.person);
-  const readTo = useRunName(run.target_id ?? "", run.target);
-  const to = run.new_person ? `a new person, ${run.new_person.name || "Unnamed"}` : readTo;
-  const good = faceRunTone(run) === "good";
+  const good = run.undo_run_id !== null || (run.unfinished_undo_id === null && faceRunTone(run) === "good");
   return (
-    <div role="status" data-testid="move-banner" className={`flex items-center gap-3 border-b border-line px-3 py-2 text-sm ${good ? "bg-ok-bg text-ok-fg" : "bg-warn-bg text-warn-fg"}`}>
-      {good ? <CheckIcon className="h-4 w-4 shrink-0" /> : <WarnIcon className="h-4 w-4 shrink-0" />}
-      <span className="min-w-0 flex-1 font-medium">
-        {faceRunHeadline(run)}: {faceRunCounts(run)} from {from} to {to}
-      </span>
-      <button type="button" onClick={onReport} title="Open the report of this move. Nothing is sent to Immich by opening it." className={buttonClass}>
-        View report
-      </button>
-      <button type="button" onClick={onDismiss} aria-label="Dismiss" title="Hide this line" className={`${buttonClass} flex items-center px-2`}>
-        <DismissIcon />
-      </button>
-    </div>
+    <RunBanner good={good} testId="move-banner" reportTitle="Open the report of this move. Nothing is sent to Immich by opening it." onReport={onReport} onDismiss={onDismiss}>
+      {bannerHeadline(run)}: {faceRunCounts(run)} from <RunName id={run.person_id} recorded={run.person} /> to <MoveTarget run={run} />
+    </RunBanner>
   );
 }
 
@@ -85,27 +74,34 @@ interface Props {
   recheck: () => void;
   kept: FacesKept | null;
   onKeep: (kept: FacesKept) => void;
+  store: FacesStore;
 }
 
-export default function FacesView({ status, personId, onView, onChangePerson, onOpenPerson, onMoved, refresh, recheck, kept, onKeep }: Props) {
+export default function FacesView({ status, personId, onView, onChangePerson, onOpenPerson, onMoved, refresh, recheck, kept, onKeep, store }: Props) {
   const [restored] = useState(() => (kept?.personId === personId ? kept : null));
   const [order, setOrder] = useState<OutlierOrder>(restored?.order ?? "unlike");
   const [showConfirmed, setShowConfirmed] = useState(restored?.showConfirmed ?? false);
   const [limit, setLimit] = useState(restored?.limit ?? OUTLIER_PAGE);
   const [banner, setBanner] = useState<FaceMoveRun | null>(restored?.banner ?? null);
-  const [sel, setSel] = useState<Selection>(() => ({ selected: restored?.selected ?? new Set(), focusId: null, last: null, rangeId: null, rangeBase: null }));
-  const [overrides, setOverrides] = useState<ReadonlyMap<string, Override>>(new Map());
+  const { session, overrides, setOverrides, refusal, setRefusal } = store;
+  const [sel, setSel] = useState<Cursor<OutlierFace>>(() => ({
+    selected: new Set([...(restored?.selected ?? []), ...session.owedTo(personId)]),
+    focusId: restored?.focusId ?? null,
+    last: restored?.last ?? null,
+    rangeId: null,
+    rangeBase: null,
+  }));
   const [density, setDensity] = useState<Density>("medium");
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [fraction, setFraction] = useState(0.35);
   const [hover, setHover] = useState<OutlierFace | null>(null);
   const [lightbox, setLightbox] = useState<{ zoomed: boolean } | null>(null);
   const [help, setHelp] = useState(false);
-  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [dialog, setDialog] = useState<Dialog | null>(() => reopened(session.runs.get(personId)));
   const [problem, setProblem] = useState<string | null>(null);
-  const [reveal, setReveal] = useState<Reveal | null>(null);
+  const { reveal, doReveal } = useReveal();
   const [gridEl, setGridEl] = useState<HTMLDivElement | null>(null);
-  useEffect(() => onKeep({ personId, order, showConfirmed, limit, selected: sel.selected, banner }), [personId, order, showConfirmed, limit, sel.selected, banner, onKeep]);
+  const ranked = useRef<readonly OutlierFace[]>(restored?.ranked ?? []);
 
   const person = usePerson(personId);
   const name = person === null ? "this person" : person.name || "this person";
@@ -142,7 +138,8 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
   );
 
   const found = sel.focusId === null ? -1 : visible.findIndex((face) => face.id === sel.focusId);
-  const focusIndex = found >= 0 ? found : visible.length > 0 ? 0 : -1;
+  // A focused face that left the grid leaves no focus, so no key acts on a face that nobody focused.
+  const focusIndex = sel.focusId !== null ? found : visible.length > 0 ? 0 : -1;
   const focused = focusIndex >= 0 ? visible[focusIndex] : null;
   const inspected = (hover && visible.find((face) => face.id === hover.id)) ?? (sel.focusId === null ? focused : (visible.find((face) => face.id === sel.focusId) ?? sel.last));
   const chosen = useMemo(() => visible.filter((face) => sel.selected.has(face.id)), [visible, sel.selected]);
@@ -150,40 +147,23 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
   // What `C` and its button act on: the selected faces in view, else the focused one.
   const answered = chosen.length > 0 ? chosen : focused !== null ? [focused] : [];
   const takingBack = answered.length > 0 && answered.every((face) => face.confirmed);
+  // The viewer shows the focused face, and closes where there is none.
+  if (lightbox !== null && focused === null) setLightbox(null);
+  useLayoutEffect(() => {
+    if (faces.some((face) => face.id === sel.focusId)) ranked.current = faces;
+    onKeep({ personId, order, showConfirmed, limit, selected: sel.selected, focusId: sel.focusId, last: sel.last, ranked: ranked.current, banner });
+  }, [faces, personId, order, showConfirmed, limit, sel.selected, sel.focusId, sel.last, banner, onKeep]);
 
-  const nonce = useRef(0);
-  const doReveal = useCallback((index: number, focus: boolean) => {
-    nonce.current += 1;
-    setReveal({ index, nonce: nonce.current, focus });
-  }, []);
-  const dwell = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const cancelDwell = useCallback(() => {
-    if (dwell.current !== null) clearTimeout(dwell.current);
-    dwell.current = null;
-  }, []);
-  useEffect(() => cancelDwell, [cancelDwell]);
-
+  const { onCardMove, cancelDwell } = useDwell((index) => {
+    const face = visible[index];
+    if (face !== undefined) setHover(face);
+  });
   const focusCard = useCallback(
-    (index: number, options: { range?: boolean; toggle?: boolean; revealCard?: boolean }) => {
-      const face = visible[index];
-      if (face === undefined) return;
+    (index: number, options: FocusOptions) => {
+      if (visible[index] === undefined) return;
       cancelDwell();
       setHover(null);
-      setSel((base) => {
-        let { selected } = base;
-        let rangeId: string | null = face.id;
-        let rangeBase: ReadonlySet<string> | null = null;
-        if (options.range) {
-          const from = base.rangeId === null ? -1 : visible.findIndex((each) => each.id === base.rangeId);
-          const start = from >= 0 ? from : Math.max(0, focusIndex);
-          rangeBase = base.rangeBase ?? base.selected;
-          selected = applyRange(rangeBase, visible, start, index, new Set());
-          rangeId = base.rangeId ?? visible[start].id;
-        } else if (options.toggle) {
-          selected = toggled(selected, face.id);
-        }
-        return { selected, focusId: face.id, last: face, rangeId, rangeBase };
-      });
+      setSel((base) => movedCursor(base, visible, index, options, focusIndex, NONE));
       if (options.revealCard) doReveal(index, true);
     },
     [visible, focusIndex, cancelDwell, doReveal],
@@ -196,27 +176,6 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
   const onCardClick = useCallback((index: number, shift: boolean) => {
     latest.current.focusCard(index, shift ? { range: true } : { toggle: true });
   }, []);
-  // The dwell starts only on a pointer that really moved, so a scroll under a resting pointer never swaps the inspector.
-  const pointer = useRef<{ x: number; y: number } | null>(null);
-  useEffect(() => {
-    const record = (event: PointerEvent) => {
-      pointer.current = { x: event.clientX, y: event.clientY };
-    };
-    window.addEventListener("pointermove", record, { passive: true });
-    return () => window.removeEventListener("pointermove", record);
-  }, []);
-  const onCardMove = useCallback(
-    (index: number, event: React.PointerEvent) => {
-      const last = pointer.current;
-      if (event.pointerType !== "mouse" || (last !== null && last.x === event.clientX && last.y === event.clientY)) return;
-      cancelDwell();
-      dwell.current = setTimeout(() => {
-        const face = latest.current.visible[index];
-        if (face !== undefined) setHover(face);
-      }, HOVER_DWELL_MS);
-    },
-    [cancelDwell],
-  );
   const onCardFocus = useCallback(
     (index: number) => {
       const face = latest.current.visible[index];
@@ -228,44 +187,52 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
     [cancelDwell],
   );
 
-  // The answers go out one after another, so a take-back never overtakes the answer it takes back.
-  const queue = useRef<Promise<void>>(Promise.resolve());
-  const generations = useRef(new Map<string, number>());
+  const select = useCallback((ids: readonly string[]) => setSel((base) => ({ ...base, selected: withIds(base.selected, ids), rangeBase: null })), []);
+  useLayoutEffect(() => session.show({ personId, reload, select }), [session, personId, reload, select]);
+
   const answer = () => {
     if (answered.length === 0) return;
     const value = !takingBack;
     const targets = answered.filter((face) => face.confirmed !== value);
     const ids = targets.map((face) => face.id);
     const wasSelected = ids.filter((id) => sel.selected.has(id));
-    const taken = new Map(ids.map((id) => [id, (generations.current.get(id) ?? 0) + 1]));
-    for (const [id, generation] of taken) generations.current.set(id, generation);
-    setProblem(null);
+    const { generations } = session;
+    const taken = new Map(ids.map((id) => [id, (generations.get(id) ?? 0) + 1]));
+    for (const [id, generation] of taken) generations.set(id, generation);
+    setRefusal(null);
     setHover(null);
     setOverrides((previous) => new Map([...previous, ...ids.map((id) => [id, { value, storedAt: null }] as const)]));
     if (value && !showConfirmed) {
       const gone = new Set(ids);
       const first = visible.findIndex((face) => gone.has(face.id));
       const neighbor = visible.slice(first).find((face) => !gone.has(face.id)) ?? visible.slice(0, first).findLast((face) => !gone.has(face.id));
-      setSel((base) => ({ selected: withoutIds(base.selected, ids),focusId: neighbor?.id ?? null, last: neighbor ?? null, rangeId: neighbor?.id ?? null, rangeBase: null }));
-      if (neighbor !== undefined) doReveal(visible.filter((face) => !gone.has(face.id)).indexOf(neighbor), true);
+      // Only a focused face that leaves the grid hands the focus to its neighbor.
+      const moving = focused !== null && gone.has(focused.id);
+      setSel((base) => {
+        const selected = withoutIds(base.selected, ids);
+        return moving ? { selected, focusId: neighbor?.id ?? null, last: neighbor ?? null, rangeId: neighbor?.id ?? null, rangeBase: null } : { ...base, selected, rangeBase: null };
+      });
+      if (moving && neighbor !== undefined) doReveal(visible.filter((face) => !gone.has(face.id)).indexOf(neighbor), true);
     }
     const url = value ? "/api/confirmations" : "/api/confirmations/clear";
-    queue.current = queue.current.then(async () => {
+    session.send(async () => {
       for (let start = 0; start < ids.length; start += CONFIRM_CHUNK) {
         const chunk = ids.slice(start, start + CONFIRM_CHUNK);
         try {
           await postJson(url, { person_id: personId, face_ids: chunk });
           const storedAt = sent();
-          setOverrides((previous) => new Map([...previous, ...chunk.filter((id) => generations.current.get(id) === taken.get(id)).map((id) => [id, { value, storedAt }] as const)]));
+          setOverrides((previous) => new Map([...previous, ...chunk.filter((id) => generations.get(id) === taken.get(id)).map((id) => [id, { value, storedAt }] as const)]));
         } catch (failure) {
-          const rest = ids.slice(start).filter((id) => generations.current.get(id) === taken.get(id));
+          const rest = ids.slice(start).filter((id) => generations.get(id) === taken.get(id));
           setOverrides((previous) => new Map([...previous].filter(([id]) => !rest.includes(id))));
-          setSel((base) => ({ ...base, selected: withIds(base.selected, rest.filter((id) => wasSelected.includes(id))), rangeBase: null }));
-          setProblem(`${value ? "The answer could not be stored" : "The answer could not be taken back"}: ${messageOf(failure)}`);
+          const again = rest.filter((id) => wasSelected.includes(id));
+          session.select(personId, again);
+          setRefusal({ personId, text: `${value ? "The answer could not be stored" : "The answer could not be taken back"}: ${messageOf(failure)}` });
           break;
         }
       }
-      reload();
+      // The view on screen reads again, which may be one opened since the answer was sent.
+      session.reload(personId);
     });
   };
 
@@ -286,14 +253,17 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
     readCurrentRun(controller.signal).then(
       (run) => {
         if (run === null || run.state !== "running") return;
-        if (run.kind === MOVE_KIND && run.person_id === personId) setDialog({ kind: "run", run, readOnly: false });
-        else if (run.kind === MOVE_UNDO_KIND && run.person_id === personId) setDialog({ kind: "undo", run });
-        else setOtherRun(run);
+        if ((run.kind === MOVE_KIND || run.kind === MOVE_UNDO_KIND) && run.person_id === personId) {
+          const held = session.runs.get(personId);
+          const open = run.kind === MOVE_KIND ? { move: run, undo: null } : { move: held?.move ?? null, undo: run };
+          session.runs.set(personId, open);
+          setDialog((previous) => previous ?? reopened(open));
+        } else setOtherRun(run);
       },
       () => undefined,
     );
     return () => controller.abort();
-  }, [personId]);
+  }, [session, personId]);
 
   const moveBlock =
     otherRun !== null
@@ -320,34 +290,56 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
       reload();
     });
   };
+  const readRun = useCallback((runId: string) => getJson<FaceMoveRun>(`/api/merge/${encodeURIComponent(runId)}`), []);
+  // The banner holds the run as it ended, and an undo since then changes what it says.
+  const readBanner = useCallback(
+    (runId: string) => {
+      readRun(runId).then(
+        (read) => setBanner((previous) => (previous?.run_id === runId ? read : previous)),
+        () => undefined,
+      );
+    },
+    [readRun],
+  );
+  useEffect(() => {
+    if (restored?.banner) readBanner(restored.banner.run_id);
+  }, [restored, readBanner]);
+  const onStarted = useCallback((move: FaceMoveRun, undo: FaceMoveUndoRun | null) => void session.runs.set(personId, { move, undo }), [session, personId]);
+  // Only the faces that a live run took leave the selection.
+  const settle = (move: FaceMoveRun) => {
+    setBanner(move);
+    if (move.mode !== "live") return;
+    setSel((base) => ({ ...base, selected: withoutIds(base.selected, move.moved.map((item) => item.id)), rangeBase: null }));
+  };
   const closeMove = (finished: FaceMoveRun | null, undone: boolean) => {
     setDialog(null);
-    if (finished !== null) {
-      setBanner(finished);
-      setSel((base) => ({ ...base, selected: new Set(untakenFaces(finished)), rangeBase: null }));
-    }
-    if (finished !== null || undone) afterRun();
+    session.runs.delete(personId);
+    if (finished !== null) settle(finished);
+    const shown = finished ?? (undone ? banner : null);
+    if (shown !== null && (undone || finished !== null)) readBanner(shown.run_id);
+    if (finished?.mode === "live" || undone) afterRun();
   };
-  // The banner holds the run as it ended, and an undo since then changes what its report offers.
+  const closeUndo = (undo: FaceMoveUndoRun) => {
+    const move = session.runs.get(personId)?.move ?? null;
+    setDialog(null);
+    session.runs.delete(personId);
+    if (move !== null) settle(move);
+    const shown = move ?? banner;
+    if (shown !== null) readBanner(shown.run_id);
+    if (undo.mode === "live") afterRun();
+  };
   const openReport = (run: FaceMoveRun) => {
-    getJson<FaceMoveRun>(`/api/merge/${encodeURIComponent(run.run_id)}`).then(
-      (read) => setDialog({ kind: "run", run: read, readOnly: true }),
+    readRun(run.run_id).then(
+      (read) => {
+        setBanner((previous) => (previous?.run_id === read.run_id ? read : previous));
+        // An answer that comes late never replaces a dialog opened meanwhile.
+        setDialog((previous) => previous ?? { kind: "run", run: read, readOnly: true });
+      },
       (failure: unknown) => setProblem(`The report could not be read: ${messageOf(failure)}`),
     );
   };
 
-  const stepLightbox = useCallback(
-    (delta: number) => {
-      const next = Math.min(visible.length - 1, Math.max(0, focusIndex + delta));
-      focusCard(next, { revealCard: false });
-      doReveal(next, false);
-    },
-    [visible.length, focusIndex, focusCard, doReveal],
-  );
-  const closeLightbox = useCallback(() => {
-    setLightbox(null);
-    doReveal(Math.max(0, focusIndex), true);
-  }, [focusIndex, doReveal]);
+  const { stepLightbox, closeLightbox } = useLightboxSteps(visible.length, focusIndex, focusCard, doReveal, setLightbox);
 
   useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -356,21 +348,17 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
       const target = event.target instanceof HTMLElement ? event.target : document.body;
       const key = event.key;
       if (help) {
-        if (key === "Escape" || key === "?") {
-          event.preventDefault();
-          setHelp(false);
-        }
+        helpKey(event, () => setHelp(false));
         return;
       }
       if (lightbox !== null) {
-        if (!["ArrowLeft", "ArrowRight", " ", "z", "Z", "Escape", "?"].includes(key)) return;
-        event.preventDefault();
-        if (key === "ArrowLeft") stepLightbox(-1);
-        else if (key === "ArrowRight") stepLightbox(1);
-        else if (key === " ") focusCard(focusIndex, { toggle: true });
-        else if (key === "Escape") closeLightbox();
-        else if (key === "?") setHelp(true);
-        else setLightbox({ zoomed: !lightbox.zoomed });
+        lightboxKey(event, {
+          step: stepLightbox,
+          toggle: () => focusCard(focusIndex, { toggle: true }),
+          close: closeLightbox,
+          help: () => setHelp(true),
+          zoom: () => setLightbox({ zoomed: !lightbox.zoomed }),
+        });
         return;
       }
       if (target.closest("input, textarea, select, [role=combobox], [contenteditable=true]")) return;
@@ -389,17 +377,7 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
       } else {
         const onCard = target === document.body || target === gridEl || target.hasAttribute("data-index");
         if (!onCard || visible.length === 0) return;
-        if (key === "ArrowLeft" || key === "ArrowRight" || key === "ArrowUp" || key === "ArrowDown") {
-          event.preventDefault();
-          const next = moveFocus(rows, visible.length, target === document.body && sel.focusId === null ? -1 : focusIndex, key as MoveKey);
-          focusCard(next, { range: event.shiftKey, revealCard: true });
-        } else if (key === " ") {
-          event.preventDefault();
-          focusCard(focusIndex, { toggle: true, revealCard: true });
-        } else if (key === "Enter") {
-          event.preventDefault();
-          setLightbox({ zoomed: true });
-        }
+        cardKey(event, { target, rows, cards: ranked.current, visible, focusId: sel.focusId, focusIndex, focusCard, open: () => setLightbox({ zoomed: true }) });
       }
     };
     window.addEventListener("keydown", onKey);
@@ -408,7 +386,11 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
 
   const lightboxFace = lightbox !== null ? focused : null;
   const busyLabel = `Ranking the faces of ${name}`;
-  const more = data !== null && data.faces.length < reviewable && !stale;
+  // The button stays once there is more than a page, so loading the last faces leaves the keyboard on it.
+  const paged = data !== null && data.total > OUTLIER_PAGE;
+  const noMore =
+    data === null || data.faces.length >= reviewable ? "Every face is loaded" : limit >= OUTLIER_MAX ? `At most ${formatCount(OUTLIER_MAX)} faces are loaded` : stale ? "The faces are being read" : null;
+  const shownProblem = problem ?? (refusal?.personId === personId ? refusal.text : null);
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="faces-view">
@@ -448,13 +430,13 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
               {data === null ? "No faces yet" : `${formatCount(visible.length)} of ${plural(reviewable, "face", "faces")} shown`}
             </span>
           </p>
-          {more && (
+          {paged && (
             <button
               type="button"
-              disabled={limit >= OUTLIER_MAX}
-              title={limit >= OUTLIER_MAX ? `At most ${formatCount(OUTLIER_MAX)} faces are loaded` : `Load ${formatCount(OUTLIER_PAGE)} more faces`}
-              onClick={() => setLimit(Math.min(OUTLIER_MAX, limit + OUTLIER_PAGE))}
-              className={`${chip} border-line text-fg hover:bg-raised disabled:cursor-not-allowed disabled:opacity-45`}
+              aria-disabled={noMore !== null}
+              title={noMore ?? `Load ${formatCount(OUTLIER_PAGE)} more faces`}
+              onClick={() => noMore === null && setLimit(Math.min(OUTLIER_MAX, limit + OUTLIER_PAGE))}
+              className={`${chip} border-line text-fg hover:bg-raised aria-disabled:cursor-not-allowed aria-disabled:opacity-45`}
             >
               Load more
             </button>
@@ -471,7 +453,7 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
             disabled={answered.length === 0}
             title={
               answered.length === 0
-                ? "No face is in view"
+                ? "No face is focused or selected"
                 : takingBack
                   ? "Take back the answer that these faces are this person (C). Nothing is written to Immich."
                   : "Store that these faces are this person, which hides them here (C). Nothing is written to Immich."
@@ -496,10 +478,16 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
           </p>
         )}
       </div>
-      {problem !== null && (
+      {shownProblem !== null && (
         <p role="alert" data-testid="faces-problem" className="flex items-center gap-3 border-b border-line bg-bad-bg px-3 py-1.5 text-sm text-bad-fg">
-          <span className="flex-1">{problem}</span>
-          <button type="button" title="Close this message" onClick={() => setProblem(null)} className="rounded bg-raised px-2.5 py-1 font-medium text-fg hover:bg-line focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none">
+          <span className="flex-1">{shownProblem}</span>
+          <button
+            type="button"
+            title="Close this message"
+            onClick={() => {
+              setProblem(null);
+              setRefusal(null);
+            }} className="rounded bg-raised px-2.5 py-1 font-medium text-fg hover:bg-line focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none">
             Dismiss
           </button>
         </p>
@@ -616,16 +604,14 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
           onClose={closeMove}
           onOpenPerson={onOpenPerson}
           onNotReady={recheck}
+          onStarted={onStarted}
         />
       )}
       {dialog?.kind === "undo" && (
         <MoveUndoDialog
           move={null}
           initialRun={dialog.run}
-          onClose={() => {
-            setDialog(null);
-            afterRun();
-          }}
+          onClose={() => closeUndo(dialog.run)}
         />
       )}
     </div>

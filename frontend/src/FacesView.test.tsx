@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { HOVER_DWELL_MS } from "./cardMechanics";
 import { clearJsonCache } from "./hooks";
 import { workbenchHash } from "./people";
 import { groupsStatus, groupsStore, sizedObserver } from "./testStubs";
@@ -121,6 +122,16 @@ interface Server {
   candidates?: Candidate[];
   // Holds every outlier read for this order until it settles.
   held?: { order: string; promise: Promise<void> };
+  // Changes the run a move answers with, the undo it answers with, and the move as it reads after an undo.
+  movePatch?: Partial<FaceMoveRun>;
+  undoPatch?: Partial<FaceMoveUndoRun>;
+  afterUndo?: Partial<FaceMoveRun>;
+  // What a run reads as when polled, else the move or the undo as it answered.
+  polled?: FaceMoveRun | FaceMoveUndoRun;
+  // Answers each confirmation in turn, before the default.
+  confirmReplies?: { after?: Promise<void>; code: number; body: unknown }[];
+  // Holds every read of the move until it settles.
+  runHeld?: Promise<void>;
 }
 
 interface Posted {
@@ -135,6 +146,7 @@ function serve(server: Server): { posted: Posted[]; reads: string[] } {
   const posted: Posted[] = [];
   const reads: string[] = [];
   let run = moveRun();
+  let undone = undoRun;
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
@@ -154,8 +166,11 @@ function serve(server: Server): { posted: Posted[]; reads: string[] } {
       if (path === "/api/confirmations" || path === "/api/confirmations/clear") {
         if (server.confirmAnswer) return answer(server.confirmAnswer.code, server.confirmAnswer.body);
         const ids = (posted[posted.length - 1].body as { face_ids: string[] }).face_ids;
-        server.faces = server.faces.map((each) => (ids.includes(each.id) ? { ...each, confirmed: path === "/api/confirmations" } : each));
-        return answer(200, {});
+        const reply = server.confirmReplies?.shift() ?? { code: 200, body: {} };
+        return (reply.after ?? Promise.resolve()).then(() => {
+          if (reply.code < 300) server.faces = server.faces.map((each) => (ids.includes(each.id) ? { ...each, confirmed: path === "/api/confirmations" } : each));
+          return answer(reply.code, reply.body);
+        });
       }
       if (path === "/api/face-moves") {
         if (server.moveAnswer) return answer(server.moveAnswer.code, server.moveAnswer.body);
@@ -165,18 +180,28 @@ function serve(server: Server): { posted: Posted[]; reads: string[] } {
           totals: { faces: body.face_ids.length },
           done: { faces_moved: body.face_ids.length },
           ...(body.new_person ? { new_person: body.new_person, target_created: true, target_id: "n", target: null } : {}),
+          ...server.movePatch,
         });
         server.faces = server.faces.filter((each) => !body.face_ids.includes(each.id));
         return answer(202, run);
       }
-      if (path === "/api/face-moves/7/undo") return answer(202, undoRun);
+      if (path === "/api/face-moves/7/undo") {
+        undone = { ...undoRun, ...server.undoPatch };
+        run = { ...run, ...server.afterUndo };
+        return answer(202, undone);
+      }
       if (path === "/api/merge/current") return server.current ? answer(200, server.current) : answer(404, { detail: "No run" });
-      if (path === "/api/merge/7") return answer(200, run);
+      if (path === "/api/merge/7") return (server.runHeld ?? Promise.resolve()).then(() => answer(200, server.polled?.run_id === "7" ? server.polled : run));
+      if (path === "/api/merge/8") return answer(200, server.polled?.run_id === "8" ? server.polled : undone);
       if (path === "/api/merge/3" && server.current) return answer(200, server.current);
       if (path === "/api/people") {
         const q = params.get("q") ?? "";
-        const people = Object.values(PEOPLE).filter((each) => (each.name ?? "").includes(q));
+        const people = Object.values(PEOPLE).filter((each) => (each.name ?? "").toLowerCase().includes(q.toLowerCase()));
         return answer(200, { people, total: people.length, offset: 0 });
+      }
+      if (path === "/api/assets/f1-asset/faces") {
+        const onPhoto = { id: "other-face", box: [0, 0, 1, 1], image_width: 100, image_height: 100, person_id: "a", name: "On the photo", is_hidden: false, box_edited: false, view_box: [0, 0, 50, 50], view_width: 100, view_height: 100 };
+        return answer(200, { asset_id: "f1-asset", photo_date: "2020-01-01T00:00:00", edited: false, edits_key: "k", faces: [onPhoto] });
       }
       if (path.startsWith("/api/people/") && path.endsWith("/faces")) return answer(200, { person_id: "a", total: 0, faces: [] });
       if (path.startsWith("/api/people/")) {
@@ -275,7 +300,7 @@ describe("the faces view", () => {
     fireEvent.click(screen.getByTestId("move-undo-open"));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Undo move" })));
     await waitFor(() => expect(screen.getByTestId("undo-remaining")).toBeTruthy());
-    expect(screen.getByTestId("undo-skipped").textContent).toContain("A move takes it back.");
+    expect(screen.getByTestId("undo-skipped").textContent).toContain("Use Move to... to move it back.");
     expect(screen.getByTestId("undo-emptied").textContent).toContain("Person B now has no face");
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     fireEvent.click(within(dialog()).getByRole("button", { name: "Close" }));
@@ -429,5 +454,476 @@ describe("the two views of one person", () => {
     server.current = done;
     await view("Candidates");
     await waitFor(() => expect(screen.getByTestId("merge-dialog").textContent).toContain("completed"), { timeout: 4000 });
+  });
+});
+
+const card = (id: string) => document.querySelector(`[data-face="${id}"]`) as HTMLElement;
+const choose = () => fireEvent.click(within(screen.getByTestId("move-suggested")).getByRole("radio"));
+const sendMove = () => act(async () => fireEvent.click(screen.getByTestId("move-send")));
+const closeReport = () => act(async () => fireEvent.click(within(dialog()).getByRole("button", { name: "Close" })));
+const banner = () => screen.getByTestId("move-banner").textContent ?? "";
+const refreshes = (posted: Posted[]) => posted.filter((each) => each.path === "/api/refresh").length;
+const confirmations = (posted: Posted[]) => posted.filter((each) => each.path.startsWith("/api/confirmations"));
+const navigate = (hash: string) =>
+  act(async () => {
+    window.history.pushState(null, "", hash);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+const running = () => moveRun({ state: "running", outcome: null, moved: [], done: { faces_moved: 0 } });
+
+function deferred(): { promise: Promise<void>; release: () => void } {
+  let release: () => void = () => undefined;
+  const promise = new Promise<void>((settle) => {
+    release = settle;
+  });
+  return { promise, release };
+}
+
+// Moves the clicked faces to the suggested person, and leaves the report open.
+async function move(...ids: string[]): Promise<void> {
+  for (const id of ids) fireEvent.click(card(id));
+  press("m");
+  choose();
+  await sendMove();
+}
+
+describe("a face that left the grid", () => {
+  it("is what no key acts on, until an arrow goes to the nearest card", async () => {
+    const { posted } = await open({ faces: FACES() });
+    await move("f3");
+    await closeReport();
+    await waitFor(() => expect(cards()).toEqual(["f1", "f2", "f4"]));
+    expect(screen.getByTestId("inspector").getAttribute("data-face")).toBe("f3");
+    for (const key of ["c", " ", "Enter", "m"]) press(key);
+    expect(confirmations(posted)).toEqual([]);
+    expect(screen.queryByTestId("lightbox")).toBeNull();
+    expect(screen.queryByTestId("merge-dialog")).toBeNull();
+    expect(selected()).toBe("0 selected");
+    expect((screen.getByRole("button", { name: "This is them (C)" }) as HTMLButtonElement).disabled).toBe(true);
+    press("ArrowRight");
+    press("c");
+    await waitFor(() => expect(confirmations(posted)[0]?.body).toEqual({ person_id: "a", face_ids: ["f2"] }));
+  });
+
+  it("closes the viewer it was open in", async () => {
+    const server: Server = { faces: FACES(), current: moveRun({ state: "running", outcome: null, person_id: "c" }) };
+    await open(server);
+    fireEvent.click(card("f1"));
+    press("Enter");
+    expect(screen.getByTestId("lightbox")).toBeTruthy();
+    server.faces = server.faces.slice(1);
+    server.polled = moveRun({ person_id: "c" });
+    await waitFor(() => expect(screen.queryByTestId("lightbox")).toBeNull(), { timeout: 4000 });
+    press("ArrowRight");
+    expect(screen.queryByTestId("lightbox")).toBeNull();
+  });
+});
+
+describe("what the faces view sends and keeps", () => {
+  it("leaves the focus where it was when C answers for faces that are not under it", async () => {
+    const { posted } = await open({ faces: FACES() });
+    fireEvent.click(card("f2"));
+    fireEvent.click(card("f3"));
+    fireEvent.focus(card("f1"));
+    press("c");
+    press("c");
+    await waitFor(() => expect(confirmations(posted).map((each) => (each.body as { face_ids: string[] }).face_ids)).toEqual([["f2", "f3"], ["f1"]]));
+  });
+
+  it("hands the focus to the neighbor of a confirmed face, and ignores a held C", async () => {
+    const { posted, reads } = await open({ faces: FACES() });
+    press("ArrowRight");
+    fireEvent.keyDown(document.body, { key: "c", repeat: true });
+    expect(posted).toEqual([]);
+    const read = () => reads.filter((url) => url.includes("/outliers")).length;
+    const before = read();
+    await act(async () => void press("c"));
+    expect(document.activeElement?.getAttribute("data-face")).toBe("f2");
+    await waitFor(() => expect(read()).toBe(before + 1));
+  });
+
+  it("shows an answer the server took while the faces read before it are still on screen", async () => {
+    const posted = deferred();
+    const server: Server = { faces: FACES(), confirmReplies: [{ after: posted.promise, code: 200, body: {} }] };
+    await open(server);
+    press("c");
+    server.held = { order: "unlike", promise: deferred().promise };
+    await act(async () => posted.release());
+    expect(cards()).toEqual(["f2", "f3", "f4"]);
+  });
+
+  it("takes the confirmed faces out of the selection", async () => {
+    await open({ faces: FACES() });
+    fireEvent.click(card("f1"));
+    fireEvent.click(card("f2"));
+    press("c");
+    expect(screen.getByTestId("selected-count").parentElement?.textContent).toBe("0 selected");
+  });
+
+  it("acts on no selected face that is out of view", async () => {
+    const server: Server = { faces: [face("f1", 0.9, true), face("f2", 0.8), face("f3", 0.5)] };
+    const { posted } = await open(server);
+    fireEvent.click(screen.getByRole("button", { name: "1 confirmed" }));
+    await waitFor(() => expect(cards()).toEqual(["f1", "f2", "f3"]));
+    fireEvent.click(card("f1"));
+    fireEvent.click(card("f2"));
+    // The read without the confirmed faces is held, so the hidden one is still among those read.
+    server.held = { order: "unlike", promise: deferred().promise };
+    fireEvent.click(screen.getByRole("button", { name: "1 confirmed" }));
+    await waitFor(() => expect(cards()).toEqual(["f2", "f3"]));
+    expect(screen.getByTestId("selected-count").parentElement?.textContent).toBe("1 selected, 1 out of view");
+    press("m");
+    expect(dialog().textContent).toContain("Move 1 face");
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
+    press("c");
+    await waitFor(() => expect(confirmations(posted)[0]?.body).toEqual({ person_id: "a", face_ids: ["f2"] }));
+  });
+
+  it("sends a take-back only after the answer it takes back, and a refusal of the first changes nothing", async () => {
+    const first = deferred();
+    const { posted } = await open({ faces: FACES(), confirmReplies: [{ after: first.promise, code: 500, body: { detail: "No" } }] });
+    fireEvent.click(card("f1"));
+    press("c");
+    fireEvent.click(screen.getByRole("button", { name: "1 confirmed" }));
+    await waitFor(() => expect(cards()).toEqual(["f1", "f2", "f3", "f4"]));
+    fireEvent.focus(card("f1"));
+    press("c");
+    await act(async () => undefined);
+    expect(confirmations(posted).map((each) => each.path)).toEqual(["/api/confirmations"]);
+    await act(async () => first.release());
+    await waitFor(() => expect(confirmations(posted).map((each) => each.path)).toEqual(["/api/confirmations", "/api/confirmations/clear"]));
+    expect(selected()).toBe("0 selected");
+  });
+
+  it("holds a move and an answer to 500 faces at a time, and loads further faces 500 at a time", async () => {
+    const many = Array.from({ length: 501 }, (_, index) => face(`m${index}`, 1 - index / 1000));
+    const { posted, reads } = await open({ faces: many, confirmReplies: [{ code: 500, body: { detail: "No" } }] });
+    const more = screen.getByRole("button", { name: "Load more" });
+    more.focus();
+    await act(async () => fireEvent.click(more));
+    await waitFor(() => expect(counted()).toBe("501 of 501 faces shown"));
+    expect(reads.some((url) => url.includes("limit=1000"))).toBe(true);
+    expect(document.activeElement).toBe(more);
+    expect(more.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(card("m0"));
+    for (let step = 0; step < 100; step += 1) press("ArrowDown", true);
+    await waitFor(() => expect(selected()).toBe("501 selected"));
+    expect(screen.getByTestId("move-limit").textContent).toContain("At most 500 faces");
+    expect((screen.getByRole("button", { name: "Move to... (M)" }) as HTMLButtonElement).disabled).toBe(true);
+    press("m");
+    expect(screen.queryByTestId("merge-dialog")).toBeNull();
+    press("c");
+    await waitFor(() => expect(screen.getByTestId("faces-problem")).toBeTruthy());
+    await act(async () => undefined);
+    expect(confirmations(posted)).toHaveLength(1);
+    expect((confirmations(posted)[0].body as { face_ids: string[] }).face_ids).toHaveLength(500);
+  }, 30000);
+
+  it("keeps an answer that is on its way across a switch of view, and shows a refusal on return", async () => {
+    const held = deferred();
+    await open({ faces: FACES(), confirmReplies: [{ after: held.promise, code: 500, body: { detail: "The journal is full" } }] });
+    fireEvent.click(card("f1"));
+    press("c");
+    await navigate(workbenchHash("a", "unknown"));
+    await navigate(workbenchHash("a", "unknown", "faces"));
+    await waitFor(() => expect(cards()).toEqual(["f2", "f3", "f4"]));
+    expect(screen.getByRole("button", { name: "1 confirmed" })).toBeTruthy();
+    await navigate(workbenchHash("a", "unknown"));
+    await act(async () => held.release());
+    await navigate(workbenchHash("a", "unknown", "faces"));
+    await waitFor(() => expect(screen.getByTestId("faces-problem").textContent).toContain("The journal is full"));
+    await waitFor(() => expect(cards()).toEqual(["f1", "f2", "f3", "f4"]));
+    expect(selected()).toBe("1 selected");
+  });
+
+  it("asks for hidden people in the search", async () => {
+    const { reads } = await open({ faces: FACES() });
+    fireEvent.click(card("f1"));
+    press("m");
+    await waitFor(() => expect(reads.some((url) => url.startsWith("/api/people?") && url.includes("limit=20") && url.includes("hidden=true"))).toBe(true));
+  });
+
+  it("takes no key while a dialog is open", async () => {
+    const { posted } = await open({ faces: FACES() });
+    fireEvent.click(card("f1"));
+    press("m");
+    await act(async () => void press("c"));
+    expect(posted).toEqual([]);
+  });
+
+  it("says the ranking is being read while it shows the order before", async () => {
+    const held = deferred();
+    await open({ faces: FACES(), held: { order: "closer_to_other", promise: held.promise } });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "closer_to_other" } });
+    expect(screen.getByRole("status", { name: "" }).textContent).toContain("Ranking the faces");
+    await act(async () => held.release());
+  });
+
+  it("steps, selects, and zooms in the viewer by key, and gives the focus back to the card", async () => {
+    await open({ faces: FACES() });
+    press("ArrowRight");
+    press("Enter");
+    const viewer = screen.getByTestId("lightbox");
+    const zoom = () => within(viewer).getByRole("button", { name: /\(Z\)$/ }).getAttribute("aria-pressed");
+    expect(zoom()).toBe("true");
+    press("z");
+    expect(zoom()).toBe("false");
+    press("ArrowRight");
+    expect(viewer.textContent).toContain("2 of 4");
+    press(" ");
+    expect(selected()).toBe("1 selected");
+    press("ArrowLeft");
+    press("ArrowRight");
+    press("?");
+    expect(screen.getAllByRole("dialog")).toHaveLength(2);
+    press("Escape");
+    press("Escape");
+    expect(screen.queryByTestId("lightbox")).toBeNull();
+    expect(document.activeElement?.getAttribute("data-face")).toBe("f2");
+  });
+
+  it("previews the card the pointer rests on", async () => {
+    await open({ faces: FACES() });
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerMove(card("f3"), { pointerType: "mouse", clientX: 5, clientY: 5 });
+      await act(async () => void vi.advanceTimersByTime(HOVER_DWELL_MS));
+      expect(screen.getByTestId("inspector").getAttribute("data-face")).toBe("f3");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("tags no face of the person as the anchor", async () => {
+    await open({ faces: FACES() });
+    press("ArrowRight");
+    press("Enter");
+    await waitFor(() => expect(within(screen.getByTestId("lightbox")).getByTestId("face-box")).toBeTruthy());
+    expect(screen.getByTestId("lightbox").textContent).toContain("On the photo");
+    expect(document.body.textContent).not.toContain("Anchor");
+  });
+});
+
+describe("a move and what follows it", () => {
+  it("drops from the selection only the faces a live run took", async () => {
+    await open({ faces: FACES(), movePatch: { outcome: "partial", moved: [{ id: "f1", kind: "face" }], not_attempted: [{ id: "f2", kind: "face", reason: "stopped" }] } });
+    await move("f1", "f2");
+    expect(screen.getByTestId("move-not-attempted").textContent).toContain("Not reached, the move was stopped");
+    await closeReport();
+    await waitFor(() => expect(selected()).toBe("0 selected"));
+    expect(screen.getByTestId("selected-count").parentElement?.textContent).toBe("0 selected, 1 out of view");
+  });
+
+  it("changes nothing after a simulation, the candidate view included", async () => {
+    const { posted, reads } = serve({ faces: FACES(), candidates: [candidate], movePatch: { mode: "dry_run", outcome: "simulated" } });
+    window.history.replaceState(null, "", workbenchHash("a", "unknown"));
+    render(<Workbench status={groupsStatus({ permissions: [] }, true)} />);
+    await waitFor(() => expect(screen.getByTestId("candidate-count")).toBeTruthy());
+    await navigate(workbenchHash("a", "unknown", "faces"));
+    await waitFor(() => expect(screen.getByTestId("grid")).toBeTruthy());
+    await move("f1", "f2");
+    await closeReport();
+    expect(selected()).toBe("2 selected");
+    expect(refreshes(posted)).toBe(0);
+    await navigate(workbenchHash("a", "unknown"));
+    expect(reads.filter((url) => url.startsWith("/api/candidates"))).toHaveLength(1);
+  });
+
+  it("drops the candidate view's result after a live move", async () => {
+    const { posted, reads } = serve({ faces: FACES(), candidates: [candidate] });
+    window.history.replaceState(null, "", workbenchHash("a", "unknown"));
+    render(<Workbench status={status} />);
+    await waitFor(() => expect(screen.getByTestId("candidate-count")).toBeTruthy());
+    await navigate(workbenchHash("a", "unknown", "faces"));
+    await waitFor(() => expect(screen.getByTestId("grid")).toBeTruthy());
+    await move("f1");
+    await closeReport();
+    await waitFor(() => expect(refreshes(posted)).toBe(1));
+    await navigate(workbenchHash("a", "unknown"));
+    await waitFor(() => expect(reads.filter((url) => url.startsWith("/api/candidates"))).toHaveLength(2));
+  });
+
+  it.each([
+    ["the candidate view", workbenchHash("a", "unknown")],
+    ["the people browser", "#/workbench"],
+  ])("reports a move that ended while %s was open", async (_name, away) => {
+    const server: Server = { faces: FACES(), movePatch: running() };
+    const { posted } = await open(server);
+    await move("f1");
+    await navigate(away);
+    expect(screen.queryByTestId("merge-dialog")).toBeNull();
+    server.polled = moveRun();
+    server.faces = server.faces.slice(1);
+    await navigate(workbenchHash("a", "unknown", "faces"));
+    await waitFor(() => expect(screen.getByTestId("move-undo-open")).toBeTruthy(), { timeout: 4000 });
+    await closeReport();
+    await waitFor(() => expect(banner()).toContain("Move completed"));
+    await waitFor(() => expect(refreshes(posted)).toBe(1));
+    await navigate(away);
+    await navigate(workbenchHash("a", "unknown", "faces"));
+    await waitFor(() => expect(screen.getByTestId("grid")).toBeTruthy());
+    expect(screen.queryByTestId("merge-dialog")).toBeNull();
+  });
+
+  it("reports an undo that ended while another view was open", async () => {
+    const server: Server = { faces: FACES(), undoPatch: { state: "running", outcome: null }, afterUndo: { undo_run_id: 8 } };
+    const { posted } = await open(server);
+    await move("f1");
+    fireEvent.click(screen.getByTestId("move-undo-open"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Undo move" })));
+    await navigate(workbenchHash("a", "unknown"));
+    server.polled = { ...undoRun, outcome: "completed", done: { faces_returned: 1 }, remaining: 0, skipped: [] };
+    await navigate(workbenchHash("a", "unknown", "faces"));
+    await waitFor(() => expect(screen.getByTestId("face-run-headline").textContent).toContain("Undo completed"), { timeout: 4000 });
+    await closeReport();
+    await waitFor(() => expect(banner()).toContain("Move undone"));
+    expect(screen.getByTestId("move-banner").getAttribute("data-tone")).toBe("good");
+    await waitFor(() => expect(refreshes(posted)).toBe(1));
+  });
+
+  it.each([
+    ["live", { kind: "face_move" }, "Moving faces"],
+    ["undo", { kind: "face_move_undo" }, "Undoing the move"],
+  ] as const)("reattaches this person's running %s run", async (_name, patch, title) => {
+    const current = patch.kind === "face_move" ? running() : { ...undoRun, state: "running" as const, outcome: null };
+    await open({ faces: FACES(), current, polled: current });
+    await waitFor(() => expect(screen.getByRole("dialog").textContent).toContain(title));
+  });
+
+  it("says the move was undone, or partly, after an undo from its report", async () => {
+    const server: Server = { faces: FACES(), afterUndo: { unfinished_undo_id: 8 } };
+    const { posted } = await open(server);
+    await move("f1");
+    await closeReport();
+    await waitFor(() => expect(refreshes(posted)).toBe(1));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "View report" })));
+    await closeReport();
+    expect(refreshes(posted)).toBe(1);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "View report" })));
+    fireEvent.click(screen.getByTestId("move-undo-open"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Undo move" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Close" })));
+    expect(screen.getByTestId("move-unfinished-undo").textContent).toContain("Undo run 8 did not finish");
+    expect(screen.getByTestId("move-undo-open").textContent).toBe("Resume undo");
+    fireEvent.click(screen.getByTestId("move-undo-open"));
+    expect(screen.getByTestId("move-undo-summary").textContent).toContain("Undo run 8 did not finish. Resuming moves what is left back to Person A from Person B.");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await closeReport();
+    await waitFor(() => expect(refreshes(posted)).toBe(2));
+    expect(banner()).toContain("Move partly undone");
+    expect(screen.getByTestId("move-banner").getAttribute("data-tone")).toBe("attention");
+  });
+
+  it("says on return that a move was undone elsewhere meanwhile", async () => {
+    const server: Server = { faces: FACES() };
+    await open(server);
+    await move("f1");
+    await closeReport();
+    await waitFor(() => expect(banner()).toContain("Move completed"));
+    await navigate(workbenchHash("a", "unknown"));
+    server.polled = moveRun({ undo_run_id: 8 });
+    await navigate(workbenchHash("a", "unknown", "faces"));
+    await waitFor(() => expect(banner()).toContain("Move undone"));
+  });
+
+  it("claims nothing for a simulated undo", async () => {
+    const { posted } = await open({ faces: FACES(), undoPatch: { mode: "dry_run", outcome: "simulated", not_attempted: [{ id: "f1", kind: "face", reason: "stopped" }] } });
+    await move("f1");
+    fireEvent.click(screen.getByTestId("move-undo-open"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Undo move" })));
+    expect(screen.getByTestId("undo-not-attempted").textContent).toContain("Not reached, the undo was stopped");
+    expect(screen.queryByTestId("undo-remaining")).toBeNull();
+    expect(screen.queryByTestId("undo-cover")).toBeNull();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Close" })));
+    await closeReport();
+    await waitFor(() => expect(refreshes(posted)).toBe(1));
+  });
+
+  it("says an undo that failed only on the cover can be run again", async () => {
+    const patch: Partial<FaceMoveUndoRun> = { outcome: "partial", cover: "failed", remaining: 0, skipped: [], returned: [{ id: "f1", kind: "face" }], failed: [{ id: "a", kind: "feature_face", error: "Refused" }] };
+    await open({ faces: FACES(), undoPatch: patch });
+    await move("f1");
+    fireEvent.click(screen.getByTestId("move-undo-open"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Undo move" })));
+    expect(screen.getByTestId("face-run-headline").textContent).toBe("Undo moved every face back, but the cover picture could not be put back");
+    expect(screen.getByTestId("undo-cover-retry").textContent).toContain("can be run again");
+  });
+
+  it("lists a face that may have moved, and no undo link for a late report over another dialog", async () => {
+    const server: Server = { faces: FACES(), movePatch: { outcome: "partial", moved: [], failed: [{ id: "f1", kind: "face", error: "unverified: timed out" }] } };
+    await open(server);
+    await move("f1");
+    expect(screen.getByTestId("move-in-flight").textContent).toContain("unverified: timed out");
+    expect(screen.queryByTestId("move-maybe-made")).toBeNull();
+    await closeReport();
+    const held = deferred();
+    server.runHeld = held.promise;
+    fireEvent.click(screen.getByRole("button", { name: "View report" }));
+    fireEvent.click(card("f2"));
+    press("m");
+    await act(async () => held.release());
+    expect(dialog().textContent).toContain("From");
+    expect(screen.getByTestId("move-send")).toBeTruthy();
+  });
+
+  it("says a person may have been created where the create was interrupted", async () => {
+    await open({ faces: FACES(), movePatch: { outcome: "interrupted", moved: [], new_person: { name: null }, target_id: null, target: null, in_flight: [{ id: "new_person", kind: "new_person" }] } });
+    await move("f1");
+    expect(screen.getByTestId("move-maybe-made").textContent).toBe("a person may have been created. It has no faces, and Immich removes such a person at night.");
+    expect(screen.queryByTestId("move-in-flight")).toBeNull();
+  });
+
+  it("reads the store again when a move is refused as not ready", async () => {
+    const { reads } = await open({ faces: FACES(), moveAnswer: { code: 503, body: { detail: "Not ready" } } });
+    const before = reads.filter((url) => url === "/api/store").length;
+    await move("f1");
+    await waitFor(() => expect(reads.filter((url) => url === "/api/store").length).toBeGreaterThan(before));
+  });
+
+  it("tells an unnamed person apart, and keeps the chosen one in view", async () => {
+    await open({ faces: FACES() });
+    fireEvent.click(card("f1"));
+    press("m");
+    const found = () => within(screen.getByTestId("move-search"));
+    await waitFor(() => expect(found().getAllByRole("radio")).toHaveLength(2));
+    fireEvent.click(found().getByRole("radio", { name: /an unnamed person \(u\)/ }));
+    expect(screen.getByTestId("move-to").textContent).toBe("To: an unnamed person (u), 12 faces");
+    expect(screen.getByTestId("move-to").querySelector("img")).toBeTruthy();
+    expect(screen.getByTestId("move-send").textContent).toBe("Move 1 face to an unnamed person (u)");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search all people" }), { target: { value: "nobody" } });
+    await waitFor(() => expect(found().queryByRole("radio", { name: /Person C/ })).toBeNull());
+    expect((found().getByRole("radio", { name: /an unnamed person \(u\)/ }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole("radio", { name: "New person" }));
+    expect(screen.getByTestId("move-to").textContent).toBe("To: a new unnamed person");
+    expect(screen.getByTestId("move-send").textContent).toBe("Move 1 face to a new unnamed person");
+    await sendMove();
+    await waitFor(() => expect(screen.getByTestId("move-people").textContent).toContain("to a new unnamed person (n), 1 face"));
+  });
+});
+
+describe("the focus across a switch of view", () => {
+  it("stays on the switch", async () => {
+    await open({ faces: FACES() });
+    const radio = (name: string) => screen.getByRole("radio", { name });
+    radio("Candidates").focus();
+    await act(async () => fireEvent.click(radio("Candidates")));
+    await waitFor(() => expect(document.activeElement).toBe(radio("Candidates")));
+    await act(async () => fireEvent.click(radio("This person's faces")));
+    await waitFor(() => expect(document.activeElement).toBe(radio("This person's faces")));
+  });
+
+  it("returns the candidate grid to where it was scrolled", async () => {
+    const scrollTo = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollTo", { value: scrollTo, configurable: true, writable: true });
+    serve({ faces: FACES(), candidates: [candidate] });
+    window.history.replaceState(null, "", workbenchHash("a", "unknown"));
+    render(<Workbench status={status} />);
+    const grid = await screen.findByTestId("grid");
+    Object.defineProperty(grid, "scrollTop", { value: 120, configurable: true });
+    fireEvent.scroll(grid);
+    await navigate(workbenchHash("a", "unknown", "faces"));
+    await navigate(workbenchHash("a", "unknown"));
+    await waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ top: 120 }));
+    Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
   });
 });

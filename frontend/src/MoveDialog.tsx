@@ -1,15 +1,16 @@
 import { useCallback, useId, useRef, useState } from "react";
 import { ApiError, faceUrl, getJson, messageOf, postJson, readCurrentRun } from "./api";
 import { TILE, TileSheet } from "./ContactSheet";
-import { FaceRunProgress, Headline, RunError, useRunName, WriteList } from "./faceRunParts";
-import { personName, useDebounced, useJson } from "./hooks";
+import { FaceRunProgress, Headline, MoveTarget, RunError, RunName, UnnamedPerson, unnamed, useRunName, WriteList } from "./faceRunParts";
+import { useDebounced, useJson } from "./hooks";
 import { WarnIcon } from "./icons";
 import { activeRunName, DRY_RUN_REASON, formatCount, plural } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import { isMoveResumable, isMoveUndoable, isUnverified, moveMode, moveReason, suggestions } from "./moves";
 import MoveUndoDialog from "./MoveUndoDialog";
+import { flightText } from "./undo";
 import { peopleUrl, SEARCH_DEBOUNCE_MS } from "./people";
-import type { FaceMoveRun, OutlierFace, PeoplePage, Person, Status } from "./types";
+import type { FaceMoveRun, FaceMoveUndoRun, OutlierFace, PeoplePage, Person, Status } from "./types";
 
 const SEARCH_LIMIT = 20;
 
@@ -19,7 +20,18 @@ export interface MoveRequest {
   faces: readonly OutlierFace[];
 }
 
-type Target = { kind: "person"; id: string; name: string } | { kind: "new" };
+interface Chosen {
+  kind: "person";
+  id: string;
+  name: string;
+  face: string;
+  // The person's face count, where the list it was chosen from gives it.
+  faces: number | null;
+}
+
+type Target = Chosen | { kind: "new" };
+
+const nameOf = (person: Person): string => person.name || unnamed(person.id);
 
 const faceKey = (face: OutlierFace): string => face.id;
 const faceTile = (face: OutlierFace) => <img src={faceUrl(face.id, 160)} alt="Face to move" width={TILE} height={TILE} decoding="async" draggable={false} className="block h-full w-full object-cover" />;
@@ -58,9 +70,11 @@ function Confirm({ request, status, onStarted, onCancel, onNotReady }: { request
   const suggested = suggestions(faces);
   const listed = new Set([person.id, ...suggested.map((item) => item.other.person_id)]);
   const results = (found.data?.people ?? []).filter((each) => !listed.has(each.id));
+  // A person chosen from the search stays in its list, checked, whatever is typed afterwards.
+  const pinned = target?.kind === "person" && !listed.has(target.id) && !results.some((each) => each.id === target.id) ? target : null;
   const mode = status === null ? null : moveMode(status, target?.kind === "new");
   const count = plural(faces.length, "face", "faces");
-  const targetName = target === null ? null : target.kind === "new" ? newName.trim() || "Unnamed" : target.name;
+  const targetName = target === null ? null : target.kind === "person" ? target.name : newName.trim() === "" ? "a new unnamed person" : newName.trim();
   const ready = target !== null && mode !== null && mode.blocked === null && !sending;
 
   const send = () => {
@@ -122,7 +136,7 @@ function Confirm({ request, status, onStarted, onCancel, onNotReady }: { request
         <img src={faceUrl(person.thumbnail_face_id, 160)} alt="" width={48} height={48} className="h-12 w-12 shrink-0 rounded object-cover ring-1 ring-line" />
         <div className="min-w-0">
           <p className="text-xs text-muted">From</p>
-          <p className="truncate font-semibold">{personName(person)}</p>
+          <p className="truncate font-semibold first-letter:uppercase">{nameOf(person)}</p>
           <p className="text-xs text-muted tabular-nums">{formatCount(person.face_count)} faces</p>
         </div>
       </div>
@@ -147,7 +161,7 @@ function Confirm({ request, status, onStarted, onCancel, onNotReady }: { request
           </p>
         )
       )}
-      <TileSheet items={faces} keyOf={faceKey} tile={faceTile} />
+      <TileSheet items={faces} keyOf={faceKey} tile={faceTile} fit />
       {suggested.length > 0 && (
         <fieldset data-testid="move-suggested">
           <legend className="mb-1 font-semibold">Suggested</legend>
@@ -160,7 +174,7 @@ function Confirm({ request, status, onStarted, onCancel, onNotReady }: { request
               name={other.name}
               note={`closest for ${plural(closest, "face", "faces")}`}
               checked={target?.kind === "person" && target.id === other.person_id}
-              onChoose={() => setTarget({ kind: "person", id: other.person_id, name: other.name })}
+              onChoose={() => setTarget({ kind: "person", id: other.person_id, name: other.name, face: other.face_id, faces: null })}
             />
           ))}
         </fieldset>
@@ -177,16 +191,28 @@ function Confirm({ request, status, onStarted, onCancel, onNotReady }: { request
           className="mb-1 h-8 w-full rounded border border-line bg-surface px-2 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
         />
         <div className="max-h-44 overflow-y-auto">
+          {pinned !== null && (
+            <Choice
+              key={pinned.id}
+              group={`${group}-search`}
+              id={pinned.id}
+              face={pinned.face}
+              name={pinned.name}
+              note={pinned.faces === null ? "" : plural(pinned.faces, "face", "faces")}
+              checked
+              onChoose={() => setTarget(pinned)}
+            />
+          )}
           {results.map((each) => (
             <Choice
               key={each.id}
               group={`${group}-search`}
               id={each.id}
               face={each.thumbnail_face_id}
-              name={personName(each)}
+              name={nameOf(each)}
               note={plural(each.face_count, "face", "faces")}
               checked={target?.kind === "person" && target.id === each.id}
-              onChoose={() => setTarget({ kind: "person", id: each.id, name: personName(each) })}
+              onChoose={() => setTarget({ kind: "person", id: each.id, name: nameOf(each), face: each.thumbnail_face_id, faces: each.face_count })}
             />
           ))}
           {found.loading && <p className="px-2 text-xs text-muted">Searching...</p>}
@@ -195,7 +221,7 @@ function Confirm({ request, status, onStarted, onCancel, onNotReady }: { request
               The people could not be read: {found.error}
             </p>
           )}
-          {found.data !== null && results.length === 0 && <p className="px-2 text-xs text-muted">No other person matches.</p>}
+          {found.data !== null && results.length === 0 && pinned === null && <p className="px-2 text-xs text-muted">No other person matches.</p>}
           {found.data !== null && found.data.total > SEARCH_LIMIT && <p className="px-2 text-xs text-muted">Type more of a name to narrow the list.</p>}
         </div>
       </fieldset>
@@ -218,7 +244,22 @@ function Confirm({ request, status, onStarted, onCancel, onNotReady }: { request
         />
       </div>
       <p role="status" data-testid="move-to">
-        To: <span className="font-semibold">{targetName === null ? "nothing chosen yet" : target?.kind === "new" ? `a new person, ${targetName}` : targetName}</span>
+        To:{" "}
+        <span className="font-semibold">
+          {target === null ? (
+            "nothing chosen yet"
+          ) : target.kind === "person" ? (
+            target.name === unnamed(target.id) ? (
+              <UnnamedPerson text={target.name} face={target.face} faces={target.faces} />
+            ) : (
+              target.name
+            )
+          ) : newName.trim() === "" ? (
+            "a new unnamed person"
+          ) : (
+            `a new person, ${newName.trim()}`
+          )}
+        </span>
       </p>
       {refusal !== null && (
         <p role="alert" data-testid="move-refusal" className="rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
@@ -237,14 +278,16 @@ interface ReportProps {
 }
 
 function Report({ run, onClose, onUndo, onOpenPerson }: ReportProps) {
-  const from = useRunName(run.person_id, run.person);
   const readName = useRunName(run.target_id ?? "", run.target);
-  const to = run.target_created ? run.new_person?.name || readName : run.new_person ? run.new_person.name || "Unnamed" : readName;
+  const to = run.new_person ? run.new_person.name || "the new person" : readName;
+  // A create that was interrupted or unanswered may have made the person, which no face was then sent to.
+  const maybeMade =
+    !run.target_created && run.mode === "live" && [...run.in_flight, ...run.failed.filter((item) => isUnverified(item.error))].some((item) => item.kind === "new_person");
   const rows = (items: readonly { id: string }[]) => items.map((item) => ({ id: item.id, kind: "face" as const, detail: null }));
   const failed = run.failed.map((item) => ({ id: item.id, kind: item.kind, detail: item.error }));
   const notAttempted = run.not_attempted.map((item) => ({ id: item.id, kind: item.kind, detail: moveReason(item.reason) }));
   const inFlight = [
-    ...run.in_flight.map((item) => ({ id: item.id, kind: item.kind, detail: null })),
+    ...run.in_flight.filter((item) => item.kind !== "new_person").map((item) => ({ id: item.id, kind: item.kind, detail: null })),
     ...failed.filter((item) => item.kind === "face" && isUnverified(item.detail)),
   ];
   const dry = run.mode === "dry_run";
@@ -268,7 +311,7 @@ function Report({ run, onClose, onUndo, onOpenPerson }: ReportProps) {
     >
       <Headline run={run} />
       <p className="text-xs text-muted" data-testid="move-people">
-        From {from} to {run.new_person ? `a new person, ${to}` : to}, started {new Date(run.started_at).toLocaleString()}
+        From <RunName id={run.person_id} recorded={run.person} /> to <MoveTarget run={run} />, started {new Date(run.started_at).toLocaleString()}
         {dry && ", dry run, nothing was sent to Immich"}
       </p>
       {dry && (
@@ -292,12 +335,17 @@ function Report({ run, onClose, onUndo, onOpenPerson }: ReportProps) {
         </p>
       )}
       <RunError run={run} />
+      {maybeMade && (
+        <p data-testid="move-maybe-made" className="rounded bg-warn-bg px-3 py-2 text-warn-fg first-letter:uppercase">
+          {flightText({ id: "", kind: "person", action: "create", name: run.new_person?.name ?? undefined })}. It has no faces, and Immich removes such a person at night.
+        </p>
+      )}
       <WriteList title="Moved" rows={rows(run.moved)} testId="move-moved" />
       <WriteList title="Failed" rows={failed} testId="move-failed" />
       <WriteList title="Not attempted" rows={notAttempted} testId="move-not-attempted" />
       {inFlight.length > 0 && <WriteList title={dry ? "In flight when interrupted" : "May have moved"} rows={inFlight} testId="move-in-flight" />}
       {run.unsent.length > 0 && <WriteList title="Not sent to Immich" rows={rows(run.unsent)} testId="move-unsent" />}
-      <p className="text-xs text-muted">Journal entry {run.journal_id}</p>
+      <p className="text-xs text-muted">Run {run.journal_id}</p>
       {run.undo_run_id !== null && (
         <p className="text-xs text-muted" data-testid="move-undone">
           This move was undone by run {run.undo_run_id}.
@@ -321,10 +369,19 @@ interface Props {
   onClose: (finished: FaceMoveRun | null, undone: boolean) => void;
   onOpenPerson?: (id: string) => void;
   onNotReady?: () => void;
+  // The runs the dialog started, which a caller that may unmount it keeps to open it again.
+  onStarted?: (move: FaceMoveRun, undo: FaceMoveUndoRun | null) => void;
 }
 
-export default function MoveDialog({ request, initialRun, status, onClose, onOpenPerson, onNotReady }: Props) {
+export default function MoveDialog({ request, initialRun, status, onClose, onOpenPerson, onNotReady, onStarted }: Props) {
   const [run, setRun] = useState<FaceMoveRun | null>(initialRun);
+  const started = useCallback(
+    (next: FaceMoveRun) => {
+      onStarted?.(next, null);
+      setRun(next);
+    },
+    [onStarted],
+  );
   const [undoing, setUndoing] = useState(false);
   const [undone, setUndone] = useState(false);
   const closed = useRef(false);
@@ -338,7 +395,7 @@ export default function MoveDialog({ request, initialRun, status, onClose, onOpe
   };
   if (run === null) {
     if (request === null) return null;
-    return <Confirm request={request} status={status} onStarted={setRun} onCancel={finish} onNotReady={onNotReady} />;
+    return <Confirm request={request} status={status} onStarted={started} onCancel={finish} onNotReady={onNotReady} />;
   }
   if (run.state === "running") return <FaceRunProgress run={run} onState={onState} />;
   if (undoing) {
@@ -346,10 +403,14 @@ export default function MoveDialog({ request, initialRun, status, onClose, onOpe
       <MoveUndoDialog
         move={run}
         initialRun={null}
+        onStarted={(undo) => {
+          onStarted?.(run, undo);
+          // A simulated undo moves nothing, so the caller has nothing to read again.
+          if (undo.mode === "live") setUndone(true);
+        }}
         onClose={(undoId) => {
           setUndoing(false);
           if (undoId === null) return;
-          setUndone(true);
           getJson<FaceMoveRun>(`/api/merge/${encodeURIComponent(run.run_id)}`).then(setRun, () => null);
         }}
       />

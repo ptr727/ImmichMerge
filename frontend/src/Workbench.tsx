@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Busy from "./Busy";
-import CandidateGrid, { DENSITIES, GAP, PAD, type Density, type Reveal } from "./CandidateGrid";
+import CandidateGrid, { DENSITIES, GAP, PAD, type Density } from "./CandidateGrid";
 import DistanceSlider from "./DistanceSlider";
+import { cardKey, helpKey, lightboxKey, movedCursor, useDwell, useLightboxSteps, useReveal } from "./cardMechanics";
+import { useFacesStore, type FacesStore } from "./facesSession";
 import FacesView, { type FacesKept } from "./FacesView";
 import { Chip, Segmented, chip } from "./controls";
 import { clearDismissals, dismissCandidate, getJson, messageOf, readCurrentRun, restoreCandidate } from "./api";
@@ -19,7 +21,6 @@ import ShortcutHelp from "./ShortcutHelp";
 import StorePanel from "./StorePanel";
 import { clearJsonCache, personLabel, personName, useCandidates, useCurrentRunPolling, useJson, useLocationChange, useMergePolling, usePerson, useSize, useStore, type RefreshResult } from "./hooks";
 import {
-  applyRange,
   bandRange,
   buildRows,
   columnsFor,
@@ -28,24 +29,19 @@ import {
   firstMatching,
   histogram,
   immichMarker,
-  moveFocus,
-  nearestVisible,
   rangeIds,
   selectionCounts,
   sliderBounds,
   sortCandidates,
-  toggled,
   withIds,
   withoutIds,
   type Filters,
   type KindFilter,
-  type MoveKey,
   type Row,
   type SortKey,
 } from "./logic";
 import type { ActiveRun, Candidate, CandidatesResponse, FaceSettingsDocument, MergeRun, OtherRun, Person, Status } from "./types";
 
-export const HOVER_DWELL_MS = 300;
 const EMPTY_BOUNDS = { min: 0, max: 0.6, initial: 0.4 };
 const EMPTY_BINS = new Array<number>(60).fill(0);
 
@@ -195,16 +191,13 @@ function AnchorView({ status, anchorId, mode, active, onView, onChangePerson, on
   const [showDismissed, setShowDismissed] = useState(false);
   const [clearAsk, setClearAsk] = useState<{ owner: CandidatesResponse; busy: boolean } | null>(null);
   const [dismissError, setDismissError] = useState<{ anchorId: string; text: string } | null>(null);
-  const [reveal, setReveal] = useState<Reveal | null>(null);
+  const { reveal, setReveal, doReveal } = useReveal();
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [banner, setBanner] = useState<Banner | null>(() => (kept?.banner?.anchorId === anchorId ? kept.banner : null));
   const [carry, setCarry] = useState<Carry | null>(() => (kept?.carry?.anchorId === anchorId ? kept.carry : null));
   useEffect(() => onKeep({ carry: carry?.owner === null ? carry : null, banner }), [carry, banner, onKeep]);
 
   const [gridEl, setGridEl] = useState<HTMLDivElement | null>(null);
-  const dwell = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const nonce = useRef(0);
-  const pointer = useRef<{ x: number; y: number } | null>(null);
   // Nothing transient is left to come back to: a viewer, a preview, or a pending reveal that would take the focus.
   if (!active && (reveal !== null || lightbox !== null || help || hoverState !== null)) {
     setReveal(null);
@@ -294,15 +287,10 @@ function AnchorView({ status, anchorId, mode, active, onView, onChangePerson, on
   const allSelected = useCallback((ids: readonly string[]) => ids.length > 0 && ids.every((id) => scoped.selected.has(id)), [scoped.selected]);
   const bandAllSelected = useCallback((row: Extract<Row, { type: "band" }>) => allSelected(bandIds(row)), [allSelected, bandIds]);
 
-  const cancelDwell = useCallback(() => {
-    if (dwell.current !== null) clearTimeout(dwell.current);
-    dwell.current = null;
-  }, []);
-
-  const doReveal = useCallback((index: number, focus: boolean) => {
-    nonce.current += 1;
-    setReveal({ index, nonce: nonce.current, focus });
-  }, []);
+  const { onCardMove, cancelDwell } = useDwell((index) => {
+    const candidate = visible[index];
+    if (data !== null && candidate !== undefined) setHoverState({ owner: data, candidate });
+  });
 
   const focusCard = useCallback(
     (index: number, options: { range?: boolean; toggle?: boolean; revealCard?: boolean }) => {
@@ -310,27 +298,7 @@ function AnchorView({ status, anchorId, mode, active, onView, onChangePerson, on
       if (candidate === undefined) return;
       cancelDwell();
       setHoverState(null);
-      update((base) => {
-        let selected = base.selected;
-        let rangeId: string | null;
-        let rangeBase: Set<string> | null;
-        const dismissed = base.dismissed.has(candidate.id);
-        if (options.range) {
-          const from = base.rangeId === null ? -1 : visible.findIndex((item) => item.id === base.rangeId);
-          const start = from >= 0 ? from : Math.max(0, focusIndex);
-          rangeBase = base.rangeBase ?? new Set(base.selected);
-          selected = applyRange(rangeBase, visible, start, index, base.dismissed);
-          rangeId = base.rangeId ?? visible[start].id;
-        } else if (options.toggle && !dismissed) {
-          selected = toggled(selected, candidate.id);
-          rangeId = candidate.id;
-          rangeBase = null;
-        } else {
-          rangeId = candidate.id;
-          rangeBase = null;
-        }
-        return { ...base, selected, focusId: candidate.id, last: candidate, rangeId, rangeBase };
-      });
+      update((base) => ({ ...base, ...movedCursor(base, visible, index, options, focusIndex, base.dismissed) }));
       if (options.revealCard) doReveal(index, true);
     },
     [visible, update, focusIndex, doReveal, cancelDwell],
@@ -408,19 +376,7 @@ function AnchorView({ status, anchorId, mode, active, onView, onChangePerson, on
     [visible, data, scoped.dismissed, showDismissed, sliderValue, update, requestsOf],
   );
 
-  const stepLightbox = useCallback(
-    (delta: number) => {
-      const next = Math.min(visible.length - 1, Math.max(0, focusIndex + delta));
-      focusCard(next, { revealCard: false });
-      doReveal(next, false);
-    },
-    [visible.length, focusIndex, focusCard, doReveal],
-  );
-
-  const closeLightbox = useCallback(() => {
-    setLightbox(null);
-    doReveal(Math.max(0, focusIndex), true);
-  }, [focusIndex, doReveal]);
+  const { stepLightbox, closeLightbox } = useLightboxSteps(visible.length, focusIndex, focusCard, doReveal, setLightbox);
 
   const latest = useRef({ visible, focusCard, data, seeded });
   useLayoutEffect(() => {
@@ -453,27 +409,6 @@ function AnchorView({ status, anchorId, mode, active, onView, onChangePerson, on
   const onCardClick = useCallback((index: number, shift: boolean) => {
     latest.current.focusCard(index, shift ? { range: true } : { toggle: true });
   }, []);
-  // The dwell starts only on a pointer that really moved, so a scroll under a resting pointer never swaps the inspector.
-  const onCardMove = useCallback(
-    (index: number, event: React.PointerEvent) => {
-      const last = pointer.current;
-      if (event.pointerType !== "mouse" || (last !== null && last.x === event.clientX && last.y === event.clientY)) return;
-      cancelDwell();
-      dwell.current = setTimeout(() => {
-        const { visible: cards, data: owner } = latest.current;
-        const candidate = cards[index];
-        if (owner !== null && candidate !== undefined) setHoverState({ owner, candidate });
-      }, HOVER_DWELL_MS);
-    },
-    [cancelDwell],
-  );
-  useEffect(() => {
-    const record = (event: PointerEvent) => {
-      pointer.current = { x: event.clientX, y: event.clientY };
-    };
-    window.addEventListener("pointermove", record, { passive: true });
-    return () => window.removeEventListener("pointermove", record);
-  }, []);
   // Tab and programmatic focus land here without changing the selection.
   const onCardFocus = useCallback(
     (index: number) => {
@@ -488,7 +423,6 @@ function AnchorView({ status, anchorId, mode, active, onView, onChangePerson, on
   );
   // Leaving a card only cancels a pending dwell. The preview stays until a dwell on another card replaces it.
   const onCardLeave = cancelDwell;
-  useEffect(() => cancelDwell, [cancelDwell]);
   useEffect(() => {
     if (!active) cancelDwell();
   }, [active, cancelDwell]);
@@ -609,22 +543,17 @@ function AnchorView({ status, anchorId, mode, active, onView, onChangePerson, on
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       const target = event.target instanceof HTMLElement ? event.target : document.body;
       if (help) {
-        if (event.key === "Escape" || event.key === "?") {
-          event.preventDefault();
-          setHelp(false);
-        }
+        helpKey(event, () => setHelp(false));
         return;
       }
       if (lightbox !== null) {
-        const handled = ["ArrowLeft", "ArrowRight", " ", "z", "Z", "Escape", "?"];
-        if (!handled.includes(event.key)) return;
-        event.preventDefault();
-        if (event.key === "ArrowLeft") stepLightbox(-1);
-        else if (event.key === "ArrowRight") stepLightbox(1);
-        else if (event.key === " ") focusCard(focusIndex, { toggle: true });
-        else if (event.key === "Escape") closeLightbox();
-        else if (event.key === "?") setHelp(true);
-        else setLightbox({ zoomed: !lightbox.zoomed });
+        lightboxKey(event, {
+          step: stepLightbox,
+          toggle: () => focusCard(focusIndex, { toggle: true }),
+          close: closeLightbox,
+          help: () => setHelp(true),
+          zoom: () => setLightbox({ zoomed: !lightbox.zoomed }),
+        });
         return;
       }
       if (target.closest("input, textarea, select, [role=combobox], [contenteditable=true]")) return;
@@ -647,27 +576,12 @@ function AnchorView({ status, anchorId, mode, active, onView, onChangePerson, on
       const onCard = target === document.body || target === gridEl || target.hasAttribute("data-index");
       if (!onCard || visible.length === 0) return;
       const key = event.key;
-      const arrow = key === "ArrowLeft" || key === "ArrowRight" || key === "ArrowUp" || key === "ArrowDown";
-      if (focusHidden && focusIndex < 0 && !arrow) {
-        if ([" ", "Enter", "a", "A", "x", "X"].includes(key)) event.preventDefault();
+      if (focusHidden && focusIndex < 0 && ["a", "A", "x", "X"].includes(key)) {
+        event.preventDefault();
         return;
       }
-      if (arrow && focusHidden && scoped.focusId !== null) {
-        event.preventDefault();
-        focusCard(nearestVisible(sorted, visible, scoped.focusId), { range: event.shiftKey, revealCard: true });
-        return;
-      }
-      if (key === "ArrowLeft" || key === "ArrowRight" || key === "ArrowUp" || key === "ArrowDown") {
-        event.preventDefault();
-        const next = moveFocus(rows, visible.length, target === document.body && scoped.focusId === null ? -1 : focusIndex, key as MoveKey);
-        focusCard(next, { range: event.shiftKey, revealCard: true });
-      } else if (key === " ") {
-        event.preventDefault();
-        focusCard(focusIndex, { toggle: true, revealCard: true });
-      } else if (key === "Enter") {
-        event.preventDefault();
-        setLightbox({ zoomed: true });
-      } else if (key === "a" || key === "A") {
+      if (cardKey(event, { target, rows, cards: sorted, visible, focusId: scoped.focusId, focusIndex, focusCard, open: () => setLightbox({ zoomed: true }) })) return;
+      if (key === "a" || key === "A") {
         const band = bandRange(rows, focusIndex);
         if (band !== null) {
           event.preventDefault();
@@ -1042,9 +956,10 @@ interface ReadyProps {
   onKeep: (kept: RunEnd | null) => void;
   keptFaces: FacesKept | null;
   onKeepFaces: (kept: FacesKept | null) => void;
+  facesStore: FacesStore;
 }
 
-function Ready({ status, refresh, recheck, kept, onKeep, keptFaces, onKeepFaces }: ReadyProps) {
+function Ready({ status, refresh, recheck, kept, onKeep, keptFaces, onKeepFaces, facesStore }: ReadyProps) {
   const route = useRoute();
   const browser = usePeopleBrowser();
   const { anchor, mode, view, open, close } = route;
@@ -1101,6 +1016,7 @@ function Ready({ status, refresh, recheck, kept, onKeep, keptFaces, onKeepFaces 
           recheck={recheck}
           kept={keptFaces}
           onKeep={onKeepFaces}
+          store={facesStore}
         />
       )}
     </>
@@ -1111,6 +1027,7 @@ export default function Workbench({ status }: { status: Status | null }) {
   const store = useStore();
   const [kept, setKept] = useState<RunEnd | null>(null);
   const [keptFaces, setKeptFaces] = useState<FacesKept | null>(null);
+  const facesStore = useFacesStore();
   const ready = store.data?.state === "ready";
   useEffect(() => {
     if (ready) clearJsonCache();
@@ -1128,5 +1045,5 @@ export default function Workbench({ status }: { status: Status | null }) {
       />
     );
   }
-  return <Ready status={status} refresh={store.refresh} recheck={store.recheck} kept={kept} onKeep={setKept} keptFaces={keptFaces} onKeepFaces={setKeptFaces} />;
+  return <Ready status={status} refresh={store.refresh} recheck={store.recheck} kept={kept} onKeep={setKept} keptFaces={keptFaces} onKeepFaces={setKeptFaces} facesStore={facesStore} />;
 }

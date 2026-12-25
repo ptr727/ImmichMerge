@@ -1530,10 +1530,12 @@ It starts no job, since every follow-up in the table above is a library-wide run
 | X | Dismiss the candidate for this anchor, stored across sessions, or clear a shown dismissal |
 | Enter | Open the lightbox |
 | Z | Toggle zoom between face and whole photo |
-| M | Open the merge confirmation |
+| C | On a person's faces, say the faces are that person, or take that back |
+| M | Open the merge confirmation, or on a person's faces the move dialog |
 | Esc | Close, else clear the selection, else return to the people browser |
 | ? | Shortcut help |
 
+On a person's faces `A` and `X` do nothing.
 The Duplicates page has keys of its own, listed under Page in section 15.
 
 In the people browser the arrows move focus over the cards.
@@ -1645,7 +1647,7 @@ The page is the workbench's second view of the open person, "This person's faces
   It stays mounted for the same person, draws nothing, and handles no key.
   So its result, slider, chips, and selection are there on the way back.
   A merge that finished meanwhile is reported then.
-  A move drops it, so the candidates are searched again.
+  A live move drops it once the move is reported, so the candidates are searched again.
   It is not mounted for a person whose candidates were never opened, so opening the faces searches for none.
 - **The orders** are "Most unlike" (the default) and "Closer to someone else", the two of Outlier Faces in section 5.
   The first 500 faces load, and "Load more" adds 500 at a time up to 5,000.
@@ -1658,14 +1660,19 @@ The page is the workbench's second view of the open person, "This person's faces
   The source photo has its boxes, without the "Anchor" label.
 - **Selection** is by face id, and survives the order, "Load more", and the confirmed chip.
   A selected face that is not in view is counted apart and is never acted on.
+- **A focused face that leaves the grid** leaves no focus.
+  The inspector keeps it, `C`, Space, and Enter do nothing, and an arrow key goes to the nearest card.
+  `C` on the focused face hands the focus to its neighbor.
 - **"This is them"** (`C`) acts on the selected faces in view, else on the focused face.
   The faces change at once, and a refused request puts them back with the error above the grid.
   The answers are sent one after another, so taking one back never overtakes it.
+  An answer on its way is kept across a switch of view, and a refusal is shown on return.
   The "N confirmed" chip shows the confirmed faces dimmed, and `C` on those takes the answer back.
   Nothing is written to Immich.
 - **"Move to..."** (`M`) acts on the selected faces in view, at most 500, the API's limit for one move.
   The dialog suggests the people the chosen faces are closest to, searches every person including unnamed ones, and offers a new person.
   Nothing is chosen in advance.
+  An unnamed person is shown with a picture, a face count, and the tail of the id, and a chosen one stays listed.
   With dry run on it says the move is simulated.
   Where the key or the Immich version forbids the move, it says why, and a move is never turned into a simulation on its own.
   The API refuses a move that would leave the person with no face.
@@ -1673,9 +1680,13 @@ The page is the workbench's second view of the open person, "This person's faces
 - **The report** lists what moved, failed, was not attempted, may have moved, and was not sent, with a plain sentence for each reason.
   It links to the person the faces went to, and offers the undo.
   A simulation has neither.
-- **After a move** the store is read again, as after a merge, and the view stays on the person.
-  The faces the move did not take stay selected.
-  A banner keeps the run's report a click away.
+  Where a new person's create was interrupted or unanswered, it says that a person may have been created.
+- **After a live move** the store is read again, as after a merge, and the view stays on the person.
+  The faces the move took leave the selection, and every other selected face stays.
+  A dry run changes nothing.
+  A banner keeps the run's report a click away, and says when the move was undone or partly undone.
+- **A move or undo left open** by a switch of view or by the people browser is reported when the faces are shown again.
+  The store is read then.
 - **One run at a time.** While another run is active, the page names it, and no move starts.
   A move or move undo of this person that is running when the page opens shows its progress.
 - **Recent merges and moves** on the Status page lists moves and their undos with the merges.
@@ -2453,6 +2464,7 @@ No other operating system is required.
   The specs cover the confirmation, a live merge with a loose face, a dry run, and Stop.
   They also cover a reload during a run, a partial failure that keeps the failed person selected, and Esc returning to the browser.
   Cancel and Esc on the confirmation are checked by a route spy that counts the posts to `/api/merge`.
+  The faces specs share the `merge` stub and undo every move they make, so the other specs find the library as it was.
   The progress, partial-report, and live-confirmation screenshots serve state documents built from real candidate ids, since a live run per screenshot would use up the library.
 - **Repeatability:** `frontend/e2e/run.sh` runs the stubs and Playwright in containers on a private network that it creates and removes.
   The synthetic corpora hold at most about 5,000 candidates for one anchor.

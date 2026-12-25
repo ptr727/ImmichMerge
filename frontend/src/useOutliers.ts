@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ApiError, getJson, isAbort, messageOf } from "./api";
 import type { OutliersAnswer } from "./types";
 
@@ -16,6 +16,9 @@ export interface OutliersState {
   reload: () => void;
 }
 
+// Counted across every view, so a request of a view opened later is still numbered after one sent before it.
+let requests = 0;
+
 export function useOutliers(url: string, onNotReady?: () => void): OutliersState {
   const [state, setState] = useState<{ url: string | null; attempt: number; data: OutliersAnswer | null; sequence: number; error: string | null }>({
     url: null,
@@ -25,12 +28,10 @@ export function useOutliers(url: string, onNotReady?: () => void): OutliersState
     error: null,
   });
   const [attempt, setAttempt] = useState(0);
-  const count = useRef(0);
-
   useEffect(() => {
     const controller = new AbortController();
-    count.current += 1;
-    const sequence = count.current;
+    requests += 1;
+    const sequence = requests;
     getJson<OutliersAnswer>(url, controller.signal).then(
       (data) => {
         if (!controller.signal.aborted) setState({ url, attempt, data, sequence, error: null });
@@ -44,7 +45,7 @@ export function useOutliers(url: string, onNotReady?: () => void): OutliersState
     return () => controller.abort();
   }, [url, attempt, onNotReady]);
 
-  const sent = useCallback(() => count.current, []);
+  const sent = useCallback(() => requests, []);
   const reload = useCallback(() => {
     setState((previous) => ({ ...previous, error: null }));
     setAttempt((previous) => previous + 1);

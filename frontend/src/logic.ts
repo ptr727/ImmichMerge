@@ -203,7 +203,7 @@ export function firstMatching(sorted: readonly Candidate[], filters: Filters): C
 }
 
 // The visible card closest in sorted order to a candidate that the slider or a chip has hidden.
-export function nearestVisible(sorted: readonly Candidate[], visible: readonly Candidate[], id: string): number {
+export function nearestVisible(sorted: readonly { id: string }[], visible: readonly { id: string }[], id: string): number {
   if (visible.length === 0) return -1;
   const position = new Map(sorted.map((candidate, index) => [candidate.id, index]));
   const target = position.get(id) ?? 0;

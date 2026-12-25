@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { faceUrl } from "./api";
 import { chip, Segmented } from "./controls";
 import { personName } from "./hooks";
@@ -6,17 +6,31 @@ import { plural } from "./merge";
 import type { WorkbenchView } from "./people";
 import type { Person } from "./types";
 
+// Set while the focus is on the switch as it changes view, since each view draws a switch of its own.
+let refocus = false;
+
 export function ViewSwitch({ view, onView }: { view: WorkbenchView; onView: (view: WorkbenchView) => void }) {
+  const box = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (refocus) box.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+    refocus = false;
+  }, []);
   return (
-    <Segmented
-      label="View"
-      value={view}
-      onChange={(next) => next !== view && onView(next)}
-      options={[
-        { value: "candidates", label: "Candidates", title: "Find the people and loose faces that look like this person" },
-        { value: "faces", label: "This person's faces", title: "Look through this person's own faces, the most unusual first" },
-      ]}
-    />
+    <span ref={box} className="contents">
+      <Segmented
+        label="View"
+        value={view}
+        onChange={(next) => {
+          if (next === view) return;
+          refocus = box.current?.contains(document.activeElement) ?? false;
+          onView(next);
+        }}
+        options={[
+          { value: "candidates", label: "Candidates", title: "Find the people and loose faces that look like this person" },
+          { value: "faces", label: "This person's faces", title: "Look through this person's own faces, the most unusual first" },
+        ]}
+      />
+    </span>
   );
 }
 

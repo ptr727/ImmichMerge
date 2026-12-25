@@ -31,7 +31,7 @@ import Modal, { buttonClass, primaryClass } from "./Modal";
 import type { ActiveRun, Candidate, DetectionState, FoundBy, MergeKind, MergeRun, OtherRun, RunPerson } from "./types";
 import UndoDialog from "./UndoDialog";
 import { isResumable, isUndoable } from "./undo";
-import { ROW_HEIGHT, RowList, RunProgress } from "./RunParts";
+import { ROW_HEIGHT, Thumbnail, RowList, RunProgress } from "./RunParts";
 import { WarningList } from "./ui";
 
 // The merge views attach only to a merge run, so a run of another kind is named and holds off every merge.
@@ -223,13 +223,6 @@ interface Item {
   id: string;
   kind: MergeKind;
   detail: string | null;
-}
-
-function Thumbnail({ face }: { face: string | null }) {
-  const [broken, setBroken] = useState(false);
-  // A face that no longer exists answers 404, and the placeholder stands in for the broken image.
-  if (face === null || broken) return <span className="h-8 w-8 shrink-0 rounded bg-raised ring-1 ring-line" aria-hidden="true" data-testid="report-placeholder" />;
-  return <img src={faceUrl(face, 160)} alt="" width={32} height={32} onError={() => setBroken(true)} className="h-8 w-8 shrink-0 rounded object-cover ring-1 ring-line" />;
 }
 
 function ItemRow({ item, lookup, recorded }: { item: Item; lookup: ReadonlyMap<string, Candidate>; recorded: readonly RunPerson[] | undefined }) {

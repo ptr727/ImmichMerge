@@ -1,25 +1,51 @@
-import { useState } from "react";
 import { faceUrl } from "./api";
-import { personLabel, usePerson } from "./hooks";
+import { usePerson } from "./hooks";
 import { CheckIcon, WarnIcon } from "./icons";
-import { shortId } from "./merge";
+import { plural, shortId } from "./merge";
 import { faceRunFraction, faceRunHeadline, faceRunProgress, faceRunTone, writeLabel } from "./moves";
-import { ROW_HEIGHT, RowList, RunProgress } from "./RunParts";
+import { ROW_HEIGHT, RowList, RunProgress, Thumbnail } from "./RunParts";
 import type { FaceMoveRun, FaceMoveUndoRun, MoveWriteKind, RunPerson } from "./types";
 
 // The parts that the dialogs of a face move and of its undo share.
 
-// A person as a run recorded them, else as they are read now.
+// Unnamed people are told apart by the tail of the id, and by a picture and a face count where those are read.
+export const unnamed = (id: string): string => `an unnamed person (${shortId(id)})`;
+
+// A person as a run recorded them, else as they are read now, else the tail of the id.
 export function useRunName(id: string, recorded?: RunPerson | null): string {
   const read = usePerson(id || null);
-  if (!recorded) return personLabel(read, id);
-  return recorded.name || "Unnamed";
+  const name = recorded ? recorded.name : read?.name;
+  if (name) return name;
+  return recorded || read ? unnamed(id) : shortId(id);
 }
 
-function Thumbnail({ face }: { face: string | null }) {
-  const [broken, setBroken] = useState(false);
-  if (face === null || broken) return <span className="h-8 w-8 shrink-0 rounded bg-raised ring-1 ring-line" aria-hidden="true" />;
-  return <img src={faceUrl(face, 160)} alt="" width={32} height={32} onError={() => setBroken(true)} className="h-8 w-8 shrink-0 rounded object-cover ring-1 ring-line" />;
+export function UnnamedPerson({ text, face, faces }: { text: string; face: string | null | undefined; faces: number | null }) {
+  return (
+    <span data-testid="unnamed-person">
+      {face && <img src={faceUrl(face, 160)} alt="" width={20} height={20} className="mr-1 inline-block h-5 w-5 rounded object-cover align-text-bottom ring-1 ring-line" />}
+      {text}
+      {faces !== null && `, ${plural(faces, "face", "faces")}`}
+    </span>
+  );
+}
+
+export function RunName({ id, recorded }: { id: string; recorded?: RunPerson | null }) {
+  const read = usePerson(id || null);
+  const text = useRunName(id, recorded);
+  const name = recorded ? recorded.name : read?.name;
+  if (name || (!read && !recorded)) return <>{text}</>;
+  return <UnnamedPerson text={text} face={read?.thumbnail_face_id ?? recorded?.feature_face_id} faces={read?.face_count ?? null} />;
+}
+
+// Where a move sends its faces, which may be a person it creates.
+export function MoveTarget({ run }: { run: FaceMoveRun }) {
+  const id = run.target_id ?? "";
+  const made = run.target_created && id !== "";
+  const read = usePerson(made ? id : null);
+  if (!run.new_person) return <RunName id={id} recorded={run.target} />;
+  if (run.new_person.name) return <>a new person, {run.new_person.name}</>;
+  if (!made) return <>a new unnamed person</>;
+  return <UnnamedPerson text={`a new unnamed person (${shortId(id)})`} face={read?.thumbnail_face_id} faces={read?.face_count ?? null} />;
 }
 
 export interface WriteRow {

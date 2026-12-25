@@ -37,7 +37,7 @@ export default function FaceInspector({ face, personId, personName, k, externalU
     <div className="space-y-4 p-4" data-testid="inspector" data-face={face.id}>
       <section aria-label="Compare">
         <Label>Compare</Label>
-        <div className="flex flex-wrap gap-3">
+        <div className="grid grid-cols-[repeat(3,minmax(0,10rem))] gap-3 [&>figure]:w-full [&_figcaption]:whitespace-normal">
           <FaceTile id={face.id} caption="This face" size={320} />
           {face.closest_own_face_id !== null && <FaceTile id={face.closest_own_face_id} caption={`Closest face of ${personName}`} size={320} />}
           {other !== null && <FaceTile id={other.face_id} caption={`${other.name}'s closest face`} size={320} />}
