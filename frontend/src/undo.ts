@@ -76,7 +76,7 @@ export function scopeText(scope: UndoScope): string {
 const REASONS: Record<string, string> = {
   not_merged: "Is not this merge's to undo, so it was left alone",
   moved_since: "Was moved since the merge, so it was left where it is",
-  maybe_returned: "May never have moved back, or was put back by hand, so it was left and the undo stays open. Use Move to... to move it to the restored person",
+  maybe_returned: "May never have moved back, or was put back by hand",
   unverifiable: "Could not be placed in Immich, so it was left alone",
   nothing_to_restore: "None of its faces are still on the anchor",
   run_ended: "The run ended before any of its faces moved back",
@@ -89,10 +89,7 @@ export function reasonText(reason: string): string {
   return REASONS[reason] ?? mergeReasonText(reason);
 }
 
-const MAYBE_RETURNED_LOOSE = "May never have moved back, or was put back by hand, so it was left and the undo stays open. Use Move to... to move it off this person";
-
 export function skippedText(item: UndoSkipped): string {
-  if (item.reason === "maybe_returned" && item.person_id === null) return MAYBE_RETURNED_LOOSE;
   const reason = reasonText(item.reason);
   if (item.kind !== "person") return reason;
   if (item.removed_id) return `${reason}. It was recreated as ${shortId(item.removed_id)} and removed.`;

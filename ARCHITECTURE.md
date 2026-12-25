@@ -2123,13 +2123,13 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    That failure is recorded after the error as its own text.
    A stopped run therefore still ends `stopped`, and its unsettled items still read `stopped`.
    A person left empty is deleted with `DELETE /people/{id}`, journaled as its own write.
-   It is kept where a face sent to it failed as `unverified`, since Immich can still apply that write.
-   The report lists it as restored with no faces, and the undo stays open.
-   A resume uses it, or creates it again where Immich has deleted it and the face is still on the anchor.
    That happens when its faces left between the reads, or when the run halted, was stopped, or failed before any face landed.
    The report then lists it as created and removed.
    The reason is `nothing_to_restore` where no face was still on the anchor, and `run_ended` where the run ended before a face moved back.
-   After a 5xx answer or a transport error on that delete, a re-read decides whether the person is gone.
+   An empty recreated person is kept, not deleted, where a face sent to it failed as `unverified`, since Immich can still apply that write.
+   The report lists that person as restored with no faces, and the undo stays open.
+   A resume uses it, or creates it again where Immich has deleted it and the face is still on the anchor.
+   After a 5xx answer or a transport error on the delete of an empty person, a re-read decides whether the person is gone.
    Where the delete is refused, or the re-read still finds the person, the report names the new id so an admin can remove it.
    A person an earlier run recreated is never deleted this way.
    A create that ends in a 5xx answer or a transport error may have left a person whose id is unknown.

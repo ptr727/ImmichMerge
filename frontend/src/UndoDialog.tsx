@@ -65,7 +65,7 @@ function Confirm({ merge, onStarted, onCancel }: { merge: MergeRun; onStarted: (
               sending
                 ? "The undo is being started"
                 : resuming
-                  ? "Restore what the earlier undo left, in Immich. When dry run is on in Settings, the undo is only simulated and nothing is sent to Immich."
+                  ? "Restore what it can of what the earlier undo left, in Immich. When dry run is on in Settings, the undo is only simulated and nothing is sent to Immich."
                   : "Restore the people this merge absorbed, in Immich. When dry run is on in Settings, the undo is only simulated and nothing is sent to Immich."
             }
             className={primaryClass}
@@ -77,7 +77,7 @@ function Confirm({ merge, onStarted, onCancel }: { merge: MergeRun; onStarted: (
     >
       {resuming ? (
         <p data-testid="undo-summary">
-          Undo run {merge.unfinished_undo_id} did not finish. Resuming restores what is left of this merge. A person that is already recreated takes the rest of its faces and is not created again. What you changed in Immich since then is left as it is.
+          Undo run {merge.unfinished_undo_id} did not finish. Resuming restores what it can of the rest. A person that is already recreated takes the rest of its faces and is not created again. What you changed in Immich since then is left as it is.
         </p>
       ) : (
         <p data-testid="undo-summary">
@@ -193,6 +193,9 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
       (run.in_flight ?? []).some((item) => item.id === "holding" && item.kind === "holding"));
   const resent = run.faces_resent ?? 0;
   const orphans = leftOnTarget(run);
+  const doubted = run.skipped.filter((item) => item.reason === "maybe_returned");
+  const one = doubted.length === 1;
+  const doubtedOfPeople = doubted.some((item) => item.person_id !== null);
   return (
     <Modal
       title="Undo report"
@@ -236,6 +239,12 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
       {orphans > 0 && (
         <p data-testid="undo-left-on-target" className="rounded bg-warn-bg px-3 py-2 text-warn-fg">
           {plural(orphans, "face was", "faces were")} left on {anchorName}. The person {orphans === 1 ? "it goes" : "they go"} back to was deleted or merged since, so this undo did not create another. Each face is listed under Left as they are. To move {orphans === 1 ? "it" : "them"}, reassign {orphans === 1 ? "it" : "them"} in Immich.
+        </p>
+      )}
+      {live && doubted.length > 0 && (
+        <p data-testid="undo-maybe-returned" className="rounded bg-warn-bg px-3 py-2 text-warn-fg">
+          {plural(doubted.length, "face", "faces")} may never have moved back, or {one ? "was" : "were"} put back by hand, so {one ? "it was" : "they were"} left on {anchorName} and this undo stays open. To finish it, move {one ? "it" : "them"} off {anchorName} with Move to..., then resume the undo.
+          {doubtedOfPeople && ` Or, where you moved a face to the restored person by hand, put that face back on ${anchorName} and resume the undo.`}
         </p>
       )}
       {resent > 0 && (

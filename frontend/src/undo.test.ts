@@ -240,7 +240,6 @@ describe("resuming an undo", () => {
     expect(leftToResume({ ...open, skipped: [skipped("moved_since", "p1")] })).toBe(false);
     expect(leftToResume({ ...open, mode: "dry_run" })).toBe(false);
     expect(undoHeadline(open)).toBe("Undo left some people or faces as they are, and is not finished");
-    expect(skippedText(skipped("maybe_returned", "p1"))).toContain("Use Move to... to move it to the restored person");
-    expect(skippedText(skipped("maybe_returned", null))).toContain("Use Move to... to move it off this person");
+    for (const person of ["p1", null]) expect(skippedText(skipped("maybe_returned", person))).toBe("May never have moved back, or was put back by hand");
   });
 });
