@@ -45,6 +45,7 @@ A release is published weekly on Monday, or on demand.
 - Resumes an undo that was stopped, failed, or was cut off by a restart, where before it could not be run again.
 - No longer reports a write as refused when Immich answers it with a server error, since the change may still have been applied.
 - Documents the HTTP API for scripts, with a version number that rises when the API changes.
+- Tested against Immich 4.0.0 and 4.0.1, on the PostgreSQL 19 and 14 images.
 
 See [Upgrading from ImmichPeopleMerge][upgrading] for the steps.
 
@@ -120,8 +121,8 @@ It never writes to the database.
 
 ### Requirements
 
-- Immich 4.0.0, which is the range the tool writes to Immich on.
-  It was tested on 4.0.0, on the PostgreSQL 19 and 14 images.
+- Immich 4.0.0 to 4.0.1, which is the range the tool writes to Immich on.
+  It was tested on 4.0.0 and 4.0.1, on the PostgreSQL 19 and 14 images.
   On another version you can browse and dry-run.
   A live merge, orientation change, face detection request, or settings change is refused until you set `IMMICHMERGE_ALLOW_UNTESTED_VERSION=true`.
 - Docker with Compose, on the host that runs Immich's own compose project.

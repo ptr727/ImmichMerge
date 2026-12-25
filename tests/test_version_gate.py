@@ -38,7 +38,8 @@ def test_the_packaged_range_matches_the_tier2_matrix() -> None:
         ("4.0.0", True),
         ("3.9.9", False),
         ("3.4.2", False),
-        ("4.0.1", False),
+        ("4.0.1", True),
+        ("4.0.2", False),
         ("4.1.0", False),
         ("10.0.0", False),
         ("2.0.0", False),
@@ -84,13 +85,13 @@ def gated(tmp_path: Path, corpus: Corpus, version: tuple[int, int, int], allow_u
     return Live(tmp_path, corpus, version=version, allow_untested_version=allow_untested_version)
 
 
-@pytest.mark.parametrize("version", [(4, 0, 0)])
+@pytest.mark.parametrize("version", [(4, 0, 0), (4, 0, 1)])
 def test_a_version_in_range_merges_live(tmp_path: Path, corpus: Corpus, version: tuple[int, int, int]) -> None:
     live = gated(tmp_path, corpus, version)
     assert live.run(live.sources[:2])["mode"] == "live"
 
 
-@pytest.mark.parametrize("version", [(3, 4, 2), (4, 0, 1), (4, 1, 0)])
+@pytest.mark.parametrize("version", [(3, 4, 2), (4, 0, 2), (4, 1, 0)])
 def test_a_version_outside_the_range_is_refused_before_the_journal(
     tmp_path: Path, corpus: Corpus, version: tuple[int, int, int]
 ) -> None:
@@ -148,7 +149,7 @@ def test_status_exposes_the_verdict(tmp_path: Path, corpus: Corpus) -> None:
     body = live.client.get("/api/status").json()
     assert body["version_check"] == {
         "tested_lowest": "4.0.0",
-        "tested_highest": "4.0.0",
+        "tested_highest": "4.0.1",
         "in_range": False,
         "override": False,
         "merge_allowed": False,

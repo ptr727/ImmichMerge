@@ -347,7 +347,7 @@ def test_an_untested_version_refuses_settings_writes(tmp_path: Path) -> None:
     for key in (MAX_DISTANCE, USER_KEY):
         row = setting(body, key)
         assert row["writable"] is False
-        assert "Immich 4.1.0 is outside the range this release was tested on (4.0.0 to 4.0.0)" in row["write_block"]
+        assert "Immich 4.1.0 is outside the range this release was tested on (4.0.0 to 4.0.1)" in row["write_block"]
         assert "IMMICHMERGE_ALLOW_UNTESTED_VERSION=true" in row["write_block"]
     assert client.get("/api/status").json()["modes"]["settings_writable"] is False
     assert_no_settings_write(client, stub, config_dir, "Immich 4.1.0 is outside")
