@@ -722,18 +722,26 @@ Without a crop, two edit lists show the same picture where they compose to the s
 A turn is asked for only of a photo with no edit, to a wanted list that composes to a plain quarter or half turn.
 It takes a flag where the photo is not queued, then `POST /api/orientation/turns`, then one apply for all.
 A dismissal is asked for only where its answer is known and the photo here has the edits it was said of.
+Those are also the edits the file's photo wants.
+A photo that the file turned after dismissing it asks for the turn, and its dismissal is listed.
+A dismissal of a turned picture waits while its photo is turned.
+The tab then shows the photo fixed, so a later plan lists the dismissal as `cannot_turn`.
 
 **People.** A person of the file is an answer where it has a name or is `assembled`.
+Names are compared and sent without the space around them, and a name of space alone is none.
 Its target is the person here that holds most of its matched faces.
 A person with the answer's name is taken first, and each person here is the target of one answer only.
 A target with another name leaves the answer listed, and nothing is asked for it.
+Faces can be moved off a person here that is unnamed or has the answer's name.
+They can also be moved off the target of another answer that has that answer's name.
+Any other person is left alone, and the answer's faces on it are listed.
 Every other person that holds some of the faces is merged into the target where all its faces are among them.
 Otherwise those faces move to the target, at most 500 in one request.
-One with another name is left alone, and those faces are listed.
 Loose faces go with the merge.
 A name and hiding go with the merge too, and hiding is asked only where the target is not hidden.
 Where one person holds the faces of two or more answers and belongs to none, the largest part waits for the next plan.
 An answer whose faces are all on people that other answers took moves them to a new person with its name.
+One plan moves at most 500 faces off one of those people to the new person, and the rest wait.
 
 **Answers.** A pair marked not the same, and a confirmed face, are asked once the people they name need no request.
 A person that is not an answer stands for each person here whose faces are all among its own.
@@ -745,12 +753,14 @@ Nothing is asked where the answer is already stored here, either way round for a
 | `photo` | `no_identity` | The file lacks its key, EXIF orientation, or original size |
 | `photo` | `not_in_library` | No photo here has all four |
 | `photo`, `dismissed_turn` | `conflicting_edits` | Photos of one group want different edits, so none is applied |
-| `photo`, `dismissed_turn` | `edits_differ` | This photo's edits are others than the file's, and a turn cannot bring them together |
+| `photo` | `edits_differ` | This photo's edits are others than the file's, and a turn cannot bring them together |
+| `dismissed_turn` | `edits_differ` | The dismissal was said of other edits than the file's photo wants, or than this photo has |
+| `accepted_turn` | `edits_differ` | The turn was accepted of other edits than the file's photo has |
 | `photo`, `dismissed_turn` | `cannot_turn` | The Orientation tab does not take the photo: it is not admitted, or it or its partner shows fixed |
 | `photo`, `dismissed_turn` | `dismissed_here` | It is dismissed here, for a photo to be turned, or with another answer |
 | `dismissed_turn` | `conflicting_answers` | Photos of one group were dismissed with different answers |
 | `dismissed_turn` | `answer_unknown` | The file does not say which answer it was |
-| `dismissed_turn`, `face` | `photo_unmatched` | Its photo matched nothing here |
+| `accepted_turn`, `dismissed_turn`, `face` | `photo_unmatched` | Its photo matched nothing here |
 | `face` | `unplaceable_box` | Its box cannot be placed in the unedited picture |
 | `face` | `no_face` | No face here overlaps it |
 | `face` | `conflicting_people` | The face here is claimed for two people of the file |
@@ -2250,6 +2260,9 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
    The line says whether the anchor was named, hidden, or both, or would be in a dry run, or was not.
    The report dialog opens with one headline per outcome in plain words.
    The headline has the same text for success in both modes, with "Simulated" in front in a dry run.
+   A run with no people and no faces says what its update did instead, such as "Named Ann" or "Could not hide Ann".
+   Its banner and its row in the Recent merges list say the same, and its undo row says what the undo did.
+   Its undo dialog leaves out the warning about new ids.
    It is in the muted good or attention color with an icon.
    Below it are the three lists, each row with a thumbnail, the name or "Loose face", and a plain-word reason or the error.
    Then come the journal id and a Close button.

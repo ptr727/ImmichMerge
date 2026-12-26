@@ -30,7 +30,7 @@ from immich_merge.state import (
     all_confirmations,
     all_dismissals,
     asset_changes,
-    list_decisions,
+    dismiss_answers,
     suspects,
 )
 from immich_merge.workbench import ReplayView, Workbench
@@ -41,7 +41,9 @@ CONFIRMATIONS_MAX = 500
 _SHA1 = re.compile("[0-9a-f]{40}")
 
 Step = Literal["turns", "people", "answers"]
-UnmatchedKind = Literal["photo", "face", "person", "not_same", "confirmed", "dismissed_turn", "duplicate"]
+UnmatchedKind = Literal[
+    "photo", "face", "person", "not_same", "confirmed", "accepted_turn", "dismissed_turn", "duplicate"
+]
 Reason = Literal[
     "no_identity",
     "not_in_library",
@@ -101,7 +103,7 @@ class _Library:
     """The status of each photo in the Orientation tab's queue."""
     fixed: set[str]
     """The photos the tab shows fixed, or whose pair partner it shows fixed, which it takes no turn or dismissal of."""
-    dismiss_answers: dict[str, str | None]
+    dismiss_answers: Mapping[str, str]
     dismissals: set[tuple[str, str, str]]
     confirmations: set[tuple[str, str]]
 
@@ -151,6 +153,7 @@ def replay_plan(
 
     paired = _pair_faces(plan, export, groups, library.view)
     items = _plan_turns(plan, export, groups, library)
+    _list_accepted_turns(plan, export, groups)
     _plan_dismissed_turns(plan, export, groups, library, {item["asset_id"] for item in items})
     for start in range(0, len(items), ASSET_IDS_MAX):
         plan.ask("turns", "/api/orientation/apply", {"items": items[start : start + ASSET_IDS_MAX]}, run=True)
@@ -203,7 +206,6 @@ def _read(user: UserState, workbench: Workbench, reads: SuspectReads, sha1s: Seq
         admitted = set(session.admitted(ids))
     view = workbench.replay_view(ids)
     fixed = fixed_assets(asset_changes(user, related), edits)
-    records, _ = list_decisions(user, 0, -1)
     return _Library(
         photos,
         edits,
@@ -211,17 +213,13 @@ def _read(user: UserState, workbench: Workbench, reads: SuspectReads, sha1s: Seq
         view,
         {row.asset_id: row.status for row in rows},
         {each for each in ids if each in fixed or not fixed.isdisjoint(partners.get(each, ()))},
-        {
-            record["detail"]["asset_id"]: record["detail"].get("answer")
-            for record in records
-            if record["kind"] == "turn" and record["action"] == "dismiss"
-        },
+        dismiss_answers(user, ids),
         set(all_dismissals(user)),
         set(all_confirmations(user)),
     )
 
 
-def _overlap(first: Box, second: Box) -> float:
+def overlap(first: Box, second: Box) -> float:
     """Intersection over union."""
     width = min(first[2], second[2]) - max(first[0], second[0])
     height = min(first[3], second[3]) - max(first[1], second[1])
@@ -249,10 +247,10 @@ def _placed(box: Sequence[int], size: tuple[int, int], edit: AssetEdit | None, e
 def _pair(first: Mapping[str, Box], second: Mapping[str, Box]) -> list[tuple[str, str]]:
     """The faces of one photo pair matched one to one, best overlap first."""
     scored = sorted(
-        (-overlap, a, b)
+        (-shared, a, b)
         for a, box in first.items()
         for b, other in second.items()
-        if (overlap := _overlap(box, other)) >= MIN_OVERLAP
+        if (shared := overlap(box, other)) >= MIN_OVERLAP
     )
     taken_first: set[str] = set()
     taken_second: set[str] = set()
@@ -407,6 +405,18 @@ def _plan_turns(
     return items
 
 
+def _list_accepted_turns(plan: _Plan, export: Mapping[str, Any], groups: Sequence[tuple[list[str], list[str]]]) -> None:
+    """List each accepted turn that no photo's wanted edits hold, since its photo is not matched or has other edits."""
+    matched = {asset_id for file_ids, _ in groups for asset_id in file_ids}
+    edits = {photo["asset_id"]: edit_actions(photo["edits"]) for photo in export["photos"]}
+    for turn in export["accepted_turns"]:
+        asset_id = turn["asset_id"]
+        if asset_id not in matched:
+            plan.unmatched("accepted_turn", "photo_unmatched", asset_id)
+        elif turn["edits_fingerprint"] != edits_fingerprint(edits[asset_id]):
+            plan.unmatched("accepted_turn", "edits_differ", asset_id)
+
+
 def _plan_dismissed_turns(
     plan: _Plan,
     export: Mapping[str, Any],
@@ -425,17 +435,25 @@ def _plan_dismissed_turns(
         said = [each for each in file_ids if each in entries]
         if not said:
             continue
-        answers = {entries[each]["answer"] for each in said}
-        conflict: Reason | None = None
         if _conflicting(wants, file_ids):
-            conflict = "conflicting_edits"
-        elif len(answers) > 1:
-            conflict = "conflicting_answers"
-        elif None in answers:
-            conflict = "answer_unknown"
-        if conflict is not None:
             for each in said:
-                plan.unmatched("dismissed_turn", conflict, each)
+                plan.unmatched("dismissed_turn", "conflicting_edits", each)
+            continue
+        current: list[str] = []
+        for each in said:
+            if entries[each]["answer"] is None:
+                plan.unmatched("dismissed_turn", "answer_unknown", each)
+            elif entries[each]["edits_fingerprint"] != edits_fingerprint(wants[each][0]):
+                # The photo was turned after the dismissal, so the turn is the answer.
+                plan.unmatched("dismissed_turn", "edits_differ", each)
+            else:
+                current.append(each)
+        said = current
+        answers = {entries[each]["answer"] for each in said}
+        if len(answers) > 1:
+            for each in said:
+                plan.unmatched("dismissed_turn", "conflicting_answers", each)
+        if len(answers) != 1:
             continue
         (answer,) = answers
         fingerprints = {entries[each]["edits_fingerprint"] for each in said}
@@ -479,7 +497,9 @@ class _PeoplePlan:
         self.plan = plan
         self.paired = paired
         self.view = view
-        self.people: dict[str, Mapping[str, Any]] = {each["person_id"]: each for each in export["people"]}
+        self.people: dict[str, Mapping[str, Any]] = {
+            each["person_id"]: {**each, "name": (each["name"] or "").strip() or None} for each in export["people"]
+        }
         self.answers = sorted(each for each, person in self.people.items() if person["name"] or person["assembled"])
         self.file_faces: dict[str, list[str]] = defaultdict(list)
         for face in export["faces"]:
@@ -497,11 +517,22 @@ class _PeoplePlan:
         return {face for each in self.file_faces.get(person_id, []) for face in self.paired[each]}
 
     def name_of(self, person_id: str) -> str | None:
-        return self.view.people[person_id].name
+        name = self.view.people[person_id].name
+        return name.strip() if name else None
 
     def named_otherwise(self, person_id: str, here_id: str) -> bool:
         name = self.name_of(here_id)
         return name is not None and name != self.people[person_id]["name"]
+
+    def movable(self, person_id: str, here_id: str, claimant: Mapping[str, str]) -> bool:
+        """Whether an answer's faces may be moved off a person here.
+
+        A person that another answer took and names as the file does is right by its name, so only the face is not.
+        """
+        if not self.named_otherwise(person_id, here_id):
+            return True
+        other = claimant.get(here_id)
+        return other is not None and not self.named_otherwise(other, here_id)
 
     def run(self) -> None:
         held: dict[str, Counter[str]] = {
@@ -526,9 +557,9 @@ class _PeoplePlan:
                 merged: list[str] = []
                 for other in sorted(held[person_id].keys() - {target}):
                     on = faces & self.faces_of[other]
-                    if self.named_otherwise(person_id, other):
+                    if not self.movable(person_id, other, claimant):
                         self._list_faces(person_id, on)
-                    elif self.faces_of[other] <= faces:
+                    elif other not in claimant and self.faces_of[other] <= faces:
                         merged.append(other)
                     else:
                         moves.append((person_id, other, sorted(on)))
@@ -580,7 +611,7 @@ class _PeoplePlan:
     def _plan_new_person(self, person_id: str, held: Counter[str], claimant: Mapping[str, str]) -> None:
         """Every person here holding the answer's faces went to another, so move some off to a new person."""
         name = self.people[person_id]["name"]
-        movable = [each for each in held if self.name_of(each) in (None, name, self.people[claimant[each]]["name"])]
+        movable = [each for each in held if self.movable(person_id, each, claimant)]
         if not movable:
             self.plan.unmatched("person", "named_otherwise", person_id)
             return
@@ -615,7 +646,7 @@ class _PeoplePlan:
         here = self.view.people[target]
         body: dict[str, Any] = {"anchor_id": target, "person_ids": merged, "face_ids": loose}
         # A merged person's name comes over with the merge, and the route refuses a name beside one.
-        if person["name"] and here.name is None and all(self.name_of(each) is None for each in merged):
+        if person["name"] and self.name_of(target) is None and all(self.name_of(each) is None for each in merged):
             body["name"] = person["name"]
         if person["is_hidden"] and not here.is_hidden:
             body["hide"] = True

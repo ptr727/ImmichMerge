@@ -151,9 +151,13 @@ class Pair:
     confirmed: tuple[str, str]
     turned: str
     dismissed: str
+    not_same_face: str
+    """The loose face of the first library that was marked not the same as the anchor of `not_same`."""
 
 
-def _answer(client: TestClient, stub: StubImmich, corpus: Corpus) -> tuple[tuple[str, str], tuple[str, str], str, str]:
+def _answer(
+    client: TestClient, stub: StubImmich, corpus: Corpus
+) -> tuple[tuple[str, str], tuple[str, str], str, str, str]:
     """A merge, a name and hide, an unnamed person put together, a face move, and each kind of answer."""
     assert stub.library is not None
     library = stub.library
@@ -186,14 +190,14 @@ def _answer(client: TestClient, stub: StubImmich, corpus: Corpus) -> tuple[tuple
     ok(client, "POST", "/api/orientation/turns", json=turn)
     run("/api/orientation/apply", {"items": [turn]})
     ok(client, "POST", "/api/orientation/dismiss", json={"asset_ids": [dismissed], "answer": "unclear"})
-    return dismissal, confirmation, turned, dismissed
+    return dismissal, confirmation, turned, dismissed, loose[3]
 
 
 @pytest.fixture
 def pair(tmp_path: Path, corpus: Corpus) -> Pair:
     first = _library_stub(corpus)
     source = app(tmp_path / "first", first)
-    not_same, confirmed, turned, dismissed = _answer(source, first, corpus)
+    not_same, confirmed, turned, dismissed, not_same_face = _answer(source, first, corpus)
     export = ok(source, "GET", "/api/export")
     assert first.library is not None
     second = _library_stub(_regrouped(corpus, first.library.face_person))
@@ -208,6 +212,7 @@ def pair(tmp_path: Path, corpus: Corpus) -> Pair:
         confirmed,
         turned,
         dismissed,
+        not_same_face,
     )
 
 
@@ -245,6 +250,8 @@ def _check_replayed(pair: Pair, skipped_faces: set[str] = frozenset()) -> None: 
 
 def test_the_plans_of_an_export_bring_another_library_to_its_answers(pair: Pair) -> None:
     before = state_rows(pair.config_dir)
+    assert pair.stub.library is not None
+    started = dict(pair.stub.library.face_person)
     first = plan_of(pair.client, pair.export)
     assert state_rows(pair.config_dir) == before
     assert not [r for r in pair.stub.requests if r.method != "GET"]
@@ -271,7 +278,16 @@ def test_the_plans_of_an_export_bring_another_library_to_its_answers(pair: Pair)
     again = plan_of(pair.client, pair.export)
     assert again["requests"] == [] and again["waiting"] == 0
     assert again["unmatched"] == plans[-1]["unmatched"]
-    assert set(listed(again)) <= {("not_same", "no_target")}
+    people = {each["person_id"]: each for each in pair.export["people"]}
+    for face in pair.export["faces"]:
+        person = people.get(face["person_id"])
+        if person is None or not (person["name"] or person["assembled"]):
+            here = pair.face[face["face_id"]]
+            assert pair.stub.library.face_person[here] == started[here], face
+    # The face marked not the same stands for no face here where Immich put its face on a person.
+    held = pair.stub.library.face_person[pair.face[pair.not_same_face]] is not None
+    unreachable = {("not_same", "no_target"): [[pair.not_same[0], pair.not_same_face]]} if held else {}
+    assert listed(again) == unreachable
 
 
 def test_the_key_tables_match_photos_whose_checksums_differ_and_a_missing_one_is_listed(
@@ -501,12 +517,14 @@ def mixed(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
         "s1": ("p11", "S", 0),
     }
     photos = ["half", "mirrors", "edited", "cropped", "video", "dismissed", "plain", "group", "other", "said", "asked"]
+    photos += ["still", "judged", "both"]
     in_file = [*photos, "p2"]
     people = {"T": None, "Q": "Quin", "O": "Olaf", "N": None, "M": None, "C": None, "S": None}
     client, stub = world(tmp_path, people, here, photos)
     stub.assets[uid("here edited")].edits = list(HALF)
     stub.assets[uid("here video")].kind = "VIDEO"
-    for name, answer in (("dismissed", "upright"), ("said", "unclear")):
+    stub.assets[uid("here still")].kind = "VIDEO"
+    for name, answer in (("dismissed", "upright"), ("said", "unclear"), ("judged", "unclear")):
         ok(client, "POST", "/api/orientation/flags", json={"asset_id": uid(f"here {name}")})
         ok(client, "POST", "/api/orientation/dismiss", json={"asset_ids": [uid(f"here {name}")], "answer": answer})
 
@@ -549,12 +567,21 @@ def mixed(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
             "plain": [],
             "group": ROTATE,
         },
-        accepted_turns=[{"asset_id": "asked", "turn": 90, "edits_fingerprint": UNTURNED}],
+        accepted_turns=[
+            {"asset_id": "asked", "turn": 90, "edits_fingerprint": UNTURNED},
+            {"asset_id": "plain", "turn": 90, "edits_fingerprint": "before"},
+            {"asset_id": "absent", "turn": 90, "edits_fingerprint": UNTURNED},
+        ],
         dismissed_turns=[
             {"asset_id": "other", "answer": "upright", "edits_fingerprint": "before"},
             {"asset_id": "said", "answer": "unclear", "edits_fingerprint": UNTURNED},
             {"asset_id": "plain", "answer": None, "edits_fingerprint": None},
             {"asset_id": "nowhere", "answer": "upright", "edits_fingerprint": UNTURNED},
+            {"asset_id": "still", "answer": "upright", "edits_fingerprint": UNTURNED},
+            {"asset_id": "judged", "answer": "upright", "edits_fingerprint": UNTURNED},
+            {"asset_id": "group", "answer": "upright", "edits_fingerprint": UNTURNED},
+            {"asset_id": "both", "answer": "upright", "edits_fingerprint": UNTURNED},
+            {"asset_id": "both copy", "answer": "unclear", "edits_fingerprint": UNTURNED},
         ],
         not_same=[
             {"anchor_id": "olga", "kind": "face", "id": "lee1"},
@@ -569,7 +596,11 @@ def mixed(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
         if photo["asset_id"] == "group":
             export["photos"].append({**photo, "asset_id": "group copy", "edits": []})
             break
+    both = next(each for each in export["photos"] if each["asset_id"] == "both")
+    export["photos"].append({**both, "asset_id": "both copy"})
     for photo in export["photos"]:
+        if photo["asset_id"] == "both copy":
+            photo["sha1"] = sha1("both")
         if photo["asset_id"].startswith("twin"):
             photo["sha1"] = sha1("copy1")
         if photo["asset_id"] == "group copy":
@@ -593,8 +624,14 @@ def test_everything_of_a_mixed_file_is_asked_for_or_listed_with_its_reason(tmp_p
     plan = plan_of(client, export)
 
     assert listed(plan) == {
+        ("accepted_turn", "edits_differ"): [["plain"]],
+        ("accepted_turn", "photo_unmatched"): [["absent"]],
         ("confirmed", "no_target"): [["lee", "lee1"]],
         ("dismissed_turn", "answer_unknown"): [["plain"]],
+        ("dismissed_turn", "cannot_turn"): [["still"]],
+        ("dismissed_turn", "conflicting_answers"): [["both"], ["both copy"]],
+        ("dismissed_turn", "conflicting_edits"): [["group"]],
+        ("dismissed_turn", "dismissed_here"): [["judged"]],
         ("dismissed_turn", "edits_differ"): [["other"]],
         ("dismissed_turn", "photo_unmatched"): [["nowhere"]],
         ("duplicate", "not_supported"): [["half", "plain"]],
@@ -682,6 +719,100 @@ def test_an_answer_waits_until_its_people_need_no_request_and_is_then_asked(tmp_
     # A pair of people is stored either way round.
     export["not_same"] = [{"anchor_id": "ann", "kind": "person", "id": "bo"}]
     assert plan_of(client, export)["requests"] == []
+
+
+def test_a_photo_turned_after_it_was_dismissed_is_turned_and_its_dismissal_listed(tmp_path: Path) -> None:
+    client, stub = world(tmp_path, {}, {}, ["after", "other"])
+    export = document(
+        {},
+        {},
+        edits={"after": ROTATE, "other": ROTATE},
+        dismissed_turns=[{"asset_id": "after", "answer": "upright", "edits_fingerprint": UNTURNED}],
+    )
+
+    plans = replay_all(client, export)
+
+    assert "/api/orientation/dismiss" not in {each["path"] for plan in plans for each in plan["requests"]}
+    assert listed(plans[-1]) == {("dismissed_turn", "edits_differ"): [["after"]]}
+    for name in ("after", "other"):
+        assert stub.assets[uid(f"here {name}")].edits[0]["parameters"] == {"angle": 90}
+
+
+def test_a_dismissal_of_the_turned_picture_waits_for_the_turn_of_its_photo(tmp_path: Path) -> None:
+    client, _ = world(tmp_path, {}, {}, ["p"])
+    fingerprint = edits_fingerprint(ROTATE)
+    export = document(
+        {},
+        {},
+        edits={"p": ROTATE},
+        dismissed_turns=[{"asset_id": "p", "answer": "upright", "edits_fingerprint": fingerprint}],
+    )
+
+    first = plan_of(client, export)
+
+    assert first["waiting"] == 1
+    assert "/api/orientation/dismiss" not in {each["path"] for each in first["requests"]}
+    # The tab shows the photo fixed once it is turned, so it takes no dismissal.
+    assert listed(replay_all(client, export)[-1]) == {("dismissed_turn", "cannot_turn"): [["p"]]}
+
+
+def test_two_people_both_holding_a_third_answers_faces_are_emptied_of_them(tmp_path: Path) -> None:
+    faces = {f"b{n}": (f"b{n}", "X", 0) for n in range(4)} | {f"c{n}": (f"c{n}", "Y", 0) for n in range(4)}
+    faces |= {"a0": ("a0", "X", 0), "a1": ("a1", "X", 0), "a2": ("a2", "Y", 0), "a3": ("a3", "Y", 0)}
+    client, stub = world(tmp_path, {"X": None, "Y": None}, faces)
+    of = {"a": "alice", "b": "bob", "c": "carol"}
+    export = document(
+        {"alice": ("Alice", False), "bob": ("Bob", False), "carol": ("Carol", False)},
+        {label: (photo, of[label[0]], 0) for label, (photo, _, _) in faces.items()},
+    )
+
+    last = replay_all(client, export)[-1]
+
+    assert last["unmatched"] == []
+    assert stub.library is not None
+    for letter, person in of.items():
+        (here,) = {on(stub, label) for label in faces if label[0] == letter}
+        assert here is not None
+        assert stub.library.people[here].name == person.title()
+
+
+def test_an_answer_larger_than_one_request_leaves_a_claimed_person_over_several_plans(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(replay, "MAX_FACES", 2)
+    faces = {f"b{n}": (f"b{n}", "X", 0) for n in range(8)} | {f"a{n}": (f"a{n}", "X", 0) for n in range(5)}
+    client, stub = world(tmp_path, {"X": None}, faces)
+    export = document(
+        {"alice": ("Alice", False), "bob": ("Bob", False)},
+        {label: (photo, "alice" if label[0] == "a" else "bob", 0) for label, (photo, _, _) in faces.items()},
+    )
+
+    last = replay_all(client, export)[-1]
+
+    assert last["unmatched"] == []
+    (alice,) = {on(stub, f"a{n}") for n in range(5)}
+    assert alice != uid("here X")
+    assert {on(stub, f"b{n}") for n in range(8)} == {uid("here X")}
+
+
+@pytest.mark.parametrize(("name", "stored"), [("Ann ", "Ann"), ("   ", None)])
+def test_a_name_is_taken_without_the_space_around_it(tmp_path: Path, name: str, stored: str | None) -> None:
+    faces = {f"a{n}": (f"a{n}", "A", 0) for n in range(3)} | {"q0": ("q0", "Q", 0), "q1": ("q1", "Q", 0)}
+    faces |= {"l": ("l", None, 0)}
+    client, stub = world(tmp_path, {"A": None, "Q": None}, faces)
+    export = document(
+        {"ann": (name, True)},
+        {label: (photo, None if label == "q1" else "ann", 0) for label, (photo, _, _) in faces.items()},
+        confirmed=[{"person_id": "ann", "face_id": "a0"}],
+    )
+
+    last = replay_all(client, export)[-1]
+
+    assert last["unmatched"] == []
+    assert stub.library is not None
+    assert (stub.library.people[uid("here A")].name or None) == stored
+    assert {on(stub, label) for label in ("a0", "q0", "l")} == {uid("here A")}
+    assert on(stub, "q1") == uid("here Q")
 
 
 def test_a_box_in_the_edited_space_is_mapped_back_before_it_is_compared(tmp_path: Path) -> None:

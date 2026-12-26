@@ -71,6 +71,16 @@ const done: UndoRun = {
 const answer = (body: unknown, status = 200) => Promise.resolve({ ok: status < 300, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
 
 describe("the merge report", () => {
+  it("undoes a run that only named or hid with no word of recreated people", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const named: MergeRun = { ...merge, totals: { people: 0, faces: 0 }, merged: [], anchor_update: { name: "Ada Example", hide: false, status: "sent", sent: { name: "Ada Example" } } };
+    render(<UndoDialog merge={named} initialRun={null} onClose={vi.fn()} />);
+    expect(screen.queryByTestId("undo-new-ids")).toBeNull();
+    expect(screen.getByRole("button", { name: "Undo merge" }).getAttribute("title")).toBe(
+      "Undo this change. When dry run is on in Settings, the undo is only simulated and nothing is sent to Immich.",
+    );
+  });
+
   it("offers the undo for a finished live merge, and opens its confirmation with the counts and the new-id warning", () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
     render(<MergeDialog confirm={null} initialRun={merge} readOnly lookup={new Map()} onClose={vi.fn()} />);

@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import { ApiError, messageOf, postJson } from "./api";
 import { CheckIcon, WarnIcon } from "./icons";
 import { usePersonName } from "./hooks";
-import { formatCount, plural, shortId } from "./merge";
+import { formatCount, isUpdateOnly, plural, shortId } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import { ROW_HEIGHT, RowList, RunProgress } from "./RunParts";
 import type { MergeRun, UndoRun } from "./types";
@@ -40,6 +40,7 @@ function Confirm({ merge, onStarted, onCancel }: { merge: MergeRun; onStarted: (
   const scope = undoScope(merge);
   const older = (merge.payload_version ?? 2) < 2;
   const resuming = isResumable(merge);
+  const changeOnly = isUpdateOnly(merge);
   const send = () => {
     setSending(true);
     setRefusal(null);
@@ -66,7 +67,7 @@ function Confirm({ merge, onStarted, onCancel }: { merge: MergeRun; onStarted: (
                 ? "The undo is being started"
                 : resuming
                   ? "Restore what it can of what the earlier undo left, in Immich. When dry run is on in Settings, the undo is only simulated and nothing is sent to Immich."
-                  : "Restore the people this merge absorbed, in Immich. When dry run is on in Settings, the undo is only simulated and nothing is sent to Immich."
+                  : `${changeOnly ? "Undo this change" : "Restore the people this merge absorbed, in Immich"}. When dry run is on in Settings, the undo is only simulated and nothing is sent to Immich.`
             }
             className={primaryClass}
           >
@@ -84,12 +85,14 @@ function Confirm({ merge, onStarted, onCancel }: { merge: MergeRun; onStarted: (
           Undoing will {scopeText(scope)}. A face that was moved or deleted since the merge is left where it is.
         </p>
       )}
-      <p data-testid="undo-new-ids" className="flex items-start gap-2 rounded bg-warn-bg px-3 py-2 text-warn-fg">
-        <WarnIcon className="mt-0.5 h-4 w-4 shrink-0" />
-        <span>
-          <strong>Recreated people get new ids.</strong> Anything outside this tool that pointed at the old ids, such as links or people shared with another user, does not follow.
-        </span>
-      </p>
+      {!changeOnly && (
+        <p data-testid="undo-new-ids" className="flex items-start gap-2 rounded bg-warn-bg px-3 py-2 text-warn-fg">
+          <WarnIcon className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>
+            <strong>Recreated people get new ids.</strong> Anything outside this tool that pointed at the old ids, such as links or people shared with another user, does not follow.
+          </span>
+        </p>
+      )}
       {older && (
         <p data-testid="undo-limits" className="rounded bg-warn-bg px-3 py-2 text-warn-fg">
           This merge was recorded by an older release, so these cannot be restored: {limitsText(VERSION_ONE_LIMITS)}.

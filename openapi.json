@@ -4384,6 +4384,7 @@
                             "person",
                             "not_same",
                             "confirmed",
+                            "accepted_turn",
                             "dismissed_turn",
                             "duplicate"
                         ],
