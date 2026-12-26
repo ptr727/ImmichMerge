@@ -541,6 +541,8 @@ describe("Merge, Merge and name, Merge and hide", () => {
     const served = server();
     await openLarge(served);
     fireEvent.change(nameField(), { target: { value: "Ann" } });
+    fireEvent.click(document.querySelector("[data-candidate-id=small]")!);
+    expect(selectedText()).toBe("1 of 2 other people selected");
     const running = mergeRun({ ...patch, state: "running", outcome: null, finished_at: null });
     served.current = running;
     served.polled = running;
@@ -555,12 +557,13 @@ describe("Merge, Merge and name, Merge and hide", () => {
     await endedElsewhere({ anchor_id: "solo", merged: [{ id: "twin", kind: "person" }] });
     expect(screen.getByTestId("group-view")).toBeTruthy();
     expect((nameField() as HTMLInputElement).value).toBe("Ann");
-    expect(selectedText()).toContain("2");
+    expect(selectedText()).toBe("1 of 2 other people selected");
     expect(mergeButton().disabled).toBe(false);
   });
 
   it.each([
     ["into its target", { merged: [{ id: "twin", kind: "person" as const }] }],
+    ["into another of its people", { anchor_id: "mid", merged: [{ id: "twin", kind: "person" as const }] }],
     ["that merged one of its people away", { anchor_id: "solo", merged: [{ id: "mid", kind: "person" as const }] }],
   ])("closes the group after a run %s", async (_, patch) => {
     await endedElsewhere(patch);

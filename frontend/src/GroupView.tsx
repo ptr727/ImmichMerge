@@ -39,7 +39,7 @@ interface Props {
   status: Status | null;
   externalUrl: string | null;
   onBack: () => void;
-  // `changed` says the run merged into this group's target or merged one of its people away.
+  // `changed` says the run merged into one of this group's people or merged one of them away.
   onFinished: (run: MergeRun, changed: boolean) => void;
   onUndone: () => void;
 }
@@ -238,7 +238,7 @@ export default function GroupView({ group, cap, status, externalUrl, onBack, onF
     setDialog(null);
     if (finished === null) return;
     const members = new Set([target.id, ...candidates.map((candidate) => candidate.id)]);
-    onFinished(finished, finished.anchor_id === target.id || pruneMerged(members, finished).size < members.size);
+    onFinished(finished, members.has(finished.anchor_id) || pruneMerged(members, finished).size < members.size);
   };
 
   const confirmInfo: ConfirmInfo | null =
