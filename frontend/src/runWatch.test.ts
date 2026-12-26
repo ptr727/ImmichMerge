@@ -83,6 +83,32 @@ describe("the run watch", () => {
     expect(result.current).toBe(held);
   });
 
+  it("keeps its answer while a run only makes progress, and changes it for another run", async () => {
+    const { result } = watch();
+    await last().answer(200, { ...running(), merged: [] });
+    const first = result.current;
+    await wait(RUN_ACTIVE_POLL_MS);
+    await last().answer(200, { ...running(), merged: ["a", "b"] });
+    expect(result.current).toBe(first);
+    await wait(RUN_ACTIVE_POLL_MS);
+    await last().answer(200, running("8"));
+    expect(result.current.run?.run_id).toBe("8");
+  });
+
+  it("tells a request that holds the slot from a free slot, and from the next request", async () => {
+    const held = (startedAt: string) => ({ run_id: null, kind: "detection", state: "running", work: "face detection request", started_at: startedAt });
+    const { result } = watch();
+    await last().answer(200, held("2026-01-01T00:00:00Z"));
+    const first = result.current;
+    expect(first.run?.kind).toBe("detection");
+    await wait(RUN_ACTIVE_POLL_MS);
+    await last().answer(200, held("2026-01-01T00:01:00Z"));
+    expect(result.current).not.toBe(first);
+    await wait(RUN_ACTIVE_POLL_MS);
+    await last().answer(404);
+    expect(result.current.run).toBeNull();
+  });
+
   it("does not poll while the page is hidden, and reads at once when it shows again", async () => {
     watch();
     await last().answer(404);
