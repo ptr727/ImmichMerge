@@ -142,6 +142,11 @@ def grade(answers: Answers, matches: Matches, person_id: str, faces: set[str]) -
     return ("right" if for_it else "wrong" if against else "unknown"), covered
 
 
+def matched_plan(http: httpx.Client, body: dict[str, Any]) -> dict[str, Any]:
+    """A plan with its matches, which is never sent. It re-reads the library first."""
+    return call(http, "POST", "/api/replay/plan", json={**body, "matches": True})
+
+
 class Scoring:
     """The grades of every candidate shown, and what is left to merge and dismiss."""
 
@@ -154,10 +159,6 @@ class Scoring:
         self.graded: set[tuple[str, Candidate]] = set()
         self.proposed: dict[str, set[str]] = {}
         """Each person asked for candidates, with the matched faces here that any of them held."""
-
-    def plan(self) -> dict[str, Any]:
-        """A plan of the whole export with its matches, which is never sent."""
-        return call(self.http, "POST", "/api/replay/plan", json={**self.body, "matches": True})
 
     def round(
         self, number: int, matches: Matches, targets: dict[str, str]
@@ -237,18 +238,37 @@ def require_fresh(http: httpx.Client) -> None:
         raise Stopped("the library already holds a named person, and --live is only for a fresh test library")
 
 
+def usable_seeds(http: httpx.Client, body: dict[str, Any], seeds: Sequence[str], full: Matches) -> list[str]:
+    """The seeds that a plan of the export cut to them matches as the whole export does.
+
+    Any other seed could move a face that the whole export gives to somebody else.
+    """
+    kept = list(seeds)
+    while kept:
+        matches = Matches(matched_plan(http, {**body, "export": cut(body["export"], kept)}))
+        same = [each for each in kept if full.here.get(each) and matches.here.get(each) == full.here[each]]
+        if same == kept:
+            break
+        kept = same
+    return kept
+
+
 def seeded(
-    export: dict[str, Any], seeds: Sequence[str], cut_plan: dict[str, Any], full_plan: dict[str, Any]
+    export: dict[str, Any],
+    seeds: Sequence[str],
+    kept: Collection[str],
+    cut_plans: Sequence[dict[str, Any]],
+    full_plan: dict[str, Any],
 ) -> tuple[dict[str, str], dict[str, Any]]:
     """The person here of each seeded person, and which seeds were placed.
 
-    `cut_plan` is the last plan of the cut export, which chose each person's target.
-    A seed is placed where `full_plan`, of the whole export, matches its face to a face on that target.
+    The last of `cut_plans` chose each person's target.
+    A seed of `kept` is placed where `full_plan`, of the whole export, matches its face to a face on that target.
     """
-    found = targets_of(cut_plan)
+    found = targets_of(cut_plans[-1]) if cut_plans else {}
     matches = Matches(full_plan)
     reasons: dict[tuple[str, str], str] = {}
-    for plan in (full_plan, cut_plan):
+    for plan in (full_plan, *cut_plans[-1:]):
         for entry in plan["unmatched"]:
             for each in entry["ids"]:
                 reasons.setdefault((entry["kind"], each[0]), entry["reason"])
@@ -260,7 +280,8 @@ def seeded(
         person_id = person_of[face_id]
         target = None if person_id is None else found.get(person_id)
         here = matches.here.get(face_id, [])
-        if person_id is not None and target is not None and any(matches.owner[each] == target for each in here):
+        on_target = target is not None and any(matches.owner[each] == target for each in here)
+        if person_id is not None and target is not None and face_id in kept and on_target:
             targets[person_id] = target
             placed.append(face_id)
             continue
@@ -301,10 +322,9 @@ def measures(
             if person_id not in about or not here:
                 continue
             matched += 1
-            away = [face for face in here if target is None or matches.owner[face] != target]
-            if not away:
+            if target is not None and all(matches.owner[face] == target for face in here):
                 on += 1
-            elif target is None or any(face not in proposed for face in away):
+            elif proposed.isdisjoint(here):
                 never.append(face_id)
         if person_id in about:
             row = {"person_id": person_id, "has_target": target is not None}
@@ -397,10 +417,14 @@ def score(
     live = seeds is not None
     export = body["export"]
     plans: list[dict[str, Any]] = []
+    kept: list[str] = []
     check_tool(http, live, seconds)
     if seeds is not None:
+        full = Matches(matched_plan(http, body))
         require_fresh(http)
-        replay(http, {**body, "export": cut(export, seeds)}, True, seconds, sent, plans, ("people",), NAME)
+        kept = usable_seeds(http, body, seeds, full)
+        if kept:
+            replay(http, {**body, "export": cut(export, kept)}, True, seconds, sent, plans, ("people",), NAME)
     status = call(http, "GET", "/api/status")
     used: float = status["settings"]["default_distance_cap"] if cap is None else cap
     answers = read_answers(export)
@@ -408,12 +432,12 @@ def score(
     placed: dict[str, Any] | None = None
     targets: dict[str, str] = {}
     if seeds is not None:
-        targets, placed = seeded(export, seeds, plans[-1], scoring.plan())
+        targets, placed = seeded(export, seeds, kept, plans, matched_plan(http, body))
     merged: set[tuple[str, Candidate]] = set()
     number = 0
     while True:
         number += 1
-        plan = scoring.plan()
+        plan = matched_plan(http, body)
         matches = Matches(plan)
         if not live:
             targets = matches.targets
@@ -444,7 +468,7 @@ def score(
             merged.update((person_id, each) for each in found)
     about: Collection[str] = matches.answered
     if seeds is not None:
-        matches = Matches(scoring.plan())
+        matches = Matches(matched_plan(http, body))
         about = {answers.person_of[each] for each in seeds if each in answers.person_of} & matches.answered
         taken = set(targets.values())
         others = {key: value for key, value in matches.targets.items() if key not in about and value not in taken}

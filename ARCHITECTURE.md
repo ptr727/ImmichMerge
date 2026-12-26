@@ -813,10 +813,13 @@ A candidate that the tool lists as dismissed is not a proposal, so it is left ou
 
 **The accepted mode** takes `--live` with `--seeds`, and is for a fresh test library only.
 It first reads `GET /api/people` for named people, hidden ones included, and stops before any write where there is one.
+It reads them after a plan has re-read the library, and may miss a named person with no face in the tool.
 So a run that stopped halfway starts again on a fresh library.
 The seeds file holds face ids of the export, one a line.
 
 1. **Seed.** The export is cut down to the seed faces, their people, and their photos, with nobody hidden.
+   Before anything is sent, the script keeps only the seeds that a plan of the cut export matches as the full one does.
+   Such a seed is matched to the same faces here by both, at least one, and the cut is made again until all are kept.
    The script sends the `people` requests of its plan until none is left.
    A seed is placed where a plan of the full export matches its face to a face on its person's target.
    Each seed is judged by itself, and a person's target is the one the plan of the cut export chose.
@@ -891,9 +894,11 @@ In the accepted mode they are about each answered person with a seed, placed or 
 `faces` counts the person's faces in the file, `matched` those found here, and `on_target` those on its target.
 A face that is matched to several faces here is on the target where all of them are.
 `people.faces` holds the sums of `faces`, `matched`, and `on_target` over `known`.
-`never_proposed` holds the matched faces that are off the target and were in no candidate of the person.
+Each matched face of the file is in one of three states.
+It is on target, or it is in `never_proposed`, or else it was proposed.
+`never_proposed` holds each one that is not on target, where no face here that it matches was in a candidate of the person.
 All matched faces of a person with no target are among them.
-So `matched` is `on_target`, the person's faces in `never_proposed`, and those that are off target but were proposed.
+So `matched` is `on_target`, the person's faces in `never_proposed`, and those that were proposed, added up.
 `misplaced` holds the matched faces on the target of another answer, which `on` names.
 `split` holds each answered person whose matched faces are on more than one person here, and on how many.
 In the graded mode those two describe the library as it is.

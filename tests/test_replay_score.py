@@ -4,6 +4,7 @@ import importlib
 import json
 import subprocess
 import sys
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -13,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 from stub_immich import StubImmich
 from support import user_state
-from test_replay import HALF, ROTATE, UNTURNED, document, ok, on, state_rows, uid, world
+from test_replay import HALF, ROTATE, UNTURNED, document, ok, on, sha1, state_rows, uid, world
 
 from immich_merge import state
 from immich_merge.api_models import API_VERSION
@@ -118,24 +119,36 @@ FIRST_ROUND = {
 }
 
 
-def check_the_sums(report: dict[str, Any], stub: StubImmich) -> None:
-    """Each known person's matched faces are on the target, never proposed, or proposed and off it.
+def check_the_sums(
+    report: dict[str, Any], stub: StubImmich, matched: Mapping[str, Mapping[str, Sequence[str]]]
+) -> None:
+    """Each known person's matched faces are on the target, never proposed, or proposed, and in one of those only.
 
-    It holds where every face of `LIBRARY` that the file has is matched, and nothing is left to move to a target.
+    `matched` holds, for each person and each of its faces in the file, the faces here that it is.
     """
     people = report["people"]
     for name in ("faces", "matched", "on_target"):
         assert people["faces"][name] == sum(each[name] for each in people["known"])
     for each in people["known"]:
         person_id = each["person_id"]
-        own = {face for face, (person, _) in LIBRARY.items() if person == person_id}
+        own = matched[person_id]
         target = uid(f"here {TARGETS[person_id]}") if each["has_target"] else None
-        away = {face for face in own if target is None or on(stub, face) != target}
+        on_target = {face for face, here in own.items() if all(on(stub, label) == target for label in here)}
+        on_target = on_target if target else set()
         shown = {face for row in people["candidates"] if row["person_id"] == person_id for face in row["faces"]}
-        never = own & set(people["never_proposed"])
-        assert (each["faces"], each["matched"]) == (len(own), len(own))
-        assert never <= away - shown
-        assert each["matched"] == each["on_target"] + len(never) + len(away & shown), person_id
+        never = own.keys() & set(people["never_proposed"])
+        assert (each["faces"], each["matched"], each["on_target"]) == (len(own), len(own), len(on_target))
+        assert never == own.keys() - on_target - shown
+        assert each["matched"] == len(on_target) + len(never) + len(own.keys() - on_target - never), person_id
+
+
+def matched_one_to_one() -> dict[str, dict[str, list[str]]]:
+    """What `check_the_sums` takes for `LIBRARY`, where each face of the file is the face here of its label."""
+    found: dict[str, dict[str, list[str]]] = {}
+    for label, (person, _) in LIBRARY.items():
+        if person:
+            found.setdefault(person, {})[label] = [label]
+    return found
 
 
 def known(report: dict[str, Any]) -> list[tuple[str, bool, int, int, int]]:
@@ -167,7 +180,7 @@ def test_a_graded_run_grades_each_candidate_once_and_writes_nothing(
     assert people["never_proposed"] == ["a6"]
     assert known(report) == [("ann", True, 7, 7, 2), ("bo", True, 3, 3, 2)]
     assert people["faces"] == {"faces": 10, "matched": 10, "on_target": 4}
-    check_the_sums(report, stub)
+    check_the_sums(report, stub, matched_one_to_one())
     assert people["misplaced"] == [{"face_id": "a7", "person_id": "ann", "on": "bo"}]
     assert people["split"] == [{"person_id": "ann", "parts": 5}, {"person_id": "bo", "parts": 2}]
     assert report["turns"] == {
@@ -212,7 +225,7 @@ def test_an_accepted_run_merges_what_is_right_dismisses_what_is_wrong_and_leaves
     assert sorted(each["kind"] for each in dismissed) == ["face", "face", "person", "person", "person"]
     assert report["people"]["never_proposed"] == ["a6"]
     assert known(report) == [("ann", True, 7, 7, 4), ("bo", True, 3, 3, 2)]
-    check_the_sums(report, stub)
+    check_the_sums(report, stub, matched_one_to_one())
     assert report["people"]["split"] == [{"person_id": "ann", "parts": 4}, {"person_id": "bo", "parts": 2}]
     assert "requests sent: 8" in capsys.readouterr().out
 
@@ -337,6 +350,51 @@ def test_a_seed_whose_face_the_full_export_gives_to_another_is_not_placed(
     ]
 
 
+@pytest.mark.parametrize("alone", [False, True])
+def test_a_seed_never_moves_a_face_that_the_full_export_gives_to_another(
+    script: ModuleType, tmp_path: Path, alone: bool
+) -> None:
+    faces: dict[str, tuple[str, str | None, float]] = {"a1": ("a1", "A", 0), "x": ("x", "X", 0), "b2": ("b2", "B", 0)}
+    client, stub = world(tmp_path, {"A": None, "B": None, "X": None}, faces, far=[])
+    export = document(
+        {"ann": ("Ann", False), "bo": ("Bo", False)},
+        {"a1": ("a1", "ann", 0), "a9": ("x", "ann", 0), "b1": ("x", "bo", 0.08), "b2": ("b2", "bo", 0)},
+    )
+    seeds = seeds_file(tmp_path, *(["b1"] if alone else ["a1", "b2", "b1"]))
+    sent: list[httpx.Request] = []
+    client.event_hooks = {"request": [sent.append]}
+
+    assert run(script, client, tmp_path, export, "--live", "--seeds", seeds) == 0
+
+    report = report_of(tmp_path)
+    dropped = {"face_id": "b1", "reason": "no_face"}
+    assert report["seeds"] == {"placed": [] if alone else ["a1", "b2"], "not_placed": [dropped]}
+    moves = [r.content for r in sent if r.url.path in ("/api/merge", "/api/face-moves")]
+    assert not [each for each in moves if uid("here B").encode() in each and uid("here X").encode() in each]
+    if alone:
+        assert not [r for r in stub.requests if r.method != "GET"]
+        assert report["people"]["candidates"] == []
+        assert known(report) == [("bo", False, 2, 1, 0)]
+        assert on(stub, "x") == uid("here X")
+    else:
+        assert on(stub, "x") == uid("here A")
+
+
+def test_a_face_matched_twice_is_proposed_where_a_candidate_showed_either(script: ModuleType, tmp_path: Path) -> None:
+    faces = {"a0": ("a0", "A", 0), "a1": ("a1", "A", 0), "h1": ("two", "R", 0), "h2": ("copy", None, 0)}
+    client, stub = world(tmp_path, {"A": None, "R": None}, faces, far=["h2"])
+    stub.assets[uid("here copy")].sha1 = sha1("two")
+    export = document(
+        {"ann": ("Ann", False)}, {"a0": ("a0", "ann", 0), "a1": ("a1", "ann", 0), "a2": ("two", "ann", 0)}
+    )
+
+    assert run(script, client, tmp_path, export) == 0
+
+    report = report_of(tmp_path)
+    assert report["people"]["never_proposed"] == []
+    check_the_sums(report, stub, {"ann": {"a0": ["a0"], "a1": ["a1"], "a2": ["h1", "h2"]}})
+
+
 def test_a_person_without_a_target_has_every_matched_face_never_proposed(script: ModuleType, tmp_path: Path) -> None:
     client, _ = world(tmp_path, {"C": "Carol"}, {"a1": ("a1", None, 0), "b1": ("b1", "C", 0)})
     export = document(
@@ -356,10 +414,10 @@ def test_a_person_without_a_target_has_every_matched_face_never_proposed(script:
 def test_the_accepted_mode_writes_nothing_where_a_person_has_a_name(
     script: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str], hidden: bool
 ) -> None:
-    client, stub = world(tmp_path, {"A": None, "C": "Carol"}, {"a1": ("a1", "A", 0), "c1": ("c1", "C", 0)})
+    client, stub = world(tmp_path, {"A": None, "C": None}, {"a1": ("a1", "A", 0), "c1": ("c1", "C", 0)})
     assert stub.library is not None
+    stub.library.people[uid("here C")].name = "Carol"
     stub.library.people[uid("here C")].is_hidden = hidden
-    ok(client, "POST", "/api/refresh", json={})
     export = document({"ann": ("Ann", False)}, {"a1": ("a1", "ann", 0)})
 
     assert run(script, client, tmp_path, export, "--live", "--seeds", seeds_file(tmp_path, "a1")) == 1
