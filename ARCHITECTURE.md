@@ -2802,8 +2802,9 @@ It is torn down after the run.
   At minimum faces 3 few identities keep a second person holding only their own portraits, so the measurement covers few.
   It always covers the split the driver makes.
   The test asserts that no inversion occurs and that recall and precision exceed 0.5.
-- With CLIP on, each version's job runs both settings in about four to five and a half minutes on a hosted runner.
+- With CLIP on, each version's job runs both settings and the replay proof in about seven and a half minutes on a hosted runner.
   That includes the image pulls and the server start.
+  The replay proof takes under two of those minutes.
   The drain, which now waits for smart search too, took about 65 seconds per project.
 - `.github/workflows/test-immich-tier2.yml` runs one job per version on `workflow_dispatch` and weekly.
   The weekly run finds a break that a changed image brings within a week.
