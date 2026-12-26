@@ -1,12 +1,10 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { AccountContext, type Account } from "./account";
 import { endSession, isAbort, messageOf, onSignedOut, readSession, signIn } from "./api";
 import { field } from "./controls";
 import { clearJsonCache } from "./hooks";
 import { buttonClass, primaryClass } from "./Modal";
 import type { Session } from "./types";
-
-const SIGNED_OUT: Session = { required: true, signed_in: false, name: null };
 
 function Panel({ children }: { children: ReactNode }) {
   return (
@@ -70,9 +68,25 @@ export default function SignInGate({ children }: { children: ReactNode }) {
     return () => controller.abort();
   }, [attempt]);
 
-  // A server restarted with sign-in turned on refuses a tab that was never asked to sign in, so that tab is asked too.
+  // A reverse proxy can answer 401 for a login of its own, so only the server's word brings back the form.
+  // The re-read can itself answer 401, which `checking` keeps from starting another.
+  const checking = useRef(false);
   useEffect(
-    () => onSignedOut(() => setSession((current) => (current !== null && (current.signed_in || !current.required) ? SIGNED_OUT : current))),
+    () =>
+      onSignedOut(() => {
+        if (checking.current) return;
+        checking.current = true;
+        readSession()
+          .then(
+            (next) => {
+              if (next.required && !next.signed_in) setSession(next);
+            },
+            () => undefined,
+          )
+          .finally(() => {
+            checking.current = false;
+          });
+      }),
     [],
   );
 

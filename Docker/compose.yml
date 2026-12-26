@@ -14,6 +14,7 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+    # Sign-in is off by default, so publish the tool on loopback and put it behind your reverse proxy on a trusted network.
     ports:
       - "127.0.0.1:8080:8080"
     environment:
@@ -21,7 +22,8 @@ services:
       IMMICH_URL: http://immich-server:2283
       # Optional: the address your browser uses for Immich, for links the tool opens.
       # IMMICH_EXTERNAL_URL: https://immich.example.invalid
-      IMMICHMERGE_SIGN_IN: "false"
+      # Optional: let only an Immich admin use the tool, after signing in with their Immich email and password.
+      # IMMICHMERGE_SIGN_IN: "true"
       # Secrets are read from files, so they never appear in the container environment.
       IMMICH_API_KEY_FILE: /run/secrets/immich_api_key
       # Optional: an admin key that only reads or changes Immich settings.

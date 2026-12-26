@@ -19,18 +19,21 @@ interface SessionServer {
   // Every other route answers 401 while this is set, as it does for a sign-in that ended.
   expired: boolean;
   down: boolean;
+  // The session read answers 401 while this is set, as a reverse proxy whose own login ended does.
+  proxied: boolean;
   requests: string[];
   posts: unknown[];
 }
 
 function serve(session: Session): SessionServer {
-  const server: SessionServer = { session, expired: false, down: false, requests: [], posts: [] };
+  const server: SessionServer = { session, expired: false, down: false, proxied: false, requests: [], posts: [] };
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
       const path = url.split("?")[0];
       const post = init?.method === "POST";
       server.requests.push(`${post ? "POST" : "GET"} ${path}`);
+      if (path === "/api/session" && !post && server.proxied) return reply(401, { detail: "Proxy login required" });
       if (path === "/api/session" && !post) return server.down ? reply(502, { detail: "Bad gateway" }) : reply(200, server.session);
       if (path === "/api/session") {
         const body = JSON.parse(String(init?.body)) as { password: string };
@@ -116,8 +119,9 @@ describe("sign-in", () => {
     show();
     await waitFor(() => expect(pages()).toBeTruthy());
     server.expired = true;
+    server.session = signedOut;
     await act(() => getJson("/api/status").catch(() => undefined));
-    expect(screen.getByLabelText("Password")).toBeTruthy();
+    expect(await screen.findByLabelText("Password")).toBeTruthy();
     expect(pages()).toBeNull();
   });
 
@@ -126,8 +130,26 @@ describe("sign-in", () => {
     show();
     await waitFor(() => expect(pages()).toBeTruthy());
     server.expired = true;
+    server.session = signedOut;
     await act(() => getJson("/api/status").catch(() => undefined));
-    expect(screen.getByLabelText("Password")).toBeTruthy();
+    expect(await screen.findByLabelText("Password")).toBeTruthy();
+  });
+
+  it.each([
+    { name: "answers the session read", proxied: false },
+    { name: "refuses the session read too", proxied: true },
+  ])("keeps the tool up when a proxy answers 401 and $name", async ({ proxied }) => {
+    const server = serve(open);
+    show();
+    await waitFor(() => expect(pages()).toBeTruthy());
+    server.expired = true;
+    server.proxied = proxied;
+    server.requests.length = 0;
+    await act(() => getJson("/api/status").catch(() => undefined));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(server.requests.filter((request) => request === "GET /api/session")).toHaveLength(1);
+    expect(pages()).toBeTruthy();
+    expect(screen.queryByLabelText("Password")).toBeNull();
   });
 
   it("signs out to the form", async () => {
