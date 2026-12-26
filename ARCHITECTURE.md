@@ -646,7 +646,8 @@ It is also null where the record's `edits_fingerprint` and its proposal's are bo
 
 The `person` records name a person by `anchor_id`, by `target_id`, or by `candidate_id` where `candidate_kind` is `person`.
 They name a face by `candidate_id` where `candidate_kind` is `face`.
-An id found only inside a record's `proposed` may have no row in the file.
+An id found only inside a record's `proposed`, or in the `not_landed` of an `ended` record, may have no row in the file.
+Such an id can still be in Immich, so a missing row does not say that it is gone.
 An unnamed person is listed to identify it, and being listed is no answer that its faces are right.
 An answer or a `person` record can name a face on a person nothing else names.
 That person is listed too, with all its faces.
@@ -663,6 +664,7 @@ The export has limits.
 - An edited photo in the trash is listed only where something else in the file is about it.
 - A photo of an external library has no SHA-1.
 - A person, face, or photo that Immich no longer has is left out, while the answer that names it stays.
+  A missing row alone does not say that Immich no longer has it.
 
 It answers 503 until the face store is ready, and 502 where a read of Immich's database fails.
 
