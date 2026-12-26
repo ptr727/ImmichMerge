@@ -212,6 +212,7 @@ export async function openFixed(page: Page, base: string): Promise<void> {
 export const heldDetection = {
   run_id: null,
   journal_id: null,
+  held_id: "0123456789abcdef0123456789abcdef",
   kind: "detection",
   state: "running",
   mode: "dry_run",

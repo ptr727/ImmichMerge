@@ -577,6 +577,7 @@ def test_a_detection_request_holds_the_run_slot_which_the_current_run_route_answ
     assert answer.status_code == 200
     (row,) = answer.json()
     assert (row["asset_ids"], row["mode"], row["outcome"]) == ([A], "live", "sent")
+    assert row["held_id"] == current.json()["held_id"]
     assert client.get("/api/merge/current").status_code == 404
     assert client.get("/api/orientation/detection").json()["last_request_at"] == row["created_at"]
 

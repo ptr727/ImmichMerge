@@ -581,6 +581,7 @@ describe("AnchorView", () => {
     const held: ActiveRun = {
       run_id: null,
       journal_id: null,
+      held_id: "held-1",
       kind: "detection",
       state: "running",
       mode: "live",

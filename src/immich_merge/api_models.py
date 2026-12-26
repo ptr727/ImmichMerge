@@ -18,7 +18,7 @@ from immich_merge.orientation import Source, Status
 from immich_merge.replay import Reason, Step, UnmatchedKind
 from immich_merge.workbench import State
 
-API_VERSION = 10
+API_VERSION = 11
 """The version of the supported API, raised by one whenever `openapi.json` changes in anything but its wording."""
 
 type Kind = Literal["person", "face"]
@@ -723,10 +723,11 @@ class UndoRun(_TurnRun):
 
 
 class HeldRun(TypedDict):
-    """What holds the run slot while a face detection request is sent, which is not a run and has no id."""
+    """What holds the run slot while a face detection request is sent, which is not a run and has no run id."""
 
     run_id: None
     journal_id: None
+    held_id: str
     kind: Literal["detection"]
     state: Literal["running"]
     mode: Mode
@@ -948,9 +949,13 @@ class FixedPage(TypedDict):
 
 
 class DetectionRequest(TypedDict):
-    """One face detection request to Immich, for at most 100 photos."""
+    """One face detection request to Immich, for at most 100 photos.
+
+    `held_id` is that of the document `GET /api/merge/current` answered while it was sent.
+    """
 
     id: int
+    held_id: str
     created_at: str
     name: str
     asset_ids: list[str]

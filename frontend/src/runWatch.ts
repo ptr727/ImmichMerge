@@ -17,17 +17,17 @@ let snapshot = FREE;
 const listeners = new Set<() => void>();
 const ended = new Set<string>();
 let timer: ReturnType<typeof setTimeout> | undefined;
-let reading: { answer: Promise<ActiveRun | null>; controller: AbortController; detectionEnded: boolean } | null = null;
+let reading: { answer: Promise<ActiveRun | null>; controller: AbortController } | null = null;
 let again = false;
 
 const hidden = () => document.visibilityState === "hidden";
 const ignore = () => undefined;
 const poll = () => void readNow().catch(ignore);
 
-const sameRun = (a: ActiveRun | null, b: ActiveRun | null): boolean => a?.run_id === b?.run_id && a?.started_at === b?.started_at;
+const idOf = (run: ActiveRun | null): string | null => (run === null ? null : isHeldRun(run) ? run.held_id : run.run_id);
 
 function publish(run: ActiveRun | null, error: string | null): void {
-  if (error === snapshot.error && sameRun(run, snapshot.run)) return;
+  if (error === snapshot.error && idOf(run) === idOf(snapshot.run)) return;
   snapshot = run === null && error === null ? FREE : { run, error };
   listeners.forEach((listener) => listener());
 }
@@ -52,8 +52,8 @@ export function readNow(): Promise<ActiveRun | null> {
   };
   const answer = readCurrentRun(controller.signal).then(
     (found) => {
-      const over = found !== null && (isHeldRun(found) ? reading?.controller === controller && reading.detectionEnded : ended.has(found.run_id));
-      const run = found !== null && found.state === "running" && !over ? found : null;
+      const id = idOf(found);
+      const run = found !== null && found.state === "running" && !(id !== null && ended.has(id)) ? found : null;
       settle(run, null);
       return run;
     },
@@ -62,25 +62,14 @@ export function readNow(): Promise<ActiveRun | null> {
       throw failure;
     },
   );
-  reading = { answer, controller, detectionEnded: false };
+  reading = { answer, controller };
   return answer;
 }
 
-export function noteEnded(runId: string): void {
-  if (listeners.size === 0 || ended.has(runId)) return;
-  ended.add(runId);
-  if (snapshot.run?.run_id === runId) publish(null, null);
-  recheck();
-}
-
-export function noteDetectionEnded(): void {
-  if (listeners.size === 0) return;
-  if (reading !== null) reading.detectionEnded = true;
-  if (snapshot.run !== null && isHeldRun(snapshot.run)) publish(null, null);
-  recheck();
-}
-
-function recheck(): void {
+export function noteEnded(id: string): void {
+  if (listeners.size === 0 || ended.has(id)) return;
+  ended.add(id);
+  if (idOf(snapshot.run) === id) publish(null, null);
   if (reading !== null) again = true;
   else if (!hidden()) poll();
 }

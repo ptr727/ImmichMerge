@@ -107,7 +107,7 @@ describe("DetectionConfirm", () => {
 
   it("shows each photo's preview, sends only once they are confirmed upright, and hands back the journal rows", async () => {
     const rows: JobRequest[] = [
-      { id: 1, created_at: "2026-01-01T00:00:00+00:00", name: "refresh-faces", asset_ids: [id(1), id(2)], mode: "live", immich_version: "4.0.0", outcome: "sent", detail: null },
+      { id: 1, held_id: "held-1", created_at: "2026-01-01T00:00:00+00:00", name: "refresh-faces", asset_ids: [id(1), id(2)], mode: "live", immich_version: "4.0.0", outcome: "sent", detail: null },
     ];
     const posts = serve(() => answer(200, rows));
     const onDone = vi.fn();

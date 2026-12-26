@@ -1410,7 +1410,7 @@ def test_a_raising_hook_still_releases_the_run_slot(tmp_path: Path, corpus: Corp
 
 def test_work_holding_the_slot_and_a_run_exclude_each_other_with_409(tmp_path: Path, corpus: Corpus) -> None:
     kinds = Kinds(tmp_path, corpus)
-    with kinds.runs.hold("lookup", "item request", "dry_run"):
+    with kinds.runs.hold("lookup", "item request", "dry_run") as held_id:
         with pytest.raises(RunRefused) as refused:
             kinds.merges.start(kinds.anchor, kinds.sources[:2], [])
         assert (refused.value.status, refused.value.detail) == (409, "An item request is active")
@@ -1429,6 +1429,7 @@ def test_work_holding_the_slot_and_a_run_exclude_each_other_with_409(tmp_path: P
             "work": "item request",
         }
         assert held["started_at"] is not None and held["finished_at"] is None
+        assert held_id and held["held_id"] == held_id
     assert kinds.runs.current() is None
     probe = kinds.probe()
     with pytest.raises(RunRefused) as refused, kinds.runs.hold("lookup", "probe request", "live"):
@@ -1436,8 +1437,8 @@ def test_work_holding_the_slot_and_a_run_exclude_each_other_with_409(tmp_path: P
     assert (refused.value.status, refused.value.detail) == (409, "A probe run is active")
     kinds.probes[0].release.set()
     kinds.finished(probe["run_id"])
-    with kinds.runs.hold("lookup", "probe request", "live"):
-        pass
+    with kinds.runs.hold("lookup", "probe request", "live") as next_id:
+        assert next_id != held_id
     merge = kinds.merges.start(kinds.anchor, kinds.sources[:2], [])
     assert kinds.finished(merge["run_id"])["outcome"] == "completed"
 

@@ -28,7 +28,7 @@ function fixedAsset(n: number, patch: Partial<FixedAsset> = {}): FixedAsset {
 }
 
 function row(n: number, assetIds: string[], outcome: JobRequest["outcome"], detail: string | null = null): JobRequest {
-  return { id: n, created_at: "2026-01-01T00:00:00+00:00", name: "refresh-faces", asset_ids: assetIds, mode: "live", immich_version: "4.0.0", outcome, detail };
+  return { id: n, held_id: "held-1", created_at: "2026-01-01T00:00:00+00:00", name: "refresh-faces", asset_ids: assetIds, mode: "live", immich_version: "4.0.0", outcome, detail };
 }
 
 const storeStatus: StoreStatus = {
@@ -201,7 +201,7 @@ describe("FixedList", () => {
       },
     );
     const served = vi.mocked(fetch).getMockImplementation()!;
-    const current = { run_id: null, kind: "detection", state: "running", work: "face detection request" };
+    const current = { run_id: null, held_id: "held-1", kind: "detection", state: "running", work: "face detection request" };
     vi.mocked(fetch).mockImplementation((url, init) => (held && String(url) === "/api/merge/current" ? (answer(200, current) as unknown as Promise<Response>) : served(url, init)));
     const Slot = () => <p data-testid="slot">{useRunWatch().run?.kind ?? "free"}</p>;
     render(<FixedList lead={<Slot />} panel={null} status={status} externalUrl={null} refreshKey={0} runBlock={null} runNote={null} />);

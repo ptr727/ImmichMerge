@@ -4252,8 +4252,10 @@ Each item names its asset, its outcome, `null` until it has one, the outcome's d
 `GET /api/merges` lists merge runs only unless `kind` names another, so the workbench's recent merges never show an orientation run.
 `GET /api/merge/current` answers any active run.
 While the face detection request holds the slot, it answers a held document, since no journal row backs that request.
-The held document is `{run_id: null, journal_id: null, kind: "detection", state: "running", mode, outcome: null, work, started_at, finished_at: null}`.
+The held document is `{run_id: null, journal_id: null, held_id, kind: "detection", state: "running", mode, outcome: null, work, started_at, finished_at: null}`.
 `work` names it in the words its 409 uses, and a 404 means the slot is free.
+`held_id` is new for each request, and each row the request answers carries it.
+So the tab that sent a request knows it by that id, and does not name it again from a late answer.
 The workbench attaches its merge views only to a run of kind `merge`.
 For any other kind it shows that an orientation run is active and offers no merge until it ends, as the 409 would refuse one.
 It learns of the run from the watch on `GET /api/merge/current` (Merge Flow), so a run started later holds the actions off too.
