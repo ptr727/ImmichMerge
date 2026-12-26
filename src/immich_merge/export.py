@@ -10,6 +10,7 @@ from immich_merge import get_version
 from immich_merge.media import plan_crop
 from immich_merge.orientation import SuspectReads
 from immich_merge.state import (
+    MERGE_KIND,
     UserState,
     accepted_turns,
     all_confirmations,
@@ -134,18 +135,26 @@ def export_json(user: UserState, workbench: Workbench, reads: SuspectReads) -> s
 def _assembled(decisions: list[dict[str, Any]], faces: list[ExportFace]) -> set[str]:
     """The people the user put faces on: a live merge's target, and whoever holds a face a live move sent.
 
+    A merge counts once its end is recorded and at least one item of it landed.
     A run that a later live undo names counts for nothing.
     A face still on the person a move took it from never left, so it says nothing about that person.
     """
     live = [each for each in decisions if each["mode"] == "live"]
     undone_merges = {each["detail"]["merge_id"] for each in live if each["action"] == "undo_merge"}
     undone_moves = {each["detail"]["move_id"] for each in live if each["action"] == "undo_move"}
+    not_landed = {
+        each["run_id"]: {(item["kind"], item["id"]) for item in each["detail"]["not_landed"]}
+        for each in live
+        if each["action"] == "ended" and each["detail"]["run_kind"] == MERGE_KIND
+    }
     found: set[str] = set()
     sources: dict[str, set[str]] = {}
     for record in live:
         detail = record["detail"]
         if record["action"] == "merge" and record["run_id"] not in undone_merges:
-            found.add(detail["anchor_id"])
+            missed = not_landed.get(record["run_id"])
+            if missed is not None and (detail["candidate_kind"], detail["candidate_id"]) not in missed:
+                found.add(detail["anchor_id"])
         elif record["action"] == "move" and record["run_id"] not in undone_moves:
             sources.setdefault(detail["candidate_id"], set()).add(detail["anchor_id"])
     found.update(

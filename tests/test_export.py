@@ -11,7 +11,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from stub_immich import StubAsset, StubImmich
-from support import library_stub, make_app, user_state
+from support import library_stub, make_app, run_end, user_state
 from synthetic import Corpus
 from test_orientation_api import asset_id, make_client
 
@@ -402,11 +402,17 @@ def test_a_person_is_assembled_where_a_live_merge_or_move_that_still_stands_put_
     def move(source: str, face: str, run_id: int) -> Decision:
         return run("move", {**state.pair_detail(source, "face", face), "target_id": None}, run_id)
 
+    def ended(run_id: int, mode: str = "live") -> Decision:
+        return run("ended", {"run_kind": "merge", "outcome": "completed", "not_landed": []}, run_id, mode)
+
     records = [
         merge(merged, 1),
+        ended(1),
         merge(undone, 2),
+        ended(2),
         run("undo_merge", {"anchor_id": undone, "merge_id": 2}, 3),
         merge(dry, 4, "dry_run"),
+        ended(4, "dry_run"),
         move(merged, sent[taken], 5),
         move(merged, sent[taken_back], 6),
         run("undo_move", {"anchor_id": merged, "move_id": 6}, 7),
@@ -419,3 +425,54 @@ def test_a_person_is_assembled_where_a_live_merge_or_move_that_still_stands_put_
 
     assert {person for person, assembled in found.items() if assembled} == {merged, target}
     assert not found[undone] and not found[left]
+
+
+FIRST_ITEM = ("person", "first")
+SECOND_ITEM = ("face", "second")
+
+
+@pytest.mark.parametrize(
+    ("not_landed", "assembled"),
+    [
+        ([], True),
+        ([FIRST_ITEM], True),
+        ([("face", "first"), SECOND_ITEM], True),
+        ([FIRST_ITEM, SECOND_ITEM], False),
+        (None, False),
+    ],
+    ids=["all_landed", "some_landed", "same_id_of_another_kind", "none_landed", "no_ended_record"],
+)
+def test_a_live_merge_counts_where_its_end_shows_an_item_that_landed(
+    library: Library, not_landed: list[tuple[str, str]] | None, assembled: bool
+) -> None:
+    anchor = library.unnamed[0]
+    records = [
+        Decision("person", "merge", state.pair_detail(anchor, kind, item), mode="live", run_id=1)
+        for kind, item in (FIRST_ITEM, SECOND_ITEM)
+    ]
+    if not_landed is not None:
+        missed = [{"kind": kind, "id": item, "why": "unverified", "reason": None} for kind, item in not_landed]
+        detail = {"run_kind": "merge", "outcome": "partial", "not_landed": missed}
+        records.append(Decision("person", "ended", detail, mode="live", run_id=1))
+    with closing(state.open_state(library.user.config_dir)) as conn, conn:
+        state.record_decisions(conn, library.user.owner_id, records)
+
+    found = by_id(library.export()["people"], "person_id")
+
+    assert found[anchor]["assembled"] is assembled
+
+
+def test_a_merge_that_immich_refused_does_not_make_its_target_assembled(library: Library) -> None:
+    anchor, source = library.unnamed[:2]
+    library.stub.merge_fail_ids = {source}
+    assert library.client.put("/api/settings", json={"dry_run": False}).status_code == 200
+    body = {"anchor_id": anchor, "person_ids": [source], "face_ids": []}
+    started = library.client.post("/api/merge", json=body)
+    assert started.is_success, started.text
+    done = run_end(lambda: library.client.get(f"/api/merge/{started.json()['run_id']}").json())
+    assert done["outcome"] != "completed", done
+
+    document = library.export()
+
+    assert [each["action"] for each in document["decisions"]] == ["merge", "ended"]
+    assert by_id(document["people"], "person_id")[anchor]["assembled"] is False

@@ -103,6 +103,8 @@ class _Library:
     """The status of each photo in the Orientation tab's queue."""
     fixed: set[str]
     """The photos the tab shows fixed, or whose pair partner it shows fixed, which it takes no turn or dismissal of."""
+    partners: Mapping[str, set[str]]
+    """Each photo's pair partners in the Orientation tab's queue."""
     dismiss_answers: Mapping[str, str]
     dismissals: set[tuple[str, str, str]]
     confirmations: set[tuple[str, str]]
@@ -232,6 +234,7 @@ def _read(user: UserState, workbench: Workbench, reads: SuspectReads, sha1s: Seq
         view,
         {row.asset_id: row.status for row in rows},
         {each for each in ids if each in fixed or not fixed.isdisjoint(partners.get(each, ()))},
+        partners,
         dismiss_answers(user, ids),
         set(all_dismissals(user)),
         set(all_confirmations(user)),
@@ -384,7 +387,7 @@ def _plan_turns(
 ) -> list[dict[str, Any]]:
     """Ask for each turn that brings a photo here to the file's edits, and return the turns an apply run sends."""
     wants = file_wants(export)
-    turns: dict[str, int] = {}
+    wanting: dict[str, tuple[int, list[str]]] = {}
     for file_ids, here_ids in groups:
         asking = [each for each in file_ids if wants[each][1]]
         if not asking:
@@ -408,10 +411,17 @@ def _plan_turns(
             elif library.queued.get(here_id) == "dismissed":
                 reason = "dismissed_here"
             if reason is None:
-                turns[here_id] = quarters * 90
+                wanting[here_id] = quarters * 90, asking
             else:
                 for each in asking:
                     plan.unmatched("photo", reason, each)
+    turns: dict[str, int] = {}
+    for asset_id, (turn, asking) in sorted(wanting.items()):
+        if turns.keys().isdisjoint(library.partners.get(asset_id, ())):
+            turns[asset_id] = turn
+        else:
+            for each in asking:
+                plan.unmatched("photo", "cannot_turn", each)
     for asset_id in sorted(turns):
         if asset_id not in library.queued:
             plan.ask("turns", "/api/orientation/flags", {"asset_id": asset_id})

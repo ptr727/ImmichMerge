@@ -15,7 +15,20 @@ from typing import Any, ClassVar
 import httpx
 import pytest
 from support import default_signals
-from test_replay import Pair, _check_replayed, ok, pair, state_rows  # noqa: F401 - `pair` is the fixture used here
+from test_replay import (
+    ROTATE,
+    Pair,
+    _check_replayed,
+    by_id,
+    document,
+    linked,
+    ok,
+    on,
+    pair,  # noqa: F401 - the fixture used here
+    state_rows,
+    uid,
+    world,
+)
 
 from immich_merge.api_models import API_VERSION
 
@@ -343,6 +356,35 @@ def test_the_script_brings_another_library_to_an_exports_answers(
     capsys.readouterr()
     sent.clear()
     assert script.main(arguments(export, "--live"), pair.client) == 0
+    assert [r.url.path for r in sent if r.method != "GET"] == ["/api/replay/plan"]
+    assert "requests sent: 0" in capsys.readouterr().out
+
+
+def test_a_linked_pair_to_be_turned_does_not_stop_the_people_requests(
+    script: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lower, higher = by_id("p", "q")
+    faces = {"a": ("one", "X", 0), "b": ("two", "Y", 0)}
+    client, stub = world(tmp_path, {"X": None, "Y": None}, faces, [lower, higher])
+    linked(tmp_path, (lower, higher))
+    export = tmp_path / "export.json"
+    content = document(
+        {"ann": ("Ann", False)},
+        {label: (photo, "ann", slot) for label, (photo, _, slot) in faces.items()},
+        edits={lower: ROTATE, higher: ROTATE},
+    )
+    export.write_text(json.dumps(content), encoding="utf-8")
+    sent: list[httpx.Request] = []
+    client.event_hooks = {"request": [sent.append]}
+
+    assert script.main(arguments(export, "--live"), client) == 0
+
+    assert "/api/merge" in {each.url.path for each in sent}
+    assert on(stub, "a") == on(stub, "b")
+    assert stub.assets[uid(f"here {lower}")].edits and not stub.assets[uid(f"here {higher}")].edits
+    capsys.readouterr()
+    sent.clear()
+    assert script.main(arguments(export, "--live"), client) == 0
     assert [r.url.path for r in sent if r.method != "GET"] == ["/api/replay/plan"]
     assert "requests sent: 0" in capsys.readouterr().out
 

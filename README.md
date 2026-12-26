@@ -976,6 +976,7 @@ Some answers are not replayed, and `--report` lists them with the reason.
 - A face that Immich has not detected in the other library.
 - A person that has another name there.
 - A person whose faces there all belong to nobody.
+- One of two photos linked as a pair that were both turned. Clear the pair link in the Orientation tab and start the script again.
 
 ### Score the Tool Against Your Answers
 
