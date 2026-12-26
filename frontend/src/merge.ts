@@ -318,7 +318,7 @@ export function anchorUpdateText(run: MergeRun): string | null {
         return `${noun} the anchor failed, so it was not changed.`;
       case "unverified":
         if (update.sent === null) return "Immich accepted the update, but reading the anchor back shows none of it took effect, so the anchor was not changed.";
-        return `${noun} the anchor was sent, but it may or may not have been applied. Look at the anchor in Immich.`;
+        return "The update of the anchor was sent, but not all of it could be confirmed. Look at the anchor in Immich.";
       case "not_attempted":
         return "The anchor was not named or hidden, the run ended before it.";
       case "pending":
@@ -333,6 +333,42 @@ const DROPPED: Record<string, string> = {
   hidden_since: "Hiding was left out, the anchor was hidden in Immich after the merge began.",
   already_hidden: "Hiding was left out, the anchor was hidden already.",
 };
+
+// A run that was asked for no people and no faces only names or hides its anchor.
+export const isUpdateOnly = (run: MergeRun): boolean => run.totals.people === 0 && run.totals.faces === 0 && run.not_attempted.length === 0 && Boolean(run.anchor_update);
+
+// What such a run does or did, in place of the counts of a merge.
+export function updateOnlyText(run: MergeRun, anchorName: string): string {
+  const update = run.anchor_update;
+  if (!update) return "";
+  const { name, hide } = update.sent ?? update;
+  const who = update.status === "unchanged" ? anchorName : name || anchorName;
+  const both = Boolean(name && hide);
+  const done = both ? `Named and hid ${who}` : name ? `Named ${who}` : `Hid ${who}`;
+  const past = both ? "named and hidden" : name ? "named" : "hidden";
+  const verb = both ? "name and hide" : name ? "name" : "hide";
+  const simulated = run.mode === "dry_run";
+  const text = ((): string => {
+    switch (update.status) {
+      case "sent":
+        return done;
+      case "would_send":
+        return `${who} would be ${past}`;
+      case "unchanged":
+        return simulated ? `nothing would be changed on ${who}` : `Nothing was changed on ${who}`;
+      case "failed":
+        return `Could not ${verb} ${who}`;
+      case "unverified":
+        return update.sent === null ? `Could not ${verb} ${who}` : `The change to ${who} is not confirmed`;
+      case "not_attempted":
+        return `${who} was not ${both ? "named or hidden" : past}`;
+      case "pending":
+        if (run.state !== "running") return `The change to ${who} is not confirmed`;
+        return `${both ? "Naming and hiding" : name ? "Naming" : "Hiding"} ${who}`;
+    }
+  })();
+  return simulated ? `Simulated: ${text}` : text;
+}
 
 export function isRunning(run: MergeRun): boolean {
   return run.state === "running";
@@ -351,7 +387,8 @@ export function runCounts(run: MergeRun, allFaces = false): string {
 }
 
 // "Merging chunk 2 of 3: 50 of 120 people, 0 of 12 faces".
-export function progressText(run: MergeRun): string {
+export function progressText(run: MergeRun, anchorName: string): string {
+  if (isUpdateOnly(run)) return updateOnlyText(run, anchorName);
   const { chunk } = run;
   const where = chunk.count > 0 && chunk.index > 0 ? ` chunk ${chunk.index} of ${chunk.count}` : "";
   return `${verb(run)}${where}: ${runCounts(run, true)}`;
@@ -375,7 +412,8 @@ const HEADLINES: Record<string, string> = {
   interrupted: "merge was interrupted before it finished",
 };
 
-export function headline(run: MergeRun): string {
+export function headline(run: MergeRun, anchorName: string): string {
+  if (isUpdateOnly(run)) return updateOnlyText(run, anchorName);
   const text = HEADLINES[run.outcome ?? "failed"] ?? "merge ended";
   return run.mode === "dry_run" ? `Simulated ${text}` : `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
@@ -386,6 +424,7 @@ export function toneOf(run: MergeRun): Tone {
 
 // The one line above the grid after a run.
 export function bannerText(run: MergeRun, anchorName: string): string {
+  if (isUpdateOnly(run)) return updateOnlyText(run, anchorName);
   const { done } = run;
   const simulated = run.mode === "dry_run";
   if (run.outcome === "completed" || run.outcome === "simulated") {

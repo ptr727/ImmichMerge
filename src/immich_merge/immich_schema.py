@@ -184,6 +184,16 @@ PHOTOS_SQL: LiteralString = (
     'WHERE asset."ownerId" = %s AND asset.id = ANY(%s::uuid[])'
 )
 
+# The owner's assets outside the trash whose original file has one of the SHA-1s, with the columns of `PHOTOS_SQL`.
+# The parameters are the owner and the hashes, as bytes.
+PHOTOS_BY_SHA1_SQL: LiteralString = (
+    "SELECT asset.id::text, encode(asset.checksum, 'hex'), "
+    'asset_exif.orientation, asset_exif."exifImageWidth", asset_exif."exifImageHeight" '
+    'FROM asset LEFT JOIN asset_exif ON asset_exif."assetId" = asset.id '
+    'WHERE asset."ownerId" = %s AND asset."checksumAlgorithm" = \'sha1\' AND asset."deletedAt" IS NULL '
+    "AND asset.checksum = ANY(%s::bytea[])"
+)
+
 # The edit list of each of the owner's given assets, in Immich's sequence order, which is the order it applies them.
 # The parameters are the owner and the asset ids.
 ASSET_EDITS_SQL: LiteralString = (

@@ -130,6 +130,23 @@ function serve(): ReturnType<typeof vi.fn> {
 }
 
 describe("RecentMerges", () => {
+  it("says what a run that only named did in place of its counts, and counts nothing for its undo", async () => {
+    const named: MergeRun = { ...merge, totals: { people: 0, faces: 0 }, merged: [], anchor_update: { name: "Ada Example", hide: false, status: "sent" } };
+    const undone: UndoRun = { ...undo, outcome: "completed", totals: { people: 0, faces: 0, loose_faces: 0 }, anchor: { name: "restored" } };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url.includes("kind=face_move")) return answer([]);
+        if (url.startsWith("/api/merges")) return answer(url.includes("kind=merge_undo") ? [undone] : [named]);
+        return answer({ name: "Anchor Person" });
+      }),
+    );
+    render(<RecentMerges />);
+    const list = await screen.findByTestId("recent-merges");
+    await waitFor(() => expect(list.textContent).toContain("Named Ada Example"));
+    expect(list.textContent).not.toContain("0 of 0");
+  });
+
   it("lists merges and undo runs newest first with the kind visible", async () => {
     serve();
     render(<RecentMerges />);

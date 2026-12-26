@@ -153,7 +153,12 @@ def test_each_stored_answer_brings_the_people_faces_and_photos_it_names(library:
 
     listed = people_ids(document)
     assert listed == {*library.named, other, third, confirmed, library.unnamed[3]}
-    assert by_id(document["people"], "person_id")[other] == {"person_id": other, "name": None, "is_hidden": False}
+    assert by_id(document["people"], "person_id")[other] == {
+        "person_id": other,
+        "name": None,
+        "is_hidden": False,
+        "assembled": False,
+    }
     faces = by_id(document["faces"], "face_id")
     assert set(faces) == {loose, *(each for person in listed for each in library.faces_of[person])}
     assert faces[loose]["person_id"] is None
@@ -382,3 +387,35 @@ def test_a_failed_assignment_read_answers_502(library: Library, monkeypatch: pyt
 
     monkeypatch.setattr(workbench._source, "load_assignments", fail)  # pyright: ignore[reportPrivateUsage]
     assert library.client.get("/api/export").status_code == 502
+
+
+def test_a_person_is_assembled_where_a_live_merge_or_move_that_still_stands_put_faces_on_it(library: Library) -> None:
+    merged, undone, dry, taken, taken_back, left, target = library.unnamed[:7]
+    sent = {taken: library.faces_of[target][0], taken_back: library.faces_of[undone][0]}
+
+    def run(action: state.DecisionAction, detail: dict[str, Any], run_id: int, mode: str = "live") -> Decision:
+        return Decision("person", action, detail, mode=mode, run_id=run_id)
+
+    def merge(anchor: str, run_id: int, mode: str = "live") -> Decision:
+        return run("merge", state.pair_detail(anchor, "face", "no-such-face"), run_id, mode)
+
+    def move(source: str, face: str, run_id: int) -> Decision:
+        return run("move", {**state.pair_detail(source, "face", face), "target_id": None}, run_id)
+
+    records = [
+        merge(merged, 1),
+        merge(undone, 2),
+        run("undo_merge", {"anchor_id": undone, "merge_id": 2}, 3),
+        merge(dry, 4, "dry_run"),
+        move(merged, sent[taken], 5),
+        move(merged, sent[taken_back], 6),
+        run("undo_move", {"anchor_id": merged, "move_id": 6}, 7),
+        move(left, library.faces_of[left][0], 8),
+    ]
+    with closing(state.open_state(library.user.config_dir)) as conn, conn:
+        state.record_decisions(conn, library.user.owner_id, records)
+
+    found = {each["person_id"]: each["assembled"] for each in library.export()["people"]}
+
+    assert {person for person, assembled in found.items() if assembled} == {merged, target}
+    assert not found[undone] and not found[left]

@@ -66,6 +66,7 @@ def export_json(user: UserState, workbench: Workbench, reads: SuspectReads) -> s
             asset_ids.update((detail["first"]["asset_id"], detail["second"]["asset_id"]))
 
     view = workbench.export_view(person_ids, face_ids)
+    assembled = _assembled(decisions, view.faces)
     asset_ids.update(view.edited_asset_ids)
     asset_ids.update(face.asset_id for face in view.faces)
     ordered = sorted(asset_ids)
@@ -104,7 +105,13 @@ def export_json(user: UserState, workbench: Workbench, reads: SuspectReads) -> s
             if (photo := photos.get(asset_id)) is not None
         ],
         "people": [
-            {"person_id": person.id, "name": person.name, "is_hidden": person.is_hidden} for person in view.people
+            {
+                "person_id": person.id,
+                "name": person.name,
+                "is_hidden": person.is_hidden,
+                "assembled": person.id in assembled,
+            }
+            for person in view.people
         ],
         "faces": view.faces,
         "not_same": [
@@ -122,6 +129,31 @@ def export_json(user: UserState, workbench: Workbench, reads: SuspectReads) -> s
         "decisions": decisions,
     }
     return json.dumps(document, default=_face_json, separators=(",", ":"))
+
+
+def _assembled(decisions: list[dict[str, Any]], faces: list[ExportFace]) -> set[str]:
+    """The people the user put faces on: a live merge's target, and whoever holds a face a live move sent.
+
+    A run that a later live undo names counts for nothing.
+    A face still on the person a move took it from never left, so it says nothing about that person.
+    """
+    live = [each for each in decisions if each["mode"] == "live"]
+    undone_merges = {each["detail"]["merge_id"] for each in live if each["action"] == "undo_merge"}
+    undone_moves = {each["detail"]["move_id"] for each in live if each["action"] == "undo_move"}
+    found: set[str] = set()
+    sources: dict[str, set[str]] = {}
+    for record in live:
+        detail = record["detail"]
+        if record["action"] == "merge" and record["run_id"] not in undone_merges:
+            found.add(detail["anchor_id"])
+        elif record["action"] == "move" and record["run_id"] not in undone_moves:
+            sources.setdefault(detail["candidate_id"], set()).add(detail["anchor_id"])
+    found.update(
+        face.person_id
+        for face in faces
+        if face.person_id is not None and face.id in sources and sources[face.id] != {face.person_id}
+    )
+    return found
 
 
 def _face_json(face: ExportFace) -> dict[str, Any]:
