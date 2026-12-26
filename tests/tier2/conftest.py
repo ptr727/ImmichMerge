@@ -35,6 +35,15 @@ HERE = Path(__file__).parent
 WAIT_SECONDS = 120.0
 WAIT_INTERVAL = 0.5
 COMPARE_EDGE = 64
+STORE_FACES = (
+    'SELECT face.id::text, face."assetId"::text, face."personGroupId"::text, face."boundingBoxX1", '
+    'face."boundingBoxY1", face."boundingBoxX2", face."boundingBoxY2", face."imageWidth", face."imageHeight" '
+    'FROM asset_face face JOIN asset ON asset.id = face."assetId" '
+    'JOIN face_search ON face_search."faceId" = face.id '
+    'WHERE face."deletedAt" IS NULL AND face."isVisible" IS TRUE '
+    'AND asset.visibility = \'timeline\' AND asset."deletedAt" IS NULL AND face."ownerId" = %s'
+)
+"""The faces the tool holds of one owner: those Immich counts on its own pages that have an embedding."""
 REQUIRED = (
     "IMMICHMERGE_TEST_IMMICH_URL",
     "IMMICHMERGE_TEST_API_KEY",

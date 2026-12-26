@@ -781,6 +781,18 @@ The plan has limits.
 It answers 503 until the face store is ready, and 502 where a read of Immich's database fails.
 A body that does not fit answers 422.
 
+**The script.** `scripts/replay.py` is that caller, and README "Move Your Answers to Another Library" says how to run it.
+It reads the export, leaves `decisions` out, and reads each key table from a CSV file of SHA-1 and key.
+It is a dry run unless given `--live`, and a dry run sends no request but the plan's.
+It stops before the plan where `/api/status` answers another `api_version` than the script's checkout holds.
+A live replay also stops there where the tool's dry run setting is on.
+It waits for the face store, then each run, for at most `--timeout` seconds each.
+It exits 1 where a request is refused, a wait runs out, or a run is not live or does not end `completed`.
+It then says what it had sent, counting a request that it got no refusal for, which the tool may have acted on.
+It does the same where a plan asks for what the one before it asked for, and after 200 plans.
+It sends no write again, and a second start goes on from the library as it is.
+An interrupt ends the script alone, so a run the tool started goes on there.
+
 ### Compatibility Rules
 
 The coupling to Immich is kept small and in two files, so a new Immich version is a bounded change.
@@ -1533,6 +1545,7 @@ A script may rely on the routes one full pass needs, and on nothing else.
 They are the status, the settings, the store and its refresh, people, candidates, groups, dismissals, and outliers.
 They are also the confirmations, the decision record, the export, and the replay plan.
 A merge, a face move, their undos, the run routes, and the Orientation tab's routes are the rest.
+`scripts/replay.py` is one script that relies on them (Replay).
 A request can name its sender in the `ImmichMerge-Client` header. That covers a turn, a merge, a face move, their undos, a dismissal, and a confirmation.
 The sender is `page`, `script`, or `replay`.
 Without it the sender is `script`, and any other value answers 422. The pages send `page`.
@@ -2738,6 +2751,7 @@ It is torn down after the run.
   Each is a United States government work whose Commons file page carries a PD-USGov template.
   Most URLs name Wikimedia's 1280 pixel rendering of the original, since originals are throttled much harder than renderings.
 - Each run gets a project named `ipm-tier2-<version>-m<minimum faces>-<random>`, with named volumes and ports published on 127.0.0.1 only.
+  The replay proof's second library gets one named `ipm-tier2-<version>-replay-<random>`.
   Every Compose command names that project, so no other container, network, or volume is read or changed.
   `down -v` runs on success, on failure, and on SIGINT, SIGTERM, or SIGHUP.
   The driver then lists the project's containers, networks, and volumes to prove none remain.
@@ -2758,6 +2772,18 @@ It is torn down after the run.
   It moves half the portrait faces of the identity whose named person holds the most to a new person.
   The ranking and merge tests therefore always have a second person to find.
   Every wait is bounded and ends as met, timed out, or the check failing, and the driver logs which.
+- **The replay proof** shows that an export brings a library that never saw the first one to its answers.
+  It takes each version's run at minimum recognized faces 1, and is left out where `--min-faces` leaves that setting out.
+  After that run's suite, `test_tier2_replay_answers.py` takes back every edit, name, and hiding.
+  Through the tool it then names one person per identity and puts that identity's faces on it.
+  It turns two photos, dismisses one turn, marks two people not the same, and confirms one face, and saves the export.
+  It also chooses three files to rewrite, one of them a turned photo, and one to leave out.
+  The driver then starts one more project at minimum recognized faces 1, after the first is removed.
+  It holds those three files with a comment tag added, which changes the SHA-1 and no pixel, and lacks the one left out.
+  Nobody is named or split there, and the driver writes both key tables with each image's SHA-256 as its key.
+  `test_tier2_replay.py` runs `scripts/replay.py` there, as a dry run without tables and then with `--live` and both.
+  It checks the result in Immich's database and API and in the tool's `state.db`, and that a second start sends nothing.
+  Arguments after `--` do not reach these two files.
 - The suite is `pytest -m tier2` over `tests/tier2`.
   It is skipped unless the driver's environment is set, so an ordinary `pytest` run never needs Docker.
   The `database_url` and `api_key` fixtures in `tests/tier2/conftest.py` carry `IMMICHMERGE_TEST_DATABASE_URL` and the tool's key.
@@ -2776,8 +2802,9 @@ It is torn down after the run.
   At minimum faces 3 few identities keep a second person holding only their own portraits, so the measurement covers few.
   It always covers the split the driver makes.
   The test asserts that no inversion occurs and that recall and precision exceed 0.5.
-- With CLIP on, each version's job runs both settings in about four to five and a half minutes on a hosted runner.
+- With CLIP on, each version's job runs both settings and the replay proof in about seven and a half minutes on a hosted runner.
   That includes the image pulls and the server start.
+  The replay proof takes under two of those minutes.
   The drain, which now waits for smart search too, took about 65 seconds per project.
 - `.github/workflows/test-immich-tier2.yml` runs one job per version on `workflow_dispatch` and weekly.
   The weekly run finds a break that a changed image brings within a week.

@@ -110,6 +110,7 @@ See [Release History][history] for complete release notes and older versions.
   - [Go Live](#go-live)
   - [Undo a Run](#undo-a-run)
   - [Turn Dry Run Back On](#turn-dry-run-back-on)
+  - [Move Your Answers to Another Library](#move-your-answers-to-another-library)
 - [How This Project Is Built](#how-this-project-is-built)
 - [Questions or Issues](#questions-or-issues)
 - [Contributing](#contributing)
@@ -650,8 +651,7 @@ curl -fsS -o immichmerge-export.json http://127.0.0.1:8080/api/export
 
 With [sign-in][sign-in] on, add `-H "x-api-key: $(cat admin_script_key)"`, where the file holds an admin's API key with `user.read`.
 **The file holds the names of people and where their faces are, so keep it private.**
-A script can send the file to `POST /api/replay/plan` of another library, which answers the requests that would repeat your answers there.
-Nothing sends them by itself yet.
+[Move Your Answers to Another Library](#move-your-answers-to-another-library) repeats them there.
 
 ## Using It From a Script
 
@@ -927,6 +927,54 @@ The setting stays off for the pages and for every later script until you turn it
 ```shell
 send PUT /api/settings '{"dry_run": true}' | jq '.dry_run // .detail'
 ```
+
+### Move Your Answers to Another Library
+
+`scripts/replay.py` repeats the answers of one library in another, such as a new import of the same photos.
+It needs [uv][uv-link] and a checkout of this repository at the release that the other library's tool runs.
+Run it where it can reach that tool.
+
+[Export your answers](#export-your-answers) from the first library.
+**The file holds the names of people and where their faces are, so keep it private.**
+Then run a dry run against the tool of the other library.
+It changes nothing, and prints the requests it would send and what has no match there.
+
+```shell
+uv run python scripts/replay.py --url http://127.0.0.1:8080 --export immichmerge-export.json
+```
+
+[Turn dry run off](#5-turn-off-dry-run) in that tool, and add `--live` to send the requests.
+It sends them through the same routes as the pages, so the merge reports and their undo work as for your own.
+It goes on until nothing is left to send, and a second start picks up where the library is.
+Stopping it does not stop a run that the tool has started.
+
+```shell
+uv run python scripts/replay.py --url http://127.0.0.1:8080 --export immichmerge-export.json --live --report unmatched.json
+```
+
+With [sign-in][sign-in] on, add `--api-key-file admin_script_key`, a file that holds an admin's API key with `user.read`.
+
+Photos match by the SHA-1 of the original file, with the same orientation and size.
+Where the files of the two libraries differ, such as after their tags were rewritten, give a key of your own to each file.
+A key table is a CSV file of two columns with no header, the SHA-1 and the key.
+`--export-keys` takes the table of the first library, and `--import-keys` the table of the other.
+Give the same key to the same picture.
+A table replaces the SHA-1 for its whole library, so list every photo to match, the unchanged ones too.
+A photo that a table does not list, or lists with an empty key, is listed as unmatched.
+This table of two photos has made-up values.
+
+```text
+3f786850e387550fdab836ed7e6dc881de23001b,beach-001
+89e6c98d92887913cadf06b2adb97f26cde4849b,beach-002
+```
+
+Some answers are not replayed, and `--report` lists them with the reason.
+
+- Answers of the Duplicates page.
+- Crops and mirrors, since only a turn can be asked for.
+- A face that Immich has not detected in the other library.
+- A person that has another name there.
+- A person whose faces there all belong to nobody.
 
 ## How This Project Is Built
 
