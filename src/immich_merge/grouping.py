@@ -407,6 +407,7 @@ class Grouper:
                 name="grouping",
                 daemon=True,
             )
+            self._threads = {thread for thread in self._threads if thread.is_alive()}
             self._threads.add(self._thread)
             self._thread.start()
             return status
@@ -494,9 +495,6 @@ class Grouper:
                     while len(self._cache) > self._cache_size:
                         self._cache.popitem(last=False)
             self._settle(cancel, self._done(result, run))
-        finally:
-            with self._lock:
-                self._threads.discard(threading.current_thread())
 
     def _settle(self, cancel: threading.Event, status: GroupingStatus) -> None:
         """Publish the run's end, unless a newer run owns the status."""
