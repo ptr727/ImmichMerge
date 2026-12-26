@@ -1,6 +1,7 @@
 """FastAPI application: health, status, pipeline, workbench, merge, orientation, duplicate and image routes, and UI."""
 
 import threading
+import time
 from collections.abc import Callable, Iterator, MutableMapping
 from contextlib import AbstractContextManager
 from dataclasses import asdict, dataclass, field
@@ -61,6 +62,7 @@ from immich_merge.orientation import (
 from immich_merge.orientation_api import ClientHeader, build_router
 from immich_merge.outliers import Order
 from immich_merge.postgres_source import PostgresSource
+from immich_merge.sign_in import SignIn, SignInGate
 from immich_merge.state import (
     UserState,
     add_confirmations,
@@ -118,6 +120,7 @@ class Dependencies:
     `duplicate_reads` is the duplicate search's embeddings, `clip_reads` where it is None.
     `machine_learning` finds and binds the machine-learning service, which production reads from the admin config.
     `key_owner` owns the rows of `state.db`, and the database reads resolve their owner through it.
+    `clock` counts the seconds a sign-in and an accepted key last.
     """
 
     env: Environment
@@ -131,6 +134,7 @@ class Dependencies:
     duplicate_reads: ClipReads | None = None
     machine_learning: MachineLearningConnect | None = None
     key_owner: KeyOwner = field(default_factory=KeyOwner)
+    clock: Callable[[], float] = time.monotonic
 
 
 def _key_status(deps: Dependencies, key: str | None) -> dict[str, Any]:
@@ -376,7 +380,7 @@ class FoundBy(BaseModel):
 
 
 class MergeBody(BaseModel):
-    """A merge request. A model, never a raw body, so a non-JSON content type is refused (version 1 has no login)."""
+    """A merge request. A model, never a raw body, so a non-JSON content type is refused (sign-in is off by default)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -602,6 +606,9 @@ def create_app(deps: Dependencies) -> FastAPI:
     A route described with `answers` is supported for scripts, and `/openapi.json` lists those alone.
     """
     app = FastAPI(title="ImmichMerge", version=str(models.API_VERSION), docs_url=None, redoc_url=None)
+    sign_in = SignIn(deps.env, deps.client_factory, deps.clock)
+    if deps.env.sign_in:
+        app.add_middleware(SignInGate, sign_in=sign_in)
     app.add_middleware(_NoSniff)
     cache_holder: list[ImageCache] = []
     cache_lock = threading.Lock()
@@ -647,6 +654,7 @@ def create_app(deps: Dependencies) -> FastAPI:
     )
     app.state.user = context
     app.router.lifespan_context = lambda _app: context
+    app.include_router(sign_in.router(), include_in_schema=False)
     app.include_router(build_router())
     app.include_router(build_duplicates_router(), include_in_schema=False)
 

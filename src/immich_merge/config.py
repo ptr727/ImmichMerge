@@ -48,6 +48,7 @@ class Environment:
     allow_untested_version: bool = False
     scan_interval_hours: int = DEFAULT_SCAN_INTERVAL_HOURS
     ml_url: str | None = None
+    sign_in: bool = False
 
     def __repr__(self) -> str:
         """Hide secret values from any log line or traceback."""
@@ -102,6 +103,7 @@ def load_environment(env: Mapping[str, str] | None = None) -> Environment:
         allow_untested_version=source.get("IMMICHMERGE_ALLOW_UNTESTED_VERSION", "").strip().lower() == "true",
         scan_interval_hours=scan_interval_hours,
         ml_url=clean_url(source.get("IMMICHMERGE_ML_URL")),
+        sign_in=source.get("IMMICHMERGE_SIGN_IN", "").strip().lower() == "true",
     )
 
 

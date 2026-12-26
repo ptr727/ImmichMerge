@@ -24,6 +24,7 @@ Find and merge similar people in Immich using face-embedding distance.
   - Moves wrong faces from that view to another person or to a new one, with undo. Undoing a merge leaves a face that a later move put on the same person.
   - Warns when a merge candidate is nearly as close to another named person, or closer. The card, the inspector, and the confirmation say so, and a filter chip shows only those candidates.
   - Refuses to start on a `state.db` that a newer version has changed, and names both versions. Before, it started and could lose changes without an error.
+  - Adds an optional sign-in, `IMMICHMERGE_SIGN_IN`, that lets only an Immich admin use the tool. It is off by default.
   - Tested against Immich 4.0.0 and 4.0.1, on the PostgreSQL 19 and 14 images.
 
 - Version 0.2:
