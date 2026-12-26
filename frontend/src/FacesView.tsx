@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { getJson, messageOf, postJson, readCurrentRun } from "./api";
+import { getJson, messageOf, postJson } from "./api";
 import Busy from "./Busy";
 import { DENSITIES, type Density } from "./CandidateGrid";
 import { Chip, chip } from "./controls";
@@ -8,19 +8,20 @@ import FaceInspector from "./FaceInspector";
 import type { FacesStore } from "./facesSession";
 import { cardKey, helpKey, lightboxKey, movedCursor, useDwell, useLightboxSteps, useReveal, type Cursor, type FocusOptions } from "./cardMechanics";
 import { CardSizeControl, InspectorPanel, InspectorToggle } from "./gridControls";
-import { useCurrentRunPolling, useMergePolling, usePerson, useSize } from "./hooks";
+import { usePerson, useSize } from "./hooks";
 import { PhotoViewer } from "./Lightbox";
 import { columnsFor, stretchedSize, withIds, withoutIds, type Row } from "./logic";
-import { activeRunName, formatCount, isHeldRun, plural } from "./merge";
+import { activeRunName, formatCount, plural } from "./merge";
 import MoveDialog, { type MoveRequest } from "./MoveDialog";
-import { CONFIRM_CHUNK, isFaceRun, MOVE_KIND, MOVE_MAX, MOVE_UNDO_KIND, OUTLIER_MAX, OUTLIER_PAGE, otherDistance, outliersUrl } from "./moves";
+import { CONFIRM_CHUNK, isFaceRun, MOVE_MAX, OUTLIER_MAX, OUTLIER_PAGE, otherDistance, outliersUrl } from "./moves";
 import MoveUndoDialog from "./MoveUndoDialog";
 import { MoveBanner } from "./moveNotices";
 import { useRunOwner, type MoveRuns, type StartedRun } from "./moveRuns";
 import PersonIdentity, { ViewSwitch } from "./PersonIdentity";
 import type { WorkbenchView } from "./people";
+import { readNow, useRunWatch } from "./runWatch";
 import ShortcutHelp from "./ShortcutHelp";
-import type { ActiveRun, FaceMoveRun, FaceMoveUndoRun, OutlierFace, OutlierOrder, Status } from "./types";
+import type { FaceMoveRun, FaceMoveUndoRun, OutlierFace, OutlierOrder, Status } from "./types";
 import { useOutliers } from "./useOutliers";
 import { GAP, PAD } from "./VirtualGrid";
 
@@ -240,33 +241,30 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
   };
 
   // A run of another kind, or on another person, holds the run slot, so no move starts until it ends.
-  const [otherRun, setOtherRun] = useState<ActiveRun | null>(null);
-  const onOtherState = useCallback(
-    (run: ActiveRun) => {
-      setOtherRun(run.state === "running" ? run : null);
-      if (run.state !== "running") reload();
-    },
-    [reload],
-  );
-  useMergePolling<ActiveRun>(otherRun?.run_id ?? null, onOtherState);
-  const onCurrent = useCallback((run: ActiveRun | null) => setOtherRun(run !== null && run.state === "running" ? run : null), []);
-  useCurrentRunPolling(otherRun !== null && isHeldRun(otherRun), onCurrent);
+  const { run: activeRun } = useRunWatch();
+  const own = activeRun !== null && isFaceRun(activeRun) && [started?.move?.run_id, started?.undo?.run_id].includes(activeRun.run_id);
+  const otherRun = own ? null : activeRun;
   useEffect(() => {
-    const controller = new AbortController();
-    readCurrentRun(controller.signal).then(
+    let here = true;
+    readNow().then(
       (run) => {
-        if (run === null || run.state !== "running") return;
-        if ((run.kind === MOVE_KIND || run.kind === MOVE_UNDO_KIND) && run.person_id === personId) {
-          record(run);
-        } else {
-          if (isFaceRun(run)) record(run);
-          setOtherRun(run);
-        }
+        if (here && run !== null && isFaceRun(run)) record(run);
       },
       () => undefined,
     );
-    return () => controller.abort();
+    return () => {
+      here = false;
+    };
   }, [record, personId]);
+  // The faces are ranked again once a run that was named here has ended.
+  const named = useRef<string | null>(null);
+  useEffect(() => {
+    const before = named.current;
+    named.current = otherRun?.run_id ?? null;
+    if (before !== null && before !== activeRun?.run_id) reload();
+  }, [activeRun, otherRun, reload]);
+  // Behind this view's own dialog, and while its own start is unanswered, the run is not yet known to be another one.
+  const namedRun = runs.sending.size > 0 || (dialog !== null && (dialog.kind !== "move" || started !== undefined)) ? null : otherRun;
 
   const moveBlock =
     runs.sending.size > 0
@@ -487,9 +485,9 @@ export default function FacesView({ status, personId, onView, onChangePerson, on
           </button>
         </p>
       )}
-      {otherRun !== null && (
+      {namedRun !== null && (
         <p role="status" className="border-b border-line bg-warn-bg px-3 py-1.5 text-sm text-warn-fg" data-testid="other-run-note">
-          {activeRunName(otherRun)} is active, so no faces can move until it ends.
+          {activeRunName(namedRun)} is active, so no faces can move until it ends.
         </p>
       )}
       {banner !== null && <MoveBanner run={banner} onReport={() => openReport(banner)} onDismiss={() => setBanner(null)} />}

@@ -577,8 +577,6 @@ export interface HeldRun {
 // What `GET /api/merge/current` answers: the active run, whatever its kind.
 export type ActiveRun = MergeRun | UndoRun | FaceMoveRun | FaceMoveUndoRun | OrientationRun | HeldRun;
 
-export type OtherRun = Exclude<ActiveRun, MergeRun>;
-
 // The Orientation tab (ARCHITECTURE.md section 14).
 export type SuspectSource = "duplicates" | "clip" | "import" | "search" | "flag";
 export type SuspectStatus = "pending" | "dismissed" | "fixed" | "partner fixed";

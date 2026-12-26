@@ -1841,6 +1841,9 @@ The page is the workbench's second view of the open person, "This person's faces
   A refusal that arrives after the dialog is gone is shown the same way.
 - **One run at a time.** While another run is active, the page names it, and no move starts.
   A move or move undo of this person that is running when the page opens shows its progress.
+  A run that starts elsewhere while the faces are open holds off Move to and is named, and opens no dialog.
+  The faces are ranked again when a named run that has a run id ends.
+  The face detection request has no run id and moves no face, so its end ranks nothing again.
 - **Recent merges and moves** on the Status page lists moves and their undos with the merges.
   An old move can be opened, undone, or resumed there.
 
@@ -1911,6 +1914,7 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
   Every action is off while a merge confirmation or report is open, and while any other run is active, with the reason as hover text.
   A live key whose listed permissions lack `person.update` turns Merge and name and Merge and hide off.
   A dry run needs no permission.
+  A run that starts while the group is open opens no dialog, and a merge run is named with a "Show progress" button.
   A key whose permissions are unknown is refused by the merge's own "Merging is off" notice.
 - **After a run** the open group closes and the page shows the run's banner, which opens its report.
   A live run reads the store again and asks for the result again, so the list shows the out of date notice.
@@ -2054,6 +2058,15 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
    "Stop after this chunk" posts the stop and then reads "Stopping..." and stays disabled.
    The dialog cannot be dismissed while the run is going.
    A page load that finds a run from `GET /api/merge/current` reopens the progress view whatever anchor is open.
+   A page with merge or move actions also watches that route while it is open, with one poll that the page's actions share.
+   It polls every 3 s while the run slot is free and every 1 s while a run holds it.
+   It does not poll while the page is hidden.
+   It reads at once when the page shows again, and when a run this tab follows ends.
+   A run that starts elsewhere opens no dialog.
+   It turns the merge and move actions off, with hover text naming it, and a line under the actions names it too.
+   For a merge run, the workbench and the group view add a "Show progress" button to that line.
+   The button opens the progress view.
+   A run that the page's own dialog shows is not named behind it.
 7. **Each chunk is verified before the next.**
    The anchor's own result must be present and successful before anything else is trusted.
    Otherwise the run stops and the chunk's ids are recorded as failed and unverified.
@@ -3909,6 +3922,7 @@ The held document is `{run_id: null, journal_id: null, kind: "detection", state:
 `work` names it in the words its 409 uses, and a 404 means the slot is free.
 The workbench attaches its merge views only to a run of kind `merge`.
 For any other kind it shows that an orientation run is active and offers no merge until it ends, as the 409 would refuse one.
+It learns of the run from the watch on `GET /api/merge/current` (Merge Flow), so a run started later holds the actions off too.
 
 `GET /img/asset/{assetId}` also serves an asset in the orientation queue, read owner-scoped, and an asset in a duplicate pair (section 15).
 It answers 404 for any other asset.

@@ -511,6 +511,32 @@ describe("Merge, Merge and name, Merge and hide", () => {
     expect(screen.getByTestId("other-run-note").textContent).toBe(note);
   });
 
+  it("holds every action off for a merge that starts while the group is open, and shows its progress when asked", async () => {
+    const served = server();
+    await openLarge(served);
+    const running = mergeRun({ state: "running", outcome: null, finished_at: null });
+    const comeBack = () => act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+    const note = "A workbench merge is active, so no merge can start until it ends.";
+    served.current = running;
+    await comeBack();
+    expect([mergeButton().disabled, mergeButton().title]).toEqual([true, note]);
+    expect([nameButton().title, hideButton().title]).toEqual([note, note]);
+    expect(screen.getByTestId("other-run-note").textContent).toContain(note);
+    expect(screen.queryByTestId("merge-dialog")).toBeNull();
+
+    served.current = undefined;
+    await comeBack();
+    expect(mergeButton().disabled).toBe(false);
+    expect(screen.queryByTestId("other-run-note")).toBeNull();
+
+    served.current = running;
+    served.polled = running;
+    await comeBack();
+    fireEvent.click(screen.getByRole("button", { name: "Show progress" }));
+    expect(screen.getByTestId("merge-progress-text")).toBeTruthy();
+    expect(screen.queryByTestId("other-run-note")).toBeNull();
+  });
+
   it("holds every action off while a merge confirmation is open", async () => {
     await openLarge(server());
     fireEvent.click(mergeButton());
