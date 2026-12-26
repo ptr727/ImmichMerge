@@ -42,7 +42,7 @@ def listed(report: Path) -> dict[tuple[str, str], list[list[str]]]:
     return {(each["kind"], each["reason"]): each["ids"] for each in json.loads(report.read_text(encoding="utf-8"))}
 
 
-def names(db: psycopg.Connection[Any], tier2: Tier2) -> set[str]:
+def names(tier2: Tier2) -> set[str]:
     return {
         person.name
         for person in PostgresSource(tier2.database_url, tier2.owner_id).load_assignments().people
@@ -66,7 +66,7 @@ def test_the_script_brings_a_second_library_to_the_answers_of_the_first(
     report = tmp_path / "report.json"
     user = state.UserState(tmp_path / "config", tier2.owner_id)
     before = faces(db, tier2.owner_id)
-    assert not names(db, tier2) and not edited(db)
+    assert not names(tier2) and not edited(db)
 
     assert replay(tool, export_file, report).returncode == 0
     unmatched_files = sorted([there[key]] for key in [*chosen["rewritten"], chosen["missing"]])
@@ -77,7 +77,7 @@ def test_the_script_brings_a_second_library_to_the_answers_of_the_first(
     refused = replay(tool, export_file, report, "--live", *tables)
     assert refused.returncode == 1 and "dry run setting is on" in refused.stderr
     assert state.list_decisions(user, 0, -1)[0] == []
-    assert faces(db, tier2.owner_id) == before and not names(db, tier2) and not edited(db)
+    assert faces(db, tier2.owner_id) == before and not names(tier2) and not edited(db)
 
     assert call(tool, "PUT", "/api/settings", json={"dry_run": False})["dry_run"] is False
     assert replay(tool, export_file, report, "--live", *tables).returncode == 0

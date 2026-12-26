@@ -81,7 +81,7 @@ class Tool:
             named = "run" if request.method == "GET" else "write"
         queue = self.answers[named]
         found = queue.pop(0) if len(queue) > 1 else queue[0]
-        if isinstance(found, Exception):
+        if isinstance(found, BaseException):
             raise found
         return found if isinstance(found, httpx.Response) else httpx.Response(200, json=found)
 
@@ -168,10 +168,12 @@ def test_a_replay_that_cannot_start_sends_no_write(
 
 
 @pytest.mark.parametrize(
-    ("answers", "writes", "message"),
+    ("answers", "sent", "message"),
     [
-        ({"write": [httpx.Response(409, json={"detail": "a run is active"})]}, 1, "answered 409: a run is active"),
-        ({"write": [httpx.ReadTimeout("slow")]}, 1, "failed: ReadTimeout"),
+        ({"write": [httpx.Response(409, json={"detail": "a run is active"})]}, 0, "answered 409: a run is active"),
+        ({"write": [httpx.Response(502, text="bad gateway")]}, 1, "bad gateway. The tool may have acted"),
+        ({"write": [httpx.ReadTimeout("slow")]}, 1, "ReadTimeout: slow. The tool may have acted"),
+        ({"write": [httpx.Response(200, text="<html>")]}, 1, "The tool may have acted"),
         ({"run": [run_document(outcome="partial")]}, 1, "run r1 of /api/merge ended partial"),
         ({"run": [run_document(outcome="failed", error="gone")]}, 1, "ended failed: gone"),
         ({"run": [run_document(mode="dry_run", outcome="simulated")]}, 1, "was a dry run"),
@@ -184,20 +186,31 @@ def test_a_replay_stops_and_says_what_it_had_sent(
     export_file: Path,
     capsys: pytest.CaptureFixture[str],
     answers: dict[str, Any],
-    writes: int,
+    sent: int,
     message: str,
 ) -> None:
     tool = Tool(**{"plan": [plan(MERGE, MERGE), DONE], **answers})
-    if "plan" in answers:
-        writes = 1
 
     with tool.client() as client:
         assert script.main(arguments(export_file, "--live", "--timeout", "0.05"), client) == 1
 
-    assert tool.writes() == ["/api/merge"] * writes
+    assert tool.writes() == ["/api/merge"]
     captured = capsys.readouterr()
     assert message in captured.err
-    assert "requests sent:" in captured.out
+    assert f"requests sent: {sent}\n" in captured.out
+
+
+def test_an_interrupt_while_a_request_is_sent_says_the_tool_may_have_acted(
+    script: ModuleType, export_file: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tool = Tool(write=[KeyboardInterrupt()])
+
+    with tool.client() as client, pytest.raises(KeyboardInterrupt):
+        script.main(arguments(export_file, "--live"), client)
+
+    captured = capsys.readouterr()
+    assert "the tool may have acted on POST /api/merge" in captured.err
+    assert "requests sent: 1\n" in captured.out
 
 
 def test_a_replay_waits_for_the_store_and_for_each_run(script: ModuleType, export_file: Path) -> None:

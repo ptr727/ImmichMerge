@@ -51,6 +51,7 @@ uv run python scripts/tier2.py
 ```
 
 `scripts/tier2.py` starts a Compose project of its own for each Immich version in `tests/tier2/versions.json` and each minimum-faces setting, runs `pytest -m tier2` against it, and removes it.
+With minimum faces 1 it also runs the replay proof, which takes a second project per version and two test files of its own.
 It covers the SQL and the schema check against a real Immich schema, and the settings write flow.
 It also covers real merges, loose-face assignment, and the Orientation tab's apply and undo through the real API.
 No pull request job runs it, since `.github/workflows/test-immich-tier2.yml` runs it weekly and on dispatch only.
@@ -158,6 +159,8 @@ Check those in Immich before merging them again.
   `npm ci` installs from `frontend/package-lock.json`.
 - **Docker** builds the image from the repository root with `docker build -f Docker/Dockerfile -t immichmerge:dev .`, and runs the browser specs and the Tier 2 stacks.
 - **`scripts/tier2.py`** runs the Tier 2 suite, as Local Verification describes.
+- **`scripts/replay.py`** repeats one library's exported answers in another, as the README's "Move Your Answers to Another Library" describes.
+  It is a dry run unless given `--live`, and `uv run python scripts/replay.py --help` lists the options.
 - **`scripts/tier2_corpus.py`** downloads and verifies the Tier 2 photo corpus alone, run as `uv run python scripts/tier2_corpus.py fetch`.
 - **`scripts/bench_candidates.py`** times the candidate engine on the large synthetic corpus, run as `uv run python scripts/bench_candidates.py`.
   It is a measurement, not a test, so pytest does not collect it.

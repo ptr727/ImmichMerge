@@ -8,7 +8,8 @@ It then asks for a new plan, until a plan holds no request.
 A second start goes on from where the library is.
 
 A key table is a CSV file of two columns with no header: the SHA-1 of an original file, and a key of your choice.
-Photos of the two libraries match where their keys do, and a row with an empty key is left out.
+Photos of the two libraries match where their keys do.
+A table replaces the SHA-1 for its whole library, so a photo it leaves out or gives no key matches nothing.
 
 The exit status is 0 once nothing is left to send, or after a dry run, and 1 where it stopped before that.
 ARCHITECTURE.md section 5, Replay, describes the plan.
@@ -43,6 +44,10 @@ Sent = Counter[tuple[str, str]]
 
 class Stopped(Exception):  # noqa: N818 - the name is what the script does
     """Why the replay ends before nothing is left to send."""
+
+
+class Refused(Stopped):
+    """The tool answered a request with a refusal, so it did not act on it."""
 
 
 def read_table(path: Path) -> dict[str, str]:
@@ -86,7 +91,8 @@ def call(http: httpx.Client, method: str, path: str, **kwargs: Any) -> Any:
         detail = response.json()["detail"]
     except ValueError, KeyError, TypeError:
         detail = response.text[:500]
-    raise Stopped(f"{method} {path} answered {response.status_code}: {detail}")
+    stopped = Refused if response.is_client_error else Stopped
+    raise stopped(f"{method} {path} answered {response.status_code}: {detail}")
 
 
 def wait(what: str, read: Callable[[], Any], going: str, seconds: float) -> Any:
@@ -104,7 +110,10 @@ def check_tool(http: httpx.Client, live: bool, seconds: float) -> None:
     status = call(http, "GET", "/api/status")
     version = status.get("api_version")
     if version != API_VERSION:
-        raise Stopped(f"the tool's API version is {version}, and this script was written for {API_VERSION}")
+        raise Stopped(
+            f"the tool's API version is {version}, and this script was written for {API_VERSION}."
+            " Run the script from a checkout of the release that the tool runs"
+        )
     if live and status["settings"]["dry_run"]:
         raise Stopped(
             "the tool's dry run setting is on, so its runs would change nothing in Immich."
@@ -116,10 +125,23 @@ def check_tool(http: httpx.Client, live: bool, seconds: float) -> None:
 
 
 def send(http: httpx.Client, request: dict[str, Any], sent: Sent, seconds: float) -> None:
-    """Send one request of a plan, and see the run it starts to its end."""
+    """Send one request of a plan, and see the run it starts to its end.
+
+    It counts as sent from before the call, since the tool may act on a request whose answer is lost.
+    """
     path = request["path"]
-    answer = call(http, "POST", path, json=request["body"])
-    sent[request["step"], path] += 1
+    key = request["step"], path
+    sent[key] += 1
+    try:
+        answer = call(http, "POST", path, json=request["body"])
+    except Refused:
+        sent -= Counter([key])
+        raise
+    except Stopped as error:
+        raise Stopped(f"{error}. The tool may have acted on the request") from error
+    except KeyboardInterrupt:
+        print(f"replay: the tool may have acted on POST {path}", file=sys.stderr)
+        raise
     if not request["run"]:
         return
     run_id = answer["run_id"]

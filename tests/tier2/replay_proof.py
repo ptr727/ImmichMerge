@@ -3,18 +3,9 @@
 from dataclasses import dataclass
 
 import psycopg
+from conftest import STORE_FACES
 
 from immich_merge.replay import MIN_OVERLAP, overlap
-
-FACES = (
-    'SELECT face.id::text, face."assetId"::text, face."personGroupId"::text, face."boundingBoxX1", '
-    'face."boundingBoxY1", face."boundingBoxX2", face."boundingBoxY2", face."imageWidth", face."imageHeight" '
-    'FROM asset_face face JOIN asset ON asset.id = face."assetId" '
-    'JOIN face_search ON face_search."faceId" = face.id '
-    'WHERE face."deletedAt" IS NULL AND face."isVisible" IS TRUE '
-    'AND asset.visibility = \'timeline\' AND asset."deletedAt" IS NULL AND face."ownerId" = %s'
-)
-"""The faces the tool holds: those Immich counts on its own pages that have an embedding."""
 
 
 @dataclass(frozen=True)
@@ -32,7 +23,7 @@ def scaled(box: list[int], width: int, height: int) -> tuple[float, float, float
 def faces(db: psycopg.Connection, owner_id: str) -> dict[str, Face]:
     return {
         str(face_id): Face(str(asset_id), None if person is None else str(person), scaled(box, width, height))
-        for face_id, asset_id, person, *box, width, height in db.execute(FACES, (owner_id,)).fetchall()
+        for face_id, asset_id, person, *box, width, height in db.execute(STORE_FACES, (owner_id,)).fetchall()
     }
 
 

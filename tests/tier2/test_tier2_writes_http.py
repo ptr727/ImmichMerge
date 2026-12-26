@@ -18,7 +18,7 @@ from typing import Any
 import httpx
 import psycopg
 import pytest
-from conftest import HERE, Tier2, finished, settled
+from conftest import HERE, STORE_FACES, Tier2, finished, settled
 from PIL import ExifTags, Image
 from support import free_port, isolated_environment
 
@@ -164,17 +164,6 @@ def check_merge_record(
     assert ended["detail"] == {"run_kind": "merge", "outcome": "completed", "not_landed": []}
 
 
-STORE_FACES_OF_PERSON = (
-    'SELECT face.id::text, face."assetId"::text, face."boundingBoxX1", face."boundingBoxY1", '
-    'face."boundingBoxX2", face."boundingBoxY2", face."imageWidth", face."imageHeight" '
-    'FROM asset_face face JOIN asset ON asset.id = face."assetId" '
-    'JOIN face_search ON face_search."faceId" = face.id '
-    'WHERE face."deletedAt" IS NULL AND face."isVisible" IS TRUE '
-    "AND asset.visibility = 'timeline' AND asset.\"deletedAt\" IS NULL "
-    'AND face."personGroupId" = %s AND face."ownerId" = %s'
-)
-
-
 def check_export(
     tool: httpx.Client, immich: httpx.Client, tier2: Tier2, db: psycopg.Connection[Any], anchor_id: str
 ) -> None:
@@ -185,13 +174,14 @@ def check_export(
         assert photo["sha1"] == hashlib.sha1(uploaded).hexdigest()
     named = {each["person_id"] for each in document["people"] if each["name"]}
     assert named
+    stored = db.execute(STORE_FACES, (tier2.owner_id,)).fetchall()
     for person_id in named | {anchor_id}:
         exported = {
             (face["face_id"], face["asset_id"], *face["box"], face["image_width"], face["image_height"])
             for face in document["faces"]
             if face["person_id"] == person_id
         }
-        held = set(db.execute(STORE_FACES_OF_PERSON, (person_id, tier2.owner_id)).fetchall())
+        held = {(face_id, asset_id, *rest) for face_id, asset_id, person, *rest in stored if person == person_id}
         assert exported == held
         assert held or person_id != anchor_id
 

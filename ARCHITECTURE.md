@@ -788,7 +788,7 @@ It stops before the plan where `/api/status` answers another `api_version` than 
 A live replay also stops there where the tool's dry run setting is on.
 It waits for the face store, then each run, for at most `--timeout` seconds each.
 It exits 1 where a request is refused, a wait runs out, or a run is not live or does not end `completed`.
-It then says what it had sent.
+It then says what it had sent, counting a request that it got no refusal for, which the tool may have acted on.
 It does the same where a plan asks for what the one before it asked for, and after 200 plans.
 It sends no write again, and a second start goes on from the library as it is.
 An interrupt ends the script alone, so a run the tool started goes on there.
@@ -1542,10 +1542,10 @@ Production wiring uses `PostgresSource` once a database URL, an Immich URL, and 
 ### Scripts
 
 A script may rely on the routes one full pass needs, and on nothing else.
-`scripts/replay.py` is such a script (Replay).
 They are the status, the settings, the store and its refresh, people, candidates, groups, dismissals, and outliers.
 They are also the confirmations, the decision record, the export, and the replay plan.
 A merge, a face move, their undos, the run routes, and the Orientation tab's routes are the rest.
+`scripts/replay.py` is one script that relies on them (Replay).
 A request can name its sender in the `ImmichMerge-Client` header. That covers a turn, a merge, a face move, their undos, a dismissal, and a confirmation.
 The sender is `page`, `script`, or `replay`.
 Without it the sender is `script`, and any other value answers 422. The pages send `page`.
@@ -2751,6 +2751,7 @@ It is torn down after the run.
   Each is a United States government work whose Commons file page carries a PD-USGov template.
   Most URLs name Wikimedia's 1280 pixel rendering of the original, since originals are throttled much harder than renderings.
 - Each run gets a project named `ipm-tier2-<version>-m<minimum faces>-<random>`, with named volumes and ports published on 127.0.0.1 only.
+  The replay proof's second library gets one named `ipm-tier2-<version>-replay-<random>`.
   Every Compose command names that project, so no other container, network, or volume is read or changed.
   `down -v` runs on success, on failure, and on SIGINT, SIGTERM, or SIGHUP.
   The driver then lists the project's containers, networks, and volumes to prove none remain.
