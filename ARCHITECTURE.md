@@ -651,7 +651,9 @@ An id found only inside a record's `proposed`, or in the `not_landed` of an `end
 Such an id can still be in Immich, so a missing row does not say that it is gone.
 An unnamed person is listed to identify it, and being listed is no answer that its faces are right.
 `assembled` says that you put faces on the person with the tool.
-It is true where a live merge kept the person, unless an undo of that merge started.
+It is true where a live merge kept the person and its `ended` record shows an item that landed.
+A merge that an undo of it started does not count.
+An item its `not_landed` lists did not land, whatever its `why`.
 It is true too where a face that a live move sent is on the person now, unless an undo of that move started.
 A face that is still on the person the move took it from does not count.
 An answer or a `person` record can name a face on a person nothing else names.
@@ -726,6 +728,8 @@ A photo here that already shows the same picture asks for nothing either.
 Without a crop, two edit lists show the same picture where they compose to the same turn and mirror.
 A turn is asked for only of a photo with no edit, to a wanted list that composes to a plain quarter or half turn.
 It takes a flag where the photo is not queued, then `POST /api/orientation/turns`, then one apply for all.
+A plan never asks for a turn of a photo whose pair partner here it already asks to turn, going up by asset id here.
+The file's photos of the one left out are listed as `cannot_turn`, as a later plan lists them once the turn landed.
 A dismissal is asked for only where its answer is known and the photo here has the edits it was said of.
 Those are also the edits the file's photo wants.
 A photo that the file turned after dismissing it asks for the turn, and its dismissal is listed.
@@ -744,7 +748,8 @@ Every other person that holds some of the faces is merged into the target where 
 Otherwise those faces move to the target, at most 500 in one request.
 Loose faces go with the merge.
 A name and hiding go with the merge too, and hiding is asked only where the target is not hidden.
-Where one person holds the faces of two or more answers and belongs to none, the largest part waits for the next plan.
+The faces of two or more answers can be all that a person holds, where it is no answer's target.
+The largest of those parts then waits for the next plan.
 An answer whose faces are all on people that other answers took moves them to a new person with its name.
 One plan moves at most 500 faces off one of those people to the new person, and the rest wait.
 
@@ -761,7 +766,7 @@ Nothing is asked where the answer is already stored here, either way round for a
 | `photo` | `edits_differ` | This photo's edits are others than the file's, and a turn cannot bring them together |
 | `dismissed_turn` | `edits_differ` | The dismissal was said of other edits than the file's photo wants, or than this photo has |
 | `accepted_turn` | `edits_differ` | The turn was accepted of other edits than the file's photo has |
-| `photo`, `dismissed_turn` | `cannot_turn` | The Orientation tab does not take the photo: it is not admitted, or it or its partner shows fixed |
+| `photo`, `dismissed_turn` | `cannot_turn` | The Orientation tab does not take the photo: it is not admitted, it or its partner shows fixed, or the plan turns its partner |
 | `photo`, `dismissed_turn` | `dismissed_here` | It is dismissed here, for a photo to be turned, or with another answer |
 | `dismissed_turn` | `conflicting_answers` | Photos of one group were dismissed with different answers |
 | `dismissed_turn` | `answer_unknown` | The file does not say which answer it was |
@@ -814,6 +819,7 @@ A candidate that the tool lists as dismissed is not a proposal, so it is left ou
 **The accepted mode** takes `--live` with `--seeds`, and is for a fresh test library only.
 It first reads `GET /api/people` for named people, hidden ones included, and stops before any write where there is one.
 It reads them after a plan has re-read the library, and may miss a named person with no face in the tool.
+That is left so, since no request can reach such a person.
 So a run that stopped halfway starts again on a fresh library.
 The seeds file holds face ids of the export, one a line.
 

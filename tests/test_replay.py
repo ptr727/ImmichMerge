@@ -14,12 +14,12 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from stub_immich import KeyRecord, Library, StubAsset, StubImmich
-from support import KEY, run_end
+from support import KEY, run_end, user_state
 from synthetic import Corpus
 from synthetic_images import render_scene
 from test_orientation_api import make_client
 
-from immich_merge import replay
+from immich_merge import replay, state
 from immich_merge.face_store import AssetEdit, AssetRecord, AssignmentSnapshot, FaceSnapshot, PersonRecord
 from immich_merge.fingerprint import edits_fingerprint
 from immich_merge.workbench import Workbench
@@ -764,6 +764,56 @@ def test_a_dismissal_of_the_turned_picture_waits_for_the_turn_of_its_photo(tmp_p
     assert "/api/orientation/dismiss" not in {each["path"] for each in first["requests"]}
     # The tab shows the photo fixed once it is turned, so it takes no dismissal.
     assert listed(replay_all(client, export)[-1]) == {("dismissed_turn", "cannot_turn"): [["p"]]}
+
+
+def linked(tmp_path: Path, *pairs: tuple[str, str]) -> None:
+    """Link each pair of photos here as duplicates, on the first one's row alone."""
+    user = user_state(tmp_path / "cfg")
+    proposals = [state.Proposal(uid(f"here {a}"), "duplicates", uid(f"here {b}")) for a, b in pairs]
+    state.add_suspects(user, proposals, set(), state.change_mark(user))
+
+
+def by_id(*names: str) -> list[str]:
+    return sorted(names, key=lambda name: uid(f"here {name}"))
+
+
+def turned(plan: Mapping[str, Any]) -> tuple[list[str], list[str]]:
+    """The photos a plan asks to turn, and those it asks to flag."""
+    applied, flagged = [], []
+    for request in plan["requests"]:
+        if request["path"] == "/api/orientation/apply":
+            applied += [each["asset_id"] for each in request["body"]["items"]]
+        elif request["path"] == "/api/orientation/flags":
+            flagged.append(request["body"]["asset_id"])
+    return applied, flagged
+
+
+@pytest.mark.parametrize(
+    ("links", "kept", "left"),
+    [
+        ([(0, 1)], [0], [1]),
+        ([(0, 1), (1, 2)], [0, 2], [1]),
+        ([(1, 0), (0, 2)], [0], [1, 2]),
+    ],
+)
+def test_only_one_photo_of_a_linked_pair_is_asked_to_turn(
+    tmp_path: Path, links: list[tuple[int, int]], kept: list[int], left: list[int]
+) -> None:
+    names = by_id(*"pqr"[: len(kept) + len(left)])
+    client, stub = world(tmp_path, {}, {}, names)
+    linked(tmp_path, *((names[a], names[b]) for a, b in links))
+    export = document({}, {}, edits={name: ROTATE for name in names})
+    cannot = sorted([names[each]] for each in left)
+
+    first = plan_of(client, export)
+
+    applied, flagged = turned(first)
+    assert applied == [uid(f"here {names[each]}") for each in kept]
+    assert set(flagged) <= set(applied)
+    assert listed(first) == {("photo", "cannot_turn"): cannot}
+
+    assert listed(replay_all(client, export)[-1]) == {("photo", "cannot_turn"): cannot}
+    assert [bool(stub.assets[uid(f"here {name}")].edits) for name in names] == [n in kept for n in range(len(names))]
 
 
 def test_two_people_both_holding_a_third_answers_faces_are_emptied_of_them(tmp_path: Path) -> None:
