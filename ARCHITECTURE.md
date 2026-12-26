@@ -214,8 +214,9 @@ Ideas worth borrowing are the audit log and backup discipline of Face Workbench,
   Undo of a merge came later (Undo Flow).
   Persistent "not this person" came later too (section 7, Behavior Rules).
 - **Loose-face assignment is in version 1**, so the tool works the same at any minimum faces setting.
-- **Version 1 has no login of its own.**
-  Login through Immich stays a future feature.
+- **Sign-in is optional, admin only, and off by default** (#299).
+  It decides who may use the tool and nothing else, so everyone signed in shares the one configured key, face store, and settings.
+  Per-user data, OAuth, and a stored session were left out to keep it small (section 10).
 - **Live visual inspection is a hard requirement.**
   A CLI plus a static review page was rejected for lacking it.
 - **Immich's minimum faces settings affect only Immich's own workflow.**
@@ -298,9 +299,10 @@ One container, one process.
 | `key_owner` | exists | `KeyOwner`, the Immich user of the configured API key, looked up once per process and remembered in `state.db`. The face store, the Orientation tab's reads, the CLIP scan's reads, and the app's `UserState` share one |
 | `fingerprint` | exists | The stable hash a write's confirmation compares: the settings write's over the config read, and the Orientation tab's over an asset's edit list (section 14) |
 | `immich_schema` | exists | The only module containing SQL. Names every table and column read, checks on request that each exists, and reports counts. It also holds the face, count, assignment, people, and person-faces queries that `postgres_source` runs, all scoped to one owner. The Orientation tab's image, edit, and face count reads live there too, scoped the same way. The CLIP detector's `smart_search` count, training sample, model-check sample, and stage-1 reads live there as well (section 14). The schema check and `postgres_source` both read through the read-only session it opens. |
-| `immich_client` | exists | REST client: server version, current user, key permissions, admin config, user preferences, and queues. It also makes the writes of a merge and an undo, `merge_people`, `reassign_face`, `create_person`, `update_person`, and `delete_person`, and reads `asset_image` with a streaming variant. It also holds the Orientation tab's calls: an asset's edits read, replaced, and cleared, the face detection request, and smart search. A second client there calls Immich's machine-learning service for the CLIP detector, with no key (section 14, CLIP Detector). Each id it puts in a path is checked where it enters. `merge` checks a merge's ids as UUIDs. An asset route serves only an asset of the face store, the orientation queue, or a duplicate pair. |
-| `api` | exists | FastAPI routes: `/healthz`, `/api/status`, `/api/pipeline`, `/api/settings`, the `/api/face-settings` routes, the workbench routes, the merge routes, and the `/img` routes (HTTP API below). It serves the built frontend after them. It builds what belongs to the server and the one `UserContext`. The server's part is the environment, the tool settings, the `RunManager`, the face crop cache, and the admin key's reads |
-| `user_context` | exists | `UserContext`, everything the app holds for one user. That is the `UserState`, the workbench, the proposals reader, and the merge, undo, and move managers. It is also the Orientation queue, the CLIP scan, the duplicate search, and the scan schedule. It also holds what these do with the user's key or reads, and starts and stops their threads as the app's lifespan. A route reaches it through the `CurrentUser` dependency. The status, the tool settings, the face settings, and the active run do not, and `tests/test_api_contract.py` lists each such route under `/api` and `/img`. The status and the face settings read the configured key themselves, the latter for its user's own People preferences |
+| `immich_client` | exists | REST client: server version, current user, signing a user in and out, key permissions, admin config, user preferences, and queues. It also makes the writes of a merge and an undo, `merge_people`, `reassign_face`, `create_person`, `update_person`, and `delete_person`, and reads `asset_image` with a streaming variant. It also holds the Orientation tab's calls: an asset's edits read, replaced, and cleared, the face detection request, and smart search. A second client there calls Immich's machine-learning service for the CLIP detector, with no key (section 14, CLIP Detector). Each id it puts in a path is checked where it enters. `merge` checks a merge's ids as UUIDs. An asset route serves only an asset of the face store, the orientation queue, or a duplicate pair. |
+| `api` | exists | FastAPI routes: `/healthz`, `/api/status`, `/api/pipeline`, `/api/settings`, the `/api/face-settings` routes, the workbench routes, the merge routes, and the `/img` routes (HTTP API below). It installs the sign-in gate where sign-in is on. It serves the built frontend after them. It builds what belongs to the server and the one `UserContext`. The server's part is the environment, the tool settings, the `RunManager`, the face crop cache, and the admin key's reads |
+| `user_context` | exists | `UserContext`, everything the app holds for one user. That is the `UserState`, the workbench, the proposals reader, and the merge, undo, and move managers. It is also the Orientation queue, the CLIP scan, the duplicate search, and the scan schedule. It also holds what these do with the user's key or reads, and starts and stops their threads as the app's lifespan. A route reaches it through the `CurrentUser` dependency. The status, the tool settings, the face settings, the active run, and the session routes do not. `tests/test_api_contract.py` lists each such route under `/api` and `/img`. The status and the face settings read the configured key themselves, the latter for its user's own People preferences |
+| `sign_in` | exists | The optional sign-in (Security below): the sessions and accepted API keys held in memory, the `/api/session` routes, and the middleware. That refuses every other `/api` and `/img` request without a credential |
 | `immich_api` | exists | `ImmichApi`, the client surface the app uses, and one read with a client that is closed after it |
 | `api_models` | exists | The answers of the supported routes, their version, and how a route declares them (Scripts below) |
 | `pipeline` | exists | Pure functions that turn already-read inputs into the pipeline document: the setup checks, the job queues, and the six steps (section 16) |
@@ -328,7 +330,7 @@ One container, one process.
 The synthetic corpus generator and its photo renderer are test code, in `tests/synthetic.py` and `tests/synthetic_images.py`.
 They sit outside the package, so the image never holds them.
 
-The frontend lives in `frontend/` and holds the workbench, people browser, inspector, lightbox, merge dialog, and the Status and Settings pages.
+The frontend lives in `frontend/` and holds the workbench, people browser, inspector, lightbox, merge dialog, the Status and Settings pages, and the sign-in form.
 
 ### Configuration and State
 
@@ -347,6 +349,7 @@ The container health check probes the port `load_environment` returns.
 | `IMMICHMERGE_CONFIG_DIR` | Directory for `settings.json` and `state.db` | `/config` |
 | `IMMICHMERGE_CACHE_DIR` | Image cache directory | `/cache` |
 | `IMMICHMERGE_PORT` | Listen port | `8080` |
+| `IMMICHMERGE_SIGN_IN` | `true` lets only an Immich admin use the tool (section 5, Security). Any other value leaves sign-in off | unset |
 | `IMMICHMERGE_STATIC_DIR` | Built frontend files | `/app/static` |
 | `IMMICHMERGE_ALLOW_UNTESTED_VERSION` | `true` lifts the untested-version gate on every write to Immich, merges and settings changes alike (section 5, Compatibility Rules item 6). Any other value leaves it on | unset |
 | `IMMICHMERGE_SCAN_INTERVAL` | Hours between the Orientation tab's scheduled suspect scans, a whole number from 0 to 168, where 0 turns the schedule off (section 14, Suspects). An empty or unset value means 6. Any value that is not a whole number from 0 to 168 stops startup with an error naming the variable | `6` |
@@ -1287,7 +1290,7 @@ That of an undo holds `move_id`, `person_id`, `target_id`, `totals`, `done`, `re
 
 ### HTTP API
 
-Every route uses the main key and never sends a key to the browser.
+Every route but the session ones uses the main key, and none sends a key to the browser.
 Until the store is ready every workbench route answers 503 with `{"detail": {"state": ..., "error": ...}}`, and `/api/store` reports the state.
 An id that is not in the store answers 404.
 Immich failures on the `/img` routes answer 502 with the failure text.
@@ -1331,7 +1334,23 @@ A failed read of Immich's database answers 502 with its reason on every route th
 
 The merge body and the empty bodies of cancel, refresh, and stop are pydantic models.
 A request whose content type is not JSON is refused with 422 before anything runs.
-That is the cross-site form guard, since version 1 has no login.
+That is the cross-site form guard while sign-in is off.
+
+With sign-in on, the sender of a request is checked where the request changes something.
+Any method but `GET`, `HEAD`, and `OPTIONS` does.
+The check covers a request let in by the cookie, and signing in and out.
+`Sec-Fetch-Site`, where present, must be `same-origin` or `none`.
+Without it, the host and port of `Origin`, where present, must equal the `Host` header.
+A request with neither header is allowed, and a refused one answers 403.
+A request let in by an API key is not checked, since another site cannot make a browser send that header.
+
+The session routes are not in `openapi.json`.
+
+| Route | Answer |
+| --- | --- |
+| `GET /api/session` | `{required, signed_in, name}`. `required` is false with sign-in off |
+| `POST /api/session` | Body `{email, password}`. 200 with the same document and the session cookie for an Immich admin. 401 with Immich's reason where Immich refuses. 403 for a user who is not an admin. 502 where Immich cannot answer. 422 for a body that does not fit. 409 with sign-in off |
+| `POST /api/session/end` | Body `{}`. Ends the session and clears the cookie, and answers 200 where there was none |
 
 A search re-reads assignments first, which is the re-read whenever an anchor is selected (Database Reads).
 The `/img` routes are registered before the frontend's catch-all route.
@@ -1427,9 +1446,28 @@ An apply takes only turns that are stored as accepted (section 14), so a script 
   `adminConfig.update` plus the in-app toggle enables settings writes on an Immich version in the tested range.
   `queue.read` shows queue status.
 - **The container runs non-root with a read-only root filesystem** and writable volumes only for `/config` and `/cache`.
-- **Version 1 has no login of its own.**
-  It must sit on a trusted network behind a reverse proxy, the same exposure power tools has today.
+- **Sign-in is off by default.**
+  The tool then must sit on a trusted network behind a reverse proxy, the same exposure power tools has today.
   The README states this plainly.
+- **With `IMMICHMERGE_SIGN_IN=true`, only an Immich admin gets in.**
+  A pure ASGI middleware refuses every path under `/api/` and `/img/` except the session routes, so a new route is covered by itself.
+  `/healthz`, `/openapi.json`, and the frontend's files stay open.
+  It reads the path the router matches on.
+  A request passes with a valid session cookie, or with an `x-api-key` header holding an admin's Immich API key, which needs `user.read`.
+  It is answered 401 with no accepted credential.
+  A key whose user is not an admin, or cannot be read, is answered 403.
+  Where Immich cannot be reached to check a key, the answer is 502.
+  An accepted key's SHA-256 is remembered for 60 seconds, and a refusal never is.
+- **Signing in** sends the email and password to `POST /auth/login`.
+  It ends that Immich session with `POST /auth/logout` before answering, for a user who is not an admin too.
+  A failed logout is logged and does not fail the sign-in.
+  Neither the password nor Immich's token is stored, logged, or answered.
+  The tool does not limit how often a password can be tried.
+  OAuth is not supported, so an Immich with password login turned off cannot be signed in to.
+- **A session is held in memory** by the SHA-256 of a random token, for 7 days, so a restart signs everyone out.
+  The cookie is `HttpOnly` and `SameSite=Strict`, and `Secure` where the request's `Origin` is https.
+  A user who stops being an admin keeps access until the session ends, since Immich is not asked on every request.
+  TLS in front of the tool is the operator's part.
 
 ## 6. Face Settings Explorer
 
@@ -2610,7 +2648,7 @@ No other operating system is required.
 ## 10. Future Features
 
 Each entry links its issue.
-Login through Immich is planned, and the others are built.
+Per-user support is planned, and the others are built.
 
 - **Undo for merges** ([#294][issue-294]).
   Built in version 0.2, and described under Undo Flow in section 7.
@@ -2632,6 +2670,8 @@ Login through Immich is planned, and the others are built.
   Built.
   The rule is described under Candidate Engine in section 5, and what shows it in section 7.
 - **Login through Immich** and multi-user support ([#299][issue-299]).
+  A sign-in for Immich admins is built, and described under Security in section 5.
+  Multi-user support and OAuth are not built.
 
 ## 11. Implementation Phases
 
@@ -2850,7 +2890,7 @@ The README explains the settings below, what each does to the data, and the reas
 - **The two keys.**
   Document the main key and the optional admin key, their permissions, and that a key without `person.merge` forces dry-run.
 - **Configuration:** the environment variables, `settings.json` fields, and the `/config` and `/cache` volumes.
-- **Security:** no login of its own, so it belongs on a trusted network behind a reverse proxy.
+- **Security:** sign-in is off by default, so the tool belongs on a trusted network behind a reverse proxy. With sign-in on, TLS belongs in front, and OAuth is not supported.
 - **Safety:** dry-run mode, the merge journal, and that Immich cannot undo a merge, so the tool replays its journal (Undo Flow).
 - **Upgrades:** stop the tool during an Immich major upgrade, and expect merges and settings changes to stay off on an untested version.
   Document copying `state.db` before an upgrade of the tool, and that going back to an older image needs that copy.
@@ -2864,7 +2904,7 @@ The README explains the settings below, what each does to the data, and the reas
 - **The CLIP detector:** that it needs the admin key, the `smart_search` grant, and the tool's container on Immich's Docker network.
   Document `IMMICHMERGE_ML_URL`, an upgrade note giving the grant for a role created before the detector, and the known limits.
 - **Scripts:** one full pass over the HTTP API with `curl`, each command run against the stub server before it is committed.
-  Document `openapi.json` and its version, how to turn `dry_run` and the scheduled scan off, and that the API has no login.
+  Document `openapi.json` and its version, how to turn `dry_run` and the scheduled scan off, and what the API asks for with sign-in off and on.
 - **Screenshots** from the synthetic corpus only.
 
 ## 14. Orientation Tab

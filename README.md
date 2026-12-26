@@ -48,6 +48,7 @@ A release is published weekly on Monday, or on demand.
 - Warns when a merge candidate is nearly as close to another named person, or closer.
 - Documents the HTTP API for scripts, with a version number that rises when the API changes.
 - Refuses to start on a `state.db` that a newer version has changed. [Upgrading][upgrading-steps] shows how to copy the file and go back to it.
+- Adds an optional [sign-in][sign-in] that lets only an Immich admin use the tool. It is off by default.
 - Tested against Immich 4.0.0 and 4.0.1, on the PostgreSQL 19 and 14 images.
 
 See [Upgrading from ImmichPeopleMerge][upgrading] for the steps.
@@ -87,6 +88,7 @@ See [Release History][history] for complete release notes and older versions.
   - [3. Prepare the Files](#3-prepare-the-files)
   - [4. Start It](#4-start-it)
   - [5. Turn Off Dry Run](#5-turn-off-dry-run)
+  - [Sign-In](#sign-in)
   - [Configuration](#configuration)
   - [Upgrading](#upgrading)
   - [Upgrading from ImmichPeopleMerge](#upgrading-from-immichpeoplemerge)
@@ -115,9 +117,8 @@ See [Release History][history] for complete release notes and older versions.
 
 ## Setup
 
-ImmichMerge has no login of its own.
-Anyone who can reach its port can browse your people and merge them.
-Run it only on a trusted network, behind a reverse proxy that does its own authentication.
+ImmichMerge's own [sign-in][sign-in] is off by default, and then anyone who can reach its port can browse your people and merge them.
+Run it only on a trusted network, behind a reverse proxy that does its own authentication or with sign-in turned on.
 The example below publishes the port on loopback only for that reason.
 
 It reads face embeddings straight from Immich's database through a read-only role, and it sends every change through the Immich API with your key.
@@ -254,6 +255,29 @@ An undo that is stopped, fails, or is cut off by a restart can be resumed: open 
 It restores what is left, and what you changed in Immich in between stays as you left it.
 Undo needs `person.create`, `person.update`, `face.update`, and `person.delete`, and is refused on an Immich version outside the tested range, like a merge.
 
+### Sign-In
+
+Set `IMMICHMERGE_SIGN_IN=true`, and only an Immich admin can use the tool, after signing in with their Immich email and password.
+It is off by default.
+
+Sign-in decides who gets in, and changes nothing else.
+Everyone who signs in works on the library of the one configured API key, with the same settings and the same history.
+
+Put TLS in front of the tool, such as a reverse proxy that serves HTTPS, since the password crosses the network to the tool.
+The reverse proxy has to pass the browser's `Host` header on unchanged.
+The tool sends the password to Immich at `IMMICH_URL` and ends the Immich session that opens at once.
+It stores neither the password nor Immich's token.
+It does not limit how often a password can be tried.
+OAuth is not supported yet, so an Immich with password login turned off cannot be used to sign in.
+
+A sign-in lasts 7 days, and a restart of the tool signs everyone out.
+A user who stops being an admin in Immich keeps access until their sign-in ends, so restart the tool to end it at once.
+
+A script sends an Immich API key of an admin in the `x-api-key` header instead of signing in.
+That key needs `user.read`, and an accepted key is trusted for 60 seconds before the tool asks Immich again.
+
+The health check, the API document at `/openapi.json`, and the files of the pages answer without a sign-in.
+
 ### Configuration
 
 | Variable | Meaning | Default |
@@ -264,6 +288,7 @@ Undo needs `person.create`, `person.update`, `face.update`, and `person.delete`,
 | `IMMICH_ADMIN_API_KEY_FILE` | File holding the optional admin key | unset |
 | `DATABASE_URL_FILE` | File holding the read-only `postgresql://` URL | unset |
 | `IMMICHMERGE_PORT` | Listen port inside the container | `8080` |
+| `IMMICHMERGE_SIGN_IN` | `true` lets only an Immich admin use the tool, after signing in ([Sign-In][sign-in]) | unset |
 | `IMMICHMERGE_CONFIG_DIR` | Directory for `settings.json` and `state.db` | `/config` |
 | `IMMICHMERGE_CACHE_DIR` | Face crop cache directory | `/cache` |
 | `IMMICHMERGE_STATIC_DIR` | Directory the app serves the built frontend from | `/app/static` |
@@ -614,8 +639,9 @@ Treat an export as private, since it says which photos your library holds.
 ## Using It From a Script
 
 A script can do what the pages do, over the same HTTP API.
-**The API has no login, so whoever can reach the tool's port can use it to change your library.**
+**With [sign-in][sign-in] off, the API asks for nothing, so whoever can reach the tool's port can use it to change your library.**
 Keep the port on loopback or behind your reverse proxy, as [Setup][setup] says, and run the script where it can reach it.
+With sign-in on, every `/api` call of the script needs the `x-api-key` header of an admin's key, which the next section sets.
 
 [`openapi.json`][openapi] describes every route a script may rely on, and a running tool serves the same document at `/openapi.json`.
 `GET /api/status` answers its version as `api_version`, one whole number.
@@ -634,13 +660,15 @@ Turn off the tool's own scheduled scan first, so that only the script starts one
 Add `IMMICHMERGE_SCAN_INTERVAL=0` to the container's environment and start it again.
 
 Then define what the later commands use.
+Where sign-in is on, replace the `AUTH=()` line with `AUTH=(-H "x-api-key: $(cat admin_script_key)")`, where the file holds an admin's API key with `user.read`.
 `start` starts a run, waits for its end, and leaves its id in `RUN`.
 Where the tool refuses a run, `start` prints the reason and leaves `RUN` empty.
 
 ```shell
 API="http://127.0.0.1:8080"
-get() { curl -sS --fail-with-body "$API$1" "${@:2}"; }
-send() { curl -sS --fail-with-body -X "$1" -H "Content-Type: application/json" -d @- "$API$2" <<<"$3"; }
+AUTH=()
+get() { curl -sS --fail-with-body "${AUTH[@]}" "$API$1" "${@:2}"; }
+send() { curl -sS --fail-with-body "${AUTH[@]}" -X "$1" -H "Content-Type: application/json" -d @- "$API$2" <<<"$3"; }
 reason() { jq -c .detail <<<"$1" 2>/dev/null || echo "$1"; }
 wait_until() {
   local answer met
@@ -974,6 +1002,7 @@ That package bundles FFmpeg libraries under the LGPL, and carries the license te
 [automatic-scans]: #automatic-scans
 [decision-record]: #the-decision-record
 [go-live]: #go-live
+[sign-in]: #sign-in
 [setup]: #setup
 [upgrading]: #upgrading-from-immichpeoplemerge
 [upgrading-steps]: #upgrading
