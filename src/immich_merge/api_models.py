@@ -15,9 +15,10 @@ from immich_merge.config import MAX_DISTANCE_CAP
 from immich_merge.grouping import Method, RunState
 from immich_merge.merge import Mode
 from immich_merge.orientation import Source, Status
+from immich_merge.replay import Reason, Step, UnmatchedKind
 from immich_merge.workbench import State
 
-API_VERSION = 7
+API_VERSION = 10
 """The version of the supported API, raised by one whenever `openapi.json` changes in anything but its wording."""
 
 type Kind = Literal["person", "face"]
@@ -1011,6 +1012,94 @@ class DecisionsPage(TypedDict):
     newest: int
 
 
+class ExportPhoto(TypedDict):
+    """What identifies one photo's original file, and the edits the photo has now."""
+
+    asset_id: str
+    sha1: str | None
+    exif_orientation: int | None
+    original_width: int | None
+    original_height: int | None
+    edits: list[AssetEdit]
+
+
+class ExportPerson(TypedDict):
+    """A person as Immich holds it now, and whether the user put faces on it with a merge or a face move."""
+
+    person_id: str
+    name: str | None
+    is_hidden: bool
+    assembled: bool
+
+
+class ExportFace(TypedDict):
+    """A face, with its box as Immich stores it in a picture of the given size."""
+
+    face_id: str
+    asset_id: str
+    person_id: str | None
+    box: Box
+    image_width: int
+    image_height: int
+    box_edited: bool
+
+
+class ExportConfirmed(TypedDict):
+    """A face stored as being a person."""
+
+    person_id: str
+    face_id: str
+
+
+class ExportDismissedTurn(TypedDict):
+    """A photo dismissed from the Orientation tab's queue, from its last dismissal's record.
+
+    `proposed_turn` is the turn the detector proposed and the dismissal rejected.
+    It is null where it is known to have been proposed for other edits than `edits_fingerprint` names.
+    """
+
+    asset_id: str
+    answer: Literal["upright", "unclear"] | None
+    proposed_turn: Turn | None
+    edits_fingerprint: str | None
+
+
+class ExportAcceptedTurn(TypedDict):
+    """A turn accepted and not yet applied."""
+
+    asset_id: str
+    turn: Turn
+    edits_fingerprint: str
+
+
+class ExportDuplicate(TypedDict):
+    """The answer on a pair of photos."""
+
+    first: str
+    second: str
+    answer: Literal["same", "different", "skip"]
+
+
+class Export(TypedDict):
+    """One user's stored answers and decision record, with the photos, people, and faces they name.
+
+    ARCHITECTURE.md section 5, Export, says what each list holds.
+    """
+
+    format: Literal[1]
+    exported_at: str
+    app_version: str
+    photos: list[ExportPhoto]
+    people: list[ExportPerson]
+    faces: list[ExportFace]
+    not_same: list[StoredDismissal]
+    confirmed: list[ExportConfirmed]
+    dismissed_turns: list[ExportDismissedTurn]
+    accepted_turns: list[ExportAcceptedTurn]
+    duplicates: list[ExportDuplicate]
+    decisions: list[Decision]
+
+
 class Described:
     """Gives a route's answer the OpenAPI schema of `model`, and neither checks nor converts it while the app serves."""
 
@@ -1023,6 +1112,90 @@ class Described:
     def __get_pydantic_json_schema__(self, _schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
         """The model's schema, whose empty definitions make it a named component rather than a copy in each route."""
         return handler(core_schema.definitions_schema(TypeAdapter(self.model).core_schema, []))
+
+
+class ReplayRequest(TypedDict):
+    """A request to POST as `body` to `path`; `run` says it starts a run to wait for before the next request."""
+
+    step: Step
+    path: str
+    body: dict[str, Any]
+    run: bool
+
+
+class ReplayMatched(TypedDict):
+    """How many of the file's photos and faces were found here, and how many of its answered people have a person."""
+
+    photos: int
+    faces: int
+    people: int
+
+
+class ReplayPerson(TypedDict):
+    """One person of the file who is an answer, and the person here its faces belong on, if there is one.
+
+    `faces` counts its faces in the file, `matched` those found here, and `extra` the other faces of `target_id`.
+    """
+
+    person_id: str
+    target_id: str | None
+    faces: int
+    matched: int
+    extra: int
+
+
+class ReplayPhotoMatch(TypedDict):
+    """The photos of the file and of this library that have one key, EXIF orientation, and original size."""
+
+    file: list[str]
+    here: list[str]
+
+
+class ReplayHereFace(TypedDict):
+    """A face here, and the person it is on now, null for a loose one."""
+
+    face_id: str
+    person_id: str | None
+
+
+class ReplayFaceMatch(TypedDict):
+    """A face of the file, by its file id, and the faces here that are it."""
+
+    face_id: str
+    here: list[ReplayHereFace]
+
+
+class ReplayMatches(TypedDict):
+    """What of the file was found here as what."""
+
+    photos: list[ReplayPhotoMatch]
+    faces: list[ReplayFaceMatch]
+
+
+class ReplayUnmatched(TypedDict):
+    """What of the file is not replayed for one reason, each item as the file's own ids.
+
+    A photo, face, or person is one id, a turn dismissal its photo's, and a pair both of its ids.
+    """
+
+    kind: UnmatchedKind
+    reason: Reason
+    ids: list[list[str]]
+
+
+class ReplayPlan(TypedDict):
+    """The requests that move this library towards an export's answers, and what cannot.
+
+    Send them in order and ask again until there are none. ARCHITECTURE.md section 5, Replay, holds the rules.
+    """
+
+    format: Literal[1]
+    requests: list[ReplayRequest]
+    waiting: int
+    matched: ReplayMatched
+    people: list[ReplayPerson]
+    matches: ReplayMatches | None
+    unmatched: list[ReplayUnmatched]
 
 
 def answers(model: Any, *refusals: int) -> dict[str, Any]:

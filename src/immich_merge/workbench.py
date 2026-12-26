@@ -167,6 +167,38 @@ class MergeView:
     faces: dict[str, MergeFace]
 
 
+@dataclass(frozen=True, slots=True)
+class ExportFace:
+    """A face as the export holds it; person_id is None while the face is loose."""
+
+    id: str
+    asset_id: str
+    person_id: str | None
+    box: list[int]
+    image_width: int
+    image_height: int
+    edit: AssetEdit | None
+
+
+@dataclass(frozen=True)
+class ExportView:
+    """The people and faces an export holds, and the store's edited assets, as of one re-read of assignments."""
+
+    people: tuple[PersonRecord, ...]
+    faces: list[ExportFace]
+    edited_asset_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ReplayView:
+    """What a replay plan reads of the store: the faces on some assets and the people on them, as of one re-read."""
+
+    faces: list[ExportFace]
+    people: dict[str, PersonRecord]
+    faces_of: dict[str, Sequence[str]]
+    """Every store face of each of those people, on whatever asset."""
+
+
 @dataclass(frozen=True)
 class ClosestOther:
     """The nearest named person but the anchor and itself, with that person's nearest face."""
@@ -615,6 +647,45 @@ class Workbench:
                 raise NotReady(self._state, self._error)
             return tuple(store.people)
 
+    def export_view(self, person_ids: Collection[str], face_ids: Collection[str]) -> ExportView:
+        """Re-read assignments, then list the named people and the given ones that exist, with all their store faces.
+
+        Each of `face_ids` that the store holds is listed too, with its person, so every face's person is listed.
+        """
+        with self._lock:
+            store, _ = self._ready()
+            if self._reread(store):
+                del store
+                raise NotReady(self._state, self._error)
+            named_faces = np.array(
+                [store.face_index[each] for each in face_ids if each in store.face_index], dtype=np.intp
+            )
+            wanted = {row for row, person in enumerate(store.people) if person.name is not None}
+            wanted.update(store.person_index[each] for each in person_ids if each in store.person_index)
+            wanted.update(store.face_person[named_faces].tolist())
+            wanted.discard(LOOSE)
+            listed = np.isin(store.face_person, np.fromiter(wanted, dtype=np.int32, count=len(wanted)))
+            listed[named_faces] = True
+            faces = _export_faces(store, np.flatnonzero(listed))
+            return ExportView(tuple(store.people[row] for row in sorted(wanted)), faces, tuple(store.asset_edits))
+
+    def replay_view(self, asset_ids: Collection[str]) -> ReplayView:
+        """Re-read assignments, then report the store faces on the given assets and each person holding one."""
+        with self._lock:
+            store, _ = self._ready()
+            if self._reread(store):
+                del store
+                raise NotReady(self._state, self._error)
+            assets = np.array(
+                [self._asset_index[each] for each in asset_ids if each in self._asset_index], dtype=np.int32
+            )
+            rows = np.flatnonzero(np.isin(store.face_asset, assets))
+            on = set(cast("list[int]", store.face_person[rows].tolist()))
+            on.discard(LOOSE)
+            people = {store.people[row].id: store.people[row] for row in sorted(on)}
+            faces_of = _store_faces(store, {person_id: store.person_index[person_id] for person_id in people})
+            return ReplayView(_export_faces(store, rows), people, dict(faces_of))
+
     def search(self, anchor_id: str, cap: float) -> Searched:
         """Re-read assignments and search, as one step, so the answer matches Immich as of this call."""
         with self._lock:
@@ -975,6 +1046,24 @@ def _face_row(rows: _FaceRows, face_id: str, row: int) -> FaceRow:
         photo_date=asset.local_datetime,
         edit=rows.asset_edits.get(asset.id),
     )
+
+
+def _export_faces(store: FaceStore, rows: NDArray[np.intp]) -> list[ExportFace]:
+    """The faces at the store rows, read from the arrays in one pass."""
+    faces: list[ExportFace] = []
+    for row, asset_row, person_row, box, size in zip(
+        cast("list[int]", rows.tolist()),
+        cast("list[int]", store.face_asset[rows].tolist()),
+        cast("list[int]", store.face_person[rows].tolist()),
+        cast("list[list[int]]", store.boxes[rows].tolist()),
+        cast("list[list[int]]", store.image_sizes[rows].tolist()),
+        strict=True,
+    ):
+        asset_id = store.assets[asset_row].id
+        person_id = None if person_row == LOOSE else store.people[person_row].id
+        edit = store.asset_edits.get(asset_id)
+        faces.append(ExportFace(store.face_ids[row], asset_id, person_id, box, size[0], size[1], edit))
+    return faces
 
 
 def _outlier_face(store: FaceStore, ranking: Ranking, position: int, confirmed: bool) -> OutlierFace:

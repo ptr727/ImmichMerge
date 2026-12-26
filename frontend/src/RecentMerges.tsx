@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { getJson, isAbort, messageOf } from "./api";
 import { usePersonName } from "./hooks";
 import MergeDialog from "./MergeDialog";
-import { outcomeLabel, runCounts, toneOf } from "./merge";
+import { isUpdateOnly, outcomeLabel, runCounts, toneOf, updateOnlyText } from "./merge";
 import MoveDialog from "./MoveDialog";
 import { faceRunCounts, faceRunTone, isFaceRun, MOVE_KIND, MOVE_UNDO_KIND } from "./moves";
 import MoveUndoDialog from "./MoveUndoDialog";
@@ -40,6 +40,10 @@ function toneText(run: Listed): string {
 }
 
 const counts = (run: Listed): string => (isFaceRun(run) ? faceRunCounts(run) : run.kind === "merge" ? runCounts(run) : undoCounts(run));
+
+function Change({ run }: { run: MergeRun }) {
+  return <>{updateOnlyText(run, usePersonName(run.anchor_id))}</>;
+}
 
 const NOUNS: Record<Listed["kind"], string> = { merge: "merge", merge_undo: "undo", face_move: "move", face_move_undo: "undo" };
 
@@ -107,7 +111,7 @@ export default function RecentMerges() {
                   </span>
                   <span className="text-muted">{modeText(run)}</span>
                   <span className={toneText(run)}>{outcomeLabel(run)}</span>
-                  <span className="text-muted tabular-nums">{counts(run)}</span>
+                  <span className="text-muted tabular-nums">{run.kind === "merge" && isUpdateOnly(run) ? <Change run={run} /> : counts(run)}</span>
                 </button>
               </li>
             ))}

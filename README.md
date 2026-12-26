@@ -102,6 +102,7 @@ See [Release History][history] for complete release notes and older versions.
   - [Where Face Crops Can Still Be Wrong](#where-face-crops-can-still-be-wrong)
 - [The Duplicates Page](#the-duplicates-page)
 - [The Decision Record](#the-decision-record)
+  - [Export Your Answers](#export-your-answers)
 - [Using It From a Script](#using-it-from-a-script)
   - [Set Up the Script](#set-up-the-script)
   - [Turn Photos](#turn-photos)
@@ -109,6 +110,8 @@ See [Release History][history] for complete release notes and older versions.
   - [Go Live](#go-live)
   - [Undo a Run](#undo-a-run)
   - [Turn Dry Run Back On](#turn-dry-run-back-on)
+  - [Move Your Answers to Another Library](#move-your-answers-to-another-library)
+  - [Score the Tool Against Your Answers](#score-the-tool-against-your-answers)
 - [How This Project Is Built](#how-this-project-is-built)
 - [Questions or Issues](#questions-or-issues)
 - [Contributing](#contributing)
@@ -636,6 +639,21 @@ After a new key you read the same records again under the same ids, so do not co
 A script's own decisions are recorded as `script`, unless it sends the header `ImmichMerge-Client: replay` when it repeats old ones.
 Treat an export as private, since it says which photos your library holds.
 
+### Export Your Answers
+
+`GET /api/export` answers your stored answers and the whole decision record as one JSON file.
+It also holds the photos, people, and faces that they are about.
+Every named person with their faces is in it, and every edited photo outside the trash.
+This command saves it to `immichmerge-export.json`, once the faces are loaded.
+
+```shell
+curl -fsS -o immichmerge-export.json http://127.0.0.1:8080/api/export
+```
+
+With [sign-in][sign-in] on, add `-H "x-api-key: $(cat admin_script_key)"`, where the file holds an admin's API key with `user.read`.
+**The file holds the names of people and where their faces are, so keep it private.**
+[Move Your Answers to Another Library](#move-your-answers-to-another-library) repeats them there.
+
 ## Using It From a Script
 
 A script can do what the pages do, over the same HTTP API.
@@ -909,6 +927,80 @@ The setting stays off for the pages and for every later script until you turn it
 
 ```shell
 send PUT /api/settings '{"dry_run": true}' | jq '.dry_run // .detail'
+```
+
+### Move Your Answers to Another Library
+
+`scripts/replay.py` repeats the answers of one library in another, such as a new import of the same photos.
+It needs [uv][uv-link] and a checkout of this repository at the release that the other library's tool runs.
+Run it where it can reach that tool.
+
+[Export your answers](#export-your-answers) from the first library.
+**The file holds the names of people and where their faces are, so keep it private.**
+Then run a dry run against the tool of the other library.
+It changes nothing, and prints the requests it would send and what has no match there.
+
+```shell
+uv run python scripts/replay.py --url http://127.0.0.1:8080 --export immichmerge-export.json
+```
+
+[Turn dry run off](#5-turn-off-dry-run) in that tool, and add `--live` to send the requests.
+It sends them through the same routes as the pages, so the merge reports and their undo work as for your own.
+It goes on until nothing is left to send, and a second start picks up where the library is.
+Stopping it does not stop a run that the tool has started.
+
+```shell
+uv run python scripts/replay.py --url http://127.0.0.1:8080 --export immichmerge-export.json --live --report unmatched.json
+```
+
+With [sign-in][sign-in] on, add `--api-key-file admin_script_key`, a file that holds an admin's API key with `user.read`.
+
+Photos match by the SHA-1 of the original file, with the same orientation and size.
+Where the files of the two libraries differ, such as after their tags were rewritten, give a key of your own to each file.
+A key table is a CSV file of two columns with no header, the SHA-1 and the key.
+`--export-keys` takes the table of the first library, and `--import-keys` the table of the other.
+Give the same key to the same picture.
+A table replaces the SHA-1 for its whole library, so list every photo to match, the unchanged ones too.
+A photo that a table does not list, or lists with an empty key, is listed as unmatched.
+This table of two photos has made-up values.
+
+```text
+3f786850e387550fdab836ed7e6dc881de23001b,beach-001
+89e6c98d92887913cadf06b2adb97f26cde4849b,beach-002
+```
+
+Some answers are not replayed, and `--report` lists them with the reason.
+
+- Answers of the Duplicates page.
+- Crops and mirrors, since only a turn can be asked for.
+- A face that Immich has not detected in the other library.
+- A person that has another name there.
+- A person whose faces there all belong to nobody.
+- One of two photos linked as a pair that were both turned. Clear the pair link in the Orientation tab and start the script again.
+
+### Score the Tool Against Your Answers
+
+`scripts/replay_score.py` grades what the tool proposes in one library against the answers you exported from another.
+Run it as [Move Your Answers to Another Library](#move-your-answers-to-another-library) runs `scripts/replay.py`.
+
+```shell
+uv run python scripts/replay_score.py --url http://127.0.0.1:8080 --export immichmerge-export.json --report score.json
+```
+
+It changes nothing.
+It grades the candidates of each person that has a place there, and the turns that the Orientation tab's queue proposes.
+It starts no scan, so scan first where you want the turns graded.
+It prints counts, and the report lists each graded candidate by ids from your export, so keep it private too.
+
+**`--live` is only for a fresh test library that you can throw away, since it names, merges, and dismisses there.**
+It stops before any write where a person in that library has a name already.
+So a run that was stopped halfway starts again on a fresh library.
+It takes `--seeds`, a file with one face id of your export on each line, such as one face of each person.
+It names a person for each of those faces, then accepts what your export confirms, round after round.
+Turn dry run off in that tool first, and give the address of that tool, not of the one you use.
+
+```shell
+uv run python scripts/replay_score.py --url http://test-library.example:8080 --export immichmerge-export.json --live --seeds seeds.txt --report score.json
 ```
 
 ## How This Project Is Built

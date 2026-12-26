@@ -1336,7 +1336,10 @@ def record_decisions(conn: sqlite3.Connection, owner_id: str, decisions: Sequenc
 
 
 def list_decisions(user: UserState, after: int, limit: int) -> tuple[list[dict[str, Any]], int]:
-    """Up to `limit` records with an id above `after`, oldest first, and the newest id of all, 0 for an empty record."""
+    """Up to `limit` records with an id above `after`, oldest first, and the newest id of all, 0 for an empty record.
+
+    A negative `limit` gives every one of them.
+    """
     owner = user.owner_id
     with closing(open_state(user.config_dir)) as conn:
         conn.isolation_level = None
@@ -2461,6 +2464,17 @@ def dismissed_for(user: UserState, anchor_id: str) -> list[tuple[str, str]]:
     return [(str(kind), str(candidate_id)) for kind, candidate_id in rows]
 
 
+def all_dismissals(user: UserState) -> list[tuple[str, str, str]]:
+    """Every stored dismissal as its anchor, kind, and candidate id, in that order."""
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
+        rows = conn.execute(
+            "SELECT anchor_person_id, candidate_kind, candidate_id FROM dismissals WHERE owner_id = ? ORDER BY 1, 2, 3",
+            (owner,),
+        ).fetchall()
+    return [(str(anchor_id), str(kind), str(candidate_id)) for anchor_id, kind, candidate_id in rows]
+
+
 def add_confirmations(
     user: UserState, person_id: str, proposed: Mapping[str, Mapping[str, Any]], client: Client = "script"
 ) -> None:
@@ -2511,6 +2525,16 @@ def confirmed_faces(user: UserState, person_id: str) -> set[str]:
             "SELECT face_id FROM confirmations WHERE owner_id = ? AND person_id = ?", (owner, person_id)
         ).fetchall()
     return {str(row[0]) for row in rows}
+
+
+def all_confirmations(user: UserState) -> list[tuple[str, str]]:
+    """Every stored confirmation as its person and face id, in that order."""
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
+        rows = conn.execute(
+            "SELECT person_id, face_id FROM confirmations WHERE owner_id = ? ORDER BY 1, 2", (owner,)
+        ).fetchall()
+    return [(str(person_id), str(face_id)) for person_id, face_id in rows]
 
 
 def unpair(user: UserState, asset_ids: list[str]) -> list[str]:

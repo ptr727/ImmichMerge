@@ -136,6 +136,7 @@ export function flightText(item: UndoFlight): string | null {
 
 export function undoProgressText(run: UndoRun): string {
   const verb = run.mode === "dry_run" ? "Simulating undo" : "Undoing";
+  if (nothingToCount(run)) return verb;
   const { done, totals } = run;
   const parts = [
     `${formatCount(done.people_restored)} of ${plural(totals.people, "person", "people")}`,
@@ -161,9 +162,16 @@ const HEADLINES: Record<string, string> = {
   interrupted: "undo was interrupted before it finished",
 };
 
+const nothingToCount = ({ totals }: UndoRun): boolean => totals.people + totals.faces + totals.loose_faces === 0;
+
+function undoEnding(run: UndoRun): string {
+  if (run.outcome === "partial" && nothingToCount(run)) return leftToResume(run) ? "undo left something as it was, and is not finished" : "undo finished, something was left as it was";
+  if (run.outcome === "partial" && leftToResume(run)) return "undo left some people or faces as they are, and is not finished";
+  return HEADLINES[run.outcome ?? "failed"] ?? "undo ended";
+}
+
 export function undoHeadline(run: UndoRun): string {
-  const open = run.outcome === "partial" && leftToResume(run);
-  const text = open ? "undo left some people or faces as they are, and is not finished" : (HEADLINES[run.outcome ?? "failed"] ?? "undo ended");
+  const text = undoEnding(run);
   return run.mode === "dry_run" ? `Simulated ${text}` : `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
 
@@ -172,6 +180,7 @@ export function undoTone(run: UndoRun): Tone {
 }
 
 export function undoCounts(run: UndoRun): string {
+  if (nothingToCount(run)) return "";
   const { done, totals } = run;
   return [
     `${formatCount(done.people_restored)} of ${plural(totals.people, "person", "people")}`,

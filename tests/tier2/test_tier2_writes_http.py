@@ -16,8 +16,9 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import psycopg
 import pytest
-from conftest import HERE, Tier2, finished, settled
+from conftest import HERE, STORE_FACES, Tier2, finished, settled
 from PIL import ExifTags, Image
 from support import free_port, isolated_environment
 
@@ -46,7 +47,26 @@ def every(tool: httpx.Client, path: str, key: str, **params: Any) -> list[dict[s
             return rows
 
 
-def turn_and_undo(tool: httpx.Client, immich: httpx.Client, photo: str) -> None:
+def check_own_plan(tool: httpx.Client) -> None:
+    """The replay plan of the library's own export: every photo and face is found, and nothing is asked for.
+
+    A named or assembled person with no faces is the one thing listed, as none of its faces can be found.
+    """
+    document = call(tool, "GET", "/api/export")
+    plan = call(tool, "POST", "/api/replay/plan", json={"export": document})
+    held = {face["person_id"] for face in document["faces"]}
+    faceless = [
+        [person["person_id"]]
+        for person in document["people"]
+        if (person["name"] or person["assembled"]) and person["person_id"] not in held
+    ]
+    expected = [{"kind": "person", "reason": "no_matched_face", "ids": sorted(faceless)}] if faceless else []
+    assert (plan["requests"], plan["waiting"], plan["unmatched"]) == ([], 0, expected), plan
+    assert plan["matched"]["photos"] == len(document["photos"])
+    assert plan["matched"]["faces"] == len(document["faces"])
+
+
+def turn_and_undo(tool: httpx.Client, immich: httpx.Client, tier2: Tier2, photo: str) -> None:
     def edits() -> list[Any]:
         listed = call(immich, "GET", f"/api/assets/{photo}/edits")["edits"]
         return [(edit["action"], edit["parameters"]) for edit in listed]
@@ -72,6 +92,10 @@ def turn_and_undo(tool: httpx.Client, immich: httpx.Client, photo: str) -> None:
         assert edits() == [("rotate", {"angle": 90})]
         assert call(tool, "GET", "/api/orientation/turns")["turns"] == []
         settled("the turned photo becoming ready", ready)
+        (turned,) = [each for each in call(tool, "GET", "/api/export")["photos"] if each["asset_id"] == photo]
+        assert turned["edits"] == [{"action": "rotate", "parameters": {"angle": 90}}]
+        assert turned["sha1"] == hashlib.sha1(uploaded_file(immich, tier2, photo)).hexdigest()
+        check_own_plan(tool)
         undone = run(tool, "/api/orientation/undo", {"asset_ids": [photo]})
         assert (undone["kind"], undone["outcome"]) == ("undo", "completed"), undone
         assert edits() == []
@@ -140,7 +164,29 @@ def check_merge_record(
     assert ended["detail"] == {"run_kind": "merge", "outcome": "completed", "not_landed": []}
 
 
-def merge_and_undo(tool: httpx.Client, immich: httpx.Client, tier2: Tier2) -> None:
+def check_export(
+    tool: httpx.Client, immich: httpx.Client, tier2: Tier2, db: psycopg.Connection[Any], anchor_id: str
+) -> None:
+    """The export's photos against the uploaded files, and each named person's faces against Immich's database."""
+    document = call(tool, "GET", "/api/export")
+    for photo in document["photos"]:
+        uploaded = uploaded_file(immich, tier2, photo["asset_id"])
+        assert photo["sha1"] == hashlib.sha1(uploaded).hexdigest()
+    named = {each["person_id"] for each in document["people"] if each["name"]}
+    assert named
+    stored = db.execute(STORE_FACES, (tier2.owner_id,)).fetchall()
+    for person_id in named | {anchor_id}:
+        exported = {
+            (face["face_id"], face["asset_id"], *face["box"], face["image_width"], face["image_height"])
+            for face in document["faces"]
+            if face["person_id"] == person_id
+        }
+        held = {(face_id, asset_id, *rest) for face_id, asset_id, person, *rest in stored if person == person_id}
+        assert exported == held
+        assert held or person_id != anchor_id
+
+
+def merge_and_undo(tool: httpx.Client, immich: httpx.Client, tier2: Tier2, db: psycopg.Connection[Any]) -> None:
     """Merge a person into the one with the most faces, and undo it.
 
     The library may hold no unnamed person near the anchor, so the test makes one out of a face of the anchor.
@@ -181,6 +227,8 @@ def merge_and_undo(tool: httpx.Client, immich: httpx.Client, tier2: Tier2) -> No
         assert person(source).status_code == 404
         assert person(anchor["id"]).json()["face_count"] == held + 1
         check_merge_record(tool, immich, tier2, merged, shown, cap)
+        check_export(tool, immich, tier2, db, anchor["id"])
+        check_own_plan(tool)
 
         undone = run(tool, f"/api/merge/{merged['run_id']}/undo", {})
         assert (undone["kind"], undone["outcome"], undone["failed"]) == ("merge_undo", "completed", []), undone
@@ -206,15 +254,15 @@ def merge_and_undo(tool: httpx.Client, immich: httpx.Client, tier2: Tier2) -> No
                     call(immich, "DELETE", f"/api/people/{each}")
 
 
-def full_pass(tool: httpx.Client, immich: httpx.Client, tier2: Tier2, photo: str) -> None:
+def full_pass(tool: httpx.Client, immich: httpx.Client, tier2: Tier2, db: psycopg.Connection[Any], photo: str) -> None:
     """Everything the README's Scripts section does, with both undone, against a tool that starts in dry run."""
     assert isinstance(call(tool, "GET", "/api/status")["api_version"], int)
     settled("the store being loaded", lambda: call(tool, "GET", "/api/store")["state"] != "loading")
     store = call(tool, "GET", "/api/store")
     assert store["state"] == "ready", store
     assert call(tool, "PUT", "/api/settings", json={"dry_run": False})["dry_run"] is False
-    turn_and_undo(tool, immich, photo)
-    merge_and_undo(tool, immich, tier2)
+    turn_and_undo(tool, immich, tier2, photo)
+    merge_and_undo(tool, immich, tier2, db)
 
 
 @pytest.fixture
@@ -257,8 +305,10 @@ def tool(tier2: Tier2, tmp_path: Path) -> Iterator[httpx.Client]:
         print(log.read_text())
 
 
-def test_a_script_turns_a_photo_and_merges_a_person_over_http_and_undoes_both(tool: httpx.Client, tier2: Tier2) -> None:
+def test_a_script_turns_a_photo_and_merges_a_person_over_http_and_undoes_both(
+    tool: httpx.Client, tier2: Tier2, db: psycopg.Connection[Any]
+) -> None:
     """The photo is the last portrait, which the crop test may have edited before it put the edits back."""
     photo = tier2.assets[max(tier2.portraits)]
     with httpx.Client(base_url=tier2.url, headers={"x-api-key": tier2.api_key}, timeout=60) as immich:
-        full_pass(tool, immich, tier2, photo)
+        full_pass(tool, immich, tier2, db, photo)

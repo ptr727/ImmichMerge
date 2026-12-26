@@ -26,6 +26,7 @@ from immich_merge.config import SettingsStore
 from immich_merge.immich_client import ImmichClient
 from immich_merge.orientation import TURNS
 from immich_merge.postgres_source import PostgresSource, exif_oriented_size
+from immich_merge.replay import overlap
 from immich_merge.workbench import Workbench
 
 CLIP_TOLERANCE = 2
@@ -38,17 +39,6 @@ EDITS_AFTER_CROP: list[dict[str, Any]] = [
     {"action": "mirror", "parameters": {"axis": "horizontal"}},
 ]
 Box = tuple[float, float, float, float]
-
-
-def overlap(first: Box, second: Box) -> float:
-    """The intersection over union of two boxes."""
-    width = min(first[2], second[2]) - max(first[0], second[0])
-    height = min(first[3], second[3]) - max(first[1], second[1])
-    if width <= 0 or height <= 0:
-        return 0.0
-    inside = width * height
-    area = (first[2] - first[0]) * (first[3] - first[1]) + (second[2] - second[0]) * (second[3] - second[1])
-    return inside / (area - inside)
 
 
 def view_fraction(face: dict[str, Any]) -> Box:

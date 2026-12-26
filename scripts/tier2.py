@@ -6,12 +6,20 @@ starts an isolated Compose project and prepares a library from the public-domain
 A project name is unique per run and every Compose command
 names it, so no other container, network, or volume is ever touched.
 
+A version's run with minimum faces 1 also proves a replay between two libraries.
+After its suite, answers are given through the tool and exported.
+A second project then holds the same photos with three files rewritten and one left out.
+There `scripts/replay.py` brings the library to the answers of the export.
+
 Every wait is bounded and ends in one of three outcomes: met, timed out, or the check itself failing.
 `--help` lists the options. Section 8 "Tier 2" of ARCHITECTURE.md describes the procedure.
 """
 
 import argparse
 import contextlib
+import csv
+import dataclasses
+import hashlib
 import json
 import os
 import re
@@ -83,6 +91,10 @@ FACE_QUEUES = ("faceDetection", "facialRecognition")
 SMART_SEARCH_QUEUE = "smartSearch"
 DELAYED_COUNTS = (*FACE_QUEUES, SMART_SEARCH_QUEUE)
 UPLOAD_WORKERS = 4
+PROOF_MIN_FACES = 1
+"""The replay proof takes the library of the run at this setting, and recognizes its second library at it."""
+ANSWERS_TEST = "tests/tier2/test_tier2_replay_answers.py"
+PROOF_TEST = "tests/tier2/test_tier2_replay.py"
 
 
 class Outcome(Enum):
@@ -268,6 +280,7 @@ class Library:
     identities: dict[str, dict[str, Any]] = field(default_factory=lambda: {})
     portraits: dict[str, str] = field(default_factory=lambda: {})
     exif_photos: dict[str, dict[str, Any]] = field(default_factory=lambda: {})
+    sha1s: dict[str, str] = field(default_factory=lambda: {})
     owner_id: str = ""
     probe_keys: dict[str, str] = field(default_factory=lambda: {})
 
@@ -526,7 +539,41 @@ def split_identity(connection: Callable[[], psycopg.Connection[Any]], immich: Im
     log(f"identity {label}: moved {len(moved)} of {len(faces)} portrait faces to new person {created[:8]}")
 
 
-def run_suite(library: Library, pytest_args: list[str], state_path: Path, timeout: float) -> int:
+def retagged(content: bytes) -> bytes:
+    """A JPEG with one comment tag more, after its application segments: the same pixels with another SHA-1."""
+    if content[:2] != b"\xff\xd8":
+        raise HarnessError("only a JPEG can be given a comment tag")
+    end = 2
+    while content[end] == 0xFF and 0xE0 <= content[end + 1] <= 0xEF:
+        end += 2 + int.from_bytes(content[end + 2 : end + 4])
+    comment = b"tier2 replay"
+    return content[:end] + b"\xff\xfe" + (len(comment) + 2).to_bytes(2) + comment + content[end:]
+
+
+def second_library(
+    corpus: tier2_corpus.Corpus, files: dict[str, Path], proof: Path, folder: Path
+) -> tuple[tier2_corpus.Corpus, dict[str, Path]]:
+    """The corpus and files of the proof's second library, as the answers step chose them.
+
+    Each file it names as `rewritten` is retagged into `folder`, and the one it names as `missing` is left out.
+    """
+    chosen = cast("dict[str, Any]", json.loads((proof / "answers.json").read_text(encoding="utf-8")))
+    written = dict(files)
+    for key in cast("list[str]", chosen["rewritten"]):
+        written[key] = folder / f"retagged-{key}.jpg"
+        written[key].write_bytes(retagged(files[key].read_bytes()))
+    images = tuple(image for image in corpus.images if image.key != chosen["missing"])
+    return dataclasses.replace(corpus, images=images), written
+
+
+def write_table(path: Path, corpus: tier2_corpus.Corpus, sha1s: dict[str, str]) -> None:
+    """A key table of the uploaded files, keyed by each corpus image's own SHA-256."""
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        csv.writer(handle).writerows((sha1s[image.key], image.sha256) for image in corpus.images)
+
+
+def suite_environment(library: Library, state_path: Path) -> dict[str, str]:
+    """Write what was prepared to the state file, and return the environment the suite reads it with."""
     state_path.write_text(
         json.dumps(
             {
@@ -547,7 +594,7 @@ def run_suite(library: Library, pytest_args: list[str], state_path: Path, timeou
         ),
         encoding="utf-8",
     )
-    env = {
+    return {
         **os.environ,
         "IMMICHMERGE_TEST_IMMICH_URL": library.url,
         "IMMICHMERGE_TEST_API_KEY": library.api_key,
@@ -557,33 +604,39 @@ def run_suite(library: Library, pytest_args: list[str], state_path: Path, timeou
         "IMMICHMERGE_TEST_MIN_FACES": str(library.min_faces),
         "IMMICHMERGE_TEST_CORPUS_STATE": str(state_path),
     }
-    command = [
-        sys.executable,
-        "-m",
-        "pytest",
-        "tests/tier2",
-        "-m",
-        "tier2",
-        "-rP",
-        "--no-cov",
-        "-p",
-        "no:cacheprovider",
-        *pytest_args,
-    ]
+
+
+def run_pytest(arguments: list[str], env: dict[str, str], timeout: float) -> int:
+    command = [sys.executable, "-m", "pytest", *arguments]
     log(f"pytest: {' '.join(command[3:])}")
-    code = subprocess.run(command, cwd=ROOT, env=env, timeout=timeout, check=False).returncode
+    return subprocess.run(command, cwd=ROOT, env=env, timeout=timeout, check=False).returncode
+
+
+def run_suite(library: Library, pytest_args: list[str], state_path: Path, timeout: float) -> int:
+    env = suite_environment(library, state_path)
+    suite = ["tests/tier2", "-m", "tier2", "-rP", "--no-cov", "-p", "no:cacheprovider", *pytest_args]
+    code = run_pytest(suite, env, timeout)
     # The database-gated tests of the ordinary suite create and drop a schema of their own in this database.
     # They read only their own schema, so the Tier 2 tests that changed the library do not affect them.
-    gated = [sys.executable, "-m", "pytest", *DATABASE_TESTS, "--no-cov", "-p", "no:cacheprovider", *pytest_args]
-    log(f"pytest: {' '.join(gated[3:])}")
-    gated_code = subprocess.run(gated, cwd=ROOT, env=env, timeout=timeout, check=False).returncode
+    gated_code = run_pytest([*DATABASE_TESTS, "--no-cov", "-p", "no:cacheprovider", *pytest_args], env, timeout)
     return code or gated_code
+
+
+def run_proof_step(
+    test: str, variable: str, result: str, library: Library, proof: Path, state_path: Path, timeout: float
+) -> int:
+    """Run one file of the replay proof, which skips itself without its variable and writes `result` when done."""
+    env = {**suite_environment(library, state_path), variable: str(proof)}
+    code = run_pytest([test, "-rP", "--no-cov", "-p", "no:cacheprovider"], env, timeout)
+    if code == 0 and not (proof / result).is_file():
+        raise HarnessError(f"{test} passed without writing {result}, so it did not run")
+    return code
 
 
 @dataclass
 class RunResult:
     version: str
-    min_faces: int
+    what: str
     seconds: float
     exit_code: int
     note: str = ""
@@ -596,10 +649,18 @@ def one_run(
     corpus: tier2_corpus.Corpus,
     paths: dict[str, Path],
     results: list[RunResult],
+    proof: Path | None = None,
+    second: bool = False,
 ) -> RunResult:
-    """Prepare, test, and tear down one project; a signal that lands only in teardown still records this result."""
+    """Prepare, test, and tear down one project; a signal that lands only in teardown still records this result.
+
+    With a `proof` folder the run takes part in the replay proof.
+    It gives the answers after its suite, a failed one too, so that one run shows what the proof does.
+    As the `second` library it holds the altered corpus, names nobody, and runs the proof alone.
+    """
     started = time.monotonic()
-    stack = Stack(spec, f"m{min_faces}", args.command_timeout)
+    what = "replay proof" if second else f"min-faces {min_faces}"
+    stack = Stack(spec, "replay" if second else f"m{min_faces}", args.command_timeout)
     log(f"run {spec.name} with minimum recognized faces {min_faces}: project {stack.project}")
     note = ""
     code = 1
@@ -649,16 +710,39 @@ def one_run(
             if image.exif_orientation is not None
         }
         with tempfile.TemporaryDirectory(prefix="ipm-tier2-exif-") as turned:
-            library.assets = upload_corpus(immich, corpus, {**paths, **store_exif_photos(corpus, paths, Path(turned))})
+            files = {**paths, **store_exif_photos(corpus, paths, Path(turned))}
+            if second:
+                assert proof is not None
+                corpus, files = second_library(corpus, files, proof, Path(turned))
+            library.sha1s = {
+                image.key: hashlib.sha1(files[image.key].read_bytes()).hexdigest() for image in corpus.images
+            }
+            library.assets = upload_corpus(immich, corpus, files)
         log(f"uploaded {len(library.assets)} images")
         drain = Drain(immich, connect, len(library.assets))
         wait_until("detection, recognition, and smart search to drain", drain, args.drain_timeout, interval=5.0)
         library.portraits = {image.key: image.identities[0] for image in corpus.images if image.is_portrait}
-        library.identities = name_clusters(connect, immich, corpus, library.assets)
-        if min_faces > 1:
-            split_identity(connect, immich, library)
+        if not second:
+            library.identities = name_clusters(connect, immich, corpus, library.assets)
+            if min_faces > 1:
+                split_identity(connect, immich, library)
+        if proof is not None:
+            write_table(proof / ("import_keys.csv" if second else "export_keys.csv"), corpus, library.sha1s)
         with tempfile.TemporaryDirectory(prefix="ipm-tier2-state-") as scratch:
-            code = run_suite(library, args.pytest_args, Path(scratch) / "corpus-state.json", args.suite_timeout)
+            state_path = Path(scratch) / "corpus-state.json"
+            timeout = args.suite_timeout
+            if second:
+                assert proof is not None
+                variable = "IMMICHMERGE_TEST_REPLAY_PROOF"
+                code = run_proof_step(PROOF_TEST, variable, "proved", library, proof, state_path, timeout)
+            else:
+                code = run_suite(library, args.pytest_args, state_path, timeout)
+                if proof is not None:
+                    variable = "IMMICHMERGE_TEST_REPLAY_ANSWERS"
+                    answered = run_proof_step(
+                        ANSWERS_TEST, variable, "export.json", library, proof, state_path, timeout
+                    )
+                    code = code or answered
     except KeyboardInterrupt:
         cut_short = True
         raise
@@ -679,9 +763,9 @@ def one_run(
                     log(f"teardown problem: {error}")
         except KeyboardInterrupt:
             if not cut_short:
-                results.append(RunResult(spec.name, min_faces, time.monotonic() - started, code, note))
+                results.append(RunResult(spec.name, what, time.monotonic() - started, code, note))
             raise
-    return RunResult(spec.name, min_faces, time.monotonic() - started, code, note)
+    return RunResult(spec.name, what, time.monotonic() - started, code, note)
 
 
 @contextlib.contextmanager
@@ -769,16 +853,26 @@ def main(argv: list[str] | None = None) -> int:
     paths = tier2_corpus.fetch_all(corpus, args.cache_dir)
     log(f"corpus: {len(paths)} images verified")
     results: list[RunResult] = []
+    if PROOF_MIN_FACES not in settings:
+        log(f"the replay proof is left out: it needs the run with minimum recognized faces {PROOF_MIN_FACES}")
     try:
         for name in chosen:
+            spec = versions[name]
             for min_faces in settings:
-                results.append(one_run(versions[name], min_faces, args, corpus, paths, results))
+                if min_faces != PROOF_MIN_FACES:
+                    results.append(one_run(spec, min_faces, args, corpus, paths, results))
+                    continue
+                with tempfile.TemporaryDirectory(prefix="ipm-tier2-replay-") as folder:
+                    proof = Path(folder)
+                    results.append(one_run(spec, min_faces, args, corpus, paths, results, proof))
+                    if (proof / "export.json").is_file():
+                        results.append(one_run(spec, min_faces, args, corpus, paths, results, proof, second=True))
+                    else:
+                        log(f"{name}: the replay proof is left out, since the answers step wrote no export")
     finally:
         for result in results:
             status = "pass" if result.exit_code == 0 and not result.note else "FAIL"
-            log(
-                f"result {result.version} min-faces {result.min_faces}: {status} in {result.seconds:.0f}s {result.note}"
-            )
+            log(f"result {result.version} {result.what}: {status} in {result.seconds:.0f}s {result.note}")
     return 0 if all(r.exit_code == 0 and not r.note for r in results) else 1
 
 

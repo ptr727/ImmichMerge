@@ -62,6 +62,7 @@ from immich_merge.orientation import (
 from immich_merge.orientation_api import ClientHeader, build_router
 from immich_merge.outliers import Order
 from immich_merge.postgres_source import PostgresSource
+from immich_merge.replay import ReplayRefused
 from immich_merge.sign_in import SignIn, SignInGate
 from immich_merge.state import (
     UserState,
@@ -444,6 +445,17 @@ class ConfirmationsBody(BaseModel):
     face_ids: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1, max_length=500)
 
 
+class ReplayPlanBody(BaseModel):
+    """An export of another library, with the table of each side that gives a file's SHA-1 a key, where there is one."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    export: dict[str, Any]
+    export_keys: dict[str, str] | None = None
+    import_keys: dict[str, str] | None = None
+    matches: bool = False
+
+
 class _AssetProxy:
     """One proxied asset: the client and its open stream, closed exactly once whether or not the body is read."""
 
@@ -682,6 +694,18 @@ def create_app(deps: Dependencies) -> FastAPI:
     ) -> dict[str, Any]:
         found, newest = list_decisions(user.state, after, limit)
         return {"decisions": found, "newest": newest}
+
+    @app.get("/api/export", **answers(models.Export, 502, 503))
+    def get_export(user: CurrentUser) -> Response:  # pyright: ignore[reportUnusedFunction]
+        headers = {"Content-Disposition": 'attachment; filename="immichmerge-export.json"', "Cache-Control": "no-store"}
+        return Response(user.export(), media_type="application/json", headers=headers)
+
+    @app.post("/api/replay/plan", **answers(models.ReplayPlan, 422, 502, 503))
+    def plan_replay(user: CurrentUser, body: ReplayPlanBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        try:
+            return user.replay_plan(body.export, body.export_keys, body.import_keys, body.matches)
+        except ReplayRefused as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
 
     @app.get("/api/pipeline", include_in_schema=False)
     def get_pipeline(user: CurrentUser, work: bool = True) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]

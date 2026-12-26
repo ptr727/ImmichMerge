@@ -28,6 +28,7 @@ import {
   requestSummary,
   runCounts,
   toneOf,
+  updateOnlyText,
 } from "./merge";
 import type { ActiveRun, Candidate, HeldRun, MergeRun, Status } from "./types";
 
@@ -340,9 +341,9 @@ describe("wording", () => {
 
   it("gives progress as chunk, people, and faces, and says Simulating in a dry run", () => {
     const running = run({ state: "running", outcome: null, chunk: { index: 2, count: 3 }, done: { people_merged: 50, faces_assigned: 0 } });
-    expect(progressText(running)).toBe("Merging chunk 2 of 3: 50 of 120 people, 0 of 12 faces");
-    expect(progressText({ ...running, mode: "dry_run" })).toBe("Simulating chunk 2 of 3: 50 of 120 people, 0 of 12 faces");
-    expect(progressText({ ...running, chunk: { index: 0, count: 3 } })).toBe("Merging: 50 of 120 people, 0 of 12 faces");
+    expect(progressText(running, "Ada")).toBe("Merging chunk 2 of 3: 50 of 120 people, 0 of 12 faces");
+    expect(progressText({ ...running, mode: "dry_run" }, "Ada")).toBe("Simulating chunk 2 of 3: 50 of 120 people, 0 of 12 faces");
+    expect(progressText({ ...running, chunk: { index: 0, count: 3 } }, "Ada")).toBe("Merging: 50 of 120 people, 0 of 12 faces");
   });
 
   it("moves the bar by settled ids and ends at one for an empty run", () => {
@@ -352,11 +353,11 @@ describe("wording", () => {
   });
 
   it("gives one headline per outcome, the same for both modes apart from the Simulated prefix", () => {
-    expect(headline(run())).toBe("Merge completed");
-    expect(headline(run({ mode: "dry_run", outcome: "simulated" }))).toBe("Simulated merge completed");
+    expect(headline(run(), "Ada")).toBe("Merge completed");
+    expect(headline(run({ mode: "dry_run", outcome: "simulated" }), "Ada")).toBe("Simulated merge completed");
     const outcomes = ["completed", "partial", "stopped", "failed", "interrupted"] as const;
-    expect(new Set(outcomes.map((outcome) => headline(run({ outcome })))).size).toBe(5);
-    expect(headline(run({ outcome: "stopped", mode: "dry_run" }))).toBe("Simulated merge was stopped before it finished");
+    expect(new Set(outcomes.map((outcome) => headline(run({ outcome }), "Ada"))).size).toBe(5);
+    expect(headline(run({ outcome: "stopped", mode: "dry_run" }), "Ada")).toBe("Simulated merge was stopped before it finished");
   });
 
   it("marks only a clean finish as good", () => {
@@ -477,8 +478,16 @@ describe("anchorUpdateText", () => {
 
   it("words each way the update did not land", () => {
     expect(anchorUpdateText(update("Ada Example", true, "failed"))).toBe("Naming and hiding the anchor failed, so it was not changed.");
-    expect(anchorUpdateText(update("Ada Example", false, "unverified"))).toContain("Naming the anchor was sent, but it may or may not have been applied");
     expect(anchorUpdateText(update(null, true, "not_attempted"))).toBe("The anchor was not named or hidden, the run ended before it.");
+  });
+
+  it("calls an update that was sent and not fully confirmed just that", () => {
+    const text = "The update of the anchor was sent, but not all of it could be confirmed. Look at the anchor in Immich.";
+    const both = { name: "Ada Example", hide: true };
+    const oneOfTwo = run({ anchor_update: { ...both, status: "unverified", sent: { hide: true } } });
+    const bothUnknown = run({ anchor_update: { ...both, status: "unverified", sent: both } });
+    const interrupted = run({ anchor_update: { ...both, status: "unverified", sent: both }, outcome: "interrupted", failed: [], in_flight: [{ id: "anchor", kind: "anchor" }] });
+    expect([oneOfTwo, bothUnknown, interrupted].map(anchorUpdateText)).toEqual([text, text, text]);
   });
 
   it("says a pending update is still to come while the run goes, and unknown once it was interrupted", () => {
@@ -527,5 +536,57 @@ describe("activeRunName", () => {
     expect(activeRunName(run({ run_id: "5", kind: "face_move_undo" }))).toBe("A face move undo");
     expect(activeRunName(run({ run_id: "3", kind: "apply" }))).toBe("An Orientation tab apply run");
     expect(activeRunName(run({ run_id: null, kind: "detection", work: "face detection request" }))).toBe("A face detection request");
+  });
+});
+
+describe("a run that only names or hides", () => {
+  const only = (name: string | null, hide: boolean, status: NonNullable<MergeRun["anchor_update"]>["status"], extra: Partial<MergeRun> = {}) =>
+    ({ mode: "live", state: "done", outcome: "completed", totals: { people: 0, faces: 0 }, not_attempted: [], anchor_update: { name, hide, status }, ...extra }) as MergeRun;
+
+  it("says what it did in the banner and the headline", () => {
+    for (const text of [(run: MergeRun) => bannerText(run, "Ada"), (run: MergeRun) => headline(run, "Ada")]) {
+      expect(text(only("Ada", false, "sent"))).toBe("Named Ada");
+      expect(text(only(null, true, "sent"))).toBe("Hid Ada");
+      expect(text(only("Ada", true, "sent"))).toBe("Named and hid Ada");
+      expect(text(only("Ada", true, "would_send", { mode: "dry_run", outcome: "simulated" }))).toBe("Simulated: Ada would be named and hidden");
+      expect(text(only("Ada", false, "failed", { outcome: "partial" }))).toBe("Could not name Ada");
+      expect(text(only(null, true, "failed", { outcome: "partial" }))).toBe("Could not hide Ada");
+    }
+  });
+
+  it("says when nothing was sent, or may not have been", () => {
+    expect(updateOnlyText(only(null, true, "unchanged"), "Ada")).toBe("Nothing was changed on Ada");
+    expect(updateOnlyText(only("Ada", false, "unverified"), "Ada")).toBe("The change to Ada is not confirmed");
+    expect(updateOnlyText(only("Ada", false, "pending", { outcome: "interrupted" }), "Ada")).toBe("The change to Ada is not confirmed");
+    expect(updateOnlyText(only("Ada", true, "not_attempted"), "Ada")).toBe("Ada was not named or hidden");
+    expect(updateOnlyText(only(null, true, "pending", { state: "running", outcome: null }), "Ada")).toBe("Hiding Ada");
+  });
+
+  it("names the person as they are where a requested name was left out", () => {
+    const update = { name: "Ada", hide: false, status: "unchanged" as const, sent: null, dropped: [{ field: "name", reason: "named_since" }] };
+    expect(updateOnlyText(only(null, false, "unchanged", { anchor_update: update }), "Bea")).toBe("Nothing was changed on Bea");
+  });
+
+  it("calls the change unconfirmed where one field of two was applied", () => {
+    const update = { name: "Ada", hide: true, status: "unverified" as const, sent: { hide: true } };
+    expect(updateOnlyText(only(null, false, "unverified", { anchor_update: update, outcome: "partial" }), "Bea")).toBe("The change to Bea is not confirmed");
+  });
+
+  it("keeps the text of a merge whose ids were all skipped", () => {
+    const skipped = only("Ada", false, "sent", { outcome: "partial", done: { people_merged: 0, faces_assigned: 0 }, not_attempted: [{ id: "a", kind: "person", reason: "gone" }] });
+    expect(headline(skipped, "Ada")).toBe("Merge finished, some people or faces were left out");
+    expect(bannerText(skipped, "Ada")).toBe("Merge finished with problems: 0 of 0 people merged");
+  });
+
+  it("leaves the text of a run with people or faces as it was", () => {
+    const merged = only("Ada", false, "sent", { totals: { people: 1, faces: 0 }, done: { people_merged: 1, faces_assigned: 0 } });
+    expect(headline(merged, "Ada")).toBe("Merge completed");
+    expect(bannerText(merged, "Ada")).toBe("Merged 1 person into Ada");
+  });
+
+  it("says what it does in place of the progress counts", () => {
+    const running = only("Ada", false, "pending", { state: "running", outcome: null, chunk: { index: 0, count: 0 } });
+    expect(progressText(running, "Ada")).toBe("Naming Ada");
+    expect(progressText(only(null, true, "pending", { state: "running", outcome: null, mode: "dry_run" }), "Ada")).toBe("Simulated: Hiding Ada");
   });
 });
