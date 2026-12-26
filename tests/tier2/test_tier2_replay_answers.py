@@ -120,6 +120,8 @@ def test_answers_are_given_through_the_tool_and_exported(
         "rewritten": [photos[first][0], confirmed, photos[fifth][0]],
         "missing": photos[first][-1],
         "assets": tier2.assets,
+        "names": {tier2.identities[label]["name"]: label for label in target},
+        "faces": {label: sorted(mine[label]) for label in target},
     }
 
     for key in [*turned, dismissed]:

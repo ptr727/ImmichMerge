@@ -92,15 +92,8 @@ def check_the_score(
         shown = {face for row in people["candidates"] if row["person_id"] == person_id for face in row["faces"]}
         assert away <= shown | set(people["never_proposed"]), person_id
 
-    key_of = {asset_id: key for key, asset_id in there.items()}
-    on_photo = Counter(face.asset_id for face in here.values())
-    label_of: dict[str, str] = {}
-    for face in export["faces"]:
-        key = key_of[face["asset_id"]]
-        if key in tier2.portraits and key != chosen["missing"] and on_photo[tier2.assets[key]] == 1:
-            label_of[face["face_id"]] = tier2.portraits[key]
-    named = {each["name"]: label for label, each in tier2.identities.items()}
-    identity = {each["person_id"]: named[each["name"]] for each in export["people"] if each["name"]}
+    label_of = {face: label for label, held in chosen["faces"].items() for face in held}
+    identity = {each["person_id"]: chosen["names"][each["name"]] for each in export["people"] if each["name"]}
     for row in people["candidates"]:
         if (label := identity.get(row["person_id"])) is None:
             continue

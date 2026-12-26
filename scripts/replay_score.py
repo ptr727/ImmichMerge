@@ -150,9 +150,8 @@ def matched_plan(http: httpx.Client, body: dict[str, Any]) -> dict[str, Any]:
 class Scoring:
     """The grades of every candidate shown, and what is left to merge and dismiss."""
 
-    def __init__(self, http: httpx.Client, body: dict[str, Any], answers: Answers, cap: float) -> None:
+    def __init__(self, http: httpx.Client, answers: Answers, cap: float) -> None:
         self.http = http
-        self.body = body
         self.answers = answers
         self.cap = cap
         self.rows: list[dict[str, Any]] = []
@@ -428,7 +427,7 @@ def score(
     status = call(http, "GET", "/api/status")
     used: float = status["settings"]["default_distance_cap"] if cap is None else cap
     answers = read_answers(export)
-    scoring = Scoring(http, body, answers, used)
+    scoring = Scoring(http, answers, used)
     placed: dict[str, Any] | None = None
     targets: dict[str, str] = {}
     if seeds is not None:
