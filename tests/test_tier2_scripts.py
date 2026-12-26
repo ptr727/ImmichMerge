@@ -1,5 +1,6 @@
 import contextlib
 import importlib
+import json
 import os
 import signal
 import subprocess
@@ -386,3 +387,117 @@ def test_a_library_with_no_identity_to_split_fails_before_any_write(monkeypatch:
     with pytest.raises(tier2.HarnessError, match="none can be split"):
         tier2.split_identity(immich.connect, immich, split_library(tier2))
     assert immich.writes == []
+
+
+def test_a_retagged_file_has_the_same_picture_and_tag_and_another_checksum(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    tier2 = importlib.import_module("tier2")
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    source = tmp_path / "turned.jpg"
+    Image.linear_gradient("L").save(source, "JPEG", exif=exif)
+    content = source.read_bytes()
+    retagged = tier2.retagged(content)
+    assert retagged != content
+    other = tmp_path / "retagged.jpg"
+    other.write_bytes(retagged)
+    with Image.open(source) as first, Image.open(other) as second:
+        assert second.getexif()[0x0112] == 6
+        assert second.info["comment"] == b"tier2 replay"
+        assert np.array_equal(np.asarray(first), np.asarray(second))
+    with pytest.raises(tier2.HarnessError, match="only a JPEG"):
+        tier2.retagged(b"\x89PNG")
+
+
+def test_the_second_library_retags_the_chosen_files_and_leaves_the_missing_one_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    tier2 = importlib.import_module("tier2")
+    replay = importlib.import_module("replay")
+    corpus = tier2.tier2_corpus.load_manifest()
+    keys = [image.key for image in corpus.images[:4]]
+    corpus = tier2.tier2_corpus.Corpus(corpus.identities, corpus.images[:4])
+    files = {key: tmp_path / f"{key}.jpg" for key in keys}
+    for path in files.values():
+        Image.new("L", (8, 8)).save(path, "JPEG")
+    answers = {"rewritten": keys[:2], "missing": keys[3]}
+    (tmp_path / "answers.json").write_text(json.dumps(answers), encoding="utf-8")
+
+    second, written = tier2.second_library(corpus, files, tmp_path, tmp_path)
+
+    assert [image.key for image in second.images] == keys[:3]
+    assert [written[key] != files[key] for key in keys] == [True, True, False, False]
+    assert written[keys[0]].read_bytes() == tier2.retagged(files[keys[0]].read_bytes())
+
+    sha1s = {key: f"{number:040x}" for number, key in enumerate(keys)}
+    tier2.write_table(tmp_path / "keys.csv", second, sha1s)
+    assert replay.read_table(tmp_path / "keys.csv") == {sha1s[image.key]: image.sha256 for image in second.images}
+
+
+@pytest.mark.parametrize(("code", "written"), [(0, True), (1, False), (0, False)])
+def test_a_proof_step_that_passed_has_written_its_result(
+    code: int, written: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    tier2 = importlib.import_module("tier2")
+    seen: list[tuple[list[str], str]] = []
+
+    def pytest_run(arguments: list[str], env: dict[str, str], _timeout: float) -> int:
+        seen.append((arguments[:1], env["STEP_VARIABLE"]))
+        if written:
+            (tmp_path / "result").write_text("", encoding="utf-8")
+        return code
+
+    monkeypatch.setattr(tier2, "run_pytest", pytest_run)
+    library = tier2.Library(tier2.load_versions()["4.0.1"], 1, "", "", "", "")
+    step = ("tests/step.py", "STEP_VARIABLE", "result", library, tmp_path, tmp_path / "state.json", 1.0)
+    if code == 0 and not written:
+        with pytest.raises(tier2.HarnessError, match="did not run"):
+            tier2.run_proof_step(*step)
+    else:
+        assert tier2.run_proof_step(*step) == code
+    assert seen == [(["tests/step.py"], str(tmp_path))]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "exported", "runs"),
+    [
+        ([], True, [(1, False, True), (1, True, True), (3, False, False)]),
+        ([], False, [(1, False, True), (3, False, False)]),
+        (["--min-faces", "3"], True, [(3, False, False)]),
+    ],
+)
+def test_the_replay_proof_follows_the_run_that_wrote_an_export(
+    arguments: list[str],
+    exported: bool,
+    runs: list[tuple[int, bool, bool]],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    tier2 = importlib.import_module("tier2")
+    seen: list[tuple[int, bool, bool]] = []
+    folders: list[Path] = []
+
+    def one_run(spec: Any, min_faces: int, *given: Any, second: bool = False) -> Any:
+        proof: Path | None = given[4] if len(given) > 4 else None
+        seen.append((min_faces, second, proof is not None))
+        if proof is not None:
+            folders.append(proof)
+            if exported:
+                (proof / "export.json").write_text("{}", encoding="utf-8")
+        return tier2.RunResult(spec.name, "run", 0.0, 0)
+
+    monkeypatch.setattr(tier2, "one_run", one_run)
+    monkeypatch.setattr(tier2.tier2_corpus, "fetch_all", lambda *_args: {})
+
+    assert tier2.main(["--version", "4.0.1", *arguments]) == 0
+
+    assert seen == runs
+    assert not any(folder.exists() for folder in folders)
+    output = capsys.readouterr().out
+    assert ("it needs the run with minimum recognized faces 1" in output) == (arguments != [])
+    assert ("the answers step wrote no export" in output) == (not exported)

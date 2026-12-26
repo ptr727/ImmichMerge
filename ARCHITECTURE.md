@@ -781,6 +781,18 @@ The plan has limits.
 It answers 503 until the face store is ready, and 502 where a read of Immich's database fails.
 A body that does not fit answers 422.
 
+**The script.** `scripts/replay.py` is that caller, and README "Move Your Answers to Another Library" says how to run it.
+It reads the export, leaves `decisions` out, and reads each key table from a CSV file of SHA-1 and key.
+It is a dry run unless given `--live`, and a dry run sends no request but the plan's.
+It stops before the plan where `/api/status` answers another `api_version` than the script's checkout holds.
+A live replay also stops there where the tool's dry run setting is on.
+It waits for the face store, then each run, for at most `--timeout` seconds each.
+It exits 1 where a request is refused, a wait runs out, or a run is not live or does not end `completed`.
+It then says what it had sent.
+It does the same where a plan asks for what the one before it asked for, and after 200 plans.
+It sends no write again, and a second start goes on from the library as it is.
+An interrupt ends the script alone, so a run the tool started goes on there.
+
 ### Compatibility Rules
 
 The coupling to Immich is kept small and in two files, so a new Immich version is a bounded change.
@@ -1530,6 +1542,7 @@ Production wiring uses `PostgresSource` once a database URL, an Immich URL, and 
 ### Scripts
 
 A script may rely on the routes one full pass needs, and on nothing else.
+`scripts/replay.py` is such a script (Replay).
 They are the status, the settings, the store and its refresh, people, candidates, groups, dismissals, and outliers.
 They are also the confirmations, the decision record, the export, and the replay plan.
 A merge, a face move, their undos, the run routes, and the Orientation tab's routes are the rest.
@@ -2758,6 +2771,18 @@ It is torn down after the run.
   It moves half the portrait faces of the identity whose named person holds the most to a new person.
   The ranking and merge tests therefore always have a second person to find.
   Every wait is bounded and ends as met, timed out, or the check failing, and the driver logs which.
+- **The replay proof** shows that an export brings a library that never saw the first one to its answers.
+  It takes each version's run at minimum recognized faces 1, and is left out where `--min-faces` leaves that setting out.
+  After that run's suite, `test_tier2_replay_answers.py` takes back every edit, name, and hiding.
+  Through the tool it then names one person per identity and puts that identity's faces on it.
+  It turns two photos, dismisses one turn, marks two people not the same, and confirms one face, and saves the export.
+  It also chooses three files to rewrite, one of them a turned photo, and one to leave out.
+  The driver then starts one more project at minimum recognized faces 1, after the first is removed.
+  It holds those three files with a comment tag added, which changes the SHA-1 and no pixel, and lacks the one left out.
+  Nobody is named or split there, and the driver writes both key tables with each image's SHA-256 as its key.
+  `test_tier2_replay.py` runs `scripts/replay.py` there, as a dry run without tables and then with `--live` and both.
+  It checks the result in Immich's database and API and in the tool's `state.db`, and that a second start sends nothing.
+  Arguments after `--` do not reach these two files.
 - The suite is `pytest -m tier2` over `tests/tier2`.
   It is skipped unless the driver's environment is set, so an ordinary `pytest` run never needs Docker.
   The `database_url` and `api_key` fixtures in `tests/tier2/conftest.py` carry `IMMICHMERGE_TEST_DATABASE_URL` and the tool's key.
