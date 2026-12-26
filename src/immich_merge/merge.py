@@ -5,6 +5,7 @@ Only one run of any kind is active at a time.
 `Run`, `RunKind`, and `RunManager` hold what the kinds share: the thread, Stop, the state document, the run reads, and
 the startup sweep.
 A merge run is one anchor, some people to merge into it, and some loose faces to assign to it.
+With neither, it only names or hides the anchor.
 Its every write is preceded by a journal row and followed by a re-read of Immich's assignments from the database.
 """
 
@@ -1380,6 +1381,8 @@ class MergeManager:
         """
         anchor, people, faces = _validate(anchor_id, person_ids, face_ids)
         update = _anchor_update(name, hide)
+        if not people and not faces and update is None:
+            raise RunRefused(422, "Nothing to merge: give at least one person or face id, a name, or hide")
         return self.runs.launch(lambda: self._begin(anchor, people, faces, update, client, found_by))
 
     def get(self, run_id: str) -> dict[str, Any] | None:
@@ -1405,11 +1408,12 @@ class MergeManager:
         if update is not None:
             needs.append("person.update")
             purposes.append("naming or hiding the person")
+        absorbs = bool(people or faces)
         mode = self._env.gate(
             dry_run=dry_run,
             needs=needs,
-            downgrades=["person.merge"],
-            subject="holds person.merge",
+            downgrades=["person.merge"] if absorbs else [],
+            subject="holds person.merge" if absorbs else "holds person.update",
             purpose=" and ".join(purposes) or "assigning faces",
         )
         view = self._workbench.merge_view([anchor, *people], faces, every_face_of=people)
@@ -1530,15 +1534,13 @@ def _people_summary(people: Sequence[MergePerson]) -> list[dict[str, Any]]:
 
 
 def _validate(anchor_id: str, person_ids: Sequence[str], face_ids: Sequence[str]) -> tuple[str, list[str], list[str]]:
-    """Check every id is a UUID and the request is non-empty and free of duplicates; return the canonical ids."""
+    """Check every id is a UUID and the request is free of duplicates; return the canonical ids."""
     try:
         anchor = check_uuid(anchor_id, "anchor_id")
         people = [check_uuid(item, "person id") for item in person_ids]
         faces = [check_uuid(item, "face id") for item in face_ids]
     except ValueError as error:
         raise RunRefused(422, str(error)) from error
-    if not people and not faces:
-        raise RunRefused(422, "Nothing to merge: give at least one person or face id")
     if len(set(people)) != len(people) or len(set(faces)) != len(faces):
         raise RunRefused(422, "An id appears more than once")
     if anchor in people:

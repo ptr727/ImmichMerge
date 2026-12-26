@@ -17,7 +17,7 @@ from immich_merge.merge import Mode
 from immich_merge.orientation import Source, Status
 from immich_merge.workbench import State
 
-API_VERSION = 8
+API_VERSION = 9
 """The version of the supported API, raised by one whenever `openapi.json` changes in anything but its wording."""
 
 type Kind = Literal["person", "face"]
@@ -1023,11 +1023,12 @@ class ExportPhoto(TypedDict):
 
 
 class ExportPerson(TypedDict):
-    """A person as Immich holds it now."""
+    """A person as Immich holds it now, and whether the user put faces on it with a merge or a face move."""
 
     person_id: str
     name: str | None
     is_hidden: bool
+    assembled: bool
 
 
 class ExportFace(TypedDict):

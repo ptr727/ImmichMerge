@@ -725,3 +725,69 @@ def test_an_unhide_that_does_not_take_is_reported_failed(unnamed: Undoer, monkey
     document = unnamed.undo(merge)
     assert document["anchor"]["hidden"] == "failed"
     assert document["outcome"] == "partial"
+
+
+def only(harness: Undoer, **extra: Any) -> httpx.Response:
+    return harness.client.post("/api/merge", json={"anchor_id": harness.anchor, **extra})
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"name": NAME}, {"hide": True}, {"name": NAME, "hide": True}],
+    ids=["name", "hide", "both"],
+)
+def test_a_request_with_only_a_name_or_a_hide_updates_the_anchor_and_its_undo_puts_it_back(
+    unnamed: Undoer, extra: Doc
+) -> None:
+    held = dict(unnamed.library.face_person)
+    response = only(unnamed, **extra)
+    assert response.status_code == 202, response.text
+    merge = wait_done(unnamed.client, response.json()["run_id"])
+    assert (merge["outcome"], merge["mode"], merge["totals"]) == ("completed", "live", {"people": 0, "faces": 0})
+    assert merge["anchor_update"]["status"] == "sent"
+    assert [(r.method, r.url.path) for r in unnamed.stub.requests if r.method != "GET"] == [
+        ("PATCH", f"/api/people/{unnamed.anchor}")
+    ]
+    assert (anchor_of(unnamed).name, anchor_of(unnamed).is_hidden) == (extra.get("name"), extra.get("hide", False))
+    record = unnamed.client.get("/api/decisions").json()["decisions"]
+    assert [each["action"] for each in record] == ["ended"]
+
+    document = unnamed.undo(merge)
+
+    assert document["outcome"] == "completed"
+    assert (anchor_of(unnamed).name, anchor_of(unnamed).is_hidden) == (None, False)
+    assert unnamed.library.face_person == held
+    assert unnamed.client.get(f"/api/merge/{merge['run_id']}").json()["undo_run_id"] == int(document["run_id"])
+
+
+def test_a_name_only_request_asks_for_person_update_and_not_for_more(tmp_path: Any, corpus: Corpus) -> None:
+    harness = Undoer(tmp_path, corpus, permissions=["person.read", "person.update"])
+    anchor_of(harness).name = None
+    response = only(harness, name=NAME)
+    assert response.status_code == 202, response.text
+    merge = wait_done(harness.client, response.json()["run_id"])
+    assert (merge["mode"], merge["anchor_update"]["status"]) == ("live", "sent")
+
+
+def test_a_name_only_request_without_person_update_is_refused(tmp_path: Any, corpus: Corpus) -> None:
+    harness = Undoer(tmp_path, corpus, permissions=["person.read", "person.merge"])
+    anchor_of(harness).name = None
+    response = only(harness, name=NAME)
+    assert response.status_code == 403
+    assert "person.update" in response.json()["detail"]
+    assert no_runs(harness)
+
+
+def test_a_name_only_request_in_a_dry_run_sends_nothing(unnamed: Undoer) -> None:
+    assert unnamed.client.put("/api/settings", json={"dry_run": True}).status_code == 200
+    merge = wait_done(unnamed.client, only(unnamed, name=NAME).json()["run_id"])
+    assert (merge["outcome"], merge["anchor_update"]["status"]) == ("simulated", "would_send")
+    assert not unnamed.writes()
+    assert anchor_of(unnamed).name is None
+
+
+def test_a_request_with_nothing_to_do_is_refused(unnamed: Undoer) -> None:
+    for extra in ({}, {"name": None}, {"hide": False}):
+        assert only(unnamed, **extra).status_code == 422
+    assert only(unnamed, name=" ").status_code == 422
+    assert no_runs(unnamed)

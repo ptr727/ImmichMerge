@@ -1695,8 +1695,12 @@
                 "type": "object"
             },
             "ExportPerson": {
-                "description": "A person as Immich holds it now.",
+                "description": "A person as Immich holds it now, and whether the user put faces on it with a merge or a face move.",
                 "properties": {
+                    "assembled": {
+                        "title": "Assembled",
+                        "type": "boolean"
+                    },
                     "is_hidden": {
                         "title": "Is Hidden",
                         "type": "boolean"
@@ -1720,7 +1724,8 @@
                 "required": [
                     "person_id",
                     "name",
-                    "is_hidden"
+                    "is_hidden",
+                    "assembled"
                 ],
                 "title": "ExportPerson",
                 "type": "object"
@@ -5718,7 +5723,7 @@
     },
     "info": {
         "title": "ImmichMerge",
-        "version": "8"
+        "version": "9"
     },
     "openapi": "3.1.0",
     "paths": {
