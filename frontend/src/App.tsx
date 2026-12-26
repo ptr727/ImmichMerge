@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import AccountControls from "./AccountControls";
 import DuplicatesPage, { useDuplicatesSession } from "./DuplicatesPage";
 import GroupsPage, { useGroupsSession } from "./GroupsPage";
 import { useLocationChange } from "./hooks";
@@ -102,6 +103,7 @@ export default function App() {
             );
           })}
         </nav>
+        <AccountControls />
       </header>
       <main className="flex min-h-0 flex-1 flex-col">
         {step !== undefined && <StepBanner step={step} />}

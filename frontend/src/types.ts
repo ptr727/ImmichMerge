@@ -850,6 +850,12 @@ export interface PipelineStep {
   link: PipelineLink | null;
 }
 
+export interface Session {
+  required: boolean;
+  signed_in: boolean;
+  name: string | null;
+}
+
 export interface Pipeline {
   checks: PipelineCheck[];
   queues: PipelineQueue[] | null;
