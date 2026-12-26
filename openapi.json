@@ -1094,7 +1094,7 @@
                 "type": "object"
             },
             "DetectionRequest": {
-                "description": "One face detection request to Immich, for at most 100 photos.",
+                "description": "One face detection request to Immich, for at most 100 photos.\n\n`held_id` is that of the document `GET /api/merge/current` answered while it was sent.",
                 "properties": {
                     "asset_ids": {
                         "items": {
@@ -1117,6 +1117,10 @@
                             }
                         ],
                         "title": "Detail"
+                    },
+                    "held_id": {
+                        "title": "Held Id",
+                        "type": "string"
                     },
                     "id": {
                         "title": "Id",
@@ -1159,6 +1163,7 @@
                 },
                 "required": [
                     "id",
+                    "held_id",
                     "created_at",
                     "name",
                     "asset_ids",
@@ -2738,11 +2743,15 @@
                 "type": "object"
             },
             "HeldRun": {
-                "description": "What holds the run slot while a face detection request is sent, which is not a run and has no id.",
+                "description": "What holds the run slot while a face detection request is sent, which is not a run and has no run id.",
                 "properties": {
                     "finished_at": {
                         "title": "Finished At",
                         "type": "null"
+                    },
+                    "held_id": {
+                        "title": "Held Id",
+                        "type": "string"
                     },
                     "journal_id": {
                         "title": "Journal Id",
@@ -2786,6 +2795,7 @@
                 "required": [
                     "run_id",
                     "journal_id",
+                    "held_id",
                     "kind",
                     "state",
                     "mode",
@@ -6089,7 +6099,7 @@
     },
     "info": {
         "title": "ImmichMerge",
-        "version": "10"
+        "version": "11"
     },
     "openapi": "3.1.0",
     "paths": {

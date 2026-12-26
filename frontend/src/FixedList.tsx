@@ -5,7 +5,7 @@ import { STORE_POLL_MS, useStore } from "./hooks";
 import { WarnIcon } from "./icons";
 import { formatCount, plural } from "./merge";
 import { buttonClass, primaryClass } from "./Modal";
-import { noteDetectionEnded } from "./runWatch";
+import { noteEnded } from "./runWatch";
 import { photoLabel } from "./SuspectCard";
 import type { FixedAsset, FixedFace, FixedPage, JobRequest, Status, StoreState } from "./types";
 
@@ -278,7 +278,7 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
       return next;
     });
   const onDone = (rows: JobRequest[], assetIds: string[]) => {
-    noteDetectionEnded();
+    noteEnded(rows[0].held_id);
     setConfirming(false);
     setSelected(new Map());
     setNote(detectionNote(rows, assetIds));

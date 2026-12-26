@@ -10,6 +10,7 @@ Its every write is preceded by a journal row and followed by a re-read of Immich
 """
 
 import threading
+import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
@@ -568,16 +569,17 @@ def landed_by_order(groups: Iterable[Sequence[str]], there: Collection[str]) -> 
     return landed
 
 
-def held_document(kind: str, work: str, mode: Mode, started_at: str) -> dict[str, Any]:
+def held_document(held_id: str, kind: str, work: str, mode: Mode, started_at: str) -> dict[str, Any]:
     """What `RunManager.current` answers while work that is not a journaled run holds the slot.
 
     It has the shared fields of a state document, with `run_id` and `journal_id` None, since no journal row backs it.
     So a reader tells it from a run, which it cannot read by id, and from a slot that is free, which answers nothing.
-    `work` names it in the words the 409 refusal uses.
+    `held_id` tells one holding of the slot from the next, and `work` names it in the words the 409 refusal uses.
     """
     return {
         "run_id": None,
         "journal_id": None,
+        "held_id": held_id,
         "kind": kind,
         "state": "running",
         "mode": mode,
@@ -1237,18 +1239,20 @@ class RunManager:
             return run.snapshot()
 
     @contextmanager
-    def hold(self, kind: str, work: str, mode: Mode) -> Generator[None]:
+    def hold(self, kind: str, work: str, mode: Mode) -> Generator[str]:
         """Hold the slot for work that is not a journaled run, such as a request sent in chunks, until it ends.
 
         It refuses with 409 while a run of any kind is active or the slot is held.
         A start meanwhile is refused the same way, naming `work`.
         While it holds the slot, `current` answers the held document, of the given kind and mode.
+        It yields that document's `held_id`.
         """
         with self._lock:
             self._refuse_while_busy()
-            self._held = held_document(kind, work, mode, state.now())
+            held_id = uuid.uuid4().hex
+            self._held = held_document(held_id, kind, work, mode, state.now())
         try:
-            yield
+            yield held_id
         finally:
             with self._lock:
                 self._held = None

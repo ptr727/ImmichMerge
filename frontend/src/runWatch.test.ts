@@ -1,7 +1,7 @@
 import { act, cleanup, render, renderHook } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { noteDetectionEnded, noteEnded, readNow, RUN_ACTIVE_POLL_MS, RUN_IDLE_POLL_MS, useRunWatch, type RunWatch } from "./runWatch";
+import { noteEnded, readNow, RUN_ACTIVE_POLL_MS, RUN_IDLE_POLL_MS, useRunWatch, type RunWatch } from "./runWatch";
 import type { ActiveRun } from "./types";
 
 const running = (id = "7") => ({ run_id: id, kind: "merge", state: "running" }) as unknown as ActiveRun;
@@ -96,13 +96,13 @@ describe("the run watch", () => {
   });
 
   it("tells a request that holds the slot from a free slot, and from the next request", async () => {
-    const held = (startedAt: string) => ({ run_id: null, kind: "detection", state: "running", work: "face detection request", started_at: startedAt });
+    const held = (id: string) => ({ run_id: null, held_id: id, kind: "detection", state: "running", work: "face detection request", started_at: "2026-01-01T00:00:00Z" });
     const { result } = watch();
-    await last().answer(200, held("2026-01-01T00:00:00Z"));
+    await last().answer(200, held("a"));
     const first = result.current;
     expect(first.run?.kind).toBe("detection");
     await wait(RUN_ACTIVE_POLL_MS);
-    await last().answer(200, held("2026-01-01T00:01:00Z"));
+    await last().answer(200, held("b"));
     expect(result.current).not.toBe(first);
     await wait(RUN_ACTIVE_POLL_MS);
     await last().answer(404);
@@ -208,29 +208,26 @@ describe("the run watch", () => {
     expect(result.current.run?.run_id).toBe("7");
   });
 
-  it("lets go of a face detection request this tab saw answered, and names only one that a later read finds", async () => {
-    const held = { run_id: null, kind: "detection", state: "running", work: "face detection request" } as unknown as ActiveRun;
+  it("drops a late answer for a face detection request this tab saw end, and names another tab's request at once", async () => {
+    const held = (id: string) => ({ run_id: null, held_id: id, kind: "detection", state: "running", work: "face detection request" });
     const { result } = watch();
-    await last().answer(200, held);
-    expect(result.current.run?.kind).toBe("detection");
-    act(noteDetectionEnded);
+    await last().answer(200, held("mine"));
+    await wait(RUN_ACTIVE_POLL_MS);
+    act(() => noteEnded("mine"));
     expect(result.current.run).toBeNull();
-    expect(reads).toHaveLength(2);
-
-    act(noteDetectionEnded);
-    await last().answer(200, held);
+    await last().answer(200, held("mine"));
     expect(result.current.run).toBeNull();
     await wait(0);
-    expect(reads).toHaveLength(3);
-    await last().answer(200, held);
-    expect(result.current.run?.kind).toBe("detection");
+    await last().answer(200, held("theirs"));
+    expect(result.current.run).toMatchObject({ held_id: "theirs" });
   });
 
-  it("keeps naming a run that started after this tab's face detection request ended", async () => {
+  it("names another tab's face detection request from a read on its way when this tab's own ended", async () => {
+    const theirs = { run_id: null, held_id: "theirs", kind: "detection", state: "running", work: "face detection request" };
     const { result } = watch();
-    await last().answer(200, running());
-    act(noteDetectionEnded);
-    expect(result.current.run?.run_id).toBe("7");
+    act(() => noteEnded("mine"));
+    await last().answer(200, theirs);
+    expect(result.current.run).toMatchObject({ held_id: "theirs" });
   });
 
   it("never names a run again that this tab saw end, whatever a late answer says", async () => {

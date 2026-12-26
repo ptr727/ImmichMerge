@@ -358,7 +358,7 @@ describe("EditConfirm", () => {
   });
 
   it("names a held face detection request, and reads the slot again until it is free", async () => {
-    const held = { run_id: null, journal_id: null, kind: "detection", state: "running", mode: "live", outcome: null, work: "face detection request", started_at: "2026-01-01T00:00:00+00:00", finished_at: null };
+    const held = { run_id: null, journal_id: null, held_id: "held-1", kind: "detection", state: "running", mode: "live", outcome: null, work: "face detection request", started_at: "2026-01-01T00:00:00+00:00", finished_at: null };
     let holding = true;
     serve((url) =>
       url === "/api/orientation/apply"

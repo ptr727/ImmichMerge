@@ -565,6 +565,7 @@ export interface FaceMoveUndoRun extends FaceRunBase {
 export interface HeldRun {
   run_id: null;
   journal_id: null;
+  held_id: string;
   kind: "detection";
   state: "running";
   mode: MergeMode;
@@ -759,6 +760,7 @@ export type JobOutcome = "pending" | "sent" | "refused" | "unknown" | "simulated
 
 export interface JobRequest {
   id: number;
+  held_id: string;
   created_at: string;
   name: string;
   asset_ids: string[];

@@ -512,6 +512,7 @@ describe("the face detection warning and the held run slot", () => {
     const held: HeldRun = {
       run_id: null,
       journal_id: null,
+      held_id: "held-1",
       kind: "detection",
       state: "running",
       mode: "dry_run",

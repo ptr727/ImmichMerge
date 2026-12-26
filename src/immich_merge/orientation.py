@@ -1081,7 +1081,7 @@ class Orientation:
         is untested. A dry run is allowed on any version, and journals each chunk as `simulated` with nothing sent.
         It holds the run slot while it checks and sends, so it is refused with 409 while any run is active.
         Meanwhile `GET /api/merge/current` answers the held document of kind `DETECTION_KIND`, and a start is refused
-        naming `DETECTION_WORK`.
+        naming `DETECTION_WORK`. Each row carries that document's `held_id`, so a client knows its own request there.
         It is refused with 409 too unless every asset is a fix whose current change is ready, and not expired.
         """
         environment = self._run_environment()
@@ -1106,7 +1106,7 @@ class Orientation:
             refusal = write_refusal(lambda: version, environment.allow_untested_version)
             if refusal is not None:
                 raise RunRefused(403, refusal)
-        with environment.runs.hold(DETECTION_KIND, DETECTION_WORK, mode):
+        with environment.runs.hold(DETECTION_KIND, DETECTION_WORK, mode) as held_id:
             client = self._client()
             try:
                 refused = self._detection_refusals(ids, client)
@@ -1115,7 +1115,7 @@ class Orientation:
                 journaled = self._send_detection(ids, mode, version, client)
             finally:
                 client.close()
-        return [asdict(request) for request in state.job_requests(self._user, journaled)]
+        return [{**asdict(request), "held_id": held_id} for request in state.job_requests(self._user, journaled)]
 
     def _detection_refusals(self, asset_ids: Sequence[str], client: OrientationClient) -> list[tuple[str, str]]:
         """Each asset the face detection request refuses, with the reason, in the order given.
