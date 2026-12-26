@@ -337,7 +337,10 @@ const DROPPED: Record<string, string> = {
 // A run with no people and no faces only names or hides its anchor.
 export const isUpdateOnly = (run: MergeRun): boolean => run.totals.people === 0 && run.totals.faces === 0 && Boolean(run.anchor_update);
 
-// What such a run did, in place of the counts of a merge.
+// The undo of such a run has nothing to recreate or release.
+export const isUpdateOnlyUndo = (run: UndoRun): boolean => run.totals.people + run.totals.faces + run.totals.loose_faces === 0;
+
+// What such a run does or did, in place of the counts of a merge.
 export function updateOnlyText(run: MergeRun, anchorName: string): string {
   const update = run.anchor_update;
   if (!update) return "";
@@ -409,7 +412,8 @@ export function runCounts(run: MergeRun, allFaces = false): string {
 }
 
 // "Merging chunk 2 of 3: 50 of 120 people, 0 of 12 faces".
-export function progressText(run: MergeRun): string {
+export function progressText(run: MergeRun, anchorName: string): string {
+  if (isUpdateOnly(run)) return updateOnlyText(run, anchorName);
   const { chunk } = run;
   const where = chunk.count > 0 && chunk.index > 0 ? ` chunk ${chunk.index} of ${chunk.count}` : "";
   return `${verb(run)}${where}: ${runCounts(run, true)}`;
@@ -433,7 +437,7 @@ const HEADLINES: Record<string, string> = {
   interrupted: "merge was interrupted before it finished",
 };
 
-export function headline(run: MergeRun, anchorName = "the anchor"): string {
+export function headline(run: MergeRun, anchorName: string): string {
   if (isUpdateOnly(run)) return updateOnlyText(run, anchorName);
   const text = HEADLINES[run.outcome ?? "failed"] ?? "merge ended";
   return run.mode === "dry_run" ? `Simulated ${text}` : `${text.charAt(0).toUpperCase()}${text.slice(1)}`;

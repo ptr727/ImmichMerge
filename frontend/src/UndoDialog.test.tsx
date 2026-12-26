@@ -71,6 +71,35 @@ const done: UndoRun = {
 const answer = (body: unknown, status = 200) => Promise.resolve({ ok: status < 300, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
 
 describe("the merge report", () => {
+  const person = (name: string) => vi.fn((url: string) => (url.startsWith("/api/people/") ? answer({ id: "anchor", name }) : new Promise(() => {})));
+  const hidden: MergeRun = { ...merge, totals: { people: 0, faces: 0 }, done: { people_merged: 0, faces_assigned: 0 }, merged: [], anchor_update: { name: null, hide: true, status: "sent", sent: { hide: true } } };
+  const unhidden: UndoRun = { ...done, totals: { people: 0, faces: 0, loose_faces: 0 }, done: { people_restored: 0, faces_restored: 0, loose_faces_released: 0 }, restored: [], anchor: { hidden: "restored" } };
+
+  it("heads the report of a run that only hid with the person's name", async () => {
+    vi.stubGlobal("fetch", person("Hana Example"));
+    render(<MergeDialog confirm={null} initialRun={hidden} readOnly lookup={new Map()} onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("merge-headline").textContent).toBe("Hid Hana Example"));
+  });
+
+  it("says what a run that only hides does while it runs, with no counts", async () => {
+    vi.stubGlobal("fetch", person("Hana Example"));
+    const running: MergeRun = { ...hidden, state: "running", outcome: null, anchor_update: { name: null, hide: true, status: "pending" } };
+    render(<MergeDialog confirm={null} initialRun={running} readOnly lookup={new Map()} onClose={vi.fn()} />);
+    await waitFor(() => expect(document.body.textContent).toContain("Hiding Hana Example"));
+    expect(document.body.textContent).not.toContain("0 of 0");
+  });
+
+  it("says what the undo of such a run does and did in place of the counts", async () => {
+    vi.stubGlobal("fetch", person("Hana Example"));
+    const running: UndoRun = { ...unhidden, state: "running", outcome: null, anchor: { hidden: "pending" } };
+    const first = render(<UndoDialog merge={null} initialRun={running} onClose={vi.fn()} />);
+    await waitFor(() => expect(document.body.textContent).toContain("Undoing the change to Hana Example"));
+    expect(document.body.textContent).not.toContain("0 of 0 people");
+    first.unmount();
+    render(<UndoDialog merge={null} initialRun={unhidden} onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("undo-journal").textContent).toBe("Journal entry 5, Unhid Hana Example"));
+  });
+
   it("undoes a run that only named or hid with no word of recreated people", () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
     const named: MergeRun = { ...merge, totals: { people: 0, faces: 0 }, merged: [], anchor_update: { name: "Ada Example", hide: false, status: "sent", sent: { name: "Ada Example" } } };
@@ -79,6 +108,7 @@ describe("the merge report", () => {
     expect(screen.getByRole("button", { name: "Undo merge" }).getAttribute("title")).toBe(
       "Undo this change. When dry run is on in Settings, the undo is only simulated and nothing is sent to Immich.",
     );
+    expect(screen.getByTestId("undo-summary").textContent).toBe("Undoing will clear the name it gave the target, if the target still has it.");
   });
 
   it("offers the undo for a finished live merge, and opens its confirmation with the counts and the new-id warning", () => {

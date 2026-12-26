@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { getJson, isAbort, messageOf } from "./api";
 import { usePersonName } from "./hooks";
 import MergeDialog from "./MergeDialog";
-import { isUpdateOnly, outcomeLabel, runCounts, toneOf, updateOnlyText, updateOnlyUndoText } from "./merge";
+import { isUpdateOnly, isUpdateOnlyUndo, outcomeLabel, runCounts, toneOf, updateOnlyText, updateOnlyUndoText } from "./merge";
 import MoveDialog from "./MoveDialog";
 import { faceRunCounts, faceRunTone, isFaceRun, MOVE_KIND, MOVE_UNDO_KIND } from "./moves";
 import MoveUndoDialog from "./MoveUndoDialog";
@@ -41,9 +41,8 @@ function toneText(run: Listed): string {
 
 const counts = (run: Listed): string => (isFaceRun(run) ? faceRunCounts(run) : run.kind === "merge" ? runCounts(run) : undoCounts(run));
 
-// An undo with nothing to recreate or release is the undo of a run that only named or hid its anchor.
 const changesOnly = (run: Listed): run is MergeRun | UndoRun =>
-  (run.kind === "merge" && isUpdateOnly(run)) || (run.kind === "merge_undo" && run.totals.people + run.totals.faces + run.totals.loose_faces === 0);
+  (run.kind === "merge" && isUpdateOnly(run)) || (run.kind === "merge_undo" && isUpdateOnlyUndo(run));
 
 function Change({ run }: { run: MergeRun | UndoRun }) {
   const name = usePersonName(run.anchor_id);

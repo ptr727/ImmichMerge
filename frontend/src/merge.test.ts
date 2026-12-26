@@ -342,9 +342,9 @@ describe("wording", () => {
 
   it("gives progress as chunk, people, and faces, and says Simulating in a dry run", () => {
     const running = run({ state: "running", outcome: null, chunk: { index: 2, count: 3 }, done: { people_merged: 50, faces_assigned: 0 } });
-    expect(progressText(running)).toBe("Merging chunk 2 of 3: 50 of 120 people, 0 of 12 faces");
-    expect(progressText({ ...running, mode: "dry_run" })).toBe("Simulating chunk 2 of 3: 50 of 120 people, 0 of 12 faces");
-    expect(progressText({ ...running, chunk: { index: 0, count: 3 } })).toBe("Merging: 50 of 120 people, 0 of 12 faces");
+    expect(progressText(running, "Ada")).toBe("Merging chunk 2 of 3: 50 of 120 people, 0 of 12 faces");
+    expect(progressText({ ...running, mode: "dry_run" }, "Ada")).toBe("Simulating chunk 2 of 3: 50 of 120 people, 0 of 12 faces");
+    expect(progressText({ ...running, chunk: { index: 0, count: 3 } }, "Ada")).toBe("Merging: 50 of 120 people, 0 of 12 faces");
   });
 
   it("moves the bar by settled ids and ends at one for an empty run", () => {
@@ -354,11 +354,11 @@ describe("wording", () => {
   });
 
   it("gives one headline per outcome, the same for both modes apart from the Simulated prefix", () => {
-    expect(headline(run())).toBe("Merge completed");
-    expect(headline(run({ mode: "dry_run", outcome: "simulated" }))).toBe("Simulated merge completed");
+    expect(headline(run(), "Ada")).toBe("Merge completed");
+    expect(headline(run({ mode: "dry_run", outcome: "simulated" }), "Ada")).toBe("Simulated merge completed");
     const outcomes = ["completed", "partial", "stopped", "failed", "interrupted"] as const;
-    expect(new Set(outcomes.map((outcome) => headline(run({ outcome })))).size).toBe(5);
-    expect(headline(run({ outcome: "stopped", mode: "dry_run" }))).toBe("Simulated merge was stopped before it finished");
+    expect(new Set(outcomes.map((outcome) => headline(run({ outcome }), "Ada"))).size).toBe(5);
+    expect(headline(run({ outcome: "stopped", mode: "dry_run" }), "Ada")).toBe("Simulated merge was stopped before it finished");
   });
 
   it("marks only a clean finish as good", () => {
@@ -556,8 +556,14 @@ describe("a run that only names or hides", () => {
 
   it("leaves the text of a run with people or faces as it was", () => {
     const merged = only("Ada", false, "sent", { totals: { people: 1, faces: 0 }, done: { people_merged: 1, faces_assigned: 0 } });
-    expect(headline(merged)).toBe("Merge completed");
+    expect(headline(merged, "Ada")).toBe("Merge completed");
     expect(bannerText(merged, "Ada")).toBe("Merged 1 person into Ada");
+  });
+
+  it("says what it does in place of the progress counts", () => {
+    const running = only("Ada", false, "pending", { state: "running", outcome: null, chunk: { index: 0, count: 0 } });
+    expect(progressText(running, "Ada")).toBe("Naming Ada");
+    expect(progressText(only(null, true, "pending", { state: "running", outcome: null, mode: "dry_run" }), "Ada")).toBe("Simulated: Hiding Ada");
   });
 
   it("says what its undo did", () => {

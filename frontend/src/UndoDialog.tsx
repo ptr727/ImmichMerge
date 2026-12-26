@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import { ApiError, messageOf, postJson } from "./api";
 import { CheckIcon, WarnIcon } from "./icons";
 import { usePersonName } from "./hooks";
-import { formatCount, isUpdateOnly, plural, shortId } from "./merge";
+import { formatCount, isUpdateOnly, isUpdateOnlyUndo, plural, shortId, updateOnlyUndoText } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import { ROW_HEIGHT, RowList, RunProgress } from "./RunParts";
 import type { MergeRun, UndoRun } from "./types";
@@ -82,7 +82,7 @@ function Confirm({ merge, onStarted, onCancel }: { merge: MergeRun; onStarted: (
         </p>
       ) : (
         <p data-testid="undo-summary">
-          Undoing will {scopeText(scope)}. A face that was moved or deleted since the merge is left where it is.
+          Undoing will {scopeText(scope)}.{!changeOnly && " A face that was moved or deleted since the merge is left where it is."}
         </p>
       )}
       {!changeOnly && (
@@ -109,6 +109,7 @@ function Confirm({ merge, onStarted, onCancel }: { merge: MergeRun; onStarted: (
 }
 
 function Progress({ run, onState }: { run: UndoRun; onState: (run: UndoRun) => void }) {
+  const anchorName = usePersonName(run.anchor_id);
   return (
     <RunProgress
       run={run}
@@ -122,7 +123,7 @@ function Progress({ run, onState }: { run: UndoRun; onState: (run: UndoRun) => v
       }
       testPrefix="undo"
       label="Undo progress"
-      text={undoProgressText(run)}
+      text={isUpdateOnlyUndo(run) ? updateOnlyUndoText(run, anchorName) : undoProgressText(run)}
       fraction={undoFraction(run)}
       note={
         run.mode === "dry_run"
@@ -276,7 +277,7 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
         </p>
       )}
       <p className="text-xs text-muted" data-testid="undo-journal">
-        Journal entry {run.journal_id}, {undoCounts(run)}
+        Journal entry {run.journal_id}, {isUpdateOnlyUndo(run) ? updateOnlyUndoText(run, anchorName) : undoCounts(run)}
       </p>
     </Modal>
   );

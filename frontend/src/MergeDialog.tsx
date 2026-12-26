@@ -199,6 +199,7 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
 }
 
 function Progress({ run, onState }: { run: MergeRun; onState: (run: MergeRun) => void }) {
+  const anchorName = usePersonName(run.anchor_id);
   return (
     <RunProgress
       run={run}
@@ -212,7 +213,7 @@ function Progress({ run, onState }: { run: MergeRun; onState: (run: MergeRun) =>
       }
       testPrefix="merge"
       label="Merge progress"
-      text={progressText(run)}
+      text={progressText(run, anchorName)}
       fraction={progressFraction(run)}
       note="The merge keeps running if this page is closed. Stopping ends it after the chunk or face group in progress."
     />
@@ -285,7 +286,7 @@ function Report({ run, lookup, onClose, onUndo }: { run: MergeRun; lookup: Reado
     >
       <p role="status" data-testid="merge-headline" data-tone={good ? "good" : "attention"} className={`flex items-center gap-2 rounded px-3 py-2 font-semibold ${tone}`}>
         {good ? <CheckIcon className="h-4 w-4 shrink-0" /> : <WarnIcon className="h-4 w-4 shrink-0" />}
-        {headline(run)}
+        {headline(run, anchorName)}
       </p>
       <p className="text-xs text-muted">
         Into {anchorName}, started {new Date(run.started_at).toLocaleString()}
