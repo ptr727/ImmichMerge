@@ -26,7 +26,7 @@ function SignInForm({ onSignedIn }: { onSignedIn: (session: Session) => void }) 
     event.preventDefault();
     setBusy(true);
     setError(null);
-    signIn(email, password).then(onSignedIn, (failure: unknown) => {
+    signIn(email.trim(), password).then(onSignedIn, (failure: unknown) => {
       setBusy(false);
       setError(messageOf(failure));
     });

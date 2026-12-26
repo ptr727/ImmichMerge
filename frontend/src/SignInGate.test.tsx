@@ -62,8 +62,8 @@ const show = () =>
     </SignInGate>,
   );
 
-async function submit(word: string) {
-  fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "admin@example.invalid" } });
+async function submit(word: string, email = "admin@example.invalid") {
+  fireEvent.change(await screen.findByLabelText("Email"), { target: { value: email } });
   fireEvent.change(screen.getByLabelText("Password"), { target: { value: word } });
   fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
 }
@@ -103,6 +103,14 @@ describe("sign-in", () => {
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Incorrect email or password"));
     expect((screen.getByLabelText("Email") as HTMLInputElement).value).toBe("admin@example.invalid");
     expect((screen.getByRole("button", { name: "Sign in" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("sends the email without the spaces a paste or a phone keyboard adds", async () => {
+    const server = serve(signedOut);
+    show();
+    await submit(password, " admin@example.invalid ");
+    await waitFor(() => expect(pages()).toBeTruthy());
+    expect(server.posts).toEqual([{ email: "admin@example.invalid", password }]);
   });
 
   it("shows the page the hash names once the user has signed in", async () => {
