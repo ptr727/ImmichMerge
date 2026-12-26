@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { messageOf, readCurrentRun } from "./api";
+import { isHeldRun } from "./merge";
 import type { ActiveRun } from "./types";
 
 export const RUN_IDLE_POLL_MS = 3000;
@@ -23,10 +24,10 @@ const hidden = () => document.visibilityState === "hidden";
 const ignore = () => undefined;
 const poll = () => void readNow().catch(ignore);
 
-const sameRun = (a: ActiveRun | null, b: ActiveRun | null): boolean => a?.run_id === b?.run_id && a?.started_at === b?.started_at;
+const idOf = (run: ActiveRun | null): string | null => (run === null ? null : isHeldRun(run) ? run.held_id : run.run_id);
 
 function publish(run: ActiveRun | null, error: string | null): void {
-  if (error === snapshot.error && sameRun(run, snapshot.run)) return;
+  if (error === snapshot.error && idOf(run) === idOf(snapshot.run)) return;
   snapshot = run === null && error === null ? FREE : { run, error };
   listeners.forEach((listener) => listener());
 }
@@ -51,7 +52,8 @@ export function readNow(): Promise<ActiveRun | null> {
   };
   const answer = readCurrentRun(controller.signal).then(
     (found) => {
-      const run = found !== null && found.state === "running" && !(found.run_id !== null && ended.has(found.run_id)) ? found : null;
+      const id = idOf(found);
+      const run = found !== null && found.state === "running" && !(id !== null && ended.has(id)) ? found : null;
       settle(run, null);
       return run;
     },
@@ -64,10 +66,10 @@ export function readNow(): Promise<ActiveRun | null> {
   return answer;
 }
 
-export function noteEnded(runId: string): void {
-  if (listeners.size === 0 || ended.has(runId)) return;
-  ended.add(runId);
-  if (snapshot.run?.run_id === runId) publish(null, null);
+export function noteEnded(id: string): void {
+  if (listeners.size === 0 || ended.has(id)) return;
+  ended.add(id);
+  if (idOf(snapshot.run) === id) publish(null, null);
   if (reading !== null) again = true;
   else if (!hidden()) poll();
 }

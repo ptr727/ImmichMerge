@@ -96,13 +96,13 @@ describe("the run watch", () => {
   });
 
   it("tells a request that holds the slot from a free slot, and from the next request", async () => {
-    const held = (startedAt: string) => ({ run_id: null, kind: "detection", state: "running", work: "face detection request", started_at: startedAt });
+    const held = (id: string) => ({ run_id: null, held_id: id, kind: "detection", state: "running", work: "face detection request", started_at: "2026-01-01T00:00:00Z" });
     const { result } = watch();
-    await last().answer(200, held("2026-01-01T00:00:00Z"));
+    await last().answer(200, held("a"));
     const first = result.current;
     expect(first.run?.kind).toBe("detection");
     await wait(RUN_ACTIVE_POLL_MS);
-    await last().answer(200, held("2026-01-01T00:01:00Z"));
+    await last().answer(200, held("b"));
     expect(result.current).not.toBe(first);
     await wait(RUN_ACTIVE_POLL_MS);
     await last().answer(404);
@@ -206,6 +206,28 @@ describe("the run watch", () => {
     await last().answer(200, running());
     await expect(fresh).resolves.toEqual(running());
     expect(result.current.run?.run_id).toBe("7");
+  });
+
+  it("drops a late answer for a face detection request this tab saw end, and names another tab's request at once", async () => {
+    const held = (id: string) => ({ run_id: null, held_id: id, kind: "detection", state: "running", work: "face detection request" });
+    const { result } = watch();
+    await last().answer(200, held("mine"));
+    await wait(RUN_ACTIVE_POLL_MS);
+    act(() => noteEnded("mine"));
+    expect(result.current.run).toBeNull();
+    await last().answer(200, held("mine"));
+    expect(result.current.run).toBeNull();
+    await wait(0);
+    await last().answer(200, held("theirs"));
+    expect(result.current.run).toMatchObject({ held_id: "theirs" });
+  });
+
+  it("names another tab's face detection request from a read on its way when this tab's own ended", async () => {
+    const theirs = { run_id: null, held_id: "theirs", kind: "detection", state: "running", work: "face detection request" };
+    const { result } = watch();
+    act(() => noteEnded("mine"));
+    await last().answer(200, theirs);
+    expect(result.current.run).toMatchObject({ held_id: "theirs" });
   });
 
   it("never names a run again that this tab saw end, whatever a late answer says", async () => {

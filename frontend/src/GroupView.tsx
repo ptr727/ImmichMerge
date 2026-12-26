@@ -322,7 +322,7 @@ export default function GroupView({ group, cap, status, externalUrl, onBack, onF
           </button>
         </div>
       </div>
-      {namedRun !== null && <OtherRunNote run={namedRun} error={slotError} onShow={(run) => setDialog({ kind: "run", run })} />}
+      {namedRun !== null && <OtherRunNote text={otherRunText(namedRun)} error={slotError} onShow={namedRun.kind === "merge" ? () => setDialog({ kind: "run", run: namedRun }) : null} />}
       <div className="flex min-h-0 flex-1">
         <div className="relative min-w-0 flex-1">
           <div className="absolute inset-0">

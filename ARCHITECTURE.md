@@ -2366,12 +2366,12 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
    "Stop after this chunk" posts the stop and then reads "Stopping..." and stays disabled.
    The dialog cannot be dismissed while the run is going.
    A page load that finds a run from `GET /api/merge/current` reopens the progress view whatever anchor is open.
-   A page with merge or move actions also watches that route while it is open, with one poll that the page's actions share.
+   A page with merge, move, or turn actions also watches that route while it is open, with one poll that the page's actions share.
    It polls every 3 s while the run slot is free and every 1 s while a run holds it.
    It does not poll while the page is hidden.
    It reads at once when the page shows again, and when a run this tab follows ends.
    A run that starts elsewhere opens no dialog.
-   It turns the merge and move actions off, with hover text naming it, and a line under the actions names it too.
+   It turns the merge, move, and turn actions off, with hover text naming it, and a line under the actions names it too.
    For a merge run, the workbench and the group view add a "Show progress" button to that line.
    The button opens the progress view.
    Closing the report it ends in follows the same rules as for a run started here.
@@ -4252,11 +4252,23 @@ Each item names its asset, its outcome, `null` until it has one, the outcome's d
 `GET /api/merges` lists merge runs only unless `kind` names another, so the workbench's recent merges never show an orientation run.
 `GET /api/merge/current` answers any active run.
 While the face detection request holds the slot, it answers a held document, since no journal row backs that request.
-The held document is `{run_id: null, journal_id: null, kind: "detection", state: "running", mode, outcome: null, work, started_at, finished_at: null}`.
+The held document is `{run_id: null, journal_id: null, held_id, kind: "detection", state: "running", mode, outcome: null, work, started_at, finished_at: null}`.
 `work` names it in the words its 409 uses, and a 404 means the slot is free.
+`held_id` is new for each request, and each row the request answers carries it.
+So the tab that sent a request knows it by that id, and does not name it again from a late answer.
 The workbench attaches its merge views only to a run of kind `merge`.
 For any other kind it shows that an orientation run is active and offers no merge until it ends, as the 409 would refuse one.
 It learns of the run from the watch on `GET /api/merge/current` (Merge Flow), so a run started later holds the actions off too.
+
+The tab reads the active run from the same watch.
+An apply or undo run that is active when the tab opens gets its progress panel, unless the tab still shows an earlier run's report.
+Any run that starts elsewhere later is only named, in a line under the actions.
+For an apply or undo run, a "Show progress" button on that line opens the panel.
+While a run of any kind is active, every apply and undo is off, and so is "Detect faces again" on the fixed list.
+A bulk accept sends nothing to Immich, so only an apply or undo run turns it off.
+The queue is read again when a named apply or undo run ends, since that run changed it.
+The tab does not name the run or the detection request that its own open confirmation may have started.
+The 409 stays as the backstop for a run that starts between two reads of the watch.
 
 `GET /img/asset/{assetId}` also serves an asset in the orientation queue, read owner-scoped, and an asset in a duplicate pair (section 15).
 It answers 404 for any other asset.

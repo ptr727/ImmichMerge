@@ -5,6 +5,7 @@ import { useMergePolling } from "./hooks";
 import { CheckIcon, DismissIcon, WarnIcon } from "./icons";
 import { formatCount } from "./merge";
 import Modal, { buttonClass } from "./Modal";
+import { noteEnded } from "./runWatch";
 
 export const ROW_HEIGHT = 44;
 
@@ -67,10 +68,17 @@ export function useStoppableRun<T extends { state: string }>(run: { state: strin
   const pollError = useMergePolling<T>(run.state === "running" ? run.run_id : null, onState);
   const stop = () => {
     setStopping(true);
-    postJson<T>(`/api/merge/${encodeURIComponent(run.run_id)}/stop`, {}).then(onState, (error: unknown) => {
-      setStopping(false);
-      setStopError(messageOf(error));
-    });
+    postJson<T>(`/api/merge/${encodeURIComponent(run.run_id)}/stop`, {}).then(
+      (answered) => {
+        // The run can end before the stop reaches it, and this answer is then the last one read of it.
+        if (answered.state !== "running") noteEnded(run.run_id);
+        onState(answered);
+      },
+      (error: unknown) => {
+        setStopping(false);
+        setStopError(messageOf(error));
+      },
+    );
   };
   return { stopping, stop, error: stopError ?? pollError };
 }

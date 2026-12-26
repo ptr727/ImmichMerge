@@ -122,6 +122,7 @@ export default function App() {
                 status={status.data ?? null}
                 onApply={onApply}
                 onUndo={onUndo}
+                confirming={edit !== null}
               />
               {edit !== null && <EditConfirm request={edit} status={status.data ?? null} turns={orientation.turns} onStarted={onAttach} onCancel={closeEdit} />}
             </>

@@ -235,8 +235,8 @@ interface Props {
   // Opens the undo confirmation for a fixed card.
   onUndo: (suspect: Suspect) => void;
   onUnpair: (suspect: Suspect) => void;
-  // While an apply or undo run is active, no undo can start.
-  runActive: boolean;
+  // Why no apply or undo can start while a run holds the slot, or null while it is free.
+  runBlock: string | null;
   onFocus: (index: number) => void;
   onKey: (event: React.KeyboardEvent, index: number, suspect: Suspect) => void;
 }
@@ -382,8 +382,8 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
             <button
               type="button"
               tabIndex={reachable}
-              disabled={busy || props.runActive}
-              title={busy ? SETTLING_TITLE : props.runActive ? "An apply or undo run is active" : "Undo this fix in Immich, writing back the edits the photo had before it. The confirmation says whether dry run applies."}
+              disabled={busy || props.runBlock !== null}
+              title={busy ? SETTLING_TITLE : props.runBlock ?? "Undo this fix in Immich, writing back the edits the photo had before it. The confirmation says whether dry run applies."}
               onClick={() => props.onUndo(suspect)}
               className={`${small} bg-raised text-fg hover:bg-line`}
             >
@@ -424,9 +424,9 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
             <button
               type="button"
               tabIndex={reachable}
-              disabled={busy || props.runActive}
+              disabled={busy || props.runBlock !== null}
               aria-label="Apply this turn"
-              title={busy ? SETTLING_TITLE : props.runActive ? "An apply or undo run is active" : `Apply this ${entry?.turn}° turn to this photo alone in Immich, after a short confirmation. The confirmation says whether dry run applies.`}
+              title={busy ? SETTLING_TITLE : props.runBlock ?? `Apply this ${entry?.turn}° turn to this photo alone in Immich, after a short confirmation. The confirmation says whether dry run applies.`}
               onClick={(event) => {
                 props.onApplyCard(suspect);
                 refocus(event);
