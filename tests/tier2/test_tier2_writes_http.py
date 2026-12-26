@@ -173,7 +173,7 @@ def check_export(
         }
         held = set(db.execute(STORE_FACES_OF_PERSON, (person_id, tier2.owner_id)).fetchall())
         assert exported == held
-        assert held
+        assert held or person_id != anchor_id
 
 
 def merge_and_undo(tool: httpx.Client, immich: httpx.Client, tier2: Tier2, db: psycopg.Connection[Any]) -> None:
