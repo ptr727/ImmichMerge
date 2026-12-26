@@ -195,8 +195,8 @@ Ideas worth borrowing are the audit log and backup discipline of Face Workbench,
   The numpy, psycopg-binary, and Pillow manylinux wheels exist for both architectures, so arm64 compiles nothing under emulation.
   glibc's allocator suits a single process holding a 700 MB numpy matrix.
   Alpine was rejected because it is musl-based and its wheel coverage is riskier.
-- **Images built from `main` are for amd64 and arm64.**
-  Every develop image, including the `X.Y.Z-g<sha>` prerelease tags, and every smoke-test image is amd64 only.
+- **Every published image is for amd64 and arm64.**
+  That includes develop images and their `X.Y.Z-g<sha>` prerelease tags. A smoke-test image is amd64 only.
   The shared build workflow chooses the platforms.
   The build stages are a Node frontend stage and a Python builder stage on the build platform, then a slim final stage.
 - **The Dockerfile sets the toolchain versions.**
