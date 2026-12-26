@@ -173,3 +173,25 @@ test("a move to a new person creates it, and its report links to it", async ({ p
   await page.goto(`${MERGE}/#/status`);
   await expect(page.getByTestId("recent-merges").locator('[data-kind="face_move"]').first()).toContainText("Person New");
 });
+
+test("keeps Cancel from moving sideways when a late status answer makes the move a simulation", async ({ page }) => {
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/status", async (route) => {
+    await held;
+    const response = await route.fetch();
+    const status = await response.json();
+    await route.fulfill({ response, json: { ...status, settings: { ...status.settings, dry_run: true } } });
+  });
+  await openFaces(page, (await named(1)).id);
+  await selectFirstAndOpenMove(page);
+  await page.getByTestId("move-suggested").getByRole("radio").first().check();
+  await expect(page.getByRole("button", { name: /^Move 1 face to / })).toBeDisabled();
+  const cancel = page.getByTestId("merge-dialog").getByRole("button", { name: "Cancel" });
+  const before = await cancel.boundingBox();
+  answer();
+  await expect(page.getByRole("button", { name: "Simulate move" })).toBeEnabled();
+  expect((await cancel.boundingBox())?.x).toBe(before?.x);
+  await cancel.click();
+  await expect(page.getByTestId("merge-dialog")).toHaveCount(0);
+});

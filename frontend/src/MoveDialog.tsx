@@ -12,6 +12,7 @@ import MoveUndoDialog from "./MoveUndoDialog";
 import { flightText } from "./undo";
 import { peopleUrl, SEARCH_DEBOUNCE_MS } from "./people";
 import type { FaceMoveRun, FaceMoveUndoRun, OutlierFace, PeoplePage, Person, Status } from "./types";
+import { SteadyLabel } from "./ui";
 
 const SEARCH_LIMIT = 20;
 
@@ -126,7 +127,8 @@ function Confirm({ request, status, owner, onStarted, onCancel, onNotReady }: Co
     });
   };
 
-  const verb = mode?.dryRun ? "Simulate move" : targetName === null || mode?.blocked ? `Move ${count}` : `Move ${count} to ${targetName}`;
+  const liveVerb = targetName === null ? `Move ${count}` : `Move ${count} to ${targetName}`;
+  const verb = mode?.dryRun ? "Simulate move" : mode?.blocked ? `Move ${count}` : liveVerb;
   const title = mode === null
     ? "Waiting to read the tool's status before a move can start"
     : mode.blocked !== null
@@ -149,7 +151,7 @@ function Confirm({ request, status, owner, onStarted, onCancel, onNotReady }: Co
             Cancel
           </button>
           <button type="button" onClick={send} disabled={!ready} title={title} className={primaryClass} data-testid="move-send">
-            {sending ? "Starting..." : verb}
+            <SteadyLabel label={sending ? "Starting..." : verb} reserve={["Simulate move", liveVerb]} />
           </button>
         </>
       }
