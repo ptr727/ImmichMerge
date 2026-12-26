@@ -1,0 +1,186 @@
+import { act, cleanup, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { noteEnded, readNow, RUN_ACTIVE_POLL_MS, RUN_IDLE_POLL_MS, useRunWatch } from "./runWatch";
+import type { ActiveRun } from "./types";
+
+const running = (id = "7") => ({ run_id: id, kind: "merge", state: "running" }) as unknown as ActiveRun;
+
+interface Read {
+  signal: AbortSignal | undefined;
+  answer: (code: number, body?: unknown) => Promise<void>;
+}
+
+let reads: Read[] = [];
+let visibility: DocumentVisibilityState = "visible";
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  reads = [];
+  visibility = "visible";
+  vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise((resolve) => {
+          reads.push({
+            signal: init?.signal ?? undefined,
+            answer: (code, body = { detail: "No run" }) =>
+              act(async () => resolve({ ok: code < 300, status: code, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) })),
+          });
+        }),
+    ),
+  );
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const last = () => reads[reads.length - 1];
+const wait = (ms: number) => act(async () => void vi.advanceTimersByTime(ms));
+const show = (next: DocumentVisibilityState) =>
+  act(async () => {
+    visibility = next;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+const watch = () => renderHook(() => useRunWatch());
+
+describe("the run watch", () => {
+  it("sends one request for several subscribers, and gives them one answer", async () => {
+    const first = watch();
+    const second = watch();
+    expect(reads).toHaveLength(1);
+    await last().answer(200, running());
+    expect(first.result.current.run?.run_id).toBe("7");
+    expect(second.result.current).toBe(first.result.current);
+    await wait(RUN_ACTIVE_POLL_MS);
+    expect(reads).toHaveLength(2);
+  });
+
+  it("polls a free slot less often than a held one, and keeps its answer while nothing changes", async () => {
+    const { result } = watch();
+    await last().answer(404);
+    const free = result.current;
+    await wait(RUN_IDLE_POLL_MS - 1);
+    expect(reads).toHaveLength(1);
+    await wait(1);
+    expect(reads).toHaveLength(2);
+    await last().answer(404);
+    expect(result.current).toBe(free);
+
+    await wait(RUN_IDLE_POLL_MS);
+    await last().answer(200, running());
+    const held = result.current;
+    await wait(RUN_ACTIVE_POLL_MS);
+    expect(reads).toHaveLength(4);
+    await last().answer(200, running());
+    expect(result.current).toBe(held);
+  });
+
+  it("does not poll while the page is hidden, and reads at once when it shows again", async () => {
+    watch();
+    await last().answer(404);
+    await show("hidden");
+    await wait(RUN_IDLE_POLL_MS * 3);
+    expect(reads).toHaveLength(1);
+    await show("visible");
+    expect(reads).toHaveLength(2);
+  });
+
+  it("starts no poll on a page that opens hidden", async () => {
+    visibility = "hidden";
+    watch();
+    await wait(RUN_IDLE_POLL_MS * 3);
+    expect(reads).toHaveLength(0);
+    await show("visible");
+    expect(reads).toHaveLength(1);
+  });
+
+  it("takes a 404 as a free slot and clears the error", async () => {
+    const { result } = watch();
+    await last().answer(500, { detail: "The journal is busy" });
+    expect(result.current).toEqual({ run: null, error: "The journal is busy" });
+    await wait(RUN_IDLE_POLL_MS);
+    await last().answer(404);
+    expect(result.current).toEqual({ run: null, error: null });
+  });
+
+  it("keeps the last known run through a failure, and reads again", async () => {
+    const { result } = watch();
+    await last().answer(200, running());
+    await wait(RUN_ACTIVE_POLL_MS);
+    await last().answer(500, { detail: "The journal is busy" });
+    expect(result.current.run?.run_id).toBe("7");
+    expect(result.current.error).toBe("The journal is busy");
+    await wait(RUN_ACTIVE_POLL_MS);
+    expect(reads).toHaveLength(3);
+  });
+
+  it("stops, aborts its read, and forgets everything when the last subscriber leaves", async () => {
+    const first = watch();
+    const second = watch();
+    await last().answer(200, running());
+    noteEnded("6");
+    const sent = last();
+    first.unmount();
+    expect(sent.signal?.aborted).toBe(false);
+    second.unmount();
+    expect(sent.signal?.aborted).toBe(true);
+    await sent.answer(200, running("6"));
+    const count = reads.length;
+    await wait(RUN_IDLE_POLL_MS * 3);
+    expect(reads).toHaveLength(count);
+
+    const again = watch();
+    expect(again.result.current).toEqual({ run: null, error: null });
+    await last().answer(200, running("6"));
+    expect(again.result.current.run?.run_id).toBe("6");
+  });
+
+  it("joins a read on its way, and takes the fresh answer it asks for", async () => {
+    const { result } = watch();
+    const joined = readNow();
+    expect(reads).toHaveLength(1);
+    await last().answer(404);
+    await expect(joined).resolves.toBeNull();
+
+    let fresh: Promise<ActiveRun | null> = Promise.resolve(null);
+    await act(async () => void (fresh = readNow()));
+    expect(reads).toHaveLength(2);
+    await last().answer(200, running());
+    await expect(fresh).resolves.toEqual(running());
+    expect(result.current.run?.run_id).toBe("7");
+  });
+
+  it("never names a run again that this tab saw end, whatever a late answer says", async () => {
+    const { result } = watch();
+    await last().answer(200, running());
+    await wait(RUN_ACTIVE_POLL_MS);
+    const late = last();
+    await act(async () => noteEnded("7"));
+    expect(result.current.run).toBeNull();
+    await late.answer(200, running());
+    expect(result.current.run).toBeNull();
+    await wait(0);
+    expect(reads).toHaveLength(3);
+  });
+
+  it("reads at once when told of an end between polls", async () => {
+    watch();
+    await last().answer(404);
+    await act(async () => noteEnded("7"));
+    expect(reads).toHaveLength(2);
+  });
+
+  it("does nothing about an end while nobody watches", async () => {
+    noteEnded("7");
+    expect(reads).toHaveLength(0);
+    const { result } = watch();
+    await last().answer(200, running());
+    expect(result.current.run?.run_id).toBe("7");
+  });
+});

@@ -2,6 +2,8 @@ import { expect, test, type Page } from "@playwright/test";
 import { BASE, LARGE, OUT } from "./env";
 import { candidatesOf, cards, clearDismissals, openWorkbench, people, pickAnchor, pickAnchors, setSlider } from "./helpers";
 
+const askedByAction = (url: string) => url.includes("/api/") && !url.endsWith("/api/merge/current");
+
 const THUMB = 16;
 
 async function measureSliderLatency(page: Page, candidates: number, label: string) {
@@ -70,7 +72,7 @@ test("dragging the slider issues no candidate request and never empties the grid
   let dragging = false;
   page.on("request", (request) => {
     if (request.url().includes("/api/candidates")) candidateRequests += 1;
-    if (dragging && request.url().includes("/api/")) apiDuringDrag.push(request.url());
+    if (dragging && askedByAction(request.url())) apiDuringDrag.push(request.url());
   });
   await openWorkbench(page, BASE, anchor);
   await page.waitForLoadState("networkidle");
@@ -397,7 +399,7 @@ test("a focused card the slider hides leaves the inspector and the card keys alo
   await page.waitForLoadState("networkidle");
   const requests: string[] = [];
   page.on("request", (request) => {
-    if (request.url().includes("/api/")) requests.push(request.url());
+    if (askedByAction(request.url())) requests.push(request.url());
   });
   await setSlider(page, 0.1);
   await page.waitForTimeout(300);

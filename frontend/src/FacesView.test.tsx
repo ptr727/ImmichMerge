@@ -1283,6 +1283,52 @@ const headline = () => screen.queryByTestId("face-run-headline")?.textContent ??
 const moveButton = () => screen.getByRole("button", { name: "Move to... (M)" }) as HTMLButtonElement;
 const cancel = () => act(async () => fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" })));
 
+// Coming back to the tab reads the run slot at once, so a test need not wait for the next poll.
+const comeBack = () => act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+
+describe("a run that starts while the faces view is open", () => {
+  it.each([
+    ["a merge", () => ({ ...moveRun({ state: "running", outcome: null }), kind: "merge", run_id: "3" }) as unknown as ActiveRun, "A workbench merge"],
+    ["a move of this person", () => running(), "A face move"],
+    ["a move of another person", () => moveRun({ state: "running", outcome: null, person_id: "c" }), "A face move"],
+  ])("holds off moving for %s, opens nothing, and reads the faces again when it ends", async (_name, started, named) => {
+    const server: Server = { faces: FACES() };
+    const { reads } = await open(server);
+    fireEvent.click(card("f1"));
+    expect(moveButton().disabled).toBe(false);
+    server.current = started();
+    await comeBack();
+    const note = `${named} is active, so no faces can move until it ends.`;
+    expect([moveButton().disabled, moveButton().title]).toEqual([true, note]);
+    expect(screen.getByTestId("other-run-note").textContent).toBe(note);
+    expect(screen.queryByTestId("merge-dialog")).toBeNull();
+
+    const ranked = () => reads.filter((url) => url.startsWith("/api/people/a/outliers")).length;
+    const before = ranked();
+    server.current = undefined;
+    await comeBack();
+    expect(screen.queryByTestId("other-run-note")).toBeNull();
+    expect(moveButton().disabled).toBe(false);
+    await waitFor(() => expect(ranked()).toBe(before + 1));
+  });
+
+  it("is not what its own move is, which leaves moving on as soon as its report closes", async () => {
+    const server: Server = { faces: FACES(), movePatch: running() };
+    await open(server);
+    await move("f1");
+    // The slot's answer stays behind the run's own, so only the run's end can free the action.
+    server.current = running();
+    await comeBack();
+    expect(screen.queryByTestId("other-run-note")).toBeNull();
+    server.polled = moveRun();
+    await waitFor(() => expect(headline()).toContain("completed"), { timeout: 4000 });
+    await closeReport();
+    fireEvent.click(card("f2"));
+    expect(screen.queryByTestId("other-run-note")).toBeNull();
+    expect(moveButton().disabled).toBe(false);
+  });
+});
+
 describe("one dialog for each run", () => {
   it("draws the run that became known behind a confirmation once that is closed", async () => {
     const current = deferred();

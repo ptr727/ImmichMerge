@@ -1,22 +1,24 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { faceUrl, readCurrentRun } from "./api";
+import { faceUrl } from "./api";
 import CandidateGrid, { DENSITIES, GAP, PAD, type Reveal } from "./CandidateGrid";
 import { GROUP_CARD_HINT, groupCandidates, groupSummary, groupTarget } from "./groups";
-import { personLabel, useCurrentRunPolling, useMergePolling, usePerson, useSize } from "./hooks";
+import { personLabel, usePerson, useSize } from "./hooks";
 import Inspector from "./Inspector";
 import Lightbox from "./Lightbox";
 import { applyRange, buildRows, columnsFor, moveFocus, sortCandidates, stretchedSize, toggled, type MoveKey } from "./logic";
 import MergeDialog, { otherRunText, type ConfirmInfo } from "./MergeDialog";
-import { changeBlock, formatCount, isHeldRun, mergeMode, plural, type AnchorChange } from "./merge";
+import OtherRunNote from "./OtherRunNote";
+import { changeBlock, formatCount, mergeMode, plural, type AnchorChange } from "./merge";
 import { buttonClass } from "./Modal";
-import type { ActiveRun, Candidate, MergeRun, OtherRun, PersonGroup, Status } from "./types";
+import { readNow, useRunWatch } from "./runWatch";
+import type { Candidate, MergeRun, PersonGroup, Status } from "./types";
 
 export const HOVER_DWELL_MS = 300;
 const NO_LOOKUP: ReadonlyMap<string, Candidate> = new Map();
 const NO_IDS: ReadonlySet<string> = new Set();
 const SIZE = DENSITIES.medium;
 
-type Dialog = { kind: "confirm"; change: AnchorChange | undefined; chosen: Candidate[] } | { kind: "run"; run: MergeRun };
+type Dialog = { kind: "confirm"; change: AnchorChange | undefined; chosen: Candidate[]; started?: boolean } | { kind: "run"; run: MergeRun };
 
 interface Selection {
   selected: Set<string>;
@@ -155,31 +157,32 @@ export default function GroupView({ group, cap, status, externalUrl, onBack, onF
     doReveal(Math.max(0, focusIndex), true);
   }, [focusIndex, doReveal, setLightbox]);
 
-  // A run that is going when the page opens, or starts elsewhere, holds off every action here.
-  // A merge run gets its progress view, and a run of another kind is named until it ends.
-  const [otherRun, setOtherRun] = useState<OtherRun | null>(null);
-  const onOtherState = useCallback((run: ActiveRun) => setOtherRun(run.kind !== "merge" && run.state === "running" ? run : null), []);
-  useMergePolling(otherRun?.run_id ?? null, onOtherState);
-  const onCurrent = useCallback((run: ActiveRun | null) => {
-    if (run === null || run.kind !== "merge") {
-      setOtherRun(run !== null && run.state === "running" ? run : null);
-      return;
-    }
-    setOtherRun(null);
-    setDialog((previous) => previous ?? { kind: "run", run });
-  }, []);
-  const slotError = useCurrentRunPolling(otherRun !== null && isHeldRun(otherRun), onCurrent);
+  // A run that holds the slot holds off every action here, and only one found as the page opens gets its progress view unasked.
+  const { run: activeRun, error: slotError } = useRunWatch();
   useEffect(() => {
-    const controller = new AbortController();
-    readCurrentRun(controller.signal).then(onCurrent, () => undefined);
-    return () => controller.abort();
-  }, [onCurrent]);
+    let here = true;
+    readNow().then(
+      (run) => {
+        if (here && run?.kind === "merge") setDialog((previous) => previous ?? { kind: "run", run });
+      },
+      () => undefined,
+    );
+    return () => {
+      here = false;
+    };
+  }, []);
+  // The run this page's own dialog shows is not another one.
+  const showing = dialog !== null && (dialog.kind === "run" || dialog.started === true);
+  const namedRun = showing ? null : activeRun;
+  const keepStarted = useCallback(() => {
+    setDialog((previous) => (previous?.kind === "confirm" ? { ...previous, started: true } : previous));
+  }, [setDialog]);
 
   const mergeInfo = status ? mergeMode(status) : null;
   const refused = status !== null && mergeInfo !== null ? changeBlock(status, mergeInfo) : null;
   const trimmed = name.trim();
   const offFor = (needsChange: boolean): string | null => {
-    if (otherRun !== null) return otherRunText(otherRun);
+    if (activeRun !== null) return otherRunText(activeRun);
     if (dialog !== null) return "A merge confirmation or report is open";
     if (mergeInfo === null) return "Waiting to read the tool's status before a merge can start";
     if (chosen.length === 0) return "Select the people to merge first";
@@ -316,12 +319,7 @@ export default function GroupView({ group, cap, status, externalUrl, onBack, onF
           </button>
         </div>
       </div>
-      {otherRun !== null && (
-        <p role="status" className="border-b border-line bg-warn-bg px-3 py-1.5 text-sm text-warn-fg" data-testid="other-run-note">
-          {otherRunText(otherRun)}
-          {slotError !== null && ` Whether it has ended could not be read: ${slotError}`}
-        </p>
-      )}
+      {namedRun !== null && <OtherRunNote run={namedRun} error={slotError} onShow={(run) => setDialog({ kind: "run", run })} />}
       <div className="flex min-h-0 flex-1">
         <div className="relative min-w-0 flex-1">
           <div className="absolute inset-0">
@@ -382,6 +380,7 @@ export default function GroupView({ group, cap, status, externalUrl, onBack, onF
           initialRun={dialog.kind === "run" ? dialog.run : null}
           lookup={dialog.kind === "confirm" ? confirmLookup : lookup}
           onClose={closeDialog}
+          onStarted={keepStarted}
           onUndone={onUndone}
         />
       )}

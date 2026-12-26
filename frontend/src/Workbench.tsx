@@ -9,20 +9,22 @@ import { isFaceRun } from "./moves";
 import { useMoveRuns, type MoveRuns } from "./moveRuns";
 import FacesView, { type FacesKept } from "./FacesView";
 import { Chip, Segmented, chip } from "./controls";
-import { clearDismissals, dismissCandidate, getJson, messageOf, readCurrentRun, restoreCandidate } from "./api";
+import { clearDismissals, dismissCandidate, getJson, messageOf, restoreCandidate } from "./api";
 import { CardSizeControl, InspectorPanel, InspectorToggle } from "./gridControls";
 import Inspector from "./Inspector";
 import Lightbox from "./Lightbox";
 import MergeBanner from "./MergeBanner";
 import MergeDialog, { otherRunText, type ConfirmInfo } from "./MergeDialog";
+import OtherRunNote from "./OtherRunNote";
+import { readNow, useRunWatch } from "./runWatch";
 import Modal, { buttonClass, primaryClass } from "./Modal";
-import { formatCount, isHeldRun, mergeLabel, mergeMode, plural, pruneMerged } from "./merge";
+import { formatCount, mergeLabel, mergeMode, plural, pruneMerged } from "./merge";
 import PeopleBrowser, { usePeopleBrowser } from "./PeopleBrowser";
 import PersonIdentity, { ViewSwitch } from "./PersonIdentity";
 import { modeFrom, presetChips, viewFrom, workbenchHash, type OpenMode, type WorkbenchView } from "./people";
 import ShortcutHelp from "./ShortcutHelp";
 import StorePanel from "./StorePanel";
-import { clearJsonCache, personLabel, personName, useCandidates, useCurrentRunPolling, useJson, useLocationChange, useMergePolling, usePerson, useSize, useStore, type RefreshResult } from "./hooks";
+import { clearJsonCache, personLabel, personName, useCandidates, useJson, useLocationChange, usePerson, useSize, useStore, type RefreshResult } from "./hooks";
 import {
   bandRange,
   buildRows,
@@ -43,7 +45,7 @@ import {
   type Row,
   type SortKey,
 } from "./logic";
-import type { ActiveRun, Candidate, CandidatesResponse, FaceMoveRun, FaceMoveUndoRun, FaceSettingsDocument, MergeRun, OtherRun, Person, Status } from "./types";
+import type { ActiveRun, Candidate, CandidatesResponse, FaceMoveRun, FaceMoveUndoRun, FaceSettingsDocument, MergeRun, Person, Status } from "./types";
 
 const EMPTY_BOUNDS = { min: 0, max: 0.6, initial: 0.4 };
 const EMPTY_BINS = new Array<number>(60).fill(0);
@@ -457,22 +459,10 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
     if (!active) cancelDwell();
   }, [active, cancelDwell]);
 
-  const [otherRun, setOtherRun] = useState<OtherRun | null>(null);
-  // The merge views attach only to a merge run, so a run of another kind is polled until it ends, holding off every merge.
-  const onOtherState = useCallback((run: ActiveRun) => setOtherRun(run.kind !== "merge" && run.state === "running" ? run : null), []);
-  useMergePolling(otherRun?.run_id ?? null, onOtherState);
-  const onCurrent = useCallback((run: ActiveRun | null) => {
-    if (run !== null && isFaceRun(run) && run.state === "running") onFaceRun(run);
-    if (run === null || run.kind !== "merge") {
-      setOtherRun(run !== null && run.state === "running" ? run : null);
-      return;
-    }
-    setOtherRun(null);
-    setDialog((previous) => previous ?? { kind: "run", run, readOnly: false });
-  }, [onFaceRun]);
-  const slotError = useCurrentRunPolling(otherRun !== null && isHeldRun(otherRun), onCurrent);
+  // A run that holds the slot holds off every merge.
+  const { run: activeRun, error: slotError } = useRunWatch();
   const mergeInfo = status ? mergeMode(status) : null;
-  const canMerge = counts.visible.length > 0 && mergeInfo !== null && otherRun === null;
+  const canMerge = counts.visible.length > 0 && mergeInfo !== null && activeRun === null;
   // The merge target is the anchor of the result on screen, never the URL's, so no result means no merge.
   const openConfirm = useCallback(() => {
     if (!canMerge || data === null) return;
@@ -482,14 +472,26 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
   }, [canMerge, data, visible, scoped.selected, counts.visible, view]);
 
   // A merge run that is still going when the page loads gets its progress view back, whatever anchor is open.
-  // A run of another kind gets no merge view: it is shown as active, and no merge starts until it ends.
+  // A run that starts later, or is of another kind, gets no view unasked.
   useEffect(() => {
     if (!active) return;
-    const controller = new AbortController();
-    // A 404 means no run is going, and any other failure leaves the workbench as it is.
-    readCurrentRun(controller.signal).then(onCurrent, () => undefined);
-    return () => controller.abort();
-  }, [onCurrent, active]);
+    let here = true;
+    // A failed read leaves the workbench as it is.
+    readNow().then(
+      (run) => {
+        if (!here || run === null) return;
+        if (isFaceRun(run)) onFaceRun(run);
+        else if (run.kind === "merge") setDialog((previous) => previous ?? { kind: "run", run, readOnly: false });
+      },
+      () => undefined,
+    );
+    return () => {
+      here = false;
+    };
+  }, [onFaceRun, active]);
+  // The run this page's own dialog shows is not another one.
+  const showing = dialog !== null && (dialog.kind === "run" || dialog.started !== undefined);
+  const namedRun = showing ? null : activeRun;
   // A run started in the confirmation is kept here, so the dialog reopens on it after a switch of view.
   const keepStarted = useCallback((run: MergeRun) => {
     setDialog((previous) => (previous?.kind === "confirm" ? { ...previous, started: run } : previous));
@@ -743,8 +745,8 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
             title={
               canMerge
                 ? "Open the merge confirmation for the selected candidates (M). Nothing is sent to Immich until you confirm, and the confirmation says whether dry run applies."
-                : otherRun !== null
-                  ? otherRunText(otherRun)
+                : activeRun !== null
+                  ? otherRunText(activeRun)
                   : mergeInfo === null
                     ? "Waiting to read the tool's status before a merge can start"
                     : "Select candidates to merge"
@@ -768,12 +770,7 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
           </button>
         </p>
       )}
-      {otherRun !== null && (
-        <p role="status" className="border-b border-line bg-warn-bg px-3 py-1.5 text-sm text-warn-fg" data-testid="other-run-note">
-          {otherRunText(otherRun)}
-          {slotError !== null && ` Whether it has ended could not be read: ${slotError}`}
-        </p>
-      )}
+      {namedRun !== null && <OtherRunNote run={namedRun} error={slotError} onShow={(run) => setDialog({ kind: "run", run, readOnly: false })} />}
       {banner !== null && (
         <>
           {banner.run !== null && (

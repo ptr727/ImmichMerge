@@ -560,17 +560,18 @@ describe("AnchorView", () => {
   });
 
   it("attaches no merge view to an orientation run and holds off merging until it ends", async () => {
-    serve({
+    const server: Server = {
       people: { "anchor-y": personOf("anchor-y", "Person Y") },
       candidates: { "anchor-y": result("anchor-y", ["c0", "c1"]) },
       current: orientationRun("running"),
-      polled: orientationRun("done"),
-    });
+    };
+    serve(server);
     window.history.replaceState(null, "", workbenchHash("anchor-y", "unknown"));
     render(<Workbench status={status} />);
     expect((await screen.findByTestId("other-run-note")).textContent).toBe(ORIENTATION_NOTE);
     expect(screen.queryByTestId("merge-headline")).toBeNull();
     expect((screen.getByTitle(ORIENTATION_NOTE) as HTMLButtonElement).disabled).toBe(true);
+    server.current = undefined;
     await waitFor(() => expect(screen.queryByTestId("other-run-note")).toBeNull(), { timeout: 3000 });
     expect(screen.queryByTitle(ORIENTATION_NOTE)).toBeNull();
     expect(screen.queryByTestId("merge-headline")).toBeNull();
@@ -609,6 +610,78 @@ describe("AnchorView", () => {
     await act(async () => new Promise((settle) => setTimeout(settle, 50)));
     expect(screen.queryByTestId("merge-headline")).toBeNull();
     expect(screen.queryByTestId("merge-progress-text")).toBeNull();
+  });
+});
+
+// Coming back to the tab reads the run slot at once, so a test need not wait for the next poll.
+const comeBack = () => act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+
+describe("a run that starts while the workbench is open", () => {
+  const button = () => screen.getByRole("button", { name: /^Merge \d/ }) as HTMLButtonElement;
+  const note = "A workbench merge is active, so no merge can start until it ends.";
+
+  async function select(server: Server): Promise<void> {
+    serve(server);
+    window.history.replaceState(null, "", workbenchHash("anchor-a", "unknown"));
+    render(<Workbench status={status} />);
+    await waitFor(() => expect(screen.getByTestId("candidate-count").textContent).toBe("2 candidates"));
+    press("a");
+    expect(button().disabled).toBe(false);
+  }
+
+  const opened = (): Server => ({ people: { "anchor-a": personOf("anchor-a", "Person A") }, candidates: { "anchor-a": result("anchor-a", ["c0", "c1"]) } });
+
+  it("holds off merging and opens nothing until Show progress is pressed, and lets go when the run ends", async () => {
+    const server = opened();
+    await select(server);
+    server.current = run("anchor-x", "running", ["p1"]);
+    await comeBack();
+    expect(button().disabled).toBe(true);
+    expect(button().title).toBe(note);
+    expect(screen.getByTestId("other-run-note").textContent).toContain(note);
+    expect(screen.queryByTestId("merge-dialog")).toBeNull();
+    press("m");
+    expect(screen.queryByTestId("merge-dialog")).toBeNull();
+
+    server.current = undefined;
+    await comeBack();
+    expect(button().disabled).toBe(false);
+    expect(screen.queryByTestId("other-run-note")).toBeNull();
+
+    server.current = run("anchor-x", "running", ["p1"]);
+    server.polled = server.current;
+    await comeBack();
+    fireEvent.click(screen.getByRole("button", { name: "Show progress" }));
+    expect(screen.getByTestId("merge-progress-text")).toBeTruthy();
+    expect(screen.queryByTestId("other-run-note")).toBeNull();
+  });
+
+  it("says why the run cannot be seen to end, and only while one is named", async () => {
+    const server = opened();
+    await select(server);
+    server.current = run("anchor-x", "running", ["p1"]);
+    await comeBack();
+    const answered = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((url, init) => (String(url) === "/api/merge/current" ? (answer(500, { detail: "The journal is busy" }) as unknown as Promise<Response>) : answered(url, init)));
+    await comeBack();
+    expect(screen.getByTestId("other-run-note").textContent).toContain("Whether it has ended could not be read: The journal is busy");
+    expect(button().disabled).toBe(true);
+  });
+
+  it("is not what its own merge is, which leaves merging on as soon as its report closes", async () => {
+    const server: Server = { ...opened(), mergeAnswer: { code: 202, body: run("anchor-a", "running", ["c0"]) }, polled: run("anchor-a", "running", ["c0"]) };
+    await select(server);
+    press("m");
+    fireEvent.click(await screen.findByRole("button", { name: "Merge 2 people" }));
+    await screen.findByTestId("merge-progress-text");
+    // The slot's answer stays behind the run's own, so only the run's end can free the action.
+    server.current = run("anchor-a", "running", ["c0"]);
+    await comeBack();
+    expect(screen.queryByTestId("other-run-note")).toBeNull();
+    server.polled = run("anchor-a", "done", ["c0"]);
+    fireEvent.click(await screen.findByRole("button", { name: "Close" }, { timeout: 3000 }));
+    expect(screen.queryByTestId("other-run-note")).toBeNull();
+    expect(button().disabled).toBe(false);
   });
 });
 
