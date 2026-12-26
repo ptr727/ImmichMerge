@@ -656,6 +656,25 @@ describe("a run that starts while the workbench is open", () => {
     expect(screen.queryByTestId("other-run-note")).toBeNull();
   });
 
+  it("keeps the selection when the report of a run started elsewhere is closed", async () => {
+    const server = opened();
+    await select(server);
+    server.current = run("anchor-x", "running", ["p1"]);
+    server.polled = server.current;
+    await comeBack();
+    fireEvent.click(screen.getByRole("button", { name: "Show progress" }));
+    server.current = undefined;
+    server.polled = run("anchor-x", "done", ["p1"]);
+    await screen.findByTestId("merge-headline");
+    const asked = vi.mocked(fetch).mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 50))));
+    expect(screen.queryByTestId("merge-dialog")).toBeNull();
+    expect(screen.getByTestId("selected-count").textContent).toBe("2 selected");
+    expect(vi.mocked(fetch).mock.calls.slice(asked).filter(([, init]) => (init as RequestInit | undefined)?.method === "POST")).toEqual([]);
+    expect(button().disabled).toBe(false);
+  });
+
   it("says why the run cannot be seen to end, and only while one is named", async () => {
     const server = opened();
     await select(server);

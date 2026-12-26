@@ -54,7 +54,7 @@ interface Props {
   // Set to ask for confirmation first. Without it the dialog opens on `initialRun`.
   confirm: ConfirmInfo | null;
   initialRun: MergeRun | null;
-  // A report opened from history or the banner changes nothing when it closes.
+  // A report opened from history, the banner, or the note on another run changes nothing when it closes.
   readOnly?: boolean;
   lookup: ReadonlyMap<string, Candidate>;
   // The run that finished inside this dialog, else null.

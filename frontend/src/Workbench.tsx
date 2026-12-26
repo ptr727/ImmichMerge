@@ -770,7 +770,7 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
           </button>
         </p>
       )}
-      {namedRun !== null && <OtherRunNote run={namedRun} error={slotError} onShow={(run) => setDialog({ kind: "run", run, readOnly: false })} />}
+      {namedRun !== null && <OtherRunNote run={namedRun} error={slotError} onShow={(run) => setDialog({ kind: "run", run, readOnly: true })} />}
       {banner !== null && (
         <>
           {banner.run !== null && (

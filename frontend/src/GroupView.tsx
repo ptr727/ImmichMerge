@@ -18,7 +18,7 @@ const NO_LOOKUP: ReadonlyMap<string, Candidate> = new Map();
 const NO_IDS: ReadonlySet<string> = new Set();
 const SIZE = DENSITIES.medium;
 
-type Dialog = { kind: "confirm"; change: AnchorChange | undefined; chosen: Candidate[]; started?: boolean } | { kind: "run"; run: MergeRun };
+type Dialog = { kind: "confirm"; change: AnchorChange | undefined; chosen: Candidate[]; started?: boolean } | { kind: "run"; run: MergeRun; readOnly: boolean };
 
 interface Selection {
   selected: Set<string>;
@@ -163,7 +163,7 @@ export default function GroupView({ group, cap, status, externalUrl, onBack, onF
     let here = true;
     readNow().then(
       (run) => {
-        if (here && run?.kind === "merge") setDialog((previous) => previous ?? { kind: "run", run });
+        if (here && run?.kind === "merge") setDialog((previous) => previous ?? { kind: "run", run, readOnly: false });
       },
       () => undefined,
     );
@@ -319,7 +319,7 @@ export default function GroupView({ group, cap, status, externalUrl, onBack, onF
           </button>
         </div>
       </div>
-      {namedRun !== null && <OtherRunNote run={namedRun} error={slotError} onShow={(run) => setDialog({ kind: "run", run })} />}
+      {namedRun !== null && <OtherRunNote run={namedRun} error={slotError} onShow={(run) => setDialog({ kind: "run", run, readOnly: true })} />}
       <div className="flex min-h-0 flex-1">
         <div className="relative min-w-0 flex-1">
           <div className="absolute inset-0">
@@ -378,6 +378,7 @@ export default function GroupView({ group, cap, status, externalUrl, onBack, onF
         <MergeDialog
           confirm={dialog.kind === "confirm" ? confirmInfo : null}
           initialRun={dialog.kind === "run" ? dialog.run : null}
+          readOnly={dialog.kind === "run" && dialog.readOnly}
           lookup={dialog.kind === "confirm" ? confirmLookup : lookup}
           onClose={closeDialog}
           onStarted={keepStarted}

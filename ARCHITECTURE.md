@@ -2066,6 +2066,7 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
    It turns the merge and move actions off, with hover text naming it, and a line under the actions names it too.
    For a merge run, the workbench and the group view add a "Show progress" button to that line.
    The button opens the progress view.
+   Closing the report it ends in changes nothing on the page, so a selection, an open group, and a typed name stay.
    A run that the page's own dialog shows is not named behind it.
 7. **Each chunk is verified before the next.**
    The anchor's own result must be present and successful before anything else is trusted.

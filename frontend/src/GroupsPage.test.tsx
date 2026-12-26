@@ -537,6 +537,25 @@ describe("Merge, Merge and name, Merge and hide", () => {
     expect(screen.queryByTestId("other-run-note")).toBeNull();
   });
 
+  it("keeps the group open, with its typed name, when the report of a run started elsewhere is closed", async () => {
+    const served = server();
+    await openLarge(served);
+    fireEvent.change(nameField(), { target: { value: "Ann" } });
+    const running = mergeRun({ state: "running", outcome: null, finished_at: null });
+    served.current = running;
+    served.polled = running;
+    await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+    fireEvent.click(screen.getByRole("button", { name: "Show progress" }));
+    served.current = undefined;
+    served.polled = mergeRun();
+    await screen.findByTestId("merge-headline");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByTestId("merge-dialog")).toBeNull();
+    expect(screen.getByTestId("group-view")).toBeTruthy();
+    expect((nameField() as HTMLInputElement).value).toBe("Ann");
+    expect(mergeButton().disabled).toBe(false);
+  });
+
   it("holds every action off while a merge confirmation is open", async () => {
     await openLarge(server());
     fireEvent.click(mergeButton());
