@@ -656,6 +656,54 @@ describe("a run that starts while the workbench is open", () => {
     expect(screen.queryByTestId("other-run-note")).toBeNull();
   });
 
+  async function closeReport(server: Server, ended: MergeRun): Promise<void> {
+    server.current = undefined;
+    server.polled = ended;
+    const close = await screen.findByRole("button", { name: "Close" }, { timeout: 3000 });
+    // The search that follows answers with a new result, which starts with no selection of its own.
+    server.candidates["anchor-a"] = result("anchor-a", ["c0", "c1", "c2"].filter((id) => !ended.merged.some((item) => item.id === id)));
+    fireEvent.click(close);
+    await waitFor(() => expect(screen.getByTestId("candidate-count").textContent).toBe(`${server.candidates["anchor-a"].candidates.length} candidates`));
+  }
+
+  async function showProgress(server: Server, running: MergeRun): Promise<void> {
+    server.current = running;
+    server.polled = running;
+    await comeBack();
+    fireEvent.click(screen.getByRole("button", { name: "Show progress" }));
+  }
+
+  it("keeps the selection after a run into another person", async () => {
+    const server = opened();
+    await select(server);
+    await showProgress(server, run("anchor-x", "running", ["p1"]));
+    await closeReport(server, run("anchor-x", "done", ["p1"]));
+    expect(screen.getByTestId("selected-count").textContent).toBe("2 selected");
+    expect(button().disabled).toBe(false);
+  });
+
+  it("drops only the merged ids after a run started elsewhere into the open person", async () => {
+    const server = opened();
+    await select(server);
+    await showProgress(server, run("anchor-a", "running", ["c0"]));
+    await closeReport(server, run("anchor-a", "done", ["c0"]));
+    expect(screen.getByTestId("selected-count").textContent).toBe("1 selected");
+  });
+
+  it("keeps the confirmation's selection after a run into another person that a 409 showed", async () => {
+    const server = opened();
+    await select(server);
+    press("m");
+    const send = await screen.findByRole("button", { name: "Merge 2 people" });
+    await waitFor(() => expect((send as HTMLButtonElement).disabled).toBe(false));
+    server.current = run("anchor-x", "running", ["p1"]);
+    server.polled = server.current;
+    fireEvent.click(send);
+    fireEvent.click(await screen.findByRole("button", { name: "Show the running merge" }));
+    await closeReport(server, run("anchor-x", "done", ["p1"]));
+    expect(screen.getByTestId("selected-count").textContent).toBe("2 selected");
+  });
+
   it("says why the run cannot be seen to end, and only while one is named", async () => {
     const server = opened();
     await select(server);

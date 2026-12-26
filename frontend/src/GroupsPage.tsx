@@ -114,8 +114,8 @@ function Groups({ status, refresh, memory, change }: GroupsProps) {
       change((previous) => ({ ...previous, version: previous.version + 1 }));
     });
   };
-  const onFinished = (run: MergeRun) => {
-    setOpen(null);
+  const onFinished = (run: MergeRun, changed: boolean) => {
+    if (changed) setOpen(null);
     change((previous) => ({ ...previous, banner: run }));
     if (run.mode === "live") reread();
   };

@@ -537,6 +537,40 @@ describe("Merge, Merge and name, Merge and hide", () => {
     expect(screen.queryByTestId("other-run-note")).toBeNull();
   });
 
+  async function endedElsewhere(patch: Partial<MergeRun>): Promise<void> {
+    const served = server();
+    await openLarge(served);
+    fireEvent.change(nameField(), { target: { value: "Ann" } });
+    fireEvent.click(document.querySelector("[data-candidate-id=small]")!);
+    expect(selectedText()).toBe("1 of 2 other people selected");
+    const running = mergeRun({ ...patch, state: "running", outcome: null, finished_at: null });
+    served.current = running;
+    served.polled = running;
+    await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+    fireEvent.click(screen.getByRole("button", { name: "Show progress" }));
+    served.current = undefined;
+    served.polled = mergeRun(patch);
+    fireEvent.click(await screen.findByRole("button", { name: "Close" }, { timeout: 3000 }));
+  }
+
+  it("keeps the group open, with its typed name, after a run that left its people alone", async () => {
+    await endedElsewhere({ anchor_id: "solo", merged: [{ id: "twin", kind: "person" }] });
+    expect(screen.getByTestId("group-view")).toBeTruthy();
+    expect((nameField() as HTMLInputElement).value).toBe("Ann");
+    expect(selectedText()).toBe("1 of 2 other people selected");
+    expect(mergeButton().disabled).toBe(false);
+  });
+
+  it.each([
+    ["into its target", { merged: [{ id: "twin", kind: "person" as const }] }],
+    ["into another of its people", { anchor_id: "mid", merged: [{ id: "twin", kind: "person" as const }] }],
+    ["that merged one of its people away", { anchor_id: "solo", merged: [{ id: "mid", kind: "person" as const }] }],
+  ])("closes the group after a run %s", async (_, patch) => {
+    await endedElsewhere(patch);
+    expect(screen.queryByTestId("group-view")).toBeNull();
+    expect(screen.getByTestId("merge-banner")).toBeTruthy();
+  });
+
   it("holds every action off while a merge confirmation is open", async () => {
     await openLarge(server());
     fireEvent.click(mergeButton());

@@ -8,7 +8,7 @@ import Lightbox from "./Lightbox";
 import { applyRange, buildRows, columnsFor, moveFocus, sortCandidates, stretchedSize, toggled, type MoveKey } from "./logic";
 import MergeDialog, { otherRunText, type ConfirmInfo } from "./MergeDialog";
 import OtherRunNote from "./OtherRunNote";
-import { changeBlock, formatCount, mergeMode, plural, type AnchorChange } from "./merge";
+import { changeBlock, formatCount, mergeMode, plural, pruneMerged, type AnchorChange } from "./merge";
 import { buttonClass } from "./Modal";
 import { readNow, useRunWatch } from "./runWatch";
 import type { Candidate, MergeRun, PersonGroup, Status } from "./types";
@@ -39,7 +39,8 @@ interface Props {
   status: Status | null;
   externalUrl: string | null;
   onBack: () => void;
-  onFinished: (run: MergeRun) => void;
+  // `changed` says the run merged into one of this group's people or merged one of them away.
+  onFinished: (run: MergeRun, changed: boolean) => void;
   onUndone: () => void;
 }
 
@@ -235,7 +236,9 @@ export default function GroupView({ group, cap, status, externalUrl, onBack, onF
 
   const closeDialog = (finished: MergeRun | null) => {
     setDialog(null);
-    if (finished !== null) onFinished(finished);
+    if (finished === null) return;
+    const members = new Set([target.id, ...candidates.map((candidate) => candidate.id)]);
+    onFinished(finished, members.has(finished.anchor_id) || pruneMerged(members, finished).size < members.size);
   };
 
   const confirmInfo: ConfirmInfo | null =
