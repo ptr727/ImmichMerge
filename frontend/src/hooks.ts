@@ -517,7 +517,7 @@ export function useCurrentRunPolling(active: boolean, onCurrent: (run: ActiveRun
 // Calls the handler on each hashchange or popstate.
 // Calling pushState fires no event, and a Back or Forward may fire only popstate.
 export function useLocationChange(handler: () => void): void {
-  useEffect(() => {
+  useLayoutEffect(() => {
     window.addEventListener("hashchange", handler);
     window.addEventListener("popstate", handler);
     return () => {
