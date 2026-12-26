@@ -1,5 +1,7 @@
 """`GET /api/export`, over HTTP against the stub."""
 
+import json
+import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -166,7 +168,7 @@ def test_each_stored_answer_brings_the_people_faces_and_photos_it_names(library:
     )
     assert document["confirmed"] == [{"person_id": confirmed, "face_id": library.faces_of[confirmed][0]}]
     assert document["dismissed_turns"] == [
-        {"asset_id": DISMISSED, "answer": "unclear", "turn": 90, "edits_fingerprint": "seen"}
+        {"asset_id": DISMISSED, "answer": "unclear", "proposed_turn": 90, "edits_fingerprint": "seen"}
     ]
     assert document["accepted_turns"] == [{"asset_id": ACCEPTED, "turn": 90, "edits_fingerprint": "print"}]
     assert document["duplicates"] == [{"first": FIRST, "second": SECOND, "answer": "same"}]
@@ -177,19 +179,28 @@ def test_each_stored_answer_brings_the_people_faces_and_photos_it_names(library:
 
 def test_the_record_alone_brings_its_people_and_the_subjects_of_its_photo_decisions(library: Library) -> None:
     user = library.user
-    anchor, target, candidate, face_candidate = library.unnamed[:4]
+    anchor, target, candidate, owner = library.unnamed[:4]
+    face = library.faces_of[owner][0]
     state.add_dismissal(user, anchor, "person", candidate)
     state.clear_dismissal(user, anchor, "person", candidate)
-    move = Decision("person", "move", {**state.pair_detail(anchor, "face", face_candidate), "target_id": target})
+    loose = library.loose[0]
+    state.add_dismissal(user, anchor, "face", loose)
+    state.clear_dismissal(user, anchor, "face", loose)
+    taken_in = {**state.pair_detail(anchor, "face", "no-such-face"), "candidate_asset_id": BARE}
+    move = Decision("person", "move", {**state.pair_detail(anchor, "face", face), "target_id": target})
     with closing(state.open_state(user.config_dir)) as conn, conn:
-        state.record_decisions(conn, user.owner_id, [move])
+        state.record_decisions(conn, user.owner_id, [move, Decision("person", "merge", taken_in)])
     state.flag_suspect(user, TURNED, "flag")
     state.set_suspect_status(user, [TURNED], "dismissed", set(), {}, NO_MARK)
     state.set_suspect_status(user, [TURNED], "pending", set(), {}, NO_MARK)
 
     document = library.export()
 
-    assert people_ids(document) == {*library.named, anchor, target, candidate}
+    faces = by_id(document["faces"], "face_id")
+    assert people_ids(document) == {*library.named, anchor, target, candidate, owner}
+    assert faces[face]["person_id"] == owner
+    assert faces[loose]["person_id"] is None
+    assert BARE in by_id(document["photos"], "asset_id")
     assert document["not_same"] == []
     assert document["dismissed_turns"] == []
     assert TURNED in by_id(document["photos"], "asset_id")
@@ -243,17 +254,76 @@ def test_a_dismissed_turn_answers_its_last_dismissal(library: Library) -> None:
     state.set_suspect_status(library.user, [DISMISSED], "pending", set(), {}, NO_MARK)
     dismiss(library.user, DISMISSED, "upright", "after")
     assert library.export()["dismissed_turns"] == [
-        {"asset_id": DISMISSED, "answer": "upright", "turn": 90, "edits_fingerprint": "after"}
+        {"asset_id": DISMISSED, "answer": "upright", "proposed_turn": 90, "edits_fingerprint": "after"}
     ]
 
 
-def test_a_dismissed_turn_from_before_the_record_answers_nulls(library: Library) -> None:
-    queue(library.user, OLD)
-    with closing(state.open_state(library.user.config_dir)) as conn, conn:
-        conn.execute("UPDATE orientation_suspects SET status = 'dismissed' WHERE asset_id = ?", (OLD,))
+@pytest.mark.parametrize(
+    ("proposed_for", "answered"), [("seen", 90), ("other", None), (None, 90)], ids=["same", "differs", "unknown"]
+)
+def test_a_proposed_turn_is_left_out_where_it_was_proposed_for_other_edits(
+    library: Library, proposed_for: str | None, answered: int | None
+) -> None:
+    proposal = Proposal(DISMISSED, "clip", None, 90, 0.9, proposed_for)
+    state.add_suspects(library.user, [proposal], set(), NO_MARK)
+    dismiss(library.user, DISMISSED, "upright", "seen")
     assert library.export()["dismissed_turns"] == [
-        {"asset_id": OLD, "answer": None, "turn": None, "edits_fingerprint": None}
+        {"asset_id": DISMISSED, "answer": "upright", "proposed_turn": answered, "edits_fingerprint": "seen"}
     ]
+
+
+def test_the_rows_the_migrations_took_in_are_exported_with_what_they_name(library: Library) -> None:
+    anchor, candidate, stored = library.unnamed[:3]
+    face = library.faces_of[library.unnamed[3]][0]
+    loose = library.loose[0]
+    old = library.user.config_dir / "state.db"
+    old.unlink(missing_ok=True)
+    old.parent.mkdir(parents=True, exist_ok=True)
+    before = next(number for number, script in enumerate(state.MIGRATIONS) if "CREATE TABLE decisions" in script)
+    payload = {"people": [{"id": candidate}], "faces": [{"id": face, "asset_id": BARE}]}
+    with closing(sqlite3.connect(old)) as conn:
+        conn.execute("CREATE TABLE schema_version (version INTEGER NOT NULL)")
+        for version, script in enumerate(state.MIGRATIONS[:before], start=1):
+            conn.executescript(f"BEGIN;{script}INSERT INTO schema_version (version) VALUES ({version});COMMIT;")
+        with conn:
+            conn.execute(
+                "INSERT INTO orientation_suspects "
+                "(asset_id, source, proposed_turn, confidence, status, created_at, updated_at, proposal_fingerprint) "
+                "VALUES (?, 'clip', 90, 0.9, 'dismissed', 't1', 't2', 'print')",
+                (DISMISSED,),
+            )
+            conn.execute(
+                "INSERT INTO merge_journal (created_at, anchor_person_id, payload_json, mode, kind) "
+                "VALUES ('t3', ?, ?, 'live', 'merge')",
+                (anchor, json.dumps(payload)),
+            )
+            conn.execute(
+                "INSERT INTO dismissals (created_at, anchor_person_id, candidate_kind, candidate_id) "
+                "VALUES ('t4', ?, 'face', ?)",
+                (stored, loose),
+            )
+            conn.execute(
+                "INSERT INTO duplicate_answers (first, second, answer, answered_at, source, clip_score, "
+                "first_width, first_height, second_width, second_height, verdicts_json, engine_key) "
+                "VALUES (?, ?, 'same', 't5', 'clip', 0.99, 4, 3, 4, 3, '{}', 'engine')",
+                (FIRST, SECOND),
+            )
+
+    document = library.export()
+
+    assert [(each["kind"], each["action"]) for each in document["decisions"]] == [
+        ("turn", "dismiss"),
+        ("person", "merge"),
+        ("person", "merge"),
+        ("person", "not_same"),
+        ("duplicate", "same"),
+    ]
+    assert document["dismissed_turns"] == [
+        {"asset_id": DISMISSED, "answer": None, "proposed_turn": 90, "edits_fingerprint": None}
+    ]
+    assert people_ids(document) == {*library.named, anchor, candidate, stored, library.unnamed[3]}
+    assert {face, loose} <= set(by_id(document["faces"], "face_id"))
+    assert {DISMISSED, BARE, FIRST, SECOND} <= set(by_id(document["photos"], "asset_id"))
 
 
 def test_every_record_is_exported_however_many_pages_the_record_is(library: Library) -> None:

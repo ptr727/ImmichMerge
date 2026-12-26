@@ -1563,7 +1563,7 @@
                 "type": "object"
             },
             "ExportDismissedTurn": {
-                "description": "A photo dismissed from the Orientation tab's queue, with what its dismissal's record holds.",
+                "description": "A photo dismissed from the Orientation tab's queue, from its last dismissal's record.\n\n`proposed_turn` is the turn the detector proposed and the dismissal rejected.\nIt is null where it is known to have been proposed for other edits than `edits_fingerprint` names.",
                 "properties": {
                     "answer": {
                         "anyOf": [
@@ -1595,7 +1595,7 @@
                         ],
                         "title": "Edits Fingerprint"
                     },
-                    "turn": {
+                    "proposed_turn": {
                         "anyOf": [
                             {
                                 "$ref": "#/components/schemas/Turn"
@@ -1609,7 +1609,7 @@
                 "required": [
                     "asset_id",
                     "answer",
-                    "turn",
+                    "proposed_turn",
                     "edits_fingerprint"
                 ],
                 "title": "ExportDismissedTurn",

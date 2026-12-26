@@ -54,6 +54,10 @@ def export_json(user: UserState, workbench: Workbench, reads: SuspectReads) -> s
             person_ids.update(each for each in (detail.get("anchor_id"), detail.get("target_id")) if each)
             if detail.get("candidate_kind") == "person":
                 person_ids.add(detail["candidate_id"])
+            elif detail.get("candidate_kind") == "face":
+                face_ids.add(detail["candidate_id"])
+                if detail.get("candidate_asset_id"):
+                    asset_ids.add(detail["candidate_asset_id"])
         elif kind == "turn":
             asset_ids.add(detail["asset_id"])
             if record["action"] == "dismiss":
@@ -73,12 +77,14 @@ def export_json(user: UserState, workbench: Workbench, reads: SuspectReads) -> s
     for asset_id in dismissed:
         detail = last_dismissal.get(asset_id, {})
         proposed: dict[str, Any] = detail.get("proposed") or {}
+        fingerprint = detail.get("edits_fingerprint")
+        stale = fingerprint and proposed.get("edits_fingerprint") not in (None, fingerprint)
         dismissed_turns.append(
             {
                 "asset_id": asset_id,
                 "answer": detail.get("answer"),
-                "turn": proposed.get("turn"),
-                "edits_fingerprint": detail.get("edits_fingerprint"),
+                "proposed_turn": None if stale else proposed.get("turn"),
+                "edits_fingerprint": fingerprint,
             }
         )
     document = {

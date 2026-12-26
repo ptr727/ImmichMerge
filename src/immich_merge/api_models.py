@@ -1050,11 +1050,15 @@ class ExportConfirmed(TypedDict):
 
 
 class ExportDismissedTurn(TypedDict):
-    """A photo dismissed from the Orientation tab's queue, with what its dismissal's record holds."""
+    """A photo dismissed from the Orientation tab's queue, from its last dismissal's record.
+
+    `proposed_turn` is the turn the detector proposed and the dismissal rejected.
+    It is null where it is known to have been proposed for other edits than `edits_fingerprint` names.
+    """
 
     asset_id: str
     answer: Literal["upright", "unclear"] | None
-    turn: Turn | None
+    proposed_turn: Turn | None
     edits_fingerprint: str | None
 
 

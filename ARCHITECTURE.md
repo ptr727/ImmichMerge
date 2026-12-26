@@ -622,38 +622,45 @@ Verdicts that are not JSON are kept as their text.
 `GET /api/export` answers one user's stored answers and decision record as one JSON document, with the photos, people, and faces they name.
 It changes nothing, and nothing reads the file back yet.
 It is the attachment `immichmerge-export.json`, sent with `Cache-Control: no-store`.
-It holds the names of people and where their faces are, which the decision record alone does not, so it is private.
+It holds the names of people beside where their faces are, so it is private.
 `format` is 1, `exported_at` is when it was made, and `app_version` is the tool's version.
 
 | List | What it holds |
 | --- | --- |
-| `photos` | `{asset_id, sha1, exif_orientation, original_width, original_height, edits}` for every edited photo, and for every photo that `faces`, `dismissed_turns`, `accepted_turns`, `duplicates`, or a `turn` or `duplicate` record is about. `edits` is the photo's edit list now, in Immich's order, and empty for none. The other fields are those of the decision record |
-| `people` | `{person_id, name, is_hidden}` for every named person, and for each unnamed one that an answer or a `person` record names |
-| `faces` | `{face_id, asset_id, person_id, box, image_width, image_height, box_edited}` for every face of those people, and for each face that `not_same` or `confirmed` names. `person_id` is null for a loose face |
+| `photos` | `{asset_id, sha1, exif_orientation, original_width, original_height, edits}` for every edited photo outside the trash. Also for every photo that `faces`, `dismissed_turns`, `accepted_turns`, or `duplicates` is about. Also for the subject of every `turn` or `duplicate` record. Also for every `candidate_asset_id` of a `person` record. `edits` is the photo's edit list now, in Immich's order, and empty for none. The other fields are those of the decision record |
+| `people` | `{person_id, name, is_hidden}` for every named person, and each unnamed one that an answer or a `person` record names, or that a face they name is on |
+| `faces` | `{face_id, asset_id, person_id, box, image_width, image_height, box_edited}` for every face of those people, and for each face that `not_same`, `confirmed`, or a `person` record names. `person_id` is null for a loose face |
 | `not_same` | `{anchor_id, kind, id}` for every stored dismissal |
 | `confirmed` | `{person_id, face_id}` for every stored confirmation |
-| `dismissed_turns` | `{asset_id, answer, turn, edits_fingerprint}` for every dismissed suspect. The last three come from the photo's last `dismiss` record, and each is null where that record lacks it |
+| `dismissed_turns` | `{asset_id, answer, proposed_turn, edits_fingerprint}` for every dismissed suspect. The last three come from the photo's last `dismiss` record, and each is null where that record lacks it |
 | `accepted_turns` | `{asset_id, turn, edits_fingerprint}` for every accepted turn not yet applied |
 | `duplicates` | `{first, second, answer}` for every answered pair |
-| `decisions` | Every row that `GET /api/decisions` answers |
+| `decisions` | Every row that `GET /api/decisions` answers, over all its pages |
 
 The lists but `decisions` are the current state, and `decisions` is the record.
 The stored answers are read before the record.
-Each answer is written in one transaction with its record, so an answer in the file has its record there too, where it has one.
+Each answer is written in one transaction with its record, so an answer in the file has its record there too.
+
+`proposed_turn` is the turn the detector proposed and the dismissal rejected, and not an answer as the `turn` of `accepted_turns` is.
+It is also null where the record's `edits_fingerprint` and its proposal's are both known and differ, since that turn was never proposed for those edits.
 
 The `person` records name a person by `anchor_id`, by `target_id`, or by `candidate_id` where `candidate_kind` is `person`.
+They name a face by `candidate_id` where `candidate_kind` is `face`.
+An id found only inside a record's `proposed` may have no row in the file.
 An unnamed person is listed to identify it, and being listed is no answer that its faces are right.
-Where a face that an answer names is on a person nothing else names, that person is listed too, with all its faces.
+An answer or a `person` record can name a face on a person nothing else names.
+That person is listed too, with all its faces.
 So every `person_id` in `faces` is in `people`.
 
 `box` is as Immich stores it, in a picture of `image_width` by `image_height`.
 `box_edited` is true for a box in the edited preview's space, as `GET /api/assets/{id}/faces` answers it (Images).
 The ids are the source library's, and are only labels inside the file.
-A replay of the file never looks one up in the library it is replayed against.
+A replay of the file must never look one up in the library it is replayed against.
 
 The export has limits.
 
 - It holds only the faces that Immich counts on its own pages and that have an embedding, so none of an archived or trashed photo.
+- An edited photo in the trash is listed only where something else in the file is about it.
 - A photo of an external library has no SHA-1.
 - A person, face, or photo that Immich no longer has is left out, while the answer that names it stays.
 

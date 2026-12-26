@@ -640,7 +640,8 @@ Treat an export as private, since it says which photos your library holds.
 ### Export Your Answers
 
 `GET /api/export` answers your stored answers and the whole decision record as one JSON file.
-It also holds the photos, people, and faces that they are about, every named person with their faces, and every edited photo.
+It also holds the photos, people, and faces that they are about.
+Every named person with their faces is in it, and every edited photo outside the trash.
 This command saves it to `immichmerge-export.json`, once the faces are loaded.
 
 ```shell

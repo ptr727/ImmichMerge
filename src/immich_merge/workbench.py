@@ -182,7 +182,7 @@ class ExportFace:
 
 @dataclass(frozen=True)
 class ExportView:
-    """The people and faces an export holds, and every edited asset, as of one re-read of assignments."""
+    """The people and faces an export holds, and the store's edited assets, as of one re-read of assignments."""
 
     people: tuple[PersonRecord, ...]
     faces: list[ExportFace]
