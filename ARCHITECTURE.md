@@ -2107,8 +2107,8 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
    It does so even when the run had another anchor.
    After a live run it also removes merged ids from the selection, which keeps failed and not-attempted ids selected.
    A dry run moved nothing, so it keeps the whole selection.
-   A report opened from the banner or from the Status page's history changes nothing when it closes.
    A banner above the grid then states the result ("Merged 37 people and 12 faces into the anchor", "Simulated: ...", or "Merge stopped: 50 of 120 people merged"), with "View report" and a dismiss button.
+   A report opened from the banner or from the Status page's history changes nothing when it closes.
    A completed or simulated result names the anchor the run recorded, even when a reattached run ends while another anchor is open.
    A partial, failed, stopped, or interrupted outcome uses the attention style, and the banner stays until it is dismissed or the anchor changes.
    The Status page lists the ten newest runs, merges, face moves, and the undos of both together.
