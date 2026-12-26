@@ -583,6 +583,10 @@ class UserState:
         return self if owner == UNCLAIMED else UserState(self.config_dir, owner)
 
 
+class NewerStateError(Exception):
+    """A state.db that a newer version of the tool has migrated past the migrations this one knows."""
+
+
 def _schema_version(conn: sqlite3.Connection) -> int:
     """The newest migration applied, 0 for a new file. It takes no write lock."""
     if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'schema_version'").fetchone() is None:
@@ -613,6 +617,21 @@ def open_state(config_dir: Path) -> sqlite3.Connection:
         conn.close()
         raise
     return conn
+
+
+def prepare_state(config_dir: Path) -> None:
+    """Migrate state.db for this run, or raise NewerStateError and leave the file as it is.
+
+    A newer schema can drop what this version writes without an error, so the server does not start on one.
+    """
+    with closing(open_state(config_dir)) as conn:
+        found = _schema_version(conn)
+    if found > len(MIGRATIONS):
+        raise NewerStateError(
+            f"{config_dir / 'state.db'} is at schema version {found}, written by a newer version of the tool, and "
+            f"version {get_version()} reads up to {len(MIGRATIONS)}. Use a newer image, or restore the copy of "
+            "state.db made before the upgrade."
+        )
 
 
 def now() -> str:

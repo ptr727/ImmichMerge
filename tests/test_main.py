@@ -1,11 +1,13 @@
 import os
 import select
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
 import types
 import urllib.request
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +17,7 @@ from support import default_signals, free_port, isolated_environment
 
 from immich_merge import __main__ as entry
 from immich_merge.__main__ import build_parser, main
+from immich_merge.state import MIGRATIONS, open_state
 
 
 def test_help_names_program(capsys: pytest.CaptureFixture[str]) -> None:
@@ -43,6 +46,39 @@ def test_main_runs_server(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> No
     assert main([]) == 0
     assert calls[0]["port"] == 9999
     assert (tmp_path / "config" / "state.db").exists()
+
+
+def test_main_refuses_a_state_db_from_a_newer_version(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    newer = len(MIGRATIONS) + 1
+    database = tmp_path / "config" / "state.db"
+    with closing(open_state(database.parent)) as conn, conn:
+        conn.execute("INSERT INTO schema_version (version) VALUES (?)", (newer,))
+    before = database.read_bytes()
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(os, "environ", isolated_environment(os.environ, tmp_path))
+    monkeypatch.setenv("IMMICHMERGE_VERSION", "1.2.3")
+    monkeypatch.setattr(entry, "serve", lambda _app, **kwargs: calls.append(kwargs))  # pyright: ignore[reportUnknownLambdaType]
+    assert main([]) == 1
+    assert calls == []
+    assert database.read_bytes() == before
+    message = capsys.readouterr().err
+    assert message.startswith(f"immich_merge: {database} is at schema version {newer}, ")
+    assert f"version 1.2.3 reads up to {len(MIGRATIONS)}." in message
+    assert "Use a newer image, or restore" in message
+
+
+def test_main_upgrades_a_state_db_from_an_older_version(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    config = tmp_path / "config"
+    monkeypatch.setattr("immich_merge.state.MIGRATIONS", MIGRATIONS[:-1])
+    open_state(config).close()
+    monkeypatch.setattr("immich_merge.state.MIGRATIONS", MIGRATIONS)
+    monkeypatch.setattr(os, "environ", isolated_environment(os.environ, tmp_path))
+    monkeypatch.setattr(entry, "serve", lambda _app, **_kwargs: None)  # pyright: ignore[reportUnknownLambdaType]
+    assert main([]) == 0
+    with closing(sqlite3.connect(config / "state.db")) as conn:
+        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == len(MIGRATIONS)
 
 
 def test_interrupt_propagates_to_the_entry_point(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
