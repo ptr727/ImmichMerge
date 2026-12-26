@@ -4172,6 +4172,54 @@
                 "title": "RemovedTurns",
                 "type": "object"
             },
+            "ReplayFaceMatch": {
+                "description": "A face of the file, by its file id, and the faces here that are it.",
+                "properties": {
+                    "face_id": {
+                        "title": "Face Id",
+                        "type": "string"
+                    },
+                    "here": {
+                        "items": {
+                            "$ref": "#/components/schemas/ReplayHereFace"
+                        },
+                        "title": "Here",
+                        "type": "array"
+                    }
+                },
+                "required": [
+                    "face_id",
+                    "here"
+                ],
+                "title": "ReplayFaceMatch",
+                "type": "object"
+            },
+            "ReplayHereFace": {
+                "description": "A face here, and the person it is on now, null for a loose one.",
+                "properties": {
+                    "face_id": {
+                        "title": "Face Id",
+                        "type": "string"
+                    },
+                    "person_id": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Person Id"
+                    }
+                },
+                "required": [
+                    "face_id",
+                    "person_id"
+                ],
+                "title": "ReplayHereFace",
+                "type": "object"
+            },
             "ReplayMatched": {
                 "description": "How many of the file's photos and faces were found here, and how many of its answered people have a person.",
                 "properties": {
@@ -4194,6 +4242,31 @@
                     "people"
                 ],
                 "title": "ReplayMatched",
+                "type": "object"
+            },
+            "ReplayMatches": {
+                "description": "What of the file was found here as what.",
+                "properties": {
+                    "faces": {
+                        "items": {
+                            "$ref": "#/components/schemas/ReplayFaceMatch"
+                        },
+                        "title": "Faces",
+                        "type": "array"
+                    },
+                    "photos": {
+                        "items": {
+                            "$ref": "#/components/schemas/ReplayPhotoMatch"
+                        },
+                        "title": "Photos",
+                        "type": "array"
+                    }
+                },
+                "required": [
+                    "photos",
+                    "faces"
+                ],
+                "title": "ReplayMatches",
                 "type": "object"
             },
             "ReplayPerson": {
@@ -4237,6 +4310,31 @@
                 "title": "ReplayPerson",
                 "type": "object"
             },
+            "ReplayPhotoMatch": {
+                "description": "The photos of the file and of this library that have one key, EXIF orientation, and original size.",
+                "properties": {
+                    "file": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "title": "File",
+                        "type": "array"
+                    },
+                    "here": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "title": "Here",
+                        "type": "array"
+                    }
+                },
+                "required": [
+                    "file",
+                    "here"
+                ],
+                "title": "ReplayPhotoMatch",
+                "type": "object"
+            },
             "ReplayPlan": {
                 "description": "The requests that move this library towards an export's answers, and what cannot.\n\nSend them in order and ask again until there are none. ARCHITECTURE.md section 5, Replay, holds the rules.",
                 "properties": {
@@ -4247,6 +4345,16 @@
                     },
                     "matched": {
                         "$ref": "#/components/schemas/ReplayMatched"
+                    },
+                    "matches": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/ReplayMatches"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
                     },
                     "people": {
                         "items": {
@@ -4280,6 +4388,7 @@
                     "waiting",
                     "matched",
                     "people",
+                    "matches",
                     "unmatched"
                 ],
                 "title": "ReplayPlan",
@@ -4321,6 +4430,11 @@
                             }
                         ],
                         "title": "Import Keys"
+                    },
+                    "matches": {
+                        "default": false,
+                        "title": "Matches",
+                        "type": "boolean"
                     }
                 },
                 "required": [
@@ -5975,7 +6089,7 @@
     },
     "info": {
         "title": "ImmichMerge",
-        "version": "9"
+        "version": "10"
     },
     "openapi": "3.1.0",
     "paths": {

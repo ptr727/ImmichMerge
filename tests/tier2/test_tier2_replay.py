@@ -1,15 +1,19 @@
 """The replay proof's second step: `scripts/replay.py` brings a library that never saw the first to its answers.
 
+Before that, `scripts/replay_score.py` grades the library's own proposals against those answers, and writes nothing.
+
 This library holds the same photos, with three files rewritten and one left out, and nobody in it is named.
 What the replay did is read from Immich's database and API, and the stored answers from the tool's `state.db`.
 A rewritten file has the same pixels, so each of its faces has to be detected where it was.
 It is skipped unless `scripts/tier2.py` names the folder of the first step, and writes `proved` there when it passes.
 """
 
+import csv
 import json
 import os
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +29,7 @@ from immich_merge.postgres_source import PostgresSource
 
 FOLDER = "IMMICHMERGE_TEST_REPLAY_PROOF"
 SCRIPT = HERE.parent.parent / "scripts" / "replay.py"
+SCORE_SCRIPT = SCRIPT.with_name("replay_score.py")
 SCRIPT_SECONDS = 600
 
 pytestmark = pytest.mark.skipif(not os.environ.get(FOLDER), reason=f"the replay proof sets {FOLDER}")
@@ -40,6 +45,70 @@ def replay(tool_client: httpx.Client, export: Path, report: Path, *extra: str) -
 
 def listed(report: Path) -> dict[tuple[str, str], list[list[str]]]:
     return {(each["kind"], each["reason"]): each["ids"] for each in json.loads(report.read_text(encoding="utf-8"))}
+
+
+def check_the_score(
+    tool_client: httpx.Client,
+    tier2: Tier2,
+    db: psycopg.Connection[Any],
+    folder: Path,
+    report: Path,
+) -> None:
+    """Grade the library as it is, and check what has to hold however Immich grouped its faces."""
+    export = json.loads((folder / "export.json").read_text(encoding="utf-8"))
+    chosen = json.loads((folder / "answers.json").read_text(encoding="utf-8"))
+    there = chosen["assets"]
+    keys = ("export_keys", "import_keys")
+    command = [sys.executable, str(SCORE_SCRIPT), "--url", str(tool_client.base_url), "--report", str(report)]
+    command += ["--export", str(folder / "export.json"), "--timeout", "120", "--cap", "1"]
+    command += ["--export-keys", str(folder / "export_keys.csv"), "--import-keys", str(folder / "import_keys.csv")]
+    ended = subprocess.run(command, capture_output=True, text=True, timeout=SCRIPT_SECONDS, check=False)
+    print(ended.stdout, ended.stderr)
+    assert ended.returncode == 0
+    score = json.loads(report.read_text(encoding="utf-8"))
+    people, turns = score["people"], score["turns"]
+    for section, rows in ((people, people["candidates"]), (turns, turns["photos"])):
+        assert section["counts"] == {name: Counter(row["outcome"] for row in rows)[name] for name in section["counts"]}
+
+    assert sorted((row["asset_id"], row["answer"], row["outcome"]) for row in turns["photos"]) == sorted(
+        (there[key], turn, "missed") for key, turn in chosen["turned"].items()
+    )
+
+    body: dict[str, Any] = {"export": export, "matches": True}
+    body |= {name: dict(csv.reader((folder / f"{name}.csv").read_text("utf-8").splitlines())) for name in keys}
+    plan = call(tool_client, "POST", "/api/replay/plan", json=body)
+    here = faces(db, tier2.owner_id)
+    found = {each["face_id"]: [face["face_id"] for face in each["here"]] for each in plan["matches"]["faces"]}
+    for person in plan["people"]:
+        person_id, target = person["person_id"], person["target_id"]
+        if target is None:
+            continue
+        away = {
+            face["face_id"]
+            for face in export["faces"]
+            if face["person_id"] == person_id
+            and any(here[each].person_id != target for each in found.get(face["face_id"], []))
+        }
+        shown = {face for row in people["candidates"] if row["person_id"] == person_id for face in row["faces"]}
+        assert away <= shown | set(people["never_proposed"]), person_id
+
+    key_of = {asset_id: key for key, asset_id in there.items()}
+    on_photo = Counter(face.asset_id for face in here.values())
+    label_of: dict[str, str] = {}
+    for face in export["faces"]:
+        key = key_of[face["asset_id"]]
+        if key in tier2.portraits and key != chosen["missing"] and on_photo[tier2.assets[key]] == 1:
+            label_of[face["face_id"]] = tier2.portraits[key]
+    named = {each["name"]: label for label, each in tier2.identities.items()}
+    identity = {each["person_id"]: named[each["name"]] for each in export["people"] if each["name"]}
+    for row in people["candidates"]:
+        if (label := identity.get(row["person_id"])) is None:
+            continue
+        labels = {label_of[face] for face in row["faces"] if face in label_of}
+        if row["outcome"] == "right":
+            assert labels <= {label}, row
+        elif row["outcome"] == "wrong":
+            assert label not in labels, row
 
 
 def names(tier2: Tier2) -> set[str]:
@@ -67,6 +136,11 @@ def test_the_script_brings_a_second_library_to_the_answers_of_the_first(
     user = state.UserState(tmp_path / "config", tier2.owner_id)
     before = faces(db, tier2.owner_id)
     assert not names(tier2) and not edited(db)
+
+    check_the_score(tool, tier2, db, folder, tmp_path / "score.json")
+    assert state.list_decisions(user, 0, -1)[0] == []
+    assert not state.suspects(user) and not state.all_dismissals(user)
+    assert faces(db, tier2.owner_id) == before and not names(tier2) and not edited(db)
 
     assert replay(tool, export_file, report).returncode == 0
     unmatched_files = sorted([there[key]] for key in [*chosen["rewritten"], chosen["missing"]])

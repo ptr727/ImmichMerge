@@ -3,7 +3,7 @@
 import random
 import sqlite3
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -341,13 +341,23 @@ Faces = Mapping[str, tuple[str, str | None, int]]
 
 
 def world(
-    tmp_path: Path, people: Mapping[str, str | None], faces: Faces, photos: Sequence[str] = ()
+    tmp_path: Path,
+    people: Mapping[str, str | None],
+    faces: Faces,
+    photos: Sequence[str] = (),
+    far: Collection[str] | None = None,
 ) -> tuple[TestClient, StubImmich]:
-    """A library of those people and faces, every photo 1000 by 800."""
+    """A library of those people and faces, every photo 1000 by 800.
+
+    With `far`, every face is close to every other but those of `far`, which are close to none of the rest.
+    """
     labels = list(faces)
     names = sorted({photo for photo, _, _ in faces.values()} | set(photos))
     records = [AssetRecord(uid(f"here {name}"), datetime(2024, 1, 1)) for name in names]
     embeddings = np.random.default_rng(0).standard_normal((len(labels), 8), dtype=np.float32)
+    if far is not None:
+        sides = np.array([-1.0 if label in far else 1.0 for label in labels], dtype=np.float32)
+        embeddings = embeddings * 0.05 + sides[:, None]
     embeddings /= np.linalg.norm(embeddings, axis=1, keepdims=True)
     snapshot = FaceSnapshot(
         face_ids=[uid(f"here {label}") for label in labels],
@@ -828,6 +838,29 @@ def test_a_box_in_the_edited_space_is_mapped_back_before_it_is_compared(tmp_path
     assert plan["matched"]["faces"] == 1
     face["box_edited"] = False
     assert plan_of(client, export)["matched"]["faces"] == 0
+
+
+def test_a_plan_names_what_it_matched_only_where_it_is_asked_to(tmp_path: Path) -> None:
+    client, _ = world(tmp_path, {"Q": None}, {"f0": ("one", "Q", 0), "f1": ("two", None, 0)}, photos=["three"])
+    export = document(
+        {"first": ("Ann", False)},
+        {"a": ("one", "first", 0), "b": ("two", None, 0), "c": ("one", "first", 3)},
+        photos=["gone"],
+    )
+
+    assert plan_of(client, export)["matches"] is None
+    matches = ok(client, "POST", "/api/replay/plan", json={"export": export, "matches": True})["matches"]
+
+    assert matches == {
+        "photos": sorted(
+            [{"file": [name], "here": [uid(f"here {name}")]} for name in ("one", "two")],
+            key=lambda each: sha1(each["file"][0]),
+        ),
+        "faces": [
+            {"face_id": "a", "here": [{"face_id": uid("here f0"), "person_id": uid("here Q")}]},
+            {"face_id": "b", "here": [{"face_id": uid("here f1"), "person_id": None}]},
+        ],
+    }
 
 
 def test_a_plan_of_another_format_or_a_body_that_is_not_one_is_refused(tmp_path: Path) -> None:

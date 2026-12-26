@@ -18,7 +18,7 @@ from immich_merge.orientation import Source, Status
 from immich_merge.replay import Reason, Step, UnmatchedKind
 from immich_merge.workbench import State
 
-API_VERSION = 9
+API_VERSION = 10
 """The version of the supported API, raised by one whenever `openapi.json` changes in anything but its wording."""
 
 type Kind = Literal["person", "face"]
@@ -1144,6 +1144,34 @@ class ReplayPerson(TypedDict):
     extra: int
 
 
+class ReplayPhotoMatch(TypedDict):
+    """The photos of the file and of this library that have one key, EXIF orientation, and original size."""
+
+    file: list[str]
+    here: list[str]
+
+
+class ReplayHereFace(TypedDict):
+    """A face here, and the person it is on now, null for a loose one."""
+
+    face_id: str
+    person_id: str | None
+
+
+class ReplayFaceMatch(TypedDict):
+    """A face of the file, by its file id, and the faces here that are it."""
+
+    face_id: str
+    here: list[ReplayHereFace]
+
+
+class ReplayMatches(TypedDict):
+    """What of the file was found here as what."""
+
+    photos: list[ReplayPhotoMatch]
+    faces: list[ReplayFaceMatch]
+
+
 class ReplayUnmatched(TypedDict):
     """What of the file is not replayed for one reason, each item as the file's own ids.
 
@@ -1166,6 +1194,7 @@ class ReplayPlan(TypedDict):
     waiting: int
     matched: ReplayMatched
     people: list[ReplayPerson]
+    matches: ReplayMatches | None
     unmatched: list[ReplayUnmatched]
 
 
