@@ -321,6 +321,17 @@ class _StubSuspectSession:
                 if (asset := self._stub.assets.get(asset_id)) is not None and asset.owned
             }
 
+    def photos_by_sha1(self, sha1s: Sequence[str]) -> dict[str, Photo]:
+        self._stub.read_calls.append(("photos_by_sha1", list(sha1s)))
+        wanted = set(sha1s)
+        with self._stub.lock:
+            ids = [
+                asset_id
+                for asset_id, asset in self._stub.assets.items()
+                if asset.sha1 in wanted and asset.owned and not asset.trashed
+            ]
+        return self.photos(ids)
+
     def face_counts(self, asset_ids: Sequence[str]) -> dict[str, int]:
         self._stub.read_calls.append(("face_counts", list(asset_ids)))
         with self._stub.lock:

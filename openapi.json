@@ -4172,6 +4172,257 @@
                 "title": "RemovedTurns",
                 "type": "object"
             },
+            "ReplayMatched": {
+                "description": "How many of the file's photos and faces were found here, and how many of its answered people have a person.",
+                "properties": {
+                    "faces": {
+                        "title": "Faces",
+                        "type": "integer"
+                    },
+                    "people": {
+                        "title": "People",
+                        "type": "integer"
+                    },
+                    "photos": {
+                        "title": "Photos",
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "photos",
+                    "faces",
+                    "people"
+                ],
+                "title": "ReplayMatched",
+                "type": "object"
+            },
+            "ReplayPerson": {
+                "description": "One person of the file who is an answer, and the person here its faces belong on, if there is one.\n\n`faces` counts its faces in the file, `matched` those found here, and `extra` the other faces of `target_id`.",
+                "properties": {
+                    "extra": {
+                        "title": "Extra",
+                        "type": "integer"
+                    },
+                    "faces": {
+                        "title": "Faces",
+                        "type": "integer"
+                    },
+                    "matched": {
+                        "title": "Matched",
+                        "type": "integer"
+                    },
+                    "person_id": {
+                        "title": "Person Id",
+                        "type": "string"
+                    },
+                    "target_id": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Target Id"
+                    }
+                },
+                "required": [
+                    "person_id",
+                    "target_id",
+                    "faces",
+                    "matched",
+                    "extra"
+                ],
+                "title": "ReplayPerson",
+                "type": "object"
+            },
+            "ReplayPlan": {
+                "description": "The requests that move this library towards an export's answers, and what cannot.\n\nSend them in order and ask again until there are none. ARCHITECTURE.md section 5, Replay, holds the rules.",
+                "properties": {
+                    "format": {
+                        "const": 1,
+                        "title": "Format",
+                        "type": "integer"
+                    },
+                    "matched": {
+                        "$ref": "#/components/schemas/ReplayMatched"
+                    },
+                    "people": {
+                        "items": {
+                            "$ref": "#/components/schemas/ReplayPerson"
+                        },
+                        "title": "People",
+                        "type": "array"
+                    },
+                    "requests": {
+                        "items": {
+                            "$ref": "#/components/schemas/ReplayRequest"
+                        },
+                        "title": "Requests",
+                        "type": "array"
+                    },
+                    "unmatched": {
+                        "items": {
+                            "$ref": "#/components/schemas/ReplayUnmatched"
+                        },
+                        "title": "Unmatched",
+                        "type": "array"
+                    },
+                    "waiting": {
+                        "title": "Waiting",
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "format",
+                    "requests",
+                    "waiting",
+                    "matched",
+                    "people",
+                    "unmatched"
+                ],
+                "title": "ReplayPlan",
+                "type": "object"
+            },
+            "ReplayPlanBody": {
+                "additionalProperties": false,
+                "description": "An export of another library, with the table of each side that gives a file's SHA-1 a key, where there is one.",
+                "properties": {
+                    "export": {
+                        "additionalProperties": true,
+                        "title": "Export",
+                        "type": "object"
+                    },
+                    "export_keys": {
+                        "anyOf": [
+                            {
+                                "additionalProperties": {
+                                    "type": "string"
+                                },
+                                "type": "object"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Export Keys"
+                    },
+                    "import_keys": {
+                        "anyOf": [
+                            {
+                                "additionalProperties": {
+                                    "type": "string"
+                                },
+                                "type": "object"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Import Keys"
+                    }
+                },
+                "required": [
+                    "export"
+                ],
+                "title": "ReplayPlanBody",
+                "type": "object"
+            },
+            "ReplayRequest": {
+                "description": "A request to POST as `body` to `path`; `run` says it starts a run to wait for before the next request.",
+                "properties": {
+                    "body": {
+                        "additionalProperties": true,
+                        "title": "Body",
+                        "type": "object"
+                    },
+                    "path": {
+                        "title": "Path",
+                        "type": "string"
+                    },
+                    "run": {
+                        "title": "Run",
+                        "type": "boolean"
+                    },
+                    "step": {
+                        "enum": [
+                            "turns",
+                            "people",
+                            "answers"
+                        ],
+                        "title": "Step",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "step",
+                    "path",
+                    "body",
+                    "run"
+                ],
+                "title": "ReplayRequest",
+                "type": "object"
+            },
+            "ReplayUnmatched": {
+                "description": "What of the file is not replayed for one reason, each item as the file's own ids.\n\nA photo, face, or person is one id, a turn dismissal its photo's, and a pair both of its ids.",
+                "properties": {
+                    "ids": {
+                        "items": {
+                            "items": {
+                                "type": "string"
+                            },
+                            "type": "array"
+                        },
+                        "title": "Ids",
+                        "type": "array"
+                    },
+                    "kind": {
+                        "enum": [
+                            "photo",
+                            "face",
+                            "person",
+                            "not_same",
+                            "confirmed",
+                            "dismissed_turn",
+                            "duplicate"
+                        ],
+                        "title": "Kind",
+                        "type": "string"
+                    },
+                    "reason": {
+                        "enum": [
+                            "no_identity",
+                            "not_in_library",
+                            "photo_unmatched",
+                            "unplaceable_box",
+                            "no_face",
+                            "conflicting_people",
+                            "no_matched_face",
+                            "all_loose",
+                            "named_otherwise",
+                            "conflicting_edits",
+                            "conflicting_answers",
+                            "edits_differ",
+                            "cannot_turn",
+                            "dismissed_here",
+                            "answer_unknown",
+                            "no_target",
+                            "same_person",
+                            "not_supported"
+                        ],
+                        "title": "Reason",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "kind",
+                    "reason",
+                    "ids"
+                ],
+                "title": "ReplayUnmatched",
+                "type": "object"
+            },
             "RestoreStatus": {
                 "enum": [
                     "pending",
@@ -8944,6 +9195,64 @@
                     }
                 },
                 "summary": "Refresh"
+            }
+        },
+        "/api/replay/plan": {
+            "post": {
+                "operationId": "plan_replay_api_replay_plan_post",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ReplayPlanBody"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ReplayPlan"
+                                }
+                            }
+                        },
+                        "description": "Successful Response"
+                    },
+                    "422": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InvalidRequest"
+                                }
+                            }
+                        },
+                        "description": "Unprocessable Content"
+                    },
+                    "502": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        },
+                        "description": "Bad Gateway"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Unavailable"
+                                }
+                            }
+                        },
+                        "description": "Service Unavailable"
+                    }
+                },
+                "summary": "Plan Replay"
             }
         },
         "/api/settings": {

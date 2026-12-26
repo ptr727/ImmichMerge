@@ -36,6 +36,7 @@ from immich_merge.immich_schema import (
     DUPLICATE_IMAGES_SQL,
     ORIENTATION_ASSETS_SQL,
     ORIENTATION_NEWEST_SQL,
+    PHOTOS_BY_SHA1_SQL,
     PHOTOS_SQL,
     connect_read_only,
 )
@@ -180,6 +181,10 @@ class SuspectSession(Protocol):
         """What identifies each asset's original file."""
         ...
 
+    def photos_by_sha1(self, sha1s: Sequence[str]) -> dict[str, Photo]:
+        """The assets outside the trash whose original file has one of the SHA-1s, given in lowercase hex."""
+        ...
+
 
 class SuspectReads(Protocol):
     """Opens a session of owner-scoped reads; a failure to read raises `ReadFailedError`."""
@@ -266,6 +271,11 @@ class _PostgresSession:
 
     def photos(self, asset_ids: Sequence[str]) -> dict[str, Photo]:
         rows = self._conn.execute(PHOTOS_SQL, (self._owner, list(asset_ids))).fetchall()
+        return {str(row[0]): photo_identity(row[1], row[2], row[3], row[4]) for row in rows}
+
+    def photos_by_sha1(self, sha1s: Sequence[str]) -> dict[str, Photo]:
+        hashes = [bytes.fromhex(sha1) for sha1 in sha1s]
+        rows = self._conn.execute(PHOTOS_BY_SHA1_SQL, (self._owner, hashes)).fetchall()
         return {str(row[0]): photo_identity(row[1], row[2], row[3], row[4]) for row in rows}
 
 

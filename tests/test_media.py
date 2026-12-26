@@ -499,6 +499,27 @@ def test_a_box_maps_into_the_edited_space_as_immichs_transform_does(crop: CropRe
         assert all(abs(actual - wanted) <= 1 for actual, wanted in zip(mapped, expected, strict=True)), steps
 
 
+@pytest.mark.parametrize("crop", CROPS)
+def test_a_box_mapped_into_the_edited_space_maps_back_to_where_it_was(crop: CropRect | None) -> None:
+    original, box = (400, 300), (120, 60, 180, 120)
+    for steps in step_lists():
+        edit = AssetEdit(crop, steps, 0, 0, *original)
+        placed = media.edited_box(box, original, edit)
+        assert placed is not None
+        back = media.unedited_box(*placed, edit)
+        assert back == (box, original), steps
+        # The stored edited picture is a downscale of the edited one.
+        halved, size = tuple(each // 2 for each in placed[0]), (placed[1][0] // 2, placed[1][1] // 2)
+        small = media.unedited_box((halved[0], halved[1], halved[2], halved[3]), size, edit)
+        assert small is not None
+        assert all(abs(actual - wanted) <= 2 for actual, wanted in zip(small[0], box, strict=True)), steps
+
+
+def test_a_box_cannot_be_mapped_back_without_an_original_size_or_a_stored_one() -> None:
+    assert media.unedited_box((1, 1, 2, 2), (10, 10), AssetEdit(CropRect(1, 1, 5, 5), (), 5, 5)) is None
+    assert media.unedited_box((1, 1, 2, 2), (0, 10), AssetEdit.rotated(90, 10, 10)) is None
+
+
 def test_a_box_through_a_crop_a_quarter_turn_and_a_mirror_lands_where_worked_by_hand() -> None:
     edit = AssetEdit(
         CropRect(100, 50, 200, 100),

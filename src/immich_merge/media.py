@@ -137,6 +137,42 @@ def edited_box(box: Box, image_size: tuple[int, int], edit: AssetEdit) -> tuple[
     return mapped, (int(width), int(height))
 
 
+def unedited_box(
+    box: Box, image_size: tuple[int, int], edit: AssetEdit
+) -> tuple[tuple[float, float, float, float], tuple[int, int]] | None:
+    """The inverse of `edited_box`: a box in the edited space mapped back into the original image.
+
+    The box is scaled from its stored image size to the edited size.
+    Each rotate and mirror is undone in reverse, and the crop offset is added back.
+    Returns the box, not truncated, and the original size.
+    Returns None where the original size is unknown or the stored size is empty.
+    """
+    original_width, original_height = original_size(edit)
+    if original_width <= 0 or original_height <= 0 or image_size[0] <= 0 or image_size[1] <= 0:
+        return None
+    crop = edit.crop
+    width, height = (original_width, original_height) if crop is None else (crop.width, crop.height)
+    if compose_orientation(edit.steps)[0] % 2:
+        width, height = height, width
+    scale_x, scale_y = width / image_size[0], height / image_size[1]
+    xs, ys = [box[0] * scale_x, box[2] * scale_x], [box[1] * scale_y, box[3] * scale_y]
+    for step in reversed(edit.steps):
+        if step.action == "mirror":
+            if step.axis == "horizontal":
+                xs = [width - x for x in xs]
+            else:
+                ys = [height - y for y in ys]
+        elif step.angle == 90:
+            xs, ys, width, height = list(ys), [width - x for x in xs], height, width
+        elif step.angle == 180:
+            xs, ys = [width - x for x in xs], [height - y for y in ys]
+        elif step.angle == 270:
+            xs, ys, width, height = [height - y for y in ys], list(xs), height, width
+    if crop is not None:
+        xs, ys = [x + crop.x for x in xs], [y + crop.y for y in ys]
+    return (min(xs), min(ys), max(xs), max(ys)), (original_width, original_height)
+
+
 def view_box(
     box: Box, image_size: tuple[int, int], edit: AssetEdit | None, box_edited: bool
 ) -> tuple[Box | None, tuple[int, int]]:

@@ -32,6 +32,7 @@ from immich_merge.orientation import (
 from immich_merge.state import (
     EditChange,
     NewChange,
+    Photo,
     Proposal,
     Suspect,
     add_suspects,
@@ -542,6 +543,7 @@ def test_the_postgres_reads_scope_each_query_to_the_resolved_owner(monkeypatch: 
             immich_schema.ASSET_EDITS_SQL: [(A, "crop", {"x": 0}), (A, "rotate", {"angle": 90})],
             immich_schema.ASSET_FACE_COUNTS_SQL: [(A, 2)],
             immich_schema.ASSET_FACES_SQL: [(A, B, True), (A, C, None)],
+            immich_schema.PHOTOS_BY_SHA1_SQL: [(A, "ab" * 20, "6", 400, 300)],
         }
     )
     monkeypatch.setattr(orientation, "connect_read_only", lambda _url: conn)  # pyright: ignore[reportUnknownLambdaType]
@@ -562,7 +564,9 @@ def test_the_postgres_reads_scope_each_query_to_the_resolved_owner(monkeypatch: 
     with reads.open() as session:
         assert session.face_counts([A]) == {A: 2}
         assert session.faces([A]) == {A: [orientation.AssetFace(B, named=True), orientation.AssetFace(C)]}
+        assert session.photos_by_sha1(["ab" * 20]) == {A: Photo("ab" * 20, 6, 400, 300)}
     assert calls == [1, 1]
+    assert conn.executed[-1][1] == (OWNER, [bytes.fromhex("ab" * 20)])
     assert all(params[0] == OWNER for _sql, params in conn.executed)
 
 

@@ -650,7 +650,8 @@ curl -fsS -o immichmerge-export.json http://127.0.0.1:8080/api/export
 
 With [sign-in][sign-in] on, add `-H "x-api-key: $(cat admin_script_key)"`, where the file holds an admin's API key with `user.read`.
 **The file holds the names of people and where their faces are, so keep it private.**
-Nothing reads the file back yet.
+A script can send the file to `POST /api/replay/plan` of another library, which answers the requests that would repeat your answers there.
+Nothing sends them by itself yet.
 
 ## Using It From a Script
 

@@ -40,6 +40,7 @@ from immich_merge.orientation import (
     detection_running,
 )
 from immich_merge.orientation_schedule import ScanSchedule
+from immich_merge.replay import replay_plan
 from immich_merge.state import Photo, UserState
 from immich_merge.undo import UndoManager
 from immich_merge.workbench import NotReady, Workbench
@@ -179,6 +180,23 @@ class UserContext:
             raise HTTPException(status_code=503, detail=self._unconfigured_reason)
         try:
             return export_json(self.state.fixed(), self.workbench, self._orientation_reads)
+        except ReadFailedError as error:
+            raise HTTPException(status_code=502, detail=str(error)) from error
+
+    def replay_plan(
+        self,
+        export: Mapping[str, Any],
+        export_keys: Mapping[str, str] | None,
+        import_keys: Mapping[str, str] | None,
+    ) -> dict[str, Any]:
+        """The requests that replay an export here, with the 503 and 502 of `export`."""
+        self._require_store()
+        if self._orientation_reads is None:
+            raise HTTPException(status_code=503, detail=self._unconfigured_reason)
+        try:
+            return replay_plan(
+                self.state.fixed(), self.workbench, self._orientation_reads, export, export_keys, import_keys
+            )
         except ReadFailedError as error:
             raise HTTPException(status_code=502, detail=str(error)) from error
 

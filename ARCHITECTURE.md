@@ -297,6 +297,7 @@ One container, one process.
 | `config` | exists | Environment and secret files, `Settings` model, and `SettingsStore` with live reload |
 | `state` | exists | SQLite `state.db`: its schema-versioned migrations and every read and write of its rows. A user's rows are reached through a `UserState`, which names their owner |
 | `export` | exists | The export of one user's answers as one JSON document (Export) |
+| `replay` | exists | The plan of requests that brings this library towards another library's export (Replay) |
 | `key_owner` | exists | `KeyOwner`, the Immich user of the configured API key, looked up once per process and remembered in `state.db`. The face store, the Orientation tab's reads, the CLIP scan's reads, and the app's `UserState` share one |
 | `fingerprint` | exists | The stable hash a write's confirmation compares: the settings write's over the config read, and the Orientation tab's over an asset's edit list (section 14) |
 | `immich_schema` | exists | The only module containing SQL. Names every table and column read, checks on request that each exists, and reports counts. It also holds the face, count, assignment, people, and person-faces queries that `postgres_source` runs, all scoped to one owner. The Orientation tab's image, edit, and face count reads live there too, scoped the same way. The CLIP detector's `smart_search` count, training sample, model-check sample, and stage-1 reads live there as well (section 14). The schema check and `postgres_source` both read through the read-only session it opens. |
@@ -620,7 +621,7 @@ Verdicts that are not JSON are kept as their text.
 ### Export
 
 `GET /api/export` answers one user's stored answers and decision record as one JSON document, with the photos, people, and faces they name.
-It changes nothing, and nothing reads the file back yet.
+It changes nothing, and `POST /api/replay/plan` reads the file back (Replay).
 It is the attachment `immichmerge-export.json`, sent with `Cache-Control: no-store`.
 It holds the names of people beside where their faces are, so it is private.
 `format` is 1, `exported_at` is when it was made, and `app_version` is the tool's version.
@@ -628,7 +629,7 @@ It holds the names of people beside where their faces are, so it is private.
 | List | What it holds |
 | --- | --- |
 | `photos` | `{asset_id, sha1, exif_orientation, original_width, original_height, edits}` for every edited photo outside the trash. Also for every photo that `faces`, `dismissed_turns`, `accepted_turns`, or `duplicates` is about. Also for the subject of every `turn` or `duplicate` record. Also for every `candidate_asset_id` of a `person` record. `edits` is the photo's edit list now, in Immich's order, and empty for none. The other fields are those of the decision record |
-| `people` | `{person_id, name, is_hidden}` for every named person, and each unnamed one that an answer or a `person` record names, or that a face they name is on |
+| `people` | `{person_id, name, is_hidden, assembled}` for every named person, and each unnamed one that an answer or a `person` record names, or that a face they name is on |
 | `faces` | `{face_id, asset_id, person_id, box, image_width, image_height, box_edited}` for every face of those people, and for each face that `not_same`, `confirmed`, or a `person` record names. `person_id` is null for a loose face |
 | `not_same` | `{anchor_id, kind, id}` for every stored dismissal |
 | `confirmed` | `{person_id, face_id}` for every stored confirmation |
@@ -649,6 +650,10 @@ They name a face by `candidate_id` where `candidate_kind` is `face`.
 An id found only inside a record's `proposed`, or in the `not_landed` of an `ended` record, may have no row in the file.
 Such an id can still be in Immich, so a missing row does not say that it is gone.
 An unnamed person is listed to identify it, and being listed is no answer that its faces are right.
+`assembled` says that you put faces on the person with the tool.
+It is true where a live merge kept the person, unless an undo of that merge started.
+It is true too where a face that a live move sent is on the person now, unless an undo of that move started.
+A face that is still on the person the move took it from does not count.
 An answer or a `person` record can name a face on a person nothing else names.
 That person is listed too, with all its faces.
 So every `person_id` in `faces` is in `people`.
@@ -667,6 +672,104 @@ The export has limits.
   A missing row alone does not say that Immich no longer has it.
 
 It answers 503 until the face store is ready, and 502 where a read of Immich's database fails.
+
+### Replay
+
+`POST /api/replay/plan` takes the export of one library and answers the requests that bring another towards its answers.
+It reads only, and writes nothing to Immich or to `state.db`.
+The body is `{export, export_keys?, import_keys?}`, with `export` the document of `GET /api/export`.
+`export.format` must be 1, and `decisions` is not read and may be left out.
+The export is the tool's own document, so it is checked for its format and no further.
+No id of the file is looked up in this library.
+
+The caller sends the requests in order, to the existing routes, and waits for each run that a request with `run` true starts.
+Then it asks for a new plan, until a plan holds no request.
+A plan does not say what its requests leave behind, so whatever depends on them is left to the next plan.
+A script sends `ImmichMerge-Client: replay` with them.
+
+```json
+{"format": 1,
+ "requests": [{"step": "people", "path": "/api/merge", "body": {}, "run": true}],
+ "waiting": 0,
+ "matched": {"photos": 0, "faces": 0, "people": 0},
+ "people": [{"person_id": "", "target_id": null, "faces": 0, "matched": 0, "extra": 0}],
+ "unmatched": [{"kind": "face", "reason": "no_face", "ids": [[""]]}]}
+```
+
+`step` is `turns`, `people`, or `answers`, in that order.
+`waiting` counts the faces and answers put off to a later plan.
+`people` holds each answered person of the file, with the person here chosen for it.
+`faces` counts its faces in the file and `matched` those found here.
+`extra` counts the faces of the chosen person that are not among them, which stay where they are.
+`unmatched` holds one entry for each kind and reason, and each item of `ids` holds the file's ids of one thing.
+Every photo, face, person, and answer of the file is asked for, already so, waiting, or listed.
+
+**Photos.** A photo's key is its SHA-1, or what `export_keys` or `import_keys` gives for it.
+Each table maps the SHA-1 of one side to a key of the caller's choice, for a library whose files differ.
+Photos match where key, EXIF orientation, and original width and height are equal, and none of them is missing.
+Several photos of one side with the same four make one group.
+Only this key's photos outside the trash are found, and only by a SHA-1 of the file itself.
+
+**Faces.** Boxes are compared in the unedited picture, each side scaled to 0..1 of it.
+A box in the edited preview's space is mapped back through the photo's edits.
+In each pair of photos, faces are matched one to one, best overlap first, at an intersection over union of 0.5 or more.
+A face here that two faces of the file claim for two people is used for neither.
+
+**Turns.** The wanted edits of a photo are the file's, with an accepted turn applied where its fingerprint matches them.
+A photo of the file with no edits and no accepted turn asks for nothing.
+A photo here that already shows the same picture asks for nothing either.
+Without a crop, two edit lists show the same picture where they compose to the same turn and mirror.
+A turn is asked for only of a photo with no edit, to a wanted list that composes to a plain quarter or half turn.
+It takes a flag where the photo is not queued, then `POST /api/orientation/turns`, then one apply for all.
+A dismissal is asked for only where its answer is known and the photo here has the edits it was said of.
+
+**People.** A person of the file is an answer where it has a name or is `assembled`.
+Its target is the person here that holds most of its matched faces.
+A person with the answer's name is taken first, and each person here is the target of one answer only.
+A target with another name leaves the answer listed, and nothing is asked for it.
+Every other person that holds some of the faces is merged into the target where all its faces are among them.
+Otherwise those faces move to the target, at most 500 in one request.
+One with another name is left alone, and those faces are listed.
+Loose faces go with the merge.
+A name and hiding go with the merge too, and hiding is asked only where the target is not hidden.
+Where one person holds the faces of two or more answers and belongs to none, the largest part waits for the next plan.
+An answer whose faces are all on people that other answers took moves them to a new person with its name.
+
+**Answers.** A pair marked not the same, and a confirmed face, are asked once the people they name need no request.
+A person that is not an answer stands for each person here whose faces are all among its own.
+A face candidate stands for the face here while it is loose.
+Nothing is asked where the answer is already stored here, either way round for a pair of people.
+
+| Kind | Reason | Meaning |
+| --- | --- | --- |
+| `photo` | `no_identity` | The file lacks its key, EXIF orientation, or original size |
+| `photo` | `not_in_library` | No photo here has all four |
+| `photo`, `dismissed_turn` | `conflicting_edits` | Photos of one group want different edits, so none is applied |
+| `photo`, `dismissed_turn` | `edits_differ` | This photo's edits are others than the file's, and a turn cannot bring them together |
+| `photo`, `dismissed_turn` | `cannot_turn` | The Orientation tab does not take the photo: it is not admitted, or it or its partner shows fixed |
+| `photo`, `dismissed_turn` | `dismissed_here` | It is dismissed here, for a photo to be turned, or with another answer |
+| `dismissed_turn` | `conflicting_answers` | Photos of one group were dismissed with different answers |
+| `dismissed_turn` | `answer_unknown` | The file does not say which answer it was |
+| `dismissed_turn`, `face` | `photo_unmatched` | Its photo matched nothing here |
+| `face` | `unplaceable_box` | Its box cannot be placed in the unedited picture |
+| `face` | `no_face` | No face here overlaps it |
+| `face` | `conflicting_people` | The face here is claimed for two people of the file |
+| `face`, `person` | `named_otherwise` | The person here has another name |
+| `person` | `no_matched_face` | None of its faces was found here |
+| `person` | `all_loose` | Every face found for it is loose, so there is no person to build on |
+| `not_same`, `confirmed` | `no_target` | No person or face here can carry the answer |
+| `not_same` | `same_person` | Both sides are one person here |
+| `duplicate` | `not_supported` | Duplicate answers are not replayed |
+
+The plan has limits.
+
+- A turn is the only edit it can ask for, and a crop or a mirror is listed.
+- A face that Immich has not detected here cannot be matched.
+- Faces that a target holds beyond the file's stay on it.
+- A person that is not an answer keeps its faces wherever they are.
+
+It answers 503 until the face store is ready, and 502 where a read of Immich's database fails.
+A body that does not fit answers 422.
 
 ### Compatibility Rules
 
@@ -745,7 +848,7 @@ The schema check opens its session through the same read-only helper as the face
 - `face_search("faceId", embedding)`
 - `asset_face(id, "assetId", "personGroupId", "boundingBoxX1/Y1/X2/Y2", "imageWidth", "imageHeight", "deletedAt", "isVisible", "ownerId")`
 - `person("ownerId", "personGroupId", name, "faceAssetId", "isHidden", "birthDate", "isFavorite", color, "createdAt")`
-- `asset(id, "ownerId", "localDateTime", "deletedAt", visibility, width, height)`, and for the Orientation tab also `type`, `"livePhotoVideoId"`, `"originalFileName"`, and `"duplicateId"`, and for the decision record `checksum` and `"checksumAlgorithm"`
+- `asset(id, "ownerId", "localDateTime", "deletedAt", visibility, width, height)`, and for the Orientation tab also `type`, `"livePhotoVideoId"`, `"originalFileName"`, and `"duplicateId"`, and for the decision record and the replay plan `checksum` and `"checksumAlgorithm"`
 - `asset_edit("assetId", action, parameters, sequence)`
 - `asset_exif("assetId", "exifImageWidth", "exifImageHeight", orientation)`, for the original size a crop is measured in and for the decision record
 - `smart_search("assetId", embedding)`, for the Orientation tab's CLIP detector and the duplicate search, reported apart from the tables the workbench needs.
@@ -1355,6 +1458,7 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `GET /api/status` | `{api_version, tool, settings, immich, key, admin_key, modes, version_check, database}`. `api_version` is the version of the supported API (Scripts) |
 | `GET /api/decisions?after=&limit=` | `{decisions, newest}`. `decisions` holds the decision record's rows with an id above `after` (default 0), oldest first. `limit` is 1 to 1,000 with a default of 500. Each row is `{id, decided_at, kind, action, client, bulk, mode, run_id, app_version, detail}` (Decision Record). `newest` is the highest id of the key's user (Owners), 0 where that user has no record. It is 0 with a new key until Immich first answers. A `newest` below the caller's last id has one of three causes. `state.db` was replaced, the key is another user's, or a new key awaits Immich's first answer. It answers while the store loads and while the Orientation tab is unconfigured |
 | `GET /api/export` | The stored answers and the decision record with what they name, as an attachment (Export) |
+| `POST /api/replay/plan` | Body `{export, export_keys?, import_keys?}`. The requests that bring this library towards the export, and what cannot be (Replay) |
 | `GET /api/store` | The workbench state (`unconfigured`, `loading`, `ready`, `error`, or `cancelled`), its error, and the counts: faces, people, named people, loose faces, dimension, and assignment generation. While loading, `expected_faces` is the number of faces the load reads, once the source has counted them, and `null` before that and outside `loading` |
 | `POST /api/store/cancel` | Body `{}`, a JSON object with no fields, so a cross-site form post is refused with 422. Sets a flag that the load thread checks between its steps (faces, assignments, the store, publishing). It returns the document, which still reads `loading` until the thread notices. A load that saw the flag publishes nothing and the state becomes `cancelled`. Outside `loading` it answers 409. |
 | `POST /api/refresh` | Body `{}`, the same empty JSON object as the cancel request, so a cross-site form post is refused with 422. Re-reads assignments and returns the same document. In the `error` and `cancelled` states it restarts the background load instead and returns the document, which then reads `loading`. In `loading` and `unconfigured` it answers 503. |
@@ -1374,7 +1478,7 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `POST /api/dismissals/clear-all` | Body `{anchor_id}`. Clears every pair that hides something under the anchor, which includes the person pairs stored the other way round, and answers `{cleared}`. |
 | `GET /api/pipeline` | The pipeline document: `{checks, queues, queues_error, queues_url, steps}` (section 16). It answers while the store loads, and reports every failed read in the document. It reads the admin config and queues with the admin key, and starts nothing. `work=false` leaves out the orientation count |
 | `GET /api/assets/{id}/faces` | `{asset_id, photo_date, edited, edits_key, faces}`. `edited` says the verify views show the edited preview, which they do for any asset with an edit. `edits_key` is a fingerprint of the asset's edit list, empty for none. Each face has its box, image size, person id, name, and hidden flag. It has `box_edited` too, true for a box in the edited preview's space. And it has `view_box`, the box on the shown preview. That box is clipped to it and null where nothing is left. `view_width` and `view_height` give that preview's size (Images) |
-| `POST /api/merge` | Starts a merge run (Merge Flow). The body is the JSON model `{anchor_id, person_ids, face_ids}`, with the optional `name` and `hide` that name or hide the anchor afterwards. It also takes the optional `found_by` of the decision record. The answer is 202 with the run's state document. 422 for an invalid request, a name that is empty once stripped included. 422 too for a `name` when the anchor already has one or a person to be merged is named. 404 when the anchor is gone. 403 when a live request meets a key whose permissions Immich does not report, or an untested Immich version (Compatibility Rules item 6). 403 too when one with faces meets a key lacking `face.update`, and one with a `name` or `hide` a key lacking `person.update`. 409 while a run of any kind is active, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails. 502 too where the evidence for the decision record cannot be read. |
+| `POST /api/merge` | Starts a merge run (Merge Flow). The body is the JSON model `{anchor_id, person_ids, face_ids}`, with the optional `name` and `hide` that name or hide the anchor afterwards. With no id in either list, a `name` or `hide` is all the run does. It also takes the optional `found_by` of the decision record. The answer is 202 with the run's state document. 422 for an invalid request, a name that is empty once stripped included, and a request with no id, `name`, or `hide`. 422 too for a `name` when the anchor already has one or a person to be merged is named. 404 when the anchor is gone. 403 when a live request meets a key whose permissions Immich does not report, or an untested Immich version (Compatibility Rules item 6). 403 too when one with faces meets a key lacking `face.update`, and one with a `name` or `hide` a key lacking `person.update`. 409 while a run of any kind is active, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails. 502 too where the evidence for the decision record cannot be read. |
 | `POST /api/merge/{run_id}/undo` | Body `{}`. Starts an undo of the live merge with that journal id (Undo Flow), and answers 202 with the undo run's state document, of kind `merge_undo`. 404 for an id that is not a merge, and 422 for a dry-run merge. 403 when a live undo meets an untested Immich version or a key whose permissions Immich does not report. 403 too for a key lacking `person.create`, `person.update`, `face.update`, or `person.delete`. 409 for an anchor that no longer exists or a merge that is already undone. 409 too for a resume that cannot tell whether an earlier create landed, with the ids to look at. 409 too for an active run of any kind, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails, as for a merge. |
 | `GET /api/merge/current` | The active run's state document, whatever its kind, or the held document while the face detection request holds the slot (section 14), else 404 |
 | `GET /api/merge/{run_id}` | A run's state document, of any kind, from memory for a run started since the process began and else from the journal. 404 for an unknown id. |
@@ -1416,7 +1520,8 @@ Production wiring uses `PostgresSource` once a database URL, an Immich URL, and 
 ### Scripts
 
 A script may rely on the routes one full pass needs, and on nothing else.
-They are the status, the settings, the store and its refresh, people, candidates, groups, dismissals, outliers, confirmations, the decision record, and the export.
+They are the status, the settings, the store and its refresh, people, candidates, groups, dismissals, and outliers.
+They are also the confirmations, the decision record, the export, and the replay plan.
 A merge, a face move, their undos, the run routes, and the Orientation tab's routes are the rest.
 A request can name its sender in the `ImmichMerge-Client` header. That covers a turn, a merge, a face move, their undos, a dismissal, and a confirmation.
 The sender is `page`, `script`, or `replay`.
@@ -2009,7 +2114,7 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
    Otherwise the key's permissions are read from Immich at that moment.
    A key whose permissions Immich does not report is refused with 403 before anything is journaled, since whether it holds `person.merge` is unknown.
    The refusal's detail is the reason the confirmation dialog gives for the same state.
-   A key whose permissions were read and lack `person.merge` makes the run a dry run.
+   A key whose permissions were read and lack `person.merge` makes a run with ids a dry run.
    A request with loose faces against a key lacking `face.update` is refused with 403 before anything is journaled.
    So is a request to name or hide the anchor against a key lacking `person.update`, which the refusal names beside `face.update` where both are needed.
    A dry run needs neither.
@@ -2028,6 +2133,8 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
    What was proposed for each of those is read next, and the journal row and the decision records are written together (section 5, Decision Record).
    A request may also carry `name`, `hide`, or both.
    They name the anchor and hide it in Immich once the merge is done, as the groups view's "Merge and name" and "Merge and hide" do.
+   A request with no id in either list only names or hides the anchor.
+   It needs `person.update` and not `person.merge`, and it records no `merge` decision, only its `ended`.
    The name is stripped, and a name that is empty after that answers 422.
    Immich sets no length limit on a person's name, so the tool sets none.
    A name for an anchor that already has one answers 422, so that the undo's name restore is always a clear to empty.
@@ -2366,7 +2473,7 @@ The kind is named `merge_undo` because the Orientation tab already runs a kind n
    With the recorded face not on the anchor the cover is left and the status is `not_restored`.
    A resume can also find that an earlier run moved the cover, and that the anchor shows another cover than that run left.
    It leaves that cover, with the status `changed_since` or `maybe_moved` (Resuming, below).
-   A merge that named or hid the anchor is reversed by the same step, from the merge's `anchor_update`, and only for what the run set.
+   A merge that named or hid the anchor is reversed by the same step, from the merge's `anchor_update`, and only for what the run set. A run that only named or hid the anchor is undone by that step alone, and it needs the same permissions as any undo.
    An update Immich refused, dropped, or never sent set nothing.
    One that is `unverified`, or `pending` with the anchor in `in_flight`, counts as set for the fields it carried, and the current values decide.
    A `pending` update with no anchor in flight is treated as never sent, for a journal the sweep did not settle.

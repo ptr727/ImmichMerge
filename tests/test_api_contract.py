@@ -270,7 +270,9 @@ def test_every_supported_route_answers_and_fits_its_model(
     finish(client, ok(client, "POST", "/api/orientation/undo", json={"asset_ids": [A]}))
     ok(client, "GET", "/api/orientation/changes")
     assert ok(client, "GET", "/api/decisions")["decisions"]
-    assert ok(client, "GET", "/api/export")["faces"]
+    document = ok(client, "GET", "/api/export")
+    assert document["faces"]
+    assert ok(client, "POST", "/api/replay/plan", json={"export": document})["format"] == 1
 
     service = HeldMachineLearning()
     scans = make_clip_client(tmp_path / "clip", make_clip_stub(), service, admin_api_key=ADMIN)

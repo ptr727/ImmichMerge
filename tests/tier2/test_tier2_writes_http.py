@@ -47,6 +47,15 @@ def every(tool: httpx.Client, path: str, key: str, **params: Any) -> list[dict[s
             return rows
 
 
+def check_own_plan(tool: httpx.Client) -> None:
+    """The replay plan of the library's own export: every photo and face is found, and nothing is asked for."""
+    document = call(tool, "GET", "/api/export")
+    plan = call(tool, "POST", "/api/replay/plan", json={"export": document})
+    assert (plan["requests"], plan["waiting"], plan["unmatched"]) == ([], 0, []), plan
+    assert plan["matched"]["photos"] == len(document["photos"])
+    assert plan["matched"]["faces"] == len(document["faces"])
+
+
 def turn_and_undo(tool: httpx.Client, immich: httpx.Client, tier2: Tier2, photo: str) -> None:
     def edits() -> list[Any]:
         listed = call(immich, "GET", f"/api/assets/{photo}/edits")["edits"]
@@ -76,6 +85,7 @@ def turn_and_undo(tool: httpx.Client, immich: httpx.Client, tier2: Tier2, photo:
         (turned,) = [each for each in call(tool, "GET", "/api/export")["photos"] if each["asset_id"] == photo]
         assert turned["edits"] == [{"action": "rotate", "parameters": {"angle": 90}}]
         assert turned["sha1"] == hashlib.sha1(uploaded_file(immich, tier2, photo)).hexdigest()
+        check_own_plan(tool)
         undone = run(tool, "/api/orientation/undo", {"asset_ids": [photo]})
         assert (undone["kind"], undone["outcome"]) == ("undo", "completed"), undone
         assert edits() == []
@@ -218,6 +228,7 @@ def merge_and_undo(tool: httpx.Client, immich: httpx.Client, tier2: Tier2, db: p
         assert person(anchor["id"]).json()["face_count"] == held + 1
         check_merge_record(tool, immich, tier2, merged, shown, cap)
         check_export(tool, immich, tier2, db, anchor["id"])
+        check_own_plan(tool)
 
         undone = run(tool, f"/api/merge/{merged['run_id']}/undo", {})
         assert (undone["kind"], undone["outcome"], undone["failed"]) == ("merge_undo", "completed", []), undone

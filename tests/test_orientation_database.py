@@ -11,6 +11,7 @@ from psycopg import conninfo, sql
 
 from immich_merge.orientation import AssetFace, DuplicateImage, PostgresSuspectReads
 from immich_merge.postgres_source import SmartSearchReads
+from immich_merge.state import Photo
 
 DATABASE_URL = os.environ.get("IMMICHMERGE_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(DATABASE_URL is None, reason="IMMICHMERGE_TEST_DATABASE_URL is not set")
@@ -20,7 +21,10 @@ SCHEMA_SQL = sql.SQL(
 CREATE SCHEMA {schema};
 CREATE TABLE {schema}.asset (id uuid PRIMARY KEY, "ownerId" uuid, "localDateTime" timestamptz,
     "deletedAt" timestamptz, visibility text, width integer, height integer, type text, "livePhotoVideoId" uuid,
-    "originalFileName" text, "duplicateId" uuid, "createdAt" timestamptz NOT NULL DEFAULT now());
+    "originalFileName" text, "duplicateId" uuid, "createdAt" timestamptz NOT NULL DEFAULT now(), checksum bytea,
+    "checksumAlgorithm" text);
+CREATE TABLE {schema}.asset_exif ("assetId" uuid PRIMARY KEY, orientation text, "exifImageWidth" integer,
+    "exifImageHeight" integer);
 CREATE TABLE {schema}.asset_edit (id serial PRIMARY KEY, "assetId" uuid, action text, parameters jsonb,
     sequence integer);
 CREATE TABLE {schema}.asset_face (id uuid PRIMARY KEY, "assetId" uuid, "deletedAt" timestamptz,
@@ -199,3 +203,18 @@ def test_smart_search_embeddings_are_read_by_id_and_streamed_in_chunks(scratch: 
     assert [len(part.ids) for part in streamed] == [2, 1]
     assert sorted(i for part in streamed for i in part.ids) == sorted(assets)
     assert streamed[0].matrix.dtype == "float32"
+
+
+def test_the_photos_of_a_sha1_are_the_owners_outside_the_trash(scratch: Scratch) -> None:
+    mine, theirs, trashed, external = (
+        scratch.add(1),
+        scratch.add(2, owner=OTHER),
+        scratch.add(3),
+        scratch.add(4),
+    )
+    for asset, algorithm in ((mine, "sha1"), (theirs, "sha1"), (trashed, "sha1"), (external, "sha1-path")):
+        scratch.run(UPDATE_ASSET, (b"\x0a" * 20, asset), column="checksum")
+        scratch.run(UPDATE_ASSET, (algorithm, asset), column="checksumAlgorithm")
+    scratch.run(UPDATE_ASSET, ("2024-01-01", trashed), column="deletedAt")
+    with scratch.reads().open() as session:
+        assert session.photos_by_sha1(["0a" * 20, "0b" * 20]) == {mine: Photo("0a" * 20)}
