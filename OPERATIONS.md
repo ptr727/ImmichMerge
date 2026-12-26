@@ -68,7 +68,8 @@ Enable the hooks once per clone with `python3 hub_fetch_run.py scripts/enable_ho
 ### Install or Upgrade a Deployment
 
 The [README](./README.md#setup) Setup section gives every step, from the read-only database role to turning off dry run.
-An upgrade pulls the new image and starts the service again, and `/config` and `/cache` carry over.
+An upgrade stops the tool, copies `state.db`, pulls the new image, and starts the service again, and `/config` and `/cache` carry over.
+The README's [Upgrading](./README.md#upgrading) section gives the commands, and those to go back to an older version with the copy.
 A new version can need a table the read-only role was not granted.
 The Status page then names that table, and README Setup step 1 gives each grant the tool needs.
 Stop the tool while Immich is upgraded across a major version, and check the Status page once it is back.
@@ -131,6 +132,7 @@ While it cannot be read, the tool keeps the last good settings and the Status pa
 
 `state.db` holds the merge journal, the log of Immich settings changes, and the log of the tool's own settings changes.
 It is created, and migrated to the current schema, when the tool starts.
+The tool refuses to start on one that a newer version migrated.
 
 A merge in Immich cannot be undone, and the journal is the record of what a run sent.
 At startup, every run the journal holds with no outcome is marked interrupted.
