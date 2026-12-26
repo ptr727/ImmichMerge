@@ -115,10 +115,11 @@ def replay_plan(
     export: Mapping[str, Any],
     export_keys: Mapping[str, str] | None,
     import_keys: Mapping[str, str] | None,
+    matches: bool = False,
 ) -> dict[str, Any]:
     """The plan for one export. It writes nothing, in Immich or in state.db.
 
-    `matches` names what of the file was found here as what, which the route leaves out unless asked.
+    `matches` asks for what of the file was found here as what, which is otherwise None.
     A read of Immich's database that fails raises `ReadFailedError` or psycopg's error.
     """
     if export.get("format") != EXPORT_FORMAT:
@@ -174,20 +175,26 @@ def replay_plan(
             "people": len(people.target),
         },
         "people": people.summary(),
-        "matches": {
-            "photos": [{"file": file_ids, "here": here_ids} for file_ids, here_ids in groups],
-            "faces": [
-                {
-                    "face_id": face_id,
-                    "here": [{"face_id": each, "person_id": people.owner[each]} for each in sorted(found)],
-                }
-                for face_id, found in sorted(paired.items())
-                if found
-            ],
-        },
+        "matches": _matches(groups, paired, people.owner) if matches else None,
         "unmatched": [
             {"kind": kind, "reason": reason, "ids": [list(each) for each in sorted(ids)]}
             for (kind, reason), ids in sorted(plan.listed.items())
+        ],
+    }
+
+
+def _matches(
+    groups: Sequence[tuple[list[str], list[str]]],
+    paired: Mapping[str, set[str]],
+    owner: Mapping[str, str | None],
+) -> dict[str, Any]:
+    """The matched photos, and each matched face of the file with the faces here that it is."""
+    return {
+        "photos": [{"file": file_ids, "here": here_ids} for file_ids, here_ids in groups],
+        "faces": [
+            {"face_id": face_id, "here": [{"face_id": each, "person_id": owner[each]} for each in sorted(found)]}
+            for face_id, found in sorted(paired.items())
+            if found
         ],
     }
 

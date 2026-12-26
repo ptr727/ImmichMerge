@@ -162,7 +162,7 @@ Check those in Immich before merging them again.
 - **`scripts/replay.py`** repeats one library's exported answers in another, as the README's "Move Your Answers to Another Library" describes.
   It is a dry run unless given `--live`, and `uv run python scripts/replay.py --help` lists the options.
 - **`scripts/replay_score.py`** grades the tool's proposals against an export, as the README's "Score the Tool Against Your Answers" describes.
-  It writes nothing unless given `--live` with `--seeds`, which is for a test library only.
+  It writes nothing unless given `--live` with `--seeds`, which is for a fresh test library only.
 - **`scripts/tier2_corpus.py`** downloads and verifies the Tier 2 photo corpus alone, run as `uv run python scripts/tier2_corpus.py fetch`.
 - **`scripts/bench_candidates.py`** times the candidate engine on the large synthetic corpus, run as `uv run python scripts/bench_candidates.py`.
   It is a measurement, not a test, so pytest does not collect it.

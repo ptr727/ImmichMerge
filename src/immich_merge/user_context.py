@@ -188,6 +188,7 @@ class UserContext:
         export: Mapping[str, Any],
         export_keys: Mapping[str, str] | None,
         import_keys: Mapping[str, str] | None,
+        matches: bool,
     ) -> dict[str, Any]:
         """The requests that replay an export here, with the 503 and 502 of `export`."""
         self._require_store()
@@ -195,7 +196,7 @@ class UserContext:
             raise HTTPException(status_code=503, detail=self._unconfigured_reason)
         try:
             return replay_plan(
-                self.state.fixed(), self.workbench, self._orientation_reads, export, export_keys, import_keys
+                self.state.fixed(), self.workbench, self._orientation_reads, export, export_keys, import_keys, matches
             )
         except ReadFailedError as error:
             raise HTTPException(status_code=502, detail=str(error)) from error

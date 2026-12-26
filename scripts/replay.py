@@ -126,7 +126,7 @@ def check_tool(http: httpx.Client, live: bool, seconds: float) -> None:
         raise Stopped(f"the face store is {store['state']}: {store['error']}")
 
 
-def send(http: httpx.Client, request: dict[str, Any], sent: Sent, seconds: float) -> None:
+def send(http: httpx.Client, request: dict[str, Any], sent: Sent, seconds: float, name: str = "replay") -> None:
     """Send one request of a plan, and see the run it starts to its end.
 
     It counts as sent from before the call, since the tool may act on a request whose answer is lost.
@@ -142,7 +142,7 @@ def send(http: httpx.Client, request: dict[str, Any], sent: Sent, seconds: float
     except Stopped as error:
         raise Stopped(f"{error}. The tool may have acted on the request") from error
     except KeyboardInterrupt:
-        print(f"replay: the tool may have acted on POST {path}", file=sys.stderr)
+        print(f"{name}: the tool may have acted on POST {path}", file=sys.stderr)
         raise
     if not request["run"]:
         return
@@ -169,6 +169,7 @@ def replay(
     sent: Sent,
     plans: list[dict[str, Any]],
     steps: Container[str] = STEPS,
+    name: str = "replay",
 ) -> None:
     """Ask for a plan and, where live, send it, until a plan holds no request of `steps`.
 
@@ -189,7 +190,7 @@ def replay(
         if len(plans) > MAX_PLANS:
             raise Stopped(f"there were still requests after {MAX_PLANS} plans")
         for request in plan["requests"]:
-            send(http, request, sent, seconds)
+            send(http, request, sent, seconds, name)
 
 
 def finish(plans: list[dict[str, Any]], sent: Sent, live: bool, report: Path | None) -> None:

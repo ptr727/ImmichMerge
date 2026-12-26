@@ -6,7 +6,8 @@ It grades the first candidates of each answered person of the export that has a 
 It also grades the turns that the Orientation tab's queue proposes, and starts no scan.
 The key tables and the API key file are those of `scripts/replay.py`.
 
-`--live` is for a test library only, since it names, merges, and dismisses there.
+`--live` is for a fresh test library only, since it names, merges, and dismisses there.
+It stops before any write where a person there has a name already, so a run that stopped starts on a fresh one.
 It needs `--seeds`, a file of face ids of the export, one on each line.
 It puts each of those faces on a person with the name the export gives, through the requests of a replay.
 Then it dismisses each candidate the export contradicts and merges each one it confirms, round after round,
@@ -22,7 +23,7 @@ import csv
 import json
 import sys
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,7 @@ from immich_merge.export import EXPORT_FORMAT
 from immich_merge.fingerprint import edits_fingerprint
 from immich_merge.replay import file_wants, shape
 
+NAME = "replay_score"
 REPORT_FORMAT = 1
 SUSPECTS_PAGE = 500
 PEOPLE_OUTCOMES = ("right", "wrong", "mixed", "unknown")
@@ -154,6 +156,7 @@ class Scoring:
         """Each person asked for candidates, with the matched faces here that any of them held."""
 
     def plan(self) -> dict[str, Any]:
+        """A plan of the whole export with its matches, which is never sent."""
         return call(self.http, "POST", "/api/replay/plan", json={**self.body, "matches": True})
 
     def round(
@@ -227,58 +230,95 @@ def cut(export: dict[str, Any], seeds: Sequence[str]) -> dict[str, Any]:
     }
 
 
-def seeded(export: dict[str, Any], seeds: Sequence[str], plan: dict[str, Any]) -> tuple[dict[str, str], dict[str, Any]]:
-    """The person here of each seeded person, and which seeds were placed, from the last plan of the cut export."""
-    found = targets_of(plan)
-    answered = {each["person_id"] for each in plan["people"]}
-    reasons = {
-        (entry["kind"], each[0]): entry["reason"]
-        for entry in plan["unmatched"]
-        if entry["kind"] in ("face", "person")
-        for each in entry["ids"]
-    }
+def require_fresh(http: httpx.Client) -> None:
+    """Stop where a person here has a name, since the accepted mode would then merge in a library in use."""
+    params = {"named": "named", "hidden": True, "limit": 1}
+    if call(http, "GET", "/api/people", params=params)["total"]:
+        raise Stopped("the library already holds a named person, and --live is only for a fresh test library")
+
+
+def seeded(
+    export: dict[str, Any], seeds: Sequence[str], cut_plan: dict[str, Any], full_plan: dict[str, Any]
+) -> tuple[dict[str, str], dict[str, Any]]:
+    """The person here of each seeded person, and which seeds were placed.
+
+    `cut_plan` is the last plan of the cut export, which chose each person's target.
+    A seed is placed where `full_plan`, of the whole export, matches its face to a face on that target.
+    """
+    found = targets_of(cut_plan)
+    matches = Matches(full_plan)
+    reasons: dict[tuple[str, str], str] = {}
+    for plan in (full_plan, cut_plan):
+        for entry in plan["unmatched"]:
+            for each in entry["ids"]:
+                reasons.setdefault((entry["kind"], each[0]), entry["reason"])
     person_of = {face["face_id"]: face["person_id"] for face in export["faces"]}
     targets: dict[str, str] = {}
     placed: list[str] = []
     not_placed: list[dict[str, str]] = []
     for face_id in seeds:
         person_id = person_of[face_id]
-        if person_id is not None and person_id in found:
-            targets[person_id] = found[person_id]
+        target = None if person_id is None else found.get(person_id)
+        here = matches.here.get(face_id, [])
+        if person_id is not None and target is not None and any(matches.owner[each] == target for each in here):
+            targets[person_id] = target
             placed.append(face_id)
             continue
         if person_id is None:
             reason = "loose_in_file"
-        elif person_id not in answered:
+        elif person_id not in matches.answered:
             reason = "not_an_answer"
         else:
-            reason = reasons.get(("face", face_id)) or reasons.get(("person", person_id)) or "no_target"
+            reason = reasons.get(("face", face_id)) or reasons.get(("person", person_id)) or "not_on_target"
         not_placed.append({"face_id": face_id, "reason": reason})
     return targets, {"placed": placed, "not_placed": not_placed}
 
 
-def measures(answers: Answers, matches: Matches, targets: dict[str, str], scoring: Scoring) -> dict[str, Any]:
-    """What the candidates never showed, and the matched faces that are on a wrong person or split over several."""
+def measures(
+    answers: Answers, matches: Matches, targets: dict[str, str], about: Collection[str], scoring: Scoring
+) -> dict[str, Any]:
+    """What the library holds of each person of `about`, and what the candidates never showed.
+
+    Also the matched faces of any answered person that are on a wrong person or split over several.
+    """
     on_target = {target: person_id for person_id, target in targets.items()}
+    known: list[dict[str, Any]] = []
     never: list[str] = []
     misplaced: list[dict[str, str]] = []
     split: list[dict[str, Any]] = []
     for person_id in matches.people:
+        faces = sorted(answers.faces_of.get(person_id, []))
+        target = targets.get(person_id)
+        proposed = scoring.proposed.get(person_id, set())
         owners: set[str] = set()
-        for face_id in sorted(answers.faces_of.get(person_id, [])):
+        matched = on = 0
+        for face_id in faces:
             here = matches.here.get(face_id, [])
             holders = {owner for face in here if (owner := matches.owner[face]) is not None}
             owners |= holders
             others = {on_target[each] for each in holders if each in on_target} - {person_id}
             misplaced += [{"face_id": face_id, "person_id": person_id, "on": other} for other in sorted(others)]
-            proposed = scoring.proposed.get(person_id)
-            if proposed is not None and any(
-                matches.owner[face] != targets.get(person_id) and face not in proposed for face in here
-            ):
+            if person_id not in about or not here:
+                continue
+            matched += 1
+            away = [face for face in here if target is None or matches.owner[face] != target]
+            if not away:
+                on += 1
+            elif target is None or any(face not in proposed for face in away):
                 never.append(face_id)
+        if person_id in about:
+            row = {"person_id": person_id, "has_target": target is not None}
+            known.append({**row, "faces": len(faces), "matched": matched, "on_target": on})
         if len(owners) > 1:
             split.append({"person_id": person_id, "parts": len(owners)})
-    return {"never_proposed": sorted(never), "misplaced": misplaced, "split": split}
+    totals = {name: sum(each[name] for each in known) for name in ("faces", "matched", "on_target")}
+    return {
+        "known": known,
+        "faces": totals,
+        "never_proposed": sorted(never),
+        "misplaced": misplaced,
+        "split": split,
+    }
 
 
 def file_turns(export: dict[str, Any]) -> dict[str, int | str | None]:
@@ -325,7 +365,7 @@ def grade_turns(http: httpx.Client, export: dict[str, Any], matches: Matches) ->
     said = file_turns(export)
     rows: list[dict[str, Any]] = []
     for group in matches.photos:
-        answers = {said[each] for each in group["file"]} - {None}
+        answers = {said[each] for each in group["file"]}
         answer = answers.pop() if len(answers) == 1 else None
         if answer == "other":
             answer = None
@@ -356,18 +396,19 @@ def score(
     """The report. With `seeds` it places them, then merges and dismisses until no candidate is confirmed."""
     live = seeds is not None
     export = body["export"]
-    placed: dict[str, Any] | None = None
-    targets: dict[str, str] = {}
-    if seeds is None:
-        check_tool(http, False, seconds)
-    else:
-        plans: list[dict[str, Any]] = []
-        replay(http, {**body, "export": cut(export, seeds)}, True, seconds, sent, plans, ("people",))
-        targets, placed = seeded(export, seeds, plans[-1])
+    plans: list[dict[str, Any]] = []
+    check_tool(http, live, seconds)
+    if seeds is not None:
+        require_fresh(http)
+        replay(http, {**body, "export": cut(export, seeds)}, True, seconds, sent, plans, ("people",), NAME)
     status = call(http, "GET", "/api/status")
     used: float = status["settings"]["default_distance_cap"] if cap is None else cap
     answers = read_answers(export)
     scoring = Scoring(http, body, answers, used)
+    placed: dict[str, Any] | None = None
+    targets: dict[str, str] = {}
+    if seeds is not None:
+        targets, placed = seeded(export, seeds, plans[-1], scoring.plan())
     merged: set[tuple[str, Candidate]] = set()
     number = 0
     while True:
@@ -381,7 +422,13 @@ def score(
         if not live:
             break
         for dismissal in dismissals:
-            send(http, {"step": "dismiss", "path": "/api/dismissals", "body": dismissal, "run": False}, sent, seconds)
+            send(
+                http,
+                {"step": "dismiss", "path": "/api/dismissals", "body": dismissal, "run": False},
+                sent,
+                seconds,
+                NAME,
+            )
         if not rights:
             break
         again = {(person_id, each) for person_id, found in rights.items() for each in found} & merged
@@ -393,13 +440,15 @@ def score(
                 "person_ids": [each for kind, each in found if kind == "person"],
                 "face_ids": [each for kind, each in found if kind == "face"],
             }
-            send(http, {"step": "merge", "path": "/api/merge", "body": request, "run": True}, sent, seconds)
+            send(http, {"step": "merge", "path": "/api/merge", "body": request, "run": True}, sent, seconds, NAME)
             merged.update((person_id, each) for each in found)
-    if live:
-        plan = scoring.plan()
-        matches = Matches(plan)
+    about: Collection[str] = matches.answered
+    if seeds is not None:
+        matches = Matches(scoring.plan())
+        about = {answers.person_of[each] for each in seeds if each in answers.person_of} & matches.answered
         taken = set(targets.values())
-        targets = {key: value for key, value in matches.targets.items() if value not in taken} | targets
+        others = {key: value for key, value in matches.targets.items() if key not in about and value not in taken}
+        targets = others | targets
     counted = Counter(row["outcome"] for row in scoring.rows)
     return {
         "format": REPORT_FORMAT,
@@ -414,7 +463,7 @@ def score(
         "people": {
             "counts": {name: counted[name] for name in PEOPLE_OUTCOMES},
             "candidates": scoring.rows,
-            **measures(answers, matches, targets, scoring),
+            **measures(answers, matches, targets, about, scoring),
         },
         "turns": grade_turns(http, export, matches),
     }
@@ -431,6 +480,11 @@ def print_report(report: dict[str, Any]) -> None:
         for reason, count in sorted(Counter(each["reason"] for each in seeds["not_placed"]).items()):
             print(f"  {reason}  {count}")
     people, turns = report["people"], report["turns"]
+    faces = people["faces"]
+    print(
+        f"people: {len(people['known'])}, faces: {faces['faces']} in the export, {faces['matched']} matched,"
+        f" {faces['on_target']} on their person"
+    )
     print("candidates: " + ", ".join(f"{count} {name}" for name, count in people["counts"].items()))
     print(
         f"faces never proposed: {len(people['never_proposed'])}, misplaced: {len(people['misplaced'])},"
@@ -454,7 +508,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--live",
         action="store_true",
-        help="for a test library only: place the seeds, then merge and dismiss (default: write nothing)",
+        help="for a fresh test library only: place the seeds, then merge and dismiss (default: write nothing)",
     )
     parser.add_argument(
         "--timeout",
@@ -477,7 +531,7 @@ def main(argv: list[str] | None = None, http: httpx.Client | None = None) -> int
         seeds = None if args.seeds is None else read_seeds(args.seeds, body["export"])
         client = connect(args.url, args.api_key_file, http)
     except (OSError, ValueError, csv.Error, httpx.InvalidURL) as error:
-        print(f"replay_score: {error}", file=sys.stderr)
+        print(f"{NAME}: {error}", file=sys.stderr)
         return 1
     sent: Sent = Counter()
     reports: list[dict[str, Any]] = []
@@ -495,8 +549,8 @@ def main(argv: list[str] | None = None, http: httpx.Client | None = None) -> int
             print_report(reports[0])
 
     with client as connected:
-        return guarded("replay_score", args.live, work, finish)
+        return guarded(NAME, args.live, work, finish)
 
 
 if __name__ == "__main__":
-    sys.exit(interrupt.run_interruptible(main, "replay_score"))
+    sys.exit(interrupt.run_interruptible(main, NAME))

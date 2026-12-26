@@ -57,6 +57,8 @@ LIBRARY: dict[str, tuple[str | None, str | None]] = {
 }
 """Each face with its person in the file, `""` for a face the file lacks, and its person in this library."""
 
+TARGETS = {"ann": "A", "bo": "B"}
+
 
 def scoring_world(tmp_path: Path) -> tuple[TestClient, StubImmich, dict[str, Any]]:
     faces = {label: (label, here, 0) for label, (_, here) in LIBRARY.items()}
@@ -116,6 +118,31 @@ FIRST_ROUND = {
 }
 
 
+def check_the_sums(report: dict[str, Any], stub: StubImmich) -> None:
+    """Each known person's matched faces are on the target, never proposed, or proposed and off it.
+
+    It holds where every face of `LIBRARY` that the file has is matched, and nothing is left to move to a target.
+    """
+    people = report["people"]
+    for name in ("faces", "matched", "on_target"):
+        assert people["faces"][name] == sum(each[name] for each in people["known"])
+    for each in people["known"]:
+        person_id = each["person_id"]
+        own = {face for face, (person, _) in LIBRARY.items() if person == person_id}
+        target = uid(f"here {TARGETS[person_id]}") if each["has_target"] else None
+        away = {face for face in own if target is None or on(stub, face) != target}
+        shown = {face for row in people["candidates"] if row["person_id"] == person_id for face in row["faces"]}
+        never = own & set(people["never_proposed"])
+        assert (each["faces"], each["matched"]) == (len(own), len(own))
+        assert never <= away - shown
+        assert each["matched"] == each["on_target"] + len(never) + len(away & shown), person_id
+
+
+def known(report: dict[str, Any]) -> list[tuple[str, bool, int, int, int]]:
+    names = ("person_id", "has_target", "faces", "matched", "on_target")
+    return [tuple(each[name] for name in names) for each in report["people"]["known"]]  # pyright: ignore[reportReturnType]
+
+
 def test_a_graded_run_grades_each_candidate_once_and_writes_nothing(
     script: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -138,6 +165,9 @@ def test_a_graded_run_grades_each_candidate_once_and_writes_nothing(
     assert {each["round"] for each in people["candidates"]} == {1}
     assert sorted(each["rank"] for each in people["candidates"] if each["person_id"] == "ann") == list(range(1, 8))
     assert people["never_proposed"] == ["a6"]
+    assert known(report) == [("ann", True, 7, 7, 2), ("bo", True, 3, 3, 2)]
+    assert people["faces"] == {"faces": 10, "matched": 10, "on_target": 4}
+    check_the_sums(report, stub)
     assert people["misplaced"] == [{"face_id": "a7", "person_id": "ann", "on": "bo"}]
     assert people["split"] == [{"person_id": "ann", "parts": 5}, {"person_id": "bo", "parts": 2}]
     assert report["turns"] == {
@@ -146,6 +176,7 @@ def test_a_graded_run_grades_each_candidate_once_and_writes_nothing(
         "photos": [],
     }
     output = capsys.readouterr().out
+    assert "people: 2, faces: 10 in the export, 10 matched, 4 on their person" in output
     assert "candidates: 2 right, 5 wrong, 3 mixed, 4 unknown" in output
     assert "the Orientation queue is empty" in output
     assert "Ann" not in output
@@ -180,6 +211,8 @@ def test_an_accepted_run_merges_what_is_right_dismisses_what_is_wrong_and_leaves
     dismissed = [json.loads(r.content) for r in writes if r.url.path == "/api/dismissals"]
     assert sorted(each["kind"] for each in dismissed) == ["face", "face", "person", "person", "person"]
     assert report["people"]["never_proposed"] == ["a6"]
+    assert known(report) == [("ann", True, 7, 7, 4), ("bo", True, 3, 3, 2)]
+    check_the_sums(report, stub)
     assert report["people"]["split"] == [{"person_id": "ann", "parts": 4}, {"person_id": "bo", "parts": 2}]
     assert "requests sent: 8" in capsys.readouterr().out
 
@@ -195,6 +228,7 @@ def test_an_answered_person_without_a_seed_keeps_the_plans_target_in_the_measure
     assert {each["person_id"] for each in report["people"]["candidates"]} == {"ann"}
     assert report["people"]["misplaced"] == [{"face_id": "a7", "person_id": "ann", "on": "bo"}]
     assert report["people"]["never_proposed"] == ["a6"]
+    assert known(report) == [("ann", True, 7, 7, 4)]
 
 
 def test_a_merged_candidate_that_is_proposed_again_stops_the_run(
@@ -253,7 +287,7 @@ def test_a_seed_that_cannot_be_placed_is_reported_and_two_on_one_person_are_part
         | {"l1": ("l1", None, 0), "g1": ("g1", "ann", 0)},
         hidden=["ann"],
     )
-    seeds = seeds_file(tmp_path, "a1", "b1", "e1", "c1", "l1", "a1")
+    seeds = seeds_file(tmp_path, "a1", "b1", "e1", "c1", "l1", "a1", "g1")
 
     assert run(script, client, tmp_path, export, "--live", "--seeds", seeds) == 0
 
@@ -264,6 +298,7 @@ def test_a_seed_that_cannot_be_placed_is_reported_and_two_on_one_person_are_part
             {"face_id": "e1", "reason": "all_loose"},
             {"face_id": "c1", "reason": "not_an_answer"},
             {"face_id": "l1", "reason": "loose_in_file"},
+            {"face_id": "g1", "reason": "photo_unmatched"},
         ],
     }
     assert stub.library is not None
@@ -273,6 +308,106 @@ def test_a_seed_that_cannot_be_placed_is_reported_and_two_on_one_person_are_part
         "b1": ("Bo", False),
     }
     assert on(stub, "e1") is None
+    assert known(report) == [("ann", True, 2, 1, 1), ("bo", True, 1, 1, 1), ("eve", False, 1, 1, 0)]
+    assert report["people"]["never_proposed"] == ["e1"]
+
+
+@pytest.mark.parametrize(("other", "reason"), [(False, "no_face"), (True, "not_on_target")])
+def test_a_seed_whose_face_the_full_export_gives_to_another_is_not_placed(
+    script: ModuleType, tmp_path: Path, other: bool, reason: str
+) -> None:
+    faces: dict[str, tuple[str, str | None, float]] = {"a1": ("a1", "A", 0), "x": ("x", "B", 0), "a8": ("a8", "B", 0)}
+    if other:
+        faces["y"] = ("x", "Y", 0.2)
+    client, stub = world(tmp_path, {"A": None, "B": None, "Y": None}, faces, far=[])
+    export = document(
+        {"ann": ("Ann", False), "bo": ("Bo", False)},
+        {"a1": ("a1", "ann", 0), "a9": ("x", "ann", 0), "b1": ("x", "bo", 0.08), "a8": ("a8", "ann", 0)},
+    )
+
+    assert run(script, client, tmp_path, export, "--live", "--seeds", seeds_file(tmp_path, "a1", "b1")) == 0
+
+    report = report_of(tmp_path)
+    assert report["seeds"] == {"placed": ["a1"], "not_placed": [{"face_id": "b1", "reason": reason}]}
+    assert {each["person_id"] for each in report["people"]["candidates"]} == {"ann"}
+    assert {on(stub, "x"), on(stub, "a8")} == {uid("here A")}
+    assert [(each["person_id"], each["has_target"]) for each in report["people"]["known"]] == [
+        ("ann", True),
+        ("bo", False),
+    ]
+
+
+def test_a_person_without_a_target_has_every_matched_face_never_proposed(script: ModuleType, tmp_path: Path) -> None:
+    client, _ = world(tmp_path, {"C": "Carol"}, {"a1": ("a1", None, 0), "b1": ("b1", "C", 0)})
+    export = document(
+        {"ann": ("Ann", False), "bo": ("Bo", False)},
+        {"a1": ("a1", "ann", 0), "b1": ("b1", "bo", 0), "b2": ("gone", "bo", 0)},
+    )
+
+    assert run(script, client, tmp_path, export) == 0
+
+    report = report_of(tmp_path)
+    assert known(report) == [("ann", False, 1, 1, 0), ("bo", False, 2, 1, 0)]
+    assert report["people"]["never_proposed"] == ["a1", "b1"]
+    assert report["people"]["candidates"] == []
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+def test_the_accepted_mode_writes_nothing_where_a_person_has_a_name(
+    script: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str], hidden: bool
+) -> None:
+    client, stub = world(tmp_path, {"A": None, "C": "Carol"}, {"a1": ("a1", "A", 0), "c1": ("c1", "C", 0)})
+    assert stub.library is not None
+    stub.library.people[uid("here C")].is_hidden = hidden
+    ok(client, "POST", "/api/refresh", json={})
+    export = document({"ann": ("Ann", False)}, {"a1": ("a1", "ann", 0)})
+
+    assert run(script, client, tmp_path, export, "--live", "--seeds", seeds_file(tmp_path, "a1")) == 1
+
+    captured = capsys.readouterr()
+    assert "only for a fresh test library" in captured.err
+    assert "requests sent: 0" in captured.out
+    assert not [r for r in stub.requests if r.method != "GET"]
+    assert not (tmp_path / "report.json").exists()
+
+
+@pytest.mark.parametrize(("path", "nth"), [("/api/merge", 1), ("/api/dismissals", 1), ("/api/merge", 3)])
+def test_an_interrupt_names_this_script(
+    script: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str], path: str, nth: int
+) -> None:
+    client, _, export = scoring_world(tmp_path)
+    posted: list[str] = []
+
+    def interrupt_one(request: httpx.Request) -> None:
+        if request.url.path == path:
+            posted.append(path)
+            if len(posted) == nth:
+                raise KeyboardInterrupt
+
+    client.event_hooks = {"request": [interrupt_one]}
+
+    with pytest.raises(KeyboardInterrupt):
+        run(script, client, tmp_path, export, "--live", "--seeds", seeds_file(tmp_path, "a1", "b1"))
+
+    printed = capsys.readouterr().err
+    assert f"replay_score: the tool may have acted on POST {path}" in printed
+    assert "replay: " not in printed
+
+
+@pytest.mark.parametrize("turned", [True, False])
+def test_a_group_of_photos_with_one_answered_and_one_not_has_no_answer(
+    script: ModuleType, tmp_path: Path, turned: bool
+) -> None:
+    client, _ = world(tmp_path, {}, {"f": ("f", None, 0)}, photos=["one"])
+    export = document(
+        {}, {}, photos=["one", "two"], edits={"one": ROTATE, "two": ROTATE} if not turned else {"one": ROTATE}
+    )
+    export["photos"][1]["sha1"] = export["photos"][0]["sha1"]
+
+    assert run(script, client, tmp_path, export) == 0
+
+    rows_ = report_of(tmp_path)["turns"]["photos"]
+    assert [(each["answer"], each["outcome"]) for each in rows_] == ([] if turned else [(90, "missed")])
 
 
 def test_the_turns_of_the_queue_are_graded_and_no_scan_is_started(script: ModuleType, tmp_path: Path) -> None:
@@ -369,9 +504,9 @@ def test_live_and_seeds_go_together(
     assert not [r for r in stub.requests if r.method != "GET"]
 
 
-def test_help_says_live_is_for_a_test_library_and_an_unknown_argument_is_refused() -> None:
+def test_help_says_live_is_for_a_fresh_test_library_and_an_unknown_argument_is_refused() -> None:
     shown = subprocess.run([sys.executable, str(SCRIPT), "--help"], capture_output=True, text=True, check=False)
     assert shown.returncode == 0
-    assert "for a test library only" in shown.stdout
+    assert "for a fresh test library only" in shown.stdout
     refused = subprocess.run([sys.executable, str(SCRIPT), "--nope"], capture_output=True, text=True, check=False)
     assert refused.returncode == 2

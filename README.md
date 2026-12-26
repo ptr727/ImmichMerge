@@ -991,13 +991,15 @@ It grades the candidates of each person that has a place there, and the turns th
 It starts no scan, so scan first where you want the turns graded.
 It prints counts, and the report lists each graded candidate by ids from your export, so keep it private too.
 
-**`--live` is only for a test library that you can throw away, since it names, merges, and dismisses there.**
+**`--live` is only for a fresh test library that you can throw away, since it names, merges, and dismisses there.**
+It stops before any write where a person in that library has a name already.
+So a run that was stopped halfway starts again on a fresh library.
 It takes `--seeds`, a file with one face id of your export on each line, such as one face of each person.
 It names a person for each of those faces, then accepts what your export confirms, round after round.
-Turn dry run off in that tool first.
+Turn dry run off in that tool first, and give the address of that tool, not of the one you use.
 
 ```shell
-uv run python scripts/replay_score.py --url http://127.0.0.1:8080 --export immichmerge-export.json --live --seeds seeds.txt --report score.json
+uv run python scripts/replay_score.py --url http://test-library.example:8080 --export immichmerge-export.json --live --seeds seeds.txt --report score.json
 ```
 
 ## How This Project Is Built

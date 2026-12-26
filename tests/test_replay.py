@@ -328,15 +328,15 @@ def uid(label: str) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, label))
 
 
-def box(slot: int) -> list[int]:
-    return [100 * slot, 100, 100 * slot + 80, 180]
+def box(slot: float) -> list[int]:
+    return [round(100 * slot), 100, round(100 * slot) + 80, 180]
 
 
 def sha1(photo: str) -> str:
     return uuid.uuid5(uuid.NAMESPACE_URL, photo).hex + "00000000"
 
 
-Faces = Mapping[str, tuple[str, str | None, int]]
+Faces = Mapping[str, tuple[str, str | None, float]]
 """Each face by label: its photo, its person, and which of the photo's places it sits in."""
 
 

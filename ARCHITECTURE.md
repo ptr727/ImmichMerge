@@ -811,13 +811,16 @@ It asks for the candidates of the target of each answered person of the file, at
 A person with no target here, or whose target has another name, is not asked for.
 A candidate that the tool lists as dismissed is not a proposal, so it is left out, and ranks count the others.
 
-**The accepted mode** takes `--live` with `--seeds`, and is for a test library only.
+**The accepted mode** takes `--live` with `--seeds`, and is for a fresh test library only.
+It first reads `GET /api/people` for named people, hidden ones included, and stops before any write where there is one.
+So a run that stopped halfway starts again on a fresh library.
 The seeds file holds face ids of the export, one a line.
 
 1. **Seed.** The export is cut down to the seed faces, their people, and their photos, with nobody hidden.
    The script sends the `people` requests of its plan until none is left.
-   A seed whose person has no target then, or a target with another name, is not placed.
-2. **Rounds.** It grades the candidates of every seeded person.
+   A seed is placed where a plan of the full export matches its face to a face on its person's target.
+   Each seed is judged by itself, and a person's target is the one the plan of the cut export chose.
+2. **Rounds.** It grades the candidates of every person with a placed seed.
    It dismisses the wrong ones, for all people, then merges the right ones of one person at a time.
    It repeats until a round has no right one.
    It stops where a merged candidate is proposed again, and after 200 rounds.
@@ -867,6 +870,8 @@ It holds no name, and it is as private as the export.
  "people": {"counts": {"right": 0, "wrong": 0, "mixed": 0, "unknown": 0},
             "candidates": [{"person_id": "", "round": 1, "rank": 1, "distance": 0.0, "kind": "person",
                             "outcome": "right", "faces": [""], "not_covered": 0}],
+            "known": [{"person_id": "", "has_target": true, "faces": 0, "matched": 0, "on_target": 0}],
+            "faces": {"faces": 0, "matched": 0, "on_target": 0},
             "never_proposed": [""],
             "misplaced": [{"face_id": "", "person_id": "", "on": ""}],
             "split": [{"person_id": "", "parts": 2}]},
@@ -877,13 +882,23 @@ It holds no name, and it is as private as the export.
 `mode` is `graded` or `accepted`.
 `seeds` is null in the graded mode, and else `{placed, not_placed}`.
 `placed` holds face ids, and `not_placed` holds `{face_id, reason}`.
-The reason is the plan's for the face or its person, or `loose_in_file` or `not_an_answer`.
+The reason is the plan's for the face or else its person, and `not_on_target` where neither has one.
+It is `loose_in_file` or `not_an_answer` for a seed that the file puts on no person, or on one with no answer.
 A candidate is listed once for each person, in the round that first shows it, and `faces` holds its matched faces.
-`never_proposed` holds the matched faces of an asked person that are off its target and were in no candidate of it.
+`known` and `never_proposed` are about each answered person in the graded mode, with a target or not.
+In the accepted mode they are about each answered person with a seed, placed or not.
+`known` holds `{person_id, has_target, faces, matched, on_target}` for each of those people.
+`faces` counts the person's faces in the file, `matched` those found here, and `on_target` those on its target.
+A face that is matched to several faces here is on the target where all of them are.
+`people.faces` holds the sums of `faces`, `matched`, and `on_target` over `known`.
+`never_proposed` holds the matched faces that are off the target and were in no candidate of the person.
+All matched faces of a person with no target are among them.
+So `matched` is `on_target`, the person's faces in `never_proposed`, and those that are off target but were proposed.
 `misplaced` holds the matched faces on the target of another answer, which `on` names.
 `split` holds each answered person whose matched faces are on more than one person here, and on how many.
 In the graded mode those two describe the library as it is.
-In the accepted mode a seeded person's target is the one it was seeded on, and any other target is the last plan's.
+In the accepted mode a person with a placed seed has the target it was seeded on, and one with none placed has no target.
+Any other target is the last plan's.
 `answer` is a turn, `upright`, or null, and `asset_id` is the first of the group's ids in the file.
 `queue_empty` says that the queue held no suspect.
 A run that stops writes no report.
@@ -2879,6 +2894,11 @@ It is torn down after the run.
   Nobody is named or split there, and the driver writes both key tables with each image's SHA-256 as its key.
   `test_tier2_replay.py` runs `scripts/replay.py` there, as a dry run without tables and then with `--live` and both.
   It checks the result in Immich's database and API and in the tool's `state.db`, and that a second start sends nothing.
+  Before the dry run, that file runs `scripts/replay_score.py` in its graded mode, at the cap of 1.
+  It checks that the run changes nothing, that the counts add up, and that each turn of the file is `missed`.
+  It also checks that every matched face off its person's target is in a candidate or `never_proposed`.
+  A `right` or `wrong` grade has to agree with the corpus labels of the portraits.
+  The accepted mode is not run there, since the replay needs that library untouched.
   Arguments after `--` do not reach these two files.
 - The suite is `pytest -m tier2` over `tests/tier2`.
   It is skipped unless the driver's environment is set, so an ordinary `pytest` run never needs Docker.
@@ -2898,11 +2918,6 @@ It is torn down after the run.
   At minimum faces 3 few identities keep a second person holding only their own portraits, so the measurement covers few.
   It always covers the split the driver makes.
   The test asserts that no inversion occurs and that recall and precision exceed 0.5.
-  Before the dry run, that file runs `scripts/replay_score.py` in its graded mode, at the cap of 1.
-  It checks that the run changes nothing, that the counts add up, and that each turn of the file is `missed`.
-  It also checks that every matched face off its person's target is in a candidate or `never_proposed`.
-  A `right` or `wrong` grade has to agree with the corpus labels of the portraits.
-  The accepted mode is not run there, since the replay needs that library untouched.
 - With CLIP on, each version's job runs both settings and the replay proof in about seven and a half minutes on a hosted runner.
   That includes the image pulls and the server start.
   The replay proof takes under two of those minutes.

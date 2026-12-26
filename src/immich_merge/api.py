@@ -703,10 +703,9 @@ def create_app(deps: Dependencies) -> FastAPI:
     @app.post("/api/replay/plan", **answers(models.ReplayPlan, 422, 502, 503))
     def plan_replay(user: CurrentUser, body: ReplayPlanBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         try:
-            plan = user.replay_plan(body.export, body.export_keys, body.import_keys)
+            return user.replay_plan(body.export, body.export_keys, body.import_keys, body.matches)
         except ReplayRefused as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
-        return plan if body.matches else {**plan, "matches": None}
 
     @app.get("/api/pipeline", include_in_schema=False)
     def get_pipeline(user: CurrentUser, work: bool = True) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
