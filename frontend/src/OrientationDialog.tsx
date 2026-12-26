@@ -11,7 +11,7 @@ import { describeEdits, photoLabel, rotation, type AcceptedEntry } from "./Suspe
 import type { AcceptedTurns } from "./useAcceptedTurns";
 import { useFaceSettings } from "./useFaceSettings";
 import type { ActiveRun, OrientationRun, OrientationRunItem, Status, Suspect, Turn } from "./types";
-import { WarningList } from "./ui";
+import { SteadyLabel, WarningList } from "./ui";
 
 export const EDIT_PERMISSIONS = ["asset.edit.get", "asset.edit.create", "asset.edit.delete"] as const;
 // Rows of a run's results drawn at once, the ones needing attention first.
@@ -117,7 +117,7 @@ export function editWarnings(request: EditRequest, mode: EditModeInfo, detection
   return found;
 }
 
-export function confirmLabel(request: EditRequest, mode: EditModeInfo): string {
+export function confirmLabel(request: EditRequest, mode: Pick<EditModeInfo, "dryRun">): string {
   const count = requestIds(request).length;
   if (request.kind === "apply") return `${mode.dryRun ? "Simulate" : "Apply"} ${plural(count, "turn", "turns")}`;
   return `${mode.dryRun ? "Simulate undoing" : "Undo"} ${plural(count, "fix", "fixes")}`;
@@ -273,7 +273,10 @@ export function EditConfirm({ request, status, turns, onStarted, onCancel }: Con
             title={confirmTitle(request, mode, sending, queueRead, compact)}
             className={primaryClass}
           >
-            {sending ? "Starting..." : mode === null ? "Reading the mode..." : !queueRead ? "Reading the queue..." : confirmLabel(request, mode)}
+            <SteadyLabel
+              label={sending ? "Starting..." : mode === null ? "Reading the mode..." : !queueRead ? "Reading the queue..." : confirmLabel(request, mode)}
+              reserve={["Reading the mode...", "Reading the queue...", confirmLabel(request, { dryRun: true }), confirmLabel(request, { dryRun: false })]}
+            />
           </button>
         </>
       }
