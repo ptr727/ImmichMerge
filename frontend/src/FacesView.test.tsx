@@ -312,7 +312,7 @@ describe("the faces view", () => {
     expect(send.disabled).toBe(true);
     expect(screen.getByTestId("move-to").textContent).toBe("To: nothing chosen yet");
     fireEvent.click(within(screen.getByTestId("move-suggested")).getByRole("radio"));
-    expect(screen.getByRole("button", { name: "Move 1 face to Person B" })).toBe(screen.getByTestId("move-send"));
+    expect(screen.getByTestId("move-send").textContent).toBe("Move 1 face to Person B");
     await act(async () => fireEvent.click(screen.getByTestId("move-send")));
     expect(posted[0]).toEqual({ path: "/api/face-moves", body: { person_id: "a", face_ids: ["f1"], target_id: "b" } });
     await waitFor(() => expect(screen.getByTestId("face-run-headline").textContent).toContain("Move completed"));
@@ -935,13 +935,13 @@ describe("a move and what follows it", () => {
     fireEvent.click(found().getByRole("radio", { name: /an unnamed person \(u\)/ }));
     expect(screen.getByTestId("move-to").textContent).toBe("To: an unnamed person (u), 12 faces");
     expect(screen.getByTestId("move-to").querySelector("img")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Move 1 face to an unnamed person (u)" })).toBe(screen.getByTestId("move-send"));
+    expect(screen.getByTestId("move-send").textContent).toBe("Move 1 face to an unnamed person (u)");
     fireEvent.change(screen.getByRole("searchbox", { name: "Search all people" }), { target: { value: "nobody" } });
     await waitFor(() => expect(found().queryByRole("radio", { name: /Person C/ })).toBeNull());
     expect((found().getByRole("radio", { name: /an unnamed person \(u\)/ }) as HTMLInputElement).checked).toBe(true);
     fireEvent.click(screen.getByRole("radio", { name: "New person" }));
     expect(screen.getByTestId("move-to").textContent).toBe("To: a new unnamed person");
-    expect(screen.getByRole("button", { name: "Move 1 face to a new unnamed person" })).toBe(screen.getByTestId("move-send"));
+    expect(screen.getByTestId("move-send").textContent).toBe("Move 1 face to a new unnamed person");
     await sendMove();
     await waitFor(() => expect(screen.getByTestId("move-people").textContent).toContain("to a new unnamed person (n), 1 face"));
   });

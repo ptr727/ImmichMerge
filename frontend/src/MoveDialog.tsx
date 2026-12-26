@@ -84,6 +84,7 @@ function Confirm({ request, status, owner, onStarted, onCancel, onNotReady }: Co
   const [newName, setNewName] = useState("");
   const [search, setSearch] = useState("");
   const [sending, setSending] = useState(false);
+  const [openedBeforeStatus] = useState(status === null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const query = useDebounced(search.trim(), SEARCH_DEBOUNCE_MS);
   const found = useJson<PeoplePage>(peopleUrl({ q: query, named: "all", hidden: true, minFaces: 1, sort: "faces" }, 0, SEARCH_LIMIT));
@@ -151,7 +152,7 @@ function Confirm({ request, status, owner, onStarted, onCancel, onNotReady }: Co
             Cancel
           </button>
           <button type="button" onClick={send} disabled={!ready} title={title} className={primaryClass} data-testid="move-send">
-            <SteadyLabel label={sending ? "Starting..." : verb} reserve={["Simulate move", liveVerb]} />
+            <SteadyLabel label={sending ? "Starting..." : verb} reserve={openedBeforeStatus ? ["Simulate move", liveVerb] : []} />
           </button>
         </>
       }
