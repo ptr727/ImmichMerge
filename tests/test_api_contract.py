@@ -10,6 +10,7 @@ import pytest
 from answer_check import OPENAPI_FILE, AnswerCheck, operations
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
+from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
 from stub_immich import HeldSource
 from support import run_end, wait_for
@@ -21,6 +22,7 @@ from test_orientation_clip_api import make_stub as make_clip_stub
 
 from immich_merge.api_models import API_VERSION, Cleared, answers
 from immich_merge.fingerprint import edits_fingerprint
+from immich_merge.user_context import current_user
 from immich_merge.workbench import Workbench
 
 UPDATE = "UPDATE_OPENAPI=1 uv run pytest tests/test_api_contract.py --no-cov"
@@ -32,6 +34,24 @@ UNRAISED = (
     "If only an upgrade of FastAPI or pydantic describes the same API in another way, delete openapi.json and run it.\n"
     f"    {UPDATE}"
 )
+
+SERVER_ROUTES = frozenset({"PUT /api/settings"})
+"""The routes under /api and /img that act only on what the whole server shares."""
+KEY_ROUTES = frozenset(
+    {
+        "GET /api/status",
+        "GET /api/face-settings",
+        "POST /api/face-settings/preview",
+        "POST /api/face-settings/apply",
+        "GET /api/face-settings/changes",
+        "GET /api/merge/current",
+    }
+)
+"""The routes that must be placed before sign-in.
+
+The status and the face settings, their changes included, show the configured key or its user's preferences.
+The active run is answered whoever started it.
+"""
 
 
 def contract(node: Any) -> Any:
@@ -95,6 +115,19 @@ def test_only_the_supported_routes_are_described(document: dict[str, Any]) -> No
 def test_the_status_answers_the_version_of_the_api(tmp_path: Path, document: dict[str, Any]) -> None:
     client = make_client(tmp_path, make_stub())
     assert client.get("/api/status").json()["api_version"] == API_VERSION == int(document["info"]["version"])
+
+
+def test_every_api_and_image_route_takes_the_user_or_is_listed(tmp_path: Path) -> None:
+    app = make_client(tmp_path, make_stub()).app
+    assert isinstance(app, FastAPI)
+    without: set[str] = set()
+    for route in iter_route_contexts(app.routes):
+        path = route.path or ""
+        dependant = getattr(route, "dependant", None)
+        calls = [] if dependant is None else [each.call for each in dependant.dependencies]
+        if path.startswith(("/api/", "/img/")) and current_user not in calls:
+            without.update(f"{method} {path}" for method in route.methods or ())
+    assert without == SERVER_ROUTES | KEY_ROUTES
 
 
 @pytest.mark.parametrize(

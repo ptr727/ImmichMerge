@@ -140,7 +140,10 @@ def assert_matches(store: FaceStore, result: SearchResult, anchor_id: str, cap: 
 
 
 def assert_same_candidates(actual: tuple[Candidate, ...], expected: tuple[Candidate, ...]) -> None:
-    """Equal except that distances may differ in the last float32 bits when block shapes differ."""
+    """Equal except that distances may differ in the last float32 bits when block shapes differ.
+
+    Such a difference can put a distance on the other side of a rounding step, so the rounded ones may differ by one.
+    """
     assert [c.id for c in actual] == [c.id for c in expected]
     for got, want in zip(actual, expected, strict=True):
         assert got.best_distance == pytest.approx(want.best_distance, abs=1e-6)
@@ -148,6 +151,8 @@ def assert_same_candidates(actual: tuple[Candidate, ...], expected: tuple[Candid
         if other is not None and wanted is not None:
             assert other.distance == pytest.approx(wanted.distance, abs=1e-6)
             got = replace(got, also_close_to=replace(other, distance=wanted.distance))
+        assert got.in_cap_distances == pytest.approx(want.in_cap_distances, abs=1.1e-4)
+        got = replace(got, in_cap_distances=want.in_cap_distances)
         assert replace(got, best_distance=0.0) == replace(want, best_distance=0.0)
 
 

@@ -5,12 +5,14 @@ It puts the anchor's name and birth date back before it ends.
 """
 
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import psycopg
 import pytest
 from conftest import Tier2, finished
+from support import user_state
 
 from immich_merge import state
 from immich_merge.immich_client import ImmichClient, ImmichError
@@ -114,7 +116,7 @@ def test_undoing_a_real_merge_restores_each_person_its_faces_and_the_loose_faces
     faces_before = {person: faces_of(db, person) for person in (anchor, *sources)}
     permissions = tier2.key_permissions
     environment = MergeEnvironment(
-        config_dir=tmp_path,
+        user=user_state(tmp_path),
         settings=lambda: (False, 50),
         permissions=lambda: permissions,
         live_executor=lambda: ImmichClient(tier2.url, tier2.api_key),
@@ -161,9 +163,9 @@ def test_undoing_a_real_merge_restores_each_person_its_faces_and_the_loose_faces
         assert document["holding"]["id"] is not None and document["holding"]["deleted"] is True
         assert person_rows(db, [document["holding"]["id"]]) == {}
         assert unassigned(db, loose) == len(loose)
-        row = state.get_merge(tmp_path, document["journal_id"])
+        row = state.get_merge(user_state(tmp_path), document["journal_id"])
         assert row is not None and row["outcome"] == "completed"
-        assert state.undo_state(tmp_path, merged["journal_id"]).finished == document["journal_id"]
+        assert state.undo_state(user_state(tmp_path), merged["journal_id"]).finished == document["journal_id"]
     finally:
         client.update_person(anchor, {"name": anchor_before[0], "birthDate": anchor_before[1]})
 
@@ -209,7 +211,7 @@ def test_an_undo_cut_off_twice_is_resumed_onto_the_people_it_already_recreated(
     faces_before = {person: faces_of(db, person) for person in (anchor, *sources)}
     executor: list[type[ImmichClient]] = [ImmichClient]
     environment = MergeEnvironment(
-        config_dir=tmp_path,
+        user=user_state(tmp_path),
         settings=lambda: (False, 50),
         permissions=lambda: tier2.key_permissions,
         live_executor=lambda: executor[0](tier2.url, tier2.api_key),
@@ -222,7 +224,7 @@ def test_an_undo_cut_off_twice_is_resumed_onto_the_people_it_already_recreated(
     def stop() -> None:
         running = manager.runs.current()
         assert running is not None
-        manager.runs.stop(running["run_id"])
+        manager.runs.stop(user_state(tmp_path), running["run_id"])
 
     monkeypatch.setattr(StoppingClient, "stop", staticmethod(stop))
     merged = finished(manager.get, manager.start(anchor, sources, loose)["run_id"])
@@ -235,7 +237,9 @@ def test_an_undo_cut_off_twice_is_resumed_onto_the_people_it_already_recreated(
         documents.append(finished(manager.get, undo.start(str(merge_id))["run_id"]))
         outcomes.append(documents[-1]["outcome"])
         if kind is not ImmichClient:
-            assert state.undo_state(tmp_path, merge_id) == state.UndoState(None, documents[-1]["journal_id"])
+            assert state.undo_state(user_state(tmp_path), merge_id) == state.UndoState(
+                None, documents[-1]["journal_id"]
+            )
     assert outcomes == ["failed", "stopped", "completed"], documents
     last = documents[-1]
     assert last["resumes"] == [document["journal_id"] for document in documents[:-1]]
@@ -254,7 +258,7 @@ def test_an_undo_cut_off_twice_is_resumed_onto_the_people_it_already_recreated(
     assert faces_of(db, anchor) == faces_before[anchor]
     assert person_rows(db, [anchor])[anchor] == anchor_before
     assert unassigned(db, loose) == len(loose)
-    assert state.undo_state(tmp_path, merge_id) == state.UndoState(last["journal_id"], None)
+    assert state.undo_state(user_state(tmp_path), merge_id) == state.UndoState(last["journal_id"], None)
 
 
 def test_a_real_face_move_and_its_undo_put_faces_and_cover_back(
@@ -270,7 +274,7 @@ def test_a_real_face_move_and_its_undo_put_faces_and_cover_back(
     workbench.refresh()
     permissions = tier2.key_permissions
     environment = MergeEnvironment(
-        config_dir=tmp_path,
+        user=user_state(tmp_path),
         settings=lambda: (False, 50),
         permissions=lambda: permissions,
         live_executor=lambda: ImmichClient(tier2.url, tier2.api_key),
@@ -283,7 +287,10 @@ def test_a_real_face_move_and_its_undo_put_faces_and_cover_back(
     faces_before = {person: faces_of(db, person) for person in (source, target)}
     chosen = taken[:2]
     for new_person in (None, NewPerson("Tier2 Moved"), NewPerson(None)):
-        move = finished(runs.get, moves.start(source, chosen, None if new_person else target, new_person)["run_id"])
+        move = finished(
+            partial(runs.get, user_state(tmp_path)),
+            moves.start(source, chosen, None if new_person else target, new_person)["run_id"],
+        )
         assert move["outcome"] == "completed", move
         moved_to = move["target_id"]
         assert faces_of(db, moved_to) >= set(chosen)
@@ -291,11 +298,11 @@ def test_a_real_face_move_and_its_undo_put_faces_and_cover_back(
         assert person_rows(db, [source])[source][5] != before[source][5]
         if new_person:
             assert person_rows(db, [moved_to])[moved_to][0] == (new_person.name or "")
-        undo = finished(runs.get, moves.undo(str(move["journal_id"]))["run_id"])
+        undo = finished(partial(runs.get, user_state(tmp_path)), moves.undo(str(move["journal_id"]))["run_id"])
         assert (undo["outcome"], undo["cover"], undo["remaining"]) == ("completed", "restored", 0), undo
         assert faces_of(db, source) == faces_before[source]
         assert person_rows(db, [source])[source][5] == before[source][5], undo
-        assert state.move_undo_state(tmp_path, move["journal_id"]).finished == undo["journal_id"]
+        assert state.move_undo_state(user_state(tmp_path), move["journal_id"]).finished == undo["journal_id"]
         if new_person:
             assert undo["target_emptied"] is True
             assert faces_of(db, moved_to) == set()

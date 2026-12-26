@@ -7,6 +7,7 @@ Each undoes its edit through the app before it ends.
 import hashlib
 import io
 import json
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,7 @@ import psycopg
 import pytest
 from conftest import Tier2, finished, settled, turn_errors
 from PIL import ExifTags, Image
+from support import user_state
 
 from immich_merge import state
 from immich_merge.fingerprint import edits_fingerprint
@@ -35,7 +37,7 @@ def runs(tmp_path: Path) -> RunManager:
 @pytest.fixture
 def orientation(tier2: Tier2, client: ImmichClient, tmp_path: Path, runs: RunManager) -> Orientation:
     return Orientation(
-        tmp_path,
+        user_state(tmp_path),
         PostgresSuspectReads(tier2.database_url, lambda: tier2.owner_id),
         lambda: ImmichClient(tier2.url, tier2.api_key),
         RunEnvironment(
@@ -48,9 +50,9 @@ def orientation(tier2: Tier2, client: ImmichClient, tmp_path: Path, runs: RunMan
     )
 
 
-def verified(runs: RunManager, started: dict[str, Any]) -> None:
+def verified(runs: RunManager, config_dir: Path, started: dict[str, Any]) -> None:
     """Wait for a run of one photo to end, and check that it went live and Immich stored its edits."""
-    document = finished(runs.get, started["run_id"])
+    document = finished(partial(runs.get, user_state(config_dir)), started["run_id"])
     assert (document["mode"], document["outcome"]) == ("live", "completed"), document
     assert [item["outcome"] for item in document["items"]] == ["verified"], document
 
@@ -72,7 +74,7 @@ def test_a_decision_records_the_uploaded_files_sha1_orientation_and_size(
 
     for key in (plain, turned):
         orientation.flag(tier2.assets[key])
-    of_plain, of_turned = [each["detail"] for each in state.list_decisions(tmp_path, 0, 10)[0]]
+    of_plain, of_turned = [each["detail"] for each in state.list_decisions(user_state(tmp_path), 0, 10)[0]]
 
     assert of_plain["sha1"] == hashlib.sha1(uploaded.read_bytes()).hexdigest()
     assert of_plain["exif_orientation"] == plain_orientation
@@ -104,7 +106,7 @@ def test_immich_turns_a_photo_clockwise_by_the_applied_turn_and_undo_restores_it
 
     def redrawn() -> bool:
         """Whether the app sees Immich's new preview of the newest change, the signal its own runs wait on."""
-        ready_at, expired = orientation.ready(state.list_changes(tmp_path, asset_id, 1)[0], client)
+        ready_at, expired = orientation.ready(state.list_changes(user_state(tmp_path), asset_id, 1)[0], client)
         assert not expired
         return ready_at is not None
 
@@ -116,7 +118,7 @@ def test_immich_turns_a_photo_clockwise_by_the_applied_turn_and_undo_restores_it
     unedited = preview(client, asset_id, edited=False)
 
     orientation.flag(asset_id)
-    verified(runs, orientation.apply([(asset_id, turn, edits_fingerprint([]))]))
+    verified(runs, tmp_path, orientation.apply([(asset_id, turn, edits_fingerprint([]))]))
     edits = [(edit["action"], edit["parameters"]) for edit in client.asset_edits(asset_id)]
     assert edits == [("rotate", {"angle": turn})]
     settled("the redraw of the turned preview", redrawn)
@@ -132,7 +134,7 @@ def test_immich_turns_a_photo_clockwise_by_the_applied_turn_and_undo_restores_it
     assert errors[turn] * 3 < others, f"the match is too weak to tell the turns apart: {errors}"
     assert turn_errors(unedited, preview(client, asset_id, edited=False))[0] == 0.0
 
-    verified(runs, orientation.undo([asset_id]))
+    verified(runs, tmp_path, orientation.undo([asset_id]))
     assert client.asset_edits(asset_id) == []
     settled("the redraw of the restored preview", redrawn)
     settled("the stored size being restored", lambda: size() == (width, height))

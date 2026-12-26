@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 import pytest
 from stub_immich import KeyRecord, StubAsset, StubImmich, face_queues
-from support import run_end
+from support import run_end, user_state
 from synthetic_images import render_scene
 
 from immich_merge import state
@@ -109,16 +109,22 @@ class Harness:
             require_store,
         )
         self.queue = Orientation(
-            tmp_path, stub.suspect_reads(), lambda: ImmichClient(URL, KEY, transport=wire), environment, self.clock
+            user_state(tmp_path),
+            stub.suspect_reads(),
+            lambda: ImmichClient(URL, KEY, transport=wire),
+            environment,
+            self.clock,
         )
 
     def suspect(self, *ids: str, pair: str | None = None, turn: int | None = None) -> None:
         proposals = [Proposal(each, "import", pair, turn, None if turn is None else 0.5) for each in ids]
-        state.add_suspects(self.config_dir, proposals, set(), state.change_mark(self.config_dir))
+        state.add_suspects(
+            user_state(self.config_dir), proposals, set(), state.change_mark(user_state(self.config_dir))
+        )
 
     def finish(self, document: dict[str, Any]) -> dict[str, Any]:
         """Wait at most five seconds for a run to end and answer its final document."""
-        return run_end(lambda: self.runs.get(document["run_id"]), 5)
+        return run_end(lambda: self.runs.get(user_state(self.config_dir), document["run_id"]), 5)
 
     def apply(self, asset: str, turn: int = 90, fingerprint: str | None = None) -> dict[str, Any]:
         live = self.stub.assets[asset].edits
@@ -129,7 +135,7 @@ class Harness:
         return self.finish(self.queue.undo([asset]))
 
     def changes(self, asset: str) -> list[EditChange]:
-        return state.list_changes(self.config_dir, asset, 50)
+        return state.list_changes(user_state(self.config_dir), asset, 50)
 
     def writes(self) -> list[httpx.Request]:
         return [request for request in self.stub.requests if request.method in ("PUT", "DELETE")]
@@ -285,7 +291,7 @@ def test_a_stub_apply_journals_before_it_sends_and_verifies_by_re_reading(tmp_pa
 
     def handle(request: httpx.Request) -> httpx.Response:
         if request.method == "PUT":
-            seen.extend(change.outcome for change in state.list_changes(tmp_path, A, 5))
+            seen.extend(change.outcome for change in state.list_changes(user_state(tmp_path), A, 5))
         return stub.handle(request)
 
     harness = Harness(tmp_path, stub, httpx.MockTransport(handle))
@@ -303,7 +309,7 @@ def test_a_stub_apply_journals_before_it_sends_and_verifies_by_re_reading(tmp_pa
     assert only(document)["change_id"] == journaled.id
     assert stub.assets[A].edits[0]["parameters"] == {"angle": 90}
     # The live apply cleared the suspect's proposal, so no stale turn stays on its card.
-    assert state.suspects(tmp_path)[0].proposed_turn is None
+    assert state.suspects(user_state(tmp_path))[0].proposed_turn is None
     assert harness.after_runs == 1
     assert harness.queue.page(None, "fixed", "any", 10, 0)["suspects"][0]["undo"] == {"change_id": journaled.id}
 
@@ -366,7 +372,7 @@ def test_a_dry_run_journals_simulated_and_sends_nothing(tmp_path: Path) -> None:
     assert harness.writes() == []
     (journaled,) = harness.changes(A)
     assert journaled.outcome == "simulated"
-    assert state.suspects(tmp_path)[0].proposed_turn == 90
+    assert state.suspects(user_state(tmp_path))[0].proposed_turn == 90
     assert harness.after_runs == 0
 
 
@@ -392,7 +398,7 @@ def test_a_live_run_is_refused_before_journaling_on_an_untested_version_or_unrea
     with pytest.raises(RunRefused) as unread:
         harness.queue.undo([A])
     assert unread.value.status == 403
-    assert state.list_merges(tmp_path, 10, "apply") == []
+    assert state.list_merges(user_state(tmp_path), 10, "apply") == []
     # A dry run is still allowed on any version.
     harness.version, harness.dry_run = "9.0.0", True
     assert harness.apply(A)["outcome"] == "simulated"
@@ -453,7 +459,7 @@ def test_a_change_not_yet_redrawn_refuses_the_asset_as_pending_redraw_until_it_i
     fetched = len(stub.requests)
     assert harness.queue.ready(first, ImmichClient(URL, KEY, transport=stub.transport())) == (first.ready_at, False)
     assert len(stub.requests) == fetched
-    assert state.set_ready(tmp_path, first.id) == (first.ready_at, False)
+    assert state.set_ready(user_state(tmp_path), first.id) == (first.ready_at, False)
 
 
 def test_a_redraw_not_seen_in_24_hours_expires_and_lifts_pending_redraw(tmp_path: Path) -> None:
@@ -489,7 +495,9 @@ def test_the_proxy_revalidates_until_the_redraw_and_for_a_day_after(tmp_path: Pa
     assert harness.queue.needs_revalidation(A)
     # A change still being written may already be in Immich, before its answer and before any redraw.
     stub.reads_fail = None
-    state.journal_change(tmp_path, NewChange(None, B, "live", [], ROTATE_90, "x", [], "sent"), clear_proposal=False)
+    state.journal_change(
+        user_state(tmp_path), NewChange(None, B, "live", [], ROTATE_90, "x", [], "sent"), clear_proposal=False
+    )
     assert harness.queue.needs_revalidation(B)
 
 
@@ -503,10 +511,13 @@ def test_partner_fixed_refuses_an_apply_never_an_undo_and_unpair_frees_the_partn
     # Unpairing is the way out where both copies are wrong: the partner is then an ordinary suspect.
     assert harness.queue.unpair([B]) == {"changed": [B], "skipped": []}
     assert harness.queue.unpair([B]) == {"changed": [], "skipped": [B]}
-    assert {row.pair_asset_id for row in state.suspects(tmp_path)} == {None}
+    assert {row.pair_asset_id for row in state.suspects(user_state(tmp_path))} == {None}
     assert only(harness.apply(B, 270))["outcome"] == "verified"
     state.add_suspects(
-        tmp_path, [Proposal(B, "duplicates", A), Proposal(A, "duplicates", B)], set(), state.change_mark(tmp_path)
+        user_state(tmp_path),
+        [Proposal(B, "duplicates", A), Proposal(A, "duplicates", B)],
+        set(),
+        state.change_mark(user_state(tmp_path)),
     )
     assert only(harness.undo(A))["outcome"] == "verified"
     # Both copies of one pair named in one request each had a link, so neither is skipped.
@@ -545,7 +556,7 @@ def test_an_open_detection_request_refuses_the_asset_as_detection_pending(
 
 def test_the_startup_sweep_marks_a_sent_change_interrupted(tmp_path: Path) -> None:
     journal_id, _ = state.start_merge(
-        tmp_path,
+        user_state(tmp_path),
         None,
         {"items": []},
         "live",
@@ -559,21 +570,21 @@ def test_the_startup_sweep_marks_a_sent_change_interrupted(tmp_path: Path) -> No
         "apply",
     )
     change_id = state.journal_change(
-        tmp_path, NewChange(journal_id, A, "live", [], ROTATE_90, "x", [], "sent"), clear_proposal=True
+        user_state(tmp_path), NewChange(journal_id, A, "live", [], ROTATE_90, "x", [], "sent"), clear_proposal=True
     )
     # The results are saved only now and then, so B's change landed after the last save and only the journal has it.
     verified = state.journal_change(
-        tmp_path, NewChange(journal_id, B, "live", [], ROTATE_90, "x", [], "verified"), clear_proposal=True
+        user_state(tmp_path), NewChange(journal_id, B, "live", [], ROTATE_90, "x", [], "verified"), clear_proposal=True
     )
     RunManager(tmp_path, [APPLY, UNDO])
-    assert state.list_changes(tmp_path, A, 1)[0].outcome == "interrupted"
-    document = RunManager(tmp_path, [APPLY, UNDO]).get(str(journal_id))
+    assert state.list_changes(user_state(tmp_path), A, 1)[0].outcome == "interrupted"
+    document = RunManager(tmp_path, [APPLY, UNDO]).get(user_state(tmp_path), str(journal_id))
     assert document is not None
     assert document["outcome"] == "interrupted"
     assert [item["outcome"] for item in document["items"]] == ["interrupted", "verified", "not attempted"]
     assert [item.get("change_id") for item in document["items"]] == [change_id, verified, None]
     # An interrupted change has landed, so a write that may have reached Immich is still tracked.
-    assert state.asset_changes(tmp_path, [A])[A][0].id == change_id
+    assert state.asset_changes(user_state(tmp_path), [A])[A][0].id == change_id
 
 
 def accept(harness: Harness, *turns: tuple[str, int]) -> list[tuple[str, int, str]]:
@@ -779,11 +790,11 @@ def test_the_startup_sweep_spends_the_turn_of_an_interrupted_apply(tmp_path: Pat
         {"asset_id": asset, "turn": turn, "edits_fingerprint": fingerprint, "outcome": None}
         for asset, turn, fingerprint in accept(harness, (A, 90), (B, 90))
     ]
-    journal_id, _ = state.start_merge(tmp_path, None, {"items": items}, "live", {"items": items}, "apply")
+    journal_id, _ = state.start_merge(user_state(tmp_path), None, {"items": items}, "live", {"items": items}, "apply")
     change = NewChange(journal_id, A, "live", [], ROTATE_90, "x", [], "sent")
-    state.journal_change(tmp_path, change, clear_proposal=True)
+    state.journal_change(user_state(tmp_path), change, clear_proposal=True)
     RunManager(tmp_path, [APPLY, UNDO])
-    assert [turn.asset_id for turn in state.accepted_turns(tmp_path)] == [B]
+    assert [turn.asset_id for turn in state.accepted_turns(user_state(tmp_path))] == [B]
 
 
 def test_the_changes_listing_names_the_assets_fix(tmp_path: Path) -> None:
@@ -807,7 +818,7 @@ def test_a_stop_leaves_the_rest_not_attempted(tmp_path: Path) -> None:
         if request.method == "PUT":
             current = runs[0].current()
             assert current is not None
-            runs[0].stop(current["run_id"])
+            runs[0].stop(user_state(tmp_path), current["run_id"])
         return stub.handle(request)
 
     harness = Harness(tmp_path, stub, httpx.MockTransport(stopping))
@@ -846,7 +857,7 @@ def test_a_dry_run_whose_permissions_cannot_be_read_still_runs_from_the_database
         raise RunRefused(502, "Reading the API key's permissions: unreachable")
 
     harness.queue = Orientation(
-        tmp_path,
+        user_state(tmp_path),
         harness.stub.suspect_reads(),
         lambda: ImmichClient(URL, KEY, transport=harness.stub.transport()),
         RunEnvironment(harness.runs, lambda: True, unread, lambda: "4.0.0", False),
@@ -858,7 +869,9 @@ def test_a_dry_run_whose_permissions_cannot_be_read_still_runs_from_the_database
 
 def test_without_a_run_environment_a_run_is_refused_with_503(tmp_path: Path) -> None:
     stub = make_stub()
-    queue = Orientation(tmp_path, stub.suspect_reads(), lambda: ImmichClient(URL, KEY, transport=stub.transport()))
+    queue = Orientation(
+        user_state(tmp_path), stub.suspect_reads(), lambda: ImmichClient(URL, KEY, transport=stub.transport())
+    )
     with pytest.raises(SuspectError) as refused:
         queue.undo([A])
     assert refused.value.status == 503
@@ -872,7 +885,7 @@ def test_the_queue_status_shows_detection_running_while_any_is_active_or_waiting
 
 
 def records(harness: Harness, after: int = 0) -> list[dict[str, Any]]:
-    return state.list_decisions(harness.config_dir, after, 1000)[0]
+    return state.list_decisions(user_state(harness.config_dir), after, 1000)[0]
 
 
 def actions(harness: Harness, after: int = 0) -> list[tuple[str, str, str | None, bool | None, str | None]]:
@@ -890,10 +903,10 @@ def test_each_answer_is_recorded_once_with_the_photo_and_what_was_proposed(tmp_p
     stub.assets[A].original_size = (300, 400)
     harness = Harness(tmp_path, stub)
     state.add_suspects(
-        tmp_path,
+        user_state(tmp_path),
         [Proposal(A, "import", None, 270, 0.75, "seen", {"name": "made"})],
         set(),
-        state.change_mark(tmp_path),
+        state.change_mark(user_state(tmp_path)),
     )
     harness.queue.accept(A, 90, edits_fingerprint([]), "page")
     harness.queue.accept(A, 90, edits_fingerprint([]), "page")
@@ -946,7 +959,7 @@ def test_a_flag_records_the_proposal_it_replaces_and_a_standing_flag_records_not
     new, over = records(harness)
     assert new["detail"]["proposed"] is None
     assert over["detail"]["proposed"]["turn"] == 180
-    assert {row.proposed_turn for row in state.suspects(tmp_path)} == {None}
+    assert {row.proposed_turn for row in state.suspects(user_state(tmp_path))} == {None}
     harness.queue.dismiss([A])
     harness.queue.flag(A)
     assert [each["action"] for each in records(harness)][-2:] == ["dismiss", "flag"]
@@ -985,7 +998,7 @@ def test_a_refused_accept_or_an_unreadable_database_records_nothing(tmp_path: Pa
         with pytest.raises(ReadFailedError):
             decide()
     assert records(harness) == []
-    assert state.accepted_turns(tmp_path) == []
+    assert state.accepted_turns(user_state(tmp_path)) == []
 
 
 def test_an_apply_and_its_undo_record_their_outcomes_and_no_take_back(tmp_path: Path) -> None:
@@ -1041,13 +1054,13 @@ def test_a_failed_write_records_its_outcome(tmp_path: Path) -> None:
 
 def test_the_startup_sweep_records_each_change_it_closes_once(tmp_path: Path) -> None:
     items = {"items": [{"asset_id": A, "outcome": "sent"}]}
-    journal_id, _ = state.start_merge(tmp_path, None, items, "live", items, "apply")
+    journal_id, _ = state.start_merge(user_state(tmp_path), None, items, "live", items, "apply")
     change = NewChange(journal_id, A, "live", [], ROTATE_90, "x", [], "sent")
-    change_id = state.journal_change(tmp_path, change, clear_proposal=True)
-    assert state.list_decisions(tmp_path, 0, 10) == ([], 0)
+    change_id = state.journal_change(user_state(tmp_path), change, clear_proposal=True)
+    assert state.list_decisions(user_state(tmp_path), 0, 10) == ([], 0)
     RunManager(tmp_path, [APPLY, UNDO])
     RunManager(tmp_path, [APPLY, UNDO])
-    (record,), newest = state.list_decisions(tmp_path, 0, 10)
+    (record,), newest = state.list_decisions(user_state(tmp_path), 0, 10)
     assert newest == record["id"]
     assert (record["action"], record["mode"], record["run_id"]) == ("applied", "live", journal_id)
     assert (record["detail"]["change_id"], record["detail"]["outcome"]) == (change_id, "interrupted")
@@ -1104,7 +1117,7 @@ def test_an_accept_of_a_held_turn_is_recorded_again_after_another_answer(tmp_pat
     decide()
     decide()
     assert [each["action"] for each in records(harness)] == ["accept", "flag", "accept"]
-    assert [turn.turn for turn in state.accepted_turns(tmp_path)] == [90]
+    assert [turn.turn for turn in state.accepted_turns(user_state(tmp_path))] == [90]
 
 
 def test_bulk_follows_how_many_photos_the_request_named(tmp_path: Path) -> None:
@@ -1151,9 +1164,11 @@ def test_a_record_that_cannot_be_added_rolls_its_decision_back(tmp_path: Path, c
     harness = Harness(tmp_path, make_stub(A))
     harness.suspect(A, turn=90)
     items = {"items": [{"asset_id": A, "outcome": "sent"}]}
-    journal_id, _ = state.start_merge(tmp_path, None, items, "live", items, "apply")
+    journal_id, _ = state.start_merge(user_state(tmp_path), None, items, "live", items, "apply")
     sent = NewChange(journal_id, A, "live", [], ROTATE_90, "x", [], "sent")
-    change_id = state.journal_change(tmp_path, sent, clear_proposal=False) if change in ("outcome", "sweep") else 0
+    change_id = (
+        state.journal_change(user_state(tmp_path), sent, clear_proposal=False) if change in ("outcome", "sweep") else 0
+    )
     with closing(state.open_state(tmp_path)) as conn, conn:
         conn.execute("CREATE TRIGGER full BEFORE INSERT ON decisions BEGIN SELECT RAISE(ABORT, 'full'); END")
 
@@ -1164,16 +1179,18 @@ def test_a_record_that_cannot_be_added_rolls_its_decision_back(tmp_path: Path, c
             harness.queue.dismiss([A])
         elif change == "live":
             state.journal_change(
-                tmp_path, NewChange(journal_id, A, "live", [], ROTATE_90, "x", [], "simulated"), clear_proposal=True
+                user_state(tmp_path),
+                NewChange(journal_id, A, "live", [], ROTATE_90, "x", [], "simulated"),
+                clear_proposal=True,
             )
         elif change == "outcome":
-            state.set_change_outcome(tmp_path, change_id, "verified", None)
+            state.set_change_outcome(user_state(tmp_path), change_id, "verified", None)
         else:
             RunManager(tmp_path, [APPLY, UNDO])
 
     with pytest.raises(sqlite3.IntegrityError, match="full"):
         decide()
-    assert state.accepted_turns(tmp_path) == []
-    assert [(row.status, row.proposed_turn) for row in state.suspects(tmp_path)] == [("pending", 90)]
+    assert state.accepted_turns(user_state(tmp_path)) == []
+    assert [(row.status, row.proposed_turn) for row in state.suspects(user_state(tmp_path))] == [("pending", 90)]
     kept = ["sent"] if change in ("outcome", "sweep") else []
     assert [each.outcome for each in harness.changes(A)] == kept

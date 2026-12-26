@@ -10,10 +10,10 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict
 
-from immich_merge.duplicates import Duplicates
 from immich_merge.orientation import SuspectError
 from immich_merge.orientation_api import ClientHeader
 from immich_merge.state import DuplicateChoice
+from immich_merge.user_context import CurrentUser
 
 QUEUE_LIMIT = 20
 QUEUE_MAX = 200
@@ -32,8 +32,8 @@ class AnswerBody(_Body):
     answer: DuplicateChoice
 
 
-def build_router(duplicates: Duplicates) -> APIRouter:
-    """The duplicate routes over the app's search."""
+def build_router() -> APIRouter:
+    """The duplicate routes over the request's user's search."""
     router = APIRouter(prefix="/api/duplicates")
 
     def run[T](work: Callable[[], T]) -> T:
@@ -43,31 +43,32 @@ def build_router(duplicates: Duplicates) -> APIRouter:
             raise HTTPException(status_code=error.status, detail=error.detail) from error
 
     @router.get("")
-    def get_document() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
-        return run(duplicates.document)
+    def get_document(user: CurrentUser) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        return run(user.duplicates.document)
 
     @router.post("/find", status_code=202)
-    def find(_body: _Body) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
-        return run(duplicates.find)
+    def find(user: CurrentUser, _body: _Body) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        return run(user.duplicates.find)
 
     @router.post("/stop")
-    def stop(_body: _Body) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
-        return run(duplicates.stop)
+    def stop(user: CurrentUser, _body: _Body) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        return run(user.duplicates.stop)
 
     @router.get("/queue")
     def queue(  # pyright: ignore[reportUnusedFunction]
+        user: CurrentUser,
         limit: int = Query(QUEUE_LIMIT, ge=1, le=QUEUE_MAX),
     ) -> dict[str, Any]:
-        return {"pairs": run(lambda: duplicates.queue(limit))}
+        return {"pairs": run(lambda: user.duplicates.queue(limit))}
 
     @router.post("/answers")
-    def answers(body: AnswerBody, client: ClientHeader = "script") -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
-        return run(lambda: duplicates.answer(body.first, body.second, body.answer, client))
+    def answers(user: CurrentUser, body: AnswerBody, client: ClientHeader = "script") -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        return run(lambda: user.duplicates.answer(body.first, body.second, body.answer, client))
 
     @router.get("/export")
-    def export() -> Response:  # pyright: ignore[reportUnusedFunction]
+    def export(user: CurrentUser) -> Response:  # pyright: ignore[reportUnusedFunction]
         return Response(
-            run(duplicates.export),
+            run(user.duplicates.export),
             media_type="application/jsonl",
             headers={"Content-Disposition": f'attachment; filename="{EXPORT_NAME}"'},
         )

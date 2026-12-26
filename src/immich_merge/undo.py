@@ -15,7 +15,6 @@ import uuid
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from pathlib import Path
 from typing import Any, ClassVar, Protocol
 
 from immich_merge import state
@@ -40,6 +39,7 @@ from immich_merge.merge import (
     landed_by_order,
     start_journal,
 )
+from immich_merge.state import UserState
 from immich_merge.workbench import MergeFace, MergePerson, MergeView, Workbench
 
 UNDO_KIND = state.MERGE_UNDO_KIND
@@ -443,14 +443,14 @@ def still_unsure(
     return tuple(group for group in groups if group)
 
 
-def older_undo_claims(config_dir: Path, run_id: int, destination: str) -> set[str]:
+def older_undo_claims(user: UserState, run_id: int, destination: str) -> set[str]:
     """The faces that undo runs begun after a run, of runs before it, claim against its undo.
 
     Such an undo is a newer decision of the user than the run.
     A face it returned, found back, or restored is claimed, wherever it went.
     One whose write it cannot vouch for is claimed only where it was to go to `destination`, where the run put it.
     """
-    merges, moves = state.undos_of_older_runs(config_dir, run_id)
+    merges, moves = state.undos_of_older_runs(user, run_id)
     claimed: set[str] = set()
     for row in moves:
         claimed |= state.returned_faces([row])
@@ -465,7 +465,7 @@ def older_undo_claims(config_dir: Path, run_id: int, destination: str) -> set[st
     return claimed
 
 
-def claimed_after(config_dir: Path, move_id: int, target_id: str, owners: Mapping[str, str | None]) -> set[str]:
+def claimed_after(user: UserState, move_id: int, target_id: str, owners: Mapping[str, str | None]) -> set[str]:
     """The faces that live runs begun after a move claim against its undo.
 
     A face a later run recorded as moved is claimed, wherever it went.
@@ -477,21 +477,21 @@ def claimed_after(config_dir: Path, move_id: int, target_id: str, owners: Mappin
     A claim ends once the later run's own undo returned the face, or, for a merge, once its undo ended.
     Later undos of runs before the move claim too (`older_undo_claims`).
     """
-    claimed = older_undo_claims(config_dir, move_id, target_id)
-    for move in state.later_moves(config_dir, move_id):
+    claimed = older_undo_claims(user, move_id, target_id)
+    for move in state.later_moves(user, move_id):
         moved, uncertain = state.move_faces(move.results)
         if uncertain and move.target_id is not None:
             to_target = move.target_id == target_id
             reached = {face for face in uncertain if to_target or owners.get(face) == move.target_id}
-            moved |= reached - older_undo_claims(config_dir, move.journal_id, move.target_id)
+            moved |= reached - older_undo_claims(user, move.journal_id, move.target_id)
         claimed |= moved - move.returned
-    for merge in state.later_merges(config_dir, move_id, ""):
-        if state.undo_state(config_dir, merge.journal_id).finished is not None:
+    for merge in state.later_merges(user, move_id, ""):
+        if state.undo_state(user, merge.journal_id).finished is not None:
             continue
         merged = {entry["id"] for entry in merge.results.get("merged", [])}
         ids = merged | _reached(merge.results) if merge.anchor_id == target_id else merged
         returned: set[str] = set()
-        for row in state.live_undo_rows(config_dir, merge.journal_id):
+        for row in state.live_undo_rows(user, merge.journal_id):
             returned.update(*(entry["face_ids"] for entry in row.results.get("restored", [])))
             returned.update(row.results.get("holding", {}).get("face_ids", []))
         claimed |= _faces_of(merge.payload, merge.anchor_id, ids) - returned
@@ -1052,13 +1052,13 @@ class UndoRun(JournaledRun):
         plan: UndoPlan,
         executor: UndoExecutor,
         workbench: Workbench,
-        config_dir: Path,
+        user: UserState,
     ) -> None:
         super().__init__(
             journal_id=journal_id,
             started_at=started_at,
             mode=mode,
-            config_dir=config_dir,
+            user=user,
             anchor_id=plan.anchor_id,
             workbench=workbench,
         )
@@ -1640,7 +1640,7 @@ def _no_holding() -> dict[str, Any]:
 
 
 def sweep_undo(
-    _conn: sqlite3.Connection, _journal_id: int, payload: dict[str, Any], results: dict[str, Any]
+    _conn: sqlite3.Connection, _owner_id: str, _journal_id: int, payload: dict[str, Any], results: dict[str, Any]
 ) -> dict[str, Any]:
     """An undo row keeps its `in_flight` ids, which may have reached Immich, and gains the ids never sent.
 
@@ -1655,7 +1655,7 @@ def sweep_undo(
     return {**results, "unsent": unsent}
 
 
-def _undo_document(_config_dir: Path, row: dict[str, Any], _detail: bool) -> dict[str, Any]:
+def _undo_document(_user: UserState, row: dict[str, Any], _detail: bool) -> dict[str, Any]:
     """An undo row's own fields, which its results hold whole."""
     results: dict[str, Any] = row["results"]
     return {
@@ -1700,15 +1700,15 @@ class UndoManager:
 
     def _begin(self, merge_id: int, client: state.Client) -> UndoRun:
         """Decide the mode and classify and journal an undo, under the run manager's lock; answer the unstarted run."""
-        config_dir = self._env.config_dir
-        row = state.get_merge(config_dir, merge_id)
+        user = self._env.user.fixed()
+        row = state.get_merge(user, merge_id)
         if row is None or row["kind"] != state.MERGE_KIND:
             raise RunRefused(404, f"{merge_id} is not a merge")
         if row["mode"] != "live":
             raise RunRefused(422, f"Merge {merge_id} was a dry run, so it moved nothing to undo")
         if row["outcome"] is None:
             raise RunRefused(409, f"Merge {merge_id} is still running")
-        finished = state.undo_state(config_dir, merge_id).finished
+        finished = state.undo_state(user, merge_id).finished
         if finished is not None:
             raise RunRefused(409, f"Merge {merge_id} was already undone by run {finished}")
         dry_run, _chunk = self._env.settings()
@@ -1719,26 +1719,26 @@ class UndoManager:
             subject="can undo a merge",
             purpose="undoing a merge",
         )
-        payload = state.get_merge_payload(config_dir, merge_id)
+        payload = state.get_merge_payload(user, merge_id)
         assert payload is not None
         anchor_id: str = row["anchor_id"]
         people = self._workbench.every_person()
-        later = state.later_merges(config_dir, merge_id, anchor_id)
-        earlier = read_earlier(state.live_undo_rows(config_dir, merge_id), later)
-        created = state.undo_created(config_dir) | state.move_created(config_dir)
+        later = state.later_merges(user, merge_id, anchor_id)
+        earlier = read_earlier(state.live_undo_rows(user, merge_id), later)
+        created = state.undo_created(user) | state.move_created(user)
         listed = {
             person["id"] for merge in later for person in merge.payload.get("people", []) if person.get("face_ids")
         }
         earlier = resolve_lost(earlier, payload, anchor_id, people, self._workbench, created, listed)
-        moves = state.later_moves(config_dir, merge_id)
-        older = older_undo_claims(config_dir, merge_id, anchor_id)
+        moves = state.later_moves(user, merge_id)
+        older = older_undo_claims(user, merge_id, anchor_id)
         plan = classify(merge_id, payload, row["results"], self._workbench, anchor_id, earlier, later, moves, older)
         plan = replace(plan, newest_person=newest_person(people))
         started = state.now()
         executor: UndoExecutor = self._env.live_executor() if mode == "live" else DryRunUndoExecutor()
         undone = {"anchor_id": plan.anchor_id, "merge_id": merge_id}
         journal_id, started_at = start_journal(
-            config_dir,
+            user,
             executor,
             plan.anchor_id,
             plan.payload(mode, started),
@@ -1754,5 +1754,5 @@ class UndoManager:
             plan=plan,
             executor=executor,
             workbench=self._workbench,
-            config_dir=config_dir,
+            user=user,
         )
