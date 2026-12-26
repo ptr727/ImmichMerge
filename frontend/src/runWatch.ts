@@ -17,7 +17,7 @@ let snapshot = FREE;
 const listeners = new Set<() => void>();
 const ended = new Set<string>();
 let timer: ReturnType<typeof setTimeout> | undefined;
-let reading: { answer: Promise<ActiveRun | null>; controller: AbortController } | null = null;
+let reading: { answer: Promise<ActiveRun | null>; controller: AbortController; detectionEnded: boolean } | null = null;
 let again = false;
 
 const hidden = () => document.visibilityState === "hidden";
@@ -52,7 +52,8 @@ export function readNow(): Promise<ActiveRun | null> {
   };
   const answer = readCurrentRun(controller.signal).then(
     (found) => {
-      const run = found !== null && found.state === "running" && !(found.run_id !== null && ended.has(found.run_id)) ? found : null;
+      const over = found !== null && (isHeldRun(found) ? reading?.controller === controller && reading.detectionEnded : ended.has(found.run_id));
+      const run = found !== null && found.state === "running" && !over ? found : null;
       settle(run, null);
       return run;
     },
@@ -61,7 +62,7 @@ export function readNow(): Promise<ActiveRun | null> {
       throw failure;
     },
   );
-  reading = { answer, controller };
+  reading = { answer, controller, detectionEnded: false };
   return answer;
 }
 
@@ -74,6 +75,7 @@ export function noteEnded(runId: string): void {
 
 export function noteDetectionEnded(): void {
   if (listeners.size === 0) return;
+  if (reading !== null) reading.detectionEnded = true;
   if (snapshot.run !== null && isHeldRun(snapshot.run)) publish(null, null);
   recheck();
 }

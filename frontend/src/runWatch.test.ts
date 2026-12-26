@@ -208,7 +208,7 @@ describe("the run watch", () => {
     expect(result.current.run?.run_id).toBe("7");
   });
 
-  it("lets go of a face detection request this tab saw answered, and asks again after a read already on its way", async () => {
+  it("lets go of a face detection request this tab saw answered, and names only one that a later read finds", async () => {
     const held = { run_id: null, kind: "detection", state: "running", work: "face detection request" } as unknown as ActiveRun;
     const { result } = watch();
     await last().answer(200, held);
@@ -219,10 +219,11 @@ describe("the run watch", () => {
 
     act(noteDetectionEnded);
     await last().answer(200, held);
+    expect(result.current.run).toBeNull();
     await wait(0);
     expect(reads).toHaveLength(3);
-    await last().answer(404);
-    expect(result.current.run).toBeNull();
+    await last().answer(200, held);
+    expect(result.current.run?.kind).toBe("detection");
   });
 
   it("keeps naming a run that started after this tab's face detection request ended", async () => {
