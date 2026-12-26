@@ -47,6 +47,7 @@ A release is published weekly on Monday, or on demand.
 - No longer reports a write as refused when Immich answers it with a server error, since the change may still have been applied.
 - Warns when a merge candidate is nearly as close to another named person, or closer.
 - Documents the HTTP API for scripts, with a version number that rises when the API changes.
+- Refuses to start on a `state.db` that a newer version has changed. Copy the file before an upgrade, as [Upgrading][upgrading-steps] shows.
 - Tested against Immich 4.0.0 and 4.0.1, on the PostgreSQL 19 and 14 images.
 
 See [Upgrading from ImmichPeopleMerge][upgrading] for the steps.
@@ -87,6 +88,7 @@ See [Release History][history] for complete release notes and older versions.
   - [4. Start It](#4-start-it)
   - [5. Turn Off Dry Run](#5-turn-off-dry-run)
   - [Configuration](#configuration)
+  - [Upgrading](#upgrading)
   - [Upgrading from ImmichPeopleMerge](#upgrading-from-immichpeoplemerge)
 - [Checking a Person's Faces](#checking-a-persons-faces)
 - [The Orientation Tab](#the-orientation-tab)
@@ -286,6 +288,30 @@ A run that is already going keeps the dry run and chunk size it started with.
 | `merge_chunk_size` | People per merge call, 1 or more | `50` |
 | `theme` | `dark` or `light` | `dark` |
 | `allow_immich_config_writes` | Lets the tool change Immich settings, set by the Settings page checkbox | `false` |
+
+### Upgrading
+
+A new version can change the layout of `state.db`, and does so by itself when it first starts.
+An older version cannot use the changed file, so copy `state.db` before each upgrade.
+Run this in the directory that holds `immich-merge.yml`:
+
+```shell
+docker compose -f docker-compose.yml -f immich-merge.yml stop immich-merge
+sudo cp -p config/state.db config/state.db.bak
+docker compose -f docker-compose.yml -f immich-merge.yml pull immich-merge
+docker compose -f docker-compose.yml -f immich-merge.yml up -d immich-merge
+```
+
+To go back to an older version, stop the tool, put the copy back, and start the older image:
+
+```shell
+docker compose -f docker-compose.yml -f immich-merge.yml stop immich-merge
+sudo cp -p config/state.db.bak config/state.db
+```
+
+What the tool recorded after the copy is then gone, so a merge made since cannot be undone from the tool.
+Without the copy, the tool refuses to start on a `state.db` from a newer version, and its log names both versions.
+Versions up to 0.3.33 have no such check: they start, and can lose what you do without an error.
 
 ### Upgrading from ImmichPeopleMerge
 
@@ -946,6 +972,7 @@ That package bundles FFmpeg libraries under the LGPL, and carries the license te
 [go-live]: #go-live
 [setup]: #setup
 [upgrading]: #upgrading-from-immichpeoplemerge
+[upgrading-steps]: #upgrading
 
 <!-- Shields -->
 

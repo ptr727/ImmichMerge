@@ -378,6 +378,9 @@ Each migration runs in one transaction with its version row.
 The transaction takes the write lock before it reads the version, so two processes that start at once apply each migration once.
 A process waits 5 seconds for the lock and otherwise fails to start, with no migration left half applied.
 A current `state.db` opens without the write lock.
+A `state.db` whose schema version is above the newest migration was written by a newer release, and the tool refuses to start on it.
+It prints both versions and what to do, exits with status 1, and leaves the file as it is.
+A newer schema can take an older release's write and store nothing, with no error.
 Migration 1 creates three tables, and migration 2 adds `mode`, `finished_at`, and `results_json` to `merge_journal`.
 Migration 3 adds `kind` to `merge_journal` and the Orientation tab's three tables (section 14, State and Routes).
 Migrations 4 to 6 belong to the Orientation tab too (section 14, State and Routes).
@@ -2850,6 +2853,7 @@ The README explains the settings below, what each does to the data, and the reas
 - **Security:** no login of its own, so it belongs on a trusted network behind a reverse proxy.
 - **Safety:** dry-run mode, the merge journal, and that Immich cannot undo a merge, so the tool replays its journal (Undo Flow).
 - **Upgrades:** stop the tool during an Immich major upgrade, and expect merges and settings changes to stay off on an untested version.
+  Document copying `state.db` before an upgrade of the tool, and that going back to an older image needs that copy.
 - **The Orientation tab:** what each suspect source finds, and that a fix is a rotate edit Immich can undo.
   Document the apply and undo gates, and the face phase.
   Document that a face detected on 3.x after an edit keeps its edited-space box after an upgrade.

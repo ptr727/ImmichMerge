@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from immich_merge import get_version, interrupt
 from immich_merge.api import create_app, default_app_dependencies
 from immich_merge.config import load_environment
-from immich_merge.state import open_state
+from immich_merge.state import NewerStateError, prepare_state
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -47,10 +47,17 @@ def serve(app: FastAPI, *, host: str, port: int, log_level: str) -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run the server until it is stopped; an interrupt propagates to interrupt.run_interruptible."""
+    """Run the server until it is stopped; an interrupt propagates to interrupt.run_interruptible.
+
+    Returns 1 without serving where a newer version of the tool wrote state.db.
+    """
     build_parser().parse_args(argv)
     env = load_environment()
-    open_state(env.config_dir).close()
+    try:
+        prepare_state(env.config_dir)
+    except NewerStateError as error:
+        print(f"immich_merge: {error}", file=sys.stderr)
+        return 1
     deps = default_app_dependencies(env)
     deps.workbench.start()
     app = create_app(deps)
