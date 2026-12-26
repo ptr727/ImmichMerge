@@ -7,13 +7,15 @@ import { GAP, PAD } from "./CandidateGrid";
 import { field, Segmented } from "./controls";
 import { useSize } from "./hooks";
 import { cardRows, columnsFor, moveFocus, rowIndexOf, stretchedSize, toggled, withIds, withoutIds, type MoveKey } from "./logic";
-import { plural, scanNote, searchNote } from "./merge";
+import { activeRunName, plural, scanNote, searchNote } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import FixedList from "./FixedList";
 import AutomaticScans from "./AutomaticScans";
 import ClipScan from "./ClipScan";
 import { RUNNING_REFRESH_MS, type ScanRefresh } from "./useScanPoll";
 import { RunPanel, isOrientationRun, runningRun, spentTurns } from "./OrientationDialog";
+import OtherRunNote from "./OtherRunNote";
+import { readNow, useRunWatch } from "./runWatch";
 import ShortcutHelp from "./ShortcutHelp";
 import SuspectCard, {
   CARD_WIDTH,
@@ -41,7 +43,6 @@ import SuspectCard, {
 import { missingPages, pagesForRange } from "./people";
 import { useAcceptedTurns, type AcceptedTurns } from "./useAcceptedTurns";
 import type {
-  ActiveRun,
   DismissAnswer,
   FaceFilter,
   OrientationRun,
@@ -444,12 +445,18 @@ interface Props {
   onApply: (accepted: AcceptedEntry[], compact?: boolean) => void;
   // Opens the undo confirmation for a fixed suspect.
   onUndo: (suspect: Suspect) => void;
+  // Whether either confirmation is open. The run it starts can be seen before its start is answered.
+  confirming: boolean;
 }
 
-export default function OrientationPage({ session, externalUrl, status, onApply, onUndo }: Props) {
+export default function OrientationPage({ session, externalUrl, status, onApply, onUndo, confirming }: Props) {
   const { query, setQuery, turns, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected } = session;
   const { review, current: currentReview, edit, match, forget, storeBulk, read: readStored, settled, failed, bulkFailed, dismissFailed } = turns;
   const runActive = runningRun(run);
+  // The run the panel follows is this page's own, whichever tab started it, and any other holds the actions off too.
+  const { run: activeRun, error: slotError } = useRunWatch();
+  const otherRun = runActive ? null : activeRun;
+  const otherTurnRun = otherRun !== null && isOrientationRun(otherRun) ? otherRun : null;
   const [version, setVersion] = useState(0);
   const refreshedAt = useRef(0);
   useEffect(() => {
@@ -503,16 +510,26 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   });
   useEffect(() => {
     if (runRef.current !== null) return;
-    const controller = new AbortController();
-    getJson<ActiveRun>("/api/merge/current", controller.signal).then(
+    let here = true;
+    readNow().then(
       (found) => {
-        if (isOrientationRun(found)) setRun((previous) => previous ?? found);
+        if (here && found !== null && isOrientationRun(found)) setRun((previous) => previous ?? found);
       },
-      // No run is active, or the read failed, and either way there is nothing to follow.
+      // The read failed, so there is nothing to follow.
       () => undefined,
     );
-    return () => controller.abort();
+    return () => {
+      here = false;
+    };
   }, [setRun]);
+
+  // An apply or undo run that was only named here changed the queue too, once it has ended.
+  const namedTurnRun = useRef<string | null>(null);
+  useEffect(() => {
+    const before = namedTurnRun.current;
+    namedTurnRun.current = otherTurnRun?.run_id ?? null;
+    if (before !== null && before !== activeRun?.run_id) refresh();
+  }, [activeRun, otherTurnRun, refresh]);
 
   // A run that ends changed the queue, so the grid reads it again.
   // A live apply's spent turns leave the review then, since a read under a status filter may never show those photos again.
@@ -961,10 +978,16 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   );
   const runPanel = run !== null && <RunPanel key={run.run_id} run={run} externalUrl={externalUrl} onState={setRun} onClose={() => setRun(null)} />;
 
+  const otherText = otherRun === null ? null : `${activeRunName(otherRun)} is active, so ${view === "fixed" ? "face detection cannot be requested" : "no photo can be turned"} until it ends.`;
+  const runBlock = runActive ? "An apply or undo run is active" : otherText;
+  // A bulk accept sends nothing to Immich, so only a run that spends accepted turns holds it off.
+  const bulkBlock = runActive || otherTurnRun !== null ? "An apply or undo run is active" : busyIds.size > 0 ? "A card is still settling a dismiss, restore, or unpair" : null;
+  const runNote = otherText !== null && !confirming && <OtherRunNote text={otherText} error={slotError} onShow={otherTurnRun === null ? null : () => setRun(otherTurnRun)} />;
+
   if (view === "fixed") {
     return (
       <div className="flex h-full min-h-0 flex-col" data-testid="orientation-page">
-        <FixedList lead={viewSwitch} panel={runPanel} status={status} externalUrl={externalUrl} refreshKey={version} runActive={runActive} />
+        <FixedList lead={viewSwitch} panel={runPanel} status={status} externalUrl={externalUrl} refreshKey={version} runBlock={runBlock} runNote={runNote} />
       </div>
     );
   }
@@ -1028,14 +1051,8 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
               <button
                 type="button"
                 className={buttonClass}
-                disabled={runActive || busyIds.size > 0}
-                title={
-                  runActive
-                    ? "An apply or undo run is active"
-                    : busyIds.size > 0
-                      ? "A card is still settling a dismiss, restore, or unpair"
-                      : "Accept the proposed turn of every pending CLIP suspect at or above a confidence you set. Nothing is sent until you apply."
-                }
+                disabled={bulkBlock !== null}
+                title={bulkBlock ?? "Accept the proposed turn of every pending CLIP suspect at or above a confidence you set. Nothing is sent until you apply."}
                 onClick={() => setBulk(true)}
               >
                 Accept all proposed turns at or above...
@@ -1056,14 +1073,13 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
             <button
               type="button"
               className={buttonClass}
-              disabled={selectedAccepted.length === 0 || runActive}
-              aria-describedby={runActive ? "apply-unavailable" : undefined}
+              disabled={selectedAccepted.length === 0 || runBlock !== null}
+              aria-describedby={runBlock !== null ? "apply-unavailable" : undefined}
               title={
-                runActive
-                  ? "An apply or undo run is active"
-                  : selectedAccepted.length === 0
-                    ? "No selected card has an accepted turn"
-                    : "Apply the accepted turns on the selected cards in Immich, after a confirmation that says whether dry run applies. Selected cards with no accepted turn are left alone."
+                runBlock ??
+                (selectedAccepted.length === 0
+                  ? "No selected card has an accepted turn"
+                  : "Apply the accepted turns on the selected cards in Immich, after a confirmation that says whether dry run applies. Selected cards with no accepted turn are left alone.")
               }
               onClick={() => onApply(selectedAccepted)}
             >
@@ -1072,20 +1088,19 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
             <button
               type="button"
               className={primaryClass}
-              disabled={accepted.length === 0 || runActive}
-              aria-describedby={runActive ? "apply-unavailable" : undefined}
+              disabled={accepted.length === 0 || runBlock !== null}
+              aria-describedby={runBlock !== null ? "apply-unavailable" : undefined}
               title={
-                runActive
-                  ? "An apply or undo run is active"
-                  : accepted.length === 0
-                    ? "No turn has been accepted yet"
-                    : "Apply every accepted turn from every filter in Immich, after a confirmation that says whether dry run applies"
+                runBlock ??
+                (accepted.length === 0
+                  ? "No turn has been accepted yet"
+                  : "Apply every accepted turn from every filter in Immich, after a confirmation that says whether dry run applies")
               }
               onClick={() => onApply(accepted)}
             >
               Apply {accepted.length} accepted
             </button>
-            {runActive && (
+            {runBlock !== null && (
               <span id="apply-unavailable" className="text-xs text-muted">
                 Wait until the run ends.
               </span>
@@ -1122,6 +1137,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
           </p>
         )}
       </div>
+      {runNote}
       {runPanel}
       <div className="relative min-h-0 flex-1">
         {listing.error !== null && total === null && (
@@ -1202,7 +1218,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
                         onCannotTell={onCannotTell}
                         onUndo={onUndo}
                         onUnpair={onUnpair}
-                        runActive={runActive}
+                        runBlock={runBlock}
                         onFocus={onFocus}
                         onKey={onKey}
                       />

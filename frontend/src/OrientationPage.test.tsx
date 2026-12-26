@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SUSPECT_QUERY, type ReviewEntry } from "./SuspectCard";
 import OrientationPage, { suspectAt, useOrientationSession, useSuspects } from "./OrientationPage";
 import { TurnsServer, sizedObserver } from "./testStubs";
-import type { OrientationRun, Suspect, SuspectSource, SuspectStatus } from "./types";
+import type { ActiveRun, OrientationRun, Suspect, SuspectSource, SuspectStatus } from "./types";
 
 function suspect(n: number, patch: Partial<Suspect> = {}): Suspect {
   return {
@@ -42,7 +42,7 @@ interface Server {
   // A dismiss or restore changes nothing and reports each suspect's current status, while it is set.
   refuse: boolean;
   // What `GET /api/merge/current` and the run's own read answer, and 404 while it is null.
-  run: OrientationRun | null;
+  run: ActiveRun | null;
   clip: Record<string, unknown>;
   schedule: Record<string, unknown>;
   turns: TurnsServer;
@@ -117,9 +117,9 @@ function serve(queue: Suspect[]): Server {
   return server;
 }
 
-function Harness({ onApply = () => {}, onUndo = () => {}, shown = true }: { onApply?: (accepted: ReviewEntry[]) => void; onUndo?: (suspect: Suspect) => void; shown?: boolean }) {
+function Harness({ onApply = () => {}, onUndo = () => {}, shown = true, confirming = false }: { onApply?: (accepted: ReviewEntry[]) => void; onUndo?: (suspect: Suspect) => void; shown?: boolean; confirming?: boolean }) {
   const session = useOrientationSession();
-  return shown ? <OrientationPage session={session} externalUrl="http://immich.example.invalid" status={null} onApply={onApply} onUndo={onUndo} /> : <p>elsewhere</p>;
+  return shown ? <OrientationPage session={session} externalUrl="http://immich.example.invalid" status={null} onApply={onApply} onUndo={onUndo} confirming={confirming} /> : <p>elsewhere</p>;
 }
 
 function Toggle() {
@@ -1375,6 +1375,135 @@ describe("OrientationPage", () => {
     });
     await waitFor(() => expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted"));
     expect(card(1).dataset.shownTurn).toBe("0");
+  });
+});
+
+// The page reads the active run again when it is shown again.
+const comeBack = () => act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+
+describe("a run started elsewhere while the Orientation page is open", () => {
+  const merge = { run_id: "8", kind: "merge", state: "running", started_at: "2026-01-01T00:00:00+00:00" } as unknown as ActiveRun;
+  const turning: OrientationRun = {
+    run_id: "9",
+    journal_id: 9,
+    kind: "apply",
+    state: "running",
+    mode: "live",
+    outcome: null,
+    totals: { assets: 1 },
+    done: 0,
+    items: [{ asset_id: suspect(1).asset_id, outcome: null, detail: null, change_id: null }],
+    dry_run_reason: null,
+    error: null,
+    started_at: "2026-01-01T00:00:00+00:00",
+    finished_at: null,
+  };
+  const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
+  const note = () => screen.queryByTestId("other-run-note");
+  const mergeText = "A workbench merge is active, so no photo can be turned until it ends.";
+  const turnText = "An Orientation tab apply run is active, so no photo can be turned until it ends.";
+
+  // Two CLIP suspects, the first with an accepted turn and selected, and a fixed photo, all listed.
+  async function open(props: Parameters<typeof Harness>[0] = {}) {
+    const server = serve([suspect(1, { source: "clip" }), suspect(2, { source: "clip" }), suspect(3, { source: "clip", status: "fixed", undo: { change_id: 4 } })]);
+    const view = render(<Harness {...props} />);
+    fireEvent.click(within(await screen.findByRole("radiogroup", { name: "Status" })).getByRole("radio", { name: /^All/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /^CLIP/ }));
+    await waitFor(() => expect(card(3)).toBeTruthy());
+    press(1, "2");
+    press(1, "Enter");
+    press(1, " ");
+    return { server, view };
+  }
+  const writes = () => [button("Apply 1 accepted"), button("Apply 1 selected"), within(card(1)).getByRole<HTMLButtonElement>("button", { name: "Apply this turn" }), within(card(3)).getByRole<HTMLButtonElement>("button", { name: "Undo fix" })];
+  const bulk = () => button(/^Accept all proposed turns at or above/);
+
+  it("turns off every action that takes the run slot and names the run, and lets go when it ends", async () => {
+    const { server } = await open();
+    expect(writes().map((item) => item.disabled)).toEqual([false, false, false, false]);
+    expect(note()).toBeNull();
+
+    server.run = merge;
+    await comeBack();
+    await waitFor(() => expect(note()?.textContent).toBe(mergeText));
+    expect(writes().map((item) => item.disabled)).toEqual([true, true, true, true]);
+    expect(writes().map((item) => item.title)).toEqual([mergeText, mergeText, mergeText, mergeText]);
+    // A bulk accept sends nothing to Immich, so a merge leaves it on.
+    expect(bulk().disabled).toBe(false);
+    expect(screen.queryByTestId("orientation-run")).toBeNull();
+
+    server.run = null;
+    await comeBack();
+    await waitFor(() => expect(note()).toBeNull());
+    expect(writes().map((item) => item.disabled)).toEqual([false, false, false, false]);
+  });
+
+  it("says in the fixed view that face detection cannot be requested", async () => {
+    const { server } = await open();
+    server.run = merge;
+    await comeBack();
+    fireEvent.click(screen.getByRole("radio", { name: "Fixed photos" }));
+    const text = "A workbench merge is active, so face detection cannot be requested until it ends.";
+    await waitFor(() => expect(note()?.textContent).toBe(text));
+    expect(button("Detect faces again").disabled).toBe(true);
+    expect(button("Detect faces again").title).toBe(text);
+  });
+
+  it("holds off a bulk accept during a turn run it only names, and reads the queue again when that run ends", async () => {
+    const { server } = await open();
+    server.run = turning;
+    await comeBack();
+    await waitFor(() => expect(note()?.textContent).toContain(turnText));
+    expect(screen.queryByTestId("orientation-run")).toBeNull();
+    expect(bulk().disabled).toBe(true);
+    expect(bulk().title).toBe("An apply or undo run is active");
+
+    const reads = server.gets.length;
+    server.queue = [{ ...server.queue[0], status: "fixed", undo: { change_id: 6 } }, server.queue[1], server.queue[2]];
+    server.run = null;
+    await comeBack();
+    await waitFor(() => expect(card(1).dataset.status).toBe("fixed"));
+    expect(server.gets.length).toBeGreaterThan(reads);
+    expect(bulk().disabled).toBe(false);
+  });
+
+  it("does not read the queue again when a merge ends", async () => {
+    const { server } = await open();
+    server.run = merge;
+    await comeBack();
+    await waitFor(() => expect(note()).not.toBeNull());
+    const reads = server.gets.length;
+    server.run = null;
+    await comeBack();
+    await waitFor(() => expect(note()).toBeNull());
+    expect(server.gets.length).toBe(reads);
+  });
+
+  it("follows a turn run from its Show progress button, and does not name it any more", async () => {
+    const { server } = await open();
+    server.run = turning;
+    await comeBack();
+    fireEvent.click(await screen.findByRole("button", { name: "Show progress" }));
+    expect(screen.getByTestId("orientation-run").dataset.state).toBe("running");
+    expect(note()).toBeNull();
+    expect(button("Apply 1 accepted").title).toBe("An apply or undo run is active");
+
+    server.run = { ...turning, state: "done", outcome: "completed", done: 1, items: [{ ...turning.items[0], outcome: "verified", change_id: 6 }] };
+    await waitFor(() => expect(screen.getByTestId("orientation-run").dataset.state).toBe("done"), { timeout: 3000 });
+    expect(note()).toBeNull();
+    // The actions come back with the run's own end, before the slot is read again.
+    expect(within(card(3)).getByRole<HTMLButtonElement>("button", { name: "Undo fix" }).disabled).toBe(false);
+  });
+
+  it("names no run behind the page's own confirmation, whose run may be the one it sees", async () => {
+    const { server, view } = await open();
+    view.rerender(<Harness confirming />);
+    server.run = turning;
+    await comeBack();
+    await waitFor(() => expect(button("Apply 1 accepted").disabled).toBe(true));
+    expect(note()).toBeNull();
+    view.rerender(<Harness />);
+    expect(note()?.textContent).toContain(turnText);
   });
 });
 

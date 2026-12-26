@@ -5,6 +5,7 @@ import { STORE_POLL_MS, useStore } from "./hooks";
 import { WarnIcon } from "./icons";
 import { formatCount, plural } from "./merge";
 import { buttonClass, primaryClass } from "./Modal";
+import { noteDetectionEnded } from "./runWatch";
 import { photoLabel } from "./SuspectCard";
 import type { FixedAsset, FixedFace, FixedPage, JobRequest, Status, StoreState } from "./types";
 
@@ -189,10 +190,13 @@ interface Props {
   status: Status | null;
   externalUrl: string | null;
   refreshKey: number;
-  runActive: boolean;
+  // Why no request can start while a run holds the slot, or null while it is free.
+  runBlock: string | null;
+  // The line naming a run started elsewhere, which is left out behind this list's own request.
+  runNote: ReactNode;
 }
 
-export default function FixedList({ lead, panel, status, externalUrl, refreshKey, runActive }: Props) {
+export default function FixedList({ lead, panel, status, externalUrl, refreshKey, runBlock, runNote }: Props) {
   const [offset, setOffset] = useState(0);
   const [version, setVersion] = useState(0);
   const [read, setRead] = useState<ReadState>({ generation: 0, page: null, offset: 0, error: null });
@@ -274,6 +278,7 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
       return next;
     });
   const onDone = (rows: JobRequest[], assetIds: string[]) => {
+    noteDetectionEnded();
     setConfirming(false);
     setSelected(new Map());
     setNote(detectionNote(rows, assetIds));
@@ -334,14 +339,13 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
             <button
               type="button"
               className={primaryClass}
-              disabled={selected.size === 0 || runActive}
-              aria-describedby={runActive ? "detection-unavailable" : undefined}
+              disabled={selected.size === 0 || runBlock !== null}
+              aria-describedby={runBlock !== null ? "detection-unavailable" : undefined}
               title={
-                runActive
-                  ? "An apply or undo run is active"
-                  : selected.size === 0
-                    ? "No fixed photo is selected"
-                    : "Open the confirmation to ask Immich to detect faces again on the selected photos. Nothing is sent until you confirm there, and the confirmation says whether dry run applies."
+                runBlock ??
+                (selected.size === 0
+                  ? "No fixed photo is selected"
+                  : "Open the confirmation to ask Immich to detect faces again on the selected photos. Nothing is sent until you confirm there, and the confirmation says whether dry run applies.")
               }
               onClick={() => {
                 setNote(null);
@@ -350,7 +354,7 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
             >
               Detect faces again
             </button>
-            {runActive && (
+            {runBlock !== null && (
               <span id="detection-unavailable" className="text-xs text-muted">
                 Wait until the run ends.
               </span>
@@ -379,6 +383,7 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
           </p>
         )}
       </div>
+      {!confirming && runNote}
       {panel}
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         {error !== null && !current && (

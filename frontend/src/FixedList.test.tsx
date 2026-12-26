@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import FixedList, { detectionNote, errorText, faceCounts, readinessText, reconcileSelection } from "./FixedList";
+import { useRunWatch } from "./runWatch";
 import { IdleObserver } from "./testStubs";
 import type { FixedAsset, FixedPage, JobRequest, Status, StoreState, StoreStatus } from "./types";
 
@@ -151,8 +152,8 @@ describe("FixedList", () => {
       () => answer(200, page),
       () => answer(200, [row(1, [id(1)], "simulated")]),
     );
-    render(<FixedList lead={null} panel={null} status={status} externalUrl="http://immich.example.invalid" refreshKey={0} runActive={false} />);
-    expect((await screen.findByTestId("fixed-count")).textContent).toBe("2 fixed photos");
+    render(<FixedList lead={null} panel={null} status={status} externalUrl="http://immich.example.invalid" refreshKey={0} runBlock={null} runNote={null} />);
+    await waitFor(() => expect(screen.getByTestId("fixed-count").textContent).toBe("2 fixed photos"));
     expect(reads[0]).toBe("/api/orientation/fixed?limit=100&offset=0");
     const first = screen.getByRole("article", { name: "Photo 000001" });
     expect(within(first).getByTestId("fixed-counts").textContent).toBe("2 faces, 1 on named people, 1 from before the fix");
@@ -181,13 +182,49 @@ describe("FixedList", () => {
   it("says a live request is off where the key lacks job.create, and holds the request while a run is active", async () => {
     serve(() => answer(200, page));
     render(
-      <FixedList lead={null} panel={null} status={{ ...status, settings: { ...status.settings, dry_run: false } }} externalUrl={null} refreshKey={0} runActive />,
+      <FixedList lead={null} panel={null} status={{ ...status, settings: { ...status.settings, dry_run: false } }} externalUrl={null} refreshKey={0} runBlock="An apply or undo run is active" runNote={null} />,
     );
     await screen.findByRole("article", { name: "Photo 000001" });
     expect(screen.getByTestId("detection-off").textContent).toContain("The API key lacks job.create");
     fireEvent.click(screen.getByRole("checkbox", { name: "Select Photo 000001" }));
     expect((screen.getByRole("button", { name: "Detect faces again" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("Wait until the run ends.")).toBeTruthy();
+  });
+
+  it("frees the run slot as soon as its own request is answered, before the slot is read again", async () => {
+    let held = false;
+    serve(
+      () => answer(200, page),
+      () => {
+        held = false;
+        return answer(200, [row(1, [id(1)], "simulated")]);
+      },
+    );
+    const served = vi.mocked(fetch).getMockImplementation()!;
+    const current = { run_id: null, kind: "detection", state: "running", work: "face detection request" };
+    vi.mocked(fetch).mockImplementation((url, init) => (held && String(url) === "/api/merge/current" ? (answer(200, current) as unknown as Promise<Response>) : served(url, init)));
+    const Slot = () => <p data-testid="slot">{useRunWatch().run?.kind ?? "free"}</p>;
+    render(<FixedList lead={<Slot />} panel={null} status={status} externalUrl={null} refreshKey={0} runBlock={null} runNote={null} />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select Photo 000001" }));
+    fireEvent.click(screen.getByRole("button", { name: "Detect faces again" }));
+    held = true;
+    await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+    await waitFor(() => expect(screen.getByTestId("slot").textContent).toBe("detection"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Each photo above is upright" }));
+    fireEvent.click(screen.getByRole("button", { name: "Simulate detecting faces on 1 photo" }));
+    await screen.findByTestId("fixed-note");
+    expect(screen.getByTestId("slot").textContent).toBe("free");
+  });
+
+  it("leaves out the line naming another run behind its own request", async () => {
+    serve(() => answer(200, page));
+    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runBlock={null} runNote={<p>another run</p>} />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select Photo 000001" }));
+    expect(screen.getByText("another run")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Detect faces again" }));
+    expect(screen.queryByText("another run")).toBeNull();
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText("another run")).toBeTruthy();
   });
 
   it("waits for a loading face store, reading the list again once it is ready", async () => {
@@ -197,7 +234,7 @@ describe("FixedList", () => {
       undefined,
       () => state,
     );
-    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runActive={false} />);
+    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runBlock={null} runNote={null} />);
     await waitFor(() =>
       expect(screen.getByTestId("fixed-error").textContent).toBe("The fixed photos need the face store, which is still loading. The list is read again once it is ready."),
     );
@@ -213,7 +250,7 @@ describe("FixedList", () => {
       undefined,
       () => state,
     );
-    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runActive={false} />);
+    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runBlock={null} runNote={null} />);
     await waitFor(() => expect(screen.getByTestId("fixed-error").textContent).toBe("The fixed photos need the face store, whose load was cancelled. Refresh loads it again."));
     const settled = reads.length;
     await new Promise((resolve) => setTimeout(resolve, 2000));
@@ -238,7 +275,7 @@ describe("FixedList", () => {
       () => "loading",
     );
     const calls = vi.mocked(fetch).mock.calls;
-    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runActive={false} />);
+    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runBlock={null} runNote={null} />);
     await waitFor(() => expect(screen.getByTestId("fixed-error").textContent).toContain("still loading"));
     const before = reads.length;
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
@@ -249,7 +286,7 @@ describe("FixedList", () => {
 
   it("shows a failed store refresh and holds the button while it runs", async () => {
     serve(() => answer(200, page));
-    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runActive={false} />);
+    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runBlock={null} runNote={null} />);
     await screen.findByRole("article", { name: "Photo 000001" });
     const fetchMock = vi.mocked(fetch);
     const original = fetchMock.getMockImplementation()!;
@@ -266,7 +303,7 @@ describe("FixedList", () => {
   it("reads the store's assignments on Refresh before it reads the list again, and retries a face crop that failed", async () => {
     const { reads } = serve(() => answer(200, page));
     const calls = vi.mocked(fetch).mock.calls;
-    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runActive={false} />);
+    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runBlock={null} runNote={null} />);
     await screen.findByRole("article", { name: "Photo 000001" });
     const crop = () => screen.getByRole("article", { name: "Photo 000001" }).querySelector('[data-testid="fixed-face"] img[src*="face-a"]');
     fireEvent.error(crop()!);
@@ -292,7 +329,7 @@ describe("FixedList", () => {
         return answer(404, { detail: "not here" });
       }),
     );
-    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runActive={false} />);
+    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runBlock={null} runNote={null} />);
     await screen.findByRole("article", { name: "Photo 000001" });
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(screen.getByTestId("fixed-error").textContent).toContain("still loading"));
@@ -305,7 +342,7 @@ describe("FixedList", () => {
     serve((url) =>
       url.endsWith("offset=0") ? answer(200, { ...page, total: 150 }) : new Promise((resolve) => (release = resolve)).then(() => answer(200, second)),
     );
-    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runActive={false} />);
+    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runBlock={null} runNote={null} />);
     await screen.findByRole("article", { name: "Photo 000001" });
     fireEvent.click(screen.getByRole("checkbox", { name: "Select Photo 000001" }));
     expect(screen.getByTestId("selected-fixed").textContent).toBe("1 photo selected");
@@ -321,7 +358,7 @@ describe("FixedList", () => {
     const { reads } = serve((url) =>
       url.endsWith("offset=0") ? answer(200, { ...page, total }) : answer(200, total > 100 ? { total, assets: [fixedAsset(101)] } : { total, assets: [] }),
     );
-    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runActive={false} />);
+    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runBlock={null} runNote={null} />);
     await screen.findByRole("article", { name: "Photo 000001" });
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     await screen.findByRole("article", { name: "Photo 000101" });
@@ -333,14 +370,14 @@ describe("FixedList", () => {
 
   it("says when no photo is fixed", async () => {
     serve(() => answer(200, { total: 0, assets: [] }));
-    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runActive={false} />);
+    render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runBlock={null} runNote={null} />);
     expect((await screen.findByTestId("fixed-empty")).textContent).toContain("No fixed photos");
   });
 
   it("says what each button does, and that a face detection request waits on a confirmation and on the run slot", async () => {
     serve(() => answer(200, page));
-    const { rerender } = render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runActive={false} />);
-    await screen.findByTestId("fixed-count");
+    const { rerender } = render(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runBlock={null} runNote={null} />);
+    await waitFor(() => expect(screen.getByTestId("fixed-count").textContent).toBe("2 fixed photos"));
     const title = (name: string) => screen.getByRole("button", { name }).getAttribute("title");
     expect(title("Refresh")).toBe("Reload the face store and read the fixed photos again. Nothing is changed in Immich.");
     expect(title("Select ready")).toBe("Select every photo on this page whose upright preview is ready");
@@ -350,7 +387,7 @@ describe("FixedList", () => {
     expect(title("Detect faces again")).toContain("the confirmation says whether dry run applies");
     expect(title("Clear")).toBe("Clear the selection of fixed photos");
     expect(screen.getByRole("checkbox", { name: "Select Photo 000002" }).getAttribute("title")).toBe("This photo cannot be selected until its upright preview is ready");
-    rerender(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runActive />);
+    rerender(<FixedList lead={null} panel={null} status={status} externalUrl={null} refreshKey={0} runBlock="An apply or undo run is active" runNote={null} />);
     expect(title("Detect faces again")).toBe("An apply or undo run is active");
   });
 });

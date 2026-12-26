@@ -627,6 +627,23 @@ test.describe("Orientation tab", () => {
     await page.unroute("**/api/orientation/detection");
   });
 
+  test("holds off turns and detection requests while a run started elsewhere holds the slot", async ({ page }) => {
+    await openOrientation(page, SMALL);
+    await acceptTurn(page, 1, "2");
+    const apply = page.getByRole("button", { name: "Apply 1 accepted" });
+    await expect(apply).toBeEnabled();
+    let held = true;
+    await page.route("**/api/merge/current", (route) => (held ? route.fulfill({ json: heldDetection }) : route.continue()));
+    const note = page.getByTestId("other-run-note");
+    await expect(note).toHaveText("A face detection request is active, so no photo can be turned until it ends.");
+    await expect(apply).toBeDisabled();
+    await showFixed(page);
+    await expect(note).toHaveText("A face detection request is active, so face detection cannot be requested until it ends.");
+    held = false;
+    await expect(note).toHaveCount(0);
+    await page.unroute("**/api/merge/current");
+  });
+
   test("the source actions queue what the scan and the smart search find", async ({ page }) => {
     await openOrientation(page, SMALL);
 
