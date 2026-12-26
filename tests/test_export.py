@@ -1,0 +1,384 @@
+"""`GET /api/export`, over HTTP against the stub."""
+
+import json
+import sqlite3
+from contextlib import closing
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+from stub_immich import StubAsset, StubImmich
+from support import library_stub, make_app, user_state
+from synthetic import Corpus
+from test_orientation_api import asset_id, make_client
+
+from immich_merge import get_version, state
+from immich_merge.face_store import AssetEdit
+from immich_merge.state import Decision, DuplicatePair, Proposal, TurnItem, UserState
+from immich_merge.workbench import Workbench
+
+NO_MARK = state.ChangeMark(0, frozenset())
+BARE, TURNED, DISMISSED, OLD, ACCEPTED, FIRST, SECOND, GONE = (asset_id(n) for n in range(101, 109))
+GONE_PERSON = "d0000000-0000-4000-8000-00000000dead"
+ROTATE = [{"action": "rotate", "parameters": {"angle": 90}}]
+
+
+@dataclass
+class Library:
+    """The stub with an asset for every photo of the corpus, and the ids the tests answer about."""
+
+    stub: StubImmich
+    client: TestClient
+    user: UserState
+    named: list[str]
+    unnamed: list[str]
+    faces_of: dict[str, list[str]]
+    loose: list[str]
+    asset_of: dict[str, str]
+    size_of: dict[str, list[int]]
+    box_of: dict[str, list[int]]
+
+    def export(self) -> dict[str, Any]:
+        response = self.client.get("/api/export")
+        assert response.status_code == 200, response.text
+        return response.json()
+
+
+@pytest.fixture
+def library(tmp_path: Path, corpus: Corpus) -> Library:
+    stub = library_stub(corpus)
+    faces = corpus.faces
+    for number, asset in enumerate(faces.assets):
+        stub.assets[asset.id] = StubAsset(size=(4000, 3000), sha1=f"{number:040x}")
+    for extra in (BARE, TURNED, DISMISSED, OLD, ACCEPTED, FIRST, SECOND):
+        stub.assets[extra] = StubAsset(size=(4000, 3000), sha1=extra[-4:] * 10)
+    workbench = Workbench(stub.face_source())
+    workbench.load()
+    client = make_client(tmp_path, stub, workbench)
+    faces_of: dict[str, list[str]] = {person.id: [] for person in corpus.assignments.people}
+    loose: list[str] = []
+    for face_id in faces.face_ids:
+        person_id = corpus.assignments.face_person[face_id]
+        (loose if person_id is None else faces_of[person_id]).append(face_id)
+    return Library(
+        stub,
+        client,
+        user_state(tmp_path / "cfg"),
+        [person.id for person in corpus.assignments.people if person.name is not None],
+        [person.id for person in corpus.assignments.people if person.name is None and faces_of[person.id]],
+        faces_of,
+        loose,
+        {face: faces.assets[int(row)].id for face, row in zip(faces.face_ids, faces.face_asset, strict=True)},
+        {face: size.tolist() for face, size in zip(faces.face_ids, faces.image_sizes, strict=True)},
+        {face: box.tolist() for face, box in zip(faces.face_ids, faces.boxes, strict=True)},
+    )
+
+
+def people_ids(document: dict[str, Any]) -> set[str]:
+    return {person["person_id"] for person in document["people"]}
+
+
+def by_id(rows: list[dict[str, Any]], key: str) -> dict[str, dict[str, Any]]:
+    found = {row[key]: row for row in rows}
+    assert len(found) == len(rows)
+    return found
+
+
+def queue(user: UserState, *assets: str, turn: int | None = None) -> None:
+    proposals = [Proposal(each, "clip", None, turn, None if turn is None else 0.9) for each in assets]
+    state.add_suspects(user, proposals, set(), NO_MARK)
+
+
+def dismiss(user: UserState, asset: str, answer: state.DismissAnswer, fingerprint: str) -> None:
+    seen = {asset: state.Seen(edits_fingerprint=fingerprint)}
+    state.set_suspect_status(user, [asset], "dismissed", set(), {}, NO_MARK, seen=seen, answer=answer)
+
+
+def test_an_empty_record_exports_the_named_people_and_their_faces(library: Library) -> None:
+    response = library.client.get("/api/export")
+    assert response.headers["content-disposition"] == 'attachment; filename="immichmerge-export.json"'
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["content-type"] == "application/json"
+    document = response.json()
+    assert (document["format"], document["app_version"]) == (1, get_version())
+    assert people_ids(document) == set(library.named)
+    listed = by_id(document["faces"], "face_id")
+    assert set(listed) == {face for person in library.named for face in library.faces_of[person]}
+    face = library.faces_of[library.named[0]][0]
+    assert listed[face] == {
+        "face_id": face,
+        "asset_id": library.asset_of[face],
+        "person_id": library.named[0],
+        "box": library.box_of[face],
+        "image_width": library.size_of[face][0],
+        "image_height": library.size_of[face][1],
+        "box_edited": False,
+    }
+    photos = by_id(document["photos"], "asset_id")
+    assert set(photos) == {each["asset_id"] for each in listed.values()}
+    asset = library.asset_of[face]
+    assert photos[asset] == {
+        "asset_id": asset,
+        "sha1": library.stub.assets[asset].sha1,
+        "exif_orientation": 1,
+        "original_width": 4000,
+        "original_height": 3000,
+        "edits": [],
+    }
+    for empty in ("not_same", "confirmed", "dismissed_turns", "accepted_turns", "duplicates", "decisions"):
+        assert document[empty] == []
+
+
+def test_each_stored_answer_brings_the_people_faces_and_photos_it_names(library: Library) -> None:
+    user = library.user
+    anchor = library.named[0]
+    other, third, confirmed = library.unnamed[:3]
+    face = library.faces_of[library.unnamed[3]][0]
+    loose = library.loose[0]
+    state.add_dismissal(user, other, "person", third)
+    state.add_dismissal(user, anchor, "face", face)
+    state.add_dismissal(user, anchor, "face", loose)
+    state.add_confirmations(user, confirmed, {library.faces_of[confirmed][0]: {}})
+    queue(user, DISMISSED, ACCEPTED, turn=90)
+    dismiss(user, DISMISSED, "unclear", "seen")
+    assert state.accept_turn(user, TurnItem(ACCEPTED, 90, "print"))
+    pair = DuplicatePair(FIRST, SECOND, "clip", 0.99, (4, 3), (4, 3), "{}", "engine")
+    state.store_duplicate_pair(user, pair)
+    state.answer_duplicate_pair(user, FIRST, SECOND, "same")
+
+    document = library.export()
+
+    listed = people_ids(document)
+    assert listed == {*library.named, other, third, confirmed, library.unnamed[3]}
+    assert by_id(document["people"], "person_id")[other] == {"person_id": other, "name": None, "is_hidden": False}
+    faces = by_id(document["faces"], "face_id")
+    assert set(faces) == {loose, *(each for person in listed for each in library.faces_of[person])}
+    assert faces[loose]["person_id"] is None
+    assert faces[face]["person_id"] == library.unnamed[3]
+    assert sorted(document["not_same"], key=str) == sorted(
+        [
+            {"anchor_id": other, "kind": "person", "id": third},
+            {"anchor_id": anchor, "kind": "face", "id": face},
+            {"anchor_id": anchor, "kind": "face", "id": loose},
+        ],
+        key=str,
+    )
+    assert document["confirmed"] == [{"person_id": confirmed, "face_id": library.faces_of[confirmed][0]}]
+    assert document["dismissed_turns"] == [
+        {"asset_id": DISMISSED, "answer": "unclear", "proposed_turn": 90, "edits_fingerprint": "seen"}
+    ]
+    assert document["accepted_turns"] == [{"asset_id": ACCEPTED, "turn": 90, "edits_fingerprint": "print"}]
+    assert document["duplicates"] == [{"first": FIRST, "second": SECOND, "answer": "same"}]
+    assert {DISMISSED, ACCEPTED, FIRST, SECOND} <= set(by_id(document["photos"], "asset_id"))
+    record = library.client.get("/api/decisions", params={"limit": 1000}).json()["decisions"]
+    assert document["decisions"] == record
+
+
+def test_the_record_alone_brings_its_people_and_the_subjects_of_its_photo_decisions(library: Library) -> None:
+    user = library.user
+    anchor, target, candidate, owner = library.unnamed[:4]
+    face = library.faces_of[owner][0]
+    state.add_dismissal(user, anchor, "person", candidate)
+    state.clear_dismissal(user, anchor, "person", candidate)
+    loose = library.loose[0]
+    state.add_dismissal(user, anchor, "face", loose)
+    state.clear_dismissal(user, anchor, "face", loose)
+    taken_in = {**state.pair_detail(anchor, "face", "no-such-face"), "candidate_asset_id": BARE}
+    move = Decision("person", "move", {**state.pair_detail(anchor, "face", face), "target_id": target})
+    with closing(state.open_state(user.config_dir)) as conn, conn:
+        state.record_decisions(conn, user.owner_id, [move, Decision("person", "merge", taken_in)])
+    state.flag_suspect(user, TURNED, "flag")
+    state.set_suspect_status(user, [TURNED], "dismissed", set(), {}, NO_MARK)
+    state.set_suspect_status(user, [TURNED], "pending", set(), {}, NO_MARK)
+
+    document = library.export()
+
+    faces = by_id(document["faces"], "face_id")
+    assert people_ids(document) == {*library.named, anchor, target, candidate, owner}
+    assert faces[face]["person_id"] == owner
+    assert faces[loose]["person_id"] is None
+    assert BARE in by_id(document["photos"], "asset_id")
+    assert document["not_same"] == []
+    assert document["dismissed_turns"] == []
+    assert TURNED in by_id(document["photos"], "asset_id")
+
+
+def test_a_gone_person_face_and_photo_are_left_out_while_the_answers_stay(library: Library) -> None:
+    user = library.user
+    state.add_dismissal(user, library.named[0], "person", GONE_PERSON)
+    state.add_dismissal(user, library.named[0], "face", "no-such-face")
+    queue(user, GONE, turn=90)
+    dismiss(user, GONE, "upright", "seen")
+
+    document = library.export()
+
+    assert people_ids(document) == set(library.named)
+    assert "no-such-face" not in by_id(document["faces"], "face_id")
+    assert GONE not in by_id(document["photos"], "asset_id")
+    assert {each["id"] for each in document["not_same"]} == {GONE_PERSON, "no-such-face"}
+    assert [each["asset_id"] for each in document["dismissed_turns"]] == [GONE]
+
+
+def test_edited_photos_are_listed_and_a_box_in_the_edited_space_is_marked(library: Library) -> None:
+    person = library.named[0]
+    faces = [each for each in library.faces_of[person] if len(set(library.size_of[each])) == 2]
+    first = faces[0]
+    second = next(each for each in faces if library.asset_of[each] != library.asset_of[first])
+    assert library.stub.library is not None
+    for face, angle_fits_box in ((first, False), (second, True)):
+        width, height = library.size_of[face]
+        after = (width, height) if angle_fits_box else (height, width)
+        library.stub.library.asset_edits[library.asset_of[face]] = AssetEdit.rotated(90, *after)
+        library.stub.assets[library.asset_of[face]].edits = list(ROTATE)
+    library.stub.library.asset_edits[BARE] = AssetEdit.rotated(90, 3000, 4000)
+    library.stub.assets[BARE].edits = list(ROTATE)
+
+    document = library.export()
+
+    listed = by_id(document["faces"], "face_id")
+    assert (listed[first]["box_edited"], listed[second]["box_edited"]) == (False, True)
+    assert listed[second]["box"] == library.box_of[second]
+    shown = library.client.get(f"/api/assets/{library.asset_of[second]}/faces").json()["faces"]
+    assert [each["box_edited"] for each in shown if each["id"] == second] == [True]
+    photos = by_id(document["photos"], "asset_id")
+    assert photos[BARE]["edits"] == ROTATE
+    assert photos[library.asset_of[first]]["edits"] == ROTATE
+
+
+def test_a_dismissed_turn_answers_its_last_dismissal(library: Library) -> None:
+    queue(library.user, DISMISSED, turn=90)
+    dismiss(library.user, DISMISSED, "unclear", "before")
+    state.set_suspect_status(library.user, [DISMISSED], "pending", set(), {}, NO_MARK)
+    dismiss(library.user, DISMISSED, "upright", "after")
+    assert library.export()["dismissed_turns"] == [
+        {"asset_id": DISMISSED, "answer": "upright", "proposed_turn": 90, "edits_fingerprint": "after"}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("proposed_for", "answered"), [("seen", 90), ("other", None), (None, 90)], ids=["same", "differs", "unknown"]
+)
+def test_a_proposed_turn_is_left_out_where_it_was_proposed_for_other_edits(
+    library: Library, proposed_for: str | None, answered: int | None
+) -> None:
+    proposal = Proposal(DISMISSED, "clip", None, 90, 0.9, proposed_for)
+    state.add_suspects(library.user, [proposal], set(), NO_MARK)
+    dismiss(library.user, DISMISSED, "upright", "seen")
+    assert library.export()["dismissed_turns"] == [
+        {"asset_id": DISMISSED, "answer": "upright", "proposed_turn": answered, "edits_fingerprint": "seen"}
+    ]
+
+
+def test_the_rows_the_migrations_took_in_are_exported_with_what_they_name(library: Library) -> None:
+    anchor, candidate, stored = library.unnamed[:3]
+    face = library.faces_of[library.unnamed[3]][0]
+    loose = library.loose[0]
+    old = library.user.config_dir / "state.db"
+    old.unlink(missing_ok=True)
+    old.parent.mkdir(parents=True, exist_ok=True)
+    before = next(number for number, script in enumerate(state.MIGRATIONS) if "CREATE TABLE decisions" in script)
+    payload = {"people": [{"id": candidate}], "faces": [{"id": face, "asset_id": BARE}]}
+    with closing(sqlite3.connect(old)) as conn:
+        conn.execute("CREATE TABLE schema_version (version INTEGER NOT NULL)")
+        for version, script in enumerate(state.MIGRATIONS[:before], start=1):
+            conn.executescript(f"BEGIN;{script}INSERT INTO schema_version (version) VALUES ({version});COMMIT;")
+        with conn:
+            conn.execute(
+                "INSERT INTO orientation_suspects "
+                "(asset_id, source, proposed_turn, confidence, status, created_at, updated_at, proposal_fingerprint) "
+                "VALUES (?, 'clip', 90, 0.9, 'dismissed', 't1', 't2', 'print')",
+                (DISMISSED,),
+            )
+            conn.execute(
+                "INSERT INTO merge_journal (created_at, anchor_person_id, payload_json, mode, kind) "
+                "VALUES ('t3', ?, ?, 'live', 'merge')",
+                (anchor, json.dumps(payload)),
+            )
+            conn.execute(
+                "INSERT INTO dismissals (created_at, anchor_person_id, candidate_kind, candidate_id) "
+                "VALUES ('t4', ?, 'face', ?)",
+                (stored, loose),
+            )
+            conn.execute(
+                "INSERT INTO duplicate_answers (first, second, answer, answered_at, source, clip_score, "
+                "first_width, first_height, second_width, second_height, verdicts_json, engine_key) "
+                "VALUES (?, ?, 'same', 't5', 'clip', 0.99, 4, 3, 4, 3, '{}', 'engine')",
+                (FIRST, SECOND),
+            )
+
+    document = library.export()
+
+    assert [(each["kind"], each["action"]) for each in document["decisions"]] == [
+        ("turn", "dismiss"),
+        ("person", "merge"),
+        ("person", "merge"),
+        ("person", "not_same"),
+        ("duplicate", "same"),
+    ]
+    assert document["dismissed_turns"] == [
+        {"asset_id": DISMISSED, "answer": None, "proposed_turn": 90, "edits_fingerprint": None}
+    ]
+    assert people_ids(document) == {*library.named, anchor, candidate, stored, library.unnamed[3]}
+    assert {face, loose} <= set(by_id(document["faces"], "face_id"))
+    assert {DISMISSED, BARE, FIRST, SECOND} <= set(by_id(document["photos"], "asset_id"))
+
+
+def test_every_record_is_exported_however_many_pages_the_record_is(library: Library) -> None:
+    records = [Decision("turn", "restore", {"asset_id": BARE}) for _ in range(1001)]
+    with closing(state.open_state(library.user.config_dir)) as conn, conn:
+        state.record_decisions(conn, library.user.owner_id, records)
+    ids = [each["id"] for each in library.export()["decisions"]]
+    assert ids == list(range(1, 1002))
+
+
+def test_another_users_rows_are_not_exported(library: Library) -> None:
+    other = UserState(library.user.config_dir, "b2222222-2222-4222-8222-222222222222")
+    first, second = library.unnamed[:2]
+    state.add_dismissal(other, first, "person", second)
+    state.add_confirmations(other, first, {library.faces_of[first][0]: {}})
+    queue(other, DISMISSED, ACCEPTED, turn=90)
+    dismiss(other, DISMISSED, "upright", "seen")
+    assert state.accept_turn(other, TurnItem(ACCEPTED, 90, "print"))
+    pair = DuplicatePair(FIRST, SECOND, "clip", 0.99, (4, 3), (4, 3), "{}", "engine")
+    state.store_duplicate_pair(other, pair)
+    state.answer_duplicate_pair(other, FIRST, SECOND, "same")
+
+    document = library.export()
+
+    assert people_ids(document) == set(library.named)
+    for empty in ("not_same", "confirmed", "dismissed_turns", "accepted_turns", "duplicates", "decisions"):
+        assert document[empty] == []
+
+
+def test_the_export_waits_for_the_store(tmp_path: Path, corpus: Corpus) -> None:
+    stub = library_stub(corpus)
+    response = make_client(tmp_path, stub, Workbench(stub.face_source())).get("/api/export")
+    assert response.status_code == 503
+    assert response.json()["detail"]["state"] == "unconfigured"
+
+
+def test_the_export_needs_the_photo_reads(tmp_path: Path, corpus: Corpus) -> None:
+    client, _ = make_app(tmp_path, library_stub(corpus))
+    response = client.get("/api/export")
+    assert response.status_code == 503
+    assert isinstance(response.json()["detail"], str)
+
+
+def test_a_failed_photo_read_answers_502(library: Library) -> None:
+    library.stub.reads_fail = "Reading Immich's database failed: OperationalError"
+    response = library.client.get("/api/export")
+    assert response.status_code == 502
+    assert response.json() == {"detail": library.stub.reads_fail}
+
+
+def test_a_failed_assignment_read_answers_502(library: Library, monkeypatch: pytest.MonkeyPatch) -> None:
+    workbench: Workbench = library.client.app.state.user.workbench  # pyright: ignore
+
+    def fail() -> None:
+        raise psycopg.OperationalError("gone")
+
+    monkeypatch.setattr(workbench._source, "load_assignments", fail)  # pyright: ignore[reportPrivateUsage]
+    assert library.client.get("/api/export").status_code == 502

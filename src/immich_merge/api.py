@@ -683,6 +683,11 @@ def create_app(deps: Dependencies) -> FastAPI:
         found, newest = list_decisions(user.state, after, limit)
         return {"decisions": found, "newest": newest}
 
+    @app.get("/api/export", **answers(models.Export, 502, 503))
+    def get_export(user: CurrentUser) -> Response:  # pyright: ignore[reportUnusedFunction]
+        headers = {"Content-Disposition": 'attachment; filename="immichmerge-export.json"', "Cache-Control": "no-store"}
+        return Response(user.export(), media_type="application/json", headers=headers)
+
     @app.get("/api/pipeline", include_in_schema=False)
     def get_pipeline(user: CurrentUser, work: bool = True) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         """`work=false` leaves out the orientation count, whose cost grows with the queue, for the banner's poll."""

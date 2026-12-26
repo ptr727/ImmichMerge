@@ -102,6 +102,7 @@ See [Release History][history] for complete release notes and older versions.
   - [Where Face Crops Can Still Be Wrong](#where-face-crops-can-still-be-wrong)
 - [The Duplicates Page](#the-duplicates-page)
 - [The Decision Record](#the-decision-record)
+  - [Export Your Answers](#export-your-answers)
 - [Using It From a Script](#using-it-from-a-script)
   - [Set Up the Script](#set-up-the-script)
   - [Turn Photos](#turn-photos)
@@ -635,6 +636,21 @@ That happens when `state.db` was replaced, and with a new key before Immich firs
 After a new key you read the same records again under the same ids, so do not count an `id` twice.
 A script's own decisions are recorded as `script`, unless it sends the header `ImmichMerge-Client: replay` when it repeats old ones.
 Treat an export as private, since it says which photos your library holds.
+
+### Export Your Answers
+
+`GET /api/export` answers your stored answers and the whole decision record as one JSON file.
+It also holds the photos, people, and faces that they are about.
+Every named person with their faces is in it, and every edited photo outside the trash.
+This command saves it to `immichmerge-export.json`, once the faces are loaded.
+
+```shell
+curl -fsS -o immichmerge-export.json http://127.0.0.1:8080/api/export
+```
+
+With [sign-in][sign-in] on, add `-H "x-api-key: $(cat admin_script_key)"`, where the file holds an admin's API key with `user.read`.
+**The file holds the names of people and where their faces are, so keep it private.**
+Nothing reads the file back yet.
 
 ## Using It From a Script
 

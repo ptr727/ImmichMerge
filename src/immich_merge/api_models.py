@@ -17,7 +17,7 @@ from immich_merge.merge import Mode
 from immich_merge.orientation import Source, Status
 from immich_merge.workbench import State
 
-API_VERSION = 7
+API_VERSION = 8
 """The version of the supported API, raised by one whenever `openapi.json` changes in anything but its wording."""
 
 type Kind = Literal["person", "face"]
@@ -1009,6 +1009,93 @@ class DecisionsPage(TypedDict):
 
     decisions: list[Decision]
     newest: int
+
+
+class ExportPhoto(TypedDict):
+    """What identifies one photo's original file, and the edits the photo has now."""
+
+    asset_id: str
+    sha1: str | None
+    exif_orientation: int | None
+    original_width: int | None
+    original_height: int | None
+    edits: list[AssetEdit]
+
+
+class ExportPerson(TypedDict):
+    """A person as Immich holds it now."""
+
+    person_id: str
+    name: str | None
+    is_hidden: bool
+
+
+class ExportFace(TypedDict):
+    """A face, with its box as Immich stores it in a picture of the given size."""
+
+    face_id: str
+    asset_id: str
+    person_id: str | None
+    box: Box
+    image_width: int
+    image_height: int
+    box_edited: bool
+
+
+class ExportConfirmed(TypedDict):
+    """A face stored as being a person."""
+
+    person_id: str
+    face_id: str
+
+
+class ExportDismissedTurn(TypedDict):
+    """A photo dismissed from the Orientation tab's queue, from its last dismissal's record.
+
+    `proposed_turn` is the turn the detector proposed and the dismissal rejected.
+    It is null where it is known to have been proposed for other edits than `edits_fingerprint` names.
+    """
+
+    asset_id: str
+    answer: Literal["upright", "unclear"] | None
+    proposed_turn: Turn | None
+    edits_fingerprint: str | None
+
+
+class ExportAcceptedTurn(TypedDict):
+    """A turn accepted and not yet applied."""
+
+    asset_id: str
+    turn: Turn
+    edits_fingerprint: str
+
+
+class ExportDuplicate(TypedDict):
+    """The answer on a pair of photos."""
+
+    first: str
+    second: str
+    answer: Literal["same", "different", "skip"]
+
+
+class Export(TypedDict):
+    """One user's stored answers and decision record, with the photos, people, and faces they name.
+
+    ARCHITECTURE.md section 5, Export, says what each list holds.
+    """
+
+    format: Literal[1]
+    exported_at: str
+    app_version: str
+    photos: list[ExportPhoto]
+    people: list[ExportPerson]
+    faces: list[ExportFace]
+    not_same: list[StoredDismissal]
+    confirmed: list[ExportConfirmed]
+    dismissed_turns: list[ExportDismissedTurn]
+    accepted_turns: list[ExportAcceptedTurn]
+    duplicates: list[ExportDuplicate]
+    decisions: list[Decision]
 
 
 class Described:

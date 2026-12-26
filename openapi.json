@@ -1423,6 +1423,378 @@
                 "title": "EmptyBody",
                 "type": "object"
             },
+            "Export": {
+                "description": "One user's stored answers and decision record, with the photos, people, and faces they name.\n\nARCHITECTURE.md section 5, Export, says what each list holds.",
+                "properties": {
+                    "accepted_turns": {
+                        "items": {
+                            "$ref": "#/components/schemas/ExportAcceptedTurn"
+                        },
+                        "title": "Accepted Turns",
+                        "type": "array"
+                    },
+                    "app_version": {
+                        "title": "App Version",
+                        "type": "string"
+                    },
+                    "confirmed": {
+                        "items": {
+                            "$ref": "#/components/schemas/ExportConfirmed"
+                        },
+                        "title": "Confirmed",
+                        "type": "array"
+                    },
+                    "decisions": {
+                        "items": {
+                            "$ref": "#/components/schemas/Decision"
+                        },
+                        "title": "Decisions",
+                        "type": "array"
+                    },
+                    "dismissed_turns": {
+                        "items": {
+                            "$ref": "#/components/schemas/ExportDismissedTurn"
+                        },
+                        "title": "Dismissed Turns",
+                        "type": "array"
+                    },
+                    "duplicates": {
+                        "items": {
+                            "$ref": "#/components/schemas/ExportDuplicate"
+                        },
+                        "title": "Duplicates",
+                        "type": "array"
+                    },
+                    "exported_at": {
+                        "title": "Exported At",
+                        "type": "string"
+                    },
+                    "faces": {
+                        "items": {
+                            "$ref": "#/components/schemas/ExportFace"
+                        },
+                        "title": "Faces",
+                        "type": "array"
+                    },
+                    "format": {
+                        "const": 1,
+                        "title": "Format",
+                        "type": "integer"
+                    },
+                    "not_same": {
+                        "items": {
+                            "$ref": "#/components/schemas/StoredDismissal"
+                        },
+                        "title": "Not Same",
+                        "type": "array"
+                    },
+                    "people": {
+                        "items": {
+                            "$ref": "#/components/schemas/ExportPerson"
+                        },
+                        "title": "People",
+                        "type": "array"
+                    },
+                    "photos": {
+                        "items": {
+                            "$ref": "#/components/schemas/ExportPhoto"
+                        },
+                        "title": "Photos",
+                        "type": "array"
+                    }
+                },
+                "required": [
+                    "format",
+                    "exported_at",
+                    "app_version",
+                    "photos",
+                    "people",
+                    "faces",
+                    "not_same",
+                    "confirmed",
+                    "dismissed_turns",
+                    "accepted_turns",
+                    "duplicates",
+                    "decisions"
+                ],
+                "title": "Export",
+                "type": "object"
+            },
+            "ExportAcceptedTurn": {
+                "description": "A turn accepted and not yet applied.",
+                "properties": {
+                    "asset_id": {
+                        "title": "Asset Id",
+                        "type": "string"
+                    },
+                    "edits_fingerprint": {
+                        "title": "Edits Fingerprint",
+                        "type": "string"
+                    },
+                    "turn": {
+                        "$ref": "#/components/schemas/Turn"
+                    }
+                },
+                "required": [
+                    "asset_id",
+                    "turn",
+                    "edits_fingerprint"
+                ],
+                "title": "ExportAcceptedTurn",
+                "type": "object"
+            },
+            "ExportConfirmed": {
+                "description": "A face stored as being a person.",
+                "properties": {
+                    "face_id": {
+                        "title": "Face Id",
+                        "type": "string"
+                    },
+                    "person_id": {
+                        "title": "Person Id",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "person_id",
+                    "face_id"
+                ],
+                "title": "ExportConfirmed",
+                "type": "object"
+            },
+            "ExportDismissedTurn": {
+                "description": "A photo dismissed from the Orientation tab's queue, from its last dismissal's record.\n\n`proposed_turn` is the turn the detector proposed and the dismissal rejected.\nIt is null where it is known to have been proposed for other edits than `edits_fingerprint` names.",
+                "properties": {
+                    "answer": {
+                        "anyOf": [
+                            {
+                                "enum": [
+                                    "upright",
+                                    "unclear"
+                                ],
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Answer"
+                    },
+                    "asset_id": {
+                        "title": "Asset Id",
+                        "type": "string"
+                    },
+                    "edits_fingerprint": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Edits Fingerprint"
+                    },
+                    "proposed_turn": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/Turn"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
+                    }
+                },
+                "required": [
+                    "asset_id",
+                    "answer",
+                    "proposed_turn",
+                    "edits_fingerprint"
+                ],
+                "title": "ExportDismissedTurn",
+                "type": "object"
+            },
+            "ExportDuplicate": {
+                "description": "The answer on a pair of photos.",
+                "properties": {
+                    "answer": {
+                        "enum": [
+                            "same",
+                            "different",
+                            "skip"
+                        ],
+                        "title": "Answer",
+                        "type": "string"
+                    },
+                    "first": {
+                        "title": "First",
+                        "type": "string"
+                    },
+                    "second": {
+                        "title": "Second",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "first",
+                    "second",
+                    "answer"
+                ],
+                "title": "ExportDuplicate",
+                "type": "object"
+            },
+            "ExportFace": {
+                "description": "A face, with its box as Immich stores it in a picture of the given size.",
+                "properties": {
+                    "asset_id": {
+                        "title": "Asset Id",
+                        "type": "string"
+                    },
+                    "box": {
+                        "$ref": "#/components/schemas/Box"
+                    },
+                    "box_edited": {
+                        "title": "Box Edited",
+                        "type": "boolean"
+                    },
+                    "face_id": {
+                        "title": "Face Id",
+                        "type": "string"
+                    },
+                    "image_height": {
+                        "title": "Image Height",
+                        "type": "integer"
+                    },
+                    "image_width": {
+                        "title": "Image Width",
+                        "type": "integer"
+                    },
+                    "person_id": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Person Id"
+                    }
+                },
+                "required": [
+                    "face_id",
+                    "asset_id",
+                    "person_id",
+                    "box",
+                    "image_width",
+                    "image_height",
+                    "box_edited"
+                ],
+                "title": "ExportFace",
+                "type": "object"
+            },
+            "ExportPerson": {
+                "description": "A person as Immich holds it now.",
+                "properties": {
+                    "is_hidden": {
+                        "title": "Is Hidden",
+                        "type": "boolean"
+                    },
+                    "name": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Name"
+                    },
+                    "person_id": {
+                        "title": "Person Id",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "person_id",
+                    "name",
+                    "is_hidden"
+                ],
+                "title": "ExportPerson",
+                "type": "object"
+            },
+            "ExportPhoto": {
+                "description": "What identifies one photo's original file, and the edits the photo has now.",
+                "properties": {
+                    "asset_id": {
+                        "title": "Asset Id",
+                        "type": "string"
+                    },
+                    "edits": {
+                        "items": {
+                            "$ref": "#/components/schemas/AssetEdit"
+                        },
+                        "title": "Edits",
+                        "type": "array"
+                    },
+                    "exif_orientation": {
+                        "anyOf": [
+                            {
+                                "type": "integer"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Exif Orientation"
+                    },
+                    "original_height": {
+                        "anyOf": [
+                            {
+                                "type": "integer"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Original Height"
+                    },
+                    "original_width": {
+                        "anyOf": [
+                            {
+                                "type": "integer"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Original Width"
+                    },
+                    "sha1": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Sha1"
+                    }
+                },
+                "required": [
+                    "asset_id",
+                    "sha1",
+                    "exif_orientation",
+                    "original_width",
+                    "original_height",
+                    "edits"
+                ],
+                "title": "ExportPhoto",
+                "type": "object"
+            },
             "FaceCrop": {
                 "properties": {
                     "asset_id": {
@@ -5346,7 +5718,7 @@
     },
     "info": {
         "title": "ImmichMerge",
-        "version": "7"
+        "version": "8"
     },
     "openapi": "3.1.0",
     "paths": {
@@ -5812,6 +6184,44 @@
                     }
                 },
                 "summary": "Clear All Dismissals"
+            }
+        },
+        "/api/export": {
+            "get": {
+                "operationId": "get_export_api_export_get",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Export"
+                                }
+                            }
+                        },
+                        "description": "Successful Response"
+                    },
+                    "502": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        },
+                        "description": "Bad Gateway"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Unavailable"
+                                }
+                            }
+                        },
+                        "description": "Service Unavailable"
+                    }
+                },
+                "summary": "Get Export"
             }
         },
         "/api/face-moves": {

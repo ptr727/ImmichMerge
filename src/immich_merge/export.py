@@ -1,0 +1,137 @@
+"""The export of one user's stored answers, with the photos, people, and faces they name, as one JSON document.
+
+The stored answers are read before the decision record, and each is written with its record, so the file has both.
+"""
+
+import json
+from typing import Any
+
+from immich_merge import get_version
+from immich_merge.media import plan_crop
+from immich_merge.orientation import SuspectReads
+from immich_merge.state import (
+    UserState,
+    accepted_turns,
+    all_confirmations,
+    all_dismissals,
+    duplicate_answers,
+    list_decisions,
+    now,
+    suspects,
+)
+from immich_merge.workbench import ExportFace, Workbench
+
+EXPORT_FORMAT = 1
+
+
+def export_json(user: UserState, workbench: Workbench, reads: SuspectReads) -> str:
+    """The export as JSON text, since FastAPI would copy every face before writing it.
+
+    A read of Immich's database that fails raises `ReadFailedError` or psycopg's error.
+    """
+    dismissals = all_dismissals(user)
+    confirmations = all_confirmations(user)
+    dismissed = [row.asset_id for row in suspects(user) if row.status == "dismissed"]
+    accepted = accepted_turns(user)
+    duplicates = duplicate_answers(user)
+    decisions, _ = list_decisions(user, 0, -1)
+
+    person_ids: set[str] = set()
+    face_ids: set[str] = set()
+    for anchor_id, kind, candidate_id in dismissals:
+        person_ids.add(anchor_id)
+        (person_ids if kind == "person" else face_ids).add(candidate_id)
+    for person_id, face_id in confirmations:
+        person_ids.add(person_id)
+        face_ids.add(face_id)
+    asset_ids: set[str] = set(dismissed)
+    asset_ids.update(turn.asset_id for turn in accepted)
+    asset_ids.update(asset_id for each in duplicates for asset_id in (each.pair.first, each.pair.second))
+    last_dismissal: dict[str, dict[str, Any]] = {}
+    for record in decisions:
+        kind, detail = record["kind"], record["detail"]
+        if kind == "person":
+            person_ids.update(each for each in (detail.get("anchor_id"), detail.get("target_id")) if each)
+            if detail.get("candidate_kind") == "person":
+                person_ids.add(detail["candidate_id"])
+            elif detail.get("candidate_kind") == "face":
+                face_ids.add(detail["candidate_id"])
+                if detail.get("candidate_asset_id"):
+                    asset_ids.add(detail["candidate_asset_id"])
+        elif kind == "turn":
+            asset_ids.add(detail["asset_id"])
+            if record["action"] == "dismiss":
+                last_dismissal[detail["asset_id"]] = detail
+        elif kind == "duplicate":
+            asset_ids.update((detail["first"]["asset_id"], detail["second"]["asset_id"]))
+
+    view = workbench.export_view(person_ids, face_ids)
+    asset_ids.update(view.edited_asset_ids)
+    asset_ids.update(face.asset_id for face in view.faces)
+    ordered = sorted(asset_ids)
+    with reads.open() as session:
+        photos = session.photos(ordered)
+        edits = session.edits(ordered)
+
+    dismissed_turns: list[dict[str, Any]] = []
+    for asset_id in dismissed:
+        detail = last_dismissal.get(asset_id, {})
+        proposed: dict[str, Any] = detail.get("proposed") or {}
+        fingerprint = detail.get("edits_fingerprint")
+        stale = fingerprint and proposed.get("edits_fingerprint") not in (None, fingerprint)
+        dismissed_turns.append(
+            {
+                "asset_id": asset_id,
+                "answer": detail.get("answer"),
+                "proposed_turn": None if stale else proposed.get("turn"),
+                "edits_fingerprint": fingerprint,
+            }
+        )
+    document = {
+        "format": EXPORT_FORMAT,
+        "exported_at": now(),
+        "app_version": get_version(),
+        "photos": [
+            {
+                "asset_id": asset_id,
+                "sha1": photo.sha1,
+                "exif_orientation": photo.exif_orientation,
+                "original_width": photo.original_width,
+                "original_height": photo.original_height,
+                "edits": edits.get(asset_id, []),
+            }
+            for asset_id in ordered
+            if (photo := photos.get(asset_id)) is not None
+        ],
+        "people": [
+            {"person_id": person.id, "name": person.name, "is_hidden": person.is_hidden} for person in view.people
+        ],
+        "faces": view.faces,
+        "not_same": [
+            {"anchor_id": anchor_id, "kind": kind, "id": candidate_id} for anchor_id, kind, candidate_id in dismissals
+        ],
+        "confirmed": [{"person_id": person_id, "face_id": face_id} for person_id, face_id in confirmations],
+        "dismissed_turns": dismissed_turns,
+        "accepted_turns": [
+            {"asset_id": turn.asset_id, "turn": turn.turn, "edits_fingerprint": turn.edits_fingerprint}
+            for turn in accepted
+        ],
+        "duplicates": [
+            {"first": each.pair.first, "second": each.pair.second, "answer": each.answer} for each in duplicates
+        ],
+        "decisions": decisions,
+    }
+    return json.dumps(document, default=_face_json, separators=(",", ":"))
+
+
+def _face_json(face: ExportFace) -> dict[str, Any]:
+    """One face, made as it is written, so the document never holds a dict for every face at once."""
+    return {
+        "face_id": face.id,
+        "asset_id": face.asset_id,
+        "person_id": face.person_id,
+        "box": face.box,
+        "image_width": face.image_width,
+        "image_height": face.image_height,
+        "box_edited": plan_crop((face.image_width, face.image_height), face.edit).edited,
+    }
