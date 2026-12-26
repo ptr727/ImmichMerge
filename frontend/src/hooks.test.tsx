@@ -1,6 +1,7 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { useLayoutEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CACHE_LIMIT, MERGE_POLL_MS, clearJsonCache, useCandidates, useCurrentRunPolling, useJson, useMergePolling, usePeople, useStore, type RefreshResult } from "./hooks";
+import { CACHE_LIMIT, MERGE_POLL_MS, clearJsonCache, useCandidates, useCurrentRunPolling, useJson, useLocationChange, useMergePolling, usePeople, useStore, type RefreshResult } from "./hooks";
 import { DEFAULT_PEOPLE_QUERY, PEOPLE_PAGE } from "./people";
 import type { CandidatesResponse, PeopleQuery, Person } from "./types";
 
@@ -497,5 +498,18 @@ describe("useCurrentRunPolling", () => {
     expect(polled.result.current).toBeNull();
     polled.rerender({ active: true });
     expect(polled.result.current).toBeNull();
+  });
+});
+
+describe("useLocationChange", () => {
+  it("hears a change that comes as soon as the page is on screen", () => {
+    const handler = vi.fn();
+    renderHook(() => {
+      useLocationChange(handler);
+      useLayoutEffect(() => {
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      }, []);
+    });
+    expect(handler).toHaveBeenCalledOnce();
   });
 });

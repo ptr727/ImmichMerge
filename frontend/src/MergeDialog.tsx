@@ -28,14 +28,14 @@ import {
   type MergeModeInfo,
 } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
-import type { ActiveRun, Candidate, DetectionState, FoundBy, MergeKind, MergeRun, OtherRun, RunPerson } from "./types";
+import type { ActiveRun, Candidate, DetectionState, FoundBy, MergeKind, MergeRun, RunPerson } from "./types";
 import UndoDialog from "./UndoDialog";
 import { isResumable, isUndoable } from "./undo";
 import { ROW_HEIGHT, Thumbnail, RowList, RunProgress } from "./RunParts";
 import { WarningList } from "./ui";
 
-// The merge views attach only to a merge run, so a run of another kind is named and holds off every merge.
-export const otherRunText = (run: OtherRun): string => `${activeRunName(run)} is active, so no merge can start until it ends.`;
+// A run that holds the slot is named, and holds off every merge.
+export const otherRunText = (run: ActiveRun): string => `${activeRunName(run)} is active, so no merge can start until it ends.`;
 
 export interface ConfirmInfo {
   anchorId: string;

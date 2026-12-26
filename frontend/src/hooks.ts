@@ -3,6 +3,7 @@ import { ApiError, getJson, isAbort, isNotFound, messageOf, postJson } from "./a
 import { isCurrentResponse } from "./logic";
 import { shortId } from "./merge";
 import { PEOPLE_PAGE, missingPages, pagesForRange, peopleUrl, queryKey } from "./people";
+import { noteEnded } from "./runWatch";
 import type { ActiveRun, CandidatesResponse, MergeRun, PeoplePage, PeopleQuery, Person, StoreStatus } from "./types";
 import type { Point } from "./zoom";
 
@@ -438,10 +439,12 @@ export function useHere(): RefObject<boolean> {
 export function useMergePolling<T extends { state: string } = MergeRun>(runId: string | null, onState: (run: T) => void): string | null {
   const onAnswer = useCallback(
     (run: T) => {
+      const running = run.state === "running";
+      if (!running && runId !== null) noteEnded(runId);
       onState(run);
-      return run.state === "running" ? MERGE_POLL_MS : null;
+      return running ? MERGE_POLL_MS : null;
     },
-    [onState],
+    [runId, onState],
   );
   return usePollLoop(runId === null ? null : `/api/merge/${encodeURIComponent(runId)}`, { onAnswer, onMissing: null, firstMs: MERGE_POLL_MS, retryMs: mergeRetry });
 }
@@ -514,7 +517,7 @@ export function useCurrentRunPolling(active: boolean, onCurrent: (run: ActiveRun
 // Calls the handler on each hashchange or popstate.
 // Calling pushState fires no event, and a Back or Forward may fire only popstate.
 export function useLocationChange(handler: () => void): void {
-  useEffect(() => {
+  useLayoutEffect(() => {
     window.addEventListener("hashchange", handler);
     window.addEventListener("popstate", handler);
     return () => {

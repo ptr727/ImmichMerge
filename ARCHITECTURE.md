@@ -195,8 +195,8 @@ Ideas worth borrowing are the audit log and backup discipline of Face Workbench,
   The numpy, psycopg-binary, and Pillow manylinux wheels exist for both architectures, so arm64 compiles nothing under emulation.
   glibc's allocator suits a single process holding a 700 MB numpy matrix.
   Alpine was rejected because it is musl-based and its wheel coverage is riskier.
-- **Images built from `main` are for amd64 and arm64.**
-  Every develop image, including the `X.Y.Z-g<sha>` prerelease tags, and every smoke-test image is amd64 only.
+- **Every published image is for amd64 and arm64.**
+  That includes develop images and their `X.Y.Z-g<sha>` prerelease tags. A smoke-test image is amd64 only.
   The shared build workflow chooses the platforms.
   The build stages are a Node frontend stage and a Python builder stage on the build platform, then a slim final stage.
 - **The Dockerfile sets the toolchain versions.**
@@ -1841,6 +1841,9 @@ The page is the workbench's second view of the open person, "This person's faces
   A refusal that arrives after the dialog is gone is shown the same way.
 - **One run at a time.** While another run is active, the page names it, and no move starts.
   A move or move undo of this person that is running when the page opens shows its progress.
+  A run that starts elsewhere while the faces are open holds off Move to and is named, and opens no dialog.
+  The faces are ranked again when a named run that has a run id ends.
+  The face detection request has no run id and moves no face, so its end ranks nothing again.
 - **Recent merges and moves** on the Status page lists moves and their undos with the merges.
   An old move can be opened, undone, or resumed there.
 
@@ -1911,8 +1914,11 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
   Every action is off while a merge confirmation or report is open, and while any other run is active, with the reason as hover text.
   A live key whose listed permissions lack `person.update` turns Merge and name and Merge and hide off.
   A dry run needs no permission.
+  A run that starts while the group is open opens no dialog, and a merge run is named with a "Show progress" button.
   A key whose permissions are unknown is refused by the merge's own "Merging is off" notice.
-- **After a run** the open group closes and the page shows the run's banner, which opens its report.
+- **After a run** the page shows the run's banner, which opens its report.
+  The open group closes when the run merged into one of its people or merged one of them away.
+  After any other run it stays open, with its selection and typed name, and the banner shows on the list.
   A live run reads the store again and asks for the result again, so the list shows the out of date notice.
   A stopped or halted run sends no name or hide, and the report says so (Merge Flow).
   Recent merges and moves on the Status page lists the run, where its undo is offered.
@@ -2054,6 +2060,16 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
    "Stop after this chunk" posts the stop and then reads "Stopping..." and stays disabled.
    The dialog cannot be dismissed while the run is going.
    A page load that finds a run from `GET /api/merge/current` reopens the progress view whatever anchor is open.
+   A page with merge or move actions also watches that route while it is open, with one poll that the page's actions share.
+   It polls every 3 s while the run slot is free and every 1 s while a run holds it.
+   It does not poll while the page is hidden.
+   It reads at once when the page shows again, and when a run this tab follows ends.
+   A run that starts elsewhere opens no dialog.
+   It turns the merge and move actions off, with hover text naming it, and a line under the actions names it too.
+   For a merge run, the workbench and the group view add a "Show progress" button to that line.
+   The button opens the progress view.
+   Closing the report it ends in follows the same rules as for a run started here.
+   A run that the page's own dialog shows is not named behind it.
 7. **Each chunk is verified before the next.**
    The anchor's own result must be present and successful before anything else is trusted.
    Otherwise the run stops and the chunk's ids are recorded as failed and unverified.
@@ -2087,10 +2103,12 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
    A report opened from the Status page's history therefore shows the recorded name or "Unnamed person" and the feature face's thumbnail.
    The id tail is beside them.
    A person with no feature face id, or whose face no longer exists in Immich, shows the plain placeholder in place of a broken image.
-   Closing the report of a run started here refreshes the store and searches again for the anchor.
+   Closing the report of a run in the workbench refreshes the store and searches again for the open anchor.
+   It does so even when the run had another anchor.
    After a live run it also removes merged ids from the selection, which keeps failed and not-attempted ids selected.
    A dry run moved nothing, so it keeps the whole selection.
    A banner above the grid then states the result ("Merged 37 people and 12 faces into the anchor", "Simulated: ...", or "Merge stopped: 50 of 120 people merged"), with "View report" and a dismiss button.
+   A report opened from the banner or from the Status page's history changes nothing when it closes.
    A completed or simulated result names the anchor the run recorded, even when a reattached run ends while another anchor is open.
    A partial, failed, stopped, or interrupted outcome uses the attention style, and the banner stays until it is dismissed or the anchor changes.
    The Status page lists the ten newest runs, merges, face moves, and the undos of both together.
@@ -3909,6 +3927,7 @@ The held document is `{run_id: null, journal_id: null, kind: "detection", state:
 `work` names it in the words its 409 uses, and a 404 means the slot is free.
 The workbench attaches its merge views only to a run of kind `merge`.
 For any other kind it shows that an orientation run is active and offers no merge until it ends, as the 409 would refuse one.
+It learns of the run from the watch on `GET /api/merge/current` (Merge Flow), so a run started later holds the actions off too.
 
 `GET /img/asset/{assetId}` also serves an asset in the orientation queue, read owner-scoped, and an asset in a duplicate pair (section 15).
 It answers 404 for any other asset.
