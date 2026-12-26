@@ -1,5 +1,7 @@
 import { CheckIcon } from "./icons";
 
+export const field = "h-8 rounded border border-line bg-surface px-2 text-sm focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none";
+
 export const chip =
   "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm font-medium focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none";
 

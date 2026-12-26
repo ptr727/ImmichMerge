@@ -2668,7 +2668,7 @@
             },
             "MergeBody": {
                 "additionalProperties": false,
-                "description": "A merge request. A model, never a raw body, so a non-JSON content type is refused (version 1 has no login).",
+                "description": "A merge request. A model, never a raw body, so a non-JSON content type is refused (sign-in is off by default).",
                 "properties": {
                     "anchor_id": {
                         "title": "Anchor Id",

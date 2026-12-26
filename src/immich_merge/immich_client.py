@@ -70,6 +70,15 @@ class KeyInfo:
 
 
 @dataclass(frozen=True)
+class Login:
+    """A new Immich session and the user who owns it."""
+
+    token: str = field(repr=False)
+    name: str
+    is_admin: bool
+
+
+@dataclass(frozen=True)
 class BulkIdResult:
     """One entry of a merge answer: the person id, whether it merged, and Immich's error word when it did not."""
 
@@ -121,11 +130,17 @@ class ImmichClient:
         self._http.close()
 
     def _send(
-        self, method: str, path: str, body: object = None, timeout: httpx.Timeout = READ_TIMEOUT, expected: int = 200
+        self,
+        method: str,
+        path: str,
+        body: object = None,
+        timeout: httpx.Timeout = READ_TIMEOUT,
+        expected: int = 200,
+        headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         def send() -> httpx.Response:
             # The httpx library sends no body for json=None.
-            return self._http.request(method, path, json=body, timeout=timeout)
+            return self._http.request(method, path, json=body, timeout=timeout, headers=headers)
 
         try:
             response = retry_dropped(send) if method == "GET" else send()
@@ -291,6 +306,35 @@ class ImmichClient:
     def my_user(self) -> dict[str, Any]:
         """Return the user that owns the API key."""
         return self._get("/api/users/me")
+
+    def login(self, email: str, password: str) -> Login:
+        """Open an Immich session with a user's email and password.
+
+        Immich answers 401 for a wrong email or password, and where password login is turned off.
+        It is sent once, and only a 401 passes on Immich's own words.
+        """
+        path = "/api/auth/login"
+        try:
+            response = self._http.post(path, json={"email": email, "password": password})
+        except httpx.HTTPError as error:
+            raise ImmichError(f"Immich is unreachable: {type(error).__name__}") from error
+        if response.status_code == 401:
+            raise ImmichError(f"Immich refused the sign-in (HTTP 401){_reason(response)}", 401)
+        if response.status_code != 201:
+            raise ImmichError(f"Immich answered HTTP {response.status_code} for {path}", response.status_code)
+        try:
+            body: object = response.json()
+        except ValueError:
+            body = None
+        row = cast("dict[str, Any]", body) if isinstance(body, dict) else {}
+        token, name = row.get("accessToken"), row.get("name")
+        if not isinstance(token, str) or not token:
+            raise ImmichError(f"Immich returned an unexpected body for {path}")
+        return Login(token, name if isinstance(name, str) else "", row.get("isAdmin") is True)
+
+    def logout(self, token: str) -> None:
+        """End the Immich session that `login` opened."""
+        self._send("POST", "/api/auth/logout", headers={"Authorization": f"Bearer {token}"})
 
     def api_key_info(self) -> KeyInfo:
         """Return the key's permissions, or None permissions when the field is absent."""

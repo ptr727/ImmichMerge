@@ -4,7 +4,7 @@ import { getJson, isAbort, messageOf, postJson, suspectsUrl } from "./api";
 import BulkAccept, { BULK_SOURCE, skipNote } from "./BulkAccept";
 import Busy from "./Busy";
 import { GAP, PAD } from "./CandidateGrid";
-import { Segmented } from "./controls";
+import { field, Segmented } from "./controls";
 import { useSize } from "./hooks";
 import { cardRows, columnsFor, moveFocus, rowIndexOf, stretchedSize, toggled, withIds, withoutIds, type MoveKey } from "./logic";
 import { plural, scanNote, searchNote } from "./merge";
@@ -263,8 +263,6 @@ export function useSuspects(query: SuspectQuery, version: number): SuspectListin
 }
 
 type Running = { label: string; controller: AbortController } | null;
-
-const field = "h-8 rounded border border-line bg-surface px-2 text-sm focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none";
 
 interface SourcesProps {
   // Called after a source answered, so the grid reads the queue again.

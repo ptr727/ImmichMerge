@@ -97,6 +97,7 @@ def make_app(
     workbench: Workbench | None = None,
     cache_max_bytes: int = 1024**3,
     created: list[ImmichClient] | None = None,
+    clock: Callable[[], float] = time.monotonic,
     **env: object,
 ) -> tuple[TestClient, Workbench]:
     """An app over the stub. A workbench not given is loaded synchronously from the stub's face source."""
@@ -119,6 +120,7 @@ def make_app(
         database_check=lambda _url: DatabaseStatus(reachable=True, schema_ok=True),
         workbench=workbench,
         cache_max_bytes=cache_max_bytes,
+        clock=clock,
     )
     return TestClient(create_app(deps)), workbench
 

@@ -1,4 +1,4 @@
-import type { ActiveRun, AssetFaces, ClipScanState, DetectionState, DuplicateChoice, DuplicatePair, DuplicateResult, DuplicatesDocument, FixedAsset, FixedPage, FoundBy, GroupingResult, GroupingStatus, JobRequest, StoredTurn, StoreState, Suspect, SuspectQuery, Turn } from "./types";
+import type { ActiveRun, AssetFaces, ClipScanState, DetectionState, DuplicateChoice, DuplicatePair, DuplicateResult, DuplicatesDocument, FixedAsset, FixedPage, FoundBy, GroupingResult, GroupingStatus, JobRequest, Session, StoredTurn, StoreState, Suspect, SuspectQuery, Turn } from "./types";
 
 // Gets past the face crops 0.1 served as immutable, and is never raised again.
 // A later crop-rule change raises the server's CROP_RULES_VERSION instead.
@@ -91,9 +91,19 @@ export function detailText(body: unknown, status: number): string {
   return `The server answered HTTP ${status}`;
 }
 
+const signedOutHandlers = new Set<() => void>();
+
+export function onSignedOut(handler: () => void): () => void {
+  signedOutHandlers.add(handler);
+  return () => {
+    signedOutHandlers.delete(handler);
+  };
+}
+
 // A JSON answer, or an ApiError carrying the server's own words for a non-2xx one.
 async function readAnswer<T>(response: Response): Promise<T> {
   if (response.ok) return (await response.json()) as T;
+  if (response.status === 401) signedOutHandlers.forEach((handler) => handler());
   const text = await response.text();
   let parsed: unknown;
   try {
@@ -141,6 +151,14 @@ export const flagSideways = (assetId: string, signal?: AbortSignal): Promise<Fla
   postJson<FlagAnswer>("/api/orientation/flags", { asset_id: assetId }, signal);
 
 export const getJson = async <T>(url: string, signal?: AbortSignal): Promise<T> => readAnswer<T>(await fetch(url, { signal }));
+
+const SESSION_URL = "/api/session";
+
+export const readSession = (signal?: AbortSignal): Promise<Session> => getJson<Session>(SESSION_URL, signal);
+
+export const signIn = (email: string, password: string): Promise<Session> => postJson<Session>(SESSION_URL, { email, password });
+
+export const endSession = (): Promise<Session> => postJson<Session>(`${SESSION_URL}/end`, {});
 
 export const isNotFound = (error: unknown): boolean => error instanceof ApiError && error.status === 404;
 
