@@ -520,12 +520,12 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
         };
 
   // After a run the merged ids leave the selection, the store re-reads Immich, and the search runs again for the anchor.
-  // A run keeps only ids chosen for its own anchor: its confirmation's, which a result that arrived behind it no longer holds,
-  // or else the selection on screen when that selection was made on the run's anchor.
-  const afterRun = (run: MergeRun, selected: ReadonlySet<string>, keptView: View) => {
+  // Whatever anchor the run had, the open anchor keeps only ids chosen for it: the confirmation's, which a result that arrived behind it
+  // no longer holds, or else the selection on screen. While another anchor's result is still on screen there are none.
+  const afterRun = (run: MergeRun, keepFor: string, selected: ReadonlySet<string>, keptView: View) => {
     const kept = pruneMerged(selected, run);
     update((base) => withSelected(base, pruneMerged(base.selected, run)));
-    setCarry({ anchorId: run.anchor_id, ids: kept, base: data, owner: null, view: keptView });
+    setCarry({ anchorId: keepFor, ids: kept, base: data, owner: null, view: keptView });
     setBanner({ anchorId, run, note: null });
     if (run.mode === "live") onMerged();
     void refresh().then(({ status: store, error: problem }) => {
@@ -564,10 +564,10 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
   const closeDialog = (finished: MergeRun | null) => {
     setDialog(null);
     if (finished === null) return;
-    const ownRun = dialog?.kind === "confirm" && dialog.target.anchorId === finished.anchor_id;
-    const onScreen = data?.anchor_id === finished.anchor_id ? scoped.selected : new Set<string>();
-    if (ownRun) afterRun(finished, targetIds(dialog.target), dialog.target.view);
-    else afterRun(finished, onScreen, view);
+    const target = dialog?.kind === "confirm" && dialog.target.anchorId === anchorId ? dialog.target : null;
+    if (target !== null) afterRun(finished, anchorId, targetIds(target), target.view);
+    else if (data?.anchor_id === anchorId) afterRun(finished, anchorId, scoped.selected, view);
+    else afterRun(finished, finished.anchor_id, new Set<string>(), view);
   };
 
   useLayoutEffect(() => {
@@ -770,7 +770,7 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
           </button>
         </p>
       )}
-      {namedRun !== null && <OtherRunNote run={namedRun} error={slotError} onShow={(run) => setDialog({ kind: "run", run, readOnly: true })} />}
+      {namedRun !== null && <OtherRunNote run={namedRun} error={slotError} onShow={(run) => setDialog({ kind: "run", run, readOnly: false })} />}
       {banner !== null && (
         <>
           {banner.run !== null && (

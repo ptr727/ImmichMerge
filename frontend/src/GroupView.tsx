@@ -8,7 +8,7 @@ import Lightbox from "./Lightbox";
 import { applyRange, buildRows, columnsFor, moveFocus, sortCandidates, stretchedSize, toggled, type MoveKey } from "./logic";
 import MergeDialog, { otherRunText, type ConfirmInfo } from "./MergeDialog";
 import OtherRunNote from "./OtherRunNote";
-import { changeBlock, formatCount, mergeMode, plural, type AnchorChange } from "./merge";
+import { changeBlock, formatCount, mergeMode, plural, pruneMerged, type AnchorChange } from "./merge";
 import { buttonClass } from "./Modal";
 import { readNow, useRunWatch } from "./runWatch";
 import type { Candidate, MergeRun, PersonGroup, Status } from "./types";
@@ -18,7 +18,7 @@ const NO_LOOKUP: ReadonlyMap<string, Candidate> = new Map();
 const NO_IDS: ReadonlySet<string> = new Set();
 const SIZE = DENSITIES.medium;
 
-type Dialog = { kind: "confirm"; change: AnchorChange | undefined; chosen: Candidate[]; started?: boolean } | { kind: "run"; run: MergeRun; readOnly: boolean };
+type Dialog = { kind: "confirm"; change: AnchorChange | undefined; chosen: Candidate[]; started?: boolean } | { kind: "run"; run: MergeRun };
 
 interface Selection {
   selected: Set<string>;
@@ -39,7 +39,8 @@ interface Props {
   status: Status | null;
   externalUrl: string | null;
   onBack: () => void;
-  onFinished: (run: MergeRun) => void;
+  // `changed` says the run merged into this group's target or merged one of its people away.
+  onFinished: (run: MergeRun, changed: boolean) => void;
   onUndone: () => void;
 }
 
@@ -163,7 +164,7 @@ export default function GroupView({ group, cap, status, externalUrl, onBack, onF
     let here = true;
     readNow().then(
       (run) => {
-        if (here && run?.kind === "merge") setDialog((previous) => previous ?? { kind: "run", run, readOnly: false });
+        if (here && run?.kind === "merge") setDialog((previous) => previous ?? { kind: "run", run });
       },
       () => undefined,
     );
@@ -235,7 +236,9 @@ export default function GroupView({ group, cap, status, externalUrl, onBack, onF
 
   const closeDialog = (finished: MergeRun | null) => {
     setDialog(null);
-    if (finished !== null) onFinished(finished);
+    if (finished === null) return;
+    const members = new Set([target.id, ...candidates.map((candidate) => candidate.id)]);
+    onFinished(finished, finished.anchor_id === target.id || pruneMerged(members, finished).size < members.size);
   };
 
   const confirmInfo: ConfirmInfo | null =
@@ -319,7 +322,7 @@ export default function GroupView({ group, cap, status, externalUrl, onBack, onF
           </button>
         </div>
       </div>
-      {namedRun !== null && <OtherRunNote run={namedRun} error={slotError} onShow={(run) => setDialog({ kind: "run", run, readOnly: true })} />}
+      {namedRun !== null && <OtherRunNote run={namedRun} error={slotError} onShow={(run) => setDialog({ kind: "run", run })} />}
       <div className="flex min-h-0 flex-1">
         <div className="relative min-w-0 flex-1">
           <div className="absolute inset-0">
@@ -378,7 +381,6 @@ export default function GroupView({ group, cap, status, externalUrl, onBack, onF
         <MergeDialog
           confirm={dialog.kind === "confirm" ? confirmInfo : null}
           initialRun={dialog.kind === "run" ? dialog.run : null}
-          readOnly={dialog.kind === "run" && dialog.readOnly}
           lookup={dialog.kind === "confirm" ? confirmLookup : lookup}
           onClose={closeDialog}
           onStarted={keepStarted}

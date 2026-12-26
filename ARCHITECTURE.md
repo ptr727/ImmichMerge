@@ -1916,7 +1916,9 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
   A dry run needs no permission.
   A run that starts while the group is open opens no dialog, and a merge run is named with a "Show progress" button.
   A key whose permissions are unknown is refused by the merge's own "Merging is off" notice.
-- **After a run** the open group closes and the page shows the run's banner, which opens its report.
+- **After a run** the page shows the run's banner, which opens its report.
+  The open group closes when the run merged into its target or merged one of its people away.
+  After any other run it stays open, with its selection and typed name, and the banner shows on the list.
   A live run reads the store again and asks for the result again, so the list shows the out of date notice.
   A stopped or halted run sends no name or hide, and the report says so (Merge Flow).
   Recent merges and moves on the Status page lists the run, where its undo is offered.
@@ -2066,7 +2068,7 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
    It turns the merge and move actions off, with hover text naming it, and a line under the actions names it too.
    For a merge run, the workbench and the group view add a "Show progress" button to that line.
    The button opens the progress view.
-   Closing the report it ends in changes nothing on the page, so a selection, an open group, and a typed name stay.
+   Closing the report it ends in follows the same rules as for a run started here.
    A run that the page's own dialog shows is not named behind it.
 7. **Each chunk is verified before the next.**
    The anchor's own result must be present and successful before anything else is trusted.
@@ -2101,7 +2103,9 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
    A report opened from the Status page's history therefore shows the recorded name or "Unnamed person" and the feature face's thumbnail.
    The id tail is beside them.
    A person with no feature face id, or whose face no longer exists in Immich, shows the plain placeholder in place of a broken image.
-   Closing the report of a run started here refreshes the store and searches again for the anchor.
+   Closing the report of a run in the workbench refreshes the store and searches again for the open anchor.
+   It does so even when the run had another anchor.
+   A report opened from the banner or from the Status page's history changes nothing when it closes.
    After a live run it also removes merged ids from the selection, which keeps failed and not-attempted ids selected.
    A dry run moved nothing, so it keeps the whole selection.
    A banner above the grid then states the result ("Merged 37 people and 12 faces into the anchor", "Simulated: ...", or "Merge stopped: 50 of 120 people merged"), with "View report" and a dismiss button.
