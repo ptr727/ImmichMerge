@@ -89,15 +89,32 @@ describe("the merge report", () => {
     expect(document.body.textContent).not.toContain("0 of 0");
   });
 
-  it("says what the undo of such a run does and did in place of the counts", async () => {
+  it("shows no counts for an undo with nothing to count, while it runs and after", () => {
     vi.stubGlobal("fetch", person("Hana Example"));
-    const running: UndoRun = { ...unhidden, state: "running", outcome: null, anchor: { hidden: "pending" } };
-    const first = render(<UndoDialog merge={null} initialRun={running} onClose={vi.fn()} />);
-    await waitFor(() => expect(document.body.textContent).toContain("Undoing the change to Hana Example"));
+    const running = render(<UndoDialog merge={null} initialRun={{ ...unhidden, state: "running", outcome: null }} onClose={vi.fn()} />);
+    expect(document.body.textContent).toContain("Undoing");
     expect(document.body.textContent).not.toContain("0 of 0 people");
-    first.unmount();
+    running.unmount();
     render(<UndoDialog merge={null} initialRun={unhidden} onClose={vi.fn()} />);
-    await waitFor(() => expect(screen.getByTestId("undo-journal").textContent).toBe("Journal entry 5, Unhid Hana Example"));
+    expect(screen.getByTestId("undo-headline").textContent).toBe("Undo completed");
+    expect(screen.getByTestId("undo-journal").textContent).toBe("Journal entry 5");
+  });
+
+  it("heads a partial undo with nothing to count by whether anything is left to resume", () => {
+    vi.stubGlobal("fetch", person("Hana Example"));
+    const partial: UndoRun = { ...unhidden, outcome: "partial" };
+    const open = render(<UndoDialog merge={null} initialRun={{ ...partial, failed: [{ id: "anchor", kind: "anchor", error: "Immich refused" }] }} onClose={vi.fn()} />);
+    expect(screen.getByTestId("undo-headline").textContent).toBe("Undo left something as it was, and is not finished");
+    open.unmount();
+    render(<UndoDialog merge={null} initialRun={partial} onClose={vi.fn()} />);
+    expect(screen.getByTestId("undo-headline").textContent).toBe("Undo finished, something was left as it was");
+  });
+
+  it("resumes the undo of a run that only hid with no word of recreated people", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    render(<UndoDialog merge={{ ...hidden, undo_run_id: null, unfinished_undo_id: 5 }} initialRun={null} onClose={vi.fn()} />);
+    expect(screen.getByTestId("undo-summary").textContent).toBe("Undo run 5 did not finish. Resuming restores what it can of the rest. What you changed in Immich since then is left as it is.");
+    expect(screen.queryByTestId("undo-new-ids")).toBeNull();
   });
 
   it("undoes a run that only named or hid with no word of recreated people", () => {

@@ -29,9 +29,8 @@ import {
   runCounts,
   toneOf,
   updateOnlyText,
-  updateOnlyUndoText,
 } from "./merge";
-import type { ActiveRun, Candidate, HeldRun, MergeRun, Status, UndoRun } from "./types";
+import type { ActiveRun, Candidate, HeldRun, MergeRun, Status } from "./types";
 
 function candidate(id: string, extra: Partial<Candidate> = {}): Candidate {
   return {
@@ -534,7 +533,7 @@ describe("activeRunName", () => {
 
 describe("a run that only names or hides", () => {
   const only = (name: string | null, hide: boolean, status: NonNullable<MergeRun["anchor_update"]>["status"], extra: Partial<MergeRun> = {}) =>
-    ({ mode: "live", state: "done", outcome: "completed", totals: { people: 0, faces: 0 }, anchor_update: { name, hide, status }, ...extra }) as MergeRun;
+    ({ mode: "live", state: "done", outcome: "completed", totals: { people: 0, faces: 0 }, not_attempted: [], anchor_update: { name, hide, status }, ...extra }) as MergeRun;
 
   it("says what it did in the banner and the headline", () => {
     for (const text of [(run: MergeRun) => bannerText(run, "Ada"), (run: MergeRun) => headline(run, "Ada")]) {
@@ -549,9 +548,26 @@ describe("a run that only names or hides", () => {
 
   it("says when nothing was sent, or may not have been", () => {
     expect(updateOnlyText(only(null, true, "unchanged"), "Ada")).toBe("Nothing was changed on Ada");
-    expect(updateOnlyText(only("Ada", false, "unverified"), "Ada")).toBe("Ada may or may not have been named");
+    expect(updateOnlyText(only("Ada", false, "unverified"), "Ada")).toBe("The change to Ada is not confirmed");
+    expect(updateOnlyText(only("Ada", false, "pending", { outcome: "interrupted" }), "Ada")).toBe("The change to Ada is not confirmed");
     expect(updateOnlyText(only("Ada", true, "not_attempted"), "Ada")).toBe("Ada was not named or hidden");
     expect(updateOnlyText(only(null, true, "pending", { state: "running", outcome: null }), "Ada")).toBe("Hiding Ada");
+  });
+
+  it("names the person as they are where a requested name was left out", () => {
+    const update = { name: "Ada", hide: false, status: "unchanged" as const, sent: null, dropped: [{ field: "name", reason: "named_since" }] };
+    expect(updateOnlyText(only(null, false, "unchanged", { anchor_update: update }), "Bea")).toBe("Nothing was changed on Bea");
+  });
+
+  it("says what was applied where one field of two was", () => {
+    const update = { name: "Ada", hide: true, status: "unverified" as const, sent: { hide: true } };
+    expect(updateOnlyText(only(null, false, "unverified", { anchor_update: update, outcome: "partial" }), "Bea")).toBe("The change to Bea is not confirmed");
+  });
+
+  it("keeps the text of a merge whose ids were all skipped", () => {
+    const skipped = only("Ada", false, "sent", { outcome: "partial", done: { people_merged: 0, faces_assigned: 0 }, not_attempted: [{ id: "a", kind: "person", reason: "gone" }] });
+    expect(headline(skipped, "Ada")).toBe("Merge finished, some people or faces were left out");
+    expect(bannerText(skipped, "Ada")).toBe("Merge finished with problems: 0 of 0 people merged");
   });
 
   it("leaves the text of a run with people or faces as it was", () => {
@@ -564,15 +580,5 @@ describe("a run that only names or hides", () => {
     const running = only("Ada", false, "pending", { state: "running", outcome: null, chunk: { index: 0, count: 0 } });
     expect(progressText(running, "Ada")).toBe("Naming Ada");
     expect(progressText(only(null, true, "pending", { state: "running", outcome: null, mode: "dry_run" }), "Ada")).toBe("Simulated: Hiding Ada");
-  });
-
-  it("says what its undo did", () => {
-    const undone = (anchor: UndoRun["anchor"], extra: Partial<UndoRun> = {}) => updateOnlyUndoText({ mode: "live", state: "done", anchor, ...extra } as UndoRun, "Ada");
-    expect(undone({ name: "restored", hidden: "unchanged" })).toBe("Cleared the name of Ada");
-    expect(undone({ name: "unchanged", hidden: "restored" })).toBe("Unhid Ada");
-    expect(undone({ name: "restored", hidden: "restored" })).toBe("Cleared the name and unhid Ada");
-    expect(undone({ name: "changed_since" })).toBe("Nothing was changed on Ada");
-    expect(undone({ name: "failed" })).toBe("Could not undo the change to Ada");
-    expect(undone({ name: "restored" }, { mode: "dry_run" })).toBe("Simulated: the name of Ada would be cleared");
   });
 });

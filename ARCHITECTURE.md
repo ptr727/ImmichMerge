@@ -2260,11 +2260,11 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
    The line says whether the anchor was named, hidden, or both, or would be in a dry run, or was not.
    The report dialog opens with one headline per outcome in plain words.
    The headline has the same text for success in both modes, with "Simulated" in front in a dry run.
-   A run with no people and no faces says what its update did instead, such as "Named Ann" or "Could not hide Ann".
-   Its banner, its progress line, and its row in the Recent merges list say the same.
-   Its undo says what it did in its progress line, its report's journal line, and its Recent merges row.
-   Its undo dialog leaves out what only a merge can meet, the new ids and the faces moved since.
    It is in the muted good or attention color with an icon.
+   A run asked for no people and no faces says what its update did instead, such as "Named Ann" or "Could not hide Ann".
+   Its banner, its progress line, and its row in the Recent merges list say the same.
+   Its undo dialog, resumed or not, leaves out what only a merge can meet.
+   An undo with nothing to count shows no counts, and a partial one says that something was left as it was.
    Below it are the three lists, each row with a thumbnail, the name or "Loose face", and a plain-word reason or the error.
    Then come the journal id and a Close button.
    A person that has merged away has no record in Immich to read a name or a thumbnail from.

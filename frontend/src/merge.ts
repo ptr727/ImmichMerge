@@ -1,5 +1,5 @@
 import { isNamed } from "./logic";
-import type { ActiveRun, Candidate, DetectionState, FoundBy, HeldRun, MergeKind, MergeOutcome, MergeRequest, MergeRun, RunPerson, ScanResult, SearchResult, Status, UndoRun } from "./types";
+import type { ActiveRun, Candidate, DetectionState, FoundBy, HeldRun, MergeKind, MergeOutcome, MergeRequest, MergeRun, RunPerson, ScanResult, SearchResult, Status } from "./types";
 
 const number = new Intl.NumberFormat("en-US");
 const SHOWN_ITEMS = 5;
@@ -334,18 +334,15 @@ const DROPPED: Record<string, string> = {
   already_hidden: "Hiding was left out, the anchor was hidden already.",
 };
 
-// A run with no people and no faces only names or hides its anchor.
-export const isUpdateOnly = (run: MergeRun): boolean => run.totals.people === 0 && run.totals.faces === 0 && Boolean(run.anchor_update);
-
-// The undo of such a run has nothing to recreate or release.
-export const isUpdateOnlyUndo = (run: UndoRun): boolean => run.totals.people + run.totals.faces + run.totals.loose_faces === 0;
+// A run that was asked for no people and no faces only names or hides its anchor.
+export const isUpdateOnly = (run: MergeRun): boolean => run.totals.people === 0 && run.totals.faces === 0 && run.not_attempted.length === 0 && Boolean(run.anchor_update);
 
 // What such a run does or did, in place of the counts of a merge.
 export function updateOnlyText(run: MergeRun, anchorName: string): string {
   const update = run.anchor_update;
   if (!update) return "";
   const { name, hide } = update.sent ?? update;
-  const who = name || anchorName;
+  const who = update.status === "unchanged" ? anchorName : name || anchorName;
   const both = Boolean(name && hide);
   const done = both ? `Named and hid ${who}` : name ? `Named ${who}` : `Hid ${who}`;
   const past = both ? "named and hidden" : name ? "named" : "hidden";
@@ -362,35 +359,13 @@ export function updateOnlyText(run: MergeRun, anchorName: string): string {
       case "failed":
         return `Could not ${verb} ${who}`;
       case "unverified":
-        return update.sent === null ? `Could not ${verb} ${who}` : `${who} may or may not have been ${past}`;
+        return update.sent === null ? `Could not ${verb} ${who}` : `The change to ${who} is not confirmed`;
       case "not_attempted":
         return `${who} was not ${both ? "named or hidden" : past}`;
       case "pending":
-        if (run.state !== "running") return `${who} may or may not have been ${past}`;
+        if (run.state !== "running") return `The change to ${who} is not confirmed`;
         return `${both ? "Naming and hiding" : name ? "Naming" : "Hiding"} ${who}`;
     }
-  })();
-  return simulated ? `Simulated: ${text}` : text;
-}
-
-// What the undo of such a run did, which its totals cannot say.
-export function updateOnlyUndoText(run: UndoRun, anchorName: string): string {
-  const { name, hidden } = run.anchor;
-  const simulated = run.mode === "dry_run";
-  const text = ((): string => {
-    if (run.state === "running") return `Undoing the change to ${anchorName}`;
-    if (name === "failed" || hidden === "failed") return `Could not undo the change to ${anchorName}`;
-    if (name === "pending" || hidden === "pending") return `The change to ${anchorName} was not fully undone`;
-    const cleared = name === "restored";
-    const shown = hidden === "restored";
-    if (simulated) {
-      if (cleared && shown) return `the name of ${anchorName} would be cleared and the person unhidden`;
-      if (cleared) return `the name of ${anchorName} would be cleared`;
-      return shown ? `${anchorName} would be unhidden` : `nothing would be changed on ${anchorName}`;
-    }
-    if (cleared && shown) return `Cleared the name and unhid ${anchorName}`;
-    if (cleared) return `Cleared the name of ${anchorName}`;
-    return shown ? `Unhid ${anchorName}` : `Nothing was changed on ${anchorName}`;
   })();
   return simulated ? `Simulated: ${text}` : text;
 }

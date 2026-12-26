@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import { ApiError, messageOf, postJson } from "./api";
 import { CheckIcon, WarnIcon } from "./icons";
 import { usePersonName } from "./hooks";
-import { formatCount, isUpdateOnly, isUpdateOnlyUndo, plural, shortId, updateOnlyUndoText } from "./merge";
+import { formatCount, isUpdateOnly, plural, shortId } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import { ROW_HEIGHT, RowList, RunProgress } from "./RunParts";
 import type { MergeRun, UndoRun } from "./types";
@@ -78,7 +78,7 @@ function Confirm({ merge, onStarted, onCancel }: { merge: MergeRun; onStarted: (
     >
       {resuming ? (
         <p data-testid="undo-summary">
-          Undo run {merge.unfinished_undo_id} did not finish. Resuming restores what it can of the rest. A person that is already recreated takes the rest of its faces and is not created again. What you changed in Immich since then is left as it is.
+          Undo run {merge.unfinished_undo_id} did not finish. Resuming restores what it can of the rest.{!changeOnly && " A person that is already recreated takes the rest of its faces and is not created again."} What you changed in Immich since then is left as it is.
         </p>
       ) : (
         <p data-testid="undo-summary">
@@ -109,7 +109,6 @@ function Confirm({ merge, onStarted, onCancel }: { merge: MergeRun; onStarted: (
 }
 
 function Progress({ run, onState }: { run: UndoRun; onState: (run: UndoRun) => void }) {
-  const anchorName = usePersonName(run.anchor_id);
   return (
     <RunProgress
       run={run}
@@ -123,7 +122,7 @@ function Progress({ run, onState }: { run: UndoRun; onState: (run: UndoRun) => v
       }
       testPrefix="undo"
       label="Undo progress"
-      text={isUpdateOnlyUndo(run) ? updateOnlyUndoText(run, anchorName) : undoProgressText(run)}
+      text={undoProgressText(run)}
       fraction={undoFraction(run)}
       note={
         run.mode === "dry_run"
@@ -277,7 +276,8 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
         </p>
       )}
       <p className="text-xs text-muted" data-testid="undo-journal">
-        Journal entry {run.journal_id}, {isUpdateOnlyUndo(run) ? updateOnlyUndoText(run, anchorName) : undoCounts(run)}
+        Journal entry {run.journal_id}
+        {undoCounts(run) && `, ${undoCounts(run)}`}
       </p>
     </Modal>
   );

@@ -130,7 +130,7 @@ function serve(): ReturnType<typeof vi.fn> {
 }
 
 describe("RecentMerges", () => {
-  it("says what a run that only named, and its undo, did in place of the counts", async () => {
+  it("says what a run that only named did in place of its counts, and counts nothing for its undo", async () => {
     const named: MergeRun = { ...merge, totals: { people: 0, faces: 0 }, merged: [], anchor_update: { name: "Ada Example", hide: false, status: "sent" } };
     const undone: UndoRun = { ...undo, outcome: "completed", totals: { people: 0, faces: 0, loose_faces: 0 }, anchor: { name: "restored" } };
     vi.stubGlobal(
@@ -143,8 +143,7 @@ describe("RecentMerges", () => {
     );
     render(<RecentMerges />);
     const list = await screen.findByTestId("recent-merges");
-    await waitFor(() => expect(list.textContent).toContain("Cleared the name of Anchor Person"));
-    expect(list.textContent).toContain("Named Ada Example");
+    await waitFor(() => expect(list.textContent).toContain("Named Ada Example"));
     expect(list.textContent).not.toContain("0 of 0");
   });
 
