@@ -453,6 +453,7 @@ class ReplayPlanBody(BaseModel):
     export: dict[str, Any]
     export_keys: dict[str, str] | None = None
     import_keys: dict[str, str] | None = None
+    matches: bool = False
 
 
 class _AssetProxy:
@@ -702,7 +703,7 @@ def create_app(deps: Dependencies) -> FastAPI:
     @app.post("/api/replay/plan", **answers(models.ReplayPlan, 422, 502, 503))
     def plan_replay(user: CurrentUser, body: ReplayPlanBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         try:
-            return user.replay_plan(body.export, body.export_keys, body.import_keys)
+            return user.replay_plan(body.export, body.export_keys, body.import_keys, body.matches)
         except ReplayRefused as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
 

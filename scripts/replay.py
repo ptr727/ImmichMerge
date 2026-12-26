@@ -23,7 +23,7 @@ import re
 import sys
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Container
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +38,8 @@ POLL_SECONDS = 1.0
 MAX_PLANS = 200
 """A bound that only ends a cycle. A plan moves at most 500 faces off a person, so a large library takes several."""
 _SHA1 = re.compile("[0-9a-fA-F]{40}")
+
+STEPS = ("turns", "people", "answers")
 
 Sent = Counter[tuple[str, str]]
 
@@ -124,7 +126,7 @@ def check_tool(http: httpx.Client, live: bool, seconds: float) -> None:
         raise Stopped(f"the face store is {store['state']}: {store['error']}")
 
 
-def send(http: httpx.Client, request: dict[str, Any], sent: Sent, seconds: float) -> None:
+def send(http: httpx.Client, request: dict[str, Any], sent: Sent, seconds: float, name: str = "replay") -> None:
     """Send one request of a plan, and see the run it starts to its end.
 
     It counts as sent from before the call, since the tool may act on a request whose answer is lost.
@@ -140,7 +142,7 @@ def send(http: httpx.Client, request: dict[str, Any], sent: Sent, seconds: float
     except Stopped as error:
         raise Stopped(f"{error}. The tool may have acted on the request") from error
     except KeyboardInterrupt:
-        print(f"replay: the tool may have acted on POST {path}", file=sys.stderr)
+        print(f"{name}: the tool may have acted on POST {path}", file=sys.stderr)
         raise
     if not request["run"]:
         return
@@ -160,12 +162,23 @@ def print_requests(counts: Sent) -> None:
 
 
 def replay(
-    http: httpx.Client, body: dict[str, Any], live: bool, seconds: float, sent: Sent, plans: list[dict[str, Any]]
+    http: httpx.Client,
+    body: dict[str, Any],
+    live: bool,
+    seconds: float,
+    sent: Sent,
+    plans: list[dict[str, Any]],
+    steps: Container[str] = STEPS,
+    name: str = "replay",
 ) -> None:
-    """Ask for a plan and, where live, send it, until a plan holds no request. Every plan is added to `plans`."""
+    """Ask for a plan and, where live, send it, until a plan holds no request of `steps`.
+
+    Every plan is added to `plans`, with only the requests of those steps.
+    """
     check_tool(http, live, seconds)
     while True:
         plan = call(http, "POST", "/api/replay/plan", json=body)
+        plan["requests"] = [each for each in plan["requests"] if each["step"] in steps]
         repeated = bool(plans) and bool(plan["requests"]) and plan["requests"] == plans[-1]["requests"]
         plans.append(plan)
         print(f"plan {len(plans)}: {len(plan['requests'])} requests, {plan['waiting']} waiting", flush=True)
@@ -177,7 +190,7 @@ def replay(
         if len(plans) > MAX_PLANS:
             raise Stopped(f"there were still requests after {MAX_PLANS} plans")
         for request in plan["requests"]:
-            send(http, request, sent, seconds)
+            send(http, request, sent, seconds, name)
 
 
 def finish(plans: list[dict[str, Any]], sent: Sent, live: bool, report: Path | None) -> None:
@@ -196,6 +209,38 @@ def finish(plans: list[dict[str, Any]], sent: Sent, live: bool, report: Path | N
     sys.stdout.flush()
     if report is not None:
         replace_file(report, lambda path: path.write_text(json.dumps(unmatched, indent=1), encoding="utf-8"))
+
+
+def connect(url: str, api_key_file: Path | None, http: httpx.Client | None) -> contextlib.AbstractContextManager[Any]:
+    """The client of the tool, or `http` where one is given, sending this script's headers."""
+    headers = dict(CLIENT_HEADERS)
+    if api_key_file is not None:
+        headers["x-api-key"] = api_key_file.read_text(encoding="utf-8").strip()
+    if http is None:
+        return httpx.Client(base_url=url, headers=headers, timeout=httpx.Timeout(600.0, connect=10.0))
+    http.headers.update(headers)
+    return contextlib.nullcontext(http)
+
+
+def guarded(name: str, live: bool, work: Callable[[], None], finish: Callable[[], None]) -> int:
+    """Do the work and then `finish`, however the work ends, and answer the exit status."""
+    status = 0
+    try:
+        work()
+    except Stopped as error:
+        print(f"{name}: stopped: {error}", file=sys.stderr)
+        status = 1
+    except KeyboardInterrupt:
+        if live:
+            print(f"{name}: a run the tool already started goes on there", file=sys.stderr)
+        raise
+    finally:
+        try:
+            finish()
+        except OSError as error:
+            print(f"{name}: {error}", file=sys.stderr)
+            status = 1
+    return status
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -220,38 +265,19 @@ def main(argv: list[str] | None = None, http: httpx.Client | None = None) -> int
     args = build_parser().parse_args(argv)
     try:
         body = read_body(args)
-        headers = dict(CLIENT_HEADERS)
-        if args.api_key_file is not None:
-            headers["x-api-key"] = args.api_key_file.read_text(encoding="utf-8").strip()
-        client = (
-            contextlib.nullcontext(http)
-            if http is not None
-            else httpx.Client(base_url=args.url, timeout=httpx.Timeout(600.0, connect=10.0))
-        )
+        client = connect(args.url, args.api_key_file, http)
     except (OSError, ValueError, csv.Error, httpx.InvalidURL) as error:
         print(f"replay: {error}", file=sys.stderr)
         return 1
     sent: Sent = Counter()
     plans: list[dict[str, Any]] = []
-    status = 0
     with client as connected:
-        connected.headers.update(headers)
-        try:
-            replay(connected, body, args.live, args.timeout, sent, plans)
-        except Stopped as error:
-            print(f"replay: stopped: {error}", file=sys.stderr)
-            status = 1
-        except KeyboardInterrupt:
-            if args.live:
-                print("replay: a run the tool already started goes on there", file=sys.stderr)
-            raise
-        finally:
-            try:
-                finish(plans, sent, args.live, args.report)
-            except OSError as error:
-                print(f"replay: {error}", file=sys.stderr)
-                status = 1
-    return status
+        return guarded(
+            "replay",
+            args.live,
+            lambda: replay(connected, body, args.live, args.timeout, sent, plans),
+            lambda: finish(plans, sent, args.live, args.report),
+        )
 
 
 if __name__ == "__main__":

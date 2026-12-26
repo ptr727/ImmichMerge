@@ -111,6 +111,7 @@ See [Release History][history] for complete release notes and older versions.
   - [Undo a Run](#undo-a-run)
   - [Turn Dry Run Back On](#turn-dry-run-back-on)
   - [Move Your Answers to Another Library](#move-your-answers-to-another-library)
+  - [Score the Tool Against Your Answers](#score-the-tool-against-your-answers)
 - [How This Project Is Built](#how-this-project-is-built)
 - [Questions or Issues](#questions-or-issues)
 - [Contributing](#contributing)
@@ -975,6 +976,31 @@ Some answers are not replayed, and `--report` lists them with the reason.
 - A face that Immich has not detected in the other library.
 - A person that has another name there.
 - A person whose faces there all belong to nobody.
+
+### Score the Tool Against Your Answers
+
+`scripts/replay_score.py` grades what the tool proposes in one library against the answers you exported from another.
+Run it as [Move Your Answers to Another Library](#move-your-answers-to-another-library) runs `scripts/replay.py`.
+
+```shell
+uv run python scripts/replay_score.py --url http://127.0.0.1:8080 --export immichmerge-export.json --report score.json
+```
+
+It changes nothing.
+It grades the candidates of each person that has a place there, and the turns that the Orientation tab's queue proposes.
+It starts no scan, so scan first where you want the turns graded.
+It prints counts, and the report lists each graded candidate by ids from your export, so keep it private too.
+
+**`--live` is only for a fresh test library that you can throw away, since it names, merges, and dismisses there.**
+It stops before any write where a person in that library has a name already.
+So a run that was stopped halfway starts again on a fresh library.
+It takes `--seeds`, a file with one face id of your export on each line, such as one face of each person.
+It names a person for each of those faces, then accepts what your export confirms, round after round.
+Turn dry run off in that tool first, and give the address of that tool, not of the one you use.
+
+```shell
+uv run python scripts/replay_score.py --url http://test-library.example:8080 --export immichmerge-export.json --live --seeds seeds.txt --report score.json
+```
 
 ## How This Project Is Built
 

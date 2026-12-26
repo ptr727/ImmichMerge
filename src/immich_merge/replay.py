@@ -115,9 +115,11 @@ def replay_plan(
     export: Mapping[str, Any],
     export_keys: Mapping[str, str] | None,
     import_keys: Mapping[str, str] | None,
+    matches: bool = False,
 ) -> dict[str, Any]:
     """The plan for one export. It writes nothing, in Immich or in state.db.
 
+    `matches` asks for what of the file was found here as what, which is otherwise None.
     A read of Immich's database that fails raises `ReadFailedError` or psycopg's error.
     """
     if export.get("format") != EXPORT_FORMAT:
@@ -173,9 +175,26 @@ def replay_plan(
             "people": len(people.target),
         },
         "people": people.summary(),
+        "matches": _matches(groups, paired, people.owner) if matches else None,
         "unmatched": [
             {"kind": kind, "reason": reason, "ids": [list(each) for each in sorted(ids)]}
             for (kind, reason), ids in sorted(plan.listed.items())
+        ],
+    }
+
+
+def _matches(
+    groups: Sequence[tuple[list[str], list[str]]],
+    paired: Mapping[str, set[str]],
+    owner: Mapping[str, str | None],
+) -> dict[str, Any]:
+    """The matched photos, and each matched face of the file with the faces here that it is."""
+    return {
+        "photos": [{"file": file_ids, "here": here_ids} for file_ids, here_ids in groups],
+        "faces": [
+            {"face_id": face_id, "here": [{"face_id": each, "person_id": owner[each]} for each in sorted(found)]}
+            for face_id, found in sorted(paired.items())
+            if found
         ],
     }
 
@@ -331,7 +350,7 @@ def _edit(edits: Sequence[Mapping[str, Any]]) -> AssetEdit:
     return asset_edits_from_rows(rows).get("", AssetEdit())
 
 
-def _shape(edits: Sequence[Mapping[str, Any]]) -> tuple[str, int, bool]:
+def shape(edits: Sequence[Mapping[str, Any]]) -> tuple[str, int, bool]:
     """What two edit lists share where they show the same picture.
 
     Without a crop that is the turn and mirror they compose to. A list with a crop is equal only to itself.
@@ -342,7 +361,7 @@ def _shape(edits: Sequence[Mapping[str, Any]]) -> tuple[str, int, bool]:
     return "", *compose_orientation(parsed.steps)
 
 
-def _file_wants(export: Mapping[str, Any]) -> dict[str, tuple[list[dict[str, Any]], bool]]:
+def file_wants(export: Mapping[str, Any]) -> dict[str, tuple[list[dict[str, Any]], bool]]:
     """Each file photo's wanted edits, with whether it asks for them, having edits or an accepted turn."""
     accepted = {each["asset_id"]: each for each in export["accepted_turns"]}
     found: dict[str, tuple[list[dict[str, Any]], bool]] = {}
@@ -357,14 +376,14 @@ def _file_wants(export: Mapping[str, Any]) -> dict[str, tuple[list[dict[str, Any
 
 
 def _conflicting(wants: Mapping[str, tuple[list[dict[str, Any]], bool]], file_ids: Sequence[str]) -> bool:
-    return len({_shape(wants[each][0]) for each in file_ids}) > 1
+    return len({shape(wants[each][0]) for each in file_ids}) > 1
 
 
 def _plan_turns(
     plan: _Plan, export: Mapping[str, Any], groups: Sequence[tuple[list[str], list[str]]], library: _Library
 ) -> list[dict[str, Any]]:
     """Ask for each turn that brings a photo here to the file's edits, and return the turns an apply run sends."""
-    wants = _file_wants(export)
+    wants = file_wants(export)
     turns: dict[str, int] = {}
     for file_ids, here_ids in groups:
         asking = [each for each in file_ids if wants[each][1]]
@@ -375,12 +394,12 @@ def _plan_turns(
                 plan.unmatched("photo", "conflicting_edits", each)
             continue
         wanted = wants[asking[0]][0]
-        shape = _shape(wanted)
+        aim = shape(wanted)
         for here_id in here_ids:
             live = library.edits.get(here_id, [])
-            if _shape(live) == shape:
+            if shape(live) == aim:
                 continue
-            cropped, quarters, mirrored = shape
+            cropped, quarters, mirrored = aim
             reason: Reason | None = None
             if live or cropped or mirrored or not quarters:
                 reason = "edits_differ"
@@ -426,7 +445,7 @@ def _plan_dismissed_turns(
 ) -> None:
     """Ask for each dismissal the file holds of a photo that here has the edits it was said of."""
     entries = {each["asset_id"]: each for each in export["dismissed_turns"]}
-    wants = _file_wants(export)
+    wants = file_wants(export)
     flags: set[str] = set()
     dismiss: dict[str, set[str]] = defaultdict(set)
     matched: set[str] = set()

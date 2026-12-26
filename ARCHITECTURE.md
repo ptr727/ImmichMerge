@@ -677,7 +677,7 @@ It answers 503 until the face store is ready, and 502 where a read of Immich's d
 
 `POST /api/replay/plan` takes the export of one library and answers the requests that bring another towards its answers.
 It reads only, and writes nothing to Immich or to `state.db`.
-The body is `{export, export_keys?, import_keys?}`, with `export` the document of `GET /api/export`.
+The body is `{export, export_keys?, import_keys?, matches?}`, with `export` the document of `GET /api/export`.
 `export.format` must be 1, and `decisions` is not read and may be left out.
 The export is the tool's own document, so it is checked for its format and no further.
 No id of the file is looked up in this library.
@@ -693,6 +693,7 @@ A script sends `ImmichMerge-Client: replay` with them.
  "waiting": 0,
  "matched": {"photos": 0, "faces": 0, "people": 0},
  "people": [{"person_id": "", "target_id": null, "faces": 0, "matched": 0, "extra": 0}],
+ "matches": null,
  "unmatched": [{"kind": "face", "reason": "no_face", "ids": [[""]]}]}
 ```
 
@@ -701,6 +702,10 @@ A script sends `ImmichMerge-Client: replay` with them.
 `people` holds each answered person of the file, with the person here chosen for it.
 `faces` counts its faces in the file and `matched` those found here.
 `extra` counts the faces of the chosen person that are not among them, which stay where they are.
+`matches` is null unless the body holds `matches: true`, and then names what of the file was found here as what.
+Its `photos` holds `{file, here}` for each matched group, the ids of the file's photos and of the photos here.
+Its `faces` holds `{face_id, here}` for each matched face of the file.
+`here` holds `{face_id, person_id}` for each face here that it is, with the person it is on now, null for a loose one.
 `unmatched` holds one entry for each kind and reason, and each item of `ids` holds the file's ids of one thing.
 Every photo, face, person, and answer of the file is asked for, already so, waiting, or listed.
 
@@ -792,6 +797,116 @@ It then says what it had sent, counting a request that it got no refusal for, wh
 It does the same where a plan asks for what the one before it asked for, and after 200 plans.
 It sends no write again, and a second start goes on from the library as it is.
 An interrupt ends the script alone, so a run the tool started goes on there.
+
+### Scoring
+
+A replay copies every answer from the file, so it never tests what the tool would propose by itself.
+`scripts/replay_score.py` does that, by grading the tool's proposals against the export of another library.
+It takes the export and the key tables as `scripts/replay.py` does, and writes a report.
+It asks the plan route for `matches`, which say which face here is which face of the file.
+It has the dry-run check, the stops, the exit status, the interrupt, and the client header of `scripts/replay.py`.
+
+**The graded mode** is the default, and writes nothing to Immich or to the tool.
+It asks for the candidates of the target of each answered person of the file, at `--cap` or the tool's default cap.
+A person with no target here, or whose target has another name, is not asked for.
+A candidate that the tool lists as dismissed is not a proposal, so it is left out, and ranks count the others.
+
+**The accepted mode** takes `--live` with `--seeds`, and is for a fresh test library only.
+It first reads `GET /api/people` for named people, hidden ones included, and stops before any write where there is one.
+It reads them after a plan has re-read the library, and may miss a named person with no face in the tool.
+So a run that stopped halfway starts again on a fresh library.
+The seeds file holds face ids of the export, one a line.
+
+1. **Seed.** The export is cut down to the seed faces, their people, and their photos, with nobody hidden.
+   Before anything is sent, the script keeps only the seeds that a plan of the cut export matches as the full one does.
+   Such a seed is matched to the same faces here by both, at least one, and the cut is made again until all are kept.
+   The script sends the `people` requests of its plan until none is left.
+   A seed is placed where a plan of the full export matches its face to a face on its person's target.
+   Each seed is judged by itself, and a person's target is the one the plan of the cut export chose.
+2. **Rounds.** It grades the candidates of every person with a placed seed.
+   It dismisses the wrong ones, for all people, then merges the right ones of one person at a time.
+   It repeats until a round has no right one.
+   It stops where a merged candidate is proposed again, and after 200 rounds.
+3. **Measure.** It asks for a last plan of the full export, and sends none of it.
+
+**Grades.** A candidate is graded for one person of the file, by its faces here that a face of the file matches.
+Each such face counts by the person that the file puts it on.
+
+| The face's person in the file | Counts |
+| --- | --- |
+| The person itself | For |
+| Another answered person, or one marked not the same as the person | Against |
+| Any other, or none, where the face is marked not the same as the person | Against |
+| Any other, or none | Not covered |
+
+A face here without a match is not covered either.
+
+| Grade | Its faces |
+| --- | --- |
+| `right` | Some count for, and none against |
+| `wrong` | Some count against, and none for |
+| `mixed` | Both |
+| `unknown` | Neither |
+
+A mixed or unknown candidate is listed, and never merged or dismissed.
+
+**Turns.** Both modes compare the Orientation tab's queue with the file, for each matched photo with no edits here.
+The script starts no scan, so a queue that no source has filled proposes nothing.
+The file's turn of a photo is what its edits compose to, with an accepted turn applied.
+`upright` is a dismissal with that answer, said of the edits the file's photo wants.
+A photo with a crop or a mirror, or with photos of its group that differ, has no answer.
+
+| Outcome | Meaning |
+| --- | --- |
+| `right` | The proposed turn is the file's |
+| `wrong` | The proposed turn is another, or the file dismissed the photo as upright |
+| `missed` | The file has a turn, and no pending suspect proposes one |
+| `unknown` | A turn is proposed, and the file has no answer |
+
+**The report** is JSON, and its ids are the file's own, so the reports of two libraries can be compared.
+It holds no name, and it is as private as the export.
+
+```json
+{"format": 1, "mode": "graded",
+ "tool": {"version": "", "api_version": 0, "immich_version": ""}, "cap": 0.6,
+ "seeds": null,
+ "people": {"counts": {"right": 0, "wrong": 0, "mixed": 0, "unknown": 0},
+            "candidates": [{"person_id": "", "round": 1, "rank": 1, "distance": 0.0, "kind": "person",
+                            "outcome": "right", "faces": [""], "not_covered": 0}],
+            "known": [{"person_id": "", "has_target": true, "faces": 0, "matched": 0, "on_target": 0}],
+            "faces": {"faces": 0, "matched": 0, "on_target": 0},
+            "never_proposed": [""],
+            "misplaced": [{"face_id": "", "person_id": "", "on": ""}],
+            "split": [{"person_id": "", "parts": 2}]},
+ "turns": {"counts": {"right": 0, "wrong": 0, "missed": 0, "unknown": 0}, "queue_empty": false,
+           "photos": [{"asset_id": "", "proposed": 90, "answer": 90, "outcome": "right"}]}}
+```
+
+`mode` is `graded` or `accepted`.
+`seeds` is null in the graded mode, and else `{placed, not_placed}`.
+`placed` holds face ids, and `not_placed` holds `{face_id, reason}`.
+The reason is the plan's for the face or else its person, and `not_on_target` where neither has one.
+It is `loose_in_file` or `not_an_answer` for a seed that the file puts on no person, or on one with no answer.
+A candidate is listed once for each person, in the round that first shows it, and `faces` holds its matched faces.
+`known` and `never_proposed` are about each answered person in the graded mode, with a target or not.
+In the accepted mode they are about each answered person with a seed, placed or not.
+`known` holds `{person_id, has_target, faces, matched, on_target}` for each of those people.
+`faces` counts the person's faces in the file, `matched` those found here, and `on_target` those on its target.
+A face that is matched to several faces here is on the target where all of them are.
+`people.faces` holds the sums of `faces`, `matched`, and `on_target` over `known`.
+Each matched face of the file is in one of three states.
+It is on target, or it is in `never_proposed`, or else it was proposed.
+`never_proposed` holds each one that is not on target, where no face here that it matches was in a candidate of the person.
+All matched faces of a person with no target are among them.
+So `matched` is `on_target`, the person's faces in `never_proposed`, and those that were proposed, added up.
+`misplaced` holds the matched faces on the target of another answer, which `on` names.
+`split` holds each answered person whose matched faces are on more than one person here, and on how many.
+In the graded mode those two describe the library as it is.
+In the accepted mode a person with a placed seed has the target it was seeded on, and one with none placed has no target.
+Any other target is the last plan's.
+`answer` is a turn, `upright`, or null, and `asset_id` is the first of the group's ids in the file.
+`queue_empty` says that the queue held no suspect.
+A run that stops writes no report.
 
 ### Compatibility Rules
 
@@ -1480,7 +1595,7 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `GET /api/status` | `{api_version, tool, settings, immich, key, admin_key, modes, version_check, database}`. `api_version` is the version of the supported API (Scripts) |
 | `GET /api/decisions?after=&limit=` | `{decisions, newest}`. `decisions` holds the decision record's rows with an id above `after` (default 0), oldest first. `limit` is 1 to 1,000 with a default of 500. Each row is `{id, decided_at, kind, action, client, bulk, mode, run_id, app_version, detail}` (Decision Record). `newest` is the highest id of the key's user (Owners), 0 where that user has no record. It is 0 with a new key until Immich first answers. A `newest` below the caller's last id has one of three causes. `state.db` was replaced, the key is another user's, or a new key awaits Immich's first answer. It answers while the store loads and while the Orientation tab is unconfigured |
 | `GET /api/export` | The stored answers and the decision record with what they name, as an attachment (Export) |
-| `POST /api/replay/plan` | Body `{export, export_keys?, import_keys?}`. The requests that bring this library towards the export, and what cannot be (Replay) |
+| `POST /api/replay/plan` | Body `{export, export_keys?, import_keys?, matches?}`. The requests that bring this library towards the export, and what cannot be (Replay) |
 | `GET /api/store` | The workbench state (`unconfigured`, `loading`, `ready`, `error`, or `cancelled`), its error, and the counts: faces, people, named people, loose faces, dimension, and assignment generation. While loading, `expected_faces` is the number of faces the load reads, once the source has counted them, and `null` before that and outside `loading` |
 | `POST /api/store/cancel` | Body `{}`, a JSON object with no fields, so a cross-site form post is refused with 422. Sets a flag that the load thread checks between its steps (faces, assignments, the store, publishing). It returns the document, which still reads `loading` until the thread notices. A load that saw the flag publishes nothing and the state becomes `cancelled`. Outside `loading` it answers 409. |
 | `POST /api/refresh` | Body `{}`, the same empty JSON object as the cancel request, so a cross-site form post is refused with 422. Re-reads assignments and returns the same document. In the `error` and `cancelled` states it restarts the background load instead and returns the document, which then reads `loading`. In `loading` and `unconfigured` it answers 503. |
@@ -1546,6 +1661,7 @@ They are the status, the settings, the store and its refresh, people, candidates
 They are also the confirmations, the decision record, the export, and the replay plan.
 A merge, a face move, their undos, the run routes, and the Orientation tab's routes are the rest.
 `scripts/replay.py` is one script that relies on them (Replay).
+`scripts/replay_score.py` relies on them too, beside the candidate and Orientation routes (Scoring).
 A request can name its sender in the `ImmichMerge-Client` header. That covers a turn, a merge, a face move, their undos, a dismissal, and a confirmation.
 The sender is `page`, `script`, or `replay`.
 Without it the sender is `script`, and any other value answers 422. The pages send `page`.
@@ -2783,6 +2899,11 @@ It is torn down after the run.
   Nobody is named or split there, and the driver writes both key tables with each image's SHA-256 as its key.
   `test_tier2_replay.py` runs `scripts/replay.py` there, as a dry run without tables and then with `--live` and both.
   It checks the result in Immich's database and API and in the tool's `state.db`, and that a second start sends nothing.
+  Before the dry run, that file runs `scripts/replay_score.py` in its graded mode, at the cap of 1.
+  It checks that the run changes nothing, that the counts add up, and that each turn of the file is `missed`.
+  It also checks that every matched face off its person's target is in a candidate or `never_proposed`.
+  A `right` or `wrong` grade has to agree with the corpus labels of the portraits.
+  The accepted mode is not run there, since the replay needs that library untouched.
   Arguments after `--` do not reach these two files.
 - The suite is `pytest -m tier2` over `tests/tier2`.
   It is skipped unless the driver's environment is set, so an ordinary `pytest` run never needs Docker.
