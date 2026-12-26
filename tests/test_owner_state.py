@@ -170,6 +170,8 @@ CALLS: dict[str, list[Call]] = {
         lambda u, w: state.add_suspects(u, [Proposal(ASSET_4, "search")], set(), NO_MARK),
         lambda u, w: state.add_suspects(u, [Proposal(ASSET_2, "clip", ASSET_4)], set(), NO_MARK),
     ],
+    "all_confirmations": [lambda u, w: state.all_confirmations(u)],
+    "all_dismissals": [lambda u, w: state.all_dismissals(u)],
     "answer_duplicate_pair": [lambda u, w: state.answer_duplicate_pair(u, ASSET_1, ASSET_2, "different")],
     "asset_changes": [
         lambda u, w: state.asset_changes(u, outcomes=("sent",)),

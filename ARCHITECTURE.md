@@ -296,6 +296,7 @@ One container, one process.
 | --- | --- | --- |
 | `config` | exists | Environment and secret files, `Settings` model, and `SettingsStore` with live reload |
 | `state` | exists | SQLite `state.db`: its schema-versioned migrations and every read and write of its rows. A user's rows are reached through a `UserState`, which names their owner |
+| `export` | exists | The export of one user's answers as one JSON document (Export) |
 | `key_owner` | exists | `KeyOwner`, the Immich user of the configured API key, looked up once per process and remembered in `state.db`. The face store, the Orientation tab's reads, the CLIP scan's reads, and the app's `UserState` share one |
 | `fingerprint` | exists | The stable hash a write's confirmation compares: the settings write's over the config read, and the Orientation tab's over an asset's edit list (section 14) |
 | `immich_schema` | exists | The only module containing SQL. Names every table and column read, checks on request that each exists, and reports counts. It also holds the face, count, assignment, people, and person-faces queries that `postgres_source` runs, all scoped to one owner. The Orientation tab's image, edit, and face count reads live there too, scoped the same way. The CLIP detector's `smart_search` count, training sample, model-check sample, and stage-1 reads live there as well (section 14). The schema check and `postgres_source` both read through the read-only session it opens. |
@@ -615,6 +616,48 @@ The last record for a pair is its answer that stands, and no answer is `bulk`, t
 Migration 13 takes in each stored answer, with `sha1` null and `decided_at` the time it was last given.
 The answers it had replaced are gone.
 Verdicts that are not JSON are kept as their text.
+
+### Export
+
+`GET /api/export` answers one user's stored answers and decision record as one JSON document, with the photos, people, and faces they name.
+It changes nothing, and nothing reads the file back yet.
+It is the attachment `immichmerge-export.json`, sent with `Cache-Control: no-store`.
+It holds the names of people and where their faces are, which the decision record alone does not, so it is private.
+`format` is 1, `exported_at` is when it was made, and `app_version` is the tool's version.
+
+| List | What it holds |
+| --- | --- |
+| `photos` | `{asset_id, sha1, exif_orientation, original_width, original_height, edits}` for every edited photo, and for every photo that `faces`, `dismissed_turns`, `accepted_turns`, `duplicates`, or a `turn` or `duplicate` record is about. `edits` is the photo's edit list now, in Immich's order, and empty for none. The other fields are those of the decision record |
+| `people` | `{person_id, name, is_hidden}` for every named person, and for each unnamed one that an answer or a `person` record names |
+| `faces` | `{face_id, asset_id, person_id, box, image_width, image_height, box_edited}` for every face of those people, and for each face that `not_same` or `confirmed` names. `person_id` is null for a loose face |
+| `not_same` | `{anchor_id, kind, id}` for every stored dismissal |
+| `confirmed` | `{person_id, face_id}` for every stored confirmation |
+| `dismissed_turns` | `{asset_id, answer, turn, edits_fingerprint}` for every dismissed suspect. The last three come from the photo's last `dismiss` record, and each is null where that record lacks it |
+| `accepted_turns` | `{asset_id, turn, edits_fingerprint}` for every accepted turn not yet applied |
+| `duplicates` | `{first, second, answer}` for every answered pair |
+| `decisions` | Every row that `GET /api/decisions` answers |
+
+The lists but `decisions` are the current state, and `decisions` is the record.
+The stored answers are read before the record.
+Each answer is written in one transaction with its record, so an answer in the file has its record there too, where it has one.
+
+The `person` records name a person by `anchor_id`, by `target_id`, or by `candidate_id` where `candidate_kind` is `person`.
+An unnamed person is listed to identify it, and being listed is no answer that its faces are right.
+Where a face that an answer names is on a person nothing else names, that person is listed too, with all its faces.
+So every `person_id` in `faces` is in `people`.
+
+`box` is as Immich stores it, in a picture of `image_width` by `image_height`.
+`box_edited` is true for a box in the edited preview's space, as `GET /api/assets/{id}/faces` answers it (Images).
+The ids are the source library's, and are only labels inside the file.
+A replay of the file never looks one up in the library it is replayed against.
+
+The export has limits.
+
+- It holds only the faces that Immich counts on its own pages and that have an embedding, so none of an archived or trashed photo.
+- A photo of an external library has no SHA-1.
+- A person, face, or photo that Immich no longer has is left out, while the answer that names it stays.
+
+It answers 503 until the face store is ready, and 502 where a read of Immich's database fails.
 
 ### Compatibility Rules
 
@@ -1302,6 +1345,7 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | --- | --- |
 | `GET /api/status` | `{api_version, tool, settings, immich, key, admin_key, modes, version_check, database}`. `api_version` is the version of the supported API (Scripts) |
 | `GET /api/decisions?after=&limit=` | `{decisions, newest}`. `decisions` holds the decision record's rows with an id above `after` (default 0), oldest first. `limit` is 1 to 1,000 with a default of 500. Each row is `{id, decided_at, kind, action, client, bulk, mode, run_id, app_version, detail}` (Decision Record). `newest` is the highest id of the key's user (Owners), 0 where that user has no record. It is 0 with a new key until Immich first answers. A `newest` below the caller's last id has one of three causes. `state.db` was replaced, the key is another user's, or a new key awaits Immich's first answer. It answers while the store loads and while the Orientation tab is unconfigured |
+| `GET /api/export` | The stored answers and the decision record with what they name, as an attachment (Export) |
 | `GET /api/store` | The workbench state (`unconfigured`, `loading`, `ready`, `error`, or `cancelled`), its error, and the counts: faces, people, named people, loose faces, dimension, and assignment generation. While loading, `expected_faces` is the number of faces the load reads, once the source has counted them, and `null` before that and outside `loading` |
 | `POST /api/store/cancel` | Body `{}`, a JSON object with no fields, so a cross-site form post is refused with 422. Sets a flag that the load thread checks between its steps (faces, assignments, the store, publishing). It returns the document, which still reads `loading` until the thread notices. A load that saw the flag publishes nothing and the state becomes `cancelled`. Outside `loading` it answers 409. |
 | `POST /api/refresh` | Body `{}`, the same empty JSON object as the cancel request, so a cross-site form post is refused with 422. Re-reads assignments and returns the same document. In the `error` and `cancelled` states it restarts the background load instead and returns the document, which then reads `loading`. In `loading` and `unconfigured` it answers 503. |
@@ -1363,7 +1407,7 @@ Production wiring uses `PostgresSource` once a database URL, an Immich URL, and 
 ### Scripts
 
 A script may rely on the routes one full pass needs, and on nothing else.
-They are the status, the settings, the store and its refresh, people, candidates, groups, dismissals, outliers, confirmations, and the decision record.
+They are the status, the settings, the store and its refresh, people, candidates, groups, dismissals, outliers, confirmations, the decision record, and the export.
 A merge, a face move, their undos, the run routes, and the Orientation tab's routes are the rest.
 A request can name its sender in the `ImmichMerge-Client` header. That covers a turn, a merge, a face move, their undos, a dismissal, and a confirmation.
 The sender is `page`, `script`, or `replay`.

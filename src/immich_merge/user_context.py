@@ -20,6 +20,7 @@ from immich_merge.clip_scan import (
 )
 from immich_merge.config import Environment, SettingsStore
 from immich_merge.duplicates import DuplicateEnvironment, Duplicates
+from immich_merge.export import export_json
 from immich_merge.immich_api import (
     ClientFactory,
     ImmichApi,
@@ -170,6 +171,16 @@ class UserContext:
         if self._queue is None:
             raise HTTPException(status_code=503, detail=self._unconfigured_reason)
         return self._queue
+
+    def export(self) -> str:
+        """The export as JSON text, a 503 until the store is ready and a 502 where Immich's database cannot be read."""
+        self._require_store()
+        if self._orientation_reads is None:
+            raise HTTPException(status_code=503, detail=self._unconfigured_reason)
+        try:
+            return export_json(self.state.fixed(), self.workbench, self._orientation_reads)
+        except ReadFailedError as error:
+            raise HTTPException(status_code=502, detail=str(error)) from error
 
     def queued_image(self, asset_id: str) -> bool:
         """The asset proxy's queue rule, which reads state.db and the database, so it answers while the store loads."""
