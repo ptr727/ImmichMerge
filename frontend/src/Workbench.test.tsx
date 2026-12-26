@@ -659,10 +659,18 @@ describe("a run that starts while the workbench is open", () => {
   it("says why the run cannot be seen to end, and only while one is named", async () => {
     const server = opened();
     await select(server);
+    const answered = vi.mocked(fetch).getMockImplementation()!;
+    let failing = true;
+    vi.mocked(fetch).mockImplementation((url, init) => (failing && String(url) === "/api/merge/current" ? (answer(500, { detail: "The journal is busy" }) as unknown as Promise<Response>) : answered(url, init)));
+    await comeBack();
+    expect(screen.queryByTestId("other-run-note")).toBeNull();
+    expect(document.body.textContent).not.toContain("The journal is busy");
+    expect(button().disabled).toBe(false);
+
+    failing = false;
     server.current = run("anchor-x", "running", ["p1"]);
     await comeBack();
-    const answered = vi.mocked(fetch).getMockImplementation()!;
-    vi.mocked(fetch).mockImplementation((url, init) => (String(url) === "/api/merge/current" ? (answer(500, { detail: "The journal is busy" }) as unknown as Promise<Response>) : answered(url, init)));
+    failing = true;
     await comeBack();
     expect(screen.getByTestId("other-run-note").textContent).toContain("Whether it has ended could not be read: The journal is busy");
     expect(button().disabled).toBe(true);

@@ -94,7 +94,11 @@ function subscribe(listener: () => void): () => void {
   }
   return () => {
     listeners.delete(listener);
-    if (listeners.size === 0) stop();
+    if (listeners.size === 0) {
+      queueMicrotask(() => {
+        if (listeners.size === 0) stop();
+      });
+    }
   };
 }
 

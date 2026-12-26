@@ -12,6 +12,8 @@ export async function people(base: string, limit = 50): Promise<PersonSummary[]>
   return ((await response.json()) as { people: PersonSummary[] }).people;
 }
 
+export const askedByAction = (url: string) => url.includes("/api/") && !url.endsWith("/api/merge/current");
+
 export async function candidateCount(base: string, anchor: string): Promise<number> {
   const response = await fetch(`${base}/api/candidates?anchor=${anchor}`);
   return ((await response.json()) as { candidates: unknown[] }).candidates.length;

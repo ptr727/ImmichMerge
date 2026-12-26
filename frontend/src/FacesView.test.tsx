@@ -1312,6 +1312,21 @@ describe("a run that starts while the faces view is open", () => {
     await waitFor(() => expect(ranked()).toBe(before + 1));
   });
 
+  it("stays named, and ranks once, for the person switched to while it goes on", async () => {
+    const server: Server = { faces: FACES(), others: OTHERS() };
+    const { reads } = await open(server);
+    server.current = { ...moveRun({ state: "running", outcome: null }), kind: "merge", run_id: "3" } as unknown as ActiveRun;
+    await comeBack();
+    const note = "A workbench merge is active, so no faces can move until it ends.";
+    expect(screen.getByTestId("other-run-note").textContent).toBe(note);
+
+    await navigate(workbenchHash("b", "unknown", "faces"));
+    await waitFor(() => expect(cards()).toContain("g1"));
+    await act(async () => new Promise((settle) => setTimeout(settle, 50)));
+    expect(screen.getByTestId("other-run-note").textContent).toBe(note);
+    expect(reads.filter((url) => url.startsWith("/api/people/b/outliers"))).toHaveLength(1);
+  });
+
   it("is not what its own move is, which leaves moving on as soon as its report closes", async () => {
     const server: Server = { faces: FACES(), movePatch: running() };
     await open(server);

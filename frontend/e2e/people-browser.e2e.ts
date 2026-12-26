@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { BASE, LARGE, SMALL } from "./env";
-import { cards, chipState, openBrowser, personAction, personCards, pickAnchor, setSlider, candidatesOf, type CandidateSummary } from "./helpers";
+import { askedByAction, cards, chipState, openBrowser, personAction, personCards, pickAnchor, setSlider, candidatesOf, type CandidateSummary } from "./helpers";
 
 async function searchFor(page: Page, id: string) {
   const search = page.getByLabel("Search");
@@ -195,7 +195,7 @@ test("Matching faces orders by the faces within the slider and follows it", asyn
 
   const requests: string[] = [];
   page.on("request", (request) => {
-    if (request.url().includes("/api/")) requests.push(request.url());
+    if (askedByAction(request.url())) requests.push(request.url());
   });
   await setSlider(page, 0.2);
   await page.waitForTimeout(50);

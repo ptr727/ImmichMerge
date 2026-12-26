@@ -1,6 +1,7 @@
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, render, renderHook } from "@testing-library/react";
+import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { noteEnded, readNow, RUN_ACTIVE_POLL_MS, RUN_IDLE_POLL_MS, useRunWatch } from "./runWatch";
+import { noteEnded, readNow, RUN_ACTIVE_POLL_MS, RUN_IDLE_POLL_MS, useRunWatch, type RunWatch } from "./runWatch";
 import type { ActiveRun } from "./types";
 
 const running = (id = "7") => ({ run_id: id, kind: "merge", state: "running" }) as unknown as ActiveRun;
@@ -33,8 +34,9 @@ beforeEach(() => {
   );
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  await Promise.resolve();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -128,7 +130,7 @@ describe("the run watch", () => {
     const sent = last();
     first.unmount();
     expect(sent.signal?.aborted).toBe(false);
-    second.unmount();
+    await act(async () => second.unmount());
     expect(sent.signal?.aborted).toBe(true);
     await sent.answer(200, running("6"));
     const count = reads.length;
@@ -139,6 +141,30 @@ describe("the run watch", () => {
     expect(again.result.current).toEqual({ run: null, error: null });
     await last().answer(200, running("6"));
     expect(again.result.current.run?.run_id).toBe("6");
+  });
+
+  it("keeps its answer and its read for a subscriber that takes over in the same commit", async () => {
+    const seen: RunWatch[] = [];
+    function Watcher() {
+      seen.push(useRunWatch());
+      return null;
+    }
+    const view = render(createElement(Watcher, { key: 0 }));
+    await last().answer(200, running());
+    const answer = seen[seen.length - 1];
+    const takeOver = (key: number) => act(async () => view.rerender(createElement(Watcher, { key })));
+
+    await takeOver(1);
+    expect(seen[seen.length - 1]).toBe(answer);
+    expect(reads).toHaveLength(2);
+    await takeOver(2);
+    expect(reads).toHaveLength(2);
+    expect(last().signal?.aborted).toBe(false);
+
+    await last().answer(200, running());
+    await show("hidden");
+    await show("visible");
+    expect(reads).toHaveLength(3);
   });
 
   it("joins a read on its way, and takes the fresh answer it asks for", async () => {

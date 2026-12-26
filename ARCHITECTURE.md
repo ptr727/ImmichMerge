@@ -1842,7 +1842,8 @@ The page is the workbench's second view of the open person, "This person's faces
 - **One run at a time.** While another run is active, the page names it, and no move starts.
   A move or move undo of this person that is running when the page opens shows its progress.
   A run that starts elsewhere while the faces are open holds off Move to and is named, and opens no dialog.
-  The faces are ranked again when a run that was named ends.
+  The faces are ranked again when a named run that has a run id ends.
+  The face detection request has no run id and moves no face, so its end ranks nothing again.
 - **Recent merges and moves** on the Status page lists moves and their undos with the merges.
   An old move can be opened, undone, or resumed there.
 
@@ -2057,7 +2058,7 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
    "Stop after this chunk" posts the stop and then reads "Stopping..." and stays disabled.
    The dialog cannot be dismissed while the run is going.
    A page load that finds a run from `GET /api/merge/current` reopens the progress view whatever anchor is open.
-   A page with merge or move actions also watches that route while it is open, with one poll that the whole page shares.
+   A page with merge or move actions also watches that route while it is open, with one poll that the page's actions share.
    It polls every 3 s while the run slot is free and every 1 s while a run holds it.
    It does not poll while the page is hidden.
    It reads at once when the page shows again, and when a run this tab follows ends.

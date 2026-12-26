@@ -1,8 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { BASE, LARGE, OUT } from "./env";
-import { candidatesOf, cards, clearDismissals, openWorkbench, people, pickAnchor, pickAnchors, setSlider } from "./helpers";
-
-const askedByAction = (url: string) => url.includes("/api/") && !url.endsWith("/api/merge/current");
+import { askedByAction, candidatesOf, cards, clearDismissals, openWorkbench, people, pickAnchor, pickAnchors, setSlider } from "./helpers";
 
 const THUMB = 16;
 
