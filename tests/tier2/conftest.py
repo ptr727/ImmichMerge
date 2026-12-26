@@ -9,7 +9,7 @@ Every test here is marked `tier2` and is skipped unless the driver's environment
 - IMMICHMERGE_TEST_ML_URL: the machine-learning service's base URL
 - IMMICHMERGE_TEST_IMMICH_VERSION: the major.minor.patch the server must report
 - IMMICHMERGE_TEST_MIN_FACES: the minimum recognized faces the library was recognized with
-- IMMICHMERGE_TEST_CORPUS_STATE: a JSON file naming the assets, the person named for each identity, and the probe keys
+- IMMICHMERGE_TEST_CORPUS_STATE: a JSON file naming the assets, the people, the probe keys, and the admin's sign-in
 """
 
 import json
@@ -86,6 +86,14 @@ class Tier2:
         return str(self.state["owner_id"])
 
     @property
+    def admin_email(self) -> str:
+        return str(self.state["admin_email"])
+
+    @property
+    def admin_password(self) -> str:
+        return str(self.state["admin_password"])
+
+    @property
     def portraits(self) -> dict[str, str]:
         """Each single-person portrait's image key, mapped to the identity it shows."""
         return cast("dict[str, str]", self.state["portraits"])
@@ -127,7 +135,7 @@ def database_url(tier2: Tier2) -> str:
 
 @pytest.fixture(scope="session")
 def api_key(tier2: Tier2) -> str:
-    """The key holding the permissions the tool needs; the admin's own session is never exposed."""
+    """The key holding the permissions the tool needs; the driver's own session is never exposed."""
     return tier2.api_key
 
 

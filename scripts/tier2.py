@@ -263,6 +263,7 @@ class Library:
     database_url: str
     ml_url: str
     api_key: str
+    admin_password: str = ""
     assets: dict[str, str] = field(default_factory=lambda: {})
     identities: dict[str, dict[str, Any]] = field(default_factory=lambda: {})
     portraits: dict[str, str] = field(default_factory=lambda: {})
@@ -323,11 +324,13 @@ def prepare_config(config: dict[str, Any], min_faces: int) -> dict[str, Any]:
     return updated
 
 
-def create_admin(immich: Immich) -> None:
+def create_admin(immich: Immich) -> str:
+    """Sign up the admin, sign the driver in as it, and return its password."""
     password = secrets.token_hex(12)
     immich.post("/api/auth/admin-sign-up", {"email": ADMIN_EMAIL, "name": ADMIN_NAME, "password": password})
     login = immich.post("/api/auth/login", {"email": ADMIN_EMAIL, "password": password})
     immich.http.headers["Authorization"] = f"Bearer {login['accessToken']}"
+    return password
 
 
 def create_key(immich: Immich, name: str, permissions: list[str]) -> str:
@@ -534,6 +537,8 @@ def run_suite(library: Library, pytest_args: list[str], state_path: Path, timeou
                 "portraits": library.portraits,
                 "exif_photos": library.exif_photos,
                 "owner_id": library.owner_id,
+                "admin_email": ADMIN_EMAIL,
+                "admin_password": library.admin_password,
                 "key_permissions": TOOL_KEY_PERMISSIONS,
                 "probe_keys": library.probe_keys,
                 "identities": library.identities,
@@ -621,7 +626,7 @@ def one_run(
 
         wait_until("the database schema", database_ready, args.start_timeout)
         wait_until("the machine-learning service to answer ping", lambda: ml_ready(ml_url), args.start_timeout)
-        create_admin(immich)
+        admin_password = create_admin(immich)
         config = prepare_config(cast("dict[str, Any]", immich.get("/api/admin/config")), min_faces)
         immich.put("/api/admin/config", config)
         version = cast("dict[str, Any]", immich.get("/api/server/version"))
@@ -631,6 +636,7 @@ def one_run(
         library = Library(
             spec, min_faces, immich_url, database_url, ml_url, create_key(immich, "tier2-tool", TOOL_KEY_PERMISSIONS)
         )
+        library.admin_password = admin_password
         library.owner_id = str(immich.get("/api/users/me")["id"])
         library.probe_keys = create_probe_keys(immich)
         library.exif_photos = {

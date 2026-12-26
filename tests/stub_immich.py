@@ -411,6 +411,15 @@ class StepSource(HeldSource):
 
 
 @dataclass
+class StubAccount:
+    """A user who signs in with an email and a password."""
+
+    password: str
+    name: str
+    admin: bool = True
+
+
+@dataclass
 class StubImmich:
     """In-memory Immich state behind an httpx transport."""
 
@@ -480,6 +489,13 @@ class StubImmich:
     reads_fail: str | None = None
     # Hold each edit write's thumbnail job, so the edited images keep their old drawing until `redraw`.
     hold_redraw: bool = False
+    accounts: dict[str, StubAccount] = field(default_factory=dict[str, StubAccount])
+    """The users who can sign in, by email."""
+    password_login: bool = True
+    """Whether Immich accepts a password at all."""
+    issued_tokens: list[str] = field(default_factory=list[str])
+    """The token of each session a sign-in opened."""
+    open_sessions: set[str] = field(default_factory=set[str])
     lock: threading.Lock = field(default_factory=threading.Lock)
     requests: list[httpx.Request] = field(default_factory=list[httpx.Request])
 
@@ -526,6 +542,8 @@ class StubImmich:
         self.requests.append(request)
         if self.unreachable:
             raise httpx.ConnectError("stub is unreachable", request=request)
+        if request.url.path.startswith("/api/auth/"):
+            return self._auth_route(request)
         record = self.keys.get(request.headers.get("x-api-key", ""))
         if record is None:
             return _error(401, "Invalid API key")
@@ -578,6 +596,32 @@ class StubImmich:
         if self.fail_put_answer is not None:
             return _error(self.fail_put_answer, "Internal server error")
         return response
+
+    def _auth_route(self, request: httpx.Request) -> httpx.Response:
+        """Signing in and out, which take no API key."""
+        if request.url.path in self.fail_routes:
+            return _error(self.fail_status, "Internal server error")
+        route = (request.method, request.url.path)
+        with self.lock:
+            if route == ("POST", "/api/auth/login"):
+                if not self.password_login:
+                    return _error(401, "Password login has been disabled")
+                body = json.loads(request.content)
+                account = self.accounts.get(body["email"])
+                if account is None or account.password != body["password"]:
+                    return _error(401, "Incorrect email or password")
+                token = f"session-token-{len(self.issued_tokens)}"
+                self.issued_tokens.append(token)
+                self.open_sessions.add(token)
+                answer = {"accessToken": token, "userId": STUB_USER_ID, "name": account.name, "isAdmin": account.admin}
+                return httpx.Response(201, json=answer)
+            if route == ("POST", "/api/auth/logout"):
+                token = request.headers.get("authorization", "").removeprefix("Bearer ")
+                if token not in self.open_sessions:
+                    return _error(401, "Invalid user token")
+                self.open_sessions.remove(token)
+                return _ok({"successful": True})
+        return _error(404, f"Cannot {request.method} {request.url.path}")
 
     def _asset_route(self, request: httpx.Request, record: KeyRecord) -> httpx.Response | None:
         """The edit, asset job, and smart search routes, or None for a request that is not one of them."""

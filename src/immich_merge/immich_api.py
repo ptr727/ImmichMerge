@@ -6,7 +6,7 @@ from typing import Any, Protocol
 
 from immich_merge.config import Environment
 from immich_merge.face_settings import SettingsClient
-from immich_merge.immich_client import BulkIdResult, ImageBytes, ImmichError, KeyInfo
+from immich_merge.immich_client import BulkIdResult, ImageBytes, ImmichError, KeyInfo, Login
 
 
 class ImmichApi(SettingsClient, Protocol):
@@ -22,6 +22,14 @@ class ImmichApi(SettingsClient, Protocol):
 
     def my_user(self) -> dict[str, Any]:
         """Return the user that owns the API key."""
+        ...
+
+    def login(self, email: str, password: str) -> Login:
+        """Open an Immich session with a user's email and password."""
+        ...
+
+    def logout(self, token: str) -> None:
+        """End an Immich session."""
         ...
 
     def api_key_info(self) -> KeyInfo:

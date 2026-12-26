@@ -52,6 +52,8 @@ KEY_ROUTES = frozenset(
 The status and the face settings, their changes included, show the configured key or its user's preferences.
 The active run is answered whoever started it.
 """
+SESSION_ROUTES = frozenset({"GET /api/session", "POST /api/session", "POST /api/session/end"})
+"""The routes that sign a user in and out, which run before there is one."""
 
 
 def contract(node: Any) -> Any:
@@ -127,7 +129,7 @@ def test_every_api_and_image_route_takes_the_user_or_is_listed(tmp_path: Path) -
         calls = [] if dependant is None else [each.call for each in dependant.dependencies]
         if path.startswith(("/api/", "/img/")) and current_user not in calls:
             without.update(f"{method} {path}" for method in route.methods or ())
-    assert without == SERVER_ROUTES | KEY_ROUTES
+    assert without == SERVER_ROUTES | KEY_ROUTES | SESSION_ROUTES
 
 
 @pytest.mark.parametrize(
