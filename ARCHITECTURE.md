@@ -631,7 +631,9 @@ The coupling to Immich is kept small and in two files, so a new Immich version i
    Nothing else knows a table, column, or route name.
 4. **The REST surface is:**
    - server version, current user, and key permissions (`GET /api-keys/me`),
+   - `POST /auth/login` and `POST /auth/logout`, for the optional sign-in,
    - `POST /people/merge`,
+   - `POST /people`, `PATCH /people/{id}`, and `DELETE /people/{id}`,
    - `PUT /faces/{personId}` to put a loose face on a person,
    - asset images (`GET /assets/{id}/thumbnail` with `size` and `edited`, and `GET /assets/{id}/original` where `fullsize` redirects to it),
    - `GET /admin/config`, `PUT /admin/config`, `GET /admin/config/defaults`, and `GET /admin/config/fields`,

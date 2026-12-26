@@ -282,6 +282,13 @@ def test_a_body_that_does_not_fit_is_refused_without_repeating_it(
     assert stub.requests == []
 
 
+@pytest.mark.parametrize("change", [{"email": "admin"}, {"password": ""}])
+def test_credentials_immich_calls_malformed_are_a_422(client: TestClient, change: dict[str, str]) -> None:
+    answer = sign_in(client, {**ADMIN, **change})
+    assert answer.status_code == 422
+    assert answer.json() == {"detail": "Signing in takes an email address and a password"}
+
+
 def test_no_answer_or_log_holds_the_password_or_a_token(
     client: TestClient, stub: StubImmich, caplog: pytest.LogCaptureFixture
 ) -> None:

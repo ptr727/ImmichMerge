@@ -36,7 +36,7 @@ function SignInForm({ onSignedIn }: { onSignedIn: (session: Session) => void }) 
       <p className="text-sm text-muted">Sign in with an Immich admin account.</p>
       <label className="flex flex-col gap-1 text-sm font-medium">
         Email
-        <input type="email" autoComplete="username" required autoFocus className={field} value={email} onChange={(event) => setEmail(event.target.value)} />
+        <input type="text" inputMode="email" autoCapitalize="none" autoComplete="username" required autoFocus className={field} value={email} onChange={(event) => setEmail(event.target.value)} />
       </label>
       <label className="flex flex-col gap-1 text-sm font-medium">
         Password

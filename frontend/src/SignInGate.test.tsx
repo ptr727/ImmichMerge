@@ -90,6 +90,7 @@ describe("sign-in", () => {
     show();
     const field = await screen.findByLabelText("Email");
     expect(field.getAttribute("autocomplete")).toBe("username");
+    expect(field.getAttribute("type")).toBe("text");
     expect(screen.getByLabelText("Password").getAttribute("autocomplete")).toBe("current-password");
     expect(pages()).toBeNull();
     expect(server.requests).toEqual(["GET /api/session"]);

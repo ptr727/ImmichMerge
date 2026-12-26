@@ -607,6 +607,8 @@ class StubImmich:
                 if not self.password_login:
                     return _error(401, "Password login has been disabled")
                 body = json.loads(request.content)
+                if "@" not in body["email"] or not body["password"]:
+                    return _error(400, "Validation failed")
                 account = self.accounts.get(body["email"])
                 if account is None or account.password != body["password"]:
                     return _error(401, "Incorrect email or password")

@@ -33,6 +33,7 @@ SESSION_PATHS = ("/api/session", "/api/session/end")
 """The routes that answer without a sign-in."""
 PROTECTED_PREFIXES = ("/api/", "/img/")
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
+UNFIT = "Signing in takes an email address and a password"
 
 
 def _digest(secret: str) -> str:
@@ -93,7 +94,7 @@ def _credentials(body: object) -> Credentials:
         credentials.email.encode()
         credentials.password.get_secret_value().encode()
     except ValidationError, UnicodeEncodeError:
-        raise HTTPException(status_code=422, detail="Signing in takes an email and a password") from None
+        raise HTTPException(status_code=422, detail=UNFIT) from None
     return credentials
 
 
@@ -172,6 +173,8 @@ class SignIn:
             except ImmichError as error:
                 logger.warning("Ending the Immich session of a sign-in failed: %s", error)
         except ImmichError as error:
+            if error.status == 400:
+                raise HTTPException(status_code=422, detail=UNFIT) from error
             raise HTTPException(status_code=401 if error.status == 401 else 502, detail=str(error)) from error
         finally:
             client.close()
