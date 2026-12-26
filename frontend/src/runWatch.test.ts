@@ -1,7 +1,7 @@
 import { act, cleanup, render, renderHook } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { noteEnded, readNow, RUN_ACTIVE_POLL_MS, RUN_IDLE_POLL_MS, useRunWatch, type RunWatch } from "./runWatch";
+import { noteDetectionEnded, noteEnded, readNow, RUN_ACTIVE_POLL_MS, RUN_IDLE_POLL_MS, useRunWatch, type RunWatch } from "./runWatch";
 import type { ActiveRun } from "./types";
 
 const running = (id = "7") => ({ run_id: id, kind: "merge", state: "running" }) as unknown as ActiveRun;
@@ -205,6 +205,30 @@ describe("the run watch", () => {
     expect(reads).toHaveLength(2);
     await last().answer(200, running());
     await expect(fresh).resolves.toEqual(running());
+    expect(result.current.run?.run_id).toBe("7");
+  });
+
+  it("lets go of a face detection request this tab saw answered, and asks again after a read already on its way", async () => {
+    const held = { run_id: null, kind: "detection", state: "running", work: "face detection request" } as unknown as ActiveRun;
+    const { result } = watch();
+    await last().answer(200, held);
+    expect(result.current.run?.kind).toBe("detection");
+    act(noteDetectionEnded);
+    expect(result.current.run).toBeNull();
+    expect(reads).toHaveLength(2);
+
+    act(noteDetectionEnded);
+    await last().answer(200, held);
+    await wait(0);
+    expect(reads).toHaveLength(3);
+    await last().answer(404);
+    expect(result.current.run).toBeNull();
+  });
+
+  it("keeps naming a run that started after this tab's face detection request ended", async () => {
+    const { result } = watch();
+    await last().answer(200, running());
+    act(noteDetectionEnded);
     expect(result.current.run?.run_id).toBe("7");
   });
 

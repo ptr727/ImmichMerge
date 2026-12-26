@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { messageOf, readCurrentRun } from "./api";
+import { isHeldRun } from "./merge";
 import type { ActiveRun } from "./types";
 
 export const RUN_IDLE_POLL_MS = 3000;
@@ -68,6 +69,16 @@ export function noteEnded(runId: string): void {
   if (listeners.size === 0 || ended.has(runId)) return;
   ended.add(runId);
   if (snapshot.run?.run_id === runId) publish(null, null);
+  recheck();
+}
+
+export function noteDetectionEnded(): void {
+  if (listeners.size === 0) return;
+  if (snapshot.run !== null && isHeldRun(snapshot.run)) publish(null, null);
+  recheck();
+}
+
+function recheck(): void {
   if (reading !== null) again = true;
   else if (!hidden()) poll();
 }
