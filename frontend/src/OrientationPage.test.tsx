@@ -63,6 +63,7 @@ function serve(queue: Suspect[]): Server {
       if (init?.method === "POST") {
         const body = JSON.parse(String(init.body)) as { asset_ids: string[]; answer?: "upright" | "unclear" };
         server.posts.push({ url: parsed.pathname, body });
+        if (parsed.pathname.endsWith("/stop")) return answer(server.run);
         if (parsed.pathname === "/api/orientation/unpair") {
           const changed = body.asset_ids.filter((id) => server.queue.some((item) => item.asset_id === id && item.pair_asset_id !== null));
           server.queue = server.queue.map((item) => (changed.includes(item.asset_id) ? { ...item, pair_asset_id: null, status: "pending" } : item));
@@ -1493,6 +1494,34 @@ describe("a run started elsewhere while the Orientation page is open", () => {
     expect(note()).toBeNull();
     // The actions come back with the run's own end, before the slot is read again.
     expect(within(card(3)).getByRole<HTMLButtonElement>("button", { name: "Undo fix" }).disabled).toBe(false);
+  });
+
+  it("lets go of its own run when the answer to its stop says it has ended", async () => {
+    const { server } = await open();
+    server.run = turning;
+    await comeBack();
+    fireEvent.click(await screen.findByRole("button", { name: "Show progress" }));
+    server.run = { ...turning, state: "done", outcome: "completed", done: 1, items: [{ ...turning.items[0], outcome: "verified", change_id: 6 }] };
+    fireEvent.click(button("Stop after this photo"));
+    await waitFor(() => expect(screen.getByTestId("orientation-run").dataset.state).toBe("done"));
+    expect(note()).toBeNull();
+    expect(within(card(3)).getByRole<HTMLButtonElement>("button", { name: "Undo fix" }).disabled).toBe(false);
+  });
+
+  it("gives the focus to the grid when a run disabled the button that opened a confirmation, and otherwise leaves it", async () => {
+    const { server, view } = await open();
+    button("Refresh").focus();
+    view.rerender(<Harness confirming />);
+    view.rerender(<Harness />);
+    expect(document.activeElement).toBe(button("Refresh"));
+
+    view.rerender(<Harness confirming />);
+    server.run = merge;
+    await comeBack();
+    await waitFor(() => expect(button("Apply 1 accepted").disabled).toBe(true));
+    act(() => (document.activeElement as HTMLElement).blur());
+    view.rerender(<Harness />);
+    expect(document.activeElement).toBe(card(1));
   });
 
   it("names no run behind the page's own confirmation, whose run may be the one it sees", async () => {
