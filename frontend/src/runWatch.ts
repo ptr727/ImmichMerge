@@ -23,8 +23,10 @@ const hidden = () => document.visibilityState === "hidden";
 const ignore = () => undefined;
 const poll = () => void readNow().catch(ignore);
 
+const sameRun = (a: ActiveRun | null, b: ActiveRun | null): boolean => a?.run_id === b?.run_id && a?.started_at === b?.started_at;
+
 function publish(run: ActiveRun | null, error: string | null): void {
-  if (error === snapshot.error && JSON.stringify(run) === JSON.stringify(snapshot.run)) return;
+  if (error === snapshot.error && sameRun(run, snapshot.run)) return;
   snapshot = run === null && error === null ? FREE : { run, error };
   listeners.forEach((listener) => listener());
 }
