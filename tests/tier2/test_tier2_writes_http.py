@@ -48,10 +48,20 @@ def every(tool: httpx.Client, path: str, key: str, **params: Any) -> list[dict[s
 
 
 def check_own_plan(tool: httpx.Client) -> None:
-    """The replay plan of the library's own export: every photo and face is found, and nothing is asked for."""
+    """The replay plan of the library's own export: every photo and face is found, and nothing is asked for.
+
+    A named or assembled person with no faces is the one thing listed, as none of its faces can be found.
+    """
     document = call(tool, "GET", "/api/export")
     plan = call(tool, "POST", "/api/replay/plan", json={"export": document})
-    assert (plan["requests"], plan["waiting"], plan["unmatched"]) == ([], 0, []), plan
+    held = {face["person_id"] for face in document["faces"]}
+    faceless = [
+        [person["person_id"]]
+        for person in document["people"]
+        if (person["name"] or person["assembled"]) and person["person_id"] not in held
+    ]
+    expected = [{"kind": "person", "reason": "no_matched_face", "ids": sorted(faceless)}] if faceless else []
+    assert (plan["requests"], plan["waiting"], plan["unmatched"]) == ([], 0, expected), plan
     assert plan["matched"]["photos"] == len(document["photos"])
     assert plan["matched"]["faces"] == len(document["faces"])
 

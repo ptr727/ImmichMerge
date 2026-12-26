@@ -478,8 +478,16 @@ describe("anchorUpdateText", () => {
 
   it("words each way the update did not land", () => {
     expect(anchorUpdateText(update("Ada Example", true, "failed"))).toBe("Naming and hiding the anchor failed, so it was not changed.");
-    expect(anchorUpdateText(update("Ada Example", false, "unverified"))).toContain("Naming the anchor was sent, but it may or may not have been applied");
     expect(anchorUpdateText(update(null, true, "not_attempted"))).toBe("The anchor was not named or hidden, the run ended before it.");
+  });
+
+  it("calls an update that was sent and not fully confirmed just that", () => {
+    const text = "The update of the anchor was sent, but not all of it could be confirmed. Look at the anchor in Immich.";
+    const both = { name: "Ada Example", hide: true };
+    const oneOfTwo = run({ anchor_update: { ...both, status: "unverified", sent: { hide: true } } });
+    const bothUnknown = run({ anchor_update: { ...both, status: "unverified", sent: both } });
+    const interrupted = run({ anchor_update: { ...both, status: "unverified", sent: both }, outcome: "interrupted", failed: [], in_flight: [{ id: "anchor", kind: "anchor" }] });
+    expect([oneOfTwo, bothUnknown, interrupted].map(anchorUpdateText)).toEqual([text, text, text]);
   });
 
   it("says a pending update is still to come while the run goes, and unknown once it was interrupted", () => {
@@ -559,7 +567,7 @@ describe("a run that only names or hides", () => {
     expect(updateOnlyText(only(null, false, "unchanged", { anchor_update: update }), "Bea")).toBe("Nothing was changed on Bea");
   });
 
-  it("says what was applied where one field of two was", () => {
+  it("calls the change unconfirmed where one field of two was applied", () => {
     const update = { name: "Ada", hide: true, status: "unverified" as const, sent: { hide: true } };
     expect(updateOnlyText(only(null, false, "unverified", { anchor_update: update, outcome: "partial" }), "Bea")).toBe("The change to Bea is not confirmed");
   });

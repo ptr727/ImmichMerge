@@ -2263,8 +2263,8 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
    It is in the muted good or attention color with an icon.
    A run asked for no people and no faces says what its update did instead, such as "Named Ann" or "Could not hide Ann".
    Its banner, its progress line, and its row in the Recent merges list say the same.
-   Its undo dialog, resumed or not, leaves out what only a merge can meet.
-   An undo with nothing to count shows no counts, and a partial one says that something was left as it was.
+   Its undo dialog, resumed or not, leaves out the warning about new ids and the sentence about moved faces.
+   An undo with nothing to count leaves the counts out of its progress line, its journal line, and its Recent merges row.
    Below it are the three lists, each row with a thumbnail, the name or "Loose face", and a plain-word reason or the error.
    Then come the journal id and a Close button.
    A person that has merged away has no record in Immich to read a name or a thumbnail from.
