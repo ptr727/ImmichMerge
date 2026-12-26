@@ -652,7 +652,7 @@ Such an id can still be in Immich, so a missing row does not say that it is gone
 An unnamed person is listed to identify it, and being listed is no answer that its faces are right.
 `assembled` says that you put faces on the person with the tool.
 It is true where a live merge kept the person and its `ended` record shows an item that landed.
-A merge that an undo of it started does not count.
+A merge does not count once an undo of it has started.
 An item its `not_landed` lists did not land, whatever its `why`.
 It is true too where a face that a live move sent is on the person now, unless an undo of that move started.
 A face that is still on the person the move took it from does not count.
@@ -766,7 +766,8 @@ Nothing is asked where the answer is already stored here, either way round for a
 | `photo` | `edits_differ` | This photo's edits are others than the file's, and a turn cannot bring them together |
 | `dismissed_turn` | `edits_differ` | The dismissal was said of other edits than the file's photo wants, or than this photo has |
 | `accepted_turn` | `edits_differ` | The turn was accepted of other edits than the file's photo has |
-| `photo`, `dismissed_turn` | `cannot_turn` | The Orientation tab does not take the photo: it is not admitted, it or its partner shows fixed, or the plan turns its partner |
+| `photo` | `cannot_turn` | The photo cannot be turned: it is not admitted, it or its partner shows fixed, or the plan turns its partner |
+| `dismissed_turn` | `cannot_turn` | The dismissal cannot be asked: the photo or its partner shows fixed, or it is neither queued nor admitted |
 | `photo`, `dismissed_turn` | `dismissed_here` | It is dismissed here, for a photo to be turned, or with another answer |
 | `dismissed_turn` | `conflicting_answers` | Photos of one group were dismissed with different answers |
 | `dismissed_turn` | `answer_unknown` | The file does not say which answer it was |
