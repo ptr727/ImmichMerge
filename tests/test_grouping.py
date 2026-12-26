@@ -749,3 +749,26 @@ def test_a_replacing_run_waits_for_its_predecessor_before_it_links(monkeypatch: 
     wait_for(lambda: grouper.status().state == "done", what="the replacing run")
     assert alive_at_entry == [False]
     assert grouper.wait(5)
+
+
+def test_a_wait_counts_a_finished_run_until_its_thread_has_ended(monkeypatch: pytest.MonkeyPatch) -> None:
+    finished = threading.Event()
+    release = threading.Event()
+    original = Grouper._run  # pyright: ignore[reportPrivateUsage]
+
+    def lingering(self: Grouper, *args: Any) -> None:
+        original(self, *args)
+        finished.set()
+        release.wait(5)
+
+    monkeypatch.setattr(Grouper, "_run", lingering)
+    grouper = Grouper()
+    grouper.start(0.2, "majority", 0, chain)
+    assert finished.wait(5)
+    assert grouper.status().state == "done"
+    assert not grouper.wait(0)
+    release.set()
+    assert grouper.wait(5)
+    grouper.start(0.2, "single", 0, chain)
+    assert len(grouper._threads) == 1  # pyright: ignore[reportPrivateUsage]
+    assert grouper.wait(5)
