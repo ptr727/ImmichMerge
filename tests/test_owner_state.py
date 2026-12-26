@@ -357,7 +357,8 @@ def test_the_startup_sweep_closes_each_owners_changes_under_its_own_run(tmp_path
         assert recorded(user) == [("applied", runs[user.owner_id]), ("ended", merges[user.owner_id])]
 
 
-def test_two_owners_with_the_same_keys_do_not_touch_each_other(tmp_path: Path) -> None:
+def test_two_owners_with_the_same_keys_do_not_touch_each_other(tmp_path: Path, clock: Callable[[str], None]) -> None:
+    clock("01")
     seed(UserState(tmp_path, OWNER_A))
     first = dump(tmp_path, OWNER_A)
     seed(UserState(tmp_path, OWNER_B))
