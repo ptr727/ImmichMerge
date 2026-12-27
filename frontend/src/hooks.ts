@@ -260,16 +260,52 @@ export interface Size {
 
 export function useSize(element: HTMLElement | null): Size {
   const [size, setSize] = useState<Size>({ width: 0, height: 0 });
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (element === null) return;
-    const observer = new ResizeObserver(([entry]) => {
-      const { width, height } = entry.contentRect;
-      setSize((previous) => (previous.width === width && previous.height === height ? previous : { width, height }));
+    const keep = ({ width, height }: Size) => setSize((previous) => (previous.width === width && previous.height === height ? previous : { width, height }));
+    // What the observer reports is drawn one paint late, so the first size is read here.
+    const style = getComputedStyle(element);
+    const side = (value: string) => parseFloat(value) || 0;
+    keep({
+      width: Math.max(0, element.clientWidth - side(style.paddingLeft) - side(style.paddingRight)),
+      height: Math.max(0, element.clientHeight - side(style.paddingTop) - side(style.paddingBottom)),
     });
+    const observer = new ResizeObserver(([entry]) => keep(entry.contentRect));
     observer.observe(element);
     return () => observer.disconnect();
   }, [element]);
   return size;
+}
+
+export function useSteadyBottom(frame: RefObject<HTMLElement | null>, dialog: RefObject<HTMLElement | null>): void {
+  useLayoutEffect(() => {
+    let next = 0;
+    const hold = () => {
+      if (frame.current === null || dialog.current === null) return;
+      const { style } = frame.current;
+      const below = frame.current.getBoundingClientRect().bottom - dialog.current.getBoundingClientRect().bottom;
+      style.alignItems = "flex-end";
+      style.paddingBottom = `${below}px`;
+    };
+    const center = () => {
+      if (frame.current === null) return;
+      const { style } = frame.current;
+      style.alignItems = "";
+      style.paddingBottom = "";
+      cancelAnimationFrame(next);
+      // A tile sheet takes its new height one paint after a resize, so the dialog is held from the frame after that.
+      next = requestAnimationFrame(() => {
+        next = requestAnimationFrame(hold);
+      });
+    };
+    // The content that sizes itself does so after this effect and before the first paint.
+    next = requestAnimationFrame(hold);
+    window.addEventListener("resize", center);
+    return () => {
+      cancelAnimationFrame(next);
+      window.removeEventListener("resize", center);
+    };
+  }, [frame, dialog]);
 }
 
 export function useZoomGestures(frame: HTMLElement | null, onZoom: (pointer: Point, factor: number) => void, onPan: (dx: number, dy: number) => void) {

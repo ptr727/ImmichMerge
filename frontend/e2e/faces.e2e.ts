@@ -174,7 +174,7 @@ test("a move to a new person creates it, and its report links to it", async ({ p
   await expect(page.getByTestId("recent-merges").locator('[data-kind="face_move"]').first()).toContainText("Person New");
 });
 
-test("keeps Cancel from moving sideways when a late status answer makes the move a simulation", async ({ page }) => {
+test("keeps Cancel in place when a late status answer makes the move a simulation", async ({ page }) => {
   const answer = await holdRoute(page, "**/api/status", async (route) => {
     const response = await route.fetch();
     const status = await response.json();
@@ -188,7 +188,27 @@ test("keeps Cancel from moving sideways when a late status answer makes the move
   const before = await cancel.boundingBox();
   answer();
   await expect(page.getByRole("button", { name: "Simulate move" })).toBeEnabled();
-  expect((await cancel.boundingBox())?.x).toBe(before?.x);
+  await expect(page.getByTestId("move-mode")).toContainText("Simulation only.");
+  expect(await cancel.boundingBox()).toEqual(before);
   await cancel.click();
   await expect(page.getByTestId("merge-dialog")).toHaveCount(0);
+});
+
+test("centers the move dialog again when a resize gives its faces another row", async ({ page }) => {
+  await openFaces(page, (await named(1)).id);
+  await page.keyboard.press("ArrowRight");
+  for (let press = 0; press < 4; press += 1) await page.keyboard.press("Shift+ArrowRight");
+  await expect(chosen(page)).toHaveText("5 selected");
+  await page.keyboard.press("m");
+  const dialog = page.getByTestId("merge-dialog");
+  const sheet = dialog.getByTestId("contact-sheet");
+  await expect(sheet).toBeVisible();
+  const oneRow = (await sheet.boundingBox())!.height;
+  await page.setViewportSize({ width: 390, height: 1000 });
+  await expect.poll(async () => (await sheet.boundingBox())!.height).toBeGreaterThan(oneRow);
+  await expect.poll(async () => {
+    const box = (await dialog.boundingBox())!;
+    return Math.abs(box.y - (1000 - box.y - box.height));
+  }).toBeLessThan(1);
+  await page.keyboard.press("Escape");
 });

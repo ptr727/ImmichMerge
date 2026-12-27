@@ -2791,6 +2791,8 @@ An undo reads the journal and Immich as it is now, which leaves these cases.
   Under `prefers-reduced-motion` the spinner is a still icon and the label carries the state.
   A progress bar appears only where the progress is real, such as the merge.
 - **No layout shift:** every image sits in a fixed-ratio box.
+  A dialog opens centered and then holds its bottom edge, so content that arrives later moves up and the buttons stay in place.
+  Resizing the window centers it again.
 - **Accessibility:** visible focus rings, a roving tab index on the grid, and WCAG AA contrast.
   Distance and warnings are never conveyed by color alone, and reduced motion is respected.
 - **Themes:** neutral dark by default for photo review, plus light.
