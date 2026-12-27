@@ -19,6 +19,7 @@ from stub_immich import StubAsset, StubImmich
 from support import user_state
 
 from immich_merge import clip_scan, orientation, postgres_source, state
+from immich_merge.clip_detector import turned_pngs
 from immich_merge.clip_scan import STAGE1_THRESHOLD, ClipEnvironment, ClipScan, ScanHandle
 from immich_merge.fingerprint import edits_fingerprint
 from immich_merge.immich_client import (
@@ -659,7 +660,7 @@ def test_an_asset_that_fails_on_its_own_is_skipped_and_left_for_a_later_scan(lib
 
 
 def test_a_service_refusal_for_one_image_skips_the_asset(library: Library) -> None:
-    library.ml.refused = {library.images.previews[asset_id(5)]}
+    library.ml.refused = {turned_pngs(library.images.previews[asset_id(5)])[0]}
     document = library.run()
     assert document["state"] == "finished"
     assert document["unscored"] >= 1

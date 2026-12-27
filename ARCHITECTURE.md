@@ -3812,7 +3812,7 @@ It sampled 2,000 assets, held out 400, and skipped none.
   A library holds far more upright photos than mis-rotated ones, so stage 2's work is mostly upright candidates.
   At 4.0%, a library of 100,000 photos gives about 4,000 candidates, eight scans at the cap of 500.
   Each candidate is confirmed once per classifier.
-  A new classifier, such as one trained after an Immich upgrade, trains for over an hour and confirms that backlog again.
+  A new classifier, such as one trained after an Immich upgrade, can take over an hour to train and confirms that backlog again.
 - **Stage 2.**
   It was measured over all 400 held-out photos, not only stage 1's candidates, which may be harder.
   It chose the turn that undoes the applied one for 98.5% of them.
@@ -3831,12 +3831,15 @@ It sampled 2,000 assets, held out 400, and skipped none.
   So a scan that trains on 2,000 assets can take over an hour.
   Stage 2 fetches a preview and makes four encodes, about 3.0 seconds a candidate at the same pace.
   So confirming 500 candidates takes about 25 minutes.
+  These times were measured with the turned PNGs at Pillow's default compression level, and the scan saves them at level 1.
+  On 4 generated 1440x2160 JPEGs, one decode and four PNGs take 0.99 seconds of CPU a photo at level 1, against 6.69 at the default.
+  Those JPEGs had noise added, which is hard to compress, so a real photo takes less time than this at the default level.
 - **What it did not measure.**
   It ran one model on one library, so the floors and the threshold may need revisiting for the default models.
   On public photos both defaults scored above the 40% floor (Shipped Classifiers, below), and neither is measured on a library.
   `ViT-B-32__openai` is the default on 3.4.2 and on a migrated 4.0 install that never set a model.
   `ViT-B-16-SigLIP2__webli` is the default on a new 4.0 install.
-  If either scores below the floor, every scan trains and then fails, which takes over an hour on a large library.
+  If either scores below the floor, every scan trains and then fails, which can take over an hour on a large library.
   It compared no stored row against a different model or model-file revision.
   It did not measure how many sampled photos were not upright to begin with.
   It measured turned copies of upright photos, not real mis-rotated ones.
