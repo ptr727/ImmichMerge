@@ -61,6 +61,7 @@ from immich_merge.immich_client import ImmichClient, ImmichError, check_uuid
 from immich_merge.media import CLOCKWISE, decode_rgb
 from immich_merge.orientation import COMPARE_EDGE, gray_square
 from immich_merge.postgres_source import SmartSearchReads
+from immich_merge.rotation_model import normalized_batch
 
 UNGRADED = ("identical", "resized", "rotated")
 """The copies that keep their colors, which is what a graded copy's color difference is set against."""
@@ -81,8 +82,6 @@ MODEL_SUFFIXES = (".xml", ".onnx")
 SSCD_EDGE = 288
 DINO_RESIZE = 256
 DINO_CROP = 224
-MEAN = (0.485, 0.456, 0.406)
-STD = (0.229, 0.224, 0.225)
 
 Array = NDArray[np.float32]
 Infer = Callable[[Array], NDArray[np.floating]]
@@ -198,13 +197,6 @@ def hash_similarity(first: NDArray[np.bool_], second: NDArray[np.bool_]) -> floa
 
 def turned(image: Image.Image) -> list[Image.Image]:
     return [image, *(image.transpose(CLOCKWISE[degrees]) for degrees in (90, 180, 270))]
-
-
-def normalized_batch(image: Image.Image, mean: Sequence[float] = MEAN, std: Sequence[float] = STD) -> Array:
-    """The picture as a batch of one in channel, row, and column order, normalized for each channel."""
-    pixels = np.asarray(image, dtype=np.float32) / 255.0
-    pixels = (pixels - np.array(mean, dtype=np.float32)) / np.array(std, dtype=np.float32)
-    return pixels.transpose(2, 0, 1)[np.newaxis].astype(np.float32)
 
 
 def preprocess_sscd(image: Image.Image) -> Array:

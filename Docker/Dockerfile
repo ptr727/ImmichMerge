@@ -39,7 +39,7 @@ ARG LABEL_VERSION=0.0.0-dev
 LABEL org.opencontainers.image.title="ImmichMerge" \
       org.opencontainers.image.description="Find and merge similar people in Immich using face-embedding distance." \
       org.opencontainers.image.source="https://github.com/ptr727/ImmichMerge" \
-      org.opencontainers.image.licenses="MIT AND Apache-2.0" \
+      org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.version="${LABEL_VERSION}"
 
 # The user needs no home directory because the app writes only to /config, /cache, and /tmp.

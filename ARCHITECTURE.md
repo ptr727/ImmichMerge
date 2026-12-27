@@ -198,7 +198,8 @@ Ideas worth borrowing are the audit log and backup discipline of Face Workbench,
 - **Every published image is for amd64 and arm64.**
   That includes develop images and their `X.Y.Z-g<sha>` prerelease tags. A smoke-test image is amd64 only.
   The shared build workflow chooses the platforms.
-  The build stages are a Node frontend stage and a Python builder stage on the build platform, then a slim final stage.
+  The build stages are a Node frontend stage on the build platform, a Python builder stage, and a `rotation-model` stage for the model files.
+  A slim final stage takes from all three.
 - **The Dockerfile sets the toolchain versions.**
   Dependabot's Docker updates rewrite only the Dockerfile, so its uv version, Python image, and Node major are the ones that count.
   `frontend/e2e/run.sh` repeats the uv version and the Python image, and the frontend test workflow repeats the Node major.
@@ -3956,7 +3957,7 @@ The `rotation_model` module runs it, and no scan and no route calls that module.
   The turn needed is the one that undoes it.
   The confidence is the probability of the turn minus that of upright, and a turn of 0 has none.
 - **A proposal** is a turn whose confidence is above 0.357, which was chosen on public photos ([DOMAIN.md](./DOMAIN.md#a-test-before-replacing-local-training)).
-- **A record of a decision** names this detector as `rotation`, with the model `rightwayup-fast-int8`, the revision, and the threshold.
+- **The detector's name** is what `detector()` returns: `rotation`, the model `rightwayup-fast-int8`, the revision, and the threshold.
 - **One caller at a time** uses the network, behind a lock.
   OpenCV runs on one thread in the app, which `duplicate_engines` sets for the process.
 - **A failure** raises and gives no turn.

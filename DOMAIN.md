@@ -460,6 +460,12 @@ They are the right turn from four looks with no first stage, and the candidate s
   A look at 96 such photos, picked before any were left out, found many recorded turns that seem wrong, so every method is understated.
 - The timings that compare the models are rough and from one amd64 server.
   On arm64, only RightWayUp Fast was timed, on synthetic pictures.
+- **The 8-bit RightWayUp Fast answers vary a little from one run environment to another.**
+  58 photos were answered again and compared with the stored answers of an earlier run.
+  A photo's largest difference in a probability had a median of 4e-5 and was at most 0.06, and one photo got another turn.
+  Turning off OpenCV's AVX-512, AVX2, and FMA3 code also changed the answers.
+  The cause was not proven.
+  So a photo near the threshold can be proposed on one machine and not on another.
 
 The architecture document's [CLIP Detector][architecture-clip] and [Shipped Classifiers][architecture-shipped] hold the full method and results.
 

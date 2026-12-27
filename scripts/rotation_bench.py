@@ -37,7 +37,7 @@ from pathlib import Path
 import httpx
 import numpy as np
 from clip_spike import load_classifier, percent, write_report
-from duplicate_bench import MEAN, STD, Array, Infer, compile_openvino, normalized_batch, turned
+from duplicate_bench import Array, Infer, compile_openvino, turned
 from numpy.typing import NDArray
 from PIL import Image
 from tier2_corpus import cache_dir, replace_file, sha256_of
@@ -60,12 +60,14 @@ from immich_merge.clip_scan import STAGE1_THRESHOLD, AssetSkippedError, ScanEnde
 from immich_merge.media import decode_rgb
 from immich_merge.rotation_model import (
     FILL,
+    MEAN,
     NEEDED_FROM_APPLIED,
     ROUNDING,
+    STD,
     RotationModelError,
     applied_probabilities,
     letterbox,
-    model_input,
+    normalized_batch,
 )
 
 Answers = NDArray[np.float64]
@@ -127,8 +129,6 @@ KINDS = {
 
 def prepare(image: Image.Image, kind: ModelKind) -> Array:
     """The picture as the model takes it, a batch of one in channel, row, and column order."""
-    if kind.answer == "degrees":
-        return model_input(image, kind.size)
     if kind.fit == "letterbox":
         square = letterbox(image, kind.size, kind.fill)
     else:

@@ -4,9 +4,9 @@ A turn is the clockwise quarter turn, 0, 90, 180, or 270 degrees, that makes the
 """
 
 import threading
+from collections.abc import Sequence
 from pathlib import Path
-from types import MappingProxyType
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import cv2
 import numpy as np
@@ -32,7 +32,6 @@ NEEDED_FROM_APPLIED = [0, 3, 2, 1]
 """The model names the turn a picture was given, and the turn it needs is the rest of the circle."""
 ROUNDING = 0.02
 """How far from 1 the probabilities may sum, since a quantized model rounds each one."""
-DETECTOR = MappingProxyType({"name": "rotation", "model": MODEL_NAME, "revision": REVISION, "threshold": THRESHOLD})
 
 
 class RotationModelError(Exception):
@@ -44,6 +43,11 @@ class Judgment(NamedTuple):
 
     turn: int
     confidence: float | None
+
+
+def detector() -> dict[str, Any]:
+    """What a proposal and an opinion of this model name as their detector."""
+    return {"name": "rotation", "model": MODEL_NAME, "revision": REVISION, "threshold": THRESHOLD}
 
 
 def is_proposal(judgment: Judgment) -> bool:
@@ -59,11 +63,16 @@ def letterbox(image: Image.Image, size: int, fill: tuple[int, int, int] = FILL) 
     return square
 
 
-def model_input(image: Image.Image, size: int = INPUT_SIZE) -> Array:
-    """The picture as the model takes it, a batch of one in channel, row, and column order."""
-    pixels = np.asarray(letterbox(image, size), dtype=np.float32) / 255.0
-    pixels = (pixels - np.array(MEAN, dtype=np.float32)) / np.array(STD, dtype=np.float32)
+def normalized_batch(image: Image.Image, mean: Sequence[float] = MEAN, std: Sequence[float] = STD) -> Array:
+    """The picture as a batch of one in channel, row, and column order, normalized for each channel."""
+    pixels = np.asarray(image, dtype=np.float32) / 255.0
+    pixels = (pixels - np.array(mean, dtype=np.float32)) / np.array(std, dtype=np.float32)
     return np.asarray(pixels.transpose(2, 0, 1)[np.newaxis], dtype=np.float32)
+
+
+def model_input(image: Image.Image) -> Array:
+    """The picture as the model takes it."""
+    return normalized_batch(letterbox(image, INPUT_SIZE))
 
 
 def applied_probabilities(output: NDArray[np.floating]) -> NDArray[np.float64]:

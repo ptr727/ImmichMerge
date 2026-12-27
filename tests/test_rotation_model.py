@@ -1,6 +1,7 @@
 """The rotation model's input, answer, and failures, with a stub network since no model file is in the tree."""
 
 import io
+import json
 import threading
 from pathlib import Path
 
@@ -167,10 +168,17 @@ def test_the_network_answers_one_caller_at_a_time(load) -> None:
     assert second_in.is_set()
 
 
-def test_the_detector_names_the_model_and_the_threshold() -> None:
-    assert dict(rm.DETECTOR) == {
+def test_the_padding_and_normalization_are_the_ones_the_model_card_names() -> None:
+    assert rm.FILL == (124, 116, 104)
+    assert rm.MEAN == (0.485, 0.456, 0.406)
+    assert rm.STD == (0.229, 0.224, 0.225)
+
+
+def test_the_detector_is_stored_as_json_and_names_the_model_and_the_threshold() -> None:
+    assert json.loads(json.dumps(rm.detector())) == {
         "name": "rotation",
         "model": "rightwayup-fast-int8",
         "revision": rm.REVISION,
         "threshold": 0.357,
     }
+    assert rm.detector() is not rm.detector()
