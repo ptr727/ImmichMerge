@@ -404,7 +404,7 @@ def _page_step(
     if required:
         parts.append(f"Setup items need attention: {', '.join(required)}.")
     if optional:
-        parts.append(f"Optional items are off: {', '.join(optional)}.")
+        parts.append(f"Limited without: {', '.join(optional)}.")
     detail = " ".join(parts) or "No setup item it needs has failed."
     return _step(step, title, "attention" if required else "ready", detail, work, link)
 

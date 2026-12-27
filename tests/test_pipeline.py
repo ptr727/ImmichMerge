@@ -147,7 +147,7 @@ def test_a_missing_permission_fails_only_the_steps_that_use_it(tmp_path: Path) -
     assert steps(document)["setup"]["state"] == "ready"
     assert steps(document)["setup"]["detail"] == "1 optional item is off."
     assert steps(document)["orientation"]["state"] == "ready"
-    assert steps(document)["orientation"]["detail"] == "Optional items are off: Permission to detect faces again."
+    assert steps(document)["orientation"]["detail"] == "Limited without: Permission to detect faces again."
     assert steps(document)["people"]["state"] == "ready"
 
 
@@ -545,13 +545,12 @@ def test_a_missing_key_and_an_unreachable_immich_say_what_to_set(tmp_path: Path)
         (
             {"face.update"},
             "ready",
-            "Optional items are off: Permission to merge loose faces, Permissions to undo a merge.",
+            "Limited without: Permission to merge loose faces, Permissions to undo a merge.",
         ),
         (
             {"person.merge", "person.create"},
             "attention",
-            "Setup items need attention: Permission to merge people."
-            " Optional items are off: Permissions to undo a merge.",
+            "Setup items need attention: Permission to merge people. Limited without: Permissions to undo a merge.",
         ),
         ({"userPreference.update"}, "ready", "No setup item it needs has failed."),
     ],

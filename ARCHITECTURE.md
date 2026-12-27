@@ -4515,7 +4515,7 @@ Each item has a state of `pass`, `fail`, `unknown` (it could not be read), or `l
 A failed item that some step requires is a required one, and any other failed item is optional.
 The setup step counts the two apart.
 The orientation and people steps need attention only while a failed item names them in `required_by`.
-A failed item such a step only uses is named as optional in its sentence, and leaves the step ready.
+A failed item such a step only uses leaves the step ready, and its sentence names it after `Limited without:`.
 The Status page's Setup card lists every item, and the setup step lists only the failed and unread ones.
 One component, `SetupList.tsx`, draws both from this document, and marks an optional item Optional rather than Fail.
 Each permission item names in `missing` the permissions the key lacks, and every other item's list is empty.

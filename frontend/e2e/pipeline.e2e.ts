@@ -29,7 +29,7 @@ test("lands on the pipeline, with six steps and the setup items", async ({ page 
   await expect(step(page, "setup")).toContainText("Ready");
   await expect(step(page, "setup")).toContainText("1 optional item is off.");
   await expect(step(page, "orientation")).toContainText("Ready");
-  await expect(step(page, "orientation")).toContainText("Optional items are off: Permission to detect faces again.");
+  await expect(step(page, "orientation")).toContainText("Limited without: Permission to detect faces again.");
   await expect(step(page, "people")).toContainText("Ready");
   await expect(step(page, "people").getByTestId("step-work")).toContainText("with no name");
   await expect(step(page, "orientation").getByTestId("step-work")).toContainText("queued photo");
