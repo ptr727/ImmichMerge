@@ -458,6 +458,17 @@ Scan now runs one at once, also while the schedule is off.
   It also shows Immich's remedy, which is running smart search again on all assets.
   It keeps showing them until the app restarts or a new scan starts.
   A scan that fails on a model mismatch shows that remedy in its error too.
+- **Rotation model.**
+  On trial as a second detector, to be compared with the CLIP one.
+  A ready-made model in the image looks at each photo's thumbnail, without the admin key, smart search, or machine learning.
+  Start rotation scan and Stop rotation scan run it by hand, and no automatic scan runs it.
+  It looks first at the photos already queued, then at the rest of your unedited photos in a fixed random order.
+  A turn it is confident of joins the queue.
+  Where it disagrees with a card's proposed turn, the card marks its turn as "Model says".
+  It pauses while 300 of its proposals wait for an answer, so answer some and start it again.
+  Run the CLIP scan before you answer, so that both opinions are stored with your answers.
+  On an arm64 processor it takes about 112 ms to decode and judge a photo on one thread.
+  That is about 3.1 hours for 100,000 photos, not counting the time to read them.
 - **Imported proposals.**
   Proposals imported by an earlier version stay in the grid under the Imported filter.
   Like the rows of every other source, they leave the default Pending view once you apply or dismiss them.
@@ -474,7 +485,7 @@ Keeping a photo as is, or dismissing it as **Can't tell**, hides its suspect, an
 
 Pick the upright option on a card with the keys 2, 3, and 4 for a turn of 90, 180, and 270 degrees.
 Key 1 picks the current picture.
-A second mark, "CLIP says", shows where the CLIP detector would turn the photo another way than the proposed turn.
+A second mark, "CLIP says" or "Model says", shows where the CLIP detector or the rotation model would turn the photo another way than the proposed turn.
 Accept then acts on the pick.
 With the current picture picked, Keep as is dismisses the suspect at once, and D does the same.
 Both say that the photo is already the right way up, and [The Decision Record][decision-record] keeps that answer.

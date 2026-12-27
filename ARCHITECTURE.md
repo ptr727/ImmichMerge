@@ -328,9 +328,11 @@ One container, one process.
 | `orientation_runs` | planned | The face phase's detection request (section 14) |
 | `clip_detector` | exists | The CLIP detector's numpy core (section 14): the classifier and its training, the angle choice, and the image turning |
 | `rotation_model` | exists | The ready-made rotation model: its input, its answer, and the confidence a turn is proposed above (section 14, Rotation Model) |
-| `clip_scan` | exists | The CLIP scan (section 14): the model and reference checks, training, the two stages, and its background thread, stop flag, and state document |
+| `rotation_scan` | exists | The rotation model's scan (section 14, Rotation Model): its order, its pause, and what it stores |
+| `background_scan` | exists | The lifecycle the CLIP scan and the rotation scan share. It holds one background thread at a time, its stop flag, its run mark, and its state document. It also says how a failure ends the scan |
+| `clip_scan` | exists | The CLIP scan (section 14): the model and reference checks, training, and the two stages |
 | `orientation_schedule` | exists | The scheduled suspect scans: the background thread, the busy check, each tick's steps, and the search watermark (section 14) |
-| `orientation_api` | exists | The `/api/orientation` router, which `api` includes. It holds the suspect, unpair, apply, undo, change, schedule, and CLIP routes (section 14) |
+| `orientation_api` | exists | The `/api/orientation` router, which `api` includes. It holds the suspect, unpair, apply, undo, change, schedule, CLIP, and rotation scan routes (section 14) |
 
 The synthetic corpus generator and its photo renderer are test code, in `tests/synthetic.py` and `tests/synthetic_images.py`.
 They sit outside the package, so the image never holds them.
@@ -406,6 +408,7 @@ It rebuilds `dismissals`, `confirmations`, and the tables of sections 14 and 15 
 It adds the `key_owners` table and an index on `decisions` by owner.
 Every row made before it keeps its values and takes an empty owner.
 Migration 16 adds the Orientation tab's `turn_opinions` table (section 14, State and Routes).
+Migration 17 adds `rotation_marks`, the rotation scan's mark (section 14, Rotation Model).
 
 | Table | Columns |
 | --- | --- |
@@ -648,6 +651,9 @@ It holds the names of people beside where their faces are, so it is private.
 | `accepted_turns` | `{asset_id, turn, edits_fingerprint}` for every accepted turn not yet applied |
 | `duplicates` | `{first, second, answer}` for every answered pair |
 | `decisions` | Every row that `GET /api/decisions` answers, over all its pages |
+
+`rotation_mark` is `{revision, position}`, how far the rotation scan has got (section 14, Rotation Model).
+It is null before that scan has judged a photo of the rest.
 
 The lists but `decisions` are the current state, and `decisions` is the record.
 The stored answers are read before the record.
@@ -3372,7 +3378,7 @@ Such a change may land after the source read the asset's edits, so a proposal ne
 A source adding an asset already `pending` fills in a proposed turn and its confidence only where the row has none.
 With them it sets its own source on the row, so a row's confidence always comes from the row's source.
 So the grid's sort within a source compares confidences of one scale.
-With a turn from the CLIP scan the row also stores the fingerprint of the edits it was computed against.
+With a turn from the CLIP scan or the rotation scan the row also stores the fingerprint of the edits it was computed against.
 Bulk accept checks it (Review below).
 The scan reads those edits before it fetches the picture it judges, so an edit made after that read leaves the fingerprint behind.
 Immich redraws an edited preview a moment after the edit, so a picture fetched in that moment can still be the older one.
@@ -3691,7 +3697,7 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
 
 `turn_opinions` in `state.db` holds what each picture detector last said of a photo, beside the queue, whose row keeps only the first proposal.
 So the detector can be compared with the user's answer, which the decision record stores with it (section 5, Decision Record).
-The CLIP detector is named `clip`.
+The CLIP detector is named `clip`, and the rotation model `rotation`.
 
 - An opinion is the turn that makes the photo upright, 0 where the detector says it already is, and a confidence, null for 0.
 - It holds the fingerprint of the edits it was judged against, and it is current only while the photo's edits have that fingerprint.
@@ -3707,6 +3713,8 @@ The CLIP detector is named `clip`.
   A photo the current classifier already checked gets none either, since stage 2 never judges it again to correct a stale "upright".
   A stored embedding older than the photo's current look can still give a wrong "upright" to a photo that classifier has not checked.
   It can replace an earlier classifier's opinion, and the stored `stage` tells it apart.
+- The rotation scan writes one for every photo it judges, upright and below the threshold included (Rotation Model below).
+  A turn it did not propose is listed on no card, so it counts there as no other turn, and a decision still records it.
 - A retrain deletes the old classifier's checks and leaves its opinions, each naming that classifier, until the photo is judged again.
 - The migration that added the table took in each owner's newest check of each photo, as judged against no edits.
   Its `detector` lacks the stage 1 threshold.
@@ -3946,7 +3954,7 @@ The same 298 photos were encoded with each on a CPU, and the unturned encodes co
 
 The image holds RightWayUp Fast, a ready-made model that reads a picture and says which quarter turn makes it upright.
 The maintainer decided on 2026-12-27, on #227, to try it as a second detector beside the CLIP one.
-The `rotation_model` module runs it, and no scan and no route calls that module.
+The `rotation_model` module runs it, and the `rotation_scan` module is its one caller in the app.
 
 - **The file.**
   The `rotation-model` stage of `Docker/Dockerfile` takes `fast-s224-int8.onnx`, `LICENSE`, and `NOTICE` from one revision of `ortusai/rightwayup`.
@@ -3969,12 +3977,53 @@ The `rotation_model` module runs it, and no scan and no route calls that module.
   Bytes that are not a picture raise `ImageDecodeError`, as in the CLIP detector.
 - `scripts/rotation_bench.py` builds this model's input and reads its answer with the module's code.
 
+**The scan.**
+
+The rotation scan is started and stopped by hand on the Orientation tab, and it is no step of the schedule.
+It may run beside a CLIP scan, and it shares that scan's lifecycle (`background_scan`).
+It needs the database URL, the Immich URL, the API key, and the model file.
+It needs neither the admin key, the machine-learning service, nor smart search.
+Bulk accept does not take its turns.
+
+- **What it judges.**
+  Every photo of the owner that the tab may queue, that has no edit, and that has no opinion of the model's revision.
+  A photo that is dismissed or has a fix is left out.
+  A `pending` row with a turn from another source is judged too, and keeps its turn.
+  It looks once at the stored thumbnail.
+- **What it stores.**
+  A turn above the threshold joins the queue with source `rotation`, by the source rules above.
+  Every judged photo gets an opinion, whose `detector` also holds the photo's `position` and whether the turn was `proposed`.
+  Both are written in one transaction.
+  Neither is written for a photo dismissed, fixed, or with a change journaled since the mark the scan takes for each batch of 100.
+- **Order.**
+  A photo's position is the first 8 bytes of the SHA-256 of its id, read as a fraction from 0 to 1.
+  The photos with a queue row come first, and then the rest by rising position.
+  So the photos judged up to any position are a random sample of the library, however early the scan ends.
+  A queued photo belongs to that sample where its position is below the mark, whichever detector queued it.
+  That lets the two detectors be compared on photos both had the same chance at.
+- **The mark.**
+  `rotation_marks` holds, for each owner and model revision, the highest position up to which the scan judged all it could of the rest.
+  It never moves down, and another revision replaces it.
+  It says nothing about a photo added to the library since the scan passed its position, so a comparison also needs the photo's opinion.
+- **Pause.**
+  The scan ends `finished` once 300 of its proposals wait for an answer, checked before each photo of the rest.
+  A proposal waits while its row is `pending` with a turn and the tab shows it as `pending`.
+  Starting it again while 300 wait judges the queued photos and ends the same way.
+- **One photo failing.**
+  A thumbnail that answers 4xx or 5xx, or cannot be decoded, skips the photo and counts it as `unscored`.
+  A skipped photo has no opinion, so a later scan tries it again.
+  Ten skipped in a row end the scan as failed, and a connection failure or a timeout ends it at once.
+  The mark passes a skipped photo only once a later photo is judged, or the rest runs out.
+  A skip at or below the mark the scan started with is a retry, and does not count toward the ten.
+  So photos that can never be read do not end every later scan.
+
 ### Review
 
 The tab is `#/orientation`, a top-level page beside the workbench.
 It shows the suspects as a virtualized grid, filtered by source, face count, and status.
 Each card shows the asset's edited preview in the four quarter turns, drawn client-side with CSS transforms of one image, with the proposed turn marked.
-Where a card has a proposed turn and a current opinion (Opinions above) names another turn, that turn is marked too, as "CLIP says".
+Where a card has a proposed turn and a current opinion (Opinions above) names another turn, that turn is marked too.
+The mark reads "CLIP says", or "Model says" for the rotation model.
 The card's accessible description says it.
 An upright opinion marks nothing, nor does any on a card with no proposed turn, since a flag or an unpair cleared that on purpose.
 The mark changes no confidence, sort, filter, or bulk accept.
@@ -4330,6 +4379,7 @@ Migration 15 adds `owner_id` to each of the tables before it but `clip_checks` (
 It puts the owner into the key of each rebuilt table.
 The ids of `asset_edit_changes`, `immich_job_requests`, and `clip_classifiers` stay their keys.
 Migration 16 adds `turn_opinions` (Opinions above).
+Migration 17 adds `rotation_marks` (Rotation Model above).
 
 | Table | Columns |
 | --- | --- |
@@ -4341,13 +4391,15 @@ Migration 16 adds `turn_opinions` (Opinions above).
 | `clip_classifiers` | `id`, `model_name`, `immich_version`, `dimension`, `weights`, `reference_json`, `sample_count`, `holdout_accuracy`, `trained_at`, `owner_id` |
 | `clip_checks` | `asset_id`, `classifier_id`, `best_turn`, `confidence`, `checked_at`, one row per asset and classifier |
 | `turn_opinions` | `owner_id`, `asset_id`, and `detector` (primary key), `turn` (0, 90, 180, or 270), `confidence`, `edits_fingerprint`, `detector_json`, `judged_at` |
+| `rotation_marks` | `owner_id` (primary key), `revision`, `position`, `updated_at` |
 
 The routes follow the HTTP API rules in section 5, with JSON bodies only.
 
 | Route | Answer |
 | --- | --- |
 | `POST /api/orientation/clip`, `GET /api/orientation/clip`, `POST /api/orientation/clip/stop` | Start, read, and stop the CLIP scan, as section 14, CLIP Detector, State and routes, states |
-| `GET /api/orientation/suspects?source=&status=&faces=&limit=&offset=` | `{total, counts, suspects}`, each suspect with its asset's size, edits in order, edit fingerprint, face count from `asset_face`, source, pair, proposed turn, confidence, status, and `opinions`. Each opinion is `{detector, turn, confidence}`, and only those judged against the live edits are listed. `paired` says whether either copy's row links a pair, and `proposal_current` whether the live edits are those the proposed turn was computed against. The status includes `fixed` and `partner fixed`. A suspect showing `fixed` also has `undo`: its fix's change id. Any other suspect has `undo` `null`. `dismiss_answer` is `upright` or `unclear` on a dismissed suspect whose record holds an answer, and `null` otherwise. `source` is `duplicates`, `clip`, `import`, `search`, or `flag`, `status` is one of the four statuses, and `faces` is `any` (the default), `at-most-one`, or `none`. `limit` is 1 to 500 with a default of 100. Suspects sort by source in that order, then by confidence descending with none last. `counts` holds each source's and each status's count over the whole queue. Only rows whose asset the owner-scoped read still admits are listed or counted, so a trashed photo leaves the grid until it is restored |
+| `POST /api/orientation/rotation`, `GET /api/orientation/rotation`, `POST /api/orientation/rotation/stop` | Start (202), read, and stop the rotation scan, each with a `{}` body where it posts. Each answers `{run, state, phase, done, total, added, updated, kept, unscored, error, waiting, limit, unavailable}`, with `run` and `state` as the CLIP scan's. `phase` is `queued`, `library`, or `null`. `waiting` counts its proposals that wait, `null` where Immich's database cannot be read. `limit` is 300. `unavailable` says why the model file cannot be used, else `null`. A start answers 503 for a missing or unreadable model file, and 409 while a rotation scan runs. A stop answers 409 where none runs |
+| `GET /api/orientation/suspects?source=&status=&faces=&limit=&offset=` | `{total, counts, suspects}`, each suspect with its asset's size, edits in order, edit fingerprint, face count from `asset_face`, source, pair, proposed turn, confidence, status, and `opinions`. Each opinion is `{detector, turn, confidence}`, and only those judged against the live edits are listed. `paired` says whether either copy's row links a pair, and `proposal_current` whether the live edits are those the proposed turn was computed against. The status includes `fixed` and `partner fixed`. A suspect showing `fixed` also has `undo`: its fix's change id. Any other suspect has `undo` `null`. `dismiss_answer` is `upright` or `unclear` on a dismissed suspect whose record holds an answer, and `null` otherwise. `source` is `duplicates`, `clip`, `rotation`, `import`, `search`, or `flag`, `status` is one of the four statuses, and `faces` is `any` (the default), `at-most-one`, or `none`. `limit` is 1 to 500 with a default of 100. Suspects sort by source in that order, then by confidence descending with none last. `counts` holds each source's and each status's count over the whole queue. Only rows whose asset the owner-scoped read still admits are listed or counted, so a trashed photo leaves the grid until it is restored |
 | `POST /api/orientation/scan` | `{source: "duplicates"}` runs the duplicate scan and answers `{pairs, added, updated, kept, unscored, error}`. 409 while a scan runs |
 | `POST /api/orientation/search` | `{prompt, limit}` runs a smart search and answers `{results, rejected, added, updated, kept}`. A 400 from Immich answers 502 with its reason |
 | `GET /api/orientation/schedule` | `{interval_hours, next_run_at, running, last}`. `next_run_at` is `null` when the interval is 0, and `last` is `null` before any tick. Otherwise `last` is `{started_at, finished_at, outcome, reason, busy_check, steps}`, with `outcome` one of `ran`, `skipped`, or `failed`. `steps` is `{duplicates, search, clip}` for a tick that ran. It is `{}` for a skipped tick. A tick failed by a duplicate scan, search, database read, or Immich error holds each step and search preset that finished. The `clip` step never fails a tick. Any other failure holds `{}`. `duplicates` is the scan's answer or `{skipped: reason}`. `search` lists `{prompt, results, rejected, added, updated, kept}` for each preset. `clip` is the CLIP scan's state document or `{skipped: reason}`. Times are ISO 8601 in UTC. It answers while the tab is unconfigured |
