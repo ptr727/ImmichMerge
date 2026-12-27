@@ -498,16 +498,32 @@ def test_the_rotation_scans_mark_is_exported_with_what_it_judged_at_or_below_it(
     }
 
 
-def test_the_opinions_of_both_detectors_are_exported_for_the_photos_it_names(library: Library) -> None:
-    named, unnamed = library.asset_of[library.faces_of[library.named[0]][0]], asset_id(1)
+def test_opinions_are_exported_only_for_photos_a_scoring_can_use(library: Library) -> None:
+    """A named photo with no turn decision, queue row, or edit is in the file, and its opinions are not."""
+    named = [library.asset_of[library.faces_of[person][0]] for person in library.named]
+    plain = named[0]
+    queued, edited, answered = asset_id(1), asset_id(2), asset_id(3)
+    library.stub.assets[queued] = StubAsset()
+    library.stub.assets[edited] = StubAsset(edits=[{"action": "rotate", "parameters": {"angle": 90}}])
+    library.stub.assets[answered] = StubAsset()
+    queue(library.user, queued)
+    state.add_suspects(library.user, [Proposal(answered, "search")], set(), NO_MARK)
+    dismiss(library.user, answered, "upright", "print")
+    for each in (plain, queued, edited, answered):
+        look(library.user, each, 0.5, True)
+    document = library.client.get("/api/export").json()
+    assert plain in {photo["asset_id"] for photo in document["photos"]}
+    assert {each["asset_id"] for each in document["opinions"]} == {queued, edited, answered}
+    assert edited in {photo["asset_id"] for photo in document["photos"]}
+
+
+def test_the_opinions_of_both_detectors_are_exported_as_stored(library: Library) -> None:
+    named = asset_id(1)
     look(library.user, named, 0.5, True)
-    look(library.user, unnamed, 0.6, True)
     upright = state.Opinion(named, "clip", 0, None, "print", {"name": "clip", "stage": 1})
-    state.record_upright_opinions(library.user, [upright], set(), NO_MARK)
     queue(library.user, named)
     state.record_upright_opinions(library.user, [upright], set(), NO_MARK)
-    exported = library.client.get("/api/export").json()["opinions"]
-    assert exported == [
+    assert library.client.get("/api/export").json()["opinions"] == [
         {
             "asset_id": named,
             "turn": 0,

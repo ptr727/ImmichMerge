@@ -13,7 +13,7 @@ from immich_merge import rotation_model, rotation_scan, state
 from immich_merge.clip_detector import ImageDecodeError
 from immich_merge.fingerprint import edits_fingerprint
 from immich_merge.immich_client import ImageBytes, ImmichClient, ImmichError
-from immich_merge.orientation import Orientation, SuspectError
+from immich_merge.orientation import Orientation, Source, SuspectError
 from immich_merge.rotation_model import Judgment, RotationModelError
 from immich_merge.rotation_scan import RotationEnvironment, RotationScan, position
 from immich_merge.state import NewChange, Proposal
@@ -406,6 +406,30 @@ def test_an_accepted_photo_does_not_hold_the_pause(
     assert library.scan.document()["waiting"] == 0
     document = library.run()
     assert (document["added"], document["waiting"]) == (3, 3)
+
+
+@pytest.mark.parametrize(("judgment", "reads", "judged"), [(UPRIGHT, 1, 5), (SIDEWAYS, 2, 3)])
+def test_the_pause_reads_what_waits_once_a_batch_and_again_only_at_the_limit(
+    library: Library, monkeypatch: pytest.MonkeyPatch, judgment: Judgment, reads: int, judged: int
+) -> None:
+    monkeypatch.setattr(rotation_scan, "LIMIT", 3)
+    library.model.answers = {each: SIDEWAYS for each in library.ids}
+    library.run()
+    for each in library.order[:3]:
+        library.queue.accept(each, 90, edits_fingerprint([]))
+    library.model.answers = {each: judgment for each in library.ids}
+    calls: list[str] = []
+    waiting = Orientation.waiting
+
+    def counted(queue: Orientation, source: Source) -> int:
+        calls.append(source)
+        return waiting(queue, source)
+
+    monkeypatch.setattr(Orientation, "waiting", counted)
+    library.images.fetched.clear()
+    library.scan.begin()
+    library.scan.join(30)
+    assert (len(library.images.fetched), len(calls)) == (judged, reads)
 
 
 def test_a_turn_accepted_against_other_edits_answers_nothing(library: Library) -> None:

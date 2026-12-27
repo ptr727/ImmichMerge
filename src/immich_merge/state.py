@@ -2762,12 +2762,14 @@ def _store_opinion(conn: sqlite3.Connection, owner_id: str, opinion: Opinion, st
     )
 
 
-def _opinions(conn: sqlite3.Connection, owner_id: str, asset_ids: Collection[str]) -> dict[str, list[Opinion]]:
-    """Each asset's opinions, in the order of their detectors' names."""
+def _opinions(conn: sqlite3.Connection, owner_id: str, asset_ids: Collection[str] | None) -> dict[str, list[Opinion]]:
+    """Each asset's opinions, in the order of their detectors' names. `asset_ids` is None for every asset."""
+    named = None if asset_ids is None else json.dumps(sorted(set(asset_ids)))
     rows = conn.execute(
         "SELECT asset_id, detector, turn, confidence, edits_fingerprint, detector_json FROM turn_opinions "
-        "WHERE owner_id = ? AND asset_id IN (SELECT value FROM json_each(?)) ORDER BY asset_id, detector",
-        (owner_id, json.dumps(sorted(set(asset_ids)))),
+        "WHERE owner_id = ?1 AND (?2 IS NULL OR asset_id IN (SELECT value FROM json_each(?2))) "
+        "ORDER BY asset_id, detector",
+        (owner_id, named),
     ).fetchall()
     found: dict[str, list[Opinion]] = {}
     for asset_id, detector, turn, confidence, fingerprint, detail in rows:
@@ -2875,19 +2877,11 @@ def judged_ids(user: UserState, detector: str, revision: str) -> set[str]:
     return {str(row[0]) for row in rows}
 
 
-def detector_opinions(user: UserState, detectors: Collection[str]) -> list[tuple[str, Opinion]]:
-    """Every stored opinion of the named detectors, each with its asset, by asset and then detector."""
+def all_opinions(user: UserState) -> dict[str, list[Opinion]]:
+    """Every stored opinion, whatever edits it was judged against, by asset."""
     owner = user.owner_id
     with closing(open_state(user.config_dir)) as conn:
-        rows = conn.execute(
-            "SELECT asset_id, detector, turn, confidence, edits_fingerprint, detector_json FROM turn_opinions "
-            "WHERE owner_id = ? AND detector IN (SELECT value FROM json_each(?)) ORDER BY asset_id, detector",
-            (owner, json.dumps(sorted(detectors))),
-        ).fetchall()
-    return [
-        (str(row[0]), Opinion(str(row[0]), str(row[1]), int(row[2]), row[3], str(row[4]), json.loads(row[5])))
-        for row in rows
-    ]
+        return _opinions(conn, owner, None)
 
 
 @dataclass(frozen=True)

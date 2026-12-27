@@ -93,6 +93,7 @@ class RotationScan(BackgroundScan[_Plan, Progress]):
         self._environment = environment
         self._streak = 0
         self._passed = 0.0
+        self._waiting = 0
 
     def document(self) -> dict[str, Any]:
         """`{run, state, phase, done, total, added, updated, kept, unscored, error, waiting, limit, unavailable}`.
@@ -163,7 +164,8 @@ class RotationScan(BackgroundScan[_Plan, Progress]):
         pending = [each for each in wanted if rows.get(each) == "pending"]
         fixed = queue.fixed_among(pending)
         queued = [each for each in pending if each not in fixed]
-        rest = [each for each in wanted if each not in set(queued)]
+        first = set(queued)
+        rest = [each for each in wanted if each not in first]
         stored = state.rotation_mark(plan.user)
         self._passed = 0.0 if stored is None or stored.revision != rotation_model.REVISION else stored.position
         self._streak = 0
@@ -187,6 +189,8 @@ class RotationScan(BackgroundScan[_Plan, Progress]):
             batch = asset_ids[start : start + BATCH]
             mark = state.change_mark(plan.user)
             admitted, proposable, fixed = queue.proposable(batch)
+            if in_order:
+                self._waiting = queue.waiting(SOURCE)
             for index, asset_id in enumerate(batch, start):
                 self._checkpoint(plan)
                 if in_order:
@@ -215,15 +219,16 @@ class RotationScan(BackgroundScan[_Plan, Progress]):
     def _pause(self, queue: Orientation) -> None:
         """End the scan while the limit of its proposals waits for an answer.
 
-        The stored rows bound that count, so Immich's database is read only once they reach the limit.
+        `_waiting` is the count read for the batch, plus what the scan has proposed since.
+        It is read again only where that reaches the limit, so an answer given meanwhile may be seen a batch late.
         """
-        if len(queue.proposals(SOURCE)) < LIMIT:
+        if self._waiting < LIMIT:
             return
-        waiting = queue.waiting(SOURCE)
-        if waiting >= LIMIT:
+        self._waiting = queue.waiting(SOURCE)
+        if self._waiting >= LIMIT:
             raise EndedError(
                 FINISHED,
-                f"{waiting} of its proposals wait for an answer. Run the CLIP scan before you answer them, "
+                f"{self._waiting} of its proposals wait for an answer. Run the CLIP scan before you answer them, "
                 "so that both opinions are stored. Then answer some, and start this scan again to continue.",
             )
 
@@ -266,6 +271,7 @@ class RotationScan(BackgroundScan[_Plan, Progress]):
         outcome = state.record_rotation_look(plan.user, opinion, proposal, fixed, mark)
         if outcome is not None:
             self._add(**{outcome: 1})
+            self._waiting += outcome != "kept"
         return True
 
     def _skip(self, asset_id: str) -> None:

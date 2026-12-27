@@ -200,7 +200,6 @@ CALLS: dict[str, list[Call]] = {
     ],
     "drop_stale_duplicate_pairs": [lambda u, w: state.drop_stale_duplicate_pairs(u, "engine-b")],
     "drop_turns": [lambda u, w: state.drop_turns(u, w.turns)],
-    "detector_opinions": [lambda u, w: state.detector_opinions(u, ["clip", "rotation"])],
     "duplicate_answers": [lambda u, w: state.duplicate_answers(u)],
     "duplicate_pairs": [lambda u, w: state.duplicate_pairs(u, ENGINE)],
     "finish_merge": [lambda u, w: quiet(state.finish_merge(u, w.open_run, "completed", {}))],
@@ -246,6 +245,7 @@ CALLS: dict[str, list[Call]] = {
             u, w.classifier, _opinion(ASSET_4, 90), Proposal(ASSET_4, "clip", None, 90, 0.9), set(), NO_MARK
         ),
     ],
+    "all_opinions": [lambda u, w: state.all_opinions(u)],
     "advance_rotation_mark": [lambda u, w: state.advance_rotation_mark(u, "revision", 0.5)],
     "judged_ids": [lambda u, w: state.judged_ids(u, "rotation", "revision")],
     "record_rotation_look": [

@@ -642,7 +642,7 @@ It holds the names of people beside where their faces are, so it is private.
 
 | List | What it holds |
 | --- | --- |
-| `photos` | `{asset_id, sha1, exif_orientation, original_width, original_height, edits}` for every edited photo outside the trash. Also for every photo that `faces`, `dismissed_turns`, `accepted_turns`, or `duplicates` is about. Also for the subject of every `turn` or `duplicate` record. Also for every `candidate_asset_id` of a `person` record. `edits` is the photo's edit list now, in Immich's order, and empty for none. The other fields are those of the decision record |
+| `photos` | `{asset_id, sha1, exif_orientation, original_width, original_height, edits}` for every edited photo outside the trash. Also for every photo that `faces`, `dismissed_turns`, `accepted_turns`, or `duplicates` is about. Also for every edited photo with an opinion. Also for the subject of every `turn` or `duplicate` record. Also for every `candidate_asset_id` of a `person` record. `edits` is the photo's edit list now, in Immich's order, and empty for none. The other fields are those of the decision record |
 | `people` | `{person_id, name, is_hidden, assembled}` for every named person, and each unnamed one that an answer or a `person` record names, or that a face they name is on |
 | `faces` | `{face_id, asset_id, person_id, box, image_width, image_height, box_edited}` for every face of those people, and for each face that `not_same`, `confirmed`, or a `person` record names. `person_id` is null for a loose face |
 | `not_same` | `{anchor_id, kind, id}` for every stored dismissal |
@@ -650,14 +650,46 @@ It holds the names of people beside where their faces are, so it is private.
 | `dismissed_turns` | `{asset_id, answer, proposed_turn, edits_fingerprint}` for every dismissed suspect. The last three come from the photo's last `dismiss` record, and each is null where that record lacks it |
 | `accepted_turns` | `{asset_id, turn, edits_fingerprint}` for every accepted turn not yet applied |
 | `duplicates` | `{first, second, answer}` for every answered pair |
-| `opinions` | `{asset_id, turn, confidence, edits_fingerprint, detector}` for each stored opinion of the CLIP detector and the rotation model on a photo the file names (Opinions, section 14) |
+| `opinions` | `{asset_id, turn, confidence, edits_fingerprint, detector}` for each opinion of the CLIP detector and the rotation model. Only for a photo with a `turn` record, a queue row, or an edit (Opinions, section 14) |
 | `decisions` | Every row that `GET /api/decisions` answers, over all its pages |
 
 `opinions` is here since an opinion can be stored after the answer on its photo, where the decision record cannot hold it.
-A scoring joins the opinions against the empty edit list to the answers whose photo had no edits when it was shown.
+It covers only the photos a scoring can use, so that the file stays small.
+Those are the photos with a `turn` record, a queue row, or an edit.
 `rotation_mark` is `{revision, position, judged, above_threshold}` (section 14, Rotation Model).
 `judged` counts the photos the model judged at or below that position, and `above_threshold` those of them above the threshold.
 It is null before that scan has judged a photo of the rest.
+Both counts take in photos nobody answered, such as waiting ones, ones trashed since, and ones judged while edited.
+So `above_threshold` is not the number to divide right finds by.
+Divide by the photos above the threshold that have a truth, as the scoring below gives it.
+
+**Scoring from the export.**
+A script compares opinions with the truth of each photo.
+The truth is the clockwise turn of the unedited picture that makes it upright, 0 included.
+
+1. Read the photo's records in `decisions` with `kind` `turn`, in `id` order.
+2. A record whose `client` is `journal` was taken in by the decision-record migration, and is not an answer.
+   A photo with such a record and no later answer is left out altogether.
+   Its taken-in dismissals hold no answer, so keeping its taken-in applies alone would favor a detector.
+3. An answer is an `accept`, or a `dismiss` whose `answer` is `upright` or `unclear`.
+   A later `take_back`, `restore`, or `flag` withdraws it.
+   So does a later `undone` with `mode` `live` and an `outcome` of `verified`, `unknown`, or `interrupted`.
+   The last answer not withdrawn stands.
+4. An `unclear` answer gives no truth, and nor does an answer whose `edits` are null.
+   Otherwise the turn `t` of an `accept` is its `turn`, and of an `upright` dismissal 0.
+5. Compose the record's `edits`, in order, to a turn `k` and a mirror flag, starting at 0 and off, all modulo 360.
+   A `rotate` adds its `parameters.angle` to `k`.
+   A `mirror` turns `k` into `-k`, or into `180 - k` where `parameters.axis` is `vertical`, and flips the flag.
+   Other edits change neither.
+6. The truth is `k + t` with the flag off, and `-(k + t)` with it on.
+7. A photo with no answer takes its `edits` in `photos`, where they hold a `rotate`.
+   Its truth is step 6 with `t` 0, and a result of 0 gives none, since such edits show no turn the user made.
+8. A photo with neither has no truth.
+   It is counted as having none, and never as upright.
+
+The opinions to compare are those whose `edits_fingerprint` is that of an empty edit list, the SHA-256 of the two characters `[]`.
+`detector.name` says which detector gave each.
+`rotation_mark` and `detector.position` say which photos are in the model's sample (section 14, Rotation Model).
 
 The lists but `decisions` are the current state, and `decisions` is the record.
 The stored answers are read before the record.
@@ -4028,6 +4060,8 @@ Bulk accept does not take its turns.
   It says nothing about a photo added to the library since the scan passed its position, so a comparison also needs the photo's opinion.
 - **Pause.**
   The scan ends `finished` once 300 of its proposals wait for an answer, checked before each photo of the rest.
+  What waits is read once for each batch of 100, and the scan adds its own proposals to it.
+  It is read again before the scan ends, so an answer given meanwhile may be seen a batch late.
   A proposal waits while its row is `pending` with a turn, the tab shows it as `pending`, and no turn is accepted on it.
   An accepted turn counts while the photo has the edits it was accepted against, applied or not.
   The message names the CLIP scan, to be run before the answers.
