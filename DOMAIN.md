@@ -329,6 +329,9 @@ One file would serve every CLIP model and revision.
 Shipping classifiers trained on public photos is dropped.
 [Issue 227][issue-227] keeps its goal, a first scan without training, and its plan is now RightWayUp Fast.
 
+**Decided on 2026-12-27:** the maintainer chose to build it as a second detector beside the CLIP one, on trial.
+The image holds the model file, as [ARCHITECTURE.md](./ARCHITECTURE.md#rotation-model) describes.
+
 **This evidence alone does not replace local training.**
 The test below comes first. It is approved, and it has not run.
 
@@ -338,7 +341,7 @@ The test below comes first. It is approved, and it has not run.
 
 The maintainer approved this test on 2026-12-23, and it has not run.
 It is the first step of [issue 227][issue-227], it only reads, and it publishes totals only.
-The arm64 timing runs on a GitHub-hosted arm64 runner.
+The arm64 timing is below, with the speed limit.
 The limits below are a proposal, to settle on that issue before the test so that the result cannot move them.
 
 **Methods.** Both answer the same photos, each as it would run.
@@ -430,6 +433,13 @@ A photo whose confidence is not above the threshold is given no turn.
 **Speed is a separate limit.** On an arm64 machine at one thread, 100,000 photos take at most 24 hours, or about 860 ms each, reading included.
 A slower result fails the test too.
 
+**Timed on arm64 on 2026-12-27**, on a GitHub-hosted `ubuntu-24.04-arm` runner with a 4-CPU Neoverse-N2, Python 3.14.11, and OpenCV 5.1.0.
+At one thread, the `rotation_model` module took a median of 112 ms to decode and judge a synthetic JPEG with a 250 pixel short edge.
+A WebP of the same size took 113 ms.
+Each median is over 40 pictures, and three rounds agreed within 2 ms.
+That is inside the limit, at about 3.1 hours for 100,000 photos.
+Reading a photo from Immich was not part of it, and the limit leaves about 747 ms a photo for that.
+
 **Reported only.** The measures of the match bar on [issue 227][issue-227] are reported beside these, and they decide nothing here.
 They are the right turn from four looks with no first stage, and the candidate shares at the 0.25 threshold.
 
@@ -448,7 +458,8 @@ They are the right turn from four looks with no first stage, and the candidate s
   RightWayUp replaced 194,297 photos of the PASS set, and names them only by a hash that could not be traced to a photo here.
 - TinyLens Small and DuarteBarbosa v2, with four looks each, agree against the record on 239 of the 1,917 photos needing a turn.
   A look at 96 such photos, picked before any were left out, found many recorded turns that seem wrong, so every method is understated.
-- The model timings are rough and from one amd64 server, and arm64 was not timed.
+- The timings that compare the models are rough and from one amd64 server.
+  On arm64, only RightWayUp Fast was timed, on synthetic pictures.
 
 The architecture document's [CLIP Detector][architecture-clip] and [Shipped Classifiers][architecture-shipped] hold the full method and results.
 
@@ -627,7 +638,7 @@ No result from these pairs is recorded yet.
 
 - Do the simple checks and a model catch more copies together than either does alone? See [issue 336][issue-336].
 - Does alignment confirm copies reliably on pairs it did not label?
-- Does RightWayUp Fast match local training on one real library, and how fast is it on arm64? See [the test](#a-test-before-replacing-local-training).
+- Does RightWayUp Fast match local training on one real library? See [the test](#a-test-before-replacing-local-training).
 
 ## Repeating the Experiments
 
