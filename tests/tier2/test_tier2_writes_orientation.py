@@ -7,6 +7,8 @@ Each undoes its edit through the app before it ends.
 import hashlib
 import io
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -33,6 +35,16 @@ def picture(client: ImmichClient, asset_id: str, size: str, *, edited: bool) -> 
 
 def preview(client: ImmichClient, asset_id: str, *, edited: bool) -> Image.Image:
     return picture(client, asset_id, "preview", edited=edited)
+
+
+@contextmanager
+def no_edits_left(client: ImmichClient, asset_id: str) -> Iterator[None]:
+    """Delete any edit of the photo on the way out, so a failed test leaves it as uploaded."""
+    try:
+        yield
+    finally:
+        if client.asset_edits(asset_id):
+            client.delete_asset_edits(asset_id)
 
 
 class StubModel:
@@ -136,32 +148,33 @@ def test_immich_turns_a_photo_clockwise_by_the_applied_turn_and_undo_restores_it
     unedited = preview(client, asset_id, edited=False)
     unedited_thumbnail = picture(client, asset_id, "thumbnail", edited=False)
 
-    orientation.flag(asset_id)
-    verified(runs, tmp_path, orientation.apply([(asset_id, turn, edits_fingerprint([]))]))
-    edits = [(edit["action"], edit["parameters"]) for edit in client.asset_edits(asset_id)]
-    assert edits == [("rotate", {"angle": turn})]
-    settled("the redraw of the turned preview", redrawn)
-    expected = (width, height) if turn == 180 else (height, width)
-    settled(f"the stored size becoming {expected}", lambda: size() == expected)
+    with no_edits_left(client, asset_id):
+        orientation.flag(asset_id)
+        verified(runs, tmp_path, orientation.apply([(asset_id, turn, edits_fingerprint([]))]))
+        edits = [(edit["action"], edit["parameters"]) for edit in client.asset_edits(asset_id)]
+        assert edits == [("rotate", {"angle": turn})]
+        settled("the redraw of the turned preview", redrawn)
+        expected = (width, height) if turn == 180 else (height, width)
+        settled(f"the stored size becoming {expected}", lambda: size() == expected)
 
-    edited = preview(client, asset_id, edited=True)
-    assert (edited.width > edited.height) == (expected[0] > expected[1])
-    errors = turn_errors(unedited, edited)
-    best = min(errors, key=errors.__getitem__)
-    assert best == turn, f"Immich drew a clockwise turn of {best} for an angle of {turn}: {errors}"
-    others = min(error for other, error in errors.items() if other != turn)
-    assert errors[turn] * 3 < others, f"the match is too weak to tell the turns apart: {errors}"
-    assert turn_errors(unedited, preview(client, asset_id, edited=False))[0] == 0.0
-    turned_thumbnail = turn_errors(unedited_thumbnail, picture(client, asset_id, "thumbnail", edited=True))
-    assert min(turned_thumbnail, key=turned_thumbnail.__getitem__) == turn, turned_thumbnail
-    assert turn_errors(unedited_thumbnail, picture(client, asset_id, "thumbnail", edited=False))[0] == 0.0
+        edited = preview(client, asset_id, edited=True)
+        assert (edited.width > edited.height) == (expected[0] > expected[1])
+        errors = turn_errors(unedited, edited)
+        best = min(errors, key=errors.__getitem__)
+        assert best == turn, f"Immich drew a clockwise turn of {best} for an angle of {turn}: {errors}"
+        others = min(error for other, error in errors.items() if other != turn)
+        assert errors[turn] * 3 < others, f"the match is too weak to tell the turns apart: {errors}"
+        assert turn_errors(unedited, preview(client, asset_id, edited=False))[0] == 0.0
+        turned_thumbnail = turn_errors(unedited_thumbnail, picture(client, asset_id, "thumbnail", edited=True))
+        assert min(turned_thumbnail, key=turned_thumbnail.__getitem__) == turn, turned_thumbnail
+        assert turn_errors(unedited_thumbnail, picture(client, asset_id, "thumbnail", edited=False))[0] == 0.0
 
-    verified(runs, tmp_path, orientation.undo([asset_id]))
-    assert client.asset_edits(asset_id) == []
-    settled("the redraw of the restored preview", redrawn)
-    settled("the stored size being restored", lambda: size() == (width, height))
-    restored = turn_errors(unedited, preview(client, asset_id, edited=True))
-    assert min(restored, key=restored.__getitem__) == 0, restored
+        verified(runs, tmp_path, orientation.undo([asset_id]))
+        assert client.asset_edits(asset_id) == []
+        settled("the redraw of the restored preview", redrawn)
+        settled("the stored size being restored", lambda: size() == (width, height))
+        restored = turn_errors(unedited, preview(client, asset_id, edited=True))
+        assert min(restored, key=restored.__getitem__) == 0, restored
 
 
 def test_the_rotation_scan_judges_each_admitted_image_from_its_unedited_thumbnail(
@@ -172,7 +185,7 @@ def test_the_rotation_scan_judges_each_admitted_image_from_its_unedited_thumbnai
     tier2: Tier2,
     tmp_path: Path,
 ) -> None:
-    """The stub model answers the turned photo with a turn too, so only its edit keeps a proposal from it."""
+    """The stub model answers the turned photo with a turn too, so only its edit and its fix keep a proposal from it."""
 
     def thumbnail(asset_id: str, *, edited: bool) -> bytes:
         return client.asset_image(asset_id, "thumbnail", edited=edited).content
@@ -192,34 +205,35 @@ def test_the_rotation_scan_judges_each_admitted_image_from_its_unedited_thumbnai
     images = set(oblong)
     turned, known = sorted(each for each in images & set(tier2.assets.values()) if oblong[each])[-2:]
     user = user_state(tmp_path)
-    orientation.flag(turned)
-    verified(runs, tmp_path, orientation.apply([(turned, 90, edits_fingerprint([]))]))
-    settled("the redraw of the turned photo", redrawn)
-    unedited, edited = thumbnail(turned, edited=False), thumbnail(turned, edited=True)
-    assert unedited != edited
-    model = StubModel({unedited, thumbnail(known, edited=False)})
-    model_file = tmp_path / "model.onnx"
-    model_file.write_bytes(b"stub")
-    scan = RotationScan(
-        user,
-        orientation,
-        RotationEnvironment(model_file, lambda: ImmichClient(tier2.url, tier2.api_key), lambda _path: model),
-        "not configured",
-    )
+    with no_edits_left(client, turned):
+        orientation.flag(turned)
+        verified(runs, tmp_path, orientation.apply([(turned, 90, edits_fingerprint([]))]))
+        settled("the redraw of the turned photo", redrawn)
+        unedited, edited = thumbnail(turned, edited=False), thumbnail(turned, edited=True)
+        assert unedited != edited
+        model = StubModel({unedited, thumbnail(known, edited=False)})
+        model_file = tmp_path / "model.onnx"
+        model_file.write_bytes(b"stub")
+        scan = RotationScan(
+            user,
+            orientation,
+            RotationEnvironment(model_file, lambda: ImmichClient(tier2.url, tier2.api_key), lambda _path: model),
+            "not configured",
+        )
 
-    scan.start()
-    scan.join(WAIT_SECONDS)
+        scan.start()
+        scan.join(WAIT_SECONDS)
 
-    document = scan.document()
-    assert (document["state"], document["unscored"], document["error"]) == ("finished", 0, None), document
-    assert state.judged_ids(user, "rotation", rotation_model.REVISION) == images
-    assert unedited in model.seen
-    assert edited not in model.seen
-    assert [row.asset_id for row in state.suspects(user) if row.source == "rotation"] == [known]
-    mark = state.rotation_mark(user)
-    assert mark is not None
-    assert mark.position == max(position(each) for each in images)
+        document = scan.document()
+        assert (document["state"], document["unscored"], document["error"]) == ("finished", 0, None), document
+        assert state.judged_ids(user, "rotation", rotation_model.REVISION) == images
+        assert unedited in model.seen
+        assert edited not in model.seen
+        assert [row.asset_id for row in state.suspects(user) if row.source == "rotation"] == [known]
+        mark = state.rotation_mark(user)
+        assert mark is not None
+        assert mark.position == max(position(each) for each in images)
 
-    verified(runs, tmp_path, orientation.undo([turned]))
-    assert client.asset_edits(turned) == []
-    settled("the redraw of the restored photo", redrawn)
+        verified(runs, tmp_path, orientation.undo([turned]))
+        assert client.asset_edits(turned) == []
+        settled("the redraw of the restored photo", redrawn)
