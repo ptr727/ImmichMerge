@@ -215,7 +215,7 @@ function Confirm({ request, status, owner, onStarted, onCancel, onNotReady }: Co
           onChange={(event) => setSearch(event.target.value)}
           className="mb-1 h-8 w-full rounded border border-line bg-surface px-2 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
         />
-        <div className="max-h-44 overflow-y-auto">
+        <div className="h-44 overflow-y-auto">
           {pinned !== null && (
             <Choice
               key={pinned.id}

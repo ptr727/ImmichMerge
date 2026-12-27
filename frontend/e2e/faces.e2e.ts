@@ -174,7 +174,7 @@ test("a move to a new person creates it, and its report links to it", async ({ p
   await expect(page.getByTestId("recent-merges").locator('[data-kind="face_move"]').first()).toContainText("Person New");
 });
 
-test("keeps Cancel from moving sideways when a late status answer makes the move a simulation", async ({ page }) => {
+test("keeps Cancel in place when a late status answer makes the move a simulation", async ({ page }) => {
   const answer = await holdRoute(page, "**/api/status", async (route) => {
     const response = await route.fetch();
     const status = await response.json();
@@ -188,7 +188,8 @@ test("keeps Cancel from moving sideways when a late status answer makes the move
   const before = await cancel.boundingBox();
   answer();
   await expect(page.getByRole("button", { name: "Simulate move" })).toBeEnabled();
-  expect((await cancel.boundingBox())?.x).toBe(before?.x);
+  await expect(page.getByTestId("move-mode")).toContainText("Simulation only.");
+  expect(await cancel.boundingBox()).toEqual(before);
   await cancel.click();
   await expect(page.getByTestId("merge-dialog")).toHaveCount(0);
 });
