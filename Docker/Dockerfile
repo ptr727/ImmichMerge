@@ -22,13 +22,24 @@ COPY pyproject.toml uv.lock README.md ./
 COPY src/ ./src/
 RUN uv sync --frozen --no-dev --no-editable --compile-bytecode
 
+FROM scratch AS rotation-model
+ADD --checksum=sha256:5f07e08676068e798efc9206f4ca4130dfc6073ad57289cf6b4c9f8805a5069f --chmod=0644 \
+    https://huggingface.co/ortusai/rightwayup/resolve/69076d99f16fafbc3d7e12958390972b5f291e81/fast-s224-int8.onnx \
+    /rightwayup/fast-s224-int8.onnx
+ADD --checksum=sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 --chmod=0644 \
+    https://huggingface.co/ortusai/rightwayup/resolve/69076d99f16fafbc3d7e12958390972b5f291e81/LICENSE \
+    /rightwayup/LICENSE
+ADD --checksum=sha256:21b3cba0850eeaf7159ac18b3f80b65d70c90d36718f5ad49ec5accaa0aca07e --chmod=0644 \
+    https://huggingface.co/ortusai/rightwayup/resolve/69076d99f16fafbc3d7e12958390972b5f291e81/NOTICE \
+    /rightwayup/NOTICE
+
 FROM python:3.14-slim
 ARG LABEL_VERSION=0.0.0-dev
 
 LABEL org.opencontainers.image.title="ImmichMerge" \
       org.opencontainers.image.description="Find and merge similar people in Immich using face-embedding distance." \
       org.opencontainers.image.source="https://github.com/ptr727/ImmichMerge" \
-      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.licenses="MIT AND Apache-2.0" \
       org.opencontainers.image.version="${LABEL_VERSION}"
 
 # The user needs no home directory because the app writes only to /config, /cache, and /tmp.
@@ -39,11 +50,13 @@ RUN groupadd --gid 1000 immichmerge \
 
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=frontend /build/frontend/dist /app/static
+COPY --from=rotation-model /rightwayup /app/models/rightwayup
 
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    IMMICHMERGE_VERSION=${LABEL_VERSION}
+    IMMICHMERGE_VERSION=${LABEL_VERSION} \
+    IMMICHMERGE_ROTATION_MODEL=/app/models/rightwayup/fast-s224-int8.onnx
 
 VOLUME ["/config", "/cache"]
 EXPOSE 8080

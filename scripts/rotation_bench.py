@@ -58,6 +58,15 @@ from immich_merge import interrupt
 from immich_merge.clip_detector import split_assets, turn_labels, turn_probabilities
 from immich_merge.clip_scan import STAGE1_THRESHOLD, AssetSkippedError, ScanEndedError
 from immich_merge.media import decode_rgb
+from immich_merge.rotation_model import (
+    FILL,
+    NEEDED_FROM_APPLIED,
+    ROUNDING,
+    RotationModelError,
+    applied_probabilities,
+    letterbox,
+    model_input,
+)
 
 Answers = NDArray[np.float64]
 """P(turn needed) for each photo at each turn applied, as (photo, turn applied, turn needed)."""
@@ -65,7 +74,6 @@ Turns = NDArray[np.int64]
 
 FILES = Path(__file__).resolve().with_name("rotation_bench_files.jsonl")
 RUNTIMES = ("onnxruntime", "openvino", "opencv")
-NEEDED_FROM_APPLIED = [0, 3, 2, 1]
 REVIEW = -1
 """The answer of two models that disagree."""
 UPRIGHT_SHARES = (0.01, 0.04, 0.08)
@@ -75,8 +83,6 @@ THUMBNAIL_EDGE = 250
 THUMBNAIL_QUALITY = 80
 DEFAULT_WORKERS = 4
 DEFAULT_THREADS = 4
-ROUNDING = 0.02
-"""How far from 1 a row of probabilities may sum, since a quantized model rounds each one."""
 WARM_UP = 5
 FLICKR_ID = re.compile(r"/(\d+)(?:/?|_\w+\.\w+)$")
 
@@ -106,7 +112,7 @@ def tinylens() -> ModelKind:
 
 
 def rightwayup(size: int) -> ModelKind:
-    return ModelKind(size, "letterbox", "degrees", True, fill=(124, 116, 104))
+    return ModelKind(size, "letterbox", "degrees", True, fill=FILL)
 
 
 KINDS = {
@@ -121,12 +127,10 @@ KINDS = {
 
 def prepare(image: Image.Image, kind: ModelKind) -> Array:
     """The picture as the model takes it, a batch of one in channel, row, and column order."""
+    if kind.answer == "degrees":
+        return model_input(image, kind.size)
     if kind.fit == "letterbox":
-        scale = kind.size / max(image.size)
-        width, height = (max(1, round(edge * scale)) for edge in image.size)
-        square = Image.new("RGB", (kind.size, kind.size), kind.fill)
-        resized = image.resize((width, height), Image.Resampling.BICUBIC)
-        square.paste(resized, ((kind.size - width) // 2, (kind.size - height) // 2))
+        square = letterbox(image, kind.size, kind.fill)
     else:
         scale = kind.resize / min(image.size)
         short = (round(image.width * scale), round(image.height * scale))
@@ -138,17 +142,20 @@ def prepare(image: Image.Image, kind: ModelKind) -> Array:
 
 def needed_probabilities(output: NDArray[np.floating], kind: ModelKind) -> Array:
     """P(turn needed) for clockwise turns of 0, 90, 180, and 270 degrees, from the model's one row of output."""
-    row = np.asarray(output, dtype=np.float64).reshape(-1)
-    expected = 360 if kind.answer == "degrees" else 4
-    if row.shape != (expected,) or not np.isfinite(row).all():
-        raise StepError(f"the model did not answer with {expected} numbers")
-    if kind.answer != "logits" and (row.min() < 0 or abs(row.sum() - 1) > ROUNDING):
-        raise StepError(f"the model did not answer with {expected} numbers that are probabilities")
     if kind.answer == "degrees":
-        row = np.roll(row, 45).reshape(4, 90).sum(axis=1)
-    elif kind.answer == "logits":
-        row = np.exp(row - row.max())
-    row = row / row.sum()
+        try:
+            row = applied_probabilities(output)
+        except RotationModelError as error:
+            raise StepError(str(error)) from error
+    else:
+        row = np.asarray(output, dtype=np.float64).reshape(-1)
+        if row.shape != (4,) or not np.isfinite(row).all():
+            raise StepError("the model did not answer with 4 numbers")
+        if kind.answer != "logits" and (row.min() < 0 or abs(row.sum() - 1) > ROUNDING):
+            raise StepError("the model did not answer with 4 numbers that are probabilities")
+        if kind.answer == "logits":
+            row = np.exp(row - row.max())
+        row = row / row.sum()
     return np.asarray(row[NEEDED_FROM_APPLIED] if kind.applied else row, dtype=np.float32)
 
 
