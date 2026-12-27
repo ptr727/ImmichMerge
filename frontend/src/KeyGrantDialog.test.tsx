@@ -19,7 +19,6 @@ const check = (key: string, state: PipelineCheck["state"], use: string, missing:
 const checks = [
   check("permissions_loose_faces", "fail", "Without it loose faces are view-only.", ["face.update"]),
   check("permissions_undo", "fail", "An undo is refused without all of them.", ["person.create", "face.update"]),
-  check("permissions_duplicates", "later", "", ["asset.delete"]),
   check("permissions_merge", "pass", "Without it every merge is a dry run.", []),
 ];
 
@@ -55,7 +54,7 @@ const grantButton = () => screen.getByRole("button", { name: "Grant" }) as HTMLB
 const password = () => screen.getByLabelText("Immich password") as HTMLInputElement;
 
 describe("missingGroups", () => {
-  it("lists each missing permission once, with what its group is for, and none that nothing uses yet", () => {
+  it("lists each missing permission once, with what its group is for", () => {
     expect(missingGroups(checks)).toEqual([
       { title: "Title of permissions_loose_faces", use: "Without it loose faces are view-only.", names: ["face.update"] },
       { title: "Title of permissions_undo", use: "An undo is refused without all of them.", names: ["person.create"] },
@@ -132,6 +131,25 @@ describe("KeyGrant", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("Incorrect email or password");
     expect(screen.getByRole("dialog")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+  });
+
+  it("scrolls to a refusal once, and not again on a later render", async () => {
+    serve(() => answer(401, { detail: "Immich refused the sign-in (HTTP 401): Incorrect email or password" }));
+    const scrolls = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrolls;
+    try {
+      render(<KeyGrant pipeline={pipeline} status={status(["user.read"])} onGranted={() => {}} />);
+      await open();
+      type("Immich email", "owner@example.invalid");
+      type("Immich password", "wrong-password");
+      fireEvent.click(grantButton());
+      await screen.findByRole("alert");
+      fireEvent.click(screen.getByRole("checkbox", { name: "person.create" }));
+      type("Immich password", "another-password");
+      expect(scrolls).toHaveBeenCalledTimes(1);
+    } finally {
+      delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+    }
   });
 
   it("forgets the password on Cancel", async () => {

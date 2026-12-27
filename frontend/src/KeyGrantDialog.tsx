@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from "react";
-import { grantKeyPermissions, messageOf } from "./api";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { grantKeyPermissions, immichLink, messageOf } from "./api";
 import { field } from "./controls";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import type { PipelineCheck, Pipeline, Status } from "./types";
@@ -16,8 +16,6 @@ export function missingGroups(checks: readonly PipelineCheck[]): GrantGroup[] {
   const seen = new Set<string>();
   const groups: GrantGroup[] = [];
   for (const check of checks) {
-    // A `later` check names permissions nothing uses yet, which the server refuses to add.
-    if (check.state === "later") continue;
     const names = check.missing.filter((name) => !seen.has(name));
     names.forEach((name) => seen.add(name));
     if (names.length > 0) groups.push({ title: check.title, use: check.use, names });
@@ -39,6 +37,10 @@ function GrantDialog({ groups, editUrl, onEnd, onClose }: DialogProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [granted, setGranted] = useState<string[] | null>(null);
+  const alert = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (error !== null) alert.current?.scrollIntoView?.({ block: "nearest" });
+  }, [error]);
   const incomplete =
     chosen.size === 0 ? "Tick at least one permission" : email.trim() === "" || password === "" ? "Enter the email and password first" : null;
 
@@ -149,7 +151,7 @@ function GrantDialog({ groups, editUrl, onEnd, onClose }: DialogProps) {
             <p
               role="alert"
               data-testid="grant-error"
-              ref={(node) => node?.scrollIntoView?.({ block: "nearest" })}
+              ref={alert}
               className="rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg"
             >
               {error}
@@ -167,7 +169,6 @@ export default function KeyGrant({ status, pipeline, onGranted }: { status: Stat
   // Held from the press, so a later read cannot change the list under the user's ticks.
   const [open, setOpen] = useState<GrantGroup[] | null>(null);
   const groups = status.key.permissions === null || data === null ? [] : missingGroups(data.checks);
-  const external = status.immich.external_url;
   return (
     <>
       {groups.length > 0 && (
@@ -178,7 +179,7 @@ export default function KeyGrant({ status, pipeline, onGranted }: { status: Stat
       {open !== null && (
         <GrantDialog
           groups={open}
-          editUrl={external === null ? null : `${external}/user-settings?isOpen=api-keys`}
+          editUrl={immichLink(status.immich.external_url, "/user-settings?isOpen=api-keys")}
           onEnd={() => {
             onGranted();
             refetch();

@@ -151,9 +151,15 @@ class ImmichClient:
         return response
 
     def _request(
-        self, method: str, path: str, body: object = None, timeout: httpx.Timeout = READ_TIMEOUT, expected: int = 200
+        self,
+        method: str,
+        path: str,
+        body: object = None,
+        timeout: httpx.Timeout = READ_TIMEOUT,
+        expected: int = 200,
+        headers: dict[str, str] | None = None,
     ) -> Any:
-        response = self._send(method, path, body, timeout, expected)
+        response = self._send(method, path, body, timeout, expected, headers)
         try:
             return response.json()
         except ValueError as error:
@@ -282,9 +288,9 @@ class ImmichClient:
             raise ImmichError(f"Immich returned an unexpected body for {path}")
         return cast("dict[str, Any]", result)
 
-    def _list(self, path: str) -> list[dict[str, Any]]:
+    def _list(self, path: str, headers: dict[str, str] | None = None) -> list[dict[str, Any]]:
         """GET a body that must be a list, keeping only its object entries."""
-        result = self._request("GET", path)
+        result = self._request("GET", path, headers=headers)
         if not isinstance(result, list):
             raise ImmichError(f"Immich returned an unexpected body for {path}")
         return [cast("dict[str, Any]", item) for item in cast("list[object]", result) if isinstance(item, dict)]
@@ -343,15 +349,8 @@ class ImmichClient:
 
     def api_keys(self, token: str) -> list[KeyInfo]:
         """Return the API keys of the user `token` signed in."""
-        path = "/api/api-keys"
-        response = self._send("GET", path, headers={"Authorization": f"Bearer {token}"})
-        try:
-            body: object = response.json()
-        except ValueError as error:
-            raise ImmichError(f"Immich returned invalid JSON for {path}") from error
-        if not isinstance(body, list):
-            raise ImmichError(f"Immich returned an unexpected body for {path}")
-        return [_key_row(cast("dict[str, Any]", row)) for row in cast("list[object]", body) if isinstance(row, dict)]
+        rows = self._list("/api/api-keys", headers={"Authorization": f"Bearer {token}"})
+        return [_key_row(row) for row in rows]
 
     def update_api_key(self, token: str, key_id: str, permissions: list[str]) -> None:
         """Replace the permissions of a key of the user `token` signed in. Immich takes this from no API key."""
