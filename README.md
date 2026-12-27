@@ -134,8 +134,8 @@ It never writes to the database.
   On another version you can browse and dry-run.
   A live merge, orientation change, face detection request, or settings change is refused until you set `IMMICHMERGE_ALLOW_UNTESTED_VERSION=true`.
 - Docker with Compose, on the host that runs Immich's own compose project.
-- Room for the image download, about 153 to 159 MB on amd64.
-  The OpenCV library is 55 to 61 MB of that, and adds 34 to 38 MB on arm64.
+- Room for the image download, about 168 MB on amd64 and 144 MB on arm64.
+  The OpenCV library is 55 to 61 MB of it on amd64, and 34 to 38 MB on arm64.
   The rotation model file is 19 MB of it, compressed.
 - An Immich API key, and access to Immich's Postgres to create a read-only role.
 
