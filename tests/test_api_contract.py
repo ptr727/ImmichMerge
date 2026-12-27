@@ -40,6 +40,7 @@ SERVER_ROUTES = frozenset({"PUT /api/settings"})
 KEY_ROUTES = frozenset(
     {
         "GET /api/status",
+        "POST /api/key/permissions",
         "GET /api/face-settings",
         "POST /api/face-settings/preview",
         "POST /api/face-settings/apply",
@@ -51,6 +52,7 @@ KEY_ROUTES = frozenset(
 
 The status and the face settings, their changes included, show the configured key or its user's preferences.
 The active run is answered whoever started it.
+The key grant changes the configured key, which everyone using the tool shares.
 """
 SESSION_ROUTES = frozenset({"GET /api/session", "POST /api/session", "POST /api/session/end"})
 """The routes that sign a user in and out, which run before there is one."""

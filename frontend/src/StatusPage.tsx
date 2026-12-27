@@ -1,3 +1,4 @@
+import KeyGrant from "./KeyGrantDialog";
 import { formatCount, grants, keyUnknown, type MergeModeInfo, mergeMode, untestedReason } from "./merge";
 import { missingPermissions } from "./pipeline";
 import RecentMerges from "./RecentMerges";
@@ -91,7 +92,7 @@ function mergeText(mode: MergeModeInfo, versionGated: boolean): { label: string;
   return { label: "Merge enabled", text: "Merges are sent to Immich." };
 }
 
-function KeyCard({ status, pipeline }: { status: Status; pipeline: PolledState<Pipeline> }) {
+function KeyCard({ status, pipeline, onGranted }: { status: Status; pipeline: PolledState<Pipeline>; onGranted: () => void }) {
   const { key, modes } = status;
   const settings = settingsMode(status);
   const mode = mergeMode(status);
@@ -109,6 +110,7 @@ function KeyCard({ status, pipeline }: { status: Status; pipeline: PolledState<P
       </Row>
       {key.error !== null && <Note>{key.error}</Note>}
       <Permissions status={status} pipeline={pipeline} />
+      <KeyGrant status={status} pipeline={pipeline} onGranted={onGranted} />
       {key.permissions !== null && (
         <>
           <Row label="Granted">{null}</Row>
@@ -167,7 +169,7 @@ function ToolCard({ status }: { status: Status }) {
   );
 }
 
-export default function StatusPage({ data, error }: StatusState) {
+export default function StatusPage({ data, error, refetch }: StatusState) {
   // The orientation count is slow to read and no part of this page.
   const pipeline = usePolled<Pipeline>("/api/pipeline?work=false");
   return (
@@ -184,7 +186,7 @@ export default function StatusPage({ data, error }: StatusState) {
         ) : (
           <>
             <ImmichCard status={data} />
-            <KeyCard status={data} pipeline={pipeline} />
+            <KeyCard status={data} pipeline={pipeline} onGranted={refetch} />
             <DatabaseCard status={data} />
             <ToolCard status={data} />
             <RecentMerges />

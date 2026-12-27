@@ -134,6 +134,7 @@ def _check(
     required_by: Sequence[StepId] = (),
     fix: dict[str, str] | None = None,
     missing: Sequence[str] = (),
+    use: str = "",
 ) -> dict[str, Any]:
     """One setup item. `required_by` names the steps of `needed_by` whose page cannot do its job without it."""
     return {
@@ -145,6 +146,7 @@ def _check(
         "required_by": list(required_by),
         "fix": None if state == "pass" else fix,
         "missing": list(missing),
+        "use": use,
     }
 
 
@@ -235,7 +237,7 @@ def _permission_checks(permissions: list[str] | None, external_url: str | None) 
             state, detail = "pass", f"Granted: {', '.join(wanted)}."
         lacked = missing if permissions is not None else []
         link = _key_link(external_url)
-        checks.append(_check(key, title, state, detail, needed_by, required_by, link, lacked))
+        checks.append(_check(key, title, state, detail, needed_by, required_by, link, lacked, use))
     missing = [name for name in PHOTO_PERMISSIONS if not has_permission(permissions, name)]
     fix: dict[str, str] | None = _key_link(external_url)
     if permissions is None:

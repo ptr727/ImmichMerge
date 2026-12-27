@@ -67,6 +67,7 @@ class KeyInfo:
     """Permissions of an API key; permissions is None when Immich does not report them."""
 
     permissions: list[str] | None = field(default=None)
+    id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -150,9 +151,15 @@ class ImmichClient:
         return response
 
     def _request(
-        self, method: str, path: str, body: object = None, timeout: httpx.Timeout = READ_TIMEOUT, expected: int = 200
+        self,
+        method: str,
+        path: str,
+        body: object = None,
+        timeout: httpx.Timeout = READ_TIMEOUT,
+        expected: int = 200,
+        headers: dict[str, str] | None = None,
     ) -> Any:
-        response = self._send(method, path, body, timeout, expected)
+        response = self._send(method, path, body, timeout, expected, headers)
         try:
             return response.json()
         except ValueError as error:
@@ -281,9 +288,9 @@ class ImmichClient:
             raise ImmichError(f"Immich returned an unexpected body for {path}")
         return cast("dict[str, Any]", result)
 
-    def _list(self, path: str) -> list[dict[str, Any]]:
+    def _list(self, path: str, headers: dict[str, str] | None = None) -> list[dict[str, Any]]:
         """GET a body that must be a list, keeping only its object entries."""
-        result = self._request("GET", path)
+        result = self._request("GET", path, headers=headers)
         if not isinstance(result, list):
             raise ImmichError(f"Immich returned an unexpected body for {path}")
         return [cast("dict[str, Any]", item) for item in cast("list[object]", result) if isinstance(item, dict)]
@@ -338,11 +345,17 @@ class ImmichClient:
 
     def api_key_info(self) -> KeyInfo:
         """Return the key's permissions, or None permissions when the field is absent."""
-        body = self._get("/api/api-keys/me")
-        raw = body.get("permissions")
-        if not isinstance(raw, list):
-            return KeyInfo(None)
-        return KeyInfo([str(item) for item in cast("list[object]", raw)])
+        return _key_row(self._get("/api/api-keys/me"))
+
+    def api_keys(self, token: str) -> list[KeyInfo]:
+        """Return the API keys of the user `token` signed in."""
+        rows = self._list("/api/api-keys", headers={"Authorization": f"Bearer {token}"})
+        return [_key_row(row) for row in rows]
+
+    def update_api_key(self, token: str, key_id: str, permissions: list[str]) -> None:
+        """Replace the permissions of a key of the user `token` signed in. Immich takes this from no API key."""
+        path = f"/api/api-keys/{check_uuid(key_id, 'the API key id')}"
+        self._send("PATCH", path, {"permissions": permissions}, headers={"Authorization": f"Bearer {token}"})
 
     def admin_config(self) -> dict[str, Any]:
         """Return the full admin config; needs adminConfig.read on an admin's key."""
@@ -526,6 +539,12 @@ def choose_ml_url(
             client.close()
         return url
     raise MachineLearningServiceError(f"No machine-learning service answered at: {', '.join(failures)}")
+
+
+def _key_row(row: dict[str, Any]) -> KeyInfo:
+    key_id, raw = row.get("id"), row.get("permissions")
+    permissions = [str(item) for item in cast("list[object]", raw)] if isinstance(raw, list) else None
+    return KeyInfo(permissions, key_id if isinstance(key_id, str) else None)
 
 
 def _edit_list(body: dict[str, Any], path: str) -> list[dict[str, Any]]:

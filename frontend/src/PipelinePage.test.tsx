@@ -14,6 +14,7 @@ const check = (key: string, state: CheckState, neededBy: StepId[] = ["people"], 
   required_by: requiredBy,
   fix: state === "pass" ? null : { label: `Fix ${key}`, href: "#/status" },
   missing: [],
+  use: "",
 });
 
 const queue = (name: string, busy: boolean): PipelineQueue => ({ name, active: busy ? 2 : 0, waiting: busy ? 1234 : 0, held: 0, paused: false, busy });

@@ -244,7 +244,7 @@ Each untrusted input below names the check it gets where it enters, or says it g
   With sign-in on, the same is true of the session routes and of everything an admin sends.
   Any other request under `/api/` or `/img/` needs a session cookie or an admin's API key first.
   The README's Sign-In section says what that covers.
-  A sign-in body is checked without being repeated in the refusal.
+  A sign-in body and a key grant's body are each checked without being repeated in the refusal.
   An API key that is not printable ASCII is refused without being sent to Immich.
   Nothing limits how often a password or a key can be tried.
   FastAPI and Pydantic check each parameter and body against its declared type and bounds.

@@ -9,7 +9,8 @@ import hashlib
 import logging
 import secrets
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
@@ -21,8 +22,8 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from immich_merge.api_models import EmptyBody
 from immich_merge.config import Environment
-from immich_merge.immich_api import ClientFactory, with_client
-from immich_merge.immich_client import ImmichError
+from immich_merge.immich_api import ClientFactory, ImmichApi, with_client
+from immich_merge.immich_client import ImmichError, Login
 
 logger = logging.getLogger(__name__)
 
@@ -83,19 +84,48 @@ class Credentials(BaseModel):
     password: SecretStr
 
 
-def _credentials(body: object) -> Credentials:
-    """The request's credentials.
+def read_credentials[T: Credentials](body: object, model: type[T], unfit: str) -> T:
+    """The request's credentials, as `model`, refused with `unfit` where they do not fit it.
 
     They are checked here, since FastAPI's own refusal of a body repeats what was sent.
     JSON can carry a lone surrogate, which cannot be sent on to Immich, so that is refused too.
     """
     try:
-        credentials = Credentials.model_validate(body)
+        credentials = model.model_validate(body)
         credentials.email.encode()
         credentials.password.get_secret_value().encode()
     except ValidationError, UnicodeEncodeError:
-        raise HTTPException(status_code=422, detail=UNFIT) from None
+        raise HTTPException(status_code=422, detail=unfit) from None
     return credentials
+
+
+@contextmanager
+def immich_session(
+    env: Environment, client_factory: ClientFactory, credentials: Credentials, purpose: str
+) -> Generator[tuple[ImmichApi, Login]]:
+    """A session of the user's own in Immich, ended on the way out, a failure included.
+
+    A failed logout is logged, naming `purpose`, and raises nothing.
+    """
+    if env.immich_url is None:
+        raise HTTPException(status_code=502, detail="IMMICH_URL is not set")
+    client = client_factory(env.immich_url, None)
+    try:
+        try:
+            login = client.login(credentials.email, credentials.password.get_secret_value())
+        except ImmichError as error:
+            if error.status == 400:
+                raise HTTPException(status_code=422, detail=UNFIT) from error
+            raise HTTPException(status_code=401 if error.status == 401 else 502, detail=str(error)) from error
+        try:
+            yield client, login
+        finally:
+            try:
+                client.logout(login.token)
+            except ImmichError as error:
+                logger.warning("Ending the Immich session of a %s failed: %s", purpose, error)
+    finally:
+        client.close()
 
 
 def _cross_site(request: Request) -> bool:
@@ -163,21 +193,8 @@ class SignIn:
 
     def _log_in(self, credentials: Credentials) -> str:
         """The name of the admin the credentials belong to. The Immich session it takes is ended before answering."""
-        if self._env.immich_url is None:
-            raise HTTPException(status_code=502, detail="IMMICH_URL is not set")
-        client = self._client_factory(self._env.immich_url, None)
-        try:
-            login = client.login(credentials.email, credentials.password.get_secret_value())
-            try:
-                client.logout(login.token)
-            except ImmichError as error:
-                logger.warning("Ending the Immich session of a sign-in failed: %s", error)
-        except ImmichError as error:
-            if error.status == 400:
-                raise HTTPException(status_code=422, detail=UNFIT) from error
-            raise HTTPException(status_code=401 if error.status == 401 else 502, detail=str(error)) from error
-        finally:
-            client.close()
+        with immich_session(self._env, self._client_factory, credentials, "sign-in") as (_client, login):
+            pass
         if not login.is_admin:
             raise HTTPException(status_code=403, detail="Only an Immich admin can sign in")
         return login.name
@@ -195,7 +212,7 @@ class SignIn:
         def start_session(request: Request, body: object = Body(None)) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
             if not self._env.sign_in:
                 raise HTTPException(status_code=409, detail="Sign-in is not turned on")
-            name = self._log_in(_credentials(body))
+            name = self._log_in(read_credentials(body, Credentials, UNFIT))
             response = JSONResponse(_document(True, name))
             response.set_cookie(
                 COOKIE,
