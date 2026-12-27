@@ -940,92 +940,39 @@ def tables(photo: str) -> dict[str, dict[str, str]]:
     return {"export_keys": {sha1(photo): "one key"}, "import_keys": {sha1(photo): "one key"}}
 
 
-@pytest.mark.parametrize(
-    ("size", "orientation"),
-    [((990, 790), "1"), (None, "1"), ((1000, 800), "6")],
-    ids=["another size", "no size here", "another orientation"],
-)
-def test_the_same_checksum_matches_whatever_size_and_orientation_are_stored(
-    tmp_path: Path, size: tuple[int, int] | None, orientation: str
+KEYED = pytest.mark.parametrize("given", [{}, tables("p")], ids=["by checksum", "by key table"])
+
+
+@KEYED
+def test_a_photo_matches_and_pairs_its_faces_whatever_size_is_stored(
+    tmp_path: Path, given: dict[str, dict[str, str]]
 ) -> None:
     client, stub, export = one_face(tmp_path)
-    asset = stub.assets[uid("here p")]
-    asset.original_size, asset.size, asset.exif_orientation = size, size, orientation
+    stub.assets[uid("here p")].original_size = (990, 790)
 
-    plan = plan_of(client, export)
+    plan = plan_of(client, export, **given)
 
     assert plan["matched"] == {"photos": 1, "faces": 1, "people": 1}
     assert listed(plan) == {}
 
 
-def test_a_file_photo_with_no_size_matches_by_its_checksum(tmp_path: Path) -> None:
-    client, _, export = one_face(tmp_path)
-    export["photos"][0].update(exif_orientation=None, original_width=None, original_height=None)
-
-    plan = plan_of(client, export)
-
-    assert plan["matched"] == {"photos": 1, "faces": 1, "people": 1}
-
-
-@pytest.mark.parametrize("side", ["export_keys", "import_keys"])
-def test_one_key_table_is_enough_to_compare_the_orientation(tmp_path: Path, side: str) -> None:
+@KEYED
+def test_a_photo_with_another_orientation_does_not_match(tmp_path: Path, given: dict[str, dict[str, str]]) -> None:
     client, stub, export = one_face(tmp_path)
     stub.assets[uid("here p")].exif_orientation = "6"
 
-    plan = plan_of(client, export, **{side: {sha1("p"): sha1("p")}})
+    plan = plan_of(client, export, **given)
 
+    assert plan["matched"] == {"photos": 0, "faces": 0, "people": 0}
     assert listed(plan)[("photo", "not_in_library")] == [["p"]]
 
 
-@pytest.mark.parametrize(("orientation", "found"), [("1", 1), ("6", 0)])
-def test_a_key_table_match_needs_the_orientation_and_not_the_size(tmp_path: Path, orientation: str, found: int) -> None:
-    client, stub, export = one_face(tmp_path)
-    asset = stub.assets[uid("here p")]
-    asset.original_size, asset.exif_orientation = (990, 790), orientation
+@KEYED
+def test_a_photo_of_the_file_with_no_size_has_no_identity(tmp_path: Path, given: dict[str, dict[str, str]]) -> None:
+    client, _, export = one_face(tmp_path)
+    export["photos"][0].update(exif_orientation=None, original_width=None, original_height=None)
 
-    plan = plan_of(client, export, **tables("p"))
+    plan = plan_of(client, export, **given)
 
-    assert plan["matched"]["photos"] == found
-    assert plan["matched"]["faces"] == found
-
-
-@pytest.mark.parametrize(
-    ("said", "stored"),
-    [(1, "6"), (6, "1"), (None, "1"), (1, "9")],
-    ids=["another here", "another in the file", "unknown in the file", "unknown here"],
-)
-def test_a_turn_and_a_dismissal_are_listed_where_the_orientations_may_differ(
-    tmp_path: Path, said: int | None, stored: str
-) -> None:
-    client, stub = world(tmp_path, {}, {}, ["judged", "turned"])
-    export = document(
-        {},
-        {},
-        photos=["judged"],
-        edits={"turned": ROTATE},
-        dismissed_turns=[{"asset_id": "judged", "answer": "upright", "edits_fingerprint": UNTURNED}],
-    )
-    for photo in export["photos"]:
-        photo["exif_orientation"] = said
-    for name in ("judged", "turned"):
-        stub.assets[uid(f"here {name}")].exif_orientation = stored
-
-    plan = plan_of(client, export)
-
-    assert plan["requests"] == [] and plan["waiting"] == 0
-    assert listed(plan) == {
-        ("dismissed_turn", "other_orientation"): [["judged"]],
-        ("photo", "other_orientation"): [["turned"]],
-    }
-
-
-def test_the_same_edits_under_another_orientation_are_not_taken_as_already_so(tmp_path: Path) -> None:
-    client, stub = world(tmp_path, {}, {}, ["p"])
-    asset = stub.assets[uid("here p")]
-    asset.edits, asset.exif_orientation = list(ROTATE), "6"
-    export = document({}, {}, edits={"p": ROTATE})
-
-    plan = plan_of(client, export)
-
-    assert plan["requests"] == []
-    assert listed(plan) == {("photo", "other_orientation"): [["p"]]}
+    assert plan["matched"]["photos"] == 0
+    assert listed(plan)[("photo", "no_identity")] == [["p"]]

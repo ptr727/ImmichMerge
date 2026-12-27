@@ -970,12 +970,11 @@ uv run python scripts/replay.py --url http://127.0.0.1:8080 --export immichmerge
 
 With [sign-in][sign-in] on, add `--api-key-file admin_script_key`, a file that holds an admin's API key with `user.read`.
 
-Photos match by the SHA-1 of the original file, whatever size Immich stored for it.
+Photos match by the SHA-1 of the original file, with the same orientation.
 Where the files of the two libraries differ, such as after their tags were rewritten, give a key of your own to each file.
 A key table is a CSV file of two columns with no header, the SHA-1 and the key.
 `--export-keys` takes the table of the first library, and `--import-keys` the table of the other.
 Give the same key to the same picture.
-With a table, photos match where their key and EXIF orientation are the same.
 A table replaces the SHA-1 for its whole library, so list every photo to match, the unchanged ones too.
 A photo that a table does not list, or lists with an empty key, is listed as unmatched.
 This table of two photos has made-up values.
@@ -989,7 +988,6 @@ Some answers are not replayed, and `--report` lists them with the reason.
 
 - Answers of the Duplicates page.
 - Crops and mirrors, since only a turn can be asked for.
-- A turn or a dismissal of a photo whose EXIF orientation is another one there, or unknown.
 - A face that Immich has not detected in the other library.
 - A person that has another name there.
 - A person whose faces there all belong to nobody.
