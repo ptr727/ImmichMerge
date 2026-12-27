@@ -65,8 +65,8 @@ Reason = Literal[
     "not_supported",
 ]
 
-Group = tuple[str, int, int, int]
-"""A photo's key, EXIF orientation, and original width and height, which matching photos share."""
+Group = tuple[str, int]
+"""A photo's key and EXIF orientation, which matching photos share."""
 Box = tuple[float, float, float, float]
 """A face box in the unedited picture, each side scaled to 0..1 of it."""
 
@@ -206,14 +206,16 @@ def _table(table: Mapping[str, str] | None) -> dict[str, str] | None:
 
 
 def _group(photo: Photo, table: Mapping[str, str] | None) -> Group | None:
-    """The group a photo matches in, None where it lacks a key, an orientation, or a size."""
+    """The group a photo matches in, None where it lacks a key or an orientation.
+
+    The original size is no part of it, since Immich versions read another one for some files.
+    """
     if photo.sha1 is None:
         return None
     key = photo.sha1.lower() if table is None else table.get(photo.sha1.lower())
-    orientation, width, height = photo.exif_orientation, photo.original_width, photo.original_height
-    if key is None or orientation is None or width is None or height is None:
+    if key is None or photo.exif_orientation is None:
         return None
-    return key, orientation, width, height
+    return key, photo.exif_orientation
 
 
 def _read(user: UserState, workbench: Workbench, reads: SuspectReads, sha1s: Sequence[str]) -> _Library:

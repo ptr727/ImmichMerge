@@ -724,8 +724,14 @@ Every photo, face, person, and answer of the file is asked for, already so, wait
 
 **Photos.** A photo's key is its SHA-1, or what `export_keys` or `import_keys` gives for it.
 Each table maps the SHA-1 of one side to a key of the caller's choice, for a library whose files differ.
-Photos match where key, EXIF orientation, and original width and height are equal, and none of them is missing.
-Several photos of one side with the same four make one group.
+One key is for files that show the same picture, the same way up and uncropped, at any size.
+Photos match where key and EXIF orientation are equal, and neither is missing.
+Several photos of one side that match the same make one group.
+The original size is not compared, since Immich 4.0 stores another size for some raw files than 3.x did.
+Each side's boxes are scaled by its own size, so a match needs no equal size.
+The orientation is compared, since another one can show the picture another way, and its boxes and turns with it.
+A photo with no stored size has no known orientation, so it matches nothing.
+On a cropped photo whose two stored sizes differ, a face near the far edge can fail to pair, and is then listed.
 Only this key's photos outside the trash are found, and only by a SHA-1 of the file itself.
 
 **Faces.** Boxes are compared in the unedited picture, each side scaled to 0..1 of it.
@@ -771,8 +777,8 @@ Nothing is asked where the answer is already stored here, either way round for a
 
 | Kind | Reason | Meaning |
 | --- | --- | --- |
-| `photo` | `no_identity` | The file lacks its key, EXIF orientation, or original size |
-| `photo` | `not_in_library` | No photo here has all four |
+| `photo` | `no_identity` | The file lacks its key or its EXIF orientation, which is unknown for a photo with no stored size |
+| `photo` | `not_in_library` | No photo here has both |
 | `photo`, `dismissed_turn` | `conflicting_edits` | Photos of one group want different edits, so none is applied |
 | `photo` | `edits_differ` | This photo's edits are others than the file's, and a turn cannot bring them together |
 | `dismissed_turn` | `edits_differ` | The dismissal was said of other edits than the file's photo wants, or than this photo has |

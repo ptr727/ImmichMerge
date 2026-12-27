@@ -8,7 +8,8 @@ It then asks for a new plan, until a plan holds no request.
 A second start goes on from where the library is.
 
 A key table is a CSV file of two columns with no header: the SHA-1 of an original file, and a key of your choice.
-Photos of the two libraries match where their keys do.
+Photos of the two libraries match where their keys and EXIF orientations do.
+Give one key only to files that show the same picture, the same way up and uncropped, at any size.
 A table replaces the SHA-1 for its whole library, so a photo it leaves out or gives no key matches nothing.
 
 The exit status is 0 once nothing is left to send, or after a dry run, and 1 where it stopped before that.

@@ -928,3 +928,51 @@ def test_a_plan_waits_for_the_store_and_a_failed_read_answers_502(tmp_path: Path
     stub.reads_fail = "Reading Immich's database failed: OperationalError"
     response = client.post("/api/replay/plan", json={"export": export})
     assert (response.status_code, response.json()) == (502, {"detail": stub.reads_fail})
+
+
+def one_face(tmp_path: Path) -> tuple[TestClient, StubImmich, dict[str, Any]]:
+    """One photo with one face, unnamed here and named in the file."""
+    client, stub = world(tmp_path, {"A": None}, {"a1": ("p", "A", 1)})
+    return client, stub, document({"ann": ("Ann", False)}, {"a1": ("p", "ann", 1)})
+
+
+def tables(photo: str) -> dict[str, dict[str, str]]:
+    return {"export_keys": {sha1(photo): "one key"}, "import_keys": {sha1(photo): "one key"}}
+
+
+KEYED = pytest.mark.parametrize("given", [{}, tables("p")], ids=["by checksum", "by key table"])
+
+
+@KEYED
+def test_a_photo_matches_and_pairs_its_faces_whatever_size_is_stored(
+    tmp_path: Path, given: dict[str, dict[str, str]]
+) -> None:
+    client, stub, export = one_face(tmp_path)
+    stub.assets[uid("here p")].original_size = (990, 790)
+
+    plan = plan_of(client, export, **given)
+
+    assert plan["matched"] == {"photos": 1, "faces": 1, "people": 1}
+    assert listed(plan) == {}
+
+
+@KEYED
+def test_a_photo_with_another_orientation_does_not_match(tmp_path: Path, given: dict[str, dict[str, str]]) -> None:
+    client, stub, export = one_face(tmp_path)
+    stub.assets[uid("here p")].exif_orientation = "6"
+
+    plan = plan_of(client, export, **given)
+
+    assert plan["matched"] == {"photos": 0, "faces": 0, "people": 0}
+    assert listed(plan)[("photo", "not_in_library")] == [["p"]]
+
+
+@KEYED
+def test_a_photo_of_the_file_with_no_size_has_no_identity(tmp_path: Path, given: dict[str, dict[str, str]]) -> None:
+    client, _, export = one_face(tmp_path)
+    export["photos"][0].update(exif_orientation=None, original_width=None, original_height=None)
+
+    plan = plan_of(client, export, **given)
+
+    assert plan["matched"]["photos"] == 0
+    assert listed(plan)[("photo", "no_identity")] == [["p"]]
