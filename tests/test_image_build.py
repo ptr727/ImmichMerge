@@ -5,8 +5,11 @@ rewrites only that file. frontend/e2e/run.sh, .python-version, and the workflows
 a Dependabot bump leaves a copy behind. They also hold a publish to the frontend checks.
 """
 
+import json
 import re
 from pathlib import Path
+
+from immich_merge.rotation_model import REVISION
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = ROOT / "src" / "immich_merge"
@@ -37,6 +40,20 @@ def test_the_package_holds_no_test_only_module() -> None:
     """The image installs only the package directory, so a module absent here is absent from the image."""
     present = sorted(path.name for path in PACKAGE.rglob("*.py") if path.stem in TEST_ONLY_MODULES)
     assert present == []
+
+
+def test_the_image_holds_the_rotation_model_file_that_was_measured() -> None:
+    text = read("Docker/Dockerfile")
+    url = r"https://huggingface\.co/ortusai/rightwayup/resolve/"
+    revision = only_match(url + r"([0-9a-f]+)/", text, "Docker/Dockerfile")
+    model = only_match(r"^ENV[\s\S]*?IMMICHMERGE_ROTATION_MODEL=\S*/(\S+\.onnx)", text, "Docker/Dockerfile")
+    add = r"^ADD --checksum=sha256:(\w+) .*\\\n\s+" + url + r"\w+/(\S+)"
+    added = {name: digest for digest, name in re.findall(add, text, flags=re.MULTILINE)}
+    rows = [json.loads(line) for line in read("scripts/rotation_bench_files.jsonl").splitlines()]
+    (row,) = [row for row in rows if row["source"].endswith("/ortusai/rightwayup") and row["file"] == model]
+    assert revision == row["revision"] == REVISION
+    assert added[model] == row["sha256"]
+    assert set(added) == {model, "LICENSE", "NOTICE"}
 
 
 def test_run_sh_pins_match_the_dockerfile() -> None:

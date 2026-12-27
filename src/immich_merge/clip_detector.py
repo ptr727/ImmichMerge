@@ -219,6 +219,7 @@ def turned_pngs(image_bytes: bytes) -> list[bytes]:
     encoded: list[bytes] = []
     for method in methods:
         buffer = io.BytesIO()
-        (image if method is None else image.transpose(method)).save(buffer, format="PNG", icc_profile=profile)
+        turned = image if method is None else image.transpose(method)
+        turned.save(buffer, format="PNG", compress_level=1, icc_profile=profile)
         encoded.append(buffer.getvalue())
     return encoded

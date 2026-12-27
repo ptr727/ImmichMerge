@@ -198,7 +198,8 @@ Ideas worth borrowing are the audit log and backup discipline of Face Workbench,
 - **Every published image is for amd64 and arm64.**
   That includes develop images and their `X.Y.Z-g<sha>` prerelease tags. A smoke-test image is amd64 only.
   The shared build workflow chooses the platforms.
-  The build stages are a Node frontend stage and a Python builder stage on the build platform, then a slim final stage.
+  The build stages are a Node frontend stage on the build platform, a Python builder stage, and a `rotation-model` stage for the model files.
+  A slim final stage takes from all three.
 - **The Dockerfile sets the toolchain versions.**
   Dependabot's Docker updates rewrite only the Dockerfile, so its uv version, Python image, and Node major are the ones that count.
   `frontend/e2e/run.sh` repeats the uv version and the Python image, and the frontend test workflow repeats the Node major.
@@ -326,6 +327,7 @@ One container, one process.
 | `orientation` | exists | The Orientation tab's suspect queue, its sources, its listing with the status reads, and its owner-scoped database reads. Also the apply and undo runs over asset edits, as run kinds of `merge`'s machinery and journal, and readiness (section 14) |
 | `orientation_runs` | planned | The face phase's detection request (section 14) |
 | `clip_detector` | exists | The CLIP detector's numpy core (section 14): the classifier and its training, the angle choice, and the image turning |
+| `rotation_model` | exists | The ready-made rotation model: its input, its answer, and the confidence a turn is proposed above (section 14, Rotation Model) |
 | `clip_scan` | exists | The CLIP scan (section 14): the model and reference checks, training, the two stages, and its background thread, stop flag, and state document |
 | `orientation_schedule` | exists | The scheduled suspect scans: the background thread, the busy check, each tick's steps, and the search watermark (section 14) |
 | `orientation_api` | exists | The `/api/orientation` router, which `api` includes. It holds the suspect, unpair, apply, undo, change, schedule, and CLIP routes (section 14) |
@@ -354,6 +356,7 @@ The container health check probes the port `load_environment` returns.
 | `IMMICHMERGE_PORT` | Listen port | `8080` |
 | `IMMICHMERGE_SIGN_IN` | `true` lets only an Immich admin use the tool (section 5, Security). Any other value leaves sign-in off | unset |
 | `IMMICHMERGE_STATIC_DIR` | Built frontend files | `/app/static` |
+| `IMMICHMERGE_ROTATION_MODEL` | Path of the rotation model file, which the image sets (section 14, Rotation Model) | unset |
 | `IMMICHMERGE_ALLOW_UNTESTED_VERSION` | `true` lifts the untested-version gate on every write to Immich, merges and settings changes alike (section 5, Compatibility Rules item 6). Any other value leaves it on | unset |
 | `IMMICHMERGE_SCAN_INTERVAL` | Hours between the Orientation tab's scheduled suspect scans, a whole number from 0 to 168, where 0 turns the schedule off (section 14, Suspects). An empty or unset value means 6. Any value that is not a whole number from 0 to 168 stops startup with an error naming the variable | `6` |
 | `IMMICHMERGE_ML_URL` | Immich machine-learning service URL for the CLIP detector, replacing the `machineLearning.urls` list it otherwise reads (section 14, CLIP Detector) | unset |
@@ -3499,7 +3502,7 @@ A schedule also runs the duplicate scan, the two smart search presets, and the C
 The CLIP detector is a suspect source built into the tool (#125).
 It finds mis-rotated photos that have no duplicate and match no search prompt, which the other sources miss.
 It scores the CLIP embeddings Immich already stores for smart search, then confirms each candidate through Immich's own machine-learning service.
-No machine-learning runtime goes into the image: the tool runs a linear classifier in numpy, and Immich's service does every encoding.
+No machine-learning runtime goes into the image for it: the tool runs a linear classifier in numpy, and Immich's service does every encoding.
 Using Immich's service avoids bundling an encoder, but it does not guarantee a match with every stored embedding.
 The model check below verifies that the current encoder matches most stored embeddings before any scan.
 The design comes first and an accuracy spike comes second (The Spike, below).
@@ -3822,7 +3825,7 @@ It sampled 2,000 assets, held out 400, and skipped none.
   A library holds far more upright photos than mis-rotated ones, so stage 2's work is mostly upright candidates.
   At 4.0%, a library of 100,000 photos gives about 4,000 candidates, eight scans at the cap of 500.
   Each candidate is confirmed once per classifier.
-  A new classifier, such as one trained after an Immich upgrade, trains for over an hour and confirms that backlog again.
+  A new classifier, such as one trained after an Immich upgrade, can take over an hour to train and confirms that backlog again.
 - **Stage 2.**
   It was measured over all 400 held-out photos, not only stage 1's candidates, which may be harder.
   It chose the turn that undoes the applied one for 98.5% of them.
@@ -3841,12 +3844,15 @@ It sampled 2,000 assets, held out 400, and skipped none.
   So a scan that trains on 2,000 assets can take over an hour.
   Stage 2 fetches a preview and makes four encodes, about 3.0 seconds a candidate at the same pace.
   So confirming 500 candidates takes about 25 minutes.
+  These times were measured with the turned PNGs at Pillow's default compression level, and the scan saves them at level 1.
+  On 4 generated 1440x2160 JPEGs, one decode and four PNGs take 0.99 seconds of CPU a photo at level 1, against 6.69 at the default.
+  Those JPEGs had noise added, which is hard to compress, so a real photo takes less time than this at the default level.
 - **What it did not measure.**
   It ran one model on one library, so the floors and the threshold may need revisiting for the default models.
   On public photos both defaults scored above the 40% floor (Shipped Classifiers, below), and neither is measured on a library.
   `ViT-B-32__openai` is the default on 3.4.2 and on a migrated 4.0 install that never set a model.
   `ViT-B-16-SigLIP2__webli` is the default on a new 4.0 install.
-  If either scores below the floor, every scan trains and then fails, which takes over an hour on a large library.
+  If either scores below the floor, every scan trains and then fails, which can take over an hour on a large library.
   It compared no stored row against a different model or model-file revision.
   It did not measure how many sampled photos were not upright to begin with.
   It measured turned copies of upright photos, not real mis-rotated ones.
@@ -3945,6 +3951,33 @@ The same 298 photos were encoded with each on a CPU, and the unturned encodes co
   The trust check therefore needs reference pictures chosen for this model whose cosine between the revisions is well below the floor.
   Immich's issue 33286 reports the same difference.
 - **No GPU build was compared.**
+
+#### Rotation Model
+
+The image holds RightWayUp Fast, a ready-made model that reads a picture and says which quarter turn makes it upright.
+The maintainer decided on 2026-12-27, on #227, to try it as a second detector beside the CLIP one.
+The `rotation_model` module runs it, and no scan and no route calls that module.
+
+- **The file.**
+  The `rotation-model` stage of `Docker/Dockerfile` takes `fast-s224-int8.onnx`, `LICENSE`, and `NOTICE` from one revision of `ortusai/rightwayup`.
+  Each is checked by SHA-256, and they are copied to `/app/models/rightwayup/`.
+  `tests/test_image_build.py` holds the revision and the model's hash equal to its row in `scripts/rotation_bench_files.jsonl`, so the shipped file is the measured one.
+  `IMMICHMERGE_ROTATION_MODEL` is its path.
+- **The input.**
+  The picture is read as it is stored, with no EXIF orientation applied.
+  It is resized to fit a 224 pixel square, padded, and normalized, and OpenCV runs the model.
+- **The answer.**
+  The model gives one probability per degree the picture was turned, and each quarter turn takes the 90 degrees around it.
+  The turn needed is the one that undoes it.
+  The confidence is the probability of the turn minus that of upright, and a turn of 0 has none.
+- **A proposal** is a turn whose confidence is above 0.357, which was chosen on public photos ([DOMAIN.md](./DOMAIN.md#a-test-before-replacing-local-training)).
+- **The detector's name** is what `detector()` returns: `rotation`, the model `rightwayup-fast-int8`, the revision, and the threshold.
+- **One caller at a time** uses the network, behind a lock.
+  OpenCV runs on one thread in the app, which `duplicate_engines` sets for the process.
+- **A failure** raises and gives no turn.
+  A file that cannot be loaded, and an answer that is not 360 probabilities, raise `RotationModelError`.
+  Bytes that are not a picture raise `ImageDecodeError`, as in the CLIP detector.
+- `scripts/rotation_bench.py` builds this model's input and reads its answer with the module's code.
 
 ### Review
 

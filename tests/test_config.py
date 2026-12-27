@@ -152,3 +152,10 @@ def test_each_directory_comes_from_its_own_variable() -> None:
         }
     )
     assert (env.config_dir, env.cache_dir, env.static_dir) == (Path("/a/config"), Path("/a/cache"), Path("/a/static"))
+
+
+def test_the_rotation_model_path_is_unset_unless_given() -> None:
+    assert load_environment({}).rotation_model is None
+    assert load_environment({"IMMICHMERGE_ROTATION_MODEL": "  "}).rotation_model is None
+    given = load_environment({"IMMICHMERGE_ROTATION_MODEL": " /models/fast.onnx "})
+    assert given.rotation_model == Path("/models/fast.onnx")
