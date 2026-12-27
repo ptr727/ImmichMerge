@@ -347,7 +347,7 @@ describe("EditConfirm", () => {
     expect(document.querySelector('[data-warning="detection"]')).not.toBeNull();
   });
 
-  it("says a queue it could not read, and nothing where no admin key reads it", async () => {
+  it("says a queue it could not read, and nothing of an answer without one where no key can read it", async () => {
     const admin = (permissions: string[]): Status => ({ ...status(), admin_key: { present: true, permissions, error: null } });
     const unread = () => document.querySelector('[data-warning="detection-unread"]');
     const shown = async (current: Status, settings: Promise<unknown>) => {
