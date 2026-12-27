@@ -134,8 +134,9 @@ It never writes to the database.
   On another version you can browse and dry-run.
   A live merge, orientation change, face detection request, or settings change is refused until you set `IMMICHMERGE_ALLOW_UNTESTED_VERSION=true`.
 - Docker with Compose, on the host that runs Immich's own compose project.
-- Room for the image download, about 134 to 140 MB on amd64.
+- Room for the image download, about 153 to 159 MB on amd64.
   The OpenCV library is 55 to 61 MB of that, and adds 34 to 38 MB on arm64.
+  The rotation model file is 19 MB of it, compressed.
 - An Immich API key, and access to Immich's Postgres to create a read-only role.
 
 ### 1. Create the Read-Only Database Role
@@ -306,6 +307,7 @@ The health check, the API document at `/openapi.json`, and the files of the page
 | `IMMICHMERGE_STATIC_DIR` | Directory the app serves the built frontend from | `/app/static` |
 | `IMMICHMERGE_SCAN_INTERVAL` | Hours between the Orientation tab's automatic scans, a whole number from 0 to 168, where 0 turns them off | `6` |
 | `IMMICHMERGE_ML_URL` | URL of Immich's machine-learning service, which replaces the URLs in Immich's config for the CLIP detector, such as `http://immich-machine-learning:3003` | unset |
+| `IMMICHMERGE_ROTATION_MODEL` | Path of the rotation model file the image holds, which the image sets | unset |
 | `IMMICHMERGE_ALLOW_UNTESTED_VERSION` | `true` allows live merges, orientation changes, face detection requests, and settings changes on an Immich version outside the tested range | unset |
 
 `/config` holds `settings.json` and the `state.db` journal, and `/cache` holds the face crop cache.
@@ -439,6 +441,7 @@ Scan now runs one at once, also while the schedule is off.
   A scan confirms up to 500 candidates.
   A confirmed candidate that needs a turn joins the queue with its proposed turn and a confidence.
   One that is already upright is left out.
+  A photo already in the queue with a proposed turn keeps it.
   An asset with no stored embedding, or with an edit, is not scored.
   A photo with no clear up gets a low confidence or none.
   A mis-rotated photo whose stored embedding already looks upright is never checked further.
@@ -471,6 +474,7 @@ Keeping a photo as is, or dismissing it as **Can't tell**, hides its suspect, an
 
 Pick the upright option on a card with the keys 2, 3, and 4 for a turn of 90, 180, and 270 degrees.
 Key 1 picks the current picture.
+A second mark, "CLIP says", shows where the CLIP detector would turn the photo another way than the proposed turn.
 Accept then acts on the pick.
 With the current picture picked, Keep as is dismisses the suspect at once, and D does the same.
 Both say that the photo is already the right way up, and [The Decision Record][decision-record] keeps that answer.
@@ -966,11 +970,12 @@ uv run python scripts/replay.py --url http://127.0.0.1:8080 --export immichmerge
 
 With [sign-in][sign-in] on, add `--api-key-file admin_script_key`, a file that holds an admin's API key with `user.read`.
 
-Photos match by the SHA-1 of the original file, with the same orientation and size.
+Photos match by the SHA-1 of the original file, with the same orientation.
 Where the files of the two libraries differ, such as after their tags were rewritten, give a key of your own to each file.
 A key table is a CSV file of two columns with no header, the SHA-1 and the key.
 `--export-keys` takes the table of the first library, and `--import-keys` the table of the other.
-Give the same key to the same picture.
+Give one key only to files that show the same picture, the same way up and uncropped.
+Another size alone is fine.
 A table replaces the SHA-1 for its whole library, so list every photo to match, the unchanged ones too.
 A photo that a table does not list, or lists with an empty key, is listed as unmatched.
 This table of two photos has made-up values.
@@ -1079,6 +1084,7 @@ The third-party tools, libraries, and actions this project depends on.
 - [pytest-cov][pytest-cov-link]: Coverage plugin for pytest.
 - [Python][python-link]: Backend language and runtime.
 - [React][react-link]: UI library for the frontend.
+- [RightWayUp][rightwayup-link]: Ready-made rotation model by ORTUS AI, whose Fast file the image holds under the Apache 2.0 license.
 - [ruff][ruff-link]: Python linter and formatter.
 - [ShellCheck][shellcheck-link]: Shell script linter.
 - [shfmt][shfmt-link]: Shell script formatter.
@@ -1099,6 +1105,9 @@ Licensed under the [MIT License][license]\
 
 The Docker image also holds [OpenCV][opencv-link] as `opencv-python-headless`, under the Apache 2.0 license.
 That package bundles FFmpeg libraries under the LGPL, and carries the license texts of what it bundles.
+
+The image also holds the [RightWayUp][rightwayup-link] Fast rotation model, Copyright ORTUS AI SOFTWARE LIMITED, under the Apache 2.0 license.
+Its `LICENSE` and `NOTICE` files sit beside it in `/app/models/rightwayup/`.
 
 <!-- Sections -->
 
@@ -1179,6 +1188,7 @@ That package bundles FFmpeg libraries under the LGPL, and carries the license te
 [pytest-link]: https://docs.pytest.org/
 [python-link]: https://www.python.org/
 [react-link]: https://react.dev/
+[rightwayup-link]: https://huggingface.co/ortusai/rightwayup
 [ruff-link]: https://docs.astral.sh/ruff/
 [shellcheck-link]: https://www.shellcheck.net/
 [shfmt-link]: https://github.com/mvdan/sh

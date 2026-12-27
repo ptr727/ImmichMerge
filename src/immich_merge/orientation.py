@@ -51,6 +51,7 @@ from immich_merge.state import (
     DismissAnswer,
     EditChange,
     NewChange,
+    Opinion,
     Photo,
     Proposal,
     Seen,
@@ -624,12 +625,15 @@ class Orientation:
             undo = self._undo_offers([asset_id for asset_id in ids if shown[asset_id] == "fixed"], edits)
             dismissed = [asset_id for asset_id in ids if shown[asset_id] == "dismissed"]
             answered = state.dismiss_answers(self._user, dismissed)
+        opinions = state.turn_opinions(self._user, ids)
         return {
             "total": len(chosen),
             "counts": counts,
             "suspects": [
                 {
-                    **_suspect_json(row, admitted[row.asset_id], edits.get(row.asset_id, []), face_counts, shown),
+                    **_suspect_json(
+                        row, admitted[row.asset_id], edits.get(row.asset_id, []), face_counts, shown, opinions
+                    ),
                     "paired": row.asset_id in partners,
                     "undo": undo.get(row.asset_id),
                     "dismiss_answer": answered.get(row.asset_id),
@@ -668,6 +672,7 @@ class Orientation:
             ids = sorted(admitted)
             edits = session.edits(ids)
             face_counts = session.face_counts(ids)
+        opinions = state.turn_opinions(self._user, ids)
         held: list[dict[str, Any]] = []
         stale: list[state.AcceptedTurn] = []
         for turn in stored:
@@ -677,7 +682,7 @@ class Orientation:
                 continue
             row = by_id[turn.asset_id]
             suspect = {
-                **_suspect_json(row, admitted[row.asset_id], live, face_counts, shown),
+                **_suspect_json(row, admitted[row.asset_id], live, face_counts, shown, opinions),
                 "paired": row.asset_id in partners,
                 "undo": None,
                 "dismiss_answer": None,
@@ -1239,18 +1244,29 @@ class Orientation:
             "error": error,
         }
 
-    def turn_takers(self, asset_ids: Sequence[str]) -> tuple[dict[str, str], set[str]]:
-        """The ids whose queue row could take a proposed turn, in order, and the live set of fixed assets among them.
+    def confirmable(self, asset_ids: Sequence[str]) -> tuple[dict[str, str], set[str]]:
+        """The ids the CLIP scan confirms, and the live set of fixed assets among all of them.
 
-        Each id comes with the fingerprint of its edits now, which a proposal for it is stored with.
-        A candidate with no row, or a pending row with no turn, takes one. The CLIP scan confirms only those.
+        An id with no row or a pending row is confirmed, a row that already has a turn included, unless it is fixed.
+        Those with a row come first, since the user may answer them soon, and each group keeps the order given.
+        Each id comes with the fingerprint of its edits now, which its opinion and proposal are stored with.
         """
         rows = {row.asset_id: row for row in state.suspects(self._user)}
         with self._reads.open() as session:
             fixed = self._fixed(session, set(asset_ids))
-            takers = [asset_id for asset_id in asset_ids if _takes_turn(rows.get(asset_id), asset_id, fixed)]
-            edits = session.edits(takers) if takers else {}
-        return {asset_id: edits_fingerprint(edits.get(asset_id, [])) for asset_id in takers}, fixed
+            found = [
+                asset_id
+                for asset_id in asset_ids
+                if asset_id not in fixed and ((row := rows.get(asset_id)) is None or row.status == "pending")
+            ]
+            found.sort(key=lambda asset_id: asset_id not in rows)
+            edits = session.edits(found) if found else {}
+        return {asset_id: edits_fingerprint(edits.get(asset_id, [])) for asset_id in found}, fixed
+
+    def fixed_among(self, asset_ids: Sequence[str]) -> set[str]:
+        """The named assets that have a fix, read live."""
+        with self._reads.open() as session:
+            return self._fixed(session, set(asset_ids))
 
     def search(self, prompt: str, limit: int, search_filter: dict[str, Any] | None = None) -> dict[str, Any]:
         """Queue the images a smart search ranks first, with no proposed turn.
@@ -1390,7 +1406,12 @@ def _pair_proposals(first: str, second: str, scored: tuple[int, float] | None) -
 
 
 def _suspect_json(
-    row: Suspect, size: tuple[int, int], edits: Edits, face_counts: Mapping[str, int], shown: Mapping[str, Status]
+    row: Suspect,
+    size: tuple[int, int],
+    edits: Edits,
+    face_counts: Mapping[str, int],
+    shown: Mapping[str, Status],
+    opinions: Mapping[str, Sequence[Opinion]],
 ) -> dict[str, Any]:
     live = edits_fingerprint(edits)
     return {
@@ -1406,6 +1427,11 @@ def _suspect_json(
         # False too for a proposal stored with no fingerprint, so bulk accept skips what it cannot check.
         "proposal_current": row.proposed_turn is not None and row.proposal_fingerprint == live,
         "confidence": row.confidence,
+        "opinions": [
+            {"detector": opinion.detector, "turn": opinion.turn, "confidence": opinion.confidence}
+            for opinion in opinions.get(row.asset_id, [])
+            if opinion.edits_fingerprint == live
+        ],
         "status": shown[row.asset_id],
         "created_at": row.created_at,
         "updated_at": row.updated_at,

@@ -429,6 +429,22 @@ def test_smart_search_names_immichs_reason_where_it_is_off() -> None:
     assert caught.value.status == 400
 
 
+@pytest.mark.parametrize(
+    "search_filter",
+    [
+        {"createdAfter": "2024-01-01T00:00:00.000Z"},
+        {"createdAt": {}},
+        {"createdAt": {"since": "2024-01-01T00:00:00.000Z"}},
+        {"createdAt": {"gte": "2024-01-01T00:00:00"}},
+    ],
+)
+def test_smart_search_refuses_a_filter_immich_would_refuse(search_filter: dict[str, Any]) -> None:
+    stub = stub_with_assets()
+    with pytest.raises(ImmichError, match="Validation failed") as caught:
+        client_over(stub).smart_search("a sideways photo", 10, search_filter)
+    assert caught.value.status == 400
+
+
 @pytest.mark.parametrize("size", [0, 1001])
 def test_smart_search_refuses_a_size_immich_would_refuse(size: int) -> None:
     stub = stub_with_assets()

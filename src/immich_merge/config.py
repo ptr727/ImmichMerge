@@ -49,6 +49,7 @@ class Environment:
     scan_interval_hours: int = DEFAULT_SCAN_INTERVAL_HOURS
     ml_url: str | None = None
     sign_in: bool = False
+    rotation_model: Path | None = None
 
     def __repr__(self) -> str:
         """Hide secret values from any log line or traceback."""
@@ -90,6 +91,7 @@ def load_environment(env: Mapping[str, str] | None = None) -> Environment:
         port = 0
     if not 1 <= port <= 65535:
         raise ValueError(f"IMMICHMERGE_PORT must be a port number from 1 to 65535, got {raw_port!r}")
+    rotation_model = source.get("IMMICHMERGE_ROTATION_MODEL", "").strip()
     return Environment(
         immich_url=clean_url(source.get("IMMICH_URL")),
         immich_external_url=clean_url(source.get("IMMICH_EXTERNAL_URL")),
@@ -104,6 +106,7 @@ def load_environment(env: Mapping[str, str] | None = None) -> Environment:
         scan_interval_hours=scan_interval_hours,
         ml_url=clean_url(source.get("IMMICHMERGE_ML_URL")),
         sign_in=source.get("IMMICHMERGE_SIGN_IN", "").strip().lower() == "true",
+        rotation_model=Path(rotation_model) if rotation_model else None,
     )
 
 

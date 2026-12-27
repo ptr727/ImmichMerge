@@ -18,7 +18,7 @@ from immich_merge.orientation import Source, Status
 from immich_merge.replay import Reason, Step, UnmatchedKind
 from immich_merge.workbench import State
 
-API_VERSION = 12
+API_VERSION = 13
 """The version of the supported API, raised by one whenever `openapi.json` changes in anything but its wording."""
 
 type Kind = Literal["person", "face"]
@@ -756,6 +756,14 @@ class UndoOffer(TypedDict):
     change_id: int
 
 
+class SuspectOpinion(TypedDict):
+    """What one picture detector says of the photo: the turn that makes it upright, 0 where it already is."""
+
+    detector: str
+    turn: Literal[0, 90, 180, 270]
+    confidence: float | None
+
+
 class Suspect(TypedDict):
     """A photo in the Orientation tab's queue. Accepting a turn sends its `edits_fingerprint` back."""
 
@@ -770,6 +778,7 @@ class Suspect(TypedDict):
     proposed_turn: Turn | None
     proposal_current: bool
     confidence: float | None
+    opinions: list[SuspectOpinion]
     status: Status
     created_at: str
     updated_at: str
@@ -1150,7 +1159,7 @@ class ReplayPerson(TypedDict):
 
 
 class ReplayPhotoMatch(TypedDict):
-    """The photos of the file and of this library that have one key, EXIF orientation, and original size."""
+    """The photos of the file and of this library that match, by key and EXIF orientation."""
 
     file: list[str]
     here: list[str]
