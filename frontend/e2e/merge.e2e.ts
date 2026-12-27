@@ -5,6 +5,7 @@ import {
   cards,
   countMergePosts,
   firstPersonId,
+  holdRoute,
   openWorkbench,
   people,
   putSetting,
@@ -94,18 +95,12 @@ async function stoppedRun(page: Page, reload: boolean): Promise<void> {
   if (named !== null) expect(left).toContain(named.id);
 
   let reloading = reload;
-  let release = () => undefined as void;
+  let release = () => {};
   if (reload) {
     await page.route("**/api/refresh", (route) => route.fulfill({ status: 503, json: { detail: { state: "loading", error: null } } }));
     await page.route("**/api/store", (route) => (reloading ? route.fulfill({ json: LOADING_STORE }) : route.continue()));
   } else {
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    await page.route("**/api/candidates*", async (route) => {
-      await held;
-      await route.continue();
-    });
+    release = await holdRoute(page, "**/api/candidates*");
   }
   await page.getByRole("button", { name: "Close" }).click();
   if (!reload) {

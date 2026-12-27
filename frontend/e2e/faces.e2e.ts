@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { MERGE } from "./env";
-import { people, type PersonSummary } from "./helpers";
+import { holdRoute, people, type PersonSummary } from "./helpers";
 
 // These specs share the live stub with the merge specs, so every move made here is undone before the next test.
 test.describe.configure({ mode: "serial" });
@@ -175,10 +175,7 @@ test("a move to a new person creates it, and its report links to it", async ({ p
 });
 
 test("keeps Cancel from moving sideways when a late status answer makes the move a simulation", async ({ page }) => {
-  let answer = () => {};
-  const held = new Promise<void>((resolve) => (answer = resolve));
-  await page.route("**/api/status", async (route) => {
-    await held;
+  const answer = await holdRoute(page, "**/api/status", async (route) => {
     const response = await route.fetch();
     const status = await response.json();
     await route.fulfill({ response, json: { ...status, settings: { ...status.settings, dry_run: true } } });
