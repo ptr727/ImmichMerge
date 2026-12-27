@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { BASE } from "./env";
+import { putSetting } from "./helpers";
 
 const dark = (page: Page) => expect(page.locator("html")).toHaveClass(/(^| )dark( |$)/);
 const light = (page: Page) => expect(page.locator("html")).not.toHaveClass(/(^| )dark( |$)/);
@@ -16,7 +17,7 @@ async function schemeAndTwoFrames(page: Page, colorScheme: "dark" | "light"): Pr
 
 test("follows the browser's color scheme with the System theme, and only then", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
-  await page.request.put(`${BASE}/api/settings`, { data: { theme: "dark" } });
+  await putSetting(BASE, "theme", "dark");
   try {
     await page.goto(`${BASE}/#/settings`);
     await dark(page);
@@ -35,7 +36,7 @@ test("follows the browser's color scheme with the System theme, and only then", 
     await schemeAndTwoFrames(page, "dark");
     await light(page);
   } finally {
-    await page.request.put(`${BASE}/api/settings`, { data: { theme: "dark" } });
+    await putSetting(BASE, "theme", "dark");
   }
 });
 

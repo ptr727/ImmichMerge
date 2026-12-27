@@ -333,6 +333,8 @@ docker compose -f docker-compose.yml -f immich-merge.yml up -d immich-merge
 ```
 
 To go back, set the image in `immich-merge.yml` to the version you ran before, such as `ptr727/immichmerge:0.3.33` in place of `ptr727/immichmerge:latest`.
+Where the theme is `system`, choose `dark` or `light` before you go back.
+An earlier version rejects `system`, so it runs on default settings and saves none until `settings.json` is corrected.
 Then put the copy back and start that image:
 
 ```shell
