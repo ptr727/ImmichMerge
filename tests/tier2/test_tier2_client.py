@@ -1,6 +1,7 @@
 """The REST calls of immich_client against a real Immich."""
 
 import io
+from datetime import timedelta
 from typing import Any
 
 import psycopg
@@ -8,7 +9,8 @@ import pytest
 from conftest import Tier2
 from PIL import Image, ImageOps
 
-from immich_merge.immich_client import ImmichClient, ImmichError, has_permission
+from immich_merge.immich_client import SMART_SEARCH_MAX, ImmichClient, ImmichError, has_permission
+from immich_merge.orientation_schedule import watermark_text
 
 MAX_DISTANCE = 0.3
 
@@ -90,3 +92,29 @@ def test_asset_images_decode_and_match_the_stored_face_geometry(
             with Image.open(io.BytesIO(image.content)) as decoded:
                 shown = ImageOps.exif_transpose(decoded)
             assert shown.width / shown.height == pytest.approx(width / height, rel=0.02), (key, size)
+
+
+def test_a_smart_search_takes_the_schedules_creation_time_filter(
+    client: ImmichClient, db: psycopg.Connection[Any], tier2: Tier2
+) -> None:
+    with db.cursor() as cur:
+        cur.execute(
+            'SELECT id::text, "createdAt" FROM asset WHERE id = ANY(%s::uuid[]) ORDER BY "createdAt" DESC LIMIT 1',
+            (list(tier2.assets.values()),),
+        )
+        row = cur.fetchone()
+        assert row is not None
+        newest_id, newest = str(row[0]), row[1]
+        cur.execute('SELECT id::text FROM asset WHERE "createdAt" >= %s', (watermark_text(newest),))
+        admitted = {str(found[0]) for found in cur.fetchall()}
+        cur.execute('SELECT max("createdAt") FROM asset')
+        last = cur.fetchone()
+        assert last is not None
+
+    def search(since: str) -> set[str]:
+        return set(client.smart_search("a person", SMART_SEARCH_MAX, {"createdAt": {"gte": since}}))
+
+    found = search(watermark_text(newest))
+    assert newest_id in found
+    assert found <= admitted
+    assert search(watermark_text(last[0] + timedelta(days=1))) == set()

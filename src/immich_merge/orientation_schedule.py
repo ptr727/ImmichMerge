@@ -44,7 +44,7 @@ def _reason(error: Exception) -> str:
 
 
 def watermark_text(moment: datetime) -> str:
-    """The watermark as Immich's `createdAfter` takes it: UTC, to the millisecond, which never rounds it up."""
+    """The watermark as Immich's `filter.createdAt.gte` takes it: UTC, to the millisecond, which never rounds it up."""
     return moment.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
@@ -259,7 +259,7 @@ class ScanSchedule:
         stored = state.schedule_watermark(user)
         context = TickContext(
             queue,
-            None if stored is None else {"createdAfter": stored},
+            None if stored is None else {"createdAt": {"gte": stored}},
             None if newest is None else watermark_text(newest),
             self._clip,
         )
