@@ -162,6 +162,13 @@ ORIENTATION_ASSETS_SQL: LiteralString = (
 
 ORIENTATION_NEWEST_SQL: LiteralString = 'SELECT max(asset."createdAt") ' + _ORIENTATION_IMAGES
 
+ORIENTATION_UNEDITED_SQL: LiteralString = (
+    "SELECT asset.id::text "
+    + _ORIENTATION_IMAGES
+    + ' AND NOT EXISTS (SELECT 1 FROM asset_edit WHERE asset_edit."assetId" = asset.id) ORDER BY asset.id'
+)
+"""The id of every image the Orientation tab may queue that has no edit. The owner is the only parameter."""
+
 # Every image the Orientation tab may queue that sits in an Immich duplicate group, with its group, by group.
 # The owner is the only parameter.
 DUPLICATE_IMAGES_SQL: LiteralString = (

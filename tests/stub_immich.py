@@ -338,6 +338,15 @@ class _StubSuspectSession:
         with self._stub.lock:
             return max((asset.created_at for asset in self._stub.assets.values() if asset.admitted), default=None)
 
+    def unedited_images(self) -> list[str]:
+        self._stub.read_calls.append(("unedited_images", []))
+        with self._stub.lock:
+            return sorted(
+                asset_id
+                for asset_id, asset in self._stub.assets.items()
+                if asset.admitted and asset.size is not None and not asset.edits
+            )
+
     def duplicate_images(self) -> list[DuplicateImage]:
         self._stub.read_calls.append(("duplicate_images", []))
         with self._stub.lock:

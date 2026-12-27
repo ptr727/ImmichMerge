@@ -36,6 +36,7 @@ from immich_merge.immich_schema import (
     DUPLICATE_IMAGES_SQL,
     ORIENTATION_ASSETS_SQL,
     ORIENTATION_NEWEST_SQL,
+    ORIENTATION_UNEDITED_SQL,
     PHOTOS_BY_SHA1_SQL,
     PHOTOS_SQL,
     connect_read_only,
@@ -61,11 +62,11 @@ from immich_merge.state import (
 )
 from immich_merge.tested_versions import write_refusal
 
-Source = Literal["duplicates", "clip", "import", "search", "flag"]
+Source = Literal["duplicates", "clip", "rotation", "import", "search", "flag"]
 Status = Literal["pending", "dismissed", "fixed", "partner fixed"]
 FaceFilter = Literal["any", "at-most-one", "none"]
 
-SOURCES: tuple[Source, ...] = ("duplicates", "clip", "import", "search", "flag")
+SOURCES: tuple[Source, ...] = ("duplicates", "clip", "rotation", "import", "search", "flag")
 STATUSES: tuple[Status, ...] = ("pending", "dismissed", "fixed", "partner fixed")
 TURNS = (90, 180, 270)
 ASSET_IDS_MAX = 100_000
@@ -162,6 +163,10 @@ class SuspectSession(Protocol):
         """The newest creation time among the owner's admitted images, on Immich's clock, None where there is none."""
         ...
 
+    def unedited_images(self) -> list[str]:
+        """The id of every image a source may queue that has no edit."""
+        ...
+
     def duplicate_images(self) -> list[DuplicateImage]:
         """Every image a source may queue that sits in a duplicate group, by group."""
         ...
@@ -252,6 +257,10 @@ class _PostgresSession:
     def newest_created_at(self) -> datetime | None:
         row = self._conn.execute(ORIENTATION_NEWEST_SQL, (self._owner,)).fetchone()
         return None if row is None or row[0] is None else cast("datetime", row[0])
+
+    def unedited_images(self) -> list[str]:
+        rows = self._conn.execute(ORIENTATION_UNEDITED_SQL, (self._owner,)).fetchall()
+        return [str(row[0]) for row in rows]
 
     def duplicate_images(self) -> list[DuplicateImage]:
         rows = self._conn.execute(DUPLICATE_IMAGES_SQL, (self._owner,)).fetchall()
@@ -1263,6 +1272,40 @@ class Orientation:
             edits = session.edits(found) if found else {}
         return {asset_id: edits_fingerprint(edits.get(asset_id, [])) for asset_id in found}, fixed
 
+    def unedited_images(self) -> list[str]:
+        """Every admitted image with no edit, which the rotation scan judges from."""
+        with self._reads.open() as session:
+            return session.unedited_images()
+
+    def unedited(self, asset_ids: Sequence[str]) -> tuple[set[str], set[str]]:
+        """The ids that are still admitted, with no edit and no fix, and the live set of fixed assets among all.
+
+        An undo can leave a fixed photo with no edit, so the edits alone do not say.
+        """
+        with self._reads.open() as session:
+            admitted = session.admitted(list(asset_ids))
+            fixed = self._fixed(session, set(asset_ids))
+            edited = session.edits(sorted(admitted))
+        return set(admitted) - fixed - set(edited), fixed
+
+    def proposals(self, source: Source) -> list[Suspect]:
+        """The pending rows of the source that hold a proposed turn, whatever status the tab shows."""
+        return [
+            row
+            for row in state.suspects(self._user)
+            if row.source == source and row.status == "pending" and row.proposed_turn is not None
+        ]
+
+    def waiting(self, source: Source) -> int:
+        """How many proposals of the source wait for an answer, each on a suspect the tab shows pending."""
+        wanted = self.proposals(source)
+        if not wanted:
+            return 0
+        partners = pair_partners(state.suspects(self._user))
+        with self._reads.open() as session:
+            _, shown = self._shown(session, wanted, partners)
+        return sum(status == "pending" for status in shown.values())
+
     def fixed_among(self, asset_ids: Sequence[str]) -> set[str]:
         """The named assets that have a fix, read live."""
         with self._reads.open() as session:
@@ -1405,6 +1448,11 @@ def _pair_proposals(first: str, second: str, scored: tuple[int, float] | None) -
     ]
 
 
+def _below_threshold(opinion: Opinion) -> bool:
+    """Whether the opinion names a turn its detector did not propose, which the tab treats as no other turn."""
+    return opinion.turn != 0 and opinion.detail.get("proposed") is False
+
+
 def _suspect_json(
     row: Suspect,
     size: tuple[int, int],
@@ -1430,7 +1478,7 @@ def _suspect_json(
         "opinions": [
             {"detector": opinion.detector, "turn": opinion.turn, "confidence": opinion.confidence}
             for opinion in opinions.get(row.asset_id, [])
-            if opinion.edits_fingerprint == live
+            if opinion.edits_fingerprint == live and not _below_threshold(opinion)
         ],
         "status": shown[row.asset_id],
         "created_at": row.created_at,

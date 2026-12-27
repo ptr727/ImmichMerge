@@ -568,6 +568,14 @@ MIGRATIONS: list[str] = [
     )
     WHERE place = 1;
     """,
+    """
+    CREATE TABLE rotation_marks (
+        owner_id TEXT NOT NULL PRIMARY KEY,
+        revision TEXT NOT NULL,
+        position REAL NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    """,
 ]
 
 _OWNED_TABLES = (
@@ -585,6 +593,7 @@ _OWNED_TABLES = (
     "orientation_schedule",
     "duplicate_seed",
     "turn_opinions",
+    "rotation_marks",
 )
 """Every table whose rows belong to a user. `clip_checks` follows its classifier's owner."""
 
@@ -1468,7 +1477,9 @@ class Opinion:
     """What one picture detector says of one photo: the turn that makes it upright, 0 where it already is.
 
     `detector` is its name, and `edits_fingerprint` that of the edits the photo had in the picture it judged.
-    `detail` names what judged it, as a proposal's `detector` does, with the `stage` that did.
+    `detail` names what judged it, as a proposal's `detector` does.
+    The CLIP scan adds the `stage` that did.
+    The rotation scan adds the photo's `position` in its order and whether the turn was `proposed`.
     """
 
     asset_id: str
@@ -2789,6 +2800,33 @@ def record_upright_opinions(user: UserState, opinions: Sequence[Opinion], fixed:
                 _store_opinion(conn, owner, opinion, stamp)
 
 
+def _record_look(
+    conn: sqlite3.Connection,
+    owner_id: str,
+    opinion: Opinion,
+    proposal: Proposal | None,
+    fixed: set[str],
+    mark: ChangeMark,
+    stamp: str,
+    *,
+    answered_stands: bool,
+) -> tuple[str | None, bool]:
+    """Add a detector's proposal to the queue, and say what it did and whether its look at the photo may be stored.
+
+    The first is added, updated, or kept, or None where there was no proposal.
+    A look at an asset with a change journaled since the mark is not stored, with or without a proposal.
+    One with a proposal is not stored either for an asset in `fixed`, or for a row no longer pending.
+    With `answered_stands`, neither is one without a proposal.
+    """
+    changed = _changed_since(conn, owner_id, mark)
+    blocked = fixed | changed
+    outcome = None if proposal is None else _add_one(conn, owner_id, proposal, blocked, stamp)
+    if proposal is None and not answered_stands:
+        return outcome, opinion.asset_id not in changed
+    row = _suspect(conn, owner_id, opinion.asset_id)
+    return outcome, opinion.asset_id not in blocked and (row is None or row.status == "pending")
+
+
 def record_clip_check(
     user: UserState,
     classifier_id: int,
@@ -2807,22 +2845,15 @@ def record_clip_check(
     """
     owner = user.owner_id
     stamp = now()
-    asset_id = opinion.asset_id
     with closing(open_state(user.config_dir)) as conn:
         _begin(conn)
         try:
-            outcome: str | None = None
-            changed = _changed_since(conn, owner, mark)
-            judged = asset_id not in changed
-            if proposal is not None:
-                outcome = _add_one(conn, owner, proposal, fixed | changed, stamp)
-                row = _suspect(conn, owner, asset_id)
-                judged = asset_id not in fixed | changed and row is not None and row.status == "pending"
+            outcome, judged = _record_look(conn, owner, opinion, proposal, fixed, mark, stamp, answered_stands=False)
             if judged:
                 conn.execute(
                     "INSERT OR REPLACE INTO clip_checks (asset_id, classifier_id, best_turn, confidence, checked_at) "
                     "SELECT ?, id, ?, ?, ? FROM clip_classifiers WHERE owner_id = ? AND id = ?",
-                    (asset_id, opinion.turn, opinion.confidence, stamp, owner, classifier_id),
+                    (opinion.asset_id, opinion.turn, opinion.confidence, stamp, owner, classifier_id),
                 )
                 _store_opinion(conn, owner, opinion, stamp)
             conn.execute("COMMIT")
@@ -2830,6 +2861,65 @@ def record_clip_check(
             conn.execute("ROLLBACK")
             raise
     return outcome
+
+
+def record_rotation_look(
+    user: UserState, opinion: Opinion, proposal: Proposal | None, fixed: set[str], mark: ChangeMark
+) -> str | None:
+    """Write the rotation model's opinion and proposal of a photo in one transaction, and say what the proposal did.
+
+    The answer is added, updated, or kept, or None where the photo had no proposal.
+    Neither is written for a photo that is dismissed, in `fixed`, or with a change journaled since the mark.
+    A pending row that already has a turn keeps it, and the opinion is written all the same.
+    """
+    owner = user.owner_id
+    stamp = now()
+    with _writing(user.config_dir) as conn:
+        outcome, judged = _record_look(conn, owner, opinion, proposal, fixed, mark, stamp, answered_stands=True)
+        if judged:
+            _store_opinion(conn, owner, opinion, stamp)
+    return outcome
+
+
+def judged_ids(user: UserState, detector: str, revision: str) -> set[str]:
+    """The assets with an opinion of the detector at the revision."""
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
+        rows = conn.execute(
+            "SELECT asset_id FROM turn_opinions "
+            "WHERE owner_id = ? AND detector = ? AND json_extract(detector_json, '$.revision') = ?",
+            (owner, detector, revision),
+        ).fetchall()
+    return {str(row[0]) for row in rows}
+
+
+@dataclass(frozen=True)
+class RotationMark:
+    """How far the rotation scan has got in its order of the library, under one revision of the model."""
+
+    revision: str
+    position: float
+
+
+def rotation_mark(user: UserState) -> RotationMark | None:
+    """The stored mark, or None where no scan has judged a photo in its order."""
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
+        row = conn.execute("SELECT revision, position FROM rotation_marks WHERE owner_id = ?", (owner,)).fetchone()
+    return None if row is None else RotationMark(str(row[0]), float(row[1]))
+
+
+def advance_rotation_mark(user: UserState, revision: str, position: float) -> None:
+    """Move the mark up to the position, never down. A mark of another revision is replaced."""
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn, conn:
+        conn.execute(
+            "INSERT INTO rotation_marks (owner_id, revision, position, updated_at) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT (owner_id) DO UPDATE SET "
+            "position = CASE WHEN revision = excluded.revision THEN max(position, excluded.position) "
+            "ELSE excluded.position END, revision = excluded.revision, updated_at = excluded.updated_at",
+            (owner, revision, position, now()),
+        )
 
 
 @dataclass(frozen=True)
