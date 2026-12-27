@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { MERGE, SMALL } from "./env";
 import {
   acceptTurn,
@@ -625,6 +625,38 @@ test.describe("Orientation tab", () => {
     await expect(merge.locator('[data-warning="detection"]')).toContainText("The admin key cannot read Immich's queues, and this tool last requested face detection at ");
     await merge.getByRole("button", { name: "Cancel" }).click();
     await page.unroute("**/api/orientation/detection");
+  });
+
+  const cancelAcrossTheRead = async (page: Page, dialog: Locator, url: string, open: () => Promise<void>, ready: string) => {
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    await page.route(url, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await open();
+    await expect(dialog.getByRole("button", { name: "Reading the queue..." })).toBeVisible();
+    const cancel = dialog.getByRole("button", { name: "Cancel" });
+    const before = await cancel.boundingBox();
+    await cancel.hover();
+    await page.mouse.down();
+    answer();
+    await expect(dialog.getByRole("button", { name: ready })).toBeEnabled();
+    expect(await cancel.boundingBox()).toEqual(before);
+    await page.mouse.up();
+    await expect(dialog).toHaveCount(0);
+    await page.unroute(url);
+  };
+
+  test("keeps Cancel in place while a confirmation reads the queue", async ({ page }) => {
+    await openWorkbench(page, SMALL, await firstPersonId(SMALL));
+    await cards(page).first().click();
+    await cancelAcrossTheRead(page, page.getByRole("dialog", { name: "Confirm merge" }), "**/api/orientation/detection", () => page.keyboard.press("m"), "Simulate merge");
+
+    await openOrientation(page, SMALL);
+    await acceptTurn(page, 1, "2");
+    const apply = page.getByRole("button", { name: "Apply 1 accepted" });
+    await cancelAcrossTheRead(page, page.getByRole("dialog", { name: "Confirm turns" }), "**/api/face-settings", () => apply.click(), "Simulate 1 turn");
   });
 
   test("holds off turns and detection requests while a run started elsewhere holds the slot", async ({ page }) => {

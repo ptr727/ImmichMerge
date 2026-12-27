@@ -32,7 +32,7 @@ import type { ActiveRun, Candidate, DetectionState, FoundBy, MergeKind, MergeRun
 import UndoDialog from "./UndoDialog";
 import { isResumable, isUndoable } from "./undo";
 import { ROW_HEIGHT, Thumbnail, RowList, RunProgress } from "./RunParts";
-import { WarningList } from "./ui";
+import { SteadyLabel, WarningList } from "./ui";
 
 // A run that holds the slot is named, and holds off every merge.
 export const otherRunText = (run: ActiveRun): string => `${activeRunName(run)} is active, so no merge can start until it ends.`;
@@ -131,7 +131,10 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
             title={confirmTitle(mode.blocked, mode.dryRun, sending, detection.read)}
             className={primaryClass}
           >
-            {sending ? "Starting..." : mode.blocked === null && !detection.read ? "Reading the queue..." : confirmLabel(mode, chosen)}
+            <SteadyLabel
+              label={sending ? "Starting..." : mode.blocked === null && !detection.read ? "Reading the queue..." : confirmLabel(mode, chosen)}
+              reserve={["Reading the queue...", confirmLabel(mode, chosen)]}
+            />
           </button>
         </>
       }
