@@ -1,6 +1,7 @@
 """The CLIP detector's core on synthetic embeddings and a tiny constructed image."""
 
 import io
+import struct
 
 import numpy as np
 import pytest
@@ -217,6 +218,21 @@ def test_each_turn_keeps_the_pixels_and_the_profile_unless_the_service_would_fai
         with Image.open(io.BytesIO(png)) as turned:
             assert turned.info.get("icc_profile") == (profile if kept else None)
             assert np.array_equal(np.asarray(turned), np.rot90(pixels, k=-quarters))
+
+
+def zlib_level_flag(png: bytes) -> int:
+    """FLEVEL of the zlib stream that starts in the first IDAT chunk."""
+    offset = 8
+    while offset < len(png):
+        length, kind = struct.unpack_from(">I4s", png, offset)
+        if kind == b"IDAT":
+            return png[offset + 9] >> 6
+        offset += 12 + length
+    raise AssertionError("the PNG has no IDAT chunk")
+
+
+def test_every_turn_is_compressed_at_a_fast_level() -> None:
+    assert [zlib_level_flag(png) for png in cd.turned_pngs(photo_bytes())] == [0, 0, 0, 0]
 
 
 def test_bytes_that_are_not_an_image_are_refused() -> None:
