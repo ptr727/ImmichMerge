@@ -45,6 +45,8 @@ export interface ConfirmInfo {
   chosen: readonly Candidate[];
   hiddenSelected: readonly Candidate[];
   mode: MergeModeInfo;
+  // Whether a queue status with no answer is a failed read, as `readsQueue` says.
+  readsQueue: boolean;
   // The name or hide the groups view asks for, sent with the merge.
   change?: AnchorChange;
   foundBy?: FoundBy;
@@ -81,7 +83,7 @@ function Confirm({ info, onStarted, onCancel, onNotReady }: { info: ConfirmInfo;
     return () => controller.abort();
   }, []);
   const changeNote = changeText(info.change, mode.dryRun);
-  const detectionItem = detectionWarning(detection.state);
+  const detectionItem = detection.read ? detectionWarning(detection.state, info.readsQueue) : null;
   const warnings: ListedWarning[] = detectionItem === null ? mergeWarnings(chosen, info.hiddenSelected, mode) : [detectionItem, ...mergeWarnings(chosen, info.hiddenSelected, mode)];
 
   const send = () => {

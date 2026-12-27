@@ -107,6 +107,10 @@ export function mergeMode(status: Status): MergeModeInfo {
   return { dryRun, reason, canAssignFaces: dryRun || unknown || grants(permissions, "face.update"), blocked };
 }
 
+// Whether the tool reads Immich's queues, so that a missing answer means the read failed.
+// Without an admin key, or with one that lacks queue.read, it never does, and a confirmation says nothing of it.
+export const readsQueue = ({ admin_key: key }: Status): boolean => key.present && (key.permissions === null || grants(key.permissions, "queue.read"));
+
 // The button text.
 // Loose faces the key cannot assign are not part of what it promises.
 export function confirmLabel(mode: MergeModeInfo, chosen: readonly Candidate[]): string {
@@ -263,9 +267,16 @@ export function mergeWarnings(chosen: readonly Candidate[], hiddenSelected: read
   return found.filter((item) => item !== null);
 }
 
-export function detectionWarning(state: DetectionState | null): ListedWarning<"detection"> | null {
-  if (state === null || !state.warn) return null;
+// What a confirmation says where it could not read whether face detection runs, which would otherwise look like an idle queue.
+export const DETECTION_UNREAD = "Whether Immich is running face detection could not be read, so it may be running now.";
+
+// `state` is null where the request for it failed.
+export function detectionWarning(state: DetectionState | null, queueExpected: boolean): ListedWarning<"detection" | "detection-unread"> | null {
   const deletes = "A detection deletes every machine-learning face on a photo that a new box does not overlap, which can include faces this merge moves.";
+  if (state === null || (!state.warn && state.running === null && queueExpected)) {
+    return listedWarning("detection-unread", `${DETECTION_UNREAD} ${deletes} Checking the job queues in Immich first is safest.`);
+  }
+  if (!state.warn) return null;
   const text =
     state.running === true
       ? `Immich's queue status shows face detection running. ${deletes} Waiting until the queue is idle is safest.`

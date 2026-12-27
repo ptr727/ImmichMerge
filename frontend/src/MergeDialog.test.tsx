@@ -41,6 +41,7 @@ const info: ConfirmInfo = {
   chosen: [person],
   hiddenSelected: [],
   mode: { dryRun: false, reason: null, canAssignFaces: true, blocked: null },
+  readsQueue: false,
 };
 
 const running: MergeRun = {
@@ -149,6 +150,19 @@ describe("MergeDialog", () => {
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(2));
     await act(async () => new Promise((settle) => setTimeout(settle, 20)));
     expect(document.querySelector('[data-warning="detection"]')).toBeNull();
+  });
+
+  it("says a queue it could not read once the read ends, and still offers the merge", async () => {
+    let fail: (reason: Error) => void = () => undefined;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => new Promise((_, reject) => (url === "/api/orientation/detection" ? (fail = reject) : undefined))),
+    );
+    render(<MergeDialog confirm={info} initialRun={null} lookup={new Map()} onClose={vi.fn()} />);
+    expect(document.querySelector('[data-warning="detection-unread"]')).toBeNull();
+    await act(async () => fail(new TypeError("Failed to fetch")));
+    expect(document.querySelector('[data-warning="detection-unread"]')?.textContent).toContain("Whether Immich is running face detection could not be read");
+    expect((screen.getByRole("button", { name: "Merge 1 person" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("names a held face detection request that refuses the merge, until the slot frees", async () => {
