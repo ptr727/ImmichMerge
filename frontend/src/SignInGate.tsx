@@ -3,6 +3,7 @@ import { AccountContext, type Account } from "./account";
 import { endSession, isAbort, messageOf, onSignedOut, readSession, signIn } from "./api";
 import { field } from "./controls";
 import { clearJsonCache } from "./hooks";
+import { AppIcon } from "./icons";
 import { buttonClass, primaryClass } from "./Modal";
 import type { Session } from "./types";
 
@@ -10,7 +11,10 @@ function Panel({ children }: { children: ReactNode }) {
   return (
     <main className="flex h-full overflow-y-auto bg-surface p-6 text-fg">
       <div className="m-auto flex w-full max-w-sm flex-col gap-3 rounded border border-line bg-panel p-6">
-        <h1 className="text-base font-bold">ImmichMerge</h1>
+        <h1 className="flex items-center gap-2 text-base font-bold">
+          <AppIcon />
+          ImmichMerge
+        </h1>
         {children}
       </div>
     </main>

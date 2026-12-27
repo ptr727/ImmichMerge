@@ -5563,7 +5563,8 @@
                     "theme": {
                         "enum": [
                             "dark",
-                            "light"
+                            "light",
+                            "system"
                         ],
                         "title": "Theme",
                         "type": "string"
@@ -6099,7 +6100,7 @@
     },
     "info": {
         "title": "ImmichMerge",
-        "version": "11"
+        "version": "12"
     },
     "openapi": "3.1.0",
     "paths": {
@@ -9411,7 +9412,8 @@
                                     "theme": {
                                         "enum": [
                                             "dark",
-                                            "light"
+                                            "light",
+                                            "system"
                                         ],
                                         "title": "Theme",
                                         "type": "string"

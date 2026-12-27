@@ -3,6 +3,7 @@ import AccountControls from "./AccountControls";
 import DuplicatesPage, { useDuplicatesSession } from "./DuplicatesPage";
 import GroupsPage, { useGroupsSession } from "./GroupsPage";
 import { useLocationChange } from "./hooks";
+import { AppIcon } from "./icons";
 import { EditConfirm, type EditRequest } from "./OrientationDialog";
 import OrientationPage, { useOrientationSession } from "./OrientationPage";
 import PipelinePage from "./PipelinePage";
@@ -78,13 +79,25 @@ export default function App() {
   useLocationChange(onLocationChange);
 
   useEffect(() => {
-    document.documentElement.classList.toggle("dark", theme === "dark");
+    const paint = (dark: boolean) => document.documentElement.classList.toggle("dark", dark);
+    if (theme !== "system") {
+      paint(theme === "dark");
+      return;
+    }
+    const preference = window.matchMedia("(prefers-color-scheme: dark)");
+    const follow = () => paint(preference.matches);
+    follow();
+    preference.addEventListener("change", follow);
+    return () => preference.removeEventListener("change", follow);
   }, [theme]);
 
   return (
     <div className="flex h-full flex-col bg-surface text-fg">
       <header className="flex h-11 shrink-0 items-center gap-6 border-b border-line bg-panel px-4">
-        <h1 className="text-base font-bold">ImmichMerge</h1>
+        <h1 className="flex items-center gap-2 text-base font-bold">
+          <AppIcon />
+          ImmichMerge
+        </h1>
         <nav aria-label="Pages" className="flex gap-1">
           {links.map((link) => {
             const current = link.page === page;
