@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
-import { useFocusTrap } from "./hooks";
+import { useFocusTrap, useSteadyBottom } from "./hooks";
 
 interface Props {
   title: string;
@@ -9,11 +9,13 @@ interface Props {
   children: ReactNode;
 }
 
-// A modal with the lightbox's focus trap, a scrolling body, and a footer that stays in view.
+// A modal with the lightbox's focus trap, a scrolling body, and a footer that stays in view and in place.
 export default function Modal({ title, onEscape, footer, children }: Props) {
+  const frame = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDivElement>(null);
   const titleId = useId();
   useFocusTrap(dialog);
+  useSteadyBottom(frame, dialog);
   useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -26,7 +28,7 @@ export default function Modal({ title, onEscape, footer, children }: Props) {
     return () => document.removeEventListener("keydown", onKey);
   }, [onEscape]);
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+    <div ref={frame} className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
       <div
         ref={dialog}
         role="dialog"

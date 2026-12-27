@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { MERGE, SMALL } from "./env";
 import {
   acceptTurn,
@@ -628,34 +628,45 @@ test.describe("Orientation tab", () => {
     await page.unroute("**/api/orientation/detection");
   });
 
-  const cancelAcrossTheRead = async (page: Page, dialog: Locator, url: string, open: () => Promise<void>, ready: string) => {
-    const answer = await holdRoute(page, url);
+  const cancelAcrossTheRead = async (page: Page, dialog: Locator, url: string, reply: (route: Route) => Promise<void>, open: () => Promise<void>, ready: string) => {
+    const answer = await holdRoute(page, url, reply);
     await open();
     await expect(dialog.getByRole("button", { name: "Reading the queue..." })).toBeVisible();
     const cancel = dialog.getByRole("button", { name: "Cancel" });
+    await expect(dialog.locator('[data-warning="detection"]')).toHaveCount(0);
     const before = await cancel.boundingBox();
     await cancel.hover();
     await page.mouse.down();
     answer();
     await expect(dialog.getByRole("button", { name: ready })).toBeEnabled();
+    await expect(dialog.locator('[data-warning="detection"]')).toBeVisible();
     expect(await cancel.boundingBox()).toEqual(before);
     await page.mouse.up();
     await expect(dialog).toHaveCount(0);
     await page.unroute(url);
   };
 
-  test("keeps Cancel in place while a confirmation reads the queue", async ({ page }) => {
-    await openWorkbench(page, SMALL, await firstPersonId(SMALL));
-    await cards(page).first().click();
-    await cancelAcrossTheRead(page, page.getByRole("dialog", { name: "Confirm merge" }), "**/api/orientation/detection", () => page.keyboard.press("m"), "Simulate merge");
+  for (const [size, viewport] of Object.entries({ "a full screen": null, "a short screen": { width: 1280, height: 480 } })) {
+    test(`keeps Cancel in place on ${size} when a confirmation's read of the queue brings a warning`, async ({ page }) => {
+      if (viewport !== null) await page.setViewportSize(viewport);
+      await openWorkbench(page, SMALL, await firstPersonId(SMALL));
+      await cards(page).first().click();
+      const warn = (route: Route) => route.fulfill({ json: { running: null, last_request_at: new Date().toISOString(), warn: true } });
+      await cancelAcrossTheRead(page, page.getByRole("dialog", { name: "Confirm merge" }), "**/api/orientation/detection", warn, () => page.keyboard.press("m"), "Simulate merge");
 
-    await openOrientation(page, SMALL);
-    await acceptTurn(page, 1, "2");
-    const apply = page.getByRole("button", { name: "Apply 1 accepted" });
-    await cancelAcrossTheRead(page, page.getByRole("dialog", { name: "Confirm turns" }), "**/api/face-settings", () => apply.click(), "Simulate 1 turn");
-  });
+      await openOrientation(page, SMALL);
+      await acceptTurn(page, 1, "2");
+      const apply = page.getByRole("button", { name: "Apply 1 accepted" });
+      const running = async (route: Route) => {
+        const response = await route.fetch();
+        const settings = (await response.json()) as Record<string, unknown>;
+        await route.fulfill({ response, json: { ...settings, queues: [{ name: "faceDetection", active: 1, waiting: 12, paused: false, running: true }] } });
+      };
+      await cancelAcrossTheRead(page, page.getByRole("dialog", { name: "Confirm turns" }), "**/api/face-settings", running, () => apply.click(), "Simulate 1 turn");
+    });
+  }
 
-  test("keeps Cancel from moving sideways when a late status answer names the detection request", async ({ page }) => {
+  test("keeps Cancel in place when a late status answer names the detection request", async ({ page }) => {
     const answer = await holdRoute(page, "**/api/status");
     await openFixed(page, SMALL);
     await fixedCard(page, 16).getByRole("checkbox").check();
@@ -666,7 +677,12 @@ test.describe("Orientation tab", () => {
     const before = await cancel.boundingBox();
     answer();
     await expect(dialog.getByRole("button", { name: "Simulate detecting faces on 1 photo" })).toBeVisible();
-    expect((await cancel.boundingBox())?.x).toBe(before?.x);
+    expect(await cancel.boundingBox()).toEqual(before);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await expect.poll(async () => {
+      const box = (await dialog.boundingBox())!;
+      return Math.abs(box.y - (900 - box.y - box.height));
+    }).toBeLessThan(1);
     await cancel.click();
     await expect(dialog).toHaveCount(0);
   });
