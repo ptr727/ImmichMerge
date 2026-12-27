@@ -24,7 +24,7 @@ function SetupCard({ data, error }: PolledState<Pipeline>) {
           {Array.from({ length: SETUP_ROWS }, (_, index) => (
             <li key={index} className="py-1.5">
               <p className="skeleton w-64 max-w-full rounded">&nbsp;</p>
-              <p className="skeleton mt-px w-96 max-w-full rounded text-xs">&nbsp;</p>
+              <p className="skeleton mt-px w-96 max-w-full rounded">&nbsp;</p>
             </li>
           ))}
         </ul>

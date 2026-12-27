@@ -51,7 +51,7 @@ export function TileSheet<T>({ items, keyOf, tile, fit }: SheetProps<T>) {
 
 // A short label in a tile's bottom-left corner.
 export function TileBadge({ children }: { children: ReactNode }) {
-  return <span className="absolute bottom-0 left-0 rounded-tr bg-black/75 px-1 text-[11px] leading-4 font-semibold text-white tabular-nums">{children}</span>;
+  return <span className="absolute bottom-0 left-0 rounded-tr bg-black/75 px-1 text-xs leading-4 font-semibold text-white tabular-nums">{children}</span>;
 }
 
 function CandidateTile({ candidate }: { candidate: Candidate }) {

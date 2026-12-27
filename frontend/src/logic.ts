@@ -345,11 +345,10 @@ export function faceView(viewport: { width: number; height: number }, shown: Rec
 }
 
 export const LABEL_HEIGHT = 16;
-const LABEL_CHAR_WIDTH = 7;
+const LABEL_CHAR_WIDTH = 9;
 const LABEL_PADDING = 8;
-const LABEL_MAX_WIDTH = 160;
+const LABEL_MAX_WIDTH = 200;
 
-// A per-character estimate for the 10 px semibold label font plus padding, capped at the label's max width.
 export function labelWidth(text: string): number {
   return Math.min(LABEL_MAX_WIDTH, text.length * LABEL_CHAR_WIDTH + LABEL_PADDING);
 }

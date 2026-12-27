@@ -87,7 +87,7 @@ const Card = memo(function Card(props: CardProps) {
         className="block h-full w-full object-cover"
       />
       {props.distance !== false && (
-        <span className="absolute top-1 left-1 rounded bg-black/75 px-1.5 py-px text-[11px] leading-4 font-semibold text-white tabular-nums">
+        <span className="absolute top-1 left-1 rounded bg-black/75 px-1.5 py-px text-xs leading-4 font-semibold text-white tabular-nums">
           {candidate.best_distance.toFixed(2)}
         </span>
       )}
@@ -95,7 +95,7 @@ const Card = memo(function Card(props: CardProps) {
         <CandidateMarks candidate={candidate} />
       </span>
       {showBar && (
-        <span className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-1 bg-black/75 px-1.5 py-0.5 text-[11px] leading-4 text-white">
+        <span className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-1 bg-black/75 px-1.5 py-0.5 text-xs leading-4 text-white">
           <span className="truncate">{named && !compact ? candidate.name : ""}</span>
           {sorted !== null ? (
             <span className="shrink-0 font-semibold" data-testid="card-sort-value">

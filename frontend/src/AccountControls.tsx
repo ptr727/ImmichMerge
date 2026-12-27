@@ -12,7 +12,7 @@ export default function AccountControls() {
     account.signOut().catch((failure: unknown) => setError(messageOf(failure)));
   };
   return (
-    <div className="ml-auto flex min-w-0 items-center gap-3">
+    <div className="ml-auto flex min-w-0 items-center gap-3 max-sm:flex-1 max-sm:justify-end">
       {error !== null && (
         <span role="alert" className="truncate text-sm text-bad-fg">
           Sign out failed: {error}

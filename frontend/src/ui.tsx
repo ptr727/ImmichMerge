@@ -12,11 +12,22 @@ export function Card({ title, children, level = 2 }: { title: string; children: 
   );
 }
 
+export function PageColumn({ title, testId, children }: { title: string; testId?: string; children: ReactNode }) {
+  return (
+    <div className="h-full overflow-y-auto p-6 [scrollbar-gutter:stable]" data-testid={testId}>
+      <div className="mx-auto max-w-4xl break-words">
+        <h2 className="mb-4 text-2xl font-bold">{title}</h2>
+        {children}
+      </div>
+    </div>
+  );
+}
+
 export function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex justify-between gap-4">
-      <span className="text-muted">{label}</span>
-      <span className="text-right break-all">{children}</span>
+    <div className="flex flex-col gap-x-4 sm:flex-row sm:items-baseline">
+      <span className="shrink-0 text-muted sm:w-48">{label}</span>
+      <span className="min-w-0 wrap-anywhere">{children}</span>
     </div>
   );
 }
@@ -53,7 +64,7 @@ export function SteadyLabel({ label, reserve }: { label: string; reserve: readon
 }
 
 export function Note({ children }: { children: ReactNode }) {
-  return <p className="text-xs text-muted">{children}</p>;
+  return <p className="text-sm text-muted">{children}</p>;
 }
 
 export function WarningList({ warnings, testId }: { warnings: readonly ListedWarning[]; testId: string }) {

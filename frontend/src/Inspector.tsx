@@ -10,7 +10,7 @@ import type { AlsoCloseTo, AssetFaces, Candidate, Person, PersonFaces } from "./
 const dateFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium" });
 
 export function Label({ children }: { children: string }) {
-  return <h3 className="mb-1.5 text-[11px] font-semibold tracking-wide text-muted uppercase">{children}</h3>;
+  return <h3 className="mb-1.5 text-xs font-semibold tracking-wide text-muted uppercase">{children}</h3>;
 }
 
 export function FaceTile({ id, caption, size }: { id: string | null; caption: string; size: 160 | 320 }) {
@@ -29,7 +29,7 @@ function Strip({ title, faces, error, empty }: { title: string; faces: PersonFac
     <section aria-label={title}>
       <Label>{title}</Label>
       <div className="flex h-14 gap-1.5 overflow-hidden">
-        {error !== null && <p className="self-center text-xs text-muted">Faces could not be loaded: {error}</p>}
+        {error !== null && <p className="self-center text-sm text-muted">Faces could not be loaded: {error}</p>}
         {faces === null && error === null && Array.from({ length: 6 }, (_, index) => <div key={index} className="skeleton aspect-square h-14 shrink-0 rounded" />)}
         {faces?.faces.map((face) => (
           <img
@@ -40,7 +40,7 @@ function Strip({ title, faces, error, empty }: { title: string; faces: PersonFac
             className="aspect-square h-14 shrink-0 rounded object-cover ring-1 ring-line"
           />
         ))}
-        {faces !== null && faces.faces.length === 0 && <p className="self-center text-xs text-muted">{empty}</p>}
+        {faces !== null && faces.faces.length === 0 && <p className="self-center text-sm text-muted">{empty}</p>}
       </div>
     </section>
   );
@@ -74,13 +74,13 @@ export function FlagSideways({ assetId }: { assetId: string }) {
   const { state, flag } = useFlagSideways(assetId);
   const result = flagResult(state);
   return (
-    <div className="mt-2 text-xs">
+    <div className="mt-2 text-sm">
       <button
         type="button"
         onClick={flag}
         title={state.kind === "busy" ? "The photo is being flagged" : SIDEWAYS_TITLE}
         aria-disabled={state.kind === "busy"}
-        className="rounded bg-raised px-2 py-1 font-medium text-fg hover:bg-line focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none aria-disabled:cursor-wait aria-disabled:opacity-60"
+        className="rounded bg-raised px-2 py-1 text-xs font-medium text-fg hover:bg-line focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none aria-disabled:cursor-wait aria-disabled:opacity-60"
       >
         {state.kind === "busy" ? "Flagging..." : "Photo is sideways"}
       </button>
@@ -144,7 +144,7 @@ function AlsoClose({ other, anchorDistance }: { other: AlsoCloseTo; anchorDistan
   const theirs = other.distance.toFixed(2);
   const ours = anchorDistance.toFixed(2);
   return (
-    <div className="mt-2 flex items-start gap-2 rounded border border-warn-fg bg-warn-bg p-2 text-xs text-warn-fg" role="note">
+    <div className="mt-2 flex items-start gap-2 rounded border border-warn-fg bg-warn-bg p-2 text-sm text-warn-fg" role="note">
       <CloseToOtherIcon className="mt-0.5 shrink-0" />
       <p className="min-w-0 flex-1">
         {other.distance < anchorDistance
@@ -209,7 +209,7 @@ export default function Inspector({ candidate, anchor, anchorId, externalUrl, ma
           )}
         </div>
         {candidate.co_occurrence > 0 && (
-          <p className="mt-2 flex items-start gap-2 rounded border border-warn-fg bg-warn-bg p-2 text-xs text-warn-fg" role="note">
+          <p className="mt-2 flex items-start gap-2 rounded border border-warn-fg bg-warn-bg p-2 text-sm text-warn-fg" role="note">
             <WarnIcon className="mt-0.5 shrink-0" />
             <span>
               Appears in {candidate.co_occurrence} {candidate.co_occurrence === 1 ? "photo" : "photos"} together with the anchor, which usually means a

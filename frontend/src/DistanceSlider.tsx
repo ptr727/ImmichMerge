@@ -25,7 +25,7 @@ export default function DistanceSlider({ bounds, value, bins, marker, onChange }
         Distance
       </label>
       <span className="text-xs text-muted tabular-nums">{bounds.min.toFixed(2)}</span>
-      <div className="relative min-w-40 flex-1">
+      <div className="relative min-w-24 flex-1 sm:min-w-40">
         <div className="relative pt-4" style={{ marginInline: THUMB / 2 }}>
           <svg
             viewBox={`0 0 ${bins.length} 1`}
@@ -59,7 +59,7 @@ export default function DistanceSlider({ bounds, value, bins, marker, onChange }
               style={{ left: at(marker.distance) }}
               data-testid="immich-marker"
             >
-              <span className="absolute top-0 left-1 text-[10px] leading-3 font-medium whitespace-nowrap text-muted">
+              <span className="absolute top-0 left-1 text-xs leading-4 font-medium whitespace-nowrap text-muted">
                 {marker.label}
               </span>
             </span>

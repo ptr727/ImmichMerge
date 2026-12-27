@@ -113,7 +113,7 @@ function FixedCard({ asset, selected, externalUrl, generation, onToggle }: CardP
           <p data-testid="fixed-counts" className="text-xs text-muted">
             {faceCounts(asset)}
           </p>
-          <p data-testid="fixed-readiness" className={`flex items-start gap-1 text-xs ${asset.ready ? "text-ok-fg" : "text-warn-fg"}`}>
+          <p data-testid="fixed-readiness" className={`flex items-start gap-1 text-sm ${asset.ready ? "text-ok-fg" : "text-warn-fg"}`}>
             {!asset.ready && <WarnIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />}
             {readinessText(asset)}
           </p>
@@ -355,7 +355,7 @@ export default function FixedList({ lead, panel, status, externalUrl, refreshKey
               Detect faces again
             </button>
             {runBlock !== null && (
-              <span id="detection-unavailable" className="text-xs text-muted">
+              <span id="detection-unavailable" className="text-sm text-muted">
                 Wait until the run ends.
               </span>
             )}

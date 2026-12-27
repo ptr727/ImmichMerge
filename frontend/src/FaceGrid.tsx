@@ -59,7 +59,7 @@ const FaceCard = memo(function FaceCard({ face, index, size, image, compact, sel
         className={`block h-full w-full object-cover ${face.confirmed ? "opacity-35" : ""}`}
       />
       {face.own_distance !== null && (
-        <span className="absolute top-1 left-1 rounded bg-black/75 px-1.5 py-px text-[11px] leading-4 font-semibold text-white tabular-nums">{face.own_distance.toFixed(2)}</span>
+        <span className="absolute top-1 left-1 rounded bg-black/75 px-1.5 py-px text-xs leading-4 font-semibold text-white tabular-nums">{face.own_distance.toFixed(2)}</span>
       )}
       <span className="absolute top-1 right-1 flex flex-col items-end gap-1">
         {selected && (
@@ -67,10 +67,10 @@ const FaceCard = memo(function FaceCard({ face, index, size, image, compact, sel
             <CheckIcon />
           </span>
         )}
-        {face.confirmed && <span className="rounded bg-black/75 px-1 text-[10px] leading-4 font-semibold text-white">{compact ? "OK" : "Confirmed"}</span>}
+        {face.confirmed && <span className="rounded bg-black/75 px-1 text-xs leading-4 font-semibold text-white">{compact ? "OK" : "Confirmed"}</span>}
       </span>
       {(closer || line !== null) && (
-        <span className="absolute inset-x-0 bottom-0 flex flex-col items-start bg-black/75 px-1.5 py-0.5 text-[11px] leading-4 text-white">
+        <span className="absolute inset-x-0 bottom-0 flex flex-col items-start bg-black/75 px-1.5 py-0.5 text-xs leading-4 text-white">
           {closer && (
             <span className="flex items-center gap-1 font-semibold text-amber-300" data-testid="card-closer">
               <WarnIcon className="h-3 w-3" />

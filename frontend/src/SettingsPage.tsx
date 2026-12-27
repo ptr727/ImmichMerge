@@ -305,7 +305,7 @@ function PendingLine({ change, batch }: { change: PendingChange; batch: Settings
       {change.invalid !== null && <span className="ml-2 text-bad-fg">{change.invalid}</span>}
       {change.blockedBy !== null && <span className="ml-2 text-bad-fg">Blocked: {change.blockedBy}</span>}
       {change.follow_up !== null && (
-        <span className="block pl-4 text-xs text-muted">
+        <span className="block pl-4 text-muted">
           {change.destructive && <DestructiveMark />}
           After: {change.follow_up}
         </span>
@@ -345,7 +345,7 @@ function PendingBar({ batch }: { batch: SettingsBatch }) {
                     {pending.find((entry) => entry.key === change.key)?.blockedBy != null && (
                       <span className="ml-2 text-bad-fg">Blocked: {pending.find((entry) => entry.key === change.key)?.blockedBy}</span>
                     )}
-                    <span className="block pl-4 text-xs text-muted">
+                    <span className="block pl-4 text-muted">
                       {change.destructive_follow_up && <DestructiveMark />}
                       After: {change.follow_up}
                     </span>
@@ -602,7 +602,7 @@ export default function SettingsPage({ status }: { status: StatusState }) {
   const nothing = searching && admin.length + user.length + tool.length + recent.length === 0;
 
   return (
-    <div className="mx-auto max-w-4xl space-y-4">
+    <div className="space-y-4">
       {error !== null && <Alert>{error}</Alert>}
       <div>
         <label htmlFor="settings-search" className="sr-only">

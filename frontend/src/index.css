@@ -38,6 +38,11 @@
   color-scheme: dark;
 }
 
+@theme {
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: calc(1.125 / 0.8125);
+}
+
 @theme inline {
   --color-surface: var(--c-surface);
   --color-panel: var(--c-panel);
