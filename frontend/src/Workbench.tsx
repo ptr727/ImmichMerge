@@ -18,7 +18,7 @@ import MergeDialog, { otherRunText, type ConfirmInfo } from "./MergeDialog";
 import OtherRunNote from "./OtherRunNote";
 import { readNow, useRunWatch } from "./runWatch";
 import Modal, { buttonClass, primaryClass } from "./Modal";
-import { formatCount, mergeLabel, mergeMode, plural, pruneMerged } from "./merge";
+import { formatCount, mergeLabel, mergeMode, plural, pruneMerged, readsQueue } from "./merge";
 import PeopleBrowser, { usePeopleBrowser } from "./PeopleBrowser";
 import PersonIdentity, { ViewSwitch } from "./PersonIdentity";
 import { modeFrom, presetChips, viewFrom, workbenchHash, type OpenMode, type WorkbenchView } from "./people";
@@ -516,6 +516,7 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
           anchorFaces: confirmAnchor?.face_count ?? null,
           anchorFace: confirmAnchor?.thumbnail_face_id ?? null,
           mode: mergeInfo,
+          readsQueue: status !== null && readsQueue(status),
           foundBy: { source: "candidates", cap: confirmTarget.view.slider },
         };
 

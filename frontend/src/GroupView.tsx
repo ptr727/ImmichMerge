@@ -8,7 +8,7 @@ import Lightbox from "./Lightbox";
 import { applyRange, buildRows, columnsFor, moveFocus, sortCandidates, stretchedSize, toggled, type MoveKey } from "./logic";
 import MergeDialog, { otherRunText, type ConfirmInfo } from "./MergeDialog";
 import OtherRunNote from "./OtherRunNote";
-import { changeBlock, formatCount, mergeMode, plural, pruneMerged, type AnchorChange } from "./merge";
+import { changeBlock, formatCount, mergeMode, plural, pruneMerged, readsQueue, type AnchorChange } from "./merge";
 import { buttonClass } from "./Modal";
 import { readNow, useRunWatch } from "./runWatch";
 import type { Candidate, MergeRun, PersonGroup, Status } from "./types";
@@ -252,6 +252,7 @@ export default function GroupView({ group, cap, status, externalUrl, onBack, onF
           chosen: dialog.chosen,
           hiddenSelected: [],
           mode: mergeInfo,
+          readsQueue: status !== null && readsQueue(status),
           change: dialog.change,
           foundBy: { source: "groups", cap },
         };
