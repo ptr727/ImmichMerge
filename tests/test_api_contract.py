@@ -40,6 +40,7 @@ SERVER_ROUTES = frozenset({"PUT /api/settings"})
 KEY_ROUTES = frozenset(
     {
         "GET /api/status",
+        "POST /api/key/permissions",
         "GET /api/face-settings",
         "POST /api/face-settings/preview",
         "POST /api/face-settings/apply",

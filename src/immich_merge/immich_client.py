@@ -67,6 +67,7 @@ class KeyInfo:
     """Permissions of an API key; permissions is None when Immich does not report them."""
 
     permissions: list[str] | None = field(default=None)
+    id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -338,11 +339,24 @@ class ImmichClient:
 
     def api_key_info(self) -> KeyInfo:
         """Return the key's permissions, or None permissions when the field is absent."""
-        body = self._get("/api/api-keys/me")
-        raw = body.get("permissions")
-        if not isinstance(raw, list):
-            return KeyInfo(None)
-        return KeyInfo([str(item) for item in cast("list[object]", raw)])
+        return _key_row(self._get("/api/api-keys/me"))
+
+    def api_keys(self, token: str) -> list[KeyInfo]:
+        """Return the API keys of the user `token` signed in."""
+        path = "/api/api-keys"
+        response = self._send("GET", path, headers={"Authorization": f"Bearer {token}"})
+        try:
+            body: object = response.json()
+        except ValueError as error:
+            raise ImmichError(f"Immich returned invalid JSON for {path}") from error
+        if not isinstance(body, list):
+            raise ImmichError(f"Immich returned an unexpected body for {path}")
+        return [_key_row(cast("dict[str, Any]", row)) for row in cast("list[object]", body) if isinstance(row, dict)]
+
+    def update_api_key(self, token: str, key_id: str, permissions: list[str]) -> None:
+        """Replace the permissions of a key of the user `token` signed in. Immich takes this from no API key."""
+        path = f"/api/api-keys/{check_uuid(key_id, 'the API key id')}"
+        self._send("PATCH", path, {"permissions": permissions}, headers={"Authorization": f"Bearer {token}"})
 
     def admin_config(self) -> dict[str, Any]:
         """Return the full admin config; needs adminConfig.read on an admin's key."""
@@ -526,6 +540,12 @@ def choose_ml_url(
             client.close()
         return url
     raise MachineLearningServiceError(f"No machine-learning service answered at: {', '.join(failures)}")
+
+
+def _key_row(row: dict[str, Any]) -> KeyInfo:
+    key_id, raw = row.get("id"), row.get("permissions")
+    permissions = [str(item) for item in cast("list[object]", raw)] if isinstance(raw, list) else None
+    return KeyInfo(permissions, key_id if isinstance(key_id, str) else None)
 
 
 def _edit_list(body: dict[str, Any], path: str) -> list[dict[str, Any]]:

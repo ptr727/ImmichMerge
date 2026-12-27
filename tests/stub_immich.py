@@ -87,11 +87,16 @@ DEFAULT_PREFERENCES: dict[str, Any] = {
 
 @dataclass
 class KeyRecord:
-    """One API key: its permissions, whether its owner is an admin, and its owner's preferences."""
+    """One API key: its permissions, whether its owner is an admin, and its owner's preferences.
+
+    `owner` is the id of the user it belongs to, who alone lists it and changes its permissions.
+    """
 
     permissions: list[str]
     admin: bool = True
     preferences: dict[str, Any] = field(default_factory=lambda: copy.deepcopy(DEFAULT_PREFERENCES))
+    owner: str = STUB_USER_ID
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
 
 
 @dataclass
@@ -428,6 +433,7 @@ class StubAccount:
     password: str
     name: str
     admin: bool = True
+    user_id: str = STUB_USER_ID
 
 
 @dataclass
@@ -507,6 +513,8 @@ class StubImmich:
     issued_tokens: list[str] = field(default_factory=list[str])
     """The token of each session a sign-in opened."""
     open_sessions: set[str] = field(default_factory=set[str])
+    session_users: dict[str, str] = field(default_factory=dict[str, str])
+    """The user id each session token signed in."""
     lock: threading.Lock = field(default_factory=threading.Lock)
     requests: list[httpx.Request] = field(default_factory=list[httpx.Request])
 
@@ -555,6 +563,8 @@ class StubImmich:
             raise httpx.ConnectError("stub is unreachable", request=request)
         if request.url.path.startswith("/api/auth/"):
             return self._auth_route(request)
+        if request.url.path.startswith("/api/api-keys") and "authorization" in request.headers:
+            return self._key_route(request)
         record = self.keys.get(request.headers.get("x-api-key", ""))
         if record is None:
             return _error(401, "Invalid API key")
@@ -626,7 +636,13 @@ class StubImmich:
                 token = f"session-token-{len(self.issued_tokens)}"
                 self.issued_tokens.append(token)
                 self.open_sessions.add(token)
-                answer = {"accessToken": token, "userId": STUB_USER_ID, "name": account.name, "isAdmin": account.admin}
+                self.session_users[token] = account.user_id
+                answer = {
+                    "accessToken": token,
+                    "userId": account.user_id,
+                    "name": account.name,
+                    "isAdmin": account.admin,
+                }
                 return httpx.Response(201, json=answer)
             if route == ("POST", "/api/auth/logout"):
                 token = request.headers.get("authorization", "").removeprefix("Bearer ")
@@ -634,6 +650,30 @@ class StubImmich:
                     return _error(401, "Invalid user token")
                 self.open_sessions.remove(token)
                 return _ok({"successful": True})
+        return _error(404, f"Cannot {request.method} {request.url.path}")
+
+    def _key_route(self, request: httpx.Request) -> httpx.Response:
+        """A signed-in user's own keys, which they list and set any permission on."""
+        if request.url.path in self.fail_routes:
+            return _error(self.fail_status, "Internal server error")
+        with self.lock:
+            token = request.headers.get("authorization", "").removeprefix("Bearer ")
+            if token not in self.open_sessions:
+                return _error(401, "Invalid user token")
+            owned = {each.id: each for each in self.keys.values() if each.owner == self.session_users[token]}
+            if (request.method, request.url.path) == ("GET", "/api/api-keys"):
+                return _ok(
+                    [{"id": each.id, "name": "stub", "permissions": each.permissions} for each in owned.values()]
+                )
+            if request.method == "PATCH":
+                record = owned.get(request.url.path.removeprefix("/api/api-keys/"))
+                if record is None:
+                    return _error(400, "API Key not found")
+                permissions = json.loads(request.content).get("permissions")
+                if not isinstance(permissions, list) or not permissions:
+                    return _error(400, "Validation failed")
+                record.permissions = cast("list[str]", permissions)
+                return _ok({"id": record.id, "name": "stub", "permissions": record.permissions})
         return _error(404, f"Cannot {request.method} {request.url.path}")
 
     def _asset_route(self, request: httpx.Request, record: KeyRecord) -> httpx.Response | None:
@@ -1027,8 +1067,8 @@ class StubImmich:
 
     def _key_info(self, record: KeyRecord) -> httpx.Response:
         if not self.report_permissions:
-            return _ok({"id": "key-1", "name": "stub"})
-        return _ok({"id": "key-1", "name": "stub", "permissions": record.permissions})
+            return _ok({"id": record.id, "name": "stub"})
+        return _ok({"id": record.id, "name": "stub", "permissions": record.permissions})
 
     @staticmethod
     def _perm(record: KeyRecord, permission: str, then: Any) -> httpx.Response:

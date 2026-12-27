@@ -1,3 +1,4 @@
+import KeyGrant from "./KeyGrantDialog";
 import { formatCount, grants, keyUnknown, type MergeModeInfo, mergeMode, untestedReason } from "./merge";
 import RecentMerges from "./RecentMerges";
 import type { Status } from "./types";
@@ -48,7 +49,7 @@ function mergeText(mode: MergeModeInfo, versionGated: boolean): { label: string;
   return { label: "Merge enabled", text: "Merges are sent to Immich." };
 }
 
-function KeyCard({ status }: { status: Status }) {
+function KeyCard({ status, onGranted }: { status: Status; onGranted: () => void }) {
   const { key, modes } = status;
   const settings = settingsMode(status);
   const mode = mergeMode(status);
@@ -75,6 +76,7 @@ function KeyCard({ status }: { status: Status }) {
         <Badge ok={modes.settings_readable}>{settings.label}</Badge>
       </Row>
       <Note>{settings.text}</Note>
+      <KeyGrant status={status} onGranted={onGranted} />
     </Card>
   );
 }
@@ -118,7 +120,7 @@ function ToolCard({ status }: { status: Status }) {
   );
 }
 
-export default function StatusPage({ data, error }: StatusState) {
+export default function StatusPage({ data, error, refetch }: StatusState) {
   return (
     <>
       {error !== null && (
@@ -131,7 +133,7 @@ export default function StatusPage({ data, error }: StatusState) {
       ) : (
         <div className="space-y-4">
           <ImmichCard status={data} />
-          <KeyCard status={data} />
+          <KeyCard status={data} onGranted={refetch} />
           <DatabaseCard status={data} />
           <ToolCard status={data} />
           <RecentMerges />

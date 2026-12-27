@@ -1,0 +1,119 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import KeyGrant, { missingGroups, type MissingCheck } from "./KeyGrantDialog";
+import type { Status } from "./types";
+
+const check = (key: string, state: MissingCheck["state"], detail: string, missing: string[]): MissingCheck => ({
+  key,
+  title: `Title of ${key}`,
+  state,
+  detail,
+  needed_by: ["people"],
+  required_by: [],
+  fix: null,
+  missing,
+});
+
+const checks = [
+  check("permissions_loose_faces", "fail", "Optional: Not granted: face.update. Without it loose faces are view-only.", ["face.update"]),
+  check("permissions_undo", "fail", "Optional: Not granted: person.create, face.update. An undo is refused without all of them.", [
+    "person.create",
+    "face.update",
+  ]),
+  check("permissions_duplicates", "later", "Not granted: asset.delete. Nothing uses them yet.", ["asset.delete"]),
+  check("permissions_merge", "pass", "Granted: person.merge.", []),
+];
+
+const status = (permissions: string[] | null) =>
+  ({ key: { present: true, permissions, error: null }, immich: { external_url: "https://photos.example.invalid" } }) as unknown as Status;
+
+const answer = (code: number, body: unknown) =>
+  Promise.resolve({ ok: code < 300, status: code, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+
+function serve(grant: () => ReturnType<typeof answer>) {
+  const posts: unknown[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init?: RequestInit) => {
+      if (url !== "/api/key/permissions") return answer(200, { checks, queues: null, queues_error: null, queues_url: null, steps: [] });
+      posts.push(JSON.parse(String(init?.body)));
+      return grant();
+    }),
+  );
+  return posts;
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const open = async () => fireEvent.click(await screen.findByRole("button", { name: "Grant missing permissions" }));
+const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const grantButton = () => screen.getByRole("button", { name: "Grant" }) as HTMLButtonElement;
+const password = () => screen.getByLabelText("Immich password") as HTMLInputElement;
+
+describe("missingGroups", () => {
+  it("lists each missing permission once, with what its group is for, and none that nothing uses yet", () => {
+    expect(missingGroups(checks)).toEqual([
+      { title: "Title of permissions_loose_faces", use: "Without it loose faces are view-only.", names: ["face.update"] },
+      { title: "Title of permissions_undo", use: "An undo is refused without all of them.", names: ["person.create"] },
+    ]);
+  });
+});
+
+describe("KeyGrant", () => {
+  it("has no button where the permissions are unknown", async () => {
+    serve(() => answer(200, {}));
+    render(<KeyGrant status={status(null)} onGranted={() => {}} />);
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("sends the ticked permissions, clears the password, reads the status again and shows the result", async () => {
+    const posts = serve(() => answer(200, { permissions: ["face.update"] }));
+    const onGranted = vi.fn();
+    render(<KeyGrant status={status(["user.read"])} onGranted={onGranted} />);
+    await open();
+    expect(screen.getByRole("link", { name: "Edit the API key in Immich by hand" }).getAttribute("href")).toBe(
+      "https://photos.example.invalid/user-settings?isOpen=api-keys",
+    );
+    expect(password().autocomplete).toBe("current-password");
+    expect(grantButton().disabled).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox", { name: "person.create" }));
+    type("Immich email", " owner@example.invalid ");
+    type("Immich password", "constructed-password");
+    fireEvent.click(grantButton());
+    expect((await screen.findByTestId("grant-result")).textContent).toBe("The API key now holds face.update.");
+    expect(posts).toEqual([{ email: "owner@example.invalid", password: "constructed-password", permissions: ["face.update"] }]);
+    expect(onGranted).toHaveBeenCalledOnce();
+    expect(screen.queryByLabelText("Immich password")).toBeNull();
+    expect(grantButton().disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("shows a refusal, clears the password, and reads the status again", async () => {
+    serve(() => answer(401, { detail: "Immich refused the sign-in (HTTP 401): Password login has been disabled" }));
+    const onGranted = vi.fn();
+    render(<KeyGrant status={status(["user.read"])} onGranted={onGranted} />);
+    await open();
+    type("Immich email", "owner@example.invalid");
+    type("Immich password", "constructed-password");
+    fireEvent.click(grantButton());
+    expect((await screen.findByRole("alert")).textContent).toContain("Password login has been disabled");
+    expect(password().value).toBe("");
+    expect(onGranted).toHaveBeenCalledOnce();
+    expect(screen.getByRole("link", { name: "Edit the API key in Immich by hand" })).toBeTruthy();
+  });
+
+  it("forgets the password on Cancel", async () => {
+    serve(() => answer(200, {}));
+    render(<KeyGrant status={status(["user.read"])} onGranted={() => {}} />);
+    await open();
+    type("Immich password", "constructed-password");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await open();
+    expect(password().value).toBe("");
+  });
+});

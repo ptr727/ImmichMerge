@@ -305,6 +305,7 @@ One container, one process.
 | `api` | exists | FastAPI routes: `/healthz`, `/api/status`, `/api/pipeline`, `/api/settings`, the `/api/face-settings` routes, the workbench routes, the merge routes, and the `/img` routes (HTTP API below). It installs the sign-in gate where sign-in is on. It serves the built frontend after them. It builds what belongs to the server and the one `UserContext`. The server's part is the environment, the tool settings, the `RunManager`, the face crop cache, and the admin key's reads |
 | `user_context` | exists | `UserContext`, everything the app holds for one user. That is the `UserState`, the workbench, the proposals reader, and the merge, undo, and move managers. It is also the Orientation queue, the CLIP scan, the duplicate search, and the scan schedule. It also holds what these do with the user's key or reads, and starts and stops their threads as the app's lifespan. A route reaches it through the `CurrentUser` dependency. The status, the tool settings, the face settings, the active run, and the session routes do not. `tests/test_api_contract.py` lists each such route under `/api` and `/img`. The status and the face settings read the configured key themselves, the latter for its user's own People preferences |
 | `sign_in` | exists | The optional sign-in (Security below): the sessions and accepted API keys held in memory, the `/api/session` routes, and the middleware. That refuses every other `/api` and `/img` request without a credential |
+| `key_grant` | exists | Adds missing permissions to the configured API key through a sign-in of the account that owns it (Security below) |
 | `immich_api` | exists | `ImmichApi`, the client surface the app uses, and one read with a client that is closed after it |
 | `api_models` | exists | The answers of the supported routes, their version, and how a route declares them (Scripts below) |
 | `pipeline` | exists | Pure functions that turn already-read inputs into the pipeline document: the setup checks, the job queues, and the six steps (section 16) |
@@ -958,7 +959,7 @@ The coupling to Immich is kept small and in two files, so a new Immich version i
    A 4.0.0 release candidate reports `4.0.0`, the same as the final release.
    So the two cannot be told apart at runtime (`v4.0.0-rc.0`, `v4.0.0-rc.1`, and `v4.0.0-rc.3` all report it).
    So the range does not try to.
-   On a version outside that range, every write to Immich is refused.
+   On a version outside that range, every write to Immich is refused, the API key grant aside (Security).
    A live merge request is refused with 403 before anything is journaled.
    A settings preview or apply is refused with 409 before anything is journaled or sent.
    Each refusal names the version, the tested range, and `IMMICHMERGE_ALLOW_UNTESTED_VERSION`.
@@ -1600,6 +1601,7 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | Route | Answer |
 | --- | --- |
 | `GET /api/status` | `{api_version, tool, settings, immich, key, admin_key, modes, version_check, database}`. `api_version` is the version of the supported API (Scripts) |
+| `POST /api/key/permissions` | Body `{email, password, permissions}`, the sign-in of the account that owns the API key and the permissions to add to the key (Security). 200 with `{permissions}`, what the key holds then. 422 for a body that does not fit, an empty list, or a name the tool does not use. 401 with Immich's reason where Immich refuses the sign-in. 403 where the account does not own the key. 502 where no key is configured, where Immich cannot answer or refuses the change, and where the change cannot be confirmed |
 | `GET /api/decisions?after=&limit=` | `{decisions, newest}`. `decisions` holds the decision record's rows with an id above `after` (default 0), oldest first. `limit` is 1 to 1,000 with a default of 500. Each row is `{id, decided_at, kind, action, client, bulk, mode, run_id, app_version, detail}` (Decision Record). `newest` is the highest id of the key's user (Owners), 0 where that user has no record. It is 0 with a new key until Immich first answers. A `newest` below the caller's last id has one of three causes. `state.db` was replaced, the key is another user's, or a new key awaits Immich's first answer. It answers while the store loads and while the Orientation tab is unconfigured |
 | `GET /api/export` | The stored answers and the decision record with what they name, as an attachment (Export) |
 | `POST /api/replay/plan` | Body `{export, export_keys?, import_keys?, matches?}`. The requests that bring this library towards the export, and what cannot be (Replay) |
@@ -1673,7 +1675,7 @@ A request can name its sender in the `ImmichMerge-Client` header. That covers a 
 The sender is `page`, `script`, or `replay`.
 Without it the sender is `script`, and any other value answers 422. The pages send `page`.
 Every other route is internal and can change at any time.
-Those are `/healthz`, the pipeline, the face settings, an asset's faces, the `/img` routes, and the duplicate pair routes.
+Those are `/healthz`, the pipeline, the key grant, the face settings, an asset's faces, the `/img` routes, and the duplicate pair routes.
 
 - **The contract is `openapi.json`**, committed at the root of the repository and served at `/openapi.json`.
   An internal route is declared with `include_in_schema=False`, so it is in neither.
@@ -1724,6 +1726,26 @@ An apply takes only turns that are stored as accepted (section 14), so a script 
   The `dry_run` setting forces it regardless.
   A key whose permissions Immich does not report forces nothing, since whether it holds `person.merge` is unknown.
   With `dry_run` off, merging is refused until that is resolved, by the UI and at run start alike.
+- **The Status page can add the permissions the key lacks.**
+  Immich lets an API key grant only what it holds itself.
+  It lets a signed-in user set any permission on a key of their own.
+  So the grant takes the email and password of the account that owns the key, and uses them once, as signing in does.
+  It reads the key with `GET /api-keys/me` for its id before the password is sent anywhere.
+  It signs in with `POST /auth/login` and reads that user's keys with `GET /api-keys`.
+  A list without the configured key's id means another account owns it, and the request is refused, naming nobody.
+  The admin role is not asked for.
+  `PATCH /api-keys/{id}` then sends the permissions that list holds for the key and the chosen ones after them, so it removes none.
+  A key that already holds every chosen one, or `all`, is not written.
+  Only the permissions the tool uses can be chosen, so none that only a step not built yet would use.
+  The session is ended with `POST /auth/logout` on every outcome, and a failed logout is logged and does not fail the grant.
+  The key is read again with `GET /api-keys/me`, and only a key that holds what was chosen answers success.
+  A change that Immich did not refuse and that cannot be read back is reported as unconfirmed.
+  It changes the key and no photo, face, or person, so dry run and the untested-version gate do not stop it.
+  The dialog says that it changes the key at once.
+  With sign-in on, the route is protected as every other `/api` route is, with the same cross-site check.
+  With sign-in off, the Immich password is what guards it, and the tool does not limit how often one can be tried.
+  A JSON body is required, so another site's form post is refused.
+  Where Immich has password login turned off, the key is edited by hand in Immich.
 - **Main key permissions needed:**
   `user.read`, `person.merge`, `face.update` (to put a loose face on a person), and `asset.view`.
   `asset.read` is for the Orientation tab's smart search.
