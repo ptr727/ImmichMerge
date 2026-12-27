@@ -80,7 +80,7 @@ interface CardProps {
 }
 
 const action =
-  "w-full rounded bg-black/80 px-1 py-0.5 text-[10px] leading-4 font-semibold text-white hover:bg-black focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none";
+  "w-full rounded bg-black/80 px-1 py-0.5 text-xs leading-4 font-semibold text-white hover:bg-black focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none";
 
 const PersonCard = memo(function PersonCard({ person, index, size, image, compact, focused, onOpen, onFocus, onKey }: CardProps) {
   const named = Boolean(person.name);
@@ -108,7 +108,7 @@ const PersonCard = memo(function PersonCard({ person, index, size, image, compac
           )}
         </span>
         <span className={`mt-1 block truncate text-xs leading-4 ${named ? "font-medium" : "text-muted italic"}`}>{personName(person)}</span>
-        <span className="block text-[11px] leading-4 text-muted tabular-nums">
+        <span className="block text-xs leading-4 text-muted tabular-nums">
           {plural(person.face_count, "face", "faces")}
         </span>
       </button>

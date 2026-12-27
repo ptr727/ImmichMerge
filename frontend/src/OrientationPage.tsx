@@ -1104,7 +1104,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
               Apply {accepted.length} accepted
             </button>
             {runBlock !== null && (
-              <span id="apply-unavailable" className="text-xs text-muted">
+              <span id="apply-unavailable" className="text-sm text-muted">
                 Wait until the run ends.
               </span>
             )}

@@ -148,7 +148,7 @@ export default function BulkAccept({ faces, threshold, onThreshold, review, onRe
         />
         <span id="bulk-threshold-range" className="text-xs text-muted">0 to 1</span>
       </label>
-      <p className="text-xs text-muted">
+      <p className="text-sm text-muted">
         On the one library the detector was measured on, no wrong proposal scored above 0.85, and nine in ten correct ones scored about 0.94 or more. Yours may differ.
       </p>
       {step === "reading" && <Busy label="Reading the proposals" onCancel={() => controller.current?.abort()} cancelTitle="Stop reading the proposals. Nothing is changed." />}

@@ -68,7 +68,7 @@ export default function FaceOverlay({ faces, targetId, anchorId, shown, frame, s
           <span
             key={face.id}
             data-testid="face-label"
-            className="absolute origin-top-left truncate rounded-sm bg-black/80 px-1 text-[10px] leading-4 font-semibold whitespace-nowrap text-white"
+            className="absolute origin-top-left truncate rounded-sm bg-black/80 px-1 text-xs leading-4 font-semibold whitespace-nowrap text-white"
             style={{
               left: spot.x,
               top: spot.y,

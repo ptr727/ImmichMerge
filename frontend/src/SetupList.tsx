@@ -32,9 +32,9 @@ export default function SetupList({ checks, here }: { checks: readonly PipelineC
             <span className={`w-20 shrink-0 rounded px-2 py-0.5 text-center text-xs font-medium ${badge.color}`}>{badge.word}</span>
             <div className="min-w-0">
               <p className="font-medium">{check.title}</p>
-              <p className="text-xs break-words text-muted">{check.detail}</p>
+              <p className="break-words text-muted">{check.detail}</p>
               {check.fix !== null && check.fix.href !== here && (
-                <p className="text-xs">
+                <p>
                   <FixLink link={check.fix} />
                 </p>
               )}

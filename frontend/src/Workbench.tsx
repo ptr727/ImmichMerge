@@ -726,7 +726,7 @@ function AnchorView({ status, anchorId, mode, active, blocked, revision, onFaceR
           <InspectorToggle open={inspectorOpen} onToggle={() => setInspectorOpen((previous) => !previous)} />
         </div>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-          <div className="flex min-w-[28rem] flex-1">
+          <div className="flex w-full sm:w-auto sm:min-w-md sm:flex-1">
             <DistanceSlider bounds={bounds} value={sliderValue} bins={bins} marker={marker} onChange={(value) => data && setOverride({ owner: data, value })} />
           </div>
           <p className="text-sm tabular-nums" aria-live="polite">

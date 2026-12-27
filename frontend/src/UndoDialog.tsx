@@ -98,7 +98,7 @@ function Confirm({ merge, onStarted, onCancel }: { merge: MergeRun; onStarted: (
           This merge was recorded by an older release, so these cannot be restored: {limitsText(VERSION_ONE_LIMITS)}.
         </p>
       )}
-      <p className="text-xs text-muted">Each face is its own call to Immich, so an undo is not atomic. A partial undo is recorded and reported.</p>
+      <p className="text-muted">Each face is its own call to Immich, so an undo is not atomic. A partial undo is recorded and reported.</p>
       {refusal !== null && (
         <p role="alert" data-testid="undo-refusal" className="rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
           {refusal}
@@ -213,7 +213,7 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
         {good ? <CheckIcon className="h-4 w-4 shrink-0" /> : <WarnIcon className="h-4 w-4 shrink-0" />}
         {undoHeadline(run)}
       </p>
-      <p className="text-xs text-muted">
+      <p className="text-muted">
         Undo of merge {run.merge_id} into {anchorName}, started {new Date(run.started_at).toLocaleString()}
         {run.mode === "dry_run" && ", dry run, nothing was sent to Immich"}
       </p>
@@ -251,7 +251,7 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
         </p>
       )}
       {resent > 0 && (
-        <p data-testid="undo-resent" className="text-xs text-muted">
+        <p data-testid="undo-resent" className="text-muted">
           {plural(resent, "face was", "faces were")} on the way when the earlier undo ended, and still on the target, so this undo sent {resent === 1 ? "it" : "them"} again.
         </p>
       )}
@@ -261,7 +261,7 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
       {(run.outcome !== "interrupted" || notAttempted.length > 0) && <ReportList title="Not attempted" rows={notAttempted} testId="undo-not-attempted" />}
       {inFlight.length > 0 && <ReportList title={run.mode === "dry_run" ? "In flight when interrupted" : "May already be done in Immich"} rows={inFlight} testId="undo-in-flight" />}
       {unsent.length > 0 && <ReportList title="Not sent to Immich" rows={unsent} testId="undo-unsent" />}
-      <section aria-label="Loose faces and the anchor" data-testid="undo-anchor" className="space-y-1 text-xs text-muted">
+      <section aria-label="Loose faces and the anchor" data-testid="undo-anchor" className="space-y-1 text-muted">
         <p>
           Loose faces returned to unassigned: {formatCount(run.done.loose_faces_released)} of {formatCount(run.totals.loose_faces)}.
         </p>
@@ -275,7 +275,7 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
           This merge was recorded by an older release, so these could not be restored: {limitsText(run.limits)}.
         </p>
       )}
-      <p className="text-xs text-muted" data-testid="undo-journal">
+      <p className="text-muted" data-testid="undo-journal">
         Journal entry {run.journal_id}
         {undoCounts(run) && `, ${undoCounts(run)}`}
       </p>

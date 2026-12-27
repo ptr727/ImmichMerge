@@ -107,7 +107,7 @@ function GrantDialog({ groups, editUrl, onEnd, onClose }: DialogProps) {
           {groups.map((group) => (
             <fieldset key={group.title} disabled={busy} className="space-y-1">
               <legend className="font-semibold">{group.title}</legend>
-              <p className="text-xs text-muted">{group.use}</p>
+              <p className="text-muted">{group.use}</p>
               {group.names.map((name) => (
                 <label key={name} className="flex items-center gap-2">
                   <input

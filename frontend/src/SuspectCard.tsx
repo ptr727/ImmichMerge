@@ -209,7 +209,7 @@ export const tileSize = (cardWidth: number): number => Math.floor((cardWidth - C
 export const cardHeight = (cardWidth: number): number => CARD_PAD * 2 + tileSize(cardWidth) * 2 + TILE_GAP + CAPTION_HEIGHT;
 
 const small =
-  "rounded px-2 py-0.5 text-xs font-medium whitespace-nowrap focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50";
+  "rounded px-1.5 py-0.5 text-xs font-medium whitespace-nowrap focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50";
 
 interface Props {
   suspect: Suspect;
@@ -340,12 +340,12 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
                 className="pointer-events-none block h-full w-full object-contain"
                 style={{ transform: rotation(angle) }}
               />
-              <span className="absolute top-1 left-1 rounded bg-black/75 px-1.5 py-px text-[11px] leading-4 font-semibold text-white tabular-nums">
+              <span className="absolute top-1 left-1 rounded bg-black/75 px-1.5 py-px text-xs leading-4 font-semibold text-white tabular-nums">
                 {keyForAngle(angle)}
                 <span className="font-normal"> {angle === 0 ? "as is" : `${angle}°`}</span>
               </span>
               {proposed && (
-                <span data-testid="proposed-mark" className="absolute right-1 bottom-1 rounded bg-accent px-1.5 py-px text-[11px] leading-4 font-semibold text-on-accent">
+                <span data-testid="proposed-mark" className="absolute right-1 bottom-1 rounded bg-accent px-1.5 py-px text-xs leading-4 font-semibold text-on-accent">
                   Proposed
                 </span>
               )}
@@ -377,7 +377,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
             {plan.status}
           </div>
         )}
-        <div data-testid="card-actions" className="mt-auto flex items-center gap-1.5">
+        <div data-testid="card-actions" className="mt-auto flex items-center gap-1">
           {undo !== null ? (
             <button
               type="button"
@@ -458,7 +458,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
               rel="noreferrer"
               tabIndex={-1}
               title="Open this photo in Immich, in a new tab"
-              className="ml-auto rounded px-1 text-xs font-medium whitespace-nowrap text-accent hover:underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+              className="ml-auto rounded text-xs font-medium whitespace-nowrap text-accent hover:underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
             >
               Open in Immich
             </a>
