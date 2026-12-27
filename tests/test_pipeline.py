@@ -1,6 +1,7 @@
 """The pipeline document, built from already-read inputs, and the route that reads them."""
 
 import copy
+import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -95,6 +96,7 @@ def test_every_item_passes_on_a_complete_setup(tmp_path: Path) -> None:
         "permissions_undo": "pass",
         "permissions_rotate": "pass",
         "permissions_detect": "pass",
+        "permissions_preferences": "pass",
         "permissions_duplicates": "later",
         "database": "pass",
         "smart_search": "pass",
@@ -144,7 +146,8 @@ def test_a_missing_permission_fails_only_the_steps_that_use_it(tmp_path: Path) -
     assert checks(document)["permissions_detect"]["missing"] == ["job.create"]
     assert steps(document)["setup"]["state"] == "ready"
     assert steps(document)["setup"]["detail"] == "1 optional item is off."
-    assert steps(document)["orientation"]["state"] == "attention"
+    assert steps(document)["orientation"]["state"] == "ready"
+    assert steps(document)["orientation"]["detail"] == "Optional items are off: Permission to detect faces again."
     assert steps(document)["people"]["state"] == "ready"
 
 
@@ -159,7 +162,15 @@ def test_the_items_name_only_permissions_the_code_uses() -> None:
         "permissions_undo": UNDO_PERMISSIONS,
         "permissions_rotate": EDIT_PERMISSIONS,
         "permissions_detect": (DETECTION_PERMISSION,),
+        "permissions_preferences": ("userPreference.read", "userPreference.update"),
     }
+
+
+def test_the_items_name_the_permissions_of_the_readme_table() -> None:
+    readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
+    table = readme.split("| Permission | What it is for |", 1)[1].split("\n\n", 1)[0]
+    listed = {name for row in table.splitlines() for name in re.findall(r"`([^`]+)`", row.split("|")[1] if row else "")}
+    assert listed == set(EVERY_PERMISSION)
 
 
 @pytest.mark.parametrize(("permission", "refused"), [("person.create", False), ("person.update", True)])
@@ -436,6 +447,7 @@ def test_each_item_names_the_steps_that_cannot_work_without_it(tmp_path: Path) -
         "permissions_undo": [],
         "permissions_rotate": ["orientation"],
         "permissions_detect": [],
+        "permissions_preferences": [],
         "permissions_duplicates": [],
         "database": everywhere,
         "smart_search": ["duplicates"],
@@ -525,3 +537,37 @@ def test_a_missing_key_and_an_unreachable_immich_say_what_to_set(tmp_path: Path)
     stub.unreachable = True
     unreachable = checks(read(make_client(tmp_path / "other", stub)))
     assert unreachable["immich"]["detail"].endswith(". Check IMMICH_URL, and that Immich is running.")
+
+
+@pytest.mark.parametrize(
+    ("lacked", "state", "detail"),
+    [
+        (
+            {"face.update"},
+            "ready",
+            "Optional items are off: Permission to merge loose faces, Permissions to undo a merge.",
+        ),
+        (
+            {"person.merge", "person.create"},
+            "attention",
+            "Setup items need attention: Permission to merge people."
+            " Optional items are off: Permissions to undo a merge.",
+        ),
+        ({"userPreference.update"}, "ready", "No setup item it needs has failed."),
+    ],
+)
+def test_a_page_step_needs_attention_only_for_an_item_it_requires(
+    tmp_path: Path, lacked: set[str], state: str, detail: str
+) -> None:
+    permissions = [name for name in EVERY_PERMISSION if name not in lacked]
+    step = steps(read(make_client(tmp_path, make_stub(permissions))))["people"]
+    assert (step["state"], step["detail"]) == (state, detail)
+
+
+def test_the_preferences_permissions_are_optional_and_named_while_missing(tmp_path: Path) -> None:
+    permissions = [name for name in EVERY_PERMISSION if not name.startswith("userPreference.")]
+    document = read(make_client(tmp_path, make_stub(permissions)))
+    item = checks(document)["permissions_preferences"]
+    assert (item["state"], item["needed_by"], item["required_by"]) == ("fail", [], [])
+    assert item["missing"] == ["userPreference.read", "userPreference.update"]
+    assert steps(document)["setup"]["state"] == "ready"

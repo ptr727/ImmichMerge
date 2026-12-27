@@ -89,6 +89,15 @@ PERMISSION_GROUPS: tuple[tuple[str, str, tuple[str, ...], tuple[StepId, ...], tu
         (),
         "Without it that request is off.",
     ),
+    (
+        "permissions_preferences",
+        "Permissions for your People preferences",
+        ("userPreference.read", "userPreference.update"),
+        (),
+        (),
+        "Without userPreference.read the Settings page cannot show your People preferences,"
+        " and without userPreference.update it cannot change them.",
+    ),
 )
 """README.md's permission table: each group, the steps that use it, and the steps that cannot work without it."""
 
@@ -388,10 +397,16 @@ def _jobs_step(
 def _page_step(
     step: StepId, title: str, checks: Sequence[Mapping[str, Any]], work: str | None, link: dict[str, str]
 ) -> dict[str, Any]:
-    failing = [c["title"] for c in checks if c["state"] == "fail" and step in c["needed_by"]]
-    if failing:
-        return _step(step, title, "attention", f"Setup items need attention: {', '.join(failing)}.", work, link)
-    return _step(step, title, "ready", "No setup item it needs has failed.", work, link)
+    failed = [c for c in checks if c["state"] == "fail" and step in c["needed_by"]]
+    required = [c["title"] for c in failed if step in c["required_by"]]
+    optional = [c["title"] for c in failed if step not in c["required_by"]]
+    parts: list[str] = []
+    if required:
+        parts.append(f"Setup items need attention: {', '.join(required)}.")
+    if optional:
+        parts.append(f"Optional items are off: {', '.join(optional)}.")
+    detail = " ".join(parts) or "No setup item it needs has failed."
+    return _step(step, title, "attention" if required else "ready", detail, work, link)
 
 
 def build_document(

@@ -4500,9 +4500,9 @@ The page starts no queue and writes nothing.
 | 1. Check setup | Needs attention while a required item fails | The Status page |
 | 2. Wait for Immich's jobs | Busy while a queue has work, unknown where the queues cannot be read | Immich's job queues page, none without `IMMICH_EXTERNAL_URL` |
 | 3. Analyze the library | Not built yet ([#330][issue-330]) | None |
-| 4. Fix orientation | Needs attention while a failed item is needed by it | The Orientation tab |
+| 4. Fix orientation | Needs attention while a failed item is required by it | The Orientation tab |
 | 5. Merge duplicate photos | Not built yet ([#334][issue-334]) | The Duplicates page, which records answers only |
-| 6. Merge people | Needs attention while a failed item is needed by it | The workbench |
+| 6. Merge people | Needs attention while a failed item is required by it | The workbench |
 
 The orientation step counts the queued photos still to review, as the Orientation tab counts them.
 The people step counts the people with no name in the face store who are not hidden, once the store is ready.
@@ -4514,11 +4514,13 @@ Each item has a state of `pass`, `fail`, `unknown` (it could not be read), or `l
 `needed_by` names the steps that use it, and `required_by` the steps among them whose page cannot do its job without it.
 A failed item that some step requires is a required one, and any other failed item is optional.
 The setup step counts the two apart.
-The orientation and people steps need attention while any failed item they use is listed, required or not.
+The orientation and people steps need attention only while a failed item names them in `required_by`.
+A failed item such a step only uses is named as optional in its sentence, and leaves the step ready.
 The Status page's Setup card lists every item, and the setup step lists only the failed and unread ones.
 One component, `SetupList.tsx`, draws both from this document, and marks an optional item Optional rather than Fail.
 Each permission item names in `missing` the permissions the key lacks, and every other item's list is empty.
-The Status page's API key card counts those names and lists them, required ones first.
+The Status page's API key card counts those names and lists them, required ones first, apart from the granted ones.
+The People preferences item names no step, since the Settings page is none.
 A failed or unread item carries a fix link.
 A permission item links to the API keys page in Immich, or to the Status page without `IMMICH_EXTERNAL_URL`.
 A setting read as off links to Immich's machine learning settings, or to the Status page without that URL.
@@ -4543,6 +4545,7 @@ The items are built from the `/api/status` reads plus the admin config.
 | `person.create`, `person.update`, `face.update`, `person.delete` (undo) | People | None |
 | `asset.edit.get`, `asset.edit.create`, `asset.edit.delete` | Orientation | Orientation |
 | `job.create` | Orientation | None |
+| `userPreference.read`, `userPreference.update` (People preferences) | None | None |
 | Database reachable and the schema check passing | Orientation, duplicates, people | Orientation, duplicates, people |
 | `smart_search` readable | Analyze, orientation, duplicates | Duplicates |
 | Machine learning, CLIP, and face recognition enabled | Analyze, orientation | None |

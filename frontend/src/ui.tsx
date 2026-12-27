@@ -26,11 +26,12 @@ export function Badge({ ok, children }: { ok: boolean; children: ReactNode }) {
   return <span className={`rounded px-2 py-0.5 text-xs font-medium ${color}`}>{children}</span>;
 }
 
-export function Chips({ items }: { items: string[] }) {
+export function Chips({ items, tone }: { items: string[]; tone?: "warn" }) {
+  const color = tone === "warn" ? "bg-warn-bg text-warn-fg" : "bg-raised";
   return (
     <ul className="flex flex-wrap gap-1">
       {items.map((item) => (
-        <li key={item} className="rounded bg-raised px-2 py-0.5 text-xs">
+        <li key={item} className={`rounded px-2 py-0.5 text-xs ${color}`}>
           {item}
         </li>
       ))}

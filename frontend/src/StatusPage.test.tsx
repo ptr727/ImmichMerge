@@ -129,7 +129,10 @@ describe("Status page setup", () => {
     await open(keyed, lacking);
     const key = card("API key");
     await waitFor(() => expect(key.getByText("3 missing").className).toContain("bg-warn-bg"));
-    expect(key.getAllByRole("listitem").map((chip) => chip.textContent)).toEqual(["user.read", "person.merge", "face.update", "person.create"]);
+    const chips = key.getAllByRole("listitem");
+    expect(chips.map((chip) => chip.textContent)).toEqual(["person.merge", "face.update", "person.create", "user.read"]);
+    expect(chips.map((chip) => chip.className.includes("bg-warn-bg"))).toEqual([true, true, true, false]);
+    expect(key.getByText("Granted").compareDocumentPosition(chips[2]) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   });
 
   it("says all granted where nothing is missing", async () => {

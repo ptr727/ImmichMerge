@@ -8,7 +8,7 @@ import { usePolled, type PolledState } from "./usePolled";
 import type { StatusState } from "./useStatus";
 
 // The setup items the document holds, so the placeholder takes their place.
-const SETUP_ROWS = 17;
+const SETUP_ROWS = 18;
 
 function SetupCard({ data, error }: PolledState<Pipeline>) {
   return (
@@ -43,7 +43,7 @@ function Permissions({ status, pipeline }: { status: Status; pipeline: PolledSta
   return (
     <>
       <Row label="Permissions">{value}</Row>
-      {missing !== null && missing.length > 0 && <Chips items={missing} />}
+      {missing !== null && missing.length > 0 && <Chips items={missing} tone="warn" />}
     </>
   );
 }
@@ -107,9 +107,14 @@ function KeyCard({ status, pipeline }: { status: Status; pipeline: PolledState<P
       <Row label="Present">
         <Badge ok={key.present}>{key.present ? "yes" : "no"}</Badge>
       </Row>
-      {key.permissions !== null && <Chips items={key.permissions} />}
       {key.error !== null && <Note>{key.error}</Note>}
       <Permissions status={status} pipeline={pipeline} />
+      {key.permissions !== null && (
+        <>
+          <Row label="Granted">{null}</Row>
+          <Chips items={key.permissions} />
+        </>
+      )}
       <Row label="Merge mode">
         <Badge ok={!mode.dryRun && mode.blocked === null}>{merge.label}</Badge>
       </Row>
