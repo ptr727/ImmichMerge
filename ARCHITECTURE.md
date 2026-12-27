@@ -3830,8 +3830,8 @@ It sampled 2,000 assets, held out 400, and skipped none.
   So a scan that trains on 2,000 assets can take over an hour.
   Stage 2 fetches a preview and makes four encodes, about 3.0 seconds a candidate at the same pace.
   So confirming 500 candidates takes about 25 minutes.
-  These times were measured before the turned PNGs were saved at compression level 1 rather than the default.
-  On 4 generated 1440x2160 JPEGs, that cut the CPU time for one decode and four PNGs from 6.69 seconds a photo to 0.99.
+  These times were measured with the turned PNGs at Pillow's default compression level, and the scan saves them at level 1.
+  On 4 generated 1440x2160 JPEGs, one decode and four PNGs take 0.99 seconds of CPU a photo at level 1, against 6.69 at the default.
   Those JPEGs had noise added, which is hard to compress, so a real photo takes less time than this at the default level.
 - **What it did not measure.**
   It ran one model on one library, so the floors and the threshold may need revisiting for the default models.
