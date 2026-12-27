@@ -1,93 +1,68 @@
-# Contributing to ImmichMerge <!-- omit from toc -->
+# Contributing
 
-Bug reports, ideas, and questions from people and from AI agents are welcome in [GitHub Issues][issues].
-Only a collaborator, or one of the repository's own bots, opens a pull request, per [GOVERNANCE.md "PR Review Etiquette"][governance-pr-review].
-Anyone else files an issue.
-People and AI agents are held to the same bar, and the guidance below applies to both.
-The sections for agents add what an agent most often gets wrong.
+This file covers how to raise an issue, who writes the changes, and how AI is used here. The same file is in each of the maintainer's public repositories that take outside issues. Anything specific to this repository is in its [README][readme].
 
-This project is itself built mostly by an AI coding agent under a human maintainer, as the [README][readme-built] explains.
-So agent contributions are expected, and they are judged on whether they are correct, verified, and honest about both.
+## Questions, Bugs, and Ideas
 
-## Table of Contents <!-- omit from toc -->
+Use Discussions for questions and ideas, and issues for bugs. The README's [Questions or Issues][readme-questions] section says which of these this repository takes.
 
-- [Before You Start](#before-you-start)
-- [Writing an Issue](#writing-an-issue)
-  - [Guidance for AI Agents Writing an Issue](#guidance-for-ai-agents-writing-an-issue)
-- [Writing a Pull Request](#writing-a-pull-request)
-  - [Guidance for AI Agents Writing a Pull Request](#guidance-for-ai-agents-writing-a-pull-request)
-- [Data You Must Never Post](#data-you-must-never-post)
+- **Search first.** Read the open and closed issues, and any Discussions, since yours may already have an answer.
+- **Raise one topic per post.** Two unrelated problems are two issues.
+- **For a bug, say what you did, what you expected, and what happened.** Include the version or image tag, how you run it, and the exact error text or log lines.
+- **For an idea, start with the problem.** Say what you are trying to do before you propose a design.
+- **Report a security problem privately.** Use **Report a vulnerability** on the repository's Security tab, never a public post.
 
-## Before You Start
+The maintainer decides what gets worked on and when. An issue or an idea may wait, or be closed without a change.
 
-- Read the [README][readme] for what the tool does, and the [architecture document][architecture] for how and why.
-- Read the [domain knowledge][domain] document for the research behind the face, orientation, and duplicate matching.
-- An agent also reads [AGENTS.md][agents] and the files it points to, which hold the code style and workflow rules.
-- Search the open and closed issues first, since the question may already have an answer.
+## Never Post Private Data
 
-## Writing an Issue
+Everything you post here is public, and editing it later does not remove the original. Take these out of text, logs, and screenshots first:
 
-A good issue is one problem, stated so the maintainer can reproduce it.
+- Passwords, API keys, tokens, and any other secret.
+- Names, email addresses, account numbers, and other personal details.
+- Host names and public addresses of your own systems.
 
-- **One problem per issue.** Two unrelated problems are two issues.
-- **The versions.** The ImmichMerge version or image tag, and the Immich server version.
-- **What you did, what you expected, and what happened.** Give the exact steps, and paste the exact error text rather than describing it.
-- **The relevant log lines**, with every secret and personal detail removed, per [Data You Must Never Post](#data-you-must-never-post).
-- **A feature request states the problem first.** Say what you are trying to do and why the tool falls short, before proposing a design.
+Replace each one with a made-up value, such as `server.example.com`.
 
-### Guidance for AI Agents Writing an Issue
+## Who Writes the Changes
 
-- **Say that an agent wrote it.** Name the agent and say which person asked for the issue.
-- **Reproduce before you file.** File only what you observed, and include the command and its output that show it.
-- **Cite the code.** Point at the file and line on the current `develop` branch, not at a stale checkout.
-- **Separate fact from inference.** Mark anything you did not verify as unverified, rather than stating it as fact.
-- **Cite Immich behavior to its source.** A claim about Immich's API or jobs names the Immich version and the source file or document it comes from.
-- **Do not bulk-file.** File one issue per root cause, never one per symptom, and never a batch of speculative findings.
-- **Keep it short.** State the problem, the evidence, and the impact, then stop.
+Only collaborators and the repository's own bots open pull requests. GitHub refuses one from any other account.
 
-## Writing a Pull Request
+If you have an idea that needs code, raise it as you would any other idea, and describe the approach. You may link to a branch in your own fork as an example. If the idea is accepted, a collaborator writes the change here. Saying that you are working on an issue does not reserve it.
 
-This section is for collaborators.
+## How AI Is Used Here
 
-- **Target `develop`.** Every change reaches `main` through `develop`.
-- **Keep it focused.** One change per pull request, with no unrelated reformatting or renaming.
-- **Link the issue it resolves**, or explain the problem in the description where there is none.
-- **Run the gates locally first.** In the repository root, run `uv run ruff format --check`, `uv run ruff check`, `uv run mypy`, and `uv run pytest`. The Python type check CI runs is mypy, while pyright runs only in the editor through Pylance. In `frontend/`, run `npm ci`, then `npm run lint`, `npm run typecheck`, `npm test -- --run`, and `npm run build`. Then run `frontend/e2e/run.sh --no-large`, the Playwright gate the CI frontend job enforces, which needs Docker.
-- **Add or update tests** for every behavior the change adds or fixes.
-- **Say how you verified it.** State what you ran and what you observed, beyond the gates passing.
-- **Answer every review comment**, with a fix or with the evidence for declining it.
+Much of the older code in the maintainer's repositories was written by hand. New code and workflows make use of AI in a safe and responsible manner.
 
-The maintainer decides what merges.
-A green build is necessary, and it is not by itself enough.
+AI coding agents write much of the new code, tests, and documentation, under the maintainer's direction. They also review changes and may reply to issues from the maintainer's account. They follow the rules in [AGENTS.md][agents] and [GOVERNANCE.md][governance].
 
-### Guidance for AI Agents Writing a Pull Request
+The maintainer is responsible for what is merged and released, whoever or whatever wrote it.
 
-- **Say that an agent wrote it.** Name the agent in the description, and name the person responsible for the change.
-- **Follow the repository's rules, not your defaults.** [AGENTS.md][agents] and the files it points to set the code style, the comment style, and the workflow.
-- **Never test against a live Immich library.** Use the stub server, the test fixtures, or a disposable copy of a library, since the tool can merge people.
-- **Report verification honestly.** State which checks ran and which did not, and never describe an unrun check as passing.
-- **Never weaken a gate to pass it.** Do not loosen a type checker, skip a test, or delete a guard to make a check green.
-- **Do not change what you were not asked to change.** Leave unrelated files, dependencies, and workflows alone.
-- **Hand a problem back when your attempts stop converging**, with what you tried, rather than pushing guesses.
+An issue written with AI is welcome, and it is held to the same standard as any other:
 
-## Data You Must Never Post
+- **Say that an AI wrote it**, and that a person asked for it and read it.
+- **Report only what was observed.** Include the command and its output, or the steps that show the problem.
+- **Mark a guess as a guess.** A likely cause that nobody checked is not a finding.
+- **File one issue per cause.** Never file a batch of speculative findings.
+- **Keep it short.** Give the problem, the evidence, and the effect.
 
-Issues, pull requests, logs, screenshots, and test fixtures are public.
-Never include any of the following in them:
+An issue that ignores this may be closed without a reply.
 
-- API keys, database URLs, passwords, or any other secret.
-- Host names, domains, or addresses of a real installation.
-- Names of real people, or photos and face crops of them.
-- Details of a real photo library, such as file paths or album names.
+## What a Pull Request Needs
 
-Use constructed examples instead, such as `immich-server` and `example.invalid`.
+This section is for collaborators, and for the agents working for them.
 
-<!-- Links -->
+- **Start from `develop` and target it.** A change reaches `main` when `develop` is promoted, unless the maintainer asks for an urgent fix there.
+- **Make one change per pull request**, with tests for the behavior it adds or fixes.
+- **Say how it was checked.** State what ran, what it showed, and what was not run.
+- **Pass every required check**, and never weaken a check to pass it.
+- **Answer every review comment** with a fix, the evidence for declining it, or a link to the issue that records it. Only the maintainer decides to leave a real problem as it is.
+- **Get the maintainer's approval before anything merges into `main`.** Passing checks and AI reviews do not replace it.
 
+Updates opened by the repository's own bots, such as dependency bumps, are the exception. They may target `main` directly, and they may merge without that approval once their checks pass.
+
+<!-- Repo -->
 [agents]: ./AGENTS.md
-[architecture]: ./ARCHITECTURE.md
-[domain]: ./DOMAIN.md
-[governance-pr-review]: ./GOVERNANCE.md#pr-review-etiquette
-[issues]: https://github.com/ptr727/ImmichMerge/issues
+[governance]: ./GOVERNANCE.md
 [readme]: ./README.md
-[readme-built]: ./README.md#how-this-project-is-built
+[readme-questions]: ./README.md#questions-or-issues
