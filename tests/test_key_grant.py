@@ -231,3 +231,14 @@ def test_with_sign_in_on_the_route_takes_a_sign_in_from_this_site(tmp_path: Path
     assert client.post(ROUTE, json=body, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
     assert patches(stub) == []
     assert client.post(ROUTE, json=body, headers={"Sec-Fetch-Site": "same-origin"}).status_code == 200
+
+
+def test_a_refused_immich_password_leaves_the_sign_in_to_the_tool(tmp_path: Path, stub: StubImmich) -> None:
+    client = make_app(tmp_path, stub, Workbench(), sign_in=True)[0]
+    stub.accounts[OWNER["email"]].admin = True
+    assert client.post("/api/session", json=OWNER).status_code == 200
+    refused = grant(client, "person.merge", account={**OWNER, "password": "wrong-password"})
+    assert refused.status_code == 401
+    assert "set-cookie" not in refused.headers
+    assert client.get("/api/session").json()["signed_in"] is True
+    assert client.get("/api/status").status_code == 200

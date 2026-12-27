@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import KeyGrant, { missingGroups, type MissingCheck } from "./KeyGrantDialog";
+import SignInGate from "./SignInGate";
 import type { Status } from "./types";
 
 const check = (key: string, state: MissingCheck["state"], detail: string, missing: string[]): MissingCheck => ({
@@ -105,6 +106,34 @@ describe("KeyGrant", () => {
     expect(password().value).toBe("");
     expect(onGranted).toHaveBeenCalledOnce();
     expect(screen.getByRole("link", { name: "Edit the API key in Immich by hand" })).toBeTruthy();
+  });
+
+  it("shows a refused Immich password in the dialog and keeps the tool's own sign-in", async () => {
+    const sessionReads = vi.fn();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url === "/api/session") {
+          sessionReads();
+          return answer(200, { required: true, signed_in: true, name: "Constructed Admin" });
+        }
+        if (url === "/api/key/permissions") return answer(401, { detail: "Immich refused the sign-in (HTTP 401): Incorrect email or password" });
+        return answer(200, { checks, queues: null, queues_error: null, queues_url: null, steps: [] });
+      }),
+    );
+    render(
+      <SignInGate>
+        <KeyGrant status={status(["user.read"])} onGranted={() => {}} />
+      </SignInGate>,
+    );
+    await open();
+    type("Immich email", "owner@example.invalid");
+    type("Immich password", "wrong-password");
+    fireEvent.click(grantButton());
+    await waitFor(() => expect(sessionReads).toHaveBeenCalledTimes(2));
+    expect((await screen.findByRole("alert")).textContent).toContain("Incorrect email or password");
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
   });
 
   it("forgets the password on Cancel", async () => {
