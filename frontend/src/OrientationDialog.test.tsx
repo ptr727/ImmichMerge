@@ -134,18 +134,18 @@ describe("editWarnings", () => {
   it("warns about other edits, and about both copies of a pair only on a live run", () => {
     const first = suspect(1, { pair_asset_id: id(2), edits: [{ action: "crop", parameters: {} }] });
     const second = suspect(2, { pair_asset_id: id(1) });
-    const found = editWarnings(applying(first, second), live, false);
+    const found = editWarnings(applying(first, second), live, null);
     expect(found.map((warning) => warning.key)).toEqual(["edits", "pair"]);
     expect(found[0].text).toBe("1 photo has other edits in Immich. The turn is added to them rather than replacing them.");
     expect(found[0].items).toEqual(["Photo 000001 (crop)"]);
     expect(found[1].items).toEqual(["Photo 000002"]);
-    expect(editWarnings(applying(first, second), { ...live, dryRun: true }, false).map((warning) => warning.key)).toEqual(["edits"]);
+    expect(editWarnings(applying(first, second), { ...live, dryRun: true }, null).map((warning) => warning.key)).toEqual(["edits"]);
   });
 
   it("warns about both copies of a pair in either order where only one row holds the link", () => {
     const linking = suspect(1, { pair_asset_id: id(2), paired: true });
     const unlinked = suspect(2, { paired: true });
-    const pairItems = (...suspects: Suspect[]) => editWarnings(applying(...suspects), live, false).map((warning) => [warning.key, warning.items]);
+    const pairItems = (...suspects: Suspect[]) => editWarnings(applying(...suspects), live, null).map((warning) => [warning.key, warning.items]);
     expect(pairItems(linking, unlinked)).toEqual([["pair", ["Photo 000002"]]]);
     expect(pairItems(unlinked, linking)).toEqual([["pair", ["Photo 000001"]]]);
     expect(pairItems(linking, suspect(3))).toEqual([]);
@@ -154,7 +154,8 @@ describe("editWarnings", () => {
   it("warns while face detection runs, and about faces on an edited photo", () => {
     const rotated = suspect(3, { edits: [{ action: "rotate", parameters: { angle: 90 } }], face_count: 2, status: "fixed" });
     const undo: EditRequest = { kind: "undo", suspects: [rotated] };
-    expect(editWarnings(undo, live, true).map((warning) => warning.key)).toEqual(["detection", "edited-faces"]);
+    expect(editWarnings(undo, live, "running").map((warning) => warning.key)).toEqual(["detection", "edited-faces"]);
+    expect(editWarnings(undo, live, "unread").map((warning) => warning.key)).toEqual(["detection-unread", "edited-faces"]);
     expect(editWarnings(undo, live, null).map((warning) => warning.key)).toEqual(["edited-faces"]);
     const cropped = suspect(4, { edits: [{ action: "crop", parameters: { x: 0, y: 0, width: 10, height: 20 } }], face_count: 1, status: "fixed" });
     expect(editWarnings({ kind: "undo", suspects: [cropped] }, live, null).map((warning) => warning.key)).toEqual(["edited-faces"]);
@@ -344,6 +345,26 @@ describe("EditConfirm", () => {
     expect((screen.getByRole("button", { name: "Reading the queue..." }) as HTMLButtonElement).disabled).toBe(true);
     await waitFor(() => expect((screen.getByRole("button", { name: "Apply 1 turn" }) as HTMLButtonElement).disabled).toBe(false));
     expect(document.querySelector('[data-warning="detection"]')).not.toBeNull();
+  });
+
+  it("says a queue it could not read, and nothing where no key can read it", async () => {
+    const admin = (permissions: string[]): Status => ({ ...status(), admin_key: { present: true, permissions, error: null } });
+    const unread = () => document.querySelector('[data-warning="detection-unread"]');
+    const shown = async (current: Status, settings: Promise<unknown>) => {
+      serve((url) => (url === "/api/face-settings" ? settings : null));
+      render(<EditConfirm request={applying(suspect(1))} turns={turns} status={current} onStarted={vi.fn()} onCancel={vi.fn()} />);
+      expect(unread()).toBeNull();
+      await waitFor(() => expect((screen.getByRole("button", { name: "Apply 1 turn" }) as HTMLButtonElement).disabled).toBe(false));
+      const found = unread() !== null;
+      cleanup();
+      return found;
+    };
+    expect(await shown(admin(["queue.read"]), Promise.reject(new TypeError("Failed to fetch")))).toBe(true);
+    expect(await shown(status(), Promise.reject(new TypeError("Failed to fetch")))).toBe(false);
+    expect(await shown(admin(["queue.read"]), answer(200, { queues: null }))).toBe(true);
+    expect(await shown(admin(["queue.read"]), answer(200, { queues: [] }))).toBe(false);
+    expect(await shown(admin(["adminConfig.read"]), answer(200, { queues: null }))).toBe(false);
+    expect(await shown(status(), answer(200, { queues: null }))).toBe(false);
   });
 
   it("names the run that holds the slot, and follows an Orientation tab run instead", async () => {

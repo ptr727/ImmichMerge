@@ -135,7 +135,7 @@ test("a delayed response for an earlier anchor never overwrites a later anchor",
   await page.evaluate((id) => {
     window.location.hash = `#/workbench?anchor=${id}`;
   }, second);
-  await expect(page.locator("[data-anchor]")).toHaveAttribute("data-anchor", second);
+  await expect(page.locator("[data-anchor]")).toHaveAttribute("data-anchor", second, { timeout: 60_000 });
   await cards(page).first().waitFor();
   const before = await cards(page).first().getAttribute("data-candidate-id");
   release?.();
@@ -307,7 +307,7 @@ test("switching A to B to A drops the selection made on A", async ({ page }) => 
     await page.evaluate((id) => {
       window.location.hash = `#/workbench?anchor=${id}`;
     }, next);
-    await expect(page.locator("[data-anchor]")).toHaveAttribute("data-anchor", next);
+    await expect(page.locator("[data-anchor]")).toHaveAttribute("data-anchor", next, { timeout: 60_000 });
     await cards(page).first().waitFor();
   }
   await expect(page.getByTestId("selected-count")).toHaveText("0 selected");
@@ -327,7 +327,8 @@ test("the inspector and notice follow the shown result while another anchor load
   await expect(notice).toContainText(`Showing results for ${first.name}`);
   await expect(notice).toContainText(`loading ${second.name}`);
   await expect(page.getByTestId("inspector")).toContainText(`Matched ${first.name} face`);
-  await expect(page.locator("[data-anchor]")).toHaveAttribute("data-anchor", second.id);
+  // The held request and then the search, which takes seconds on the large corpus.
+  await expect(page.locator("[data-anchor]")).toHaveAttribute("data-anchor", second.id, { timeout: 60_000 });
   await page.unroute("**/api/candidates?anchor=**");
   await page.evaluate(() => {
     window.location.hash = "#/workbench";

@@ -186,11 +186,14 @@ for (const size of sizes) {
 
       await page.locator('[data-index="4"]').click({ modifiers: ["Shift"] });
       await page.keyboard.press("a");
+      const dismissed = page.waitForResponse((response) => response.url().endsWith("/api/dismissals") && response.request().method() === "POST");
       try {
         await page.keyboard.press("x");
         await page.getByRole("button", { name: /dismissed$/ }).click();
         await page.waitForTimeout(300);
         await take("11-selection-and-band");
+        // The card goes before the dismissal is stored, and one stored after the clearing below would hide it for the rest of the test.
+        await dismissed;
       } finally {
         await clearDismissals(page, BASE, anchor);
       }
@@ -242,7 +245,8 @@ for (const size of sizes) {
       await settle(page, problems);
       await take("19-merge-confirm-dry");
       await dialog.getByRole("button", { name: "Simulate merge" }).click();
-      await page.getByTestId("merge-headline").waitFor();
+      // The run reads every assignment again before each chunk, about 2 s a chunk on the large corpus, and this selection takes several.
+      await page.getByTestId("merge-headline").waitFor({ timeout: 90_000 });
       await settle(page, problems);
       await take("20-merge-report-simulated");
       // Closing the report refreshes the store and searches again, and the shots wait for that new result.

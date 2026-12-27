@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getJson } from "./api";
 import App from "./App";
@@ -55,12 +56,7 @@ function serve(session: Session): SessionServer {
   return server;
 }
 
-const show = () =>
-  render(
-    <SignInGate>
-      <App />
-    </SignInGate>,
-  );
+const show = (tool: ReactNode = <App />) => render(<SignInGate>{tool}</SignInGate>);
 
 async function submit(word: string, email = "admin@example.invalid") {
   fireEvent.change(await screen.findByLabelText("Email"), { target: { value: email } });
@@ -149,15 +145,15 @@ describe("sign-in", () => {
     { name: "refuses the session read too", proxied: true },
   ])("keeps the tool up when a proxy answers 401 and $name", async ({ proxied }) => {
     const server = serve(open);
-    show();
-    await waitFor(() => expect(pages()).toBeTruthy());
+    show(<p>A tool that sends no request</p>);
+    await screen.findByText("A tool that sends no request");
     server.expired = true;
     server.proxied = proxied;
     server.requests.length = 0;
     await act(() => getJson("/api/status").catch(() => undefined));
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-    expect(server.requests.filter((request) => request === "GET /api/session")).toHaveLength(1);
-    expect(pages()).toBeTruthy();
+    expect(server.requests).toEqual(["GET /api/status", "GET /api/session"]);
+    expect(screen.getByText("A tool that sends no request")).toBeTruthy();
     expect(screen.queryByLabelText("Password")).toBeNull();
   });
 

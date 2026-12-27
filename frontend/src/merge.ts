@@ -107,6 +107,10 @@ export function mergeMode(status: Status): MergeModeInfo {
   return { dryRun, reason, canAssignFaces: dryRun || unknown || grants(permissions, "face.update"), blocked };
 }
 
+// Whether a queue status with no answer is a failed read.
+// Without an admin key, or with one that lacks queue.read, no read can succeed, so a missing answer is the normal state.
+export const readsQueue = ({ admin_key: key }: Status): boolean => key.present && (key.permissions === null || grants(key.permissions, "queue.read"));
+
 // The button text.
 // Loose faces the key cannot assign are not part of what it promises.
 export function confirmLabel(mode: MergeModeInfo, chosen: readonly Candidate[]): string {
@@ -263,13 +267,20 @@ export function mergeWarnings(chosen: readonly Candidate[], hiddenSelected: read
   return found.filter((item) => item !== null);
 }
 
-export function detectionWarning(state: DetectionState | null): ListedWarning<"detection"> | null {
-  if (state === null || !state.warn) return null;
+// What a confirmation says where it could not read whether face detection runs, which would otherwise look like an idle queue.
+export const DETECTION_UNREAD = "Whether Immich is running face detection could not be read, so it may be running now.";
+
+// `state` is null where the request for it failed, which hides the tool's own last request too, so that is said whatever the key.
+export function detectionWarning(state: DetectionState | null, queueExpected: boolean): ListedWarning<"detection" | "detection-unread"> | null {
   const deletes = "A detection deletes every machine-learning face on a photo that a new box does not overlap, which can include faces this merge moves.";
+  if (state === null || (!state.warn && state.running === null && queueExpected)) {
+    return listedWarning("detection-unread", `${DETECTION_UNREAD} ${deletes} Checking the job queues in Immich first is safest.`);
+  }
+  if (!state.warn) return null;
   const text =
     state.running === true
       ? `Immich's queue status shows face detection running. ${deletes} Waiting until the queue is idle is safest.`
-      : `The admin key cannot read Immich's queues, and this tool last requested face detection ${state.last_request_at === null ? "within the hour" : `at ${new Date(state.last_request_at).toLocaleString()}`}, so it may still be running. ${deletes} Waiting an hour after the request is safest.`;
+      : `${queueExpected ? "Immich's queue status could not be read" : "The admin key cannot read Immich's queues"}, and this tool last requested face detection ${state.last_request_at === null ? "within the hour" : `at ${new Date(state.last_request_at).toLocaleString()}`}, so it may still be running. ${deletes} Waiting an hour after the request is safest.`;
   return listedWarning("detection", text);
 }
 

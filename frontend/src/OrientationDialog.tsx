@@ -4,7 +4,7 @@ import { ApiError, immichLink, messageOf, postJson, readCurrentRun, suspectImage
 import { TILE, TileBadge, TileSheet } from "./ContactSheet";
 import { useCurrentRunPolling } from "./hooks";
 import { CheckIcon, WarnIcon } from "./icons";
-import { DRY_RUN_REASON, formatCount, grants, activeRunName, isHeldRun, keyUnknown, listedWarning, plural, reasonText, shortId, unknownKeyBlock, untestedReason, type ListedWarning } from "./merge";
+import { DETECTION_UNREAD, DRY_RUN_REASON, formatCount, grants, activeRunName, isHeldRun, keyUnknown, listedWarning, plural, readsQueue, reasonText, shortId, unknownKeyBlock, untestedReason, type ListedWarning } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import { useStoppableRun } from "./RunParts";
 import { describeEdits, photoLabel, rotation, type AcceptedEntry } from "./SuspectCard";
@@ -58,10 +58,13 @@ export function editMode(status: Status): EditModeInfo {
   return { dryRun, reason, blocked };
 }
 
-export type EditWarning = ListedWarning<"edits" | "pair" | "detection" | "edited-faces">;
+export type EditWarning = ListedWarning<"edits" | "pair" | "detection" | "detection-unread" | "edited-faces">;
 
-// `detection` is whether Immich's queue status shows face detection running, and null where it cannot be read.
-export function editWarnings(request: EditRequest, mode: EditModeInfo, detection: boolean | null): EditWarning[] {
+// What Immich's queue status says of face detection: running, or unread where a read of it failed.
+// Null is neither, so there is nothing to warn of.
+export type DetectionRead = "running" | "unread" | null;
+
+export function editWarnings(request: EditRequest, mode: EditModeInfo, detection: DetectionRead): EditWarning[] {
   const suspects = requestSuspects(request);
   const found: EditWarning[] = [];
   if (request.kind === "apply") {
@@ -95,14 +98,11 @@ export function editWarnings(request: EditRequest, mode: EditModeInfo, detection
       );
     }
   }
-  if (detection === true) {
-    found.push(
-      listedWarning(
-        "detection",
-        "Immich's queue status shows face detection running. A detection started from Immich's own menu is not tracked here, so the run cannot hold a photo back from it. Waiting until the queue is idle is safest.",
-        [],
-      ),
-    );
+  const untracked = "A detection started from Immich's own menu is not tracked here, so the run cannot hold a photo back from it.";
+  if (detection === "running") {
+    found.push(listedWarning("detection", `Immich's queue status shows face detection running. ${untracked} Waiting until the queue is idle is safest.`));
+  } else if (detection === "unread") {
+    found.push(listedWarning("detection-unread", `${DETECTION_UNREAD} ${untracked} Checking the job queues in Immich first is safest.`));
   }
   const edited = suspects.filter((suspect) => suspect.edits.length > 0 && suspect.face_count > 0);
   if (edited.length > 0) {
@@ -206,7 +206,9 @@ export function EditConfirm({ request, status, turns, onStarted, onCancel }: Con
   const slotError = useCurrentRunPolling(refusal?.held === true, onCurrent);
   const settings = useFaceSettings();
   const queues = settings.data?.queues ?? null;
-  const detection = queues === null ? null : queues.some((queue) => queue.name === "faceDetection" && queue.running);
+  const running = queues !== null && queues.some((queue) => queue.name === "faceDetection" && queue.running);
+  const unread = status !== null && readsQueue(status) && (settings.error !== null || (settings.data !== null && queues === null));
+  const detection: DetectionRead = running ? "running" : unread ? "unread" : null;
   // The queue read decides the detection warning, so the run waits for it to answer or fail.
   const queueRead = settings.data !== null || settings.error !== null;
   const mode = status === null ? null : editMode(status);

@@ -623,23 +623,25 @@ test.describe("Orientation tab", () => {
       route.fulfill({ json: { running: null, last_request_at: new Date().toISOString(), warn: true } }),
     );
     await page.keyboard.press("m");
-    await expect(merge.locator('[data-warning="detection"]')).toContainText("The admin key cannot read Immich's queues, and this tool last requested face detection at ");
+    await expect(merge.locator('[data-warning="detection"]')).toContainText("Immich's queue status could not be read, and this tool last requested face detection at ");
     await merge.getByRole("button", { name: "Cancel" }).click();
     await page.unroute("**/api/orientation/detection");
   });
 
-  const cancelAcrossTheRead = async (page: Page, dialog: Locator, url: string, reply: (route: Route) => Promise<void>, open: () => Promise<void>, ready: string) => {
+  const cancelAcrossTheRead = async (page: Page, dialog: Locator, url: string, reply: (route: Route) => Promise<void>, open: () => Promise<void>, ready: string, key = "detection") => {
     const answer = await holdRoute(page, url, reply);
     await open();
     await expect(dialog.getByRole("button", { name: "Reading the queue..." })).toBeVisible();
     const cancel = dialog.getByRole("button", { name: "Cancel" });
-    await expect(dialog.locator('[data-warning="detection"]')).toHaveCount(0);
+    const warnings = dialog.locator('[data-warning^="detection"]');
+    await expect(warnings).toHaveCount(0);
     const before = await cancel.boundingBox();
     await cancel.hover();
     await page.mouse.down();
     answer();
     await expect(dialog.getByRole("button", { name: ready })).toBeEnabled();
-    await expect(dialog.locator('[data-warning="detection"]')).toBeVisible();
+    // A read the browser dropped shows as detection-unread, so a failure here tells it from a warning that never came.
+    await expect(warnings).toHaveAttribute("data-warning", key);
     expect(await cancel.boundingBox()).toEqual(before);
     await page.mouse.up();
     await expect(dialog).toHaveCount(0);
@@ -665,6 +667,18 @@ test.describe("Orientation tab", () => {
       await cancelAcrossTheRead(page, page.getByRole("dialog", { name: "Confirm turns" }), "**/api/face-settings", running, () => apply.click(), "Simulate 1 turn");
     });
   }
+
+  test("says in the merge and turn confirmations when the queue could not be read, and keeps Cancel in place", async ({ page }) => {
+    const drop = (route: Route) => route.abort();
+    await openWorkbench(page, SMALL, await firstPersonId(SMALL));
+    await cards(page).first().click();
+    await cancelAcrossTheRead(page, page.getByRole("dialog", { name: "Confirm merge" }), "**/api/orientation/detection", drop, () => page.keyboard.press("m"), "Simulate merge", "detection-unread");
+
+    await openOrientation(page, SMALL);
+    await acceptTurn(page, 1, "2");
+    const apply = page.getByRole("button", { name: "Apply 1 accepted" });
+    await cancelAcrossTheRead(page, page.getByRole("dialog", { name: "Confirm turns" }), "**/api/face-settings", drop, () => apply.click(), "Simulate 1 turn", "detection-unread");
+  });
 
   test("keeps Cancel in place when a late status answer names the detection request", async ({ page }) => {
     const answer = await holdRoute(page, "**/api/status");

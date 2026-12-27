@@ -4097,6 +4097,7 @@ Each asset is applied in order:
    Refuse it as `detection pending` where a request for it, journaled after its current change, is `pending`, `sent`, or `unknown`.
    That holds while the queue status shows face detection running, or for an hour after the request where the admin key cannot read queues.
    A detection started from Immich's own menu is not journaled, so the confirmation warns while the queue status shows face detection running.
+   It also says when the queue status could not be read, where the admin key holds `queue.read` or its permissions are unknown.
    On an asset with no current change, any such request counts.
 2. GET its edits, and skip it as `changed` where their fingerprint differs from the one the review showed.
 3. Fetch its edited preview, `size=preview` with `edited=true`, and keep its SHA-256, the readiness baseline.
@@ -4214,6 +4215,10 @@ So the merge confirmation warns while the queue status (section 6) shows face de
 Where the admin key cannot read queues, it warns for an hour after the tool's last detection request instead.
 That request is the newest live one that may have reached Immich, so a `simulated` or `refused` one does not count.
 `GET /api/orientation/detection` answers the warning, which the merge confirmation reads.
+A failed read says so in the confirmation rather than looking like an idle queue, and does not hold the merge back.
+That is a request with no answer, or an answer with no queue status although the admin key holds `queue.read` or its permissions are unknown.
+Without such a key an answer never holds a queue status, so only a request with no answer counts as failed.
+That one is still said, since it may hide the warning about the tool's last request.
 The detection confirmation says that machine-learning faces the new detection does not overlap are deleted with their person assignment.
 It counts the faces on named people that are at risk, manual faces included, so the count is an upper bound and reads "Up to".
 A request whose version read fails journals no version.
