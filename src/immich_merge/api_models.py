@@ -18,7 +18,7 @@ from immich_merge.orientation import Source, Status
 from immich_merge.replay import Reason, Step, UnmatchedKind
 from immich_merge.workbench import State
 
-API_VERSION = 11
+API_VERSION = 12
 """The version of the supported API, raised by one whenever `openapi.json` changes in anything but its wording."""
 
 type Kind = Literal["person", "face"]
@@ -106,7 +106,7 @@ class ToolSettings(TypedDict):
     default_distance_cap: float
     merge_chunk_size: int
     dry_run: bool
-    theme: Literal["dark", "light"]
+    theme: Literal["dark", "light", "system"]
     allow_immich_config_writes: bool
 
 
@@ -116,7 +116,7 @@ class SettingsUpdate(TypedDict, total=False):
     default_distance_cap: Annotated[float, Field(gt=0, le=MAX_DISTANCE_CAP)]
     merge_chunk_size: Annotated[int, Field(ge=1)]
     dry_run: bool
-    theme: Literal["dark", "light"]
+    theme: Literal["dark", "light", "system"]
     allow_immich_config_writes: bool
 
 
