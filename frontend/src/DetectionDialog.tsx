@@ -7,7 +7,7 @@ import Modal, { buttonClass, primaryClass } from "./Modal";
 import type { EditModeInfo } from "./OrientationDialog";
 import { photoLabel } from "./SuspectCard";
 import type { FixedAsset, JobRequest, Status } from "./types";
-import { WarningList } from "./ui";
+import { SteadyLabel, WarningList } from "./ui";
 
 export const DETECTION_PERMISSION = "job.create";
 
@@ -41,7 +41,7 @@ export function detectionWarnings(assets: readonly FixedAsset[]): DetectionWarni
   ];
 }
 
-export const detectionLabel = (count: number, mode: EditModeInfo): string =>
+export const detectionLabel = (count: number, mode: Pick<EditModeInfo, "dryRun">): string =>
   `${mode.dryRun ? "Simulate detecting" : "Detect"} faces on ${plural(count, "photo", "photos")}`;
 
 const sheetKey = (asset: FixedAsset): string => asset.asset_id;
@@ -113,7 +113,10 @@ export default function DetectionConfirm({ assets, status, onDone, onCancel }: P
             }
             className={primaryClass}
           >
-            {sending ? "Sending..." : mode === null ? "Reading the mode..." : detectionLabel(ids.length, mode)}
+            <SteadyLabel
+              label={sending ? "Sending..." : mode === null ? "Reading the mode..." : detectionLabel(ids.length, mode)}
+              reserve={["Reading the mode...", detectionLabel(ids.length, { dryRun: true }), detectionLabel(ids.length, { dryRun: false })]}
+            />
           </button>
         </>
       }

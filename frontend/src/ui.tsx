@@ -38,6 +38,19 @@ export function Chips({ items }: { items: string[] }) {
   );
 }
 
+export function SteadyLabel({ label, reserve }: { label: string; reserve: readonly string[] }) {
+  return (
+    <span className="inline-grid justify-items-center">
+      <span className="col-start-1 row-start-1">{label}</span>
+      {reserve.map((text) => (
+        <span key={text} aria-hidden="true" className="invisible col-start-1 row-start-1">
+          {text}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 export function Note({ children }: { children: ReactNode }) {
   return <p className="text-xs text-muted">{children}</p>;
 }

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { MERGE, SMALL } from "./env";
 import {
   acceptTurn,
@@ -6,6 +6,7 @@ import {
   firstPersonId,
   fixedCard,
   heldDetection,
+  holdRoute,
   openFixed,
   openOrientation,
   openWorkbench,
@@ -625,6 +626,49 @@ test.describe("Orientation tab", () => {
     await expect(merge.locator('[data-warning="detection"]')).toContainText("The admin key cannot read Immich's queues, and this tool last requested face detection at ");
     await merge.getByRole("button", { name: "Cancel" }).click();
     await page.unroute("**/api/orientation/detection");
+  });
+
+  const cancelAcrossTheRead = async (page: Page, dialog: Locator, url: string, open: () => Promise<void>, ready: string) => {
+    const answer = await holdRoute(page, url);
+    await open();
+    await expect(dialog.getByRole("button", { name: "Reading the queue..." })).toBeVisible();
+    const cancel = dialog.getByRole("button", { name: "Cancel" });
+    const before = await cancel.boundingBox();
+    await cancel.hover();
+    await page.mouse.down();
+    answer();
+    await expect(dialog.getByRole("button", { name: ready })).toBeEnabled();
+    expect(await cancel.boundingBox()).toEqual(before);
+    await page.mouse.up();
+    await expect(dialog).toHaveCount(0);
+    await page.unroute(url);
+  };
+
+  test("keeps Cancel in place while a confirmation reads the queue", async ({ page }) => {
+    await openWorkbench(page, SMALL, await firstPersonId(SMALL));
+    await cards(page).first().click();
+    await cancelAcrossTheRead(page, page.getByRole("dialog", { name: "Confirm merge" }), "**/api/orientation/detection", () => page.keyboard.press("m"), "Simulate merge");
+
+    await openOrientation(page, SMALL);
+    await acceptTurn(page, 1, "2");
+    const apply = page.getByRole("button", { name: "Apply 1 accepted" });
+    await cancelAcrossTheRead(page, page.getByRole("dialog", { name: "Confirm turns" }), "**/api/face-settings", () => apply.click(), "Simulate 1 turn");
+  });
+
+  test("keeps Cancel from moving sideways when a late status answer names the detection request", async ({ page }) => {
+    const answer = await holdRoute(page, "**/api/status");
+    await openFixed(page, SMALL);
+    await fixedCard(page, 16).getByRole("checkbox").check();
+    await page.getByRole("button", { name: "Detect faces again" }).click();
+    const dialog = page.getByRole("dialog", { name: "Confirm face detection" });
+    await expect(dialog.getByRole("button", { name: "Reading the mode..." })).toBeDisabled();
+    const cancel = dialog.getByRole("button", { name: "Cancel" });
+    const before = await cancel.boundingBox();
+    answer();
+    await expect(dialog.getByRole("button", { name: "Simulate detecting faces on 1 photo" })).toBeVisible();
+    expect((await cancel.boundingBox())?.x).toBe(before?.x);
+    await cancel.click();
+    await expect(dialog).toHaveCount(0);
   });
 
   test("holds off turns and detection requests while a run started elsewhere holds the slot", async ({ page }) => {

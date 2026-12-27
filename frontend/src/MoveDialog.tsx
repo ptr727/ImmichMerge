@@ -12,6 +12,7 @@ import MoveUndoDialog from "./MoveUndoDialog";
 import { flightText } from "./undo";
 import { peopleUrl, SEARCH_DEBOUNCE_MS } from "./people";
 import type { FaceMoveRun, FaceMoveUndoRun, OutlierFace, PeoplePage, Person, Status } from "./types";
+import { SteadyLabel } from "./ui";
 
 const SEARCH_LIMIT = 20;
 
@@ -83,6 +84,7 @@ function Confirm({ request, status, owner, onStarted, onCancel, onNotReady }: Co
   const [newName, setNewName] = useState("");
   const [search, setSearch] = useState("");
   const [sending, setSending] = useState(false);
+  const [openedBeforeStatus] = useState(status === null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const query = useDebounced(search.trim(), SEARCH_DEBOUNCE_MS);
   const found = useJson<PeoplePage>(peopleUrl({ q: query, named: "all", hidden: true, minFaces: 1, sort: "faces" }, 0, SEARCH_LIMIT));
@@ -126,7 +128,8 @@ function Confirm({ request, status, owner, onStarted, onCancel, onNotReady }: Co
     });
   };
 
-  const verb = mode?.dryRun ? "Simulate move" : targetName === null || mode?.blocked ? `Move ${count}` : `Move ${count} to ${targetName}`;
+  const liveVerb = targetName === null ? `Move ${count}` : `Move ${count} to ${targetName}`;
+  const verb = mode?.dryRun ? "Simulate move" : mode?.blocked ? `Move ${count}` : liveVerb;
   const title = mode === null
     ? "Waiting to read the tool's status before a move can start"
     : mode.blocked !== null
@@ -149,7 +152,7 @@ function Confirm({ request, status, owner, onStarted, onCancel, onNotReady }: Co
             Cancel
           </button>
           <button type="button" onClick={send} disabled={!ready} title={title} className={primaryClass} data-testid="move-send">
-            {sending ? "Starting..." : verb}
+            <SteadyLabel label={sending ? "Starting..." : verb} reserve={openedBeforeStatus ? ["Simulate move", liveVerb] : []} />
           </button>
         </>
       }

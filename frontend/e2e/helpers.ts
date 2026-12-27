@@ -1,10 +1,20 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type Route } from "@playwright/test";
 import { BASE } from "./env";
 
 export interface PersonSummary {
   id: string;
   name: string | null;
   face_count: number;
+}
+
+export async function holdRoute(page: Page, url: string, answer: (route: Route) => Promise<void> = (route) => route.continue()): Promise<() => void> {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(url, async (route) => {
+    await held;
+    await answer(route);
+  });
+  return release;
 }
 
 export async function people(base: string, limit = 50): Promise<PersonSummary[]> {
