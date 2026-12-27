@@ -19,6 +19,7 @@ function suspect(n: number, patch: Partial<Suspect> = {}): Suspect {
     paired: false,
     proposed_turn: 90,
     proposal_current: true,
+    opinions: [],
     confidence: 0.9 - n / 100,
     status: "pending",
     undo: null,
@@ -316,6 +317,16 @@ describe("OrientationPage", () => {
     ).toBe(true);
     expect(within(card(2)).queryByTestId("proposed-mark")).toBeNull();
     expect(within(card(1)).getByRole("link", { name: "Open in Immich" }).getAttribute("href")).toBe(`http://immich.example.invalid/photos/${suspect(1).asset_id}`);
+  });
+
+  it("marks the turn a detector gives beside the proposed one on its own tile", async () => {
+    serve([suspect(1, { source: "duplicates", opinions: [{ detector: "clip", turn: 180, confidence: 0.6 }] })]);
+    render(<Harness />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    const mark = within(card(1)).getByTestId("other-mark");
+    expect(mark.textContent).toBe("CLIP says");
+    expect(within(card(1)).getByRole("button", { name: "Turn 180° clockwise (key 3)" }).contains(mark)).toBe(true);
+    expect(within(card(1)).getAllByTestId("proposed-mark")).toHaveLength(1);
   });
 
   it("picks a turn with 2 to 4, picks the current picture with 1, and accepts and un-accepts with Enter", async () => {

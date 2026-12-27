@@ -20,6 +20,7 @@ from support import user_state
 
 from immich_merge import clip_scan, orientation, postgres_source, state
 from immich_merge.clip_scan import STAGE1_THRESHOLD, ClipEnvironment, ClipScan, ScanHandle
+from immich_merge.fingerprint import edits_fingerprint
 from immich_merge.immich_client import (
     ImageBytes,
     ImmichClient,
@@ -193,6 +194,16 @@ class Library:
             found = conn.execute("SELECT asset_id, best_turn, confidence FROM clip_checks").fetchall()
         return {str(row[0]): (int(row[1]), row[2]) for row in found}
 
+    def opinions(self) -> dict[str, state.Opinion]:
+        found = state.turn_opinions(user_state(self.config_dir), self.ids)
+        return {asset: held[0] for asset, held in found.items()}
+
+    def turn_of(self) -> dict[str, tuple[int, int, str]]:
+        """Each opinion's turn, stage, and edit fingerprint."""
+        return {
+            asset: (each.turn, each.detail["stage"], each.edits_fingerprint) for asset, each in self.opinions().items()
+        }
+
 
 def reference_ids(library: Library) -> list[str]:
     """The reference assets of the classifier stored for the test model."""
@@ -330,9 +341,124 @@ def test_a_candidate_the_queue_would_not_take_is_not_confirmed(library: Library,
     assert rows[asset_id(5)][:2] == ("clip", 270)
     assert rows[asset_id(6)][1] is None
     assert rows[asset_id(7)][:2] == ("import", 90)
-    assert {asset_id(6), asset_id(7)}.isdisjoint(library.checks())
-    assert library.confirmed() == [asset_id(5)]
-    assert document["kept"] == 0
+    assert asset_id(6) not in library.checks()
+    assert asset_id(6) not in library.opinions()
+    assert library.checks()[asset_id(7)][0] == 90
+    assert library.opinions()[asset_id(7)].turn == 90
+    assert sorted(library.confirmed()) == [asset_id(5), asset_id(7)]
+    assert document["kept"] == 1
+
+
+def queue_up(library: Library, *proposals: Proposal) -> None:
+    user = user_state(library.config_dir)
+    state.add_suspects(user, list(proposals), set(), state.change_mark(user))
+
+
+def test_every_confirmed_photo_and_every_queued_upright_one_gets_an_opinion(library: Library) -> None:
+    turned = png(photo(8).transpose(CLOCKWISE[90]))
+    library.reads.stored[asset_id(8)] = embedding_of(turned)
+    queue_up(library, Proposal(asset_id(1), "search"), Proposal(asset_id(2), "import", None, 180, 0.5))
+
+    assert library.run()["state"] == "finished"
+
+    unedited = edits_fingerprint([])
+    assert library.turn_of() == {
+        asset_id(1): (0, 1, unedited),
+        asset_id(2): (0, 1, unedited),
+        asset_id(5): (270, 2, unedited),
+        asset_id(6): (180, 2, unedited),
+        asset_id(7): (90, 2, unedited),
+        asset_id(8): (0, 2, unedited),
+    }
+    opinions = library.opinions()
+    assert opinions[asset_id(5)].confidence == library.checks()[asset_id(5)][1]
+    assert opinions[asset_id(1)].confidence is None and opinions[asset_id(8)].confidence is None
+    assert asset_id(1) not in library.checks()
+    assert library.rows()[asset_id(2)] == ("import", 180, 0.5)
+    for stage, asset in ((1, asset_id(1)), (2, asset_id(5))):
+        detail = dict(opinions[asset].detail)
+        assert detail.pop("classifier_id") > 0
+        assert detail.pop("holdout_accuracy") > 0.9
+        assert detail.pop("version") == "4.0.0"
+        assert detail == {
+            "name": "clip",
+            "model": "ViT-Test__synthetic",
+            "threshold": STAGE1_THRESHOLD,
+            "stage": stage,
+        }
+
+
+def test_an_opinion_is_listed_only_while_the_photo_has_the_edits_it_was_judged_against(library: Library) -> None:
+    queue_up(library, Proposal(asset_id(5), "import", None, 90, 0.5))
+    library.run()
+
+    def listed() -> list[dict[str, Any]]:
+        page = library.queue.page("import", None, "any", 10, 0)
+        return next(entry["opinions"] for entry in page["suspects"] if entry["asset_id"] == asset_id(5))
+
+    assert listed() == [{"detector": "clip", "turn": 270, "confidence": library.checks()[asset_id(5)][1]}]
+    library.queue.accept(asset_id(5), 90, edits_fingerprint([]))
+    assert library.queue.turns()["turns"][0]["suspect"]["opinions"] == listed()
+    library.stub.assets[asset_id(5)].edits = [{"action": "rotate", "parameters": {"angle": 90}}]
+    assert listed() == []
+
+
+@pytest.mark.parametrize("stage", [1, 2])
+def test_an_apply_that_lands_during_a_scan_leaves_the_photo_no_opinion(library: Library, stage: int) -> None:
+    changed = asset_id(1) if stage == 1 else asset_id(5)
+    queue_up(library, Proposal(changed, "search"))
+
+    def apply() -> None:
+        rotate = [{"action": "rotate", "parameters": {"angle": 90}}]
+        change = state.NewChange(None, changed, "live", [], rotate, "baseline", [], "verified", None)
+        state.journal_change(user_state(library.config_dir), change, clear_proposal=False)
+
+    if stage == 1:
+
+        def began() -> None:
+            library.scoring_began_at.append(len(library.images.fetched))
+            apply()
+
+        library.reads.on_stream = began
+    else:
+        library.images.on_fetch = lambda asset: apply() if asset == changed and library.scoring_began_at else None
+
+    assert library.run()["state"] == "finished"
+
+    assert changed not in library.opinions()
+    assert changed not in library.checks()
+    assert asset_id(6) in library.opinions()
+
+
+def test_an_upright_opinion_is_not_stored_for_a_photo_that_shows_fixed(library: Library) -> None:
+    rotate = [{"action": "rotate", "parameters": {"angle": 90}}]
+    queue_up(library, Proposal(asset_id(1), "search"), Proposal(asset_id(2), "search"))
+    library.stub.assets[asset_id(1)].edits = rotate
+    change = state.NewChange(None, asset_id(1), "live", [], rotate, "baseline", [], "verified", None)
+    state.journal_change(user_state(library.config_dir), change, clear_proposal=False)
+
+    library.run()
+
+    assert asset_id(1) not in library.opinions()
+    assert library.opinions()[asset_id(2)].turn == 0
+
+
+def test_a_queued_candidate_is_confirmed_before_a_likelier_one_that_is_not(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library.run()
+    stored = state.clip_classifier(user_state(library.config_dir), "ViT-Test__synthetic", "4.0.0")
+    assert stored is not None
+    scorer = clip_scan.unpack_weights(stored.weights, stored.dimension)
+    turned = [asset_id(n) for n in (5, 6, 7)]
+    ranked = sorted(turned, key=lambda asset: float(scorer.upright_probability(library.reads.stored[asset][None])[0]))
+    again = Library(library.config_dir / "again", library.turned)
+    queue_up(again, Proposal(ranked[-1], "import", None, 90, 0.5))
+    monkeypatch.setattr(clip_scan, "CONFIRM_CAP", 2)
+
+    assert again.run()["total"] == 2
+
+    assert again.confirmed() == [ranked[-1], ranked[0]]
 
 
 def test_a_scan_confirms_at_most_the_cap_and_the_next_scan_takes_the_rest(

@@ -383,6 +383,7 @@ def test_the_listing_sorts_by_confidence_within_a_source_and_counts_every_source
         "proposed_turn": 90,
         "proposal_current": False,
         "confidence": 0.2,
+        "opinions": [],
         "status": "pending",
         "created_at": entry["created_at"],
         "updated_at": entry["updated_at"],

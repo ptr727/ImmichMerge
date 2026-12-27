@@ -538,6 +538,36 @@ MIGRATIONS: list[str] = [
         resolved_at TEXT NOT NULL
     );
     """,
+    # A scan never confirms a checked photo again under the same classifier, so the newest check is taken in.
+    # Each was made against no edits, as in migration 6.
+    """
+    CREATE TABLE turn_opinions (
+        owner_id TEXT NOT NULL,
+        asset_id TEXT NOT NULL,
+        detector TEXT NOT NULL,
+        turn INTEGER NOT NULL CHECK (turn IN (0, 90, 180, 270)),
+        confidence REAL,
+        edits_fingerprint TEXT NOT NULL,
+        detector_json TEXT NOT NULL,
+        judged_at TEXT NOT NULL,
+        PRIMARY KEY (owner_id, asset_id, detector)
+    );
+    INSERT INTO turn_opinions
+    SELECT owner_id, asset_id, 'clip', best_turn, confidence,
+        '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945', detail, checked_at
+    FROM (
+        SELECT c.owner_id, k.asset_id, k.best_turn, k.confidence, k.checked_at,
+            json_object(
+                'name', 'clip', 'classifier_id', c.id, 'model', c.model_name, 'version', c.immich_version,
+                'holdout_accuracy', c.holdout_accuracy, 'stage', 2
+            ) AS detail,
+            row_number() OVER (
+                PARTITION BY c.owner_id, k.asset_id ORDER BY k.checked_at DESC, k.classifier_id DESC
+            ) AS place
+        FROM clip_checks k JOIN clip_classifiers c ON c.id = k.classifier_id
+    )
+    WHERE place = 1;
+    """,
 ]
 
 _OWNED_TABLES = (
@@ -554,6 +584,7 @@ _OWNED_TABLES = (
     "accepted_turns",
     "orientation_schedule",
     "duplicate_seed",
+    "turn_opinions",
 )
 """Every table whose rows belong to a user. `clip_checks` follows its classifier's owner."""
 
@@ -1433,6 +1464,22 @@ class Proposal:
 
 
 @dataclass(frozen=True)
+class Opinion:
+    """What one picture detector says of one photo: the turn that makes it upright, 0 where it already is.
+
+    `detector` is its name, and `edits_fingerprint` that of the edits the photo had in the picture it judged.
+    `detail` names what judged it, as a proposal's `detector` does, with the `stage` that did.
+    """
+
+    asset_id: str
+    detector: str
+    turn: int
+    confidence: float | None
+    edits_fingerprint: str
+    detail: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
 class ChangeMark:
     """The edit change journal as a source saw it before its first read.
 
@@ -1657,7 +1704,20 @@ def _proposed(row: Suspect | None) -> dict[str, Any] | None:
 def _shown_detail(
     conn: sqlite3.Connection, owner_id: str, asset_id: str, seen: Seen, answered: Mapping[str, Any] | None = None
 ) -> dict[str, Any]:
-    """The record of a decision about a shown photo: the photo, what the user answered, and what was proposed."""
+    """The record of a decision about a shown photo: the photo, what the user answered, and what was proposed.
+
+    `opinions` holds each detector's opinion that was judged against the edits the photo has.
+    """
+    current = [
+        {
+            "turn": opinion.turn,
+            "confidence": opinion.confidence,
+            "edits_fingerprint": opinion.edits_fingerprint,
+            "detector": opinion.detail,
+        }
+        for opinion in _opinions(conn, owner_id, [asset_id]).get(asset_id, [])
+        if opinion.edits_fingerprint == seen.edits_fingerprint
+    ]
     return {
         "asset_id": asset_id,
         **asdict(seen.photo),
@@ -1665,6 +1725,7 @@ def _shown_detail(
         "edits": seen.edits,
         "edits_fingerprint": seen.edits_fingerprint,
         "proposed": _proposed(_suspect(conn, owner_id, asset_id)),
+        "opinions": current,
     }
 
 
@@ -2671,37 +2732,99 @@ def clip_checked_ids(user: UserState, classifier_id: int) -> set[str]:
     return {str(row[0]) for row in rows}
 
 
+def _store_opinion(conn: sqlite3.Connection, owner_id: str, opinion: Opinion, stamp: str) -> None:
+    """Store the opinion in place of the detector's earlier one of the photo."""
+    conn.execute(
+        "INSERT OR REPLACE INTO turn_opinions "
+        "(owner_id, asset_id, detector, turn, confidence, edits_fingerprint, detector_json, judged_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            owner_id,
+            opinion.asset_id,
+            opinion.detector,
+            opinion.turn,
+            opinion.confidence,
+            opinion.edits_fingerprint,
+            json.dumps(opinion.detail),
+            stamp,
+        ),
+    )
+
+
+def _opinions(conn: sqlite3.Connection, owner_id: str, asset_ids: Collection[str]) -> dict[str, list[Opinion]]:
+    """Each asset's opinions, in the order of their detectors' names."""
+    rows = conn.execute(
+        "SELECT asset_id, detector, turn, confidence, edits_fingerprint, detector_json FROM turn_opinions "
+        "WHERE owner_id = ? AND asset_id IN (SELECT value FROM json_each(?)) ORDER BY asset_id, detector",
+        (owner_id, json.dumps(sorted(set(asset_ids)))),
+    ).fetchall()
+    found: dict[str, list[Opinion]] = {}
+    for asset_id, detector, turn, confidence, fingerprint, detail in rows:
+        opinion = Opinion(asset_id, detector, turn, confidence, fingerprint, json.loads(detail))
+        found.setdefault(asset_id, []).append(opinion)
+    return found
+
+
+def turn_opinions(user: UserState, asset_ids: Collection[str]) -> dict[str, list[Opinion]]:
+    """The named assets' opinions in one read, whatever edits each was judged against."""
+    owner = user.owner_id
+    if not asset_ids:
+        return {}
+    with closing(open_state(user.config_dir)) as conn:
+        return _opinions(conn, owner, asset_ids)
+
+
+def record_upright_opinions(user: UserState, opinions: Sequence[Opinion], fixed: set[str], mark: ChangeMark) -> None:
+    """Store stage 1's upright opinions of queued photos, in one transaction.
+
+    One is stored only for a photo whose row is pending, is not in `fixed`, and has no change journaled since the mark.
+    """
+    owner = user.owner_id
+    stamp = now()
+    with _writing(user.config_dir) as conn:
+        blocked = fixed | _changed_since(conn, owner, mark)
+        for opinion in opinions:
+            row = _suspect(conn, owner, opinion.asset_id)
+            if opinion.asset_id not in blocked and row is not None and row.status == "pending":
+                _store_opinion(conn, owner, opinion, stamp)
+
+
 def record_clip_check(
     user: UserState,
     classifier_id: int,
-    asset_id: str,
-    best_turn: int,
-    confidence: float | None,
+    opinion: Opinion,
     proposal: Proposal | None,
     fixed: set[str],
     mark: ChangeMark,
 ) -> str | None:
-    """Write a candidate's check and its proposal in one transaction, and say what the proposal did.
+    """Write a candidate's check, opinion, and proposal in one transaction, and say what the proposal did.
 
     The answer is added, updated, or kept, or None where the candidate had no proposal.
-    A proposal the queue's rules keep out gets no check row, so a later scan considers the asset again.
+    A pending row that already has a turn keeps it, and the check and the opinion are written all the same.
+    Otherwise a proposal the queue's rules keep out gets neither, so a later scan considers the asset again.
+    That is one for a row no longer pending, or for an asset fixed or changed since the mark.
     So does an asset with a change journaled since the mark, a candidate with no proposal included.
     """
     owner = user.owner_id
     stamp = now()
+    asset_id = opinion.asset_id
     with closing(open_state(user.config_dir)) as conn:
         _begin(conn)
         try:
             outcome: str | None = None
             changed = _changed_since(conn, owner, mark)
+            judged = asset_id not in changed
             if proposal is not None:
                 outcome = _add_one(conn, owner, proposal, fixed | changed, stamp)
-            if (proposal is None and asset_id not in changed) or (proposal is not None and outcome != "kept"):
+                row = _suspect(conn, owner, asset_id)
+                judged = asset_id not in fixed | changed and row is not None and row.status == "pending"
+            if judged:
                 conn.execute(
                     "INSERT OR REPLACE INTO clip_checks (asset_id, classifier_id, best_turn, confidence, checked_at) "
                     "SELECT ?, id, ?, ?, ? FROM clip_classifiers WHERE owner_id = ? AND id = ?",
-                    (asset_id, best_turn, confidence, stamp, owner, classifier_id),
+                    (asset_id, opinion.turn, opinion.confidence, stamp, owner, classifier_id),
                 )
+                _store_opinion(conn, owner, opinion, stamp)
             conn.execute("COMMIT")
         except BaseException:
             conn.execute("ROLLBACK")

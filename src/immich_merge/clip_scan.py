@@ -3,7 +3,8 @@
 It is a background thread with a stop flag, its own lock, and a state document held in memory.
 It is not a merge run, so training for many minutes never holds the slot that merges and applies need.
 A scan checks the model, finds or trains a classifier, scores every stored embedding, and confirms the likeliest.
-It writes nothing to Immich, and each confirmed candidate's check and proposal land in one `state.db` transaction.
+It writes nothing to Immich.
+Each confirmed candidate's check, opinion, and proposal land in one `state.db` transaction.
 """
 
 import contextlib
@@ -35,6 +36,7 @@ from immich_merge.clip_detector import (
     turned_pngs,
 )
 from immich_merge.face_settings import lookup
+from immich_merge.fingerprint import edits_fingerprint
 from immich_merge.immich_client import (
     ImageBytes,
     ImmichError,
@@ -785,11 +787,15 @@ class ClipScan:
     def _score(self, plan: _Plan, active: _Active, count: int) -> dict[str, str]:
         """Stage 1: score each stored embedding in chunks, and return the candidates still worth confirming.
 
+        Each queued photo it scores as upright takes an opinion that says so.
         Each candidate comes with the fingerprint of its edits, read before stage 2 fetches its preview.
         """
         assert self._environment is not None and self._queue is not None
         self._set(phase="scoring", done=0, total=count)
         scored: list[tuple[float, str]] = []
+        queued = {row.asset_id for row in state.suspects(plan.user) if row.status == "pending"}
+        upright_mark = state.change_mark(plan.user)
+        upright_queued: list[str] = []
         with closing(self._environment.reads.stream(READ_CHUNK)) as chunks:
             for chunk in chunks:
                 self._checkpoint(plan)
@@ -801,15 +807,40 @@ class ClipScan:
                     for asset_id, score in zip(chunk.ids, upright, strict=True)
                     if score < STAGE1_THRESHOLD
                 )
+                upright_queued.extend(
+                    asset_id
+                    for asset_id, score in zip(chunk.ids, upright, strict=True)
+                    if score >= STAGE1_THRESHOLD and asset_id in queued
+                )
                 self._add(done=len(chunk.ids))
+        self._record_upright(plan, active, upright_queued, upright_mark)
         checked = state.clip_checked_ids(plan.user, active.row_id)
         likeliest = [asset_id for _, asset_id in sorted(scored) if asset_id not in checked]
         self._mark = state.change_mark(plan.user)
-        takers, self._fixed = self._queue.bound(plan.user).turn_takers(likeliest)
-        return dict(itertools.islice(takers.items(), CONFIRM_CAP))
+        candidates, self._fixed = self._queue.bound(plan.user).confirmable(likeliest)
+        return dict(itertools.islice(candidates.items(), CONFIRM_CAP))
+
+    @staticmethod
+    def _detector(active: _Active) -> dict[str, Any]:
+        """What a proposal and an opinion of this classifier name as their detector."""
+        return {"name": "clip", "classifier_id": active.row_id, **active.info, "threshold": STAGE1_THRESHOLD}
+
+    def _record_upright(self, plan: _Plan, active: _Active, asset_ids: list[str], mark: state.ChangeMark) -> None:
+        """Store stage 1's opinion of each queued photo it scored as upright.
+
+        The stored embeddings scored are of photos with no edit, so each opinion is against an empty edit list.
+        """
+        assert self._queue is not None
+        if not asset_ids:
+            return
+        fixed = self._queue.bound(plan.user).fixed_among(asset_ids)
+        detail = {**self._detector(active), "stage": 1}
+        unedited = edits_fingerprint([])
+        opinions = [state.Opinion(asset_id, "clip", 0, None, unedited, detail) for asset_id in asset_ids]
+        state.record_upright_opinions(plan.user, opinions, fixed, mark)
 
     def _confirm(self, plan: _Plan, active: _Active, candidates: Mapping[str, str]) -> None:
-        """Stage 2: encode each candidate turned four ways, and write its check with its proposal."""
+        """Stage 2: encode each candidate turned four ways, and write its check, opinion, and proposal."""
         self._streak = 0
         self._set(phase="confirming", done=0, total=len(candidates))
         for asset_id, fingerprint in candidates.items():
@@ -821,17 +852,16 @@ class ClipScan:
             choice = choose_turn(active.classifier.predict_proba(np.stack(found.turns)))
             turn = 90 * choice.turn
             confidence = min(max(choice.confidence or 0.0, 0.0), 1.0)
-            detector = {"name": "clip", "classifier_id": active.row_id, **active.info, "threshold": STAGE1_THRESHOLD}
+            detector = self._detector(active)
             proposal = None if turn == 0 else Proposal(asset_id, "clip", None, turn, confidence, fingerprint, detector)
-            outcome = state.record_clip_check(
-                plan.user,
-                active.row_id,
+            opinion = state.Opinion(
                 asset_id,
+                "clip",
                 turn,
                 None if proposal is None else confidence,
-                proposal,
-                self._fixed,
-                self._mark,
+                fingerprint,
+                {**detector, "stage": 2},
             )
+            outcome = state.record_clip_check(plan.user, active.row_id, opinion, proposal, self._fixed, self._mark)
             if outcome is not None:
                 self._add(**{outcome: 1})

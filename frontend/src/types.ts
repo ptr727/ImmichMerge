@@ -591,6 +591,12 @@ export interface AssetEdit {
   parameters: Record<string, unknown>;
 }
 
+export interface SuspectOpinion {
+  detector: string;
+  turn: 0 | Turn;
+  confidence: number | null;
+}
+
 export interface Suspect {
   asset_id: string;
   width: number;
@@ -607,6 +613,7 @@ export interface Suspect {
   // False too where the queue holds no record of them.
   proposal_current: boolean;
   confidence: number | null;
+  opinions: SuspectOpinion[];
   status: SuspectStatus;
   // A suspect showing fixed has its fix's undo offer, and any other suspect has null.
   undo: SuspectUndo | null;

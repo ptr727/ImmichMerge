@@ -402,6 +402,7 @@ It adds the column to `merge_journal`, `asset_edit_changes`, `immich_job_request
 It rebuilds `dismissals`, `confirmations`, and the tables of sections 14 and 15 whose key two users could share, with `owner_id` first in that key.
 It adds the `key_owners` table and an index on `decisions` by owner.
 Every row made before it keeps its values and takes an empty owner.
+Migration 16 adds the Orientation tab's `turn_opinions` table (section 14, State and Routes).
 
 | Table | Columns |
 | --- | --- |
@@ -490,11 +491,11 @@ The actions of kind `turn`:
 
 | Action | When | `detail` |
 | --- | --- | --- |
-| `accept` | A turn accepted, one by one or in bulk. A held turn accepted again adds one only where it is not the photo's last answer | The photo, `turn`, `edits`, `edits_fingerprint`, `proposed` |
+| `accept` | A turn accepted, one by one or in bulk. A held turn accepted again adds one only where it is not the photo's last answer | The photo, `turn`, `edits`, `edits_fingerprint`, `proposed`, `opinions` |
 | `take_back` | A turn removed, or a current one that a bulk accept drops and its request no longer names | `asset_id`, `turn` |
-| `dismiss` | A suspect dismissed | The photo, `answer`, `edits`, `edits_fingerprint`, `proposed` |
+| `dismiss` | A suspect dismissed | The photo, `answer`, `edits`, `edits_fingerprint`, `proposed`, `opinions` |
 | `restore` | A dismissed suspect returned to pending | `asset_id` |
-| `flag` | A workbench flag, unless the same flag still stands | The photo, `edits`, `edits_fingerprint`, `proposed` |
+| `flag` | A workbench flag, unless the same flag still stands | The photo, `edits`, `edits_fingerprint`, `proposed`, `opinions` |
 | `applied`, `undone` | An apply's or an undo's outcome for one photo | `asset_id`, `change_id`, `undoes_change_id`, `before`, `after`, `outcome` |
 
 The photo is `asset_id`, `sha1`, `exif_orientation`, `original_width`, and `original_height`.
@@ -512,6 +513,12 @@ For the CLIP detector it holds the classifier's id, model, Immich version, held-
 For the duplicate scan it holds the name, and for a smart search the name and the prompt.
 A prompt that is not one of the two built-in ones is stored as `custom`, since it can hold a person's name.
 A row from before the migration has a detector only for a CLIP turn.
+
+`opinions` lists what each picture detector says of the photo (Opinions, section 14), whether or not it proposed anything.
+Each is `{turn, confidence, edits_fingerprint, detector}`, in the order of the detectors' names, and `detector` is what the opinion stores of it.
+Only those judged against the record's `edits_fingerprint` are listed, so it is empty where there is none.
+It is read in the decision's transaction, before the decision changes anything.
+A record made before the field existed lacks the key.
 
 A record is written in the same transaction as its decision, so neither exists without the other.
 A decision that changes nothing adds none, and neither does an unpair or a turn the tool drops as out of date.
@@ -3614,10 +3621,12 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   An asset carrying any edit is skipped, since its stored embedding may predate the edit.
   Stage 1 is cheap, so every scan scores every such asset again.
   A candidate stage 2 already checked with the current classifier is skipped (State and routes, below), so a later scan confirms only new candidates.
-  So is a candidate whose queue row is `dismissed`, shows `fixed`, or is `pending` with a proposed turn.
-  The source rules would keep its proposal out.
-  A `pending` row with no proposed turn is confirmed, so the scan can fill in its turn, unless the current classifier already checked it.
-  The user then picks its turn on the tab, as for a flag.
+  So is a candidate whose queue row is `dismissed` or shows `fixed`.
+  A candidate with a `pending` row is confirmed, unless the current classifier already checked it.
+  That holds where the row already has a proposed turn too, from any source, so the detector's opinion of the photo is kept (Opinions below).
+  Where the row has none, the scan can fill in its turn.
+  Where it judges that photo upright, the user picks the turn on the tab, as for a flag.
+  A queued photo stage 1 scores as upright, at or above 0.25, takes an upright opinion (Opinions below).
 - **Stage 2, confirming.**
   For each candidate it fetches the edited preview and encodes it turned 0, 90, 180, and 270 degrees clockwise, as PNG like the training images.
   The classifier gives, for the image turned by `r`, the probability `P_r(c)` that turn `c` makes it upright.
@@ -3626,15 +3635,20 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   The best `k` other than 0 is proposed where it beats 0, with confidence `p(k) - p(0)`, from 0 to 1.
   A candidate whose best `k` is 0 is not queued.
   The turn is relative to the edited preview, as the queue requires, since stage 2 encoded that image.
-  A scan confirms at most 500 candidates, the most likely first, and the next scan takes the rest.
+  A scan confirms at most 500 candidates, and the next scan takes the rest.
+  Those with a `pending` queue row come first, since the user may answer them soon, and within each group the most likely first.
   Requests go one at a time, so Immich's own jobs keep running.
 - **Queuing.**
   A proposal joins the queue by the source rules above, with source `clip`, its turn, and its confidence.
-  Each confirmed candidate's `clip_checks` row, and its proposal where it has one, are written in one `state.db` transaction.
-  So a stop or a restart never leaves a candidate marked checked whose proposal did not land.
-  A candidate whose proposal the source rules keep out, such as one whose asset has a change journaled since the mark, gets no row.
+  Each confirmed candidate's `clip_checks` row, its opinion, and its proposal where it has one, are written in one `state.db` transaction.
+  So a stop or a restart never leaves a candidate marked checked whose proposal and opinion did not land.
+  A `pending` row that already has a turn keeps its source, turn, and confidence.
+  The check row and the opinion are written all the same, and the scan counts the candidate as `kept`.
+  Otherwise, a proposal the source rules keep out gets neither.
+  That is one for a dismissed or fixed row, or for an asset with a change journaled since the mark.
   So a later scan considers it again.
-  Stage 1's negatives get no row.
+  An asset with such a change gets neither also where the candidate is upright.
+  Stage 1's negatives get no `clip_checks` row.
   The source list, the grid's source filter, its sort, and the per-source counts gain `clip`, sorted after `duplicates` (State and Routes).
 - **The client.**
   The machine-learning calls use a client of their own, in `immich_client`, bound to the service's URL and sending no API key.
@@ -3667,7 +3681,28 @@ These were read in the server and machine-learning source at v3.4.2 and `v4.0.0-
   So the `real[]` read and the model check run against real embeddings.
   No scan trains there, since the corpus has 50 photos and training needs 100.
   Tier 2 instead runs a scan's `smart_search` reads, and sends `/predict` a real preview as fetched and turned each way.
-  Training, stage 1, stage 2, and the `clip_checks` and queue writes run in the stub tests alone.
+  Training, stage 1, stage 2, and the `clip_checks`, opinion, and queue writes run in the stub tests alone.
+
+**Opinions.**
+
+`turn_opinions` in `state.db` holds what each picture detector last said of a photo, beside the queue, whose row keeps only the first proposal.
+So the detector can be compared with the user's answer, which the decision record stores with it (section 5, Decision Record).
+The CLIP detector is named `clip`.
+
+- An opinion is the turn that makes the photo upright, 0 where the detector says it already is, and a confidence, null for 0.
+- It holds the fingerprint of the edits it was judged against, and it is current only while the photo's edits have that fingerprint.
+  A current one is what a suspect's card shows (Review below) and what a decision records.
+- A newer opinion of the same detector replaces the older.
+- Stage 2 writes one for every candidate it confirms, upright ones included.
+  Its `detector` is what a proposal names (section 5, Decision Record), with `stage` 2.
+- Stage 1 writes an upright one, with `stage` 1, for each photo with a `pending` row that it scored as upright.
+  A scan writes these in one transaction.
+  It is against an empty edit list, since the stored embeddings scored are of photos with no edit.
+  It writes none for a photo that shows fixed or has a change journaled since the mark it takes before reading the embeddings.
+  A photo with no queue row gets none, since that would be a row for nearly every photo, and nobody answers on it.
+- A retrain deletes the old classifier's checks and leaves its opinions, each naming that classifier, until the photo is judged again.
+- The migration that added the table took in each owner's newest check of each photo, as judged against no edits.
+  Its `detector` lacks the stage 1 threshold.
 
 **State and routes.**
 
@@ -3902,6 +3937,10 @@ The same 298 photos were encoded with each on a CPU, and the unturned encodes co
 The tab is `#/orientation`, a top-level page beside the workbench.
 It shows the suspects as a virtualized grid, filtered by source, face count, and status.
 Each card shows the asset's edited preview in the four quarter turns, drawn client-side with CSS transforms of one image, with the proposed turn marked.
+Where a card has a proposed turn and a current opinion (Opinions above) names another turn, that turn is marked too, as "CLIP says".
+The card's accessible description says it.
+An upright opinion marks nothing, nor does any on a card with no proposed turn, since a flag or an unpair cleared that on purpose.
+The mark changes no confidence, sort, filter, or bulk accept.
 The keys 2 to 4 pick a turn (90, 180, 270), and 1 picks the current picture, which says the photo is already upright.
 A card starts with nothing picked.
 Accept, which is Enter or the card's button, does what the pick calls for.
@@ -4250,7 +4289,8 @@ An id is never given twice.
 A read deletes an out-of-date turn only where its `id` and `acceptances` still match, so a later acceptance stays.
 One turn to an asset is a rule of its index rather than its table.
 So a later migration can add a column to the key.
-Migration 15 adds `owner_id` to each of these tables but `clip_checks` (section 5, Owners).
+Migration 15 adds `owner_id` to each of the tables before it but `clip_checks` (section 5, Owners).
+Migration 16 adds `turn_opinions` (Opinions above).
 It puts the owner into the key of each rebuilt table.
 The ids of `asset_edit_changes`, `immich_job_requests`, and `clip_classifiers` stay their keys.
 
@@ -4263,13 +4303,14 @@ The ids of `asset_edit_changes`, `immich_job_requests`, and `clip_classifiers` s
 | `orientation_schedule` | `owner_id` (primary key), `watermark` (the newest asset creation time covered, in UTC, stored only after a tick that ran with no step failed), `updated_at` |
 | `clip_classifiers` | `id`, `model_name`, `immich_version`, `dimension`, `weights`, `reference_json`, `sample_count`, `holdout_accuracy`, `trained_at`, `owner_id` |
 | `clip_checks` | `asset_id`, `classifier_id`, `best_turn`, `confidence`, `checked_at`, one row per asset and classifier |
+| `turn_opinions` | `owner_id`, `asset_id`, and `detector` (primary key), `turn` (0, 90, 180, or 270), `confidence`, `edits_fingerprint`, `detector_json`, `judged_at` |
 
 The routes follow the HTTP API rules in section 5, with JSON bodies only.
 
 | Route | Answer |
 | --- | --- |
 | `POST /api/orientation/clip`, `GET /api/orientation/clip`, `POST /api/orientation/clip/stop` | Start, read, and stop the CLIP scan, as section 14, CLIP Detector, State and routes, states |
-| `GET /api/orientation/suspects?source=&status=&faces=&limit=&offset=` | `{total, counts, suspects}`, each suspect with its asset's size, edits in order, edit fingerprint, face count from `asset_face`, source, pair, proposed turn, confidence, and status. `paired` says whether either copy's row links a pair, and `proposal_current` whether the live edits are those the proposed turn was computed against. The status includes `fixed` and `partner fixed`. A suspect showing `fixed` also has `undo`: its fix's change id. Any other suspect has `undo` `null`. `dismiss_answer` is `upright` or `unclear` on a dismissed suspect whose record holds an answer, and `null` otherwise. `source` is `duplicates`, `clip`, `import`, `search`, or `flag`, `status` is one of the four statuses, and `faces` is `any` (the default), `at-most-one`, or `none`. `limit` is 1 to 500 with a default of 100. Suspects sort by source in that order, then by confidence descending with none last. `counts` holds each source's and each status's count over the whole queue. Only rows whose asset the owner-scoped read still admits are listed or counted, so a trashed photo leaves the grid until it is restored |
+| `GET /api/orientation/suspects?source=&status=&faces=&limit=&offset=` | `{total, counts, suspects}`, each suspect with its asset's size, edits in order, edit fingerprint, face count from `asset_face`, source, pair, proposed turn, confidence, status, and `opinions`. Each opinion is `{detector, turn, confidence}`, and only those judged against the live edits are listed. `paired` says whether either copy's row links a pair, and `proposal_current` whether the live edits are those the proposed turn was computed against. The status includes `fixed` and `partner fixed`. A suspect showing `fixed` also has `undo`: its fix's change id. Any other suspect has `undo` `null`. `dismiss_answer` is `upright` or `unclear` on a dismissed suspect whose record holds an answer, and `null` otherwise. `source` is `duplicates`, `clip`, `import`, `search`, or `flag`, `status` is one of the four statuses, and `faces` is `any` (the default), `at-most-one`, or `none`. `limit` is 1 to 500 with a default of 100. Suspects sort by source in that order, then by confidence descending with none last. `counts` holds each source's and each status's count over the whole queue. Only rows whose asset the owner-scoped read still admits are listed or counted, so a trashed photo leaves the grid until it is restored |
 | `POST /api/orientation/scan` | `{source: "duplicates"}` runs the duplicate scan and answers `{pairs, added, updated, kept, unscored, error}`. 409 while a scan runs |
 | `POST /api/orientation/search` | `{prompt, limit}` runs a smart search and answers `{results, rejected, added, updated, kept}`. A 400 from Immich answers 502 with its reason |
 | `GET /api/orientation/schedule` | `{interval_hours, next_run_at, running, last}`. `next_run_at` is `null` when the interval is 0, and `last` is `null` before any tick. Otherwise `last` is `{started_at, finished_at, outcome, reason, busy_check, steps}`, with `outcome` one of `ran`, `skipped`, or `failed`. `steps` is `{duplicates, search, clip}` for a tick that ran. It is `{}` for a skipped tick. A tick failed by a duplicate scan, search, database read, or Immich error holds each step and search preset that finished. The `clip` step never fails a tick. Any other failure holds `{}`. `duplicates` is the scan's answer or `{skipped: reason}`. `search` lists `{prompt, results, rejected, added, updated, kept}` for each preset. `clip` is the CLIP scan's state document or `{skipped: reason}`. Times are ISO 8601 in UTC. It answers while the tab is unconfigured |

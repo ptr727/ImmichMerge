@@ -10,6 +10,7 @@ import {
   describeEdits,
   describeSuspect,
   drop,
+  otherTurns,
   keyForAngle,
   pick,
   reconcile,
@@ -32,6 +33,7 @@ function suspect(id: string, patch: Partial<Suspect> = {}): Suspect {
     paired: false,
     proposed_turn: 90,
     proposal_current: true,
+    opinions: [],
     confidence: 0.8,
     status: "pending",
     undo: null,
@@ -215,5 +217,21 @@ describe("descriptions", () => {
     );
     expect(sourceLabel("clip")).toBe("CLIP");
     expect(SOURCES.slice(0, 2)).toEqual(["duplicates", "clip"]);
+  });
+
+  it("names a turn a detector gives beside the proposed one", () => {
+    const opinions = [{ detector: "clip", turn: 180 as const, confidence: 0.6 }];
+    const both = suspect("d", { source: "duplicates", opinions });
+    expect([...otherTurns(both)]).toEqual([[180, "CLIP says"]]);
+    expect(describeSuspect(both, undefined)).toBe("Photo d, from duplicates, confidence 0.80, proposed turn 90°, CLIP says turn 180°, 0 faces");
+    expect([...otherTurns(suspect("e", { opinions: [...opinions, { detector: "other", turn: 180, confidence: null }] }))]).toEqual([[180, "CLIP and other say"]]);
+  });
+
+  it.each([
+    ["the proposed turn", 90 as const, 90 as const],
+    ["upright", 90 as const, 0 as const],
+    ["a turn of a card with none proposed", null, 180 as const],
+  ])("names nothing for an opinion of %s", (_case, proposed_turn, turn) => {
+    expect(otherTurns(suspect("f", { proposed_turn, opinions: [{ detector: "clip", turn, confidence: null }] })).size).toBe(0);
   });
 });

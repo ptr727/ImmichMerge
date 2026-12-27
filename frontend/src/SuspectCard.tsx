@@ -185,11 +185,25 @@ export function acceptPlan(suspect: Suspect, entry: ReviewEntry | undefined, que
 // How a photo is named in text, by the tail of its id as the run's rows show it.
 export const photoLabel = (suspect: Pick<Suspect, "asset_id">): string => `Photo ${shortId(suspect.asset_id)}`;
 
+const detectorLabel = (detector: string): string => (detector === "clip" ? sourceLabels.clip : detector);
+
+// The turns a detector names beside the proposed one, each with what its mark says.
+// A card with no proposed turn marks none, since a flag or an unpair cleared the proposal on purpose.
+export function otherTurns(suspect: Suspect): Map<Turn, string> {
+  const named = new Map<Turn, string[]>();
+  for (const { detector, turn } of suspect.opinions) {
+    if (suspect.proposed_turn === null || turn === 0 || turn === suspect.proposed_turn) continue;
+    named.set(turn, [...(named.get(turn) ?? []), detectorLabel(detector)]);
+  }
+  return new Map([...named].map(([turn, names]) => [turn, `${names.join(" and ")} ${names.length === 1 ? "says" : "say"}`]));
+}
+
 export function describeSuspect(suspect: Suspect, entry: ReviewEntry | undefined): string {
   const parts = [photoLabel(suspect), `from ${sourceLabel(suspect.source).toLowerCase()}`];
   const confidence = formatConfidence(suspect.confidence);
   if (confidence !== null) parts.push(`confidence ${confidence}`);
   parts.push(suspect.proposed_turn === null ? "no proposed turn" : `proposed turn ${suspect.proposed_turn}°`);
+  for (const [turn, says] of otherTurns(suspect)) parts.push(`${says} turn ${turn}°`);
   if (entry !== undefined) parts.push(entry.turn === 0 ? "picked the current picture" : `${entry.accepted ? "accepted" : "picked"} turn ${entry.turn}°`);
   parts.push(plural(suspect.face_count, "face", "faces"));
   if (suspect.edits.length > 0) parts.push(`edits: ${describeEdits(suspect.edits)}`);
@@ -272,6 +286,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
   const image = suspectImageUrl(suspect);
   const plan = acceptPlan(suspect, entry, props.queued);
   const undo = suspect.undo;
+  const others = otherTurns(suspect);
   // A control past the card itself, so the Tab key reaches it from the focused card.
   const reachable = focused ? 0 : -1;
   return (
@@ -314,6 +329,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
         {ANGLES.map((angle) => {
           const current = entry !== undefined && angle === shown;
           const proposed = angle !== 0 && angle === suspect.proposed_turn;
+          const other = angle === 0 ? undefined : others.get(angle);
           return (
             <button
               key={angle}
@@ -347,6 +363,11 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
               {proposed && (
                 <span data-testid="proposed-mark" className="absolute right-1 bottom-1 rounded bg-accent px-1.5 py-px text-xs leading-4 font-semibold text-on-accent">
                   Proposed
+                </span>
+              )}
+              {other !== undefined && (
+                <span data-testid="other-mark" className="absolute right-1 bottom-1 rounded border border-accent bg-black/75 px-1.5 text-xs leading-4 font-semibold text-white">
+                  {other}
                 </span>
               )}
             </button>

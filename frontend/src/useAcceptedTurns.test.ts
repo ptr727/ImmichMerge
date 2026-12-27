@@ -17,6 +17,7 @@ const suspect = (id: string, patch: Partial<Suspect> = {}): Suspect => ({
   paired: false,
   proposed_turn: 90,
   proposal_current: true,
+  opinions: [],
   confidence: 0.9,
   status: "pending",
   undo: null,
