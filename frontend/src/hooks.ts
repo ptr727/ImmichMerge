@@ -279,21 +279,31 @@ export function useSize(element: HTMLElement | null): Size {
 
 export function useSteadyBottom(frame: RefObject<HTMLElement | null>, dialog: RefObject<HTMLElement | null>): void {
   useLayoutEffect(() => {
+    let next = 0;
     const hold = () => {
       if (frame.current === null || dialog.current === null) return;
       const { style } = frame.current;
-      style.alignItems = "";
-      style.paddingBottom = "";
       const below = frame.current.getBoundingClientRect().bottom - dialog.current.getBoundingClientRect().bottom;
       style.alignItems = "flex-end";
       style.paddingBottom = `${below}px`;
     };
+    const center = () => {
+      if (frame.current === null) return;
+      const { style } = frame.current;
+      style.alignItems = "";
+      style.paddingBottom = "";
+      cancelAnimationFrame(next);
+      // A tile sheet takes its new height one paint after a resize, so the dialog is held from the frame after that.
+      next = requestAnimationFrame(() => {
+        next = requestAnimationFrame(hold);
+      });
+    };
     // The content that sizes itself does so after this effect and before the first paint.
-    const first = requestAnimationFrame(hold);
-    window.addEventListener("resize", hold);
+    next = requestAnimationFrame(hold);
+    window.addEventListener("resize", center);
     return () => {
-      cancelAnimationFrame(first);
-      window.removeEventListener("resize", hold);
+      cancelAnimationFrame(next);
+      window.removeEventListener("resize", center);
     };
   }, [frame, dialog]);
 }
