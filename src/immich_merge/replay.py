@@ -58,6 +58,7 @@ Reason = Literal[
     "conflicting_answers",
     "edits_differ",
     "cannot_turn",
+    "other_orientation",
     "dismissed_here",
     "answer_unknown",
     "no_target",
@@ -65,8 +66,8 @@ Reason = Literal[
     "not_supported",
 ]
 
-Group = tuple[str, int, int, int]
-"""A photo's key, EXIF orientation, and original width and height, which matching photos share."""
+Group = tuple[str, int]
+"""A photo's key and EXIF orientation, which matching photos share. Without a key table the orientation is 0."""
 Box = tuple[float, float, float, float]
 """A face box in the unedited picture, each side scaled to 0..1 of it."""
 
@@ -128,12 +129,13 @@ def replay_plan(
         raise ReplayRefused(f"Not an export this version reads: `format` must be {EXPORT_FORMAT}")
     file_table = _table(export_keys)
     here_table = _table(import_keys)
+    keyed = file_table is not None or here_table is not None
     plan = _Plan()
 
     file_groups: dict[Group, list[str]] = defaultdict(list)
     for photo in export["photos"]:
         identity = Photo(photo["sha1"], photo["exif_orientation"], photo["original_width"], photo["original_height"])
-        group = _group(identity, file_table)
+        group = _group(identity, file_table, keyed)
         if group is None:
             plan.unmatched("photo", "no_identity", photo["asset_id"])
         else:
@@ -144,7 +146,7 @@ def replay_plan(
 
     here_groups: dict[Group, list[str]] = defaultdict(list)
     for asset_id, photo in library.photos.items():
-        if (group := _group(photo, here_table)) is not None:
+        if (group := _group(photo, here_table, keyed)) is not None:
             here_groups[group].append(asset_id)
     groups: list[tuple[list[str], list[str]]] = []
     for group, file_ids in sorted(file_groups.items()):
@@ -205,15 +207,28 @@ def _table(table: Mapping[str, str] | None) -> dict[str, str] | None:
     return None if table is None else {sha1.lower(): key for sha1, key in table.items()}
 
 
-def _group(photo: Photo, table: Mapping[str, str] | None) -> Group | None:
-    """The group a photo matches in, None where it lacks a key, an orientation, or a size."""
+def _group(photo: Photo, table: Mapping[str, str] | None, keyed: bool) -> Group | None:
+    """The group a photo matches in, None where it lacks a key, or an orientation that a key table needs.
+
+    The original size is no part of it, since Immich versions read another one for some files.
+    """
     if photo.sha1 is None:
         return None
     key = photo.sha1.lower() if table is None else table.get(photo.sha1.lower())
-    orientation, width, height = photo.exif_orientation, photo.original_width, photo.original_height
-    if key is None or orientation is None or width is None or height is None:
+    if key is None:
         return None
-    return key, orientation, width, height
+    if not keyed:
+        return key, 0
+    return None if photo.exif_orientation is None else (key, photo.exif_orientation)
+
+
+def _orientations(export: Mapping[str, Any]) -> dict[str, int | None]:
+    return {photo["asset_id"]: photo["exif_orientation"] for photo in export["photos"]}
+
+
+def _other_orientation(said: Mapping[str, int | None], file_ids: Sequence[str], here: Photo) -> bool:
+    """Whether a turn of the file's photos may mean another picture here, as it may where an orientation is unknown."""
+    return here.exif_orientation is None or any(said[each] != here.exif_orientation for each in file_ids)
 
 
 def _read(user: UserState, workbench: Workbench, reads: SuspectReads, sha1s: Sequence[str]) -> _Library:
@@ -387,6 +402,7 @@ def _plan_turns(
 ) -> list[dict[str, Any]]:
     """Ask for each turn that brings a photo here to the file's edits, and return the turns an apply run sends."""
     wants = file_wants(export)
+    orientations = _orientations(export)
     wanting: dict[str, tuple[int, list[str]]] = {}
     for file_ids, here_ids in groups:
         asking = [each for each in file_ids if wants[each][1]]
@@ -400,11 +416,14 @@ def _plan_turns(
         aim = shape(wanted)
         for here_id in here_ids:
             live = library.edits.get(here_id, [])
-            if shape(live) == aim:
+            other = _other_orientation(orientations, asking, library.photos[here_id])
+            if shape(live) == aim and not other:
                 continue
             cropped, quarters, mirrored = aim
             reason: Reason | None = None
-            if live or cropped or mirrored or not quarters:
+            if other:
+                reason = "other_orientation"
+            elif live or cropped or mirrored or not quarters:
                 reason = "edits_differ"
             elif here_id in library.fixed or here_id not in library.admitted:
                 reason = "cannot_turn"
@@ -456,6 +475,7 @@ def _plan_dismissed_turns(
     """Ask for each dismissal the file holds of a photo that here has the edits it was said of."""
     entries = {each["asset_id"]: each for each in export["dismissed_turns"]}
     wants = file_wants(export)
+    orientations = _orientations(export)
     flags: set[str] = set()
     dismiss: dict[str, set[str]] = defaultdict(set)
     matched: set[str] = set()
@@ -489,7 +509,9 @@ def _plan_dismissed_turns(
         for here_id in here_ids:
             status = library.queued.get(here_id)
             reason: Reason | None = None
-            if status == "dismissed":
+            if _other_orientation(orientations, said, library.photos[here_id]):
+                reason = "other_orientation"
+            elif status == "dismissed":
                 if library.dismiss_answers.get(here_id) != answer:
                     reason = "dismissed_here"
             elif edits_fingerprint(library.edits.get(here_id, [])) not in fingerprints:

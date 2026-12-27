@@ -721,8 +721,14 @@ Every photo, face, person, and answer of the file is asked for, already so, wait
 
 **Photos.** A photo's key is its SHA-1, or what `export_keys` or `import_keys` gives for it.
 Each table maps the SHA-1 of one side to a key of the caller's choice, for a library whose files differ.
-Photos match where key, EXIF orientation, and original width and height are equal, and none of them is missing.
-Several photos of one side with the same four make one group.
+With no key table on either side, photos match where their SHA-1 is equal, since the same bytes are one file.
+With a table on either side, they match where key and EXIF orientation are equal, and neither is missing.
+Such a key says that two files hold the same pixels, and another orientation shows them another way.
+Several photos of one side that match the same make one group.
+The original size is not compared, since Immich can store another size for the same file.
+Immich 4.0 stores the size its image library reads for a raw file, where 3.x stored the one exiftool reports.
+For some DNG files the two differ.
+A photo with no stored size has no known orientation either, so it matches only without a key table.
 Only this key's photos outside the trash are found, and only by a SHA-1 of the file itself.
 
 **Faces.** Boxes are compared in the unedited picture, each side scaled to 0..1 of it.
@@ -733,6 +739,9 @@ A face here that two faces of the file claim for two people is used for neither.
 **Turns.** The wanted edits of a photo are the file's, with an accepted turn applied where its fingerprint matches them.
 A photo of the file with no edits and no accepted turn asks for nothing.
 A photo here that already shows the same picture asks for nothing either.
+An edit list says how to turn the picture as its EXIF orientation shows it.
+So a turn, or a dismissal, is asked only of a photo here that has the file's EXIF orientation.
+Where the two differ, or either is unknown, it is listed as `other_orientation`.
 Without a crop, two edit lists show the same picture where they compose to the same turn and mirror.
 A turn is asked for only of a photo with no edit, to a wanted list that composes to a plain quarter or half turn.
 It takes a flag where the photo is not queued, then `POST /api/orientation/turns`, then one apply for all.
@@ -768,14 +777,15 @@ Nothing is asked where the answer is already stored here, either way round for a
 
 | Kind | Reason | Meaning |
 | --- | --- | --- |
-| `photo` | `no_identity` | The file lacks its key, EXIF orientation, or original size |
-| `photo` | `not_in_library` | No photo here has all four |
+| `photo` | `no_identity` | The file lacks its SHA-1, or with a key table its key or EXIF orientation |
+| `photo` | `not_in_library` | No photo here has its SHA-1, or with a key table its key and EXIF orientation |
 | `photo`, `dismissed_turn` | `conflicting_edits` | Photos of one group want different edits, so none is applied |
 | `photo` | `edits_differ` | This photo's edits are others than the file's, and a turn cannot bring them together |
 | `dismissed_turn` | `edits_differ` | The dismissal was said of other edits than the file's photo wants, or than this photo has |
 | `accepted_turn` | `edits_differ` | The turn was accepted of other edits than the file's photo has |
 | `photo` | `cannot_turn` | The photo cannot be turned: it is not admitted, it or its partner shows fixed, or the plan turns its partner |
 | `dismissed_turn` | `cannot_turn` | The dismissal cannot be asked: the photo or its partner shows fixed, or it is neither queued nor admitted |
+| `photo`, `dismissed_turn` | `other_orientation` | The photo here has another EXIF orientation than the file's, or one is unknown |
 | `photo`, `dismissed_turn` | `dismissed_here` | It is dismissed here, for a photo to be turned, or with another answer |
 | `dismissed_turn` | `conflicting_answers` | Photos of one group were dismissed with different answers |
 | `dismissed_turn` | `answer_unknown` | The file does not say which answer it was |
