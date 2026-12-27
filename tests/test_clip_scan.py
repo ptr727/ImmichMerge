@@ -430,6 +430,17 @@ def test_an_apply_that_lands_during_a_scan_leaves_the_photo_no_opinion(library: 
     assert asset_id(6) in library.opinions()
 
 
+def test_stage_one_leaves_the_opinion_of_a_photo_the_classifier_already_checked(library: Library) -> None:
+    library.run()
+    judged = library.opinions()[asset_id(7)]
+    assert (judged.turn, judged.detail["stage"]) == (90, 2)
+    library.reads.stored[asset_id(7)] = embedding_of(png(photo(7)))
+
+    assert library.run()["state"] == "finished"
+
+    assert library.opinions()[asset_id(7)] == judged
+
+
 def test_an_upright_opinion_is_not_stored_for_a_photo_that_shows_fixed(library: Library) -> None:
     rotate = [{"action": "rotate", "parameters": {"angle": 90}}]
     queue_up(library, Proposal(asset_id(1), "search"), Proposal(asset_id(2), "search"))

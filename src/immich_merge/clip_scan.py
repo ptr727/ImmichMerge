@@ -787,7 +787,7 @@ class ClipScan:
     def _score(self, plan: _Plan, active: _Active, count: int) -> dict[str, str]:
         """Stage 1: score each stored embedding in chunks, and return the candidates still worth confirming.
 
-        Each queued photo it scores as upright takes an opinion that says so.
+        Each queued photo it scores as upright, and the classifier has not checked, takes an opinion that says so.
         Each candidate comes with the fingerprint of its edits, read before stage 2 fetches its preview.
         """
         assert self._environment is not None and self._queue is not None
@@ -813,8 +813,9 @@ class ClipScan:
                     if score >= STAGE1_THRESHOLD and asset_id in queued
                 )
                 self._add(done=len(chunk.ids))
-        self._record_upright(plan, active, upright_queued, upright_mark)
         checked = state.clip_checked_ids(plan.user, active.row_id)
+        unchecked = [asset_id for asset_id in upright_queued if asset_id not in checked]
+        self._record_upright(plan, active, unchecked, upright_mark)
         likeliest = [asset_id for _, asset_id in sorted(scored) if asset_id not in checked]
         self._mark = state.change_mark(plan.user)
         candidates, self._fixed = self._queue.bound(plan.user).confirmable(likeliest)
@@ -826,7 +827,7 @@ class ClipScan:
         return {"name": "clip", "classifier_id": active.row_id, **active.info, "threshold": STAGE1_THRESHOLD}
 
     def _record_upright(self, plan: _Plan, active: _Active, asset_ids: list[str], mark: state.ChangeMark) -> None:
-        """Store stage 1's opinion of each queued photo it scored as upright.
+        """Store stage 1's upright opinion of each named photo.
 
         The stored embeddings scored are of photos with no edit, so each opinion is against an empty edit list.
         """

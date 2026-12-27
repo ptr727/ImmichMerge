@@ -2800,10 +2800,10 @@ def record_clip_check(
     """Write a candidate's check, opinion, and proposal in one transaction, and say what the proposal did.
 
     The answer is added, updated, or kept, or None where the candidate had no proposal.
+    An asset with a change journaled since the mark gets neither the check nor the opinion, with or without a proposal.
+    A proposal for an asset in `fixed`, or for a row no longer pending, gets neither too.
     A pending row that already has a turn keeps it, and the check and the opinion are written all the same.
-    Otherwise a proposal the queue's rules keep out gets neither, so a later scan considers the asset again.
-    That is one for a row no longer pending, or for an asset fixed or changed since the mark.
-    So does an asset with a change journaled since the mark, a candidate with no proposal included.
+    A later scan considers again an asset that got neither.
     """
     owner = user.owner_id
     stamp = now()

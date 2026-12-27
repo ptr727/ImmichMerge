@@ -3700,6 +3700,9 @@ The CLIP detector is named `clip`.
   It is against an empty edit list, since the stored embeddings scored are of photos with no edit.
   It writes none for a photo that shows fixed or has a change journaled since the mark it takes before reading the embeddings.
   A photo with no queue row gets none, since that would be a row for nearly every photo, and nobody answers on it.
+  A photo the current classifier already checked gets none either, since stage 2 never judges it again to correct a stale "upright".
+  A stored embedding older than the photo's current look can still give a wrong "upright" to a photo that classifier has not checked.
+  It can replace an earlier classifier's opinion, and the stored `stage` tells it apart.
 - A retrain deletes the old classifier's checks and leaves its opinions, each naming that classifier, until the photo is judged again.
 - The migration that added the table took in each owner's newest check of each photo, as judged against no edits.
   Its `detector` lacks the stage 1 threshold.
@@ -4290,9 +4293,9 @@ A read deletes an out-of-date turn only where its `id` and `acceptances` still m
 One turn to an asset is a rule of its index rather than its table.
 So a later migration can add a column to the key.
 Migration 15 adds `owner_id` to each of the tables before it but `clip_checks` (section 5, Owners).
-Migration 16 adds `turn_opinions` (Opinions above).
 It puts the owner into the key of each rebuilt table.
 The ids of `asset_edit_changes`, `immich_job_requests`, and `clip_classifiers` stay their keys.
+Migration 16 adds `turn_opinions` (Opinions above).
 
 | Table | Columns |
 | --- | --- |

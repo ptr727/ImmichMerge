@@ -438,6 +438,7 @@ Scan now runs one at once, also while the schedule is off.
   It scores the CLIP embeddings Immich stored for smart search, then confirms each candidate through Immich's machine-learning service.
   A scan confirms up to 500 candidates.
   A confirmed candidate that needs a turn joins the queue with its proposed turn and a confidence.
+  A photo already in the queue with a proposed turn keeps it.
   One that is already upright is left out.
   An asset with no stored embedding, or with an edit, is not scored.
   A photo with no clear up gets a low confidence or none.
@@ -471,6 +472,7 @@ Keeping a photo as is, or dismissing it as **Can't tell**, hides its suspect, an
 
 Pick the upright option on a card with the keys 2, 3, and 4 for a turn of 90, 180, and 270 degrees.
 Key 1 picks the current picture.
+A second mark, "CLIP says", shows where the CLIP detector would turn the photo another way than the proposed turn.
 Accept then acts on the pick.
 With the current picture picked, Keep as is dismisses the suspect at once, and D does the same.
 Both say that the photo is already the right way up, and [The Decision Record][decision-record] keeps that answer.
