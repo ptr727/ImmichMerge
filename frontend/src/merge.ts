@@ -107,8 +107,8 @@ export function mergeMode(status: Status): MergeModeInfo {
   return { dryRun, reason, canAssignFaces: dryRun || unknown || grants(permissions, "face.update"), blocked };
 }
 
-// Whether the tool reads Immich's queues, so that a missing answer means the read failed.
-// Without an admin key, or with one that lacks queue.read, it never does, and a confirmation says nothing of it.
+// Whether a queue status with no answer is a failed read.
+// Without an admin key, or with one that lacks queue.read, no read can succeed, so a missing answer is the normal state.
 export const readsQueue = ({ admin_key: key }: Status): boolean => key.present && (key.permissions === null || grants(key.permissions, "queue.read"));
 
 // The button text.
@@ -280,7 +280,7 @@ export function detectionWarning(state: DetectionState | null, queueExpected: bo
   const text =
     state.running === true
       ? `Immich's queue status shows face detection running. ${deletes} Waiting until the queue is idle is safest.`
-      : `The admin key cannot read Immich's queues, and this tool last requested face detection ${state.last_request_at === null ? "within the hour" : `at ${new Date(state.last_request_at).toLocaleString()}`}, so it may still be running. ${deletes} Waiting an hour after the request is safest.`;
+      : `${queueExpected ? "Immich's queue status could not be read" : "The admin key cannot read Immich's queues"}, and this tool last requested face detection ${state.last_request_at === null ? "within the hour" : `at ${new Date(state.last_request_at).toLocaleString()}`}, so it may still be running. ${deletes} Waiting an hour after the request is safest.`;
   return listedWarning("detection", text);
 }
 

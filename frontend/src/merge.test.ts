@@ -502,10 +502,13 @@ describe("the face detection warning and the held run slot", () => {
     expect(detectionWarning({ running: false, last_request_at: null, warn: false }, true)).toBeNull();
     expect(detectionWarning({ running: true, last_request_at: null, warn: true }, true)?.text).toMatch(/^Immich's queue status shows face detection running\. /);
     const at = "2026-01-01T10:00:00+00:00";
-    const fallback = detectionWarning({ running: null, last_request_at: at, warn: true }, true);
+    const fallback = detectionWarning({ running: null, last_request_at: at, warn: true }, false);
     expect(fallback?.key).toBe("detection");
     expect(fallback?.text).toContain(`The admin key cannot read Immich's queues, and this tool last requested face detection at ${new Date(at).toLocaleString()}`);
     expect(fallback?.items).toEqual([]);
+    const failed = detectionWarning({ running: null, last_request_at: at, warn: true }, true);
+    expect(failed?.key).toBe("detection");
+    expect(failed?.text).toContain(`Immich's queue status could not be read, and this tool last requested face detection at ${new Date(at).toLocaleString()}`);
   });
 
   it("says a failed read of the queue, and says nothing where the tool never reads it", () => {

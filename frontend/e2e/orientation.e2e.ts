@@ -623,7 +623,7 @@ test.describe("Orientation tab", () => {
       route.fulfill({ json: { running: null, last_request_at: new Date().toISOString(), warn: true } }),
     );
     await page.keyboard.press("m");
-    await expect(merge.locator('[data-warning="detection"]')).toContainText("The admin key cannot read Immich's queues, and this tool last requested face detection at ");
+    await expect(merge.locator('[data-warning="detection"]')).toContainText("Immich's queue status could not be read, and this tool last requested face detection at ");
     await merge.getByRole("button", { name: "Cancel" }).click();
     await page.unroute("**/api/orientation/detection");
   });

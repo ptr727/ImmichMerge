@@ -4217,7 +4217,7 @@ That request is the newest live one that may have reached Immich, so a `simulate
 `GET /api/orientation/detection` answers the warning, which the merge confirmation reads.
 A failed read says so in the confirmation rather than looking like an idle queue, and does not hold the merge back.
 That is a request with no answer, or an answer with no queue status although the admin key holds `queue.read` or its permissions are unknown.
-Without such a key the tool never reads the queue, so the confirmation says nothing of it.
+Without such a key no read can succeed, so the confirmation does not report one as failed.
 The detection confirmation says that machine-learning faces the new detection does not overlap are deleted with their person assignment.
 It counts the faces on named people that are at risk, manual faces included, so the count is an upper bound and reads "Up to".
 A request whose version read fails journals no version.
