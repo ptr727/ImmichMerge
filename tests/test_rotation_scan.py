@@ -253,6 +253,30 @@ def test_the_retries_of_skips_the_mark_passed_do_not_end_a_scan(tmp_path: Path) 
     assert library.images.fetched == broken
 
 
+def test_a_photo_passed_over_behind_a_skip_does_not_move_the_mark_past_it(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rotation_scan, "BATCH", 1)
+    judged, skipped, fixed, failing = library.order[:4]
+    library.images.failures = {skipped: ImmichError("gone", 404), failing: ImmichError("refused", None)}
+
+    def fix(asset: str) -> None:
+        if asset == judged:
+            library.stub.assets[fixed].edits = ROTATE
+
+    library.model.hook = fix
+    assert library.run()["state"] == "failed"
+    assert fixed not in library.images.fetched
+    assert library.mark() == position(judged)
+
+
+def test_the_mark_never_moves_down_within_a_revision(tmp_path: Path) -> None:
+    user = user_state(tmp_path)
+    for revision, place, kept in (("one", 0.5, 0.5), ("one", 0.25, 0.5), ("two", 0.1, 0.1)):
+        state.advance_rotation_mark(user, revision, place)
+        assert state.rotation_mark(user) == state.RotationMark(revision, kept)
+
+
 def test_an_immich_that_answers_nothing_ends_the_scan(library: Library) -> None:
     library.images.failures = {library.order[1]: ImmichError("refused", None)}
     document = library.run()
