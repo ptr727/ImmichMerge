@@ -46,6 +46,17 @@ describe("RotationScan", () => {
     await waitFor(() => expect(server.calls).toContain("POST /api/orientation/rotation/stop"));
   });
 
+  it("reads the suspects again for a scan that ended before Start answered", async () => {
+    const server = serve(ROTATION_IDLE);
+    const changed = vi.fn();
+    render(<RotationScan onChanged={changed} />);
+    await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).toBe("Idle"));
+    server.document = { ...ROTATION_IDLE, run: "one", state: "finished", done: 2, total: 2, added: 1 };
+    fireEvent.click(button("Start rotation scan"));
+    await waitFor(() => expect(changed).toHaveBeenCalledWith("ended"));
+    expect(changed).toHaveBeenCalledTimes(1);
+  });
+
   it("says why a paused scan ended", async () => {
     serve({ ...ROTATION_IDLE, run: "one", state: "finished", error: "300 of its proposals wait for an answer.", waiting: 300 });
     render(<RotationScan onChanged={vi.fn()} />);
