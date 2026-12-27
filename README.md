@@ -486,7 +486,8 @@ Keeping a photo as is, or dismissing it as **Can't tell**, hides its suspect, an
 
 Pick the upright option on a card with the keys 2, 3, and 4 for a turn of 90, 180, and 270 degrees.
 Key 1 picks the current picture.
-A second mark, "CLIP says" or "Model says", shows where the CLIP detector or the rotation model would turn the photo another way than the proposed turn.
+A second mark, "CLIP says" or "Model says", shows another turn than the proposed one.
+It is the turn that the CLIP detector or the rotation model would make.
 Accept then acts on the pick.
 With the current picture picked, Keep as is dismisses the suspect at once, and D does the same.
 Both say that the photo is already the right way up, and [The Decision Record][decision-record] keeps that answer.
