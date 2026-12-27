@@ -1185,7 +1185,7 @@ class ReplayPerson(TypedDict):
 
 
 class ReplayPhotoMatch(TypedDict):
-    """The photos of the file and of this library that have one key, EXIF orientation, and original size."""
+    """The photos of the file and of this library that match, by key and EXIF orientation."""
 
     file: list[str]
     here: list[str]
