@@ -1,8 +1,10 @@
+import itertools
 import json
 import multiprocessing
 import shutil
 import sqlite3
 import threading
+from collections.abc import Callable
 from contextlib import closing
 from multiprocessing.queues import Queue
 from multiprocessing.synchronize import Barrier
@@ -1049,6 +1051,97 @@ def test_a_run_records_its_decisions_and_its_end_with_its_mode_and_id(tmp_path: 
     ]
     missed = [{"id": "p", "kind": "person", "why": "unsent", "reason": None}]
     assert found[1]["detail"] == {"run_kind": "merge", "outcome": "simulated", "not_landed": missed}
+
+
+@pytest.fixture
+def ticking(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A clock that never gives the same time twice."""
+    ticks = itertools.count()
+    monkeypatch.setattr(state, "now", lambda: f"t{next(ticks):03}")
+
+
+def times_of(config_dir: Path, query: str) -> tuple[list[str], list[str]]:
+    """The times the query reads, and those of the decision record, each in order."""
+    with closing(open_state(config_dir)) as conn:
+        stored = [str(row[0]) for row in conn.execute(query)]
+        recorded = [str(row[0]) for row in conn.execute("SELECT decided_at FROM decisions ORDER BY id")]
+    return stored, recorded
+
+
+@pytest.mark.usefixtures("ticking")
+@pytest.mark.parametrize("swept", [False, True])
+def test_a_run_and_its_records_hold_the_same_start_and_end(tmp_path: Path, swept: bool) -> None:
+    chosen = [state.Decision("person", "merge", state.pair_detail("a", "person", "p"), "page", bulk=False)]
+    journal_id, _ = start_merge(user_state(tmp_path), "a", {}, "live", {}, decisions=chosen)
+    if swept:
+        interrupt_open_merges(tmp_path)
+    else:
+        finish_merge(user_state(tmp_path), journal_id, "completed", {})
+
+    query = "SELECT created_at FROM merge_journal UNION ALL SELECT finished_at FROM merge_journal"
+    stored, recorded = times_of(tmp_path, query)
+
+    assert len(set(stored)) == 2
+    assert recorded == stored
+
+
+def flag(user: state.UserState) -> None:
+    flag_suspect(user, ASSET_A, "flag")
+
+
+def dismiss(user: state.UserState) -> None:
+    add_suspects(user, [Proposal(ASSET_A, "search")], set(), no_changes())
+    set_suspect_status(user, [ASSET_A], "dismissed", set(), {}, no_changes())
+
+
+def accept(user: state.UserState) -> None:
+    add_suspects(user, [Proposal(ASSET_A, "search")], set(), no_changes())
+    accept_turn(user, TurnItem(ASSET_A, 90, "print"))
+
+
+def accept_in_bulk(user: state.UserState) -> None:
+    add_suspects(user, [Proposal(ASSET_A, "search")], set(), no_changes())
+    replace_bulk_turns(user, [TurnItem(ASSET_A, 90, "print")])
+
+
+def simulate(user: state.UserState) -> None:
+    change = NewChange(None, ASSET_A, "dry_run", [], ROTATE_90, "baseline", [], "simulated")
+    state.journal_change(user, change, clear_proposal=False)
+
+
+def confirm(user: state.UserState) -> None:
+    state.add_confirmations(user, "a", {"f": {}, "g": {}})
+
+
+def answer(user: state.UserState) -> None:
+    state.store_duplicate_pair(user, state.DuplicatePair("a", "b", "clip", 0.9, (1, 1), (1, 1), "{}", "key"))
+    state.answer_duplicate_pair(user, "a", "b", "same")
+
+
+@pytest.mark.usefixtures("ticking")
+@pytest.mark.parametrize(
+    ("decide", "query"),
+    [
+        (flag, "SELECT updated_at FROM orientation_suspects"),
+        (dismiss, "SELECT updated_at FROM orientation_suspects"),
+        (accept, "SELECT accepted_at FROM accepted_turns"),
+        (accept_in_bulk, "SELECT accepted_at FROM accepted_turns"),
+        (simulate, "SELECT created_at FROM asset_edit_changes"),
+        (lambda user: state.add_dismissal(user, "a", "person", "p"), "SELECT created_at FROM dismissals"),
+        (confirm, "SELECT created_at FROM confirmations"),
+        (answer, "SELECT answered_at FROM duplicate_answers"),
+    ],
+    ids=["flag", "dismiss", "accept", "accept_in_bulk", "simulate", "not_same", "confirm", "duplicate"],
+)
+def test_an_answer_and_its_record_hold_one_time(
+    tmp_path: Path, decide: Callable[[state.UserState], None], query: str
+) -> None:
+    decide(user_state(tmp_path))
+
+    stored, recorded = times_of(tmp_path, query)
+
+    assert recorded
+    assert recorded == stored
 
 
 def test_only_a_merge_and_its_undo_record_their_end(tmp_path: Path) -> None:
