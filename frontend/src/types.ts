@@ -830,6 +830,8 @@ export interface PipelineCheck {
   needed_by: StepId[];
   required_by: StepId[];
   fix: PipelineLink | null;
+  missing: string[];
+  use: string;
 }
 
 export interface PipelineQueue {

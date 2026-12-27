@@ -3,7 +3,7 @@ import { grantKeyPermissions, messageOf } from "./api";
 import { field } from "./controls";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import type { PipelineCheck, Pipeline, Status } from "./types";
-import { usePolled } from "./usePolled";
+import type { PolledState } from "./usePolled";
 import { SteadyLabel } from "./ui";
 
 export interface GrantGroup {
@@ -12,20 +12,15 @@ export interface GrantGroup {
   names: string[];
 }
 
-export type MissingCheck = PipelineCheck & { missing?: string[] };
-
-// A check's detail names what is missing before it says what the group is for.
-const purposeOf = (detail: string): string => (detail.includes("Not granted: ") ? detail.slice(detail.indexOf(". ") + 2) : detail);
-
-export function missingGroups(checks: readonly MissingCheck[]): GrantGroup[] {
+export function missingGroups(checks: readonly PipelineCheck[]): GrantGroup[] {
   const seen = new Set<string>();
   const groups: GrantGroup[] = [];
   for (const check of checks) {
     // A `later` check names permissions nothing uses yet, which the server refuses to add.
     if (check.state === "later") continue;
-    const names = (check.missing ?? []).filter((name) => !seen.has(name));
+    const names = check.missing.filter((name) => !seen.has(name));
     names.forEach((name) => seen.add(name));
-    if (names.length > 0) groups.push({ title: check.title, use: purposeOf(check.detail), names });
+    if (names.length > 0) groups.push({ title: check.title, use: check.use, names });
   }
   return groups;
 }
@@ -167,8 +162,8 @@ function GrantDialog({ groups, editUrl, onEnd, onClose }: DialogProps) {
 }
 
 // The button that opens the dialog, shown where the key's permissions are known and one the tool uses is missing.
-export default function KeyGrant({ status, onGranted }: { status: Status; onGranted: () => void }) {
-  const { data, refetch } = usePolled<Pipeline>("/api/pipeline?work=false");
+export default function KeyGrant({ status, pipeline, onGranted }: { status: Status; pipeline: PolledState<Pipeline>; onGranted: () => void }) {
+  const { data, refetch } = pipeline;
   // Held from the press, so a later read cannot change the list under the user's ticks.
   const [open, setOpen] = useState<GrantGroup[] | null>(null);
   const groups = status.key.permissions === null || data === null ? [] : missingGroups(data.checks);

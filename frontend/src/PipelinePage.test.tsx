@@ -13,6 +13,8 @@ const check = (key: string, state: CheckState, neededBy: StepId[] = ["people"], 
   needed_by: neededBy,
   required_by: requiredBy,
   fix: state === "pass" ? null : { label: `Fix ${key}`, href: "#/status" },
+  missing: [],
+  use: "",
 });
 
 const queue = (name: string, busy: boolean): PipelineQueue => ({ name, active: busy ? 2 : 0, waiting: busy ? 1234 : 0, held: 0, paused: false, busy });
@@ -23,7 +25,7 @@ const pipeline: Pipeline = {
   queues_error: null,
   queues_url: "http://immich.example.invalid/admin/queues",
   steps: [
-    { id: "setup", title: "Check setup", state: "attention", detail: "1 item needs attention.", work: null, link: { label: "Open Status for details", href: "#/status" } },
+    { id: "setup", title: "Check setup", state: "attention", detail: "1 item needs attention.", work: null, link: { label: "Open Status for all setup items", href: "#/status" } },
     { id: "jobs", title: "Wait for Immich's jobs", state: "busy", detail: "1 queue has work left.", work: null, link: null },
     { id: "analyze", title: "Analyze the library", state: "not_built", detail: "Not built yet.", work: null, link: null },
     { id: "orientation", title: "Fix orientation", state: "attention", detail: "Setup items need attention.", work: "3 queued photos to review", link: { label: "Open Orientation", href: "#/orientation" } },
@@ -106,19 +108,23 @@ describe("Pipeline page", () => {
     expect(step("people").getByRole("link", { name: "Open the workbench" }).getAttribute("href")).toBe("#/workbench");
 
     const items = step("setup").getAllByRole("listitem");
-    expect(items.map((item) => item.getAttribute("data-check"))).toEqual(["broken", "unread", "photo", "passing"]);
+    expect(items.map((item) => item.getAttribute("data-check"))).toEqual(["broken", "unread"]);
     expect(within(items[0]).getByText("Fail")).toBeTruthy();
     expect(within(items[0]).getByRole("link", { name: "Fix broken" }).getAttribute("href")).toBe("#/status");
     expect(within(items[1]).getByText("Unknown")).toBeTruthy();
-    expect(within(items[2]).getByText("Later")).toBeTruthy();
-    expect(within(items[3]).getByText("Pass")).toBeTruthy();
-    expect(within(items[3]).queryByRole("link")).toBeNull();
 
     const row = step("jobs").getByRole("link", { name: "Face detection" });
     expect(row.getAttribute("href")).toBe("http://immich.example.invalid/admin/queues");
     expect(row.closest("tr")?.textContent).toBe("Face detection21,2340");
     // The page is the thing that would show the banner's news, so it shows no banner of its own.
     expect(screen.queryByTestId("step-banner")).toBeNull();
+  });
+
+  it("shows no setup list where no item failed or is unread", async () => {
+    serve(() => ({ ok: true, body: { ...pipeline, checks: [check("passing", "pass"), check("photo", "later", ["duplicates"])] } }));
+    render(<App />);
+    await waitFor(() => expect(screen.getByRole("link", { name: "Open Status for all setup items" })).toBeTruthy());
+    expect(screen.queryByRole("list", { name: "Setup items" })).toBeNull();
   });
 
   it("lists queues as plain text where no external URL is set", async () => {

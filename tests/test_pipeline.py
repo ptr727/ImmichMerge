@@ -1,6 +1,7 @@
 """The pipeline document, built from already-read inputs, and the route that reads them."""
 
 import copy
+import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -95,6 +96,7 @@ def test_every_item_passes_on_a_complete_setup(tmp_path: Path) -> None:
         "permissions_undo": "pass",
         "permissions_rotate": "pass",
         "permissions_detect": "pass",
+        "permissions_preferences": "pass",
         "permissions_duplicates": "later",
         "database": "pass",
         "smart_search": "pass",
@@ -141,8 +143,11 @@ def test_a_missing_permission_fails_only_the_steps_that_use_it(tmp_path: Path) -
     document = read(make_client(tmp_path, make_stub(permissions)))
     assert failing(document) == {"permissions_detect"}
     assert "job.create" in checks(document)["permissions_detect"]["detail"]
-    assert steps(document)["setup"]["state"] == "attention"
-    assert steps(document)["orientation"]["state"] == "attention"
+    assert checks(document)["permissions_detect"]["missing"] == ["job.create"]
+    assert steps(document)["setup"]["state"] == "ready"
+    assert steps(document)["setup"]["detail"] == "1 optional item is off."
+    assert steps(document)["orientation"]["state"] == "ready"
+    assert steps(document)["orientation"]["detail"] == "Limited without: Permission to detect faces again."
     assert steps(document)["people"]["state"] == "ready"
 
 
@@ -157,7 +162,15 @@ def test_the_items_name_only_permissions_the_code_uses() -> None:
         "permissions_undo": UNDO_PERMISSIONS,
         "permissions_rotate": EDIT_PERMISSIONS,
         "permissions_detect": (DETECTION_PERMISSION,),
+        "permissions_preferences": ("userPreference.read", "userPreference.update"),
     }
+
+
+def test_the_items_name_the_permissions_of_the_readme_table() -> None:
+    readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
+    table = readme.split("| Permission | What it is for |", 1)[1].split("\n\n", 1)[0]
+    listed = {name for row in table.splitlines() for name in re.findall(r"`([^`]+)`", row.split("|")[1] if row else "")}
+    assert listed == set(EVERY_PERMISSION)
 
 
 @pytest.mark.parametrize(("permission", "refused"), [("person.create", False), ("person.update", True)])
@@ -259,7 +272,7 @@ def test_unreachable_immich_fails_that_item_and_leaves_the_rest_unread(tmp_path:
 
 def test_a_missing_immich_url_is_reported(tmp_path: Path) -> None:
     document = read(make_client(tmp_path, make_stub(), immich_url=None, immich_external_url=None))
-    assert checks(document)["immich"]["detail"] == "IMMICH_URL is not set"
+    assert checks(document)["immich"]["detail"] == "IMMICH_URL is not set. Set it to Immich's address."
     assert document["queues_url"] is None
     assert steps(document)["jobs"]["link"] is None
 
@@ -434,6 +447,7 @@ def test_each_item_names_the_steps_that_cannot_work_without_it(tmp_path: Path) -
         "permissions_undo": [],
         "permissions_rotate": ["orientation"],
         "permissions_detect": [],
+        "permissions_preferences": [],
         "permissions_duplicates": [],
         "database": everywhere,
         "smart_search": ["duplicates"],
@@ -453,13 +467,16 @@ def test_each_item_names_the_steps_that_cannot_work_without_it(tmp_path: Path) -
         ("person.merge", "permissions_merge", False),
     ],
 )
-def test_a_failed_item_no_step_requires_reads_optional(
+def test_a_failed_item_no_step_requires_is_counted_as_optional(
     tmp_path: Path, permission: str, key: str, optional: bool
 ) -> None:
     permissions = [name for name in EVERY_PERMISSION if name != permission]
-    item = checks(read(make_client(tmp_path, make_stub(permissions))))[key]
+    document = read(make_client(tmp_path, make_stub(permissions)))
+    item = checks(document)[key]
     assert item["state"] == "fail"
-    assert item["detail"].startswith("Optional: ") is optional
+    assert item["detail"].startswith("Not granted: ")
+    assert (not item["required_by"]) is optional
+    assert steps(document)["setup"]["state"] == ("ready" if optional else "attention")
 
 
 def test_the_people_with_no_name_are_counted_without_the_hidden_ones(tmp_path: Path) -> None:
@@ -479,3 +496,127 @@ def test_the_banner_read_leaves_the_orientation_count_out(tmp_path: Path) -> Non
     assert steps(read(client))["orientation"]["work"] == "0 queued photos to review"
     brief = client.get("/api/pipeline", params={"work": "false"}).json()
     assert steps(brief)["orientation"]["work"] is None
+
+
+def test_a_key_without_person_merge_names_it_and_links_its_fix(tmp_path: Path) -> None:
+    lacked = {"person.merge", "job.create", "face.update"}
+    permissions = [name for name in EVERY_PERMISSION if name not in lacked]
+    document = read(make_client(tmp_path, make_stub(permissions)))
+    setup = steps(document)["setup"]
+    assert setup["state"] == "attention"
+    assert setup["link"] == {"label": "Open Status for all setup items", "href": "#/status"}
+    assert setup["detail"] == "1 required item needs attention. 3 optional items are off."
+    merge = checks(document)["permissions_merge"]
+    assert merge["missing"] == ["person.merge"]
+    assert merge["fix"]["href"] == f"{EXTERNAL}/user-settings?isOpen=api-keys"
+    assert checks(document)["permissions_undo"]["missing"] == ["face.update"]
+
+
+def test_only_a_read_permission_check_names_what_is_missing(tmp_path: Path) -> None:
+    stub = make_stub(["user.read"])
+    stub.report_permissions = False
+    document = read(make_client(tmp_path, stub))
+    assert all(check["missing"] == [] for check in document["checks"])
+
+
+FIX = re.compile(r"(^|\. )(Set|Check|Run|Edit the API key|Turn it on) ")
+"""A detail sentence that says what to do."""
+
+
+def failing_setups() -> list[tuple[StubImmich, DatabaseStatus, dict[str, Any]]]:
+    """Setups that between them fail every item that can fail."""
+    off = make_stub(["user.read"])
+    off.version = (4, 1, 0)
+    off.config = copy.deepcopy(off.config)
+    machine = off.config["machineLearning"]
+    machine["enabled"] = machine["clip"]["enabled"] = machine["facialRecognition"]["enabled"] = False
+    unreachable = make_stub()
+    unreachable.unreachable = True
+    ungranted = DatabaseStatus(reachable=True, schema_ok=True, smart_search="not_granted")
+    setups: list[tuple[StubImmich, DatabaseStatus, dict[str, Any]]] = [
+        (off, DatabaseStatus(reachable=True, missing=["asset_face.personGroupId"]), {}),
+        (make_stub(), DatabaseStatus(error="Database check failed: OperationalError"), {}),
+        (make_stub(), ungranted, {}),
+        (unreachable, GOOD_DATABASE, {}),
+        (make_stub(), GOOD_DATABASE, {"immich_url": None}),
+        (make_stub(), GOOD_DATABASE, {"api_key": None}),
+    ]
+    for status in (401, 403):
+        refused = make_stub()
+        refused.before = lambda request, status=status: (
+            httpx.Response(status) if request.url.path == "/api/api-keys/me" else None
+        )
+        setups.append((refused, GOOD_DATABASE, {}))
+    return setups
+
+
+def test_without_an_external_url_each_failed_item_says_its_fix(tmp_path: Path) -> None:
+    """The duplicate photo permissions are only ever `later`, so that item cannot fail."""
+    failed: set[str] = set()
+    keys: set[str] = set()
+    for number, (stub, database, env) in enumerate(failing_setups()):
+        client = make_client(tmp_path / str(number), stub, database, immich_external_url=None, **env)
+        for check in read(client)["checks"]:
+            keys.add(check["key"])
+            if check["state"] == "fail":
+                failed.add(check["key"])
+                assert FIX.search(check["detail"]), (check["key"], check["detail"])
+    assert failed == keys - {"permissions_duplicates"}
+
+
+@pytest.mark.parametrize("case", ["no smart_search table", "a server error", "no permissions reported"])
+def test_the_failures_with_no_known_fix(tmp_path: Path, case: str) -> None:
+    """Immich's own table, an error inside Immich, and a key Immich describes incompletely are beyond a setting."""
+    stub = make_stub()
+    database, key = GOOD_DATABASE, "api_key"
+    if case == "no smart_search table":
+        database, key = DatabaseStatus(reachable=True, schema_ok=True, smart_search="missing"), "smart_search"
+    elif case == "a server error":
+        stub.before = lambda request: httpx.Response(500) if request.url.path == "/api/api-keys/me" else None
+    else:
+        stub.report_permissions = False
+    item = checks(read(make_client(tmp_path, stub, database, immich_external_url=None)))[key]
+    assert item["state"] == "fail"
+    assert not FIX.search(item["detail"])
+
+
+def test_a_missing_key_and_an_unreachable_immich_say_what_to_set(tmp_path: Path) -> None:
+    keyless = checks(read(make_client(tmp_path, make_stub(), api_key=None)))
+    assert "Set IMMICH_API_KEY or IMMICH_API_KEY_FILE." in keyless["api_key"]["detail"]
+    stub = make_stub()
+    stub.unreachable = True
+    unreachable = checks(read(make_client(tmp_path / "other", stub)))
+    assert unreachable["immich"]["detail"].endswith(". Check IMMICH_URL, and that Immich is running.")
+
+
+@pytest.mark.parametrize(
+    ("lacked", "state", "detail"),
+    [
+        (
+            {"face.update"},
+            "ready",
+            "Limited without: Permission to merge loose faces, Permissions to undo a merge.",
+        ),
+        (
+            {"person.merge", "person.create"},
+            "attention",
+            "Setup items need attention: Permission to merge people. Limited without: Permissions to undo a merge.",
+        ),
+        ({"userPreference.update"}, "ready", "No setup item it needs has failed."),
+    ],
+)
+def test_a_page_step_needs_attention_only_for_an_item_it_requires(
+    tmp_path: Path, lacked: set[str], state: str, detail: str
+) -> None:
+    permissions = [name for name in EVERY_PERMISSION if name not in lacked]
+    step = steps(read(make_client(tmp_path, make_stub(permissions))))["people"]
+    assert (step["state"], step["detail"]) == (state, detail)
+
+
+def test_the_preferences_permissions_are_optional_and_named_while_missing(tmp_path: Path) -> None:
+    permissions = [name for name in EVERY_PERMISSION if not name.startswith("userPreference.")]
+    document = read(make_client(tmp_path, make_stub(permissions)))
+    item = checks(document)["permissions_preferences"]
+    assert (item["state"], item["needed_by"], item["required_by"]) == ("fail", [], [])
+    assert item["missing"] == ["userPreference.read", "userPreference.update"]
+    assert steps(document)["setup"]["state"] == "ready"

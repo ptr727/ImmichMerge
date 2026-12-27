@@ -64,6 +64,11 @@ def test_a_grant_adds_to_what_the_key_holds_and_ends_its_session(client: TestCli
     assert stub.open_sessions == set()
 
 
+def test_the_people_preferences_permissions_can_be_granted(client: TestClient, stub: StubImmich) -> None:
+    answer = grant(client, "userPreference.read", "userPreference.update")
+    assert answer.json() == {"permissions": [*HELD, "userPreference.read", "userPreference.update"]}
+
+
 def test_the_union_is_with_what_the_key_holds_in_the_session(client: TestClient, stub: StubImmich) -> None:
     def edit_in_immich(request: httpx.Request) -> None:
         if request.url.path == "/api/auth/login":

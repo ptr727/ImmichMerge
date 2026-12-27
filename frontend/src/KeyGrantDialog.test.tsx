@@ -1,28 +1,26 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import KeyGrant, { missingGroups, type MissingCheck } from "./KeyGrantDialog";
+import KeyGrant, { missingGroups } from "./KeyGrantDialog";
 import SignInGate from "./SignInGate";
-import type { Status } from "./types";
+import type { PipelineCheck, Status } from "./types";
 
-const check = (key: string, state: MissingCheck["state"], detail: string, missing: string[]): MissingCheck => ({
+const check = (key: string, state: PipelineCheck["state"], use: string, missing: string[]): PipelineCheck => ({
   key,
   title: `Title of ${key}`,
   state,
-  detail,
+  detail: "",
   needed_by: ["people"],
   required_by: [],
   fix: null,
   missing,
+  use,
 });
 
 const checks = [
-  check("permissions_loose_faces", "fail", "Optional: Not granted: face.update. Without it loose faces are view-only.", ["face.update"]),
-  check("permissions_undo", "fail", "Optional: Not granted: person.create, face.update. An undo is refused without all of them.", [
-    "person.create",
-    "face.update",
-  ]),
-  check("permissions_duplicates", "later", "Not granted: asset.delete. Nothing uses them yet.", ["asset.delete"]),
-  check("permissions_merge", "pass", "Granted: person.merge.", []),
+  check("permissions_loose_faces", "fail", "Without it loose faces are view-only.", ["face.update"]),
+  check("permissions_undo", "fail", "An undo is refused without all of them.", ["person.create", "face.update"]),
+  check("permissions_duplicates", "later", "", ["asset.delete"]),
+  check("permissions_merge", "pass", "Without it every merge is a dry run.", []),
 ];
 
 const status = (permissions: string[] | null) =>
@@ -30,6 +28,8 @@ const status = (permissions: string[] | null) =>
 
 const answer = (code: number, body: unknown) =>
   Promise.resolve({ ok: code < 300, status: code, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+
+const pipeline = { data: { checks, queues: null, queues_error: null, queues_url: null, steps: [] }, error: null, refetch: () => {} };
 
 function serve(grant: () => ReturnType<typeof answer>) {
   const posts: unknown[] = [];
@@ -64,17 +64,15 @@ describe("missingGroups", () => {
 });
 
 describe("KeyGrant", () => {
-  it("has no button where the permissions are unknown", async () => {
-    serve(() => answer(200, {}));
-    render(<KeyGrant status={status(null)} onGranted={() => {}} />);
-    await waitFor(() => expect(fetch).toHaveBeenCalled());
+  it("has no button where the permissions are unknown", () => {
+    render(<KeyGrant pipeline={pipeline} status={status(null)} onGranted={() => {}} />);
     expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("sends the ticked permissions, clears the password, reads the status again and shows the result", async () => {
     const posts = serve(() => answer(200, { permissions: ["face.update"] }));
     const onGranted = vi.fn();
-    render(<KeyGrant status={status(["user.read"])} onGranted={onGranted} />);
+    render(<KeyGrant pipeline={pipeline} status={status(["user.read"])} onGranted={onGranted} />);
     await open();
     expect(screen.getByRole("link", { name: "Edit the API key in Immich by hand" }).getAttribute("href")).toBe(
       "https://photos.example.invalid/user-settings?isOpen=api-keys",
@@ -97,7 +95,7 @@ describe("KeyGrant", () => {
   it("shows a refusal, clears the password, and reads the status again", async () => {
     serve(() => answer(401, { detail: "Immich refused the sign-in (HTTP 401): Password login has been disabled" }));
     const onGranted = vi.fn();
-    render(<KeyGrant status={status(["user.read"])} onGranted={onGranted} />);
+    render(<KeyGrant pipeline={pipeline} status={status(["user.read"])} onGranted={onGranted} />);
     await open();
     type("Immich email", "owner@example.invalid");
     type("Immich password", "constructed-password");
@@ -123,7 +121,7 @@ describe("KeyGrant", () => {
     );
     render(
       <SignInGate>
-        <KeyGrant status={status(["user.read"])} onGranted={() => {}} />
+        <KeyGrant pipeline={pipeline} status={status(["user.read"])} onGranted={() => {}} />
       </SignInGate>,
     );
     await open();
@@ -138,7 +136,7 @@ describe("KeyGrant", () => {
 
   it("forgets the password on Cancel", async () => {
     serve(() => answer(200, {}));
-    render(<KeyGrant status={status(["user.read"])} onGranted={() => {}} />);
+    render(<KeyGrant pipeline={pipeline} status={status(["user.read"])} onGranted={() => {}} />);
     await open();
     type("Immich password", "constructed-password");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
