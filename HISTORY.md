@@ -19,7 +19,7 @@ Find and merge similar people in Immich using face-embedding distance.
   - Records each decision about turning a photo, merging people, dismissing a candidate, or a duplicate pair with what was proposed, and `GET /api/decisions` answers the record.
   - Adds `GET /api/export`, one JSON file of your stored answers and decision record with the photos, people, and faces they are about. `POST /api/replay/plan` answers the requests that repeat those answers in another library, and `scripts/replay.py` sends them. `scripts/replay_score.py` grades the tool's own proposals in another library against that export.
   - Adds a **Can't tell** button, key X, to the Orientation tab for a photo with no clear way up.
-  - Opens on a Pipeline page with a setup check, Immich's job queues, and each step's outstanding work. The workbench is at `#/workbench`.
+  - Opens on a Pipeline page with a setup check, Immich's job queues, and each step's outstanding work. The workbench is at `#/workbench`. The Status page lists every setup item, and names the permissions the API key lacks.
   - Documents the HTTP API for scripts in `openapi.json`, with one full pass in the README. `GET /api/status` answers `api_version`, which rises when the API changes.
   - Adds a **This person's faces** view to the workbench. It ranks a person's faces by how unlike the rest each is, and stores the ones you confirm.
   - Moves wrong faces from that view to another person or to a new one, with undo. Undoing a merge leaves a face that a later move put on the same person.

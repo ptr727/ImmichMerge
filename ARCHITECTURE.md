@@ -976,7 +976,7 @@ The coupling to Immich is kept small and in two files, so a new Immich version i
    Its `merge_allowed` field covers every write despite its name, and `modes.settings_writable` is false whenever `merge_allowed` is.
    The merge confirmation dialog shows the reason and disables the live merge button.
    The explorer shows the same reason as each setting's write block.
-   The Status page shows it once, in the API key card under the merge mode.
+   The Status page shows it in the Setup card's version item, and in the API key card under the merge mode.
 7. **Tier 2 runs against every supported version** (section 8), the ones `tests/tier2/versions.json` lists.
 
 ### Database Reads (read-only)
@@ -1916,7 +1916,8 @@ It starts no job, since every follow-up in the table above is a library-wide run
   Status lives at `#/status` and Settings at `#/settings`.
   The Orientation tab lives at `#/orientation` (section 14).
   A Settings page holds the Face Settings explorer (section 6) and the tool's own settings.
-  A Status page shows the Immich URL and version, key permissions and the derived modes, the schema check result, counts, and the tool version.
+  A Status page shows the setup items (section 16).
+  It also shows the Immich URL and version, key permissions and the derived modes, the schema check result, counts, and the tool version.
 - **Top bar:** the anchor's thumbnail, name, and face count with a "Change person" button, filter chips, and sort.
   It also holds the distance slider, live counts, and the primary merge button.
 - **Grid:** a virtualized contact sheet, grouped under distance-band headers.
@@ -2244,7 +2245,7 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
      With dry run off and the key's permissions unreadable or no key set, no mode is announced, since the permissions are unknown.
      The dialog shows "Merging is off" with how to proceed, and the disabled button reads "Merge".
      This reason comes before the untested-version one when both apply.
-     The Status page then shows it in place of the version refusal, beside the version note.
+     The Status page's merge mode then shows it in place of the version refusal, beside the version note.
      On an untested Immich version a live merge shows "Merging is off" with the version, the tested range, and the override.
      The button is disabled and reads "Merge".
    - warnings, each counted and listed.
@@ -4500,12 +4501,12 @@ The page starts no queue and writes nothing.
 
 | Step | State | Link |
 | --- | --- | --- |
-| 1. Check setup | Needs attention while any item fails | The Status page |
+| 1. Check setup | Needs attention while a required item fails | The Status page |
 | 2. Wait for Immich's jobs | Busy while a queue has work, unknown where the queues cannot be read | Immich's job queues page, none without `IMMICH_EXTERNAL_URL` |
 | 3. Analyze the library | Not built yet ([#330][issue-330]) | None |
-| 4. Fix orientation | Needs attention while a failed item is needed by it | The Orientation tab |
+| 4. Fix orientation | Needs attention while a failed item is required by it | The Orientation tab |
 | 5. Merge duplicate photos | Not built yet ([#334][issue-334]) | The Duplicates page, which records answers only |
-| 6. Merge people | Needs attention while a failed item is needed by it | The workbench |
+| 6. Merge people | Needs attention while a failed item is required by it | The workbench |
 
 The orientation step counts the queued photos still to review, as the Orientation tab counts them.
 The people step counts the people with no name in the face store who are not hidden, once the store is ready.
@@ -4515,14 +4516,25 @@ The route never loads or re-reads the store.
 
 Each item has a state of `pass`, `fail`, `unknown` (it could not be read), or `later` (only a step not built yet needs it).
 `needed_by` names the steps that use it, and `required_by` the steps among them whose page cannot do its job without it.
-A step needs attention while any failed item it uses is listed, required or not.
-A failed item that no step requires says `Optional:` before its detail.
+A failed item that some step requires is a required one, and any other failed item is optional.
+The setup step counts the two apart.
+The orientation and people steps need attention only while a failed item names them in `required_by`.
+A failed item such a step only uses leaves the step ready, and its sentence names it after `Limited without:`.
+The Status page's Setup card lists every item, and the setup step lists only the failed and unread ones.
+One component, `SetupList.tsx`, draws both from this document, and marks an optional item Optional rather than Fail.
+Each permission item names in `missing` the permissions the key lacks, and every other item's list is empty.
+The `permissions_duplicates` item is the exception.
+Its detail names permissions and its list stays empty, since nothing uses them yet.
+The Status page's API key card counts those names and lists them, required ones first, apart from the granted ones.
+The People preferences item names no step, since the Settings page is none.
 A failed or unread item carries a fix link.
 A permission item links to the API keys page in Immich, or to the Status page without `IMMICH_EXTERNAL_URL`.
 A setting read as off links to Immich's machine learning settings, or to the Status page without that URL.
 An unread setting links to the Status page.
 Its detail names the admin key only where that key is missing, or Immich refused it with 401 or 403.
 Otherwise it gives the read error, says Immich is not reachable, or says the config does not report the setting.
+The Status page leaves out a link to itself.
+So a failed item's detail says what to set or change where no link leads there and a fix is known.
 Failing items are listed first.
 The items are built from the `/api/status` reads plus the admin config.
 
@@ -4539,6 +4551,7 @@ The items are built from the `/api/status` reads plus the admin config.
 | `person.create`, `person.update`, `face.update`, `person.delete` (undo) | People | None |
 | `asset.edit.get`, `asset.edit.create`, `asset.edit.delete` | Orientation | Orientation |
 | `job.create` | Orientation | None |
+| `userPreference.read`, `userPreference.update` (People preferences) | None | None |
 | Database reachable and the schema check passing | Orientation, duplicates, people | Orientation, duplicates, people |
 | `smart_search` readable | Analyze, orientation, duplicates | Duplicates |
 | Machine learning, CLIP, and face recognition enabled | Analyze, orientation | None |

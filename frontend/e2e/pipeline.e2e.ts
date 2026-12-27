@@ -26,20 +26,30 @@ test("lands on the pipeline, with six steps and the setup items", async ({ page 
   ]);
   await expect(step(page, "analyze")).toContainText("Not built yet");
   await expect(step(page, "jobs")).toContainText("Ready");
-  await expect(step(page, "setup")).toContainText("Needs attention");
-  await expect(step(page, "orientation")).toContainText("Needs attention");
+  await expect(step(page, "setup")).toContainText("Ready");
+  await expect(step(page, "setup")).toContainText("1 optional item is off.");
+  await expect(step(page, "orientation")).toContainText("Ready");
+  await expect(step(page, "orientation")).toContainText("Limited without: Permission to detect faces again.");
   await expect(step(page, "people")).toContainText("Ready");
   await expect(step(page, "people").getByTestId("step-work")).toContainText("with no name");
   await expect(step(page, "orientation").getByTestId("step-work")).toContainText("queued photo");
-  const first = step(page, "setup").getByRole("listitem").first();
-  await expect(first).toHaveAttribute("data-check", "permissions_detect");
-  await expect(first).toContainText("Fail");
-  await expect(first).toContainText("Optional: Not granted: job.create.");
-  await expect(first.getByRole("link")).toHaveAttribute("href", /\/user-settings\?isOpen=api-keys$/);
+  const items = step(page, "setup").getByRole("listitem");
+  await expect(items).toHaveCount(1);
+  await expect(items).toHaveAttribute("data-check", "permissions_detect");
+  await expect(items).toContainText("Optional");
+  await expect(items).toContainText("Not granted: job.create.");
+  await expect(items.getByRole("link")).toHaveAttribute("href", /\/user-settings\?isOpen=api-keys$/);
   await expect(page.getByTestId("step-banner")).toHaveCount(0);
 
-  await step(page, "setup").getByRole("link", { name: "Open Status for details" }).click();
+  await step(page, "setup").getByRole("link", { name: "Open Status for all setup items" }).click();
   await expect(page.getByRole("heading", { name: "Status", level: 2 })).toBeVisible();
+  const item = page.locator('[data-check="permissions_detect"]');
+  await expect(item).toContainText("Not granted: job.create.");
+  await expect(item.getByRole("link", { name: "Edit the API key in Immich" })).toHaveAttribute("href", /\/user-settings\?isOpen=api-keys$/);
+  await expect(page.locator('[data-check="immich"]')).toContainText("Pass");
+  const card = page.locator("section", { has: page.getByRole("heading", { name: "API key", level: 2 }) });
+  await expect(card).toContainText("1 missing");
+  await expect(card.getByRole("listitem").filter({ hasText: /^job\.create$/ })).toBeVisible();
 });
 
 test("opens each built step, and Back returns through the history", async ({ page }) => {
