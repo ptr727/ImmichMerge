@@ -134,8 +134,9 @@ It never writes to the database.
   On another version you can browse and dry-run.
   A live merge, orientation change, face detection request, or settings change is refused until you set `IMMICHMERGE_ALLOW_UNTESTED_VERSION=true`.
 - Docker with Compose, on the host that runs Immich's own compose project.
-- Room for the image download, about 134 to 140 MB on amd64.
+- Room for the image download, about 153 to 159 MB on amd64.
   The OpenCV library is 55 to 61 MB of that, and adds 34 to 38 MB on arm64.
+  The rotation model file is 19 MB of it, compressed.
 - An Immich API key, and access to Immich's Postgres to create a read-only role.
 
 ### 1. Create the Read-Only Database Role
@@ -306,6 +307,7 @@ The health check, the API document at `/openapi.json`, and the files of the page
 | `IMMICHMERGE_STATIC_DIR` | Directory the app serves the built frontend from | `/app/static` |
 | `IMMICHMERGE_SCAN_INTERVAL` | Hours between the Orientation tab's automatic scans, a whole number from 0 to 168, where 0 turns them off | `6` |
 | `IMMICHMERGE_ML_URL` | URL of Immich's machine-learning service, which replaces the URLs in Immich's config for the CLIP detector, such as `http://immich-machine-learning:3003` | unset |
+| `IMMICHMERGE_ROTATION_MODEL` | Path of the rotation model file the image holds, which the image sets | unset |
 | `IMMICHMERGE_ALLOW_UNTESTED_VERSION` | `true` allows live merges, orientation changes, face detection requests, and settings changes on an Immich version outside the tested range | unset |
 
 `/config` holds `settings.json` and the `state.db` journal, and `/cache` holds the face crop cache.
@@ -1081,6 +1083,7 @@ The third-party tools, libraries, and actions this project depends on.
 - [pytest-cov][pytest-cov-link]: Coverage plugin for pytest.
 - [Python][python-link]: Backend language and runtime.
 - [React][react-link]: UI library for the frontend.
+- [RightWayUp][rightwayup-link]: Ready-made rotation model by ORTUS AI, whose Fast file the image holds under the Apache 2.0 license.
 - [ruff][ruff-link]: Python linter and formatter.
 - [ShellCheck][shellcheck-link]: Shell script linter.
 - [shfmt][shfmt-link]: Shell script formatter.
@@ -1101,6 +1104,9 @@ Licensed under the [MIT License][license]\
 
 The Docker image also holds [OpenCV][opencv-link] as `opencv-python-headless`, under the Apache 2.0 license.
 That package bundles FFmpeg libraries under the LGPL, and carries the license texts of what it bundles.
+
+The image also holds the [RightWayUp][rightwayup-link] Fast rotation model, Copyright ORTUS AI SOFTWARE LIMITED, under the Apache 2.0 license.
+Its `LICENSE` and `NOTICE` files sit beside it in `/app/models/rightwayup/`.
 
 <!-- Sections -->
 
@@ -1181,6 +1187,7 @@ That package bundles FFmpeg libraries under the LGPL, and carries the license te
 [pytest-link]: https://docs.pytest.org/
 [python-link]: https://www.python.org/
 [react-link]: https://react.dev/
+[rightwayup-link]: https://huggingface.co/ortusai/rightwayup
 [ruff-link]: https://docs.astral.sh/ruff/
 [shellcheck-link]: https://www.shellcheck.net/
 [shfmt-link]: https://github.com/mvdan/sh
