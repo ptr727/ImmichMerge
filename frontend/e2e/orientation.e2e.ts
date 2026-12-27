@@ -678,6 +678,11 @@ test.describe("Orientation tab", () => {
     answer();
     await expect(dialog.getByRole("button", { name: "Simulate detecting faces on 1 photo" })).toBeVisible();
     expect(await cancel.boundingBox()).toEqual(before);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await expect.poll(async () => {
+      const box = (await dialog.boundingBox())!;
+      return Math.abs(box.y - (900 - box.y - box.height));
+    }).toBeLessThan(1);
     await cancel.click();
     await expect(dialog).toHaveCount(0);
   });
