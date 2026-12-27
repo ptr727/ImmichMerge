@@ -58,7 +58,7 @@ describe("RotationScan", () => {
     render(<RotationScan onChanged={vi.fn()} />);
     await waitFor(() => expect(button("Start rotation scan").disabled).toBe(false));
     expect(button("Start rotation scan").title).toContain("compared with the CLIP one");
-    expect(screen.getByText("Rotation model").title).toContain("stores both opinions");
+    expect(screen.getByText("Rotation model").title).toContain("both opinions are stored");
   });
 
   it("says where the model file is missing and offers no start", async () => {

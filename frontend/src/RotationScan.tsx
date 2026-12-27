@@ -4,7 +4,7 @@ import ScanControls from "./ScanControls";
 import type { RotationScanState } from "./types";
 import { useScanRun, type ScanRefresh } from "./useScanPoll";
 
-const TRIAL = "On trial: a second detector, compared with the CLIP one. Running the CLIP scan before you answer stores both opinions.";
+const TRIAL = "On trial: a second detector, compared with the CLIP one. Run this scan first, run the CLIP scan when it pauses or ends, then answer, so that both opinions are stored.";
 
 export function rotationPhase(doc: RotationScanState): string {
   if (doc.state !== "running" || doc.phase === null) return doc.state;

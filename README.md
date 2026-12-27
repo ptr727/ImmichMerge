@@ -460,13 +460,14 @@ Scan now runs one at once, also while the schedule is off.
   A scan that fails on a model mismatch shows that remedy in its error too.
 - **Rotation model.**
   On trial as a second detector, to be compared with the CLIP one.
-  A ready-made model in the image looks at each photo's thumbnail, without the admin key, smart search, or machine learning.
+  A ready-made model in the image looks at each photo's unedited thumbnail, without the admin key, smart search, or machine learning.
   Start rotation scan and Stop rotation scan run it by hand, and no automatic scan runs it.
-  It looks first at the photos already queued, then at the rest of your unedited photos in a fixed random order.
-  A turn it is confident of joins the queue.
+  It looks first at the photos already queued, then at the rest of your photos in a fixed random order.
+  A turn it is confident of joins the queue, unless the photo is edited, fixed, or dismissed.
   Where it disagrees with a card's proposed turn, the card marks its turn as "Model says".
-  It pauses while 300 of its proposals wait for an answer, so answer some and start it again.
-  Run the CLIP scan before you answer, so that both opinions are stored with your answers.
+  It pauses while 300 of its proposals wait for an answer.
+  Start the rotation scan, run the CLIP scan when it pauses or ends, and only then answer, so that both opinions are stored.
+  Accepting a turn counts as an answer, so start the rotation scan again once you have answered some.
   On an arm64 processor it takes about 112 ms to decode and judge a photo on one thread.
   That is about 3.1 hours for 100,000 photos, not counting the time to read them.
 - **Imported proposals.**

@@ -1457,8 +1457,8 @@ class Suspect:
 class Proposal:
     """What a source would add for one asset: its source, and an optional pair link, turn, and confidence.
 
-    `edits_fingerprint` is that of the asset's edits, read before the CLIP scan fetched the picture it judged.
-    Only that scan gives one, since its proposals are the only ones bulk accept takes.
+    `edits_fingerprint` is that of the asset's edits, as they were for the picture a picture detector judged.
+    The CLIP and rotation scans give one, and bulk accept takes only the CLIP scan's proposals.
     So an edit made after that read leaves the fingerprint behind rather than matching a turn it does not fit.
     `detector` names what proposed it, stored with the row, since retraining deletes a classifier.
     """
@@ -1479,7 +1479,7 @@ class Opinion:
     `detector` is its name, and `edits_fingerprint` that of the edits the photo had in the picture it judged.
     `detail` names what judged it, as a proposal's `detector` does.
     The CLIP scan adds the `stage` that did.
-    The rotation scan adds the photo's `position` in its order and whether the turn was `proposed`.
+    The rotation scan adds the photo's `position` in its order and whether the turn was `above_threshold`.
     """
 
     asset_id: str
@@ -2800,33 +2800,6 @@ def record_upright_opinions(user: UserState, opinions: Sequence[Opinion], fixed:
                 _store_opinion(conn, owner, opinion, stamp)
 
 
-def _record_look(
-    conn: sqlite3.Connection,
-    owner_id: str,
-    opinion: Opinion,
-    proposal: Proposal | None,
-    fixed: set[str],
-    mark: ChangeMark,
-    stamp: str,
-    *,
-    answered_stands: bool,
-) -> tuple[str | None, bool]:
-    """Add a detector's proposal to the queue, and say what it did and whether its look at the photo may be stored.
-
-    The first is added, updated, or kept, or None where there was no proposal.
-    A look at an asset with a change journaled since the mark is not stored, with or without a proposal.
-    One with a proposal is not stored either for an asset in `fixed`, or for a row no longer pending.
-    With `answered_stands`, neither is one without a proposal.
-    """
-    changed = _changed_since(conn, owner_id, mark)
-    blocked = fixed | changed
-    outcome = None if proposal is None else _add_one(conn, owner_id, proposal, blocked, stamp)
-    if proposal is None and not answered_stands:
-        return outcome, opinion.asset_id not in changed
-    row = _suspect(conn, owner_id, opinion.asset_id)
-    return outcome, opinion.asset_id not in blocked and (row is None or row.status == "pending")
-
-
 def record_clip_check(
     user: UserState,
     classifier_id: int,
@@ -2845,15 +2818,22 @@ def record_clip_check(
     """
     owner = user.owner_id
     stamp = now()
+    asset_id = opinion.asset_id
     with closing(open_state(user.config_dir)) as conn:
         _begin(conn)
         try:
-            outcome, judged = _record_look(conn, owner, opinion, proposal, fixed, mark, stamp, answered_stands=False)
+            outcome: str | None = None
+            changed = _changed_since(conn, owner, mark)
+            judged = asset_id not in changed
+            if proposal is not None:
+                outcome = _add_one(conn, owner, proposal, fixed | changed, stamp)
+                row = _suspect(conn, owner, asset_id)
+                judged = asset_id not in fixed | changed and row is not None and row.status == "pending"
             if judged:
                 conn.execute(
                     "INSERT OR REPLACE INTO clip_checks (asset_id, classifier_id, best_turn, confidence, checked_at) "
                     "SELECT ?, id, ?, ?, ? FROM clip_classifiers WHERE owner_id = ? AND id = ?",
-                    (opinion.asset_id, opinion.turn, opinion.confidence, stamp, owner, classifier_id),
+                    (asset_id, opinion.turn, opinion.confidence, stamp, owner, classifier_id),
                 )
                 _store_opinion(conn, owner, opinion, stamp)
             conn.execute("COMMIT")
@@ -2869,15 +2849,17 @@ def record_rotation_look(
     """Write the rotation model's opinion and proposal of a photo in one transaction, and say what the proposal did.
 
     The answer is added, updated, or kept, or None where the photo had no proposal.
-    Neither is written for a photo that is dismissed, in `fixed`, or with a change journaled since the mark.
-    A pending row that already has a turn keeps it, and the opinion is written all the same.
+    The opinion is of the unedited picture, so no edit, fix, dismissal, or journaled change keeps it out.
+    A proposal changes no row that is dismissed, in `fixed`, or with a change journaled since the mark.
+    A pending row that already has a turn keeps it.
     """
     owner = user.owner_id
     stamp = now()
     with _writing(user.config_dir) as conn:
-        outcome, judged = _record_look(conn, owner, opinion, proposal, fixed, mark, stamp, answered_stands=True)
-        if judged:
-            _store_opinion(conn, owner, opinion, stamp)
+        outcome = None
+        if proposal is not None:
+            outcome = _add_one(conn, owner, proposal, fixed | _changed_since(conn, owner, mark), stamp)
+        _store_opinion(conn, owner, opinion, stamp)
     return outcome
 
 
@@ -2891,6 +2873,21 @@ def judged_ids(user: UserState, detector: str, revision: str) -> set[str]:
             (owner, detector, revision),
         ).fetchall()
     return {str(row[0]) for row in rows}
+
+
+def detector_opinions(user: UserState, detectors: Collection[str]) -> list[tuple[str, Opinion]]:
+    """Every stored opinion of the named detectors, each with its asset, by asset and then detector."""
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
+        rows = conn.execute(
+            "SELECT asset_id, detector, turn, confidence, edits_fingerprint, detector_json FROM turn_opinions "
+            "WHERE owner_id = ? AND detector IN (SELECT value FROM json_each(?)) ORDER BY asset_id, detector",
+            (owner, json.dumps(sorted(detectors))),
+        ).fetchall()
+    return [
+        (str(row[0]), Opinion(str(row[0]), str(row[1]), int(row[2]), row[3], str(row[4]), json.loads(row[5])))
+        for row in rows
+    ]
 
 
 @dataclass(frozen=True)

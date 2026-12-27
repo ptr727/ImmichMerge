@@ -1117,6 +1117,18 @@ class ExportRotationMark(TypedDict):
 
     revision: str
     position: float
+    judged: int
+    above_threshold: int
+
+
+class ExportOpinion(TypedDict):
+    """What one picture detector last said of a photo the export names. `detector` names it."""
+
+    asset_id: str
+    turn: Literal[0, 90, 180, 270]
+    confidence: float | None
+    edits_fingerprint: str
+    detector: dict[str, Any]
 
 
 class Export(TypedDict):
@@ -1136,6 +1148,7 @@ class Export(TypedDict):
     dismissed_turns: list[ExportDismissedTurn]
     accepted_turns: list[ExportAcceptedTurn]
     duplicates: list[ExportDuplicate]
+    opinions: list[ExportOpinion]
     rotation_mark: ExportRotationMark | None
     decisions: list[Decision]
 

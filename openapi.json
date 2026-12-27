@@ -1493,6 +1493,13 @@
                         "title": "Not Same",
                         "type": "array"
                     },
+                    "opinions": {
+                        "items": {
+                            "$ref": "#/components/schemas/ExportOpinion"
+                        },
+                        "title": "Opinions",
+                        "type": "array"
+                    },
                     "people": {
                         "items": {
                             "$ref": "#/components/schemas/ExportPerson"
@@ -1530,6 +1537,7 @@
                     "dismissed_turns",
                     "accepted_turns",
                     "duplicates",
+                    "opinions",
                     "rotation_mark",
                     "decisions"
                 ],
@@ -1710,6 +1718,54 @@
                 "title": "ExportFace",
                 "type": "object"
             },
+            "ExportOpinion": {
+                "description": "What one picture detector last said of a photo the export names. `detector` names it.",
+                "properties": {
+                    "asset_id": {
+                        "title": "Asset Id",
+                        "type": "string"
+                    },
+                    "confidence": {
+                        "anyOf": [
+                            {
+                                "type": "number"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Confidence"
+                    },
+                    "detector": {
+                        "additionalProperties": true,
+                        "title": "Detector",
+                        "type": "object"
+                    },
+                    "edits_fingerprint": {
+                        "title": "Edits Fingerprint",
+                        "type": "string"
+                    },
+                    "turn": {
+                        "enum": [
+                            0,
+                            90,
+                            180,
+                            270
+                        ],
+                        "title": "Turn",
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "asset_id",
+                    "turn",
+                    "confidence",
+                    "edits_fingerprint",
+                    "detector"
+                ],
+                "title": "ExportOpinion",
+                "type": "object"
+            },
             "ExportPerson": {
                 "description": "A person as Immich holds it now, and whether the user put faces on it with a merge or a face move.",
                 "properties": {
@@ -1819,6 +1875,14 @@
             "ExportRotationMark": {
                 "description": "How far the rotation scan has got in its order of the library, under one revision of the model.",
                 "properties": {
+                    "above_threshold": {
+                        "title": "Above Threshold",
+                        "type": "integer"
+                    },
+                    "judged": {
+                        "title": "Judged",
+                        "type": "integer"
+                    },
                     "position": {
                         "title": "Position",
                         "type": "number"
@@ -1830,7 +1894,9 @@
                 },
                 "required": [
                     "revision",
-                    "position"
+                    "position",
+                    "judged",
+                    "above_threshold"
                 ],
                 "title": "ExportRotationMark",
                 "type": "object"

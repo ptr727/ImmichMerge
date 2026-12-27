@@ -1,13 +1,12 @@
 """The rotation model's scan (ARCHITECTURE.md section 14, Rotation Model).
 
 It runs in the background by the lifecycle of `background_scan`, beside a CLIP scan where one runs.
-It looks once at each photo's stored thumbnail, and writes nothing to Immich.
+It looks once at each photo's unedited thumbnail, and writes nothing to Immich.
 Each judged photo's opinion, and its proposal where there is one, land in one `state.db` transaction.
 """
 
 import contextlib
 import hashlib
-import itertools
 import os
 import threading
 from collections.abc import Callable, Sequence
@@ -150,46 +149,60 @@ class RotationScan(BackgroundScan[_Plan, Progress]):
         plan.images.close()
 
     def _scan(self, plan: _Plan) -> None:
-        """Judge the queued photos, then the rest by rising position, until the pause or the end."""
+        """Judge the queued photos, then the rest by rising position, until the pause or the end.
+
+        The mark covers every position below it, so queued photos the first phase left join the rest by theirs.
+        """
         assert self._queue is not None
         self._checkpoint(plan)
         queue = self._queue.bound(plan.user)
-        unedited = queue.unedited_images()
+        images = queue.image_ids()
         judged = state.judged_ids(plan.user, SOURCE, rotation_model.REVISION)
+        wanted = sorted((each for each in images if each not in judged), key=position)
         rows = {row.asset_id: row.status for row in state.suspects(plan.user)}
-        wanted = [each for each in unedited if each not in judged and rows.get(each) != "dismissed"]
-        wanted.sort(key=position)
-        queued = [each for each in wanted if each in rows]
-        rest = [each for each in wanted if each not in rows]
+        pending = [each for each in wanted if rows.get(each) == "pending"]
+        fixed = queue.fixed_among(pending)
+        queued = [each for each in pending if each not in fixed]
+        rest = [each for each in wanted if each not in set(queued)]
         stored = state.rotation_mark(plan.user)
         self._passed = 0.0 if stored is None or stored.revision != rotation_model.REVISION else stored.position
         self._streak = 0
         self._set(total=len(wanted))
-        self._pass(plan, queue, queued, in_order=False)
-        self._pass(plan, queue, rest, in_order=True)
+        unread = self._pass(plan, queue, queued, in_order=False)
+        self._streak = 0
+        self._pass(plan, queue, sorted([*rest, *unread], key=position), in_order=True)
 
-    def _pass(self, plan: _Plan, queue: Orientation, asset_ids: Sequence[str], *, in_order: bool) -> None:
-        """Judge one phase's photos. `in_order` is the phase the mark and the pause are of.
+    def _pass(self, plan: _Plan, queue: Orientation, asset_ids: Sequence[str], *, in_order: bool) -> Sequence[str]:
+        """Judge one phase's photos, and give back those it left. `in_order` is the phase of the mark and the pause.
 
+        Ten skips in a row end the scan in that phase, and only end the phase of the queued photos.
         A skip holds the mark until a later photo is judged, so the failures that end a scan stay ahead of it.
         A phase that runs out has judged all it could, so the mark then passes the photos it skipped last.
         """
         phase: Literal["queued", "library"] = "library" if in_order else "queued"
         if asset_ids:
             self._set(phase=phase)
-        for batch in itertools.batched(asset_ids, BATCH, strict=False):
+        for start in range(0, len(asset_ids), BATCH):
             self._checkpoint(plan)
+            batch = asset_ids[start : start + BATCH]
             mark = state.change_mark(plan.user)
-            open_ids, fixed = queue.unedited(batch)
-            for asset_id in batch:
+            admitted, proposable, fixed = queue.proposable(batch)
+            for index, asset_id in enumerate(batch, start):
                 self._checkpoint(plan)
                 if in_order:
                     self._pause(queue)
-                if asset_id in open_ids:
-                    judged = self._judge(plan, asset_id, fixed, mark)
+                if asset_id in admitted:
+                    judged = self._judge(plan, asset_id, asset_id in proposable, fixed, mark)
                     self._add(done=1)
                     if not judged:
-                        continue
+                        if self._streak < SKIP_RUN_LIMIT:
+                            continue
+                        if not in_order:
+                            return asset_ids[index + 1 :]
+                        raise EndedError(
+                            FAILED,
+                            f"{SKIP_RUN_LIMIT} photos in a row were skipped, so Immich looks to be failing",
+                        )
                     self._streak = 0
                 else:
                     self._add(done=1)
@@ -197,6 +210,7 @@ class RotationScan(BackgroundScan[_Plan, Progress]):
                     state.advance_rotation_mark(plan.user, rotation_model.REVISION, position(asset_id))
         if in_order and asset_ids:
             state.advance_rotation_mark(plan.user, rotation_model.REVISION, position(asset_ids[-1]))
+        return ()
 
     def _pause(self, queue: Orientation) -> None:
         """End the scan while the limit of its proposals waits for an answer.
@@ -209,17 +223,18 @@ class RotationScan(BackgroundScan[_Plan, Progress]):
         if waiting >= LIMIT:
             raise EndedError(
                 FINISHED,
-                f"{waiting} of its proposals wait for an answer. Answer some, and start it again to continue.",
+                f"{waiting} of its proposals wait for an answer. Run the CLIP scan before you answer them, "
+                "so that both opinions are stored. Then answer some, and start this scan again to continue.",
             )
 
-    def _judge(self, plan: _Plan, asset_id: str, fixed: set[str], mark: state.ChangeMark) -> bool:
+    def _judge(self, plan: _Plan, asset_id: str, proposable: bool, fixed: set[str], mark: state.ChangeMark) -> bool:
         """Judge one photo and store what the model says, or count it skipped and return False.
 
         A skip behind the mark is a retry of a photo an earlier scan already passed.
         It does not count toward the run of skips that ends the scan, so those cannot end every later one.
         """
         try:
-            content = plan.images.asset_image(asset_id, "thumbnail", edited=True).content
+            content = plan.images.asset_image(asset_id, "thumbnail", edited=False).content
             judgment = plan.model.judge(content)
         except ImmichError as error:
             if error.status is None:
@@ -234,10 +249,10 @@ class RotationScan(BackgroundScan[_Plan, Progress]):
         place = position(asset_id)
         unedited = edits_fingerprint([])
         detector = rotation_model.detector()
-        proposed = rotation_model.is_proposal(judgment)
+        above = rotation_model.is_proposal(judgment)
         proposal = (
             Proposal(asset_id, SOURCE, None, judgment.turn, judgment.confidence, unedited, detector)
-            if proposed
+            if above and proposable
             else None
         )
         opinion = state.Opinion(
@@ -246,7 +261,7 @@ class RotationScan(BackgroundScan[_Plan, Progress]):
             judgment.turn,
             judgment.confidence,
             unedited,
-            {**detector, "position": place, "proposed": proposed},
+            {**detector, "position": place, "above_threshold": above},
         )
         outcome = state.record_rotation_look(plan.user, opinion, proposal, fixed, mark)
         if outcome is not None:
@@ -255,11 +270,5 @@ class RotationScan(BackgroundScan[_Plan, Progress]):
 
     def _skip(self, asset_id: str) -> None:
         self._add(unscored=1)
-        if position(asset_id) <= self._passed:
-            return
-        self._streak += 1
-        if self._streak >= SKIP_RUN_LIMIT:
-            raise EndedError(
-                FAILED,
-                f"{SKIP_RUN_LIMIT} photos in a row were skipped, so Immich looks to be failing",
-            )
+        if position(asset_id) > self._passed:
+            self._streak += 1

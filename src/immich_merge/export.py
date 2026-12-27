@@ -12,10 +12,13 @@ from immich_merge.media import plan_crop
 from immich_merge.orientation import SuspectReads
 from immich_merge.state import (
     MERGE_KIND,
+    Opinion,
+    RotationMark,
     UserState,
     accepted_turns,
     all_confirmations,
     all_dismissals,
+    detector_opinions,
     duplicate_answers,
     list_decisions,
     now,
@@ -38,6 +41,7 @@ def export_json(user: UserState, workbench: Workbench, reads: SuspectReads) -> s
     accepted = accepted_turns(user)
     duplicates = duplicate_answers(user)
     mark = rotation_mark(user)
+    opinions = detector_opinions(user, ("clip", "rotation"))
     decisions, _ = list_decisions(user, 0, -1)
 
     person_ids: set[str] = set()
@@ -130,10 +134,34 @@ def export_json(user: UserState, workbench: Workbench, reads: SuspectReads) -> s
         "duplicates": [
             {"first": each.pair.first, "second": each.pair.second, "answer": each.answer} for each in duplicates
         ],
-        "rotation_mark": None if mark is None else asdict(mark),
+        "opinions": [
+            {
+                "asset_id": asset_id,
+                "turn": opinion.turn,
+                "confidence": opinion.confidence,
+                "edits_fingerprint": opinion.edits_fingerprint,
+                "detector": opinion.detail,
+            }
+            for asset_id, opinion in opinions
+            if asset_id in asset_ids
+        ],
+        "rotation_mark": None if mark is None else _rotation_mark(mark, opinions),
         "decisions": decisions,
     }
     return json.dumps(document, default=_face_json, separators=(",", ":"))
+
+
+def _rotation_mark(mark: RotationMark, opinions: list[tuple[str, Opinion]]) -> dict[str, Any]:
+    """The mark, with the count of photos judged at or below it and of those above the threshold."""
+    judged = [
+        opinion
+        for _, opinion in opinions
+        if opinion.detector == "rotation"
+        and opinion.detail.get("revision") == mark.revision
+        and opinion.detail["position"] <= mark.position
+    ]
+    above = sum(bool(opinion.detail["above_threshold"]) for opinion in judged)
+    return {**asdict(mark), "judged": len(judged), "above_threshold": above}
 
 
 def _assembled(decisions: list[dict[str, Any]], faces: list[ExportFace]) -> set[str]:

@@ -478,7 +478,48 @@ def test_a_merge_that_immich_refused_does_not_make_its_target_assembled(library:
     assert by_id(document["people"], "person_id")[anchor]["assembled"] is False
 
 
-def test_the_rotation_scans_mark_is_exported(library: Library) -> None:
+def look(user: UserState, asset: str, position: float, above: bool, revision: str = "a-revision") -> None:
+    detail = {"name": "rotation", "revision": revision, "position": position, "above_threshold": above}
+    opinion = state.Opinion(asset, "rotation", 90, 0.9, "print", detail)
+    state.record_rotation_look(user, opinion, None, set(), NO_MARK)
+
+
+def test_the_rotation_scans_mark_is_exported_with_what_it_judged_at_or_below_it(library: Library) -> None:
     assert library.client.get("/api/export").json()["rotation_mark"] is None
+    for n, (position, above) in enumerate([(0.1, True), (0.25, False), (0.26, True)]):
+        look(library.user, asset_id(n), position, above)
+    look(library.user, asset_id(3), 0.1, True, "an-older-revision")
     state.advance_rotation_mark(library.user, "a-revision", 0.25)
-    assert library.client.get("/api/export").json()["rotation_mark"] == {"revision": "a-revision", "position": 0.25}
+    assert library.client.get("/api/export").json()["rotation_mark"] == {
+        "revision": "a-revision",
+        "position": 0.25,
+        "judged": 2,
+        "above_threshold": 1,
+    }
+
+
+def test_the_opinions_of_both_detectors_are_exported_for_the_photos_it_names(library: Library) -> None:
+    named, unnamed = library.asset_of[library.faces_of[library.named[0]][0]], asset_id(1)
+    look(library.user, named, 0.5, True)
+    look(library.user, unnamed, 0.6, True)
+    upright = state.Opinion(named, "clip", 0, None, "print", {"name": "clip", "stage": 1})
+    state.record_upright_opinions(library.user, [upright], set(), NO_MARK)
+    queue(library.user, named)
+    state.record_upright_opinions(library.user, [upright], set(), NO_MARK)
+    exported = library.client.get("/api/export").json()["opinions"]
+    assert exported == [
+        {
+            "asset_id": named,
+            "turn": 0,
+            "confidence": None,
+            "edits_fingerprint": "print",
+            "detector": {"name": "clip", "stage": 1},
+        },
+        {
+            "asset_id": named,
+            "turn": 90,
+            "confidence": 0.9,
+            "edits_fingerprint": "print",
+            "detector": {"name": "rotation", "revision": "a-revision", "position": 0.5, "above_threshold": True},
+        },
+    ]

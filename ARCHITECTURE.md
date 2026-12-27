@@ -650,9 +650,13 @@ It holds the names of people beside where their faces are, so it is private.
 | `dismissed_turns` | `{asset_id, answer, proposed_turn, edits_fingerprint}` for every dismissed suspect. The last three come from the photo's last `dismiss` record, and each is null where that record lacks it |
 | `accepted_turns` | `{asset_id, turn, edits_fingerprint}` for every accepted turn not yet applied |
 | `duplicates` | `{first, second, answer}` for every answered pair |
+| `opinions` | `{asset_id, turn, confidence, edits_fingerprint, detector}` for each stored opinion of the CLIP detector and the rotation model on a photo the file names (Opinions, section 14) |
 | `decisions` | Every row that `GET /api/decisions` answers, over all its pages |
 
-`rotation_mark` is `{revision, position}`, how far the rotation scan has got (section 14, Rotation Model).
+`opinions` is here since an opinion can be stored after the answer on its photo, where the decision record cannot hold it.
+A scoring joins the opinions against the empty edit list to the answers whose photo had no edits when it was shown.
+`rotation_mark` is `{revision, position, judged, above_threshold}` (section 14, Rotation Model).
+`judged` counts the photos the model judged at or below that position, and `above_threshold` those of them above the threshold.
 It is null before that scan has judged a photo of the rest.
 
 The lists but `decisions` are the current state, and `decisions` is the record.
@@ -3720,7 +3724,8 @@ The CLIP detector is named `clip`, and the rotation model `rotation`.
   A stored embedding older than the photo's current look can still give a wrong "upright" to a photo that classifier has not checked.
   It can replace an earlier classifier's opinion, and the stored `stage` tells it apart.
 - The rotation scan writes one for every photo it judges, upright and below the threshold included (Rotation Model below).
-  A turn it did not propose is listed on no card, so it counts there as no other turn, and a decision still records it.
+  A turn below the threshold is listed on no card, so it counts there as no other turn.
+  A decision records the opinion where it was stored by the time of the answer.
 - A retrain deletes the old classifier's checks and leaves its opinions, each naming that classifier, until the photo is judged again.
 - The migration that added the table took in each owner's newest check of each photo, as judged against no edits.
   Its `detector` lacks the stage 1 threshold.
@@ -3992,36 +3997,51 @@ It needs neither the admin key, the machine-learning service, nor smart search.
 Bulk accept does not take its turns.
 
 - **What it judges.**
-  Every photo of the owner that the tab may queue, that has no edit, and that has no opinion of the model's revision.
-  A photo that is dismissed or has a fix is left out.
-  A `pending` row with a turn from another source is judged too, and keeps its turn.
-  It looks once at the stored thumbnail.
+  Every photo of the owner that the tab may queue and that has no opinion of the model's revision.
+  A dismissed, fixed, or edited photo is judged too, and so is a `pending` row with a turn from another source.
+  It looks once at the unedited thumbnail (`edited=false`), which Immich keeps beside the edited one.
 - **What it stores.**
-  A turn above the threshold joins the queue with source `rotation`, by the source rules above.
-  Every judged photo gets an opinion, whose `detector` also holds the photo's `position` and whether the turn was `proposed`.
-  Both are written in one transaction.
-  Neither is written for a photo dismissed, fixed, or with a change journaled since the mark the scan takes for each batch of 100.
+  Every judged photo gets an opinion, against the fingerprint of an empty edit list.
+  The opinion's `detector` also holds the photo's `position` and `above_threshold`, whether the confidence was above the threshold.
+  It describes the unedited picture, so no edit, fix, dismissal, or journaled change keeps it out.
+  A card lists it only while the photo has no edit.
+  A turn above the threshold also joins the queue with source `rotation`, by the source rules above.
+  No photo that is dismissed, fixed, edited, or changed since the mark gets a proposal, and a row with a turn keeps it.
+  The scan takes that mark for each batch of 100.
+  The opinion and the proposal are written in one transaction.
 - **Order.**
   A photo's position is the first 8 bytes of the SHA-256 of its id, read as a fraction from 0 to 1.
-  The photos with a queue row come first, and then the rest by rising position.
-  So the photos judged up to any position are a random sample of the library, however early the scan ends.
-  A queued photo belongs to that sample where its position is below the mark, whichever detector queued it.
-  That lets the two detectors be compared on photos both had the same chance at.
+  The photos with a `pending` row and no fix come first, and then the rest by rising position.
+  A queued photo the first phase left takes its place in the rest by its position.
+- **The sample.**
+  It is the admitted images whose position is at or below the mark, less those that could not be read.
+  A position comes from the id alone, so the sample is random, however early the scan ends.
+  CLIP does not look at all of it.
+  It never looks at a photo with no `smart_search` row, and it confirms at most 500 candidates a scan.
+  It stores an upright opinion only for a queued photo.
+  So a photo the model alone queued can have no CLIP opinion.
+  That says CLIP did not look, not that it found the photo upright.
+  A CLIP scan run after this one and before the answers looks at the queued photos, within those limits.
 - **The mark.**
   `rotation_marks` holds, for each owner and model revision, the highest position up to which the scan judged all it could of the rest.
   It never moves down, and another revision replaces it.
   It says nothing about a photo added to the library since the scan passed its position, so a comparison also needs the photo's opinion.
 - **Pause.**
   The scan ends `finished` once 300 of its proposals wait for an answer, checked before each photo of the rest.
-  A proposal waits while its row is `pending` with a turn and the tab shows it as `pending`.
+  A proposal waits while its row is `pending` with a turn, the tab shows it as `pending`, and no turn is accepted on it.
+  An accepted turn counts while the photo has the edits it was accepted against, applied or not.
+  The message names the CLIP scan, to be run before the answers.
   Starting it again while 300 wait judges the queued photos and ends the same way.
 - **One photo failing.**
   A thumbnail that answers 4xx or 5xx, or cannot be decoded, skips the photo and counts it as `unscored`.
   A skipped photo has no opinion, so a later scan tries it again.
-  Ten skipped in a row end the scan as failed, and a connection failure or a timeout ends it at once.
+  Ten skipped in a row among the queued photos end that phase, and the rest starts with a fresh count.
+  Ten skipped in a row in the rest end the scan as failed.
+  A connection failure or a timeout ends it at once.
   The mark passes a skipped photo only once a later photo is judged, or the rest runs out.
   A skip at or below the mark the scan started with is a retry, and does not count toward the ten.
-  So photos that can never be read do not end every later scan.
+  So skipped photos the mark has passed do not end a later scan.
+  Ten unreadable photos in a row above the mark, in the rest, still end each scan at the same place.
 
 ### Review
 

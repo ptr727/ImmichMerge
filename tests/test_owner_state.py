@@ -200,6 +200,7 @@ CALLS: dict[str, list[Call]] = {
     ],
     "drop_stale_duplicate_pairs": [lambda u, w: state.drop_stale_duplicate_pairs(u, "engine-b")],
     "drop_turns": [lambda u, w: state.drop_turns(u, w.turns)],
+    "detector_opinions": [lambda u, w: state.detector_opinions(u, ["clip", "rotation"])],
     "duplicate_answers": [lambda u, w: state.duplicate_answers(u)],
     "duplicate_pairs": [lambda u, w: state.duplicate_pairs(u, ENGINE)],
     "finish_merge": [lambda u, w: quiet(state.finish_merge(u, w.open_run, "completed", {}))],
