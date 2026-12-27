@@ -140,6 +140,7 @@ def seed(user: UserState, tag: str = "b") -> World:
     state.store_duplicate_pair(user, pair)
     state.answer_duplicate_pair(user, ASSET_1, ASSET_2, "same")
     state.take_duplicate_seed(user)
+    state.advance_rotation_mark(user, "revision", 0.25)
     return World(merge, move, open_run, change, ready, request, classifier, turn, state.accepted_turns(user), pair)
 
 
@@ -154,6 +155,10 @@ def _decision(candidate: str) -> state.Decision:
 
 def _opinion(asset_id: str, turn: int) -> state.Opinion:
     return state.Opinion(asset_id, "clip", turn, None, "print", {"name": "clip"})
+
+
+def _rotation_opinion(asset_id: str, turn: int) -> state.Opinion:
+    return state.Opinion(asset_id, "rotation", turn, None, "print", {"name": "rotation", "revision": "revision"})
 
 
 def quiet(_result: object) -> None:
@@ -240,6 +245,15 @@ CALLS: dict[str, list[Call]] = {
             u, w.classifier, _opinion(ASSET_4, 90), Proposal(ASSET_4, "clip", None, 90, 0.9), set(), NO_MARK
         ),
     ],
+    "advance_rotation_mark": [lambda u, w: state.advance_rotation_mark(u, "revision", 0.5)],
+    "judged_ids": [lambda u, w: state.judged_ids(u, "rotation", "revision")],
+    "record_rotation_look": [
+        lambda u, w: state.record_rotation_look(u, _rotation_opinion(ASSET_4, 0), None, set(), NO_MARK),
+        lambda u, w: state.record_rotation_look(
+            u, _rotation_opinion(ASSET_4, 90), Proposal(ASSET_4, "rotation", None, 90, 0.9), set(), NO_MARK
+        ),
+    ],
+    "rotation_mark": [lambda u, w: state.rotation_mark(u)],
     "record_upright_opinions": [
         lambda u, w: state.record_upright_opinions(u, [_opinion(ASSET_1, 0), _opinion(ASSET_2, 0)], set(), NO_MARK)
     ],
@@ -482,6 +496,7 @@ def down() -> str:
 
 
 def test_an_old_database_is_served_while_immich_is_down_and_claimed_at_the_first_lookup(tmp_path: Path) -> None:
+    """Every owned table holds a claimed row, but the rotation mark's, which nothing in a version 14 file makes."""
     version_fourteen(tmp_path)
     answers = [down, lambda: OWNER_A]
     owner = KeyOwner(tmp_path, KEY, lambda: answers.pop(0)())
@@ -494,7 +509,7 @@ def test_an_old_database_is_served_while_immich_is_down_and_claimed_at_the_first
     assert (user.owner_id, held.owner_id) == (OWNER_A, OWNER_A)
     assert state.confirmed_faces(held, "p") == {"f"}
     claimed = dump(tmp_path, OWNER_A)
-    assert [table for table, rows in claimed.items() if not rows] == []
+    assert [table for table, rows in claimed.items() if not rows] == ["rotation_marks"]
     assert not any(dump(tmp_path, UNCLAIMED).values())
     with closing(open_state(tmp_path)) as conn:
         stored = conn.execute("SELECT key_sha256, owner_id FROM key_owners").fetchall()

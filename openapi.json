@@ -1506,6 +1506,16 @@
                         },
                         "title": "Photos",
                         "type": "array"
+                    },
+                    "rotation_mark": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/ExportRotationMark"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
                     }
                 },
                 "required": [
@@ -1520,6 +1530,7 @@
                     "dismissed_turns",
                     "accepted_turns",
                     "duplicates",
+                    "rotation_mark",
                     "decisions"
                 ],
                 "title": "Export",
@@ -1803,6 +1814,25 @@
                     "edits"
                 ],
                 "title": "ExportPhoto",
+                "type": "object"
+            },
+            "ExportRotationMark": {
+                "description": "How far the rotation scan has got in its order of the library, under one revision of the model.",
+                "properties": {
+                    "position": {
+                        "title": "Position",
+                        "type": "number"
+                    },
+                    "revision": {
+                        "title": "Revision",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "revision",
+                    "position"
+                ],
+                "title": "ExportRotationMark",
                 "type": "object"
             },
             "FaceCrop": {
@@ -4658,6 +4688,118 @@
                 "title": "ReturnedCount",
                 "type": "object"
             },
+            "RotationAnswer": {
+                "description": "The progress of a rotation model scan, and how many of its proposals wait for an answer.",
+                "properties": {
+                    "added": {
+                        "title": "Added",
+                        "type": "integer"
+                    },
+                    "done": {
+                        "title": "Done",
+                        "type": "integer"
+                    },
+                    "error": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Error"
+                    },
+                    "kept": {
+                        "title": "Kept",
+                        "type": "integer"
+                    },
+                    "limit": {
+                        "title": "Limit",
+                        "type": "integer"
+                    },
+                    "phase": {
+                        "anyOf": [
+                            {
+                                "enum": [
+                                    "queued",
+                                    "library"
+                                ],
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Phase"
+                    },
+                    "run": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Run"
+                    },
+                    "state": {
+                        "$ref": "#/components/schemas/ClipState"
+                    },
+                    "total": {
+                        "title": "Total",
+                        "type": "integer"
+                    },
+                    "unavailable": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Unavailable"
+                    },
+                    "unscored": {
+                        "title": "Unscored",
+                        "type": "integer"
+                    },
+                    "updated": {
+                        "title": "Updated",
+                        "type": "integer"
+                    },
+                    "waiting": {
+                        "anyOf": [
+                            {
+                                "type": "integer"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Waiting"
+                    }
+                },
+                "required": [
+                    "run",
+                    "state",
+                    "phase",
+                    "done",
+                    "total",
+                    "added",
+                    "updated",
+                    "kept",
+                    "unscored",
+                    "error",
+                    "waiting",
+                    "limit",
+                    "unavailable"
+                ],
+                "title": "RotationAnswer",
+                "type": "object"
+            },
             "Run": {
                 "discriminator": {
                     "mapping": {
@@ -5389,6 +5531,7 @@
                         "enum": [
                             "duplicates",
                             "clip",
+                            "rotation",
                             "import",
                             "search",
                             "flag"
@@ -5458,6 +5601,7 @@
                             "enum": [
                                 "duplicates",
                                 "clip",
+                                "rotation",
                                 "import",
                                 "search",
                                 "flag"
@@ -6145,7 +6289,7 @@
     },
     "info": {
         "title": "ImmichMerge",
-        "version": "13"
+        "version": "14"
     },
     "openapi": "3.1.0",
     "paths": {
@@ -8217,6 +8361,148 @@
                 "summary": "Restore"
             }
         },
+        "/api/orientation/rotation": {
+            "get": {
+                "operationId": "get_rotation_api_orientation_rotation_get",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/RotationAnswer"
+                                }
+                            }
+                        },
+                        "description": "Successful Response"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Unavailable"
+                                }
+                            }
+                        },
+                        "description": "Service Unavailable"
+                    }
+                },
+                "summary": "Get Rotation"
+            },
+            "post": {
+                "operationId": "start_rotation_api_orientation_rotation_post",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/EmptyBody"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "202": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/RotationAnswer"
+                                }
+                            }
+                        },
+                        "description": "Successful Response"
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        },
+                        "description": "Conflict"
+                    },
+                    "422": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InvalidRequest"
+                                }
+                            }
+                        },
+                        "description": "Unprocessable Content"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Unavailable"
+                                }
+                            }
+                        },
+                        "description": "Service Unavailable"
+                    }
+                },
+                "summary": "Start Rotation"
+            }
+        },
+        "/api/orientation/rotation/stop": {
+            "post": {
+                "operationId": "stop_rotation_api_orientation_rotation_stop_post",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/EmptyBody"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/RotationAnswer"
+                                }
+                            }
+                        },
+                        "description": "Successful Response"
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        },
+                        "description": "Conflict"
+                    },
+                    "422": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InvalidRequest"
+                                }
+                            }
+                        },
+                        "description": "Unprocessable Content"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Unavailable"
+                                }
+                            }
+                        },
+                        "description": "Service Unavailable"
+                    }
+                },
+                "summary": "Stop Rotation"
+            }
+        },
         "/api/orientation/scan": {
             "post": {
                 "operationId": "scan_api_orientation_scan_post",
@@ -8423,6 +8709,7 @@
                                     "enum": [
                                         "duplicates",
                                         "clip",
+                                        "rotation",
                                         "import",
                                         "search",
                                         "flag"

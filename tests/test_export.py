@@ -476,3 +476,9 @@ def test_a_merge_that_immich_refused_does_not_make_its_target_assembled(library:
 
     assert [each["action"] for each in document["decisions"]] == ["merge", "ended"]
     assert by_id(document["people"], "person_id")[anchor]["assembled"] is False
+
+
+def test_the_rotation_scans_mark_is_exported(library: Library) -> None:
+    assert library.client.get("/api/export").json()["rotation_mark"] is None
+    state.advance_rotation_mark(library.user, "a-revision", 0.25)
+    assert library.client.get("/api/export").json()["rotation_mark"] == {"revision": "a-revision", "position": 0.25}

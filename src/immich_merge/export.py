@@ -4,6 +4,7 @@ The stored answers are read before the decision record, and each is written with
 """
 
 import json
+from dataclasses import asdict
 from typing import Any
 
 from immich_merge import get_version
@@ -18,6 +19,7 @@ from immich_merge.state import (
     duplicate_answers,
     list_decisions,
     now,
+    rotation_mark,
     suspects,
 )
 from immich_merge.workbench import ExportFace, Workbench
@@ -35,6 +37,7 @@ def export_json(user: UserState, workbench: Workbench, reads: SuspectReads) -> s
     dismissed = [row.asset_id for row in suspects(user) if row.status == "dismissed"]
     accepted = accepted_turns(user)
     duplicates = duplicate_answers(user)
+    mark = rotation_mark(user)
     decisions, _ = list_decisions(user, 0, -1)
 
     person_ids: set[str] = set()
@@ -127,6 +130,7 @@ def export_json(user: UserState, workbench: Workbench, reads: SuspectReads) -> s
         "duplicates": [
             {"first": each.pair.first, "second": each.pair.second, "answer": each.answer} for each in duplicates
         ],
+        "rotation_mark": None if mark is None else asdict(mark),
         "decisions": decisions,
     }
     return json.dumps(document, default=_face_json, separators=(",", ":"))

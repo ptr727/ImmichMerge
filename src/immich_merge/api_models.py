@@ -18,7 +18,7 @@ from immich_merge.orientation import Source, Status
 from immich_merge.replay import Reason, Step, UnmatchedKind
 from immich_merge.workbench import State
 
-API_VERSION = 13
+API_VERSION = 14
 """The version of the supported API, raised by one whenever `openapi.json` changes in anything but its wording."""
 
 type Kind = Literal["person", "face"]
@@ -854,6 +854,24 @@ class ClipAnswer(TypedDict):
     model_check: ClipModelCheck | None
 
 
+class RotationAnswer(TypedDict):
+    """The progress of a rotation model scan, and how many of its proposals wait for an answer."""
+
+    run: str | None
+    state: ClipState
+    phase: Literal["queued", "library"] | None
+    done: int
+    total: int
+    added: int
+    updated: int
+    kept: int
+    unscored: int
+    error: str | None
+    waiting: int | None
+    limit: int
+    unavailable: str | None
+
+
 class Skipped(TypedDict):
     skipped: str
 
@@ -1094,6 +1112,13 @@ class ExportDuplicate(TypedDict):
     answer: Literal["same", "different", "skip"]
 
 
+class ExportRotationMark(TypedDict):
+    """How far the rotation scan has got in its order of the library, under one revision of the model."""
+
+    revision: str
+    position: float
+
+
 class Export(TypedDict):
     """One user's stored answers and decision record, with the photos, people, and faces they name.
 
@@ -1111,6 +1136,7 @@ class Export(TypedDict):
     dismissed_turns: list[ExportDismissedTurn]
     accepted_turns: list[ExportAcceptedTurn]
     duplicates: list[ExportDuplicate]
+    rotation_mark: ExportRotationMark | None
     decisions: list[Decision]
 
 
