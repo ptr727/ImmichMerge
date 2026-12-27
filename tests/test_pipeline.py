@@ -141,7 +141,9 @@ def test_a_missing_permission_fails_only_the_steps_that_use_it(tmp_path: Path) -
     document = read(make_client(tmp_path, make_stub(permissions)))
     assert failing(document) == {"permissions_detect"}
     assert "job.create" in checks(document)["permissions_detect"]["detail"]
-    assert steps(document)["setup"]["state"] == "attention"
+    assert checks(document)["permissions_detect"]["missing"] == ["job.create"]
+    assert steps(document)["setup"]["state"] == "ready"
+    assert steps(document)["setup"]["detail"] == "1 optional item is off."
     assert steps(document)["orientation"]["state"] == "attention"
     assert steps(document)["people"]["state"] == "ready"
 
@@ -453,13 +455,16 @@ def test_each_item_names_the_steps_that_cannot_work_without_it(tmp_path: Path) -
         ("person.merge", "permissions_merge", False),
     ],
 )
-def test_a_failed_item_no_step_requires_reads_optional(
+def test_a_failed_item_no_step_requires_is_counted_as_optional(
     tmp_path: Path, permission: str, key: str, optional: bool
 ) -> None:
     permissions = [name for name in EVERY_PERMISSION if name != permission]
-    item = checks(read(make_client(tmp_path, make_stub(permissions))))[key]
+    document = read(make_client(tmp_path, make_stub(permissions)))
+    item = checks(document)[key]
     assert item["state"] == "fail"
-    assert item["detail"].startswith("Optional: ") is optional
+    assert item["detail"].startswith("Not granted: ")
+    assert (not item["required_by"]) is optional
+    assert steps(document)["setup"]["state"] == ("ready" if optional else "attention")
 
 
 def test_the_people_with_no_name_are_counted_without_the_hidden_ones(tmp_path: Path) -> None:
@@ -479,3 +484,44 @@ def test_the_banner_read_leaves_the_orientation_count_out(tmp_path: Path) -> Non
     assert steps(read(client))["orientation"]["work"] == "0 queued photos to review"
     brief = client.get("/api/pipeline", params={"work": "false"}).json()
     assert steps(brief)["orientation"]["work"] is None
+
+
+def test_a_key_without_person_merge_names_it_and_links_its_fix(tmp_path: Path) -> None:
+    lacked = {"person.merge", "job.create", "face.update"}
+    permissions = [name for name in EVERY_PERMISSION if name not in lacked]
+    document = read(make_client(tmp_path, make_stub(permissions)))
+    setup = steps(document)["setup"]
+    assert setup["state"] == "attention"
+    assert setup["link"] == {"label": "Open Status for all setup items", "href": "#/status"}
+    assert setup["detail"] == "1 required item needs attention. 3 optional items are off."
+    merge = checks(document)["permissions_merge"]
+    assert merge["missing"] == ["person.merge"]
+    assert merge["fix"]["href"] == f"{EXTERNAL}/user-settings?isOpen=api-keys"
+    assert checks(document)["permissions_undo"]["missing"] == ["face.update"]
+
+
+def test_only_a_read_permission_check_names_what_is_missing(tmp_path: Path) -> None:
+    stub = make_stub(["user.read"])
+    stub.report_permissions = False
+    document = read(make_client(tmp_path, stub))
+    assert all(check["missing"] == [] for check in document["checks"])
+
+
+def test_without_an_external_url_each_failed_item_says_its_fix(tmp_path: Path) -> None:
+    stub = make_stub(["user.read", "asset.view"])
+    stub.config = copy.deepcopy(stub.config)
+    stub.config["machineLearning"]["enabled"] = False
+    database = DatabaseStatus(reachable=True, missing=["asset_face.personGroupId"])
+    found = checks(read(make_client(tmp_path, stub, database, immich_external_url=None)))
+    assert found["permissions_merge"]["detail"].endswith(f" {pipeline.EDIT_KEY_HINT}")
+    assert "under Administration, System Settings" in found["machine_learning"]["detail"]
+    assert "personGroupId. Check DATABASE_URL" in found["database"]["detail"]
+
+
+def test_a_missing_key_and_an_unreachable_immich_say_what_to_set(tmp_path: Path) -> None:
+    keyless = checks(read(make_client(tmp_path, make_stub(), api_key=None)))
+    assert "Set IMMICH_API_KEY or IMMICH_API_KEY_FILE." in keyless["api_key"]["detail"]
+    stub = make_stub()
+    stub.unreachable = True
+    unreachable = checks(read(make_client(tmp_path / "other", stub)))
+    assert unreachable["immich"]["detail"].endswith(". Check IMMICH_URL, and that Immich is running.")

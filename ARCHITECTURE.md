@@ -1916,7 +1916,8 @@ It starts no job, since every follow-up in the table above is a library-wide run
   Status lives at `#/status` and Settings at `#/settings`.
   The Orientation tab lives at `#/orientation` (section 14).
   A Settings page holds the Face Settings explorer (section 6) and the tool's own settings.
-  A Status page shows the Immich URL and version, key permissions and the derived modes, the schema check result, counts, and the tool version.
+  A Status page shows the setup items (section 16).
+  It also shows the Immich URL and version, key permissions and the derived modes, the schema check result, counts, and the tool version.
 - **Top bar:** the anchor's thumbnail, name, and face count with a "Change person" button, filter chips, and sort.
   It also holds the distance slider, live counts, and the primary merge button.
 - **Grid:** a virtualized contact sheet, grouped under distance-band headers.
@@ -4496,7 +4497,7 @@ The page starts no queue and writes nothing.
 
 | Step | State | Link |
 | --- | --- | --- |
-| 1. Check setup | Needs attention while any item fails | The Status page |
+| 1. Check setup | Needs attention while a required item fails | The Status page |
 | 2. Wait for Immich's jobs | Busy while a queue has work, unknown where the queues cannot be read | Immich's job queues page, none without `IMMICH_EXTERNAL_URL` |
 | 3. Analyze the library | Not built yet ([#330][issue-330]) | None |
 | 4. Fix orientation | Needs attention while a failed item is needed by it | The Orientation tab |
@@ -4511,12 +4512,19 @@ The route never loads or re-reads the store.
 
 Each item has a state of `pass`, `fail`, `unknown` (it could not be read), or `later` (only a step not built yet needs it).
 `needed_by` names the steps that use it, and `required_by` the steps among them whose page cannot do its job without it.
-A step needs attention while any failed item it uses is listed, required or not.
-A failed item that no step requires says `Optional:` before its detail.
+A failed item that some step requires is a required one, and any other failed item is optional.
+The setup step counts the two apart.
+The orientation and people steps need attention while any failed item they use is listed, required or not.
+The Status page's Setup card lists every item, and the setup step lists only the failed and unread ones.
+One component, `SetupList.tsx`, draws both from this document, and marks an optional item Optional rather than Fail.
+Each permission item names in `missing` the permissions the key lacks, and every other item's list is empty.
+The Status page's API key card counts those names and lists them, required ones first.
 A failed or unread item carries a fix link.
 A permission item links to the API keys page in Immich, or to the Status page without `IMMICH_EXTERNAL_URL`.
 A setting read as off links to Immich's machine learning settings, or to the Status page without that URL.
 An unread setting links to the Status page.
+The Status page leaves out a link to itself.
+So an item's detail says what to set or change where no link leads there.
 Its detail names the admin key only where that key is missing, or Immich refused it with 401 or 403.
 Otherwise it gives the read error, says Immich is not reachable, or says the config does not report the setting.
 Failing items are listed first.

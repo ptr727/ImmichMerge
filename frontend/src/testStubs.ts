@@ -63,7 +63,11 @@ export function serveFlag(asset: unknown, answer: { status: number; body: unknow
 }
 
 export function fetchAnswering(body: unknown) {
-  return vi.fn((url: string) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(url.startsWith("/api/merges") ? [] : body) }));
+  const answer = (url: string) => {
+    if (url.startsWith("/api/merges")) return [];
+    return url.startsWith("/api/pipeline") ? quietPipeline : body;
+  };
+  return vi.fn((url: string) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(answer(url)) }));
 }
 
 export const groupsStore: StoreStatus = {

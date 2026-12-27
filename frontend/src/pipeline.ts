@@ -6,6 +6,13 @@ export function sortedChecks(checks: readonly PipelineCheck[]): PipelineCheck[] 
   return [...checks].sort((a, b) => CHECK_ORDER[a.state] - CHECK_ORDER[b.state]);
 }
 
+/** The permissions the key lacks, those a page cannot work without first. */
+export function missingPermissions(checks: readonly PipelineCheck[]): string[] {
+  const required = checks.filter((check) => check.required_by.length > 0);
+  const optional = checks.filter((check) => check.required_by.length === 0);
+  return [...new Set([...required, ...optional].flatMap((check) => check.missing))];
+}
+
 export const QUEUE_LABELS: Record<string, string> = {
   thumbnailGeneration: "Thumbnails",
   metadataExtraction: "Metadata",

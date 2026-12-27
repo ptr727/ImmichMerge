@@ -102,6 +102,9 @@ PHOTO_PERMISSIONS = (
 )
 """Held or not, these block nothing until the step that uses them exists."""
 
+EDIT_KEY_HINT = "Edit the API key in Immich, under Account Settings, API Keys."
+"""Said in place of a link to that page, which needs IMMICH_EXTERNAL_URL."""
+
 ADMIN_KEY_HINT = (
     "Reading this setting needs an admin key with adminConfig.read,"
     " set as IMMICH_ADMIN_API_KEY or IMMICH_ADMIN_API_KEY_FILE."
@@ -121,10 +124,9 @@ def _check(
     needed_by: Sequence[StepId],
     required_by: Sequence[StepId] = (),
     fix: dict[str, str] | None = None,
+    missing: Sequence[str] = (),
 ) -> dict[str, Any]:
     """One setup item. `required_by` names the steps of `needed_by` whose page cannot do its job without it."""
-    if state == "fail" and not required_by:
-        detail = f"Optional: {detail}"
     return {
         "key": key,
         "title": title,
@@ -133,6 +135,7 @@ def _check(
         "needed_by": list(needed_by),
         "required_by": list(required_by),
         "fix": None if state == "pass" else fix,
+        "missing": list(missing),
     }
 
 
@@ -149,6 +152,8 @@ def _key_link(external_url: str | None) -> dict[str, str]:
 def _immich_check(immich: Mapping[str, Any]) -> dict[str, Any]:
     state: CheckState = "pass" if immich["reachable"] else "fail"
     detail = f"Version {immich['version']} answered." if immich["reachable"] else str(immich["error"])
+    if not immich["reachable"] and immich["url"] is not None:
+        detail = f"{detail.removesuffix('.')}. Check IMMICH_URL, and that Immich is running."
     return _check(
         "immich",
         "Immich is reachable",
@@ -182,7 +187,7 @@ def _key_check(key: Mapping[str, Any], reachable: bool, external_url: str | None
     state: CheckState
     permissions = cast("list[str] | None", key["permissions"])
     if not key["present"]:
-        state, detail = "fail", "No API key is configured."
+        state, detail = "fail", "No API key is configured. Set IMMICH_API_KEY or IMMICH_API_KEY_FILE."
     elif permissions is not None:
         state = "pass"
         detail = "Present, with full access." if "all" in permissions else f"Present, {len(permissions)} permissions."
@@ -205,9 +210,13 @@ def _permission_checks(permissions: list[str] | None, external_url: str | None) 
             state, detail = "fail", f"Not granted: {', '.join(missing)}. {use}"
             if key == "permissions_undo" and "person.update" in missing:
                 detail += " A merge that names or hides the kept person is refused too."
+            if external_url is None:
+                detail += f" {EDIT_KEY_HINT}"
         else:
             state, detail = "pass", f"Granted: {', '.join(wanted)}."
-        checks.append(_check(key, title, state, detail, needed_by, required_by, _key_link(external_url)))
+        lacked = missing if permissions is not None else []
+        link = _key_link(external_url)
+        checks.append(_check(key, title, state, detail, needed_by, required_by, link, lacked))
     missing = [name for name in PHOTO_PERMISSIONS if not has_permission(permissions, name)]
     fix: dict[str, str] | None = _key_link(external_url)
     if permissions is None:
@@ -230,6 +239,9 @@ def _database_check(database: Mapping[str, Any]) -> dict[str, Any]:
         detail = f"The schema check fails. Missing or not granted: {', '.join(database['missing'])}."
     else:
         detail = str(database["error"] or "The database could not be read.")
+    if state == "fail":
+        hint = "Check DATABASE_URL and the role's grants, as the README's Setup section says."
+        detail = f"{detail.removesuffix('.')}. {hint}"
     steps: tuple[StepId, ...] = ("orientation", "duplicates", "people")
     return _check("database", "Database", state, detail, steps, steps, _status_link())
 
@@ -278,7 +290,9 @@ def _config_checks(
             state, detail = "pass", "Enabled."
         else:
             state, detail = "fail", "Turned off in Immich."
-            if links is not None:
+            if links is None:
+                detail += " Turn it on in Immich, under Administration, System Settings, Machine Learning Settings."
+            else:
                 fix = _link("Open Immich's machine learning settings", links["settings"])
         checks.append(_check(key, title, state, detail, ("analyze", "orientation"), fix=fix))
     return checks
@@ -340,15 +354,22 @@ def _counted(count: int, one: str, many: str) -> str:
 
 
 def _setup_step(checks: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    failing = [c for c in checks if c["state"] == "fail"]
+    failed = [c for c in checks if c["state"] == "fail"]
+    required = sum(1 for c in failed if c["required_by"])
+    optional = len(failed) - required
     unread = sum(1 for c in checks if c["state"] == "unknown")
-    detail = "No item has failed."
-    if failing:
-        detail = f"{_counted(len(failing), 'item needs', 'items need')} attention."
+    parts: list[str] = []
+    if required:
+        parts.append(f"{_counted(required, 'required item needs', 'required items need')} attention.")
+    if optional:
+        parts.append(f"{_counted(optional, 'optional item is', 'optional items are')} off.")
+    if not parts:
+        parts.append("No item has failed.")
     if unread:
-        detail += f" {_counted(unread, 'item', 'items')} could not be read."
-    state: StepState = "attention" if failing else "ready"
-    return _step("setup", "Check setup", state, detail, link=_link("Open Status for details", "#/status"))
+        parts.append(f"{_counted(unread, 'item', 'items')} could not be read.")
+    state: StepState = "attention" if required else "ready"
+    link = _link("Open Status for all setup items", "#/status")
+    return _step("setup", "Check setup", state, " ".join(parts), link=link)
 
 
 def _jobs_step(
