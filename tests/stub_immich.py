@@ -10,6 +10,7 @@ The asset edit, asset job, and smart search routes follow v4.0.0-rc.1.
 import copy
 import io
 import json
+import operator
 import re
 import threading
 import time
@@ -51,6 +52,51 @@ _ASSET_ROUTE = re.compile(r"/api/assets/([^/]+)/(thumbnail|original)")
 _FACE_ROUTE = re.compile(r"/api/faces/([^/]+)")
 _PERSON_ROUTE = re.compile(r"/api/people/([^/]+)")
 _EDITS_ROUTE = re.compile(r"/api/assets/([^/]+)/edits")
+_SEARCH_FILTER_KEYS = frozenset(
+    [
+        "albumIds",
+        "checksum",
+        "city",
+        "country",
+        "createdAt",
+        "description",
+        "encodedVideoPath",
+        "fileSizeInBytes",
+        "hasAlbums",
+        "hasPeople",
+        "hasTags",
+        "id",
+        "isEncoded",
+        "isFavorite",
+        "isMotion",
+        "isOffline",
+        "lensModel",
+        "libraryId",
+        "make",
+        "model",
+        "ocr",
+        "or",
+        "originalFileName",
+        "originalPath",
+        "personIds",
+        "rating",
+        "state",
+        "tagIds",
+        "takenAt",
+        "trashedAt",
+        "type",
+        "updatedAt",
+        "visibility",
+    ]
+)
+_DATE_OPERATORS: dict[str, Callable[[datetime, datetime], bool]] = {
+    "eq": operator.eq,
+    "ne": operator.ne,
+    "gt": operator.gt,
+    "gte": operator.ge,
+    "lt": operator.lt,
+    "lte": operator.le,
+}
 _EDIT_PARAMETERS: dict[str, dict[str, Callable[[object], bool]]] = {
     "crop": {
         "x": lambda value: _is_int(value) and cast("int", value) >= 0,
@@ -118,7 +164,7 @@ class StubAsset:
     `face_ids` holds each face that is not deleted.
     Where it holds any face, it also gives the face count in place of `faces`.
     `named_faces` holds those of its faces that sit on a person with a name.
-    `created_at` is when Immich recorded it, which the newest-asset read and a smart search's `createdAfter` use.
+    `created_at` is when Immich recorded it, which the newest-asset read and a smart search's `createdAt` filter use.
     An asset with a `picture` has its thumbnail route served from it, its edits applied where the request asks.
     `sha1`, `exif_orientation`, and `original_size` identify its original file, the last being `size` where None.
     """
@@ -809,6 +855,10 @@ class StubImmich:
         return httpx.Response(204)
 
     def _smart_search(self, request: httpx.Request) -> httpx.Response:
+        """A search over `smart_results`, of whose filter keys only `createdAt` is applied.
+
+        It refuses a `createdAt` operator that Immich would drop unread, so a misspelled one fails a test.
+        """
         body = json.loads(request.content)
         if not isinstance(body, dict):
             return _error(400, "Validation failed")
@@ -816,16 +866,18 @@ class StubImmich:
         size = search.get("size", 100)
         if not _is_int(size) or not 1 <= cast("int", size) <= 1000:
             return _error(400, "Validation failed")
+        bounds = _created_at_bounds(search.get("filter", {}))
+        if bounds is None:
+            return _error(400, "Validation failed")
         if not self.smart_search_enabled:
             return _error(400, "Smart search is not enabled")
-        created_after = cast("dict[str, Any]", search.get("filter") or {}).get("createdAfter")
         ranked = self.smart_results
-        if isinstance(created_after, str):
-            since = datetime.fromisoformat(created_after)
+        if bounds:
             ranked = [
                 asset_id
                 for asset_id in ranked
-                if (asset := self.assets.get(asset_id)) is not None and asset.created_at >= since
+                if (asset := self.assets.get(asset_id)) is not None
+                and all(_DATE_OPERATORS[name](asset.created_at, when) for name, when in bounds.items())
             ]
         items = [{"id": asset_id, "type": "IMAGE"} for asset_id in ranked[: cast("int", size)]]
         assets: dict[str, Any] = {
@@ -1160,6 +1212,35 @@ def _is_uuid(value: object) -> bool:
     except ValueError, AttributeError, TypeError:
         return False
     return True
+
+
+def _created_at_bounds(search_filter: object) -> dict[str, datetime] | None:
+    """The `createdAt` operators of a smart search filter, or None for a filter the stub refuses.
+
+    The filter keys and operators are those of Immich 4.0's SearchFilter and DateFilter.
+    """
+    if not isinstance(search_filter, dict):
+        return None
+    fields = cast("dict[str, object]", search_filter)
+    if not fields.keys() <= _SEARCH_FILTER_KEYS:
+        return None
+    if "createdAt" not in fields:
+        return {}
+    operators = fields["createdAt"]
+    if not isinstance(operators, dict) or not operators:
+        return None
+    bounds: dict[str, datetime] = {}
+    for name, value in cast("dict[str, object]", operators).items():
+        if name not in _DATE_OPERATORS or not isinstance(value, str):
+            return None
+        try:
+            when = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+        if when.tzinfo is None:
+            return None
+        bounds[name] = when
+    return bounds
 
 
 def _valid_edit(item: object) -> bool:

@@ -2892,6 +2892,7 @@ It is torn down after the run.
   The run then covers both single-face people and loose faces, including the real loose-face assignment call.
 - **Covers:** the schema check and SQL against a real Immich schema, and ranking quality against the labels.
   It also covers the CLIP detector's `/ping` and `/predict` calls and its `smart_search` read (section 14, CLIP Detector).
+  It also covers a smart search with the creation-time filter the schedule sends (section 14, Suspects).
   It also covers real merges through the real API, key-permission handling, the journal, and the settings write flow.
   It also covers a merge of people and loose faces followed by its undo.
   A second merge has its undo cut off twice, by a lost answer to a create and by a stop.
@@ -3428,7 +3429,7 @@ A schedule also runs the duplicate scan, the two smart search presets, and the C
   Neither fails the tick, since the watermark covers only the search step's window.
   So a persistent failure such as a model mismatch never stalls the watermark.
 - **Watermark.**
-  A search step limits itself to assets newer than a watermark, by passing Immich's smart search `createdAfter` filter.
+  A search step limits itself to assets newer than a watermark, by passing the smart search filter `{"createdAt": {"gte": <watermark>}}`.
   The watermark is the newest `asset."createdAt"` among the key owner's admitted images.
   It is read from Immich's database at the start of the tick, after the busy check passed.
   So it is on Immich's clock rather than this tool's.

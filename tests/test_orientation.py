@@ -281,7 +281,7 @@ def test_a_search_passes_its_filter_to_immich(tmp_path: Path) -> None:
     stub = make_stub({A: StubAsset(), B: StubAsset(created_at=datetime(2025, 1, 1, tzinfo=UTC))})
     stub.smart_results = [A, B]
     queue = make_queue(tmp_path, stub)
-    answer = queue.search("x", 10, {"createdAfter": "2024-06-01T00:00:00.000Z"})
+    answer = queue.search("x", 10, {"createdAt": {"gte": "2024-06-01T00:00:00.000Z"}})
     assert answer["results"] == 1
     assert list(rows(tmp_path)) == [B]
 

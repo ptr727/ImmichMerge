@@ -162,7 +162,9 @@ def test_the_first_run_searches_the_whole_library_then_only_what_is_newer_than_t
     harness.stub.assets[C] = StubAsset(created_at=NEW + timedelta(hours=1))
     harness.stub.smart_results = [A, B, C]
     last = tick(harness.schedule)
-    assert [body["filter"] for body in harness.searches()[2:]] == [{"createdAfter": NEW_TEXT}] * 2
+    assert (last["outcome"], last["reason"]) == ("ran", None)
+    assert list(last["steps"]) == ["duplicates", "search", "clip"]
+    assert [body["filter"] for body in harness.searches()[2:]] == [{"createdAt": {"gte": NEW_TEXT}}] * 2
     assert [entry["results"] for entry in last["steps"]["search"]] == [2, 2]
     assert state.schedule_watermark(user_state(tmp_path)) == watermark_text(NEW + timedelta(hours=1))
 
