@@ -3832,7 +3832,7 @@ It sampled 2,000 assets, held out 400, and skipped none.
   So confirming 500 candidates takes about 25 minutes.
   These times were measured before the turned PNGs were saved at compression level 1 rather than the default.
   On 4 generated 1440x2160 JPEGs, that cut the CPU time for one decode and four PNGs from 6.69 seconds a photo to 0.99.
-  Those JPEGs were noise, which is hard to compress, so a real photo takes less time than this at the default level.
+  Those JPEGs had noise added, which is hard to compress, so a real photo takes less time than this at the default level.
 - **What it did not measure.**
   It ran one model on one library, so the floors and the threshold may need revisiting for the default models.
   On public photos both defaults scored above the 40% floor (Shipped Classifiers, below), and neither is measured on a library.
