@@ -1,6 +1,6 @@
 import { readClipScan, startClipScan, stopClipScan } from "./api";
 import { queueChange } from "./merge";
-import { buttonClass } from "./Modal";
+import ScanControls from "./ScanControls";
 import type { ClipScanState } from "./types";
 import { useScanRun, type ScanRefresh } from "./useScanPoll";
 
@@ -28,49 +28,31 @@ interface Props {
 }
 
 export default function ClipScan({ onChanged }: Props) {
-  const { data: doc, error: pollError, actionError, running, starting, stopping, start, stop } = useScanRun<ClipScanState>({
+  const scan = useScanRun<ClipScanState>({
     read: readClipScan,
     stop: stopClipScan,
     stopLabel: "Stopping the CLIP scan",
     onChanged,
   });
+  const { data: doc, start } = scan;
 
   const share = doc === null ? 0 : belowFloorShare(doc);
-  const error = doc?.error ?? "";
-  const failed = doc?.state === "failed";
 
   return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="clip-scan">
-      <span className="text-sm text-muted">CLIP scan</span>
-      <button
-        type="button"
-        className={buttonClass}
-        disabled={running || starting}
-        title={starting ? "The CLIP scan is being started" : running ? "A CLIP scan is already running" : "Run the CLIP scan, which adds the photos it finds turned to the suspects with a proposed turn. It changes nothing in Immich, so dry run does not apply."}
-        onClick={() => start(startClipScan, "Starting the CLIP scan")}
-      >
-        Start CLIP scan
-      </button>
-      <button
-        type="button"
-        className={buttonClass}
-        disabled={!running || stopping}
-        title={stopping ? "The stop was requested and the CLIP scan is finishing its current step" : running ? "Stop the running CLIP scan. What it found so far stays in the suspects." : "No CLIP scan is running"}
-        onClick={stop}
-      >
-        Stop CLIP scan
-      </button>
-      <span role="status" className="text-sm text-muted" data-testid="clip-state">
-        {starting ? "Starting" : stopping ? "Stopping" : doc === null ? "" : doc.state === "idle" ? "Idle" : clipPhase(doc)}
-      </span>
-      {!starting && doc !== null && doc.state !== "idle" && (
-        <span className="text-sm text-muted" data-testid="clip-progress">
-          <span data-testid="clip-done">{clipDone(doc)}</span>
-          <span className="ml-2" data-testid="clip-counts">
-            {clipCounts(doc)}
-          </span>
-        </span>
-      )}
+    <ScanControls
+      id="clip"
+      label="CLIP scan"
+      name="CLIP scan"
+      titles={{
+        start: "Run the CLIP scan, which adds the photos it finds turned to the suspects with a proposed turn. It changes nothing in Immich, so dry run does not apply.",
+        stop: "Stop the running CLIP scan. What it found so far stays in the suspects.",
+      }}
+      scan={scan}
+      onStart={() => start(startClipScan, "Starting the CLIP scan")}
+      phase={clipPhase}
+      done={clipDone}
+      counts={clipCounts}
+    >
       {doc?.classifier != null && (
         <span className="text-sm text-muted" data-testid="clip-classifier">
           Classifier {doc.classifier.model}, trained under Immich {doc.classifier.version}, held-out accuracy {(doc.classifier.holdout_accuracy * 100).toFixed(1)}%
@@ -86,26 +68,6 @@ export default function ClipScan({ onChanged }: Props) {
           {CLIP_REMEDY}
         </span>
       )}
-      {error !== "" &&
-        (failed ? (
-          <p role="alert" className="text-sm text-bad-fg" data-testid="clip-error">
-            {error}
-          </p>
-        ) : (
-          <span className="text-sm" data-testid="clip-note">
-            {error}
-          </span>
-        ))}
-      {actionError !== null && (
-        <p role="alert" className="text-sm text-bad-fg" data-testid="clip-request-error">
-          {actionError}
-        </p>
-      )}
-      {pollError !== null && (
-        <p role="alert" className="text-sm text-bad-fg" data-testid="clip-poll-error">
-          {pollError}
-        </p>
-      )}
-    </div>
+    </ScanControls>
   );
 }

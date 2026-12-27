@@ -227,6 +227,15 @@ describe("descriptions", () => {
     expect([...otherTurns(suspect("e", { opinions: [...opinions, { detector: "other", turn: 180, confidence: null }] }))]).toEqual([[180, "CLIP and other say"]]);
   });
 
+  it("names the rotation model as Model, and the source in full", () => {
+    const opinions = [{ detector: "rotation", turn: 180 as const, confidence: 0.6 }];
+    expect([...otherTurns(suspect("m", { opinions }))]).toEqual([[180, "Model says"]]);
+    const both = suspect("n", { source: "rotation", opinions: [{ detector: "clip", turn: 270, confidence: 1 }, { detector: "rotation", turn: 270, confidence: 1 }] });
+    expect([...otherTurns(both)]).toEqual([[270, "CLIP and Model say"]]);
+    expect(describeSuspect(both, undefined)).toContain("from rotation model,");
+    expect(sourceLabel("rotation")).toBe("Rotation model");
+  });
+
   it.each([
     ["the proposed turn", 90 as const, 90 as const],
     ["upright", 90 as const, 0 as const],

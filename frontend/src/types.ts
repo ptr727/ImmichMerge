@@ -579,7 +579,7 @@ export interface HeldRun {
 export type ActiveRun = MergeRun | UndoRun | FaceMoveRun | FaceMoveUndoRun | OrientationRun | HeldRun;
 
 // The Orientation tab (ARCHITECTURE.md section 14).
-export type SuspectSource = "duplicates" | "clip" | "import" | "search" | "flag";
+export type SuspectSource = "duplicates" | "clip" | "rotation" | "import" | "search" | "flag";
 export type SuspectStatus = "pending" | "dismissed" | "fixed" | "partner fixed";
 export type FaceFilter = "any" | "at-most-one" | "none";
 // A clockwise quarter turn that makes the photo upright as its edited preview shows it.
@@ -699,6 +699,22 @@ export interface ClipScanState {
   error: string | null;
   classifier: ClipClassifier | null;
   model_check: ClipModelCheck | null;
+}
+
+export interface RotationScanState {
+  run: string | null;
+  state: ClipState;
+  phase: "queued" | "library" | null;
+  done: number;
+  total: number;
+  added: number;
+  updated: number;
+  kept: number;
+  unscored: number;
+  error: string | null;
+  waiting: number | null;
+  limit: number;
+  unavailable: string | null;
 }
 
 export interface Tick {

@@ -1,0 +1,66 @@
+import { readRotationScan, startRotationScan, stopRotationScan } from "./api";
+import { queueChange } from "./merge";
+import ScanControls from "./ScanControls";
+import type { RotationScanState } from "./types";
+import { useScanRun, type ScanRefresh } from "./useScanPoll";
+
+const TRIAL = "On trial: a second detector, compared with the CLIP one. Running the CLIP scan before you answer stores both opinions.";
+
+export function rotationPhase(doc: RotationScanState): string {
+  if (doc.state !== "running" || doc.phase === null) return doc.state;
+  return `${doc.state}, ${doc.phase === "queued" ? "queued photos" : "the library"}`;
+}
+
+export function rotationDone(doc: RotationScanState): string {
+  return doc.total > 0 ? `${doc.done} of ${doc.total}` : "";
+}
+
+export function rotationCounts(doc: RotationScanState): string {
+  const unscored = doc.unscored > 0 ? `, ${doc.unscored} unscored` : "";
+  return `${queueChange(doc)}${unscored}`;
+}
+
+interface Props {
+  onChanged: (kind: ScanRefresh) => void;
+}
+
+export default function RotationScan({ onChanged }: Props) {
+  const scan = useScanRun<RotationScanState>({
+    read: readRotationScan,
+    stop: stopRotationScan,
+    stopLabel: "Stopping the rotation scan",
+    onChanged,
+  });
+  const { data: doc, start } = scan;
+  const unavailable = doc?.unavailable ?? null;
+
+  return (
+    <ScanControls
+      id="rotation"
+      label="Rotation model"
+      name="rotation scan"
+      labelTitle={TRIAL}
+      titles={{
+        start: `${TRIAL} It adds the photos it finds turned to the suspects, and changes nothing in Immich, so dry run does not apply.`,
+        stop: "Stop the running rotation scan. What it found so far stays in the suspects.",
+      }}
+      scan={scan}
+      onStart={() => start(startRotationScan, "Starting the rotation scan")}
+      blocked={unavailable}
+      phase={rotationPhase}
+      done={rotationDone}
+      counts={rotationCounts}
+    >
+      {doc !== null && doc.waiting !== null && doc.waiting > 0 && (
+        <span className="text-sm text-muted" data-testid="rotation-waiting">
+          {doc.waiting} of {doc.limit} proposals waiting
+        </span>
+      )}
+      {unavailable !== null && (
+        <span className="text-sm text-warn-fg" data-testid="rotation-unavailable">
+          {unavailable}
+        </span>
+      )}
+    </ScanControls>
+  );
+}
