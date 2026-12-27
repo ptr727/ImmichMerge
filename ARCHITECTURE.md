@@ -4023,7 +4023,9 @@ Bulk accept does not take its turns.
   It never looks at a photo with no `smart_search` row, and it confirms at most 500 candidates a scan.
   It stores an upright opinion only for a queued photo.
   So a photo the model alone queued can have no CLIP opinion.
-  That says CLIP did not look, not that it found the photo upright.
+  A missing opinion says nothing either way: it is unknown, neither "upright" nor "not looked at".
+  An earlier CLIP scan may have scored the photo as upright and stored nothing, since it had no queue row yet.
+  It stays unknown until a CLIP scan runs with the photo in the queue.
   A CLIP scan run after this one and before the answers looks at the queued photos, within those limits.
 - **The mark.**
   `rotation_marks` holds, for each owner and model revision, the highest position up to which the scan judged all it could of the rest.
