@@ -464,7 +464,7 @@ describe("placeLabels", () => {
     }
   });
 
-  it("estimates a label width from its text, capped at 160", () => {
+  it("estimates a label width from its text, capped at 200", () => {
     expect(labelWidth("Ann")).toBeLessThan(labelWidth("Anchor: Annabelle"));
     expect(labelWidth("x".repeat(100))).toBe(200);
   });

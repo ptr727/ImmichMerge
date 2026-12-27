@@ -25,6 +25,32 @@ async function smallText(page: Page): Promise<string[]> {
   }, SMALLEST_TEXT);
 }
 
+const PAGE_LINKS_SCROLL_BY_DESIGN = 'nav[aria-label="Pages"]';
+
+async function scrolledBoxes(page: Page): Promise<string[]> {
+  return page.evaluate((allowed) => {
+    return [...document.querySelectorAll("*")]
+      .filter((element) => {
+        const scrolls = ["auto", "scroll"].includes(getComputedStyle(element).overflowX);
+        return (scrolls || element.matches('[role="radiogroup"]')) && element.scrollWidth > element.clientWidth && !element.matches(allowed);
+      })
+      .map((element) => `<${element.tagName.toLowerCase()} class="${element.getAttribute("class") ?? ""}"> ${element.scrollWidth} in ${element.clientWidth}`);
+  }, PAGE_LINKS_SCROLL_BY_DESIGN);
+}
+
+async function showGroups(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Group", exact: true }).click();
+  await expect(page.getByTestId("grouping-state")).toHaveText(/^Done/, { timeout: 60_000 });
+  await page.getByTestId("group-row").first().waitFor();
+}
+
+async function showPair(page: Page): Promise<void> {
+  const pair = page.getByTestId("pair");
+  await expect(pair.or(page.getByTestId("duplicates-empty").filter({ hasNotText: "Reading" }))).toBeVisible();
+  if (!(await pair.isVisible())) await page.getByRole("button", { name: "Find pairs", exact: true }).click();
+  await pair.waitFor({ timeout: 60_000 });
+}
+
 const statusCard = (page: Page, title: string) => page.locator("section", { has: page.getByRole("heading", { name: title, level: 2, exact: true }) });
 
 async function everyPage(page: Page, visit: (name: string) => Promise<void>): Promise<void> {
@@ -34,11 +60,11 @@ async function everyPage(page: Page, visit: (name: string) => Promise<void>): Pr
     ["people browser", "#/workbench", () => personCards(page).first().waitFor()],
     ["candidates", `#/workbench?anchor=${anchor}`, () => cards(page).first().waitFor()],
     ["faces", `#/workbench?anchor=${anchor}&view=faces`, () => page.locator("[data-face]").first().waitFor()],
-    ["groups", "#/groups", () => page.getByTestId("groups-page").waitFor()],
+    ["groups", "#/groups", () => showGroups(page)],
     ["orientation", "#/orientation", () => page.locator('[data-testid="suspect-grid"] [data-asset-id]').first().waitFor()],
-    ["duplicates", "#/duplicates", () => page.getByTestId("duplicates-page").waitFor()],
-    ["status", "#/status", () => statusCard(page, "Tool").waitFor()],
-    ["settings", "#/settings", () => page.getByRole("heading", { name: "Changing Immich settings" }).waitFor()],
+    ["duplicates", "#/duplicates", () => showPair(page)],
+    ["status", "#/status", () => Promise.all([page.getByRole("list", { name: "Setup items" }).waitFor(), statusCard(page, "Tool").waitFor(), page.getByTestId("recent-merges").or(page.getByText("No merge has run yet.")).waitFor()])],
+    ["settings", "#/settings", () => Promise.all([page.getByRole("heading", { name: "Changing Immich settings" }).waitFor(), page.getByRole("heading", { name: "Theme" }).waitFor()])],
   ];
   for (const [name, hash, ready] of pages) {
     await page.goto(`${SMALL}/${hash}`);
@@ -100,6 +126,7 @@ test("no page scrolls sideways on a phone, and the header keeps one height with 
   await everyPage(page, async (name) => {
     const widths = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
     expect(widths[0], name).toBe(widths[1]);
+    expect(await scrolledBoxes(page), name).toEqual([]);
     heights.add((await page.locator("header").boundingBox())!.height);
     await expect(page.locator('nav [aria-current="page"]'), name).toBeInViewport({ ratio: 0.99 });
   });
