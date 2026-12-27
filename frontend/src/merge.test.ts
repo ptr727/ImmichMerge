@@ -511,7 +511,7 @@ describe("the face detection warning and the held run slot", () => {
     expect(failed?.text).toContain(`Immich's queue status could not be read, and this tool last requested face detection at ${new Date(at).toLocaleString()}`);
   });
 
-  it("says a failed read of the queue, and says nothing where the tool never reads it", () => {
+  it("says a failed read of the queue, and nothing of an answer without a queue status where no key can read it", () => {
     const unread = { running: null, last_request_at: null, warn: false };
     for (const failed of [detectionWarning(null, false), detectionWarning(null, true), detectionWarning(unread, true)]) {
       expect(failed?.key).toBe("detection-unread");

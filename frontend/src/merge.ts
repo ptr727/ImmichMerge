@@ -270,7 +270,7 @@ export function mergeWarnings(chosen: readonly Candidate[], hiddenSelected: read
 // What a confirmation says where it could not read whether face detection runs, which would otherwise look like an idle queue.
 export const DETECTION_UNREAD = "Whether Immich is running face detection could not be read, so it may be running now.";
 
-// `state` is null where the request for it failed.
+// `state` is null where the request for it failed, which hides the tool's own last request too, so that is said whatever the key.
 export function detectionWarning(state: DetectionState | null, queueExpected: boolean): ListedWarning<"detection" | "detection-unread"> | null {
   const deletes = "A detection deletes every machine-learning face on a photo that a new box does not overlap, which can include faces this merge moves.";
   if (state === null || (!state.warn && state.running === null && queueExpected)) {
