@@ -207,7 +207,7 @@ export function EditConfirm({ request, status, turns, onStarted, onCancel }: Con
   const settings = useFaceSettings();
   const queues = settings.data?.queues ?? null;
   const running = queues !== null && queues.some((queue) => queue.name === "faceDetection" && queue.running);
-  const unread = settings.error !== null || (settings.data !== null && queues === null && status !== null && readsQueue(status));
+  const unread = status !== null && readsQueue(status) && (settings.error !== null || (settings.data !== null && queues === null));
   const detection: DetectionRead = running ? "running" : unread ? "unread" : null;
   // The queue read decides the detection warning, so the run waits for it to answer or fail.
   const queueRead = settings.data !== null || settings.error !== null;
