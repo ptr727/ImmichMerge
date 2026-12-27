@@ -78,12 +78,11 @@ def export_json(user: UserState, workbench: Workbench, reads: SuspectReads) -> s
     assembled = _assembled(decisions, view.faces)
     asset_ids.update(view.edited_asset_ids)
     asset_ids.update(face.asset_id for face in view.faces)
+    ordered = sorted(asset_ids)
     with reads.open() as session:
-        asset_ids.update(asset_id for asset_id, held in session.edits(sorted(opinions)).items() if held)
-        ordered = sorted(asset_ids)
         photos = session.photos(ordered)
         edits = session.edits(ordered)
-    scorable = {row.asset_id for row in queue} | set(view.edited_asset_ids) | {each for each in edits if edits[each]}
+    scorable = {row.asset_id for row in queue}
     scorable.update(record["detail"]["asset_id"] for record in decisions if record["kind"] == "turn")
 
     dismissed_turns: list[dict[str, Any]] = []
@@ -147,7 +146,7 @@ def export_json(user: UserState, workbench: Workbench, reads: SuspectReads) -> s
                 "detector": opinion.detail,
             }
             for asset_id, held in opinions.items()
-            if asset_id in scorable
+            if asset_id in scorable and asset_id in asset_ids
             for opinion in held
         ],
         "rotation_mark": None if mark is None else _rotation_mark(mark, opinions),

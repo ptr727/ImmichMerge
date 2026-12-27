@@ -498,27 +498,41 @@ def test_the_rotation_scans_mark_is_exported_with_what_it_judged_at_or_below_it(
     }
 
 
-def test_opinions_are_exported_only_for_photos_a_scoring_can_use(library: Library) -> None:
-    """A named photo with no turn decision, queue row, or edit is in the file, and its opinions are not."""
-    named = [library.asset_of[library.faces_of[person][0]] for person in library.named]
-    plain = named[0]
-    queued, edited, answered = asset_id(1), asset_id(2), asset_id(3)
-    library.stub.assets[queued] = StubAsset()
-    library.stub.assets[edited] = StubAsset(edits=[{"action": "rotate", "parameters": {"angle": 90}}])
+def test_an_opinion_names_no_photo_the_file_does_not(library: Library) -> None:
+    edited, trashed, plain = asset_id(1), asset_id(2), asset_id(3)
+    rotate = [{"action": "rotate", "parameters": {"angle": 90}}]
+    library.stub.assets[edited] = StubAsset(edits=rotate)
+    library.stub.assets[trashed] = StubAsset(edits=rotate, trashed=True)
+    library.stub.assets[plain] = StubAsset()
+
+    def photo_ids() -> set[str]:
+        return {photo["asset_id"] for photo in library.client.get("/api/export").json()["photos"]}
+
+    before = photo_ids()
+    for each in (edited, trashed, plain):
+        look(library.user, each, 0.5, True)
+    assert photo_ids() == before
+    assert not before & {edited, trashed, plain}
+    assert library.client.get("/api/export").json()["opinions"] == []
+
+
+def test_opinions_are_exported_only_for_photos_with_a_turn_record_or_a_queue_row(library: Library) -> None:
+    named = library.asset_of[library.faces_of[library.named[0]][0]]
+    queued_named = library.asset_of[library.faces_of[library.named[1]][0]]
+    queued_alone, answered = asset_id(1), asset_id(2)
+    library.stub.assets[queued_alone] = StubAsset()
     library.stub.assets[answered] = StubAsset()
-    queue(library.user, queued)
+    queue(library.user, queued_named, queued_alone)
     state.add_suspects(library.user, [Proposal(answered, "search")], set(), NO_MARK)
     dismiss(library.user, answered, "upright", "print")
-    for each in (plain, queued, edited, answered):
+    for each in (named, queued_named, queued_alone, answered):
         look(library.user, each, 0.5, True)
-    document = library.client.get("/api/export").json()
-    assert plain in {photo["asset_id"] for photo in document["photos"]}
-    assert {each["asset_id"] for each in document["opinions"]} == {queued, edited, answered}
-    assert edited in {photo["asset_id"] for photo in document["photos"]}
+    exported = library.client.get("/api/export").json()["opinions"]
+    assert {each["asset_id"] for each in exported} == {queued_named, answered}
 
 
 def test_the_opinions_of_both_detectors_are_exported_as_stored(library: Library) -> None:
-    named = asset_id(1)
+    named = library.asset_of[library.faces_of[library.named[0]][0]]
     look(library.user, named, 0.5, True)
     upright = state.Opinion(named, "clip", 0, None, "print", {"name": "clip", "stage": 1})
     queue(library.user, named)

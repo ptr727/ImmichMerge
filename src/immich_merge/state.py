@@ -2762,20 +2762,23 @@ def _store_opinion(conn: sqlite3.Connection, owner_id: str, opinion: Opinion, st
     )
 
 
-def _opinions(conn: sqlite3.Connection, owner_id: str, asset_ids: Collection[str] | None) -> dict[str, list[Opinion]]:
-    """Each asset's opinions, in the order of their detectors' names. `asset_ids` is None for every asset."""
-    named = None if asset_ids is None else json.dumps(sorted(set(asset_ids)))
-    rows = conn.execute(
-        "SELECT asset_id, detector, turn, confidence, edits_fingerprint, detector_json FROM turn_opinions "
-        "WHERE owner_id = ?1 AND (?2 IS NULL OR asset_id IN (SELECT value FROM json_each(?2))) "
-        "ORDER BY asset_id, detector",
-        (owner_id, named),
-    ).fetchall()
+def _by_asset(rows: Sequence[Sequence[Any]]) -> dict[str, list[Opinion]]:
+    """Each asset's opinions, from rows that start with the asset and then the detector."""
     found: dict[str, list[Opinion]] = {}
     for asset_id, detector, turn, confidence, fingerprint, detail in rows:
         opinion = Opinion(asset_id, detector, turn, confidence, fingerprint, json.loads(detail))
         found.setdefault(asset_id, []).append(opinion)
     return found
+
+
+def _opinions(conn: sqlite3.Connection, owner_id: str, asset_ids: Collection[str]) -> dict[str, list[Opinion]]:
+    """Each asset's opinions, in the order of their detectors' names."""
+    rows = conn.execute(
+        "SELECT asset_id, detector, turn, confidence, edits_fingerprint, detector_json FROM turn_opinions "
+        "WHERE owner_id = ? AND asset_id IN (SELECT value FROM json_each(?)) ORDER BY asset_id, detector",
+        (owner_id, json.dumps(sorted(set(asset_ids)))),
+    ).fetchall()
+    return _by_asset(rows)
 
 
 def turn_opinions(user: UserState, asset_ids: Collection[str]) -> dict[str, list[Opinion]]:
@@ -2881,7 +2884,12 @@ def all_opinions(user: UserState) -> dict[str, list[Opinion]]:
     """Every stored opinion, whatever edits it was judged against, by asset."""
     owner = user.owner_id
     with closing(open_state(user.config_dir)) as conn:
-        return _opinions(conn, owner, None)
+        rows = conn.execute(
+            "SELECT asset_id, detector, turn, confidence, edits_fingerprint, detector_json FROM turn_opinions "
+            "WHERE owner_id = ? ORDER BY asset_id, detector",
+            (owner,),
+        ).fetchall()
+    return _by_asset(rows)
 
 
 @dataclass(frozen=True)
