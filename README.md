@@ -183,6 +183,13 @@ The key belongs to your account, and the tool reads and merges that account's pe
 | `job.create` | Asks Immich to detect faces again on a photo the tool fixed. Without it that request is off |
 | `userPreference.read`, `userPreference.update` | Show and change your People preferences on the Settings page |
 
+The key can start with fewer of these, and you can add the rest from the tool's Status page.
+"Grant missing permissions", in the API key card, takes the email and password of the account that owns the key, and uses them once.
+It changes the key in Immich at once, even in dry run, and removes no permission.
+Put TLS in front of the tool first, since the password crosses the network to it.
+Without sign-in, anyone who can reach the tool can try an Immich password there, as often as they like.
+Where password login is turned off in Immich, edit the key in Immich instead.
+
 An optional second key, from an admin account, lets the Settings page show Immich's face recognition settings and job queues.
 The CLIP detector also needs it, since `adminConfig.read` is how a scan reads Immich's CLIP model and service URLs.
 Without it every CLIP scan is refused.

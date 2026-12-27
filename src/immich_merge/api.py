@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError,
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from immich_merge import api_models as models
-from immich_merge import face_settings, get_version, pipeline
+from immich_merge import face_settings, get_version, key_grant, pipeline
 from immich_merge.api_models import EmptyBody, answers
 from immich_merge.clip_scan import ClipReads, MachineLearningConnect, PostgresClipReads
 from immich_merge.config import MAX_DISTANCE_CAP, Environment, SettingsFileError, SettingsStore
@@ -685,6 +685,10 @@ def create_app(deps: Dependencies) -> FastAPI:
     @app.get("/api/status", **answers(models.StatusAnswer))
     def status() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         return build_status(deps)
+
+    @app.post("/api/key/permissions", include_in_schema=False)
+    def grant_key_permissions(body: object = Body(None)) -> dict[str, list[str]]:  # pyright: ignore[reportUnusedFunction]
+        return {"permissions": key_grant.grant(deps.env, deps.client_factory, body)}
 
     @app.get("/api/decisions", **answers(models.DecisionsPage, 422))
     def get_decisions(  # pyright: ignore[reportUnusedFunction]

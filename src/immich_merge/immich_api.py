@@ -36,6 +36,14 @@ class ImmichApi(SettingsClient, Protocol):
         """Return the key's permissions."""
         ...
 
+    def api_keys(self, token: str) -> list[KeyInfo]:
+        """Return the signed-in user's API keys."""
+        ...
+
+    def update_api_key(self, token: str, key_id: str, permissions: list[str]) -> None:
+        """Replace the permissions of a signed-in user's API key."""
+        ...
+
     def merge_people(self, ids: list[str]) -> list[BulkIdResult]:
         """Merge every id after the first into the first."""
         ...

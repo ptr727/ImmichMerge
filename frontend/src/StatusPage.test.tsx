@@ -88,6 +88,7 @@ const check = (key: string, state: CheckState, requiredBy: StepId[], missing: st
   required_by: requiredBy,
   fix: state === "pass" ? null : { label: `Fix ${key}`, href: "http://immich.example.invalid/keys" },
   missing,
+  use: "",
 });
 
 const keyed = { ...status, key: { present: true, permissions: ["user.read"], error: null } } as Status;

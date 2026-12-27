@@ -29,7 +29,7 @@ import synthetic
 import uvicorn
 from numpy.typing import NDArray
 from PIL import Image, ImageEnhance
-from stub_immich import KeyRecord, Library, StubAsset, StubImmich, queue_row
+from stub_immich import KeyRecord, Library, StubAccount, StubAsset, StubImmich, queue_row
 from support import user_state
 from synthetic_images import render_scene, textured_scene
 
@@ -44,6 +44,8 @@ from immich_merge.workbench import Workbench
 
 MAIN_KEY = "stub-main-key"
 ADMIN_KEY = "stub-admin-key"
+OWNER_EMAIL = "owner@example.invalid"
+OWNER_PASSWORD = "constructed-owner-password"
 MAIN_PERMISSIONS = [
     "user.read",
     "person.read",
@@ -360,6 +362,7 @@ def build_stub(corpus_name: str, seed: int) -> StubImmich:
     stub = StubImmich(version=(4, 0, 0), library=Library.from_corpus(corpus))
     stub.keys[MAIN_KEY] = KeyRecord(MAIN_PERMISSIONS, admin=False)
     stub.keys[ADMIN_KEY] = KeyRecord(ADMIN_PERMISSIONS)
+    stub.accounts[OWNER_EMAIL] = StubAccount(OWNER_PASSWORD, "Constructed Owner")
     stub.queues = [queue_row(name) for name in PIPELINE_QUEUES]
     return stub
 
