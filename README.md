@@ -1037,14 +1037,21 @@ It is merged once the maintainer has tested it and accepts it.
 
 ## Questions or Issues
 
-Report bugs and ask questions in [GitHub Issues][issues-link].
+Report a bug in [GitHub Issues][issues-link].
+This repository takes bug reports only.
+See [`CONTRIBUTING.md`][contributing] for what a report needs.
+For this project, a report also needs:
+
+- **Both versions.** The ImmichMerge version or image tag, and the Immich server version.
+- **A source for any claim about Immich.** Name the Immich version and the source file or document it comes from.
+- **Nothing from a real photo library.** Leave out people's names, photos, face crops, file paths, and album names.
 
 ## Contributing
 
-Bug reports, ideas, and questions from people and from AI agents are welcome in [GitHub Issues][issues-link].
 Only a collaborator, or one of the repository's own bots, opens a pull request.
-People and agents are held to the same bar.
-[CONTRIBUTING.md][contributing] explains how to write an issue, with guidance for agents, and what a collaborator's pull request owes.
+[CONTRIBUTING.md][contributing] says what a report and a pull request need, from a person or an AI agent.
+[OPERATIONS.md][operations] "Local Verification" holds the checks to run before opening one.
+Never test against a live Immich library, since the tool can merge people.
 
 ## 3rd Party Tools
 
