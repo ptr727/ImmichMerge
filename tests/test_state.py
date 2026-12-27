@@ -40,6 +40,7 @@ from immich_merge.state import (
     list_merges,
     open_state,
     record_clip_check,
+    record_upright_opinions,
     remove_turns,
     replace_bulk_turns,
     save_merge_results,
@@ -667,13 +668,37 @@ def store(config_dir: Path, version: str = "4.0.0", accuracy: float = 0.7) -> in
     return store_clip_classifier(user_state(config_dir), "model-a", version, 4, b"w", "{}", 100, accuracy)
 
 
+def opinion(
+    asset_id: str, turn: int, confidence: float | None = None, fingerprint: str = "print", detector: str = "clip"
+) -> state.Opinion:
+    return state.Opinion(asset_id, detector, turn, confidence, fingerprint, {"name": detector})
+
+
+def check(
+    config_dir: Path,
+    classifier: int,
+    asset_id: str,
+    turn: int,
+    proposal: Proposal | None,
+    fixed: set[str],
+    mark: ChangeMark,
+) -> str | None:
+    judged = opinion(asset_id, turn, None if proposal is None else proposal.confidence)
+    return record_clip_check(user_state(config_dir), classifier, judged, proposal, fixed, mark)
+
+
+def held_opinions(config_dir: Path, *asset_ids: str) -> dict[str, list[tuple[str, int, float | None]]]:
+    found = state.turn_opinions(user_state(config_dir), asset_ids)
+    return {asset: [(each.detector, each.turn, each.confidence) for each in held] for asset, held in found.items()}
+
+
 def test_a_new_classifier_replaces_the_old_one_of_its_key_with_its_checks(tmp_path: Path) -> None:
     assert clip_classifier(user_state(tmp_path), "model-a", "4.0.0") is None
     first = store(tmp_path)
     other = store(tmp_path, "4.1.0")
     mark = change_mark(user_state(tmp_path))
-    record_clip_check(user_state(tmp_path), first, ASSET_A, 0, None, None, set(), mark)
-    record_clip_check(user_state(tmp_path), other, ASSET_A, 0, None, None, set(), mark)
+    check(tmp_path, first, ASSET_A, 0, None, set(), mark)
+    check(tmp_path, other, ASSET_A, 0, None, set(), mark)
     second = store(tmp_path, accuracy=0.8)
     found = clip_classifier(user_state(tmp_path), "model-a", "4.0.0")
     assert found is not None
@@ -689,40 +714,163 @@ def test_a_check_and_its_proposal_land_together_and_a_kept_proposal_leaves_no_ch
     classifier = store(tmp_path)
     mark = change_mark(user_state(tmp_path))
     proposal = Proposal(ASSET_A, "clip", None, 90, 0.9)
-    assert record_clip_check(user_state(tmp_path), classifier, ASSET_A, 90, 0.9, proposal, set(), mark) == "added"
+    assert check(tmp_path, classifier, ASSET_A, 90, proposal, set(), mark) == "added"
     assert [(row.asset_id, row.source, row.proposed_turn) for row in suspects(user_state(tmp_path))] == [
         (ASSET_A, "clip", 90)
     ]
     assert clip_checked_ids(user_state(tmp_path), classifier) == {ASSET_A}
-    assert (
-        record_clip_check(
-            user_state(tmp_path),
-            classifier,
-            ASSET_B,
-            180,
-            0.9,
-            Proposal(ASSET_B, "clip", None, 180, 0.9),
-            {ASSET_B},
-            mark,
-        )
-        == "kept"
-    )
+    fixed = Proposal(ASSET_B, "clip", None, 180, 0.9)
+    assert check(tmp_path, classifier, ASSET_B, 180, fixed, {ASSET_B}, mark) == "kept"
     assert clip_checked_ids(user_state(tmp_path), classifier) == {ASSET_A}
-    assert record_clip_check(user_state(tmp_path), classifier, ASSET_B, 0, None, None, set(), mark) is None
+    assert held_opinions(tmp_path, ASSET_B) == {}
+    assert check(tmp_path, classifier, ASSET_B, 0, None, set(), mark) is None
     assert clip_checked_ids(user_state(tmp_path), classifier) == {ASSET_A, ASSET_B}
     other = Proposal("00000000-0000-4000-8000-0000000000c4", "clip", None, 270, 0.5)
     journal_change(tmp_path, other.asset_id, "verified")
-    assert record_clip_check(user_state(tmp_path), classifier, other.asset_id, 270, 0.5, other, set(), mark) == "kept"
+    assert check(tmp_path, classifier, other.asset_id, 270, other, set(), mark) == "kept"
     assert other.asset_id not in clip_checked_ids(user_state(tmp_path), classifier)
+    assert held_opinions(tmp_path, other.asset_id) == {}
+
+
+def test_a_row_that_has_a_turn_keeps_it_and_takes_the_check_and_the_opinion(tmp_path: Path) -> None:
+    classifier = store(tmp_path)
+    add_suspects(user_state(tmp_path), [Proposal(ASSET_A, "import", None, 90, 0.5)], set(), no_changes())
+    (before,) = suspects(user_state(tmp_path))
+    proposal = Proposal(ASSET_A, "clip", None, 180, 0.9)
+
+    assert check(tmp_path, classifier, ASSET_A, 180, proposal, set(), no_changes()) == "kept"
+
+    assert suspects(user_state(tmp_path)) == [before]
+    assert clip_checked_ids(user_state(tmp_path), classifier) == {ASSET_A}
+    assert held_opinions(tmp_path, ASSET_A) == {ASSET_A: [("clip", 180, 0.9)]}
+
+
+def test_a_dismissed_row_takes_no_check_and_no_opinion_of_a_turn(tmp_path: Path) -> None:
+    classifier = store(tmp_path)
+    add_suspects(user_state(tmp_path), [Proposal(ASSET_A, "import", None, 90, 0.5)], set(), no_changes())
+    set_suspect_status(user_state(tmp_path), [ASSET_A], "dismissed", set(), {}, no_changes())
+    proposal = Proposal(ASSET_A, "clip", None, 180, 0.9)
+
+    assert check(tmp_path, classifier, ASSET_A, 180, proposal, set(), no_changes()) == "kept"
+
+    assert clip_checked_ids(user_state(tmp_path), classifier) == set()
+    assert held_opinions(tmp_path, ASSET_A) == {}
+
+
+def test_a_newer_opinion_replaces_the_same_detectors_older_one(tmp_path: Path) -> None:
+    classifier = store(tmp_path)
+    for turn, detector in ((90, "clip"), (180, "other"), (0, "clip")):
+        judged = opinion(ASSET_A, turn, detector=detector)
+        record_clip_check(user_state(tmp_path), classifier, judged, None, set(), no_changes())
+    assert held_opinions(tmp_path, ASSET_A) == {ASSET_A: [("clip", 0, None), ("other", 180, None)]}
+
+
+def test_a_check_whose_opinion_fails_to_write_leaves_neither(tmp_path: Path) -> None:
+    classifier = store(tmp_path)
+    judged = state.Opinion(ASSET_A, "clip", 0, None, "print", {"name": object()})
+    with pytest.raises(TypeError):
+        record_clip_check(user_state(tmp_path), classifier, judged, None, set(), no_changes())
+    assert clip_checked_ids(user_state(tmp_path), classifier) == set()
+    assert held_opinions(tmp_path, ASSET_A) == {}
+
+
+def test_an_upright_opinion_is_stored_only_for_a_pending_row_left_unfixed_and_unchanged(tmp_path: Path) -> None:
+    unqueued, pending, dismissed, fixed, changed = (f"00000000-0000-4000-8000-0000000000d{n}" for n in range(5))
+    queued = [Proposal(asset, "search") for asset in (pending, dismissed, fixed, changed)]
+    add_suspects(user_state(tmp_path), queued, set(), no_changes())
+    set_suspect_status(user_state(tmp_path), [dismissed], "dismissed", set(), {}, no_changes())
+    mark = change_mark(user_state(tmp_path))
+    journal_change(tmp_path, changed, "verified")
+    every = [unqueued, pending, dismissed, fixed, changed]
+
+    record_upright_opinions(user_state(tmp_path), [opinion(asset, 0) for asset in every], {fixed}, mark)
+
+    assert held_opinions(tmp_path, *every) == {pending: [("clip", 0, None)]}
+
+
+def shown_opinions(config_dir: Path, fingerprint: str | None) -> list[tuple[str, list[Any]]]:
+    user = user_state(config_dir)
+    seen = state.Seen(edits_fingerprint=fingerprint)
+    add_suspects(user, [Proposal(ASSET_A, "search")], set(), no_changes())
+    accept_turn(user, TurnItem(ASSET_A, 90, "print"), seen={ASSET_A: seen})
+    set_suspect_status(user, [ASSET_A], "dismissed", set(), {}, no_changes(), seen={ASSET_A: seen})
+    flag_suspect(user, ASSET_A, "flag", seen=seen)
+    found = state.list_decisions(user, 0, 10)[0]
+    return [(each["action"], each["detail"]["opinions"]) for each in found]
+
+
+@pytest.mark.parametrize("fingerprint", ["print", "another", None])
+def test_each_decision_about_a_shown_photo_holds_the_opinions_of_its_edits(
+    tmp_path: Path, fingerprint: str | None
+) -> None:
+    classifier = store(tmp_path)
+    for judged in (
+        opinion(ASSET_A, 180, detector="zeta"),
+        opinion(ASSET_A, 90, 0.9),
+        opinion(ASSET_A, 270, 0.4, "stale", "older"),
+    ):
+        record_clip_check(user_state(tmp_path), classifier, judged, None, set(), no_changes())
+    current = [
+        {"turn": 90, "confidence": 0.9, "edits_fingerprint": "print", "detector": {"name": "clip"}},
+        {"turn": 180, "confidence": None, "edits_fingerprint": "print", "detector": {"name": "zeta"}},
+    ]
+    expected = current if fingerprint == "print" else []
+
+    assert shown_opinions(tmp_path, fingerprint) == [(each, expected) for each in ("accept", "dismiss", "flag")]
+
+
+def test_the_opinion_migration_takes_in_each_owners_newest_check_of_a_photo(tmp_path: Path) -> None:
+    before = next(number for number, script in enumerate(MIGRATIONS) if "CREATE TABLE turn_opinions" in script)
+    with closing(sqlite3.connect(tmp_path / "state.db")) as conn:
+        at_version(conn, before)
+        with conn:
+            for number, owner in ((1, "a"), (2, "a"), (3, "b")):
+                conn.execute(
+                    "INSERT INTO clip_classifiers (id, model_name, immich_version, dimension, weights, "
+                    "reference_json, sample_count, holdout_accuracy, trained_at, owner_id) "
+                    "VALUES (?, 'm', ?, 4, x'00', '{}', 100, 0.9, 't', ?)",
+                    (number, f"v{number}", owner),
+                )
+            conn.executemany(
+                "INSERT INTO clip_checks (asset_id, classifier_id, best_turn, confidence, checked_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                [
+                    ("x", 1, 90, 0.5, "2030-01-02"),
+                    ("x", 2, 0, None, "2030-01-01"),
+                    ("y", 1, 180, 0.6, "2030-01-01"),
+                    ("y", 2, 0, None, "2030-01-02"),
+                    ("x", 3, 270, 0.7, "2030-01-03"),
+                ],
+            )
+    with closing(open_state(tmp_path)) as conn:
+        rows = conn.execute(
+            "SELECT owner_id, asset_id, detector, turn, confidence, edits_fingerprint, detector_json, judged_at "
+            "FROM turn_opinions ORDER BY owner_id, asset_id"
+        ).fetchall()
+    assert [(*row[:5], row[7]) for row in rows] == [
+        ("a", "x", "clip", 90, 0.5, "2030-01-02"),
+        ("a", "y", "clip", 0, None, "2030-01-02"),
+        ("b", "x", "clip", 270, 0.7, "2030-01-03"),
+    ]
+    assert {row[5] for row in rows} == {edits_fingerprint([])}
+    assert [json.loads(row[6]) for row in rows] == [
+        {
+            "name": "clip",
+            "classifier_id": number,
+            "model": "m",
+            "version": f"v{number}",
+            "holdout_accuracy": 0.9,
+            "stage": 2,
+        }
+        for number in (1, 2, 3)
+    ]
 
 
 def test_a_check_that_fails_to_write_rolls_its_proposal_back(tmp_path: Path) -> None:
     classifier = store(tmp_path)
     mark = change_mark(user_state(tmp_path))
     with pytest.raises(sqlite3.IntegrityError):
-        record_clip_check(
-            user_state(tmp_path), classifier, ASSET_A, 45, 0.9, Proposal(ASSET_A, "clip", None, 90, 0.9), set(), mark
-        )
+        check(tmp_path, classifier, ASSET_A, 45, Proposal(ASSET_A, "clip", None, 90, 0.9), set(), mark)
     assert suspects(user_state(tmp_path)) == []
     assert clip_checked_ids(user_state(tmp_path), classifier) == set()
 
@@ -731,8 +879,9 @@ def test_an_asset_with_a_change_journaled_since_the_mark_gets_no_check_even_for_
     classifier = store(tmp_path)
     mark = change_mark(user_state(tmp_path))
     journal_change(tmp_path, ASSET_A, "verified")
-    assert record_clip_check(user_state(tmp_path), classifier, ASSET_A, 0, None, None, set(), mark) is None
-    assert record_clip_check(user_state(tmp_path), classifier, ASSET_B, 0, None, None, set(), mark) is None
+    assert check(tmp_path, classifier, ASSET_A, 0, None, set(), mark) is None
+    assert check(tmp_path, classifier, ASSET_B, 0, None, set(), mark) is None
+    assert held_opinions(tmp_path, ASSET_A, ASSET_B) == {ASSET_B: [("clip", 0, None)]}
     assert clip_checked_ids(user_state(tmp_path), classifier) == {ASSET_B}
 
 

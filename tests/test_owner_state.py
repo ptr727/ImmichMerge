@@ -46,7 +46,7 @@ MODEL, VERSION, ENGINE = "model-a", "4.0.0", "engine-a"
 OWNED = state._OWNED_TABLES  # pyright: ignore[reportPrivateUsage]
 VOLATILE = frozenset(
     {"id", "run_id", "created_at", "updated_at", "decided_at", "finished_at", "answered_at", "scored_at"}
-    | {"trained_at", "accepted_at"}
+    | {"trained_at", "accepted_at", "judged_at"}
 )
 
 
@@ -135,7 +135,7 @@ def seed(user: UserState, tag: str = "b") -> World:
     state.add_dismissal(user, PERSON_1, "person", PERSON_2)
     state.add_confirmations(user, PERSON_1, {FACE_1: {}})
     classifier = state.store_clip_classifier(user, MODEL, VERSION, 4, b"w", "{}", 100, 0.9)
-    state.record_clip_check(user, classifier, ASSET_2, 0, None, None, set(), state.change_mark(user))
+    state.record_clip_check(user, classifier, _opinion(ASSET_2, 0), None, set(), state.change_mark(user))
     pair = DuplicatePair(ASSET_1, ASSET_2, "clip", 0.99, (4, 3), (4, 3), "{}", ENGINE)
     state.store_duplicate_pair(user, pair)
     state.answer_duplicate_pair(user, ASSET_1, ASSET_2, "same")
@@ -150,6 +150,10 @@ def diverge(user: UserState) -> None:
 
 def _decision(candidate: str) -> state.Decision:
     return state.Decision("person", "merge", state.pair_detail(PERSON_1, "person", candidate), "page")
+
+
+def _opinion(asset_id: str, turn: int) -> state.Opinion:
+    return state.Opinion(asset_id, "clip", turn, None, "print", {"name": "clip"})
 
 
 def quiet(_result: object) -> None:
@@ -231,10 +235,13 @@ CALLS: dict[str, list[Call]] = {
     "open_detection_requests": [lambda u, w: state.open_detection_requests(u, ASSET_1, None)],
     "pair_rows": [lambda u, w: state.pair_rows(u, ASSET_1)],
     "record_clip_check": [
-        lambda u, w: state.record_clip_check(u, w.classifier, ASSET_4, 0, None, None, set(), NO_MARK),
+        lambda u, w: state.record_clip_check(u, w.classifier, _opinion(ASSET_4, 0), None, set(), NO_MARK),
         lambda u, w: state.record_clip_check(
-            u, w.classifier, ASSET_4, 90, 0.9, Proposal(ASSET_4, "clip", None, 90, 0.9), set(), NO_MARK
+            u, w.classifier, _opinion(ASSET_4, 90), Proposal(ASSET_4, "clip", None, 90, 0.9), set(), NO_MARK
         ),
+    ],
+    "record_upright_opinions": [
+        lambda u, w: state.record_upright_opinions(u, [_opinion(ASSET_1, 0), _opinion(ASSET_2, 0)], set(), NO_MARK)
     ],
     "remove_turns": [lambda u, w: state.remove_turns(u, [ASSET_1])],
     "replace_bulk_turns": [lambda u, w: state.replace_bulk_turns(u, [w.turn])],
@@ -261,6 +268,7 @@ CALLS: dict[str, list[Call]] = {
     "stored_turns": [lambda u, w: state.stored_turns(u, [w.turn])],
     "suspects": [lambda u, w: state.suspects(u)],
     "take_duplicate_seed": [lambda u, w: state.take_duplicate_seed(u)],
+    "turn_opinions": [lambda u, w: state.turn_opinions(u, [ASSET_2, ASSET_4])],
     "undo_created": [lambda u, w: state.undo_created(u)],
     "undo_state": [lambda u, w: state.undo_state(u, w.merge)],
     "undos_of_older_runs": [lambda u, w: state.undos_of_older_runs(u, w.merge)],
@@ -277,6 +285,16 @@ def takes_a_user() -> set[str]:
         and not name.startswith("_")
         and any(each.annotation is UserState for each in inspect.signature(value).parameters.values())
     }
+
+
+def test_every_table_with_an_owner_column_is_claimed_with_the_owned_ones(tmp_path: Path) -> None:
+    query = (
+        "SELECT t.name FROM sqlite_master t JOIN pragma_table_info(t.name) c "
+        "WHERE t.type = 'table' AND c.name = 'owner_id'"
+    )
+    with closing(open_state(tmp_path)) as conn:
+        found = {str(row[0]) for row in conn.execute(query)}
+    assert found - {"key_owners"} == set(OWNED)
 
 
 def test_every_function_that_takes_a_user_is_checked_for_isolation() -> None:

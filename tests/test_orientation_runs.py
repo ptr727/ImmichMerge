@@ -939,6 +939,7 @@ def test_each_answer_is_recorded_once_with_the_photo_and_what_was_proposed(tmp_p
             "edits_fingerprint": "seen",
             "detector": {"name": "made"},
         },
+        "opinions": [],
     }
     assert accepted["detail"] == {**photo, "turn": 90, **shown}
     assert dismissed["detail"] == {**photo, "answer": "unclear", **shown}
@@ -1156,6 +1157,7 @@ def test_a_photo_the_read_does_not_find_is_recorded_with_no_edits(tmp_path: Path
         "edits": None,
         "edits_fingerprint": None,
         "proposed": None,
+        "opinions": [],
     }
 
 

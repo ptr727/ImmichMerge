@@ -5349,6 +5349,13 @@
                         "title": "Height",
                         "type": "integer"
                     },
+                    "opinions": {
+                        "items": {
+                            "$ref": "#/components/schemas/SuspectOpinion"
+                        },
+                        "title": "Opinions",
+                        "type": "array"
+                    },
                     "pair_asset_id": {
                         "anyOf": [
                             {
@@ -5430,6 +5437,7 @@
                     "proposed_turn",
                     "proposal_current",
                     "confidence",
+                    "opinions",
                     "status",
                     "created_at",
                     "updated_at",
@@ -5479,6 +5487,43 @@
                     "status"
                 ],
                 "title": "SuspectCounts",
+                "type": "object"
+            },
+            "SuspectOpinion": {
+                "description": "What one picture detector says of the photo: the turn that makes it upright, 0 where it already is.",
+                "properties": {
+                    "confidence": {
+                        "anyOf": [
+                            {
+                                "type": "number"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Confidence"
+                    },
+                    "detector": {
+                        "title": "Detector",
+                        "type": "string"
+                    },
+                    "turn": {
+                        "enum": [
+                            0,
+                            90,
+                            180,
+                            270
+                        ],
+                        "title": "Turn",
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "detector",
+                    "turn",
+                    "confidence"
+                ],
+                "title": "SuspectOpinion",
                 "type": "object"
             },
             "SuspectsPage": {
@@ -6100,7 +6145,7 @@
     },
     "info": {
         "title": "ImmichMerge",
-        "version": "12"
+        "version": "13"
     },
     "openapi": "3.1.0",
     "paths": {
