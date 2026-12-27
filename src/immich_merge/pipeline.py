@@ -148,6 +148,10 @@ def _check(
     }
 
 
+def _with_hint(detail: str, hint: str) -> str:
+    return f"{detail.removesuffix('.')}. {hint}"
+
+
 def _status_link() -> dict[str, str]:
     return _link("Open Status", "#/status")
 
@@ -161,8 +165,9 @@ def _key_link(external_url: str | None) -> dict[str, str]:
 def _immich_check(immich: Mapping[str, Any]) -> dict[str, Any]:
     state: CheckState = "pass" if immich["reachable"] else "fail"
     detail = f"Version {immich['version']} answered." if immich["reachable"] else str(immich["error"])
-    if not immich["reachable"] and immich["url"] is not None:
-        detail = f"{detail.removesuffix('.')}. Check IMMICH_URL, and that Immich is running."
+    if not immich["reachable"]:
+        hint = "Check IMMICH_URL, and that Immich is running."
+        detail = _with_hint(detail, hint if immich["url"] is not None else "Set it to Immich's address.")
     return _check(
         "immich",
         "Immich is reachable",
@@ -188,6 +193,7 @@ def _version_check(immich: Mapping[str, Any], check: Mapping[str, Any]) -> dict[
     else:
         state = "fail"
         detail = f"Version {immich['version']} is outside the tested {tested}, so live writes are refused."
+        detail = _with_hint(detail, "Set IMMICHMERGE_ALLOW_UNTESTED_VERSION=true to lift this.")
     steps: tuple[StepId, ...] = ("orientation", "people")
     return _check("version", "Immich version", state, detail, steps, steps, _status_link())
 
@@ -204,6 +210,10 @@ def _key_check(key: Mapping[str, Any], reachable: bool, external_url: str | None
         state, detail = "unknown", "Immich is not reachable, so the key's permissions could not be read."
     else:
         state, detail = "fail", str(key["error"])
+        if "(HTTP 401)" in detail:
+            detail = _with_hint(detail, "Set a current key in IMMICH_API_KEY or IMMICH_API_KEY_FILE.")
+        elif "(HTTP 403)" in detail and external_url is None:
+            detail = _with_hint(detail, EDIT_KEY_HINT)
     steps: tuple[StepId, ...] = ("orientation", "duplicates", "people")
     return _check("api_key", "API key", state, detail, steps, steps, _key_link(external_url))
 
@@ -250,7 +260,7 @@ def _database_check(database: Mapping[str, Any]) -> dict[str, Any]:
         detail = str(database["error"] or "The database could not be read.")
     if state == "fail":
         hint = "Check DATABASE_URL and the role's grants, as the README's Setup section says."
-        detail = f"{detail.removesuffix('.')}. {hint}"
+        detail = _with_hint(detail, hint)
     steps: tuple[StepId, ...] = ("orientation", "duplicates", "people")
     return _check("database", "Database", state, detail, steps, steps, _status_link())
 
@@ -263,12 +273,13 @@ def _smart_search_check(database: Mapping[str, Any]) -> dict[str, Any]:
     elif found == "missing":
         state, detail = "fail", "The smart_search table is missing from Immich's database."
     elif found == "not_granted":
-        state, detail = "fail", "The database role cannot read smart_search."
+        state = "fail"
+        detail = "The database role cannot read smart_search. Run GRANT SELECT ON smart_search TO peoplemerge_ro;."
     else:
         state, detail = "unknown", "Whether the role can read smart_search could not be checked."
     return _check(
         "smart_search",
-        "Search embeddings are readable",
+        "Access to search embeddings",
         state,
         detail,
         ("analyze", "orientation", "duplicates"),

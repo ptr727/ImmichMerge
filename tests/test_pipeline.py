@@ -272,7 +272,7 @@ def test_unreachable_immich_fails_that_item_and_leaves_the_rest_unread(tmp_path:
 
 def test_a_missing_immich_url_is_reported(tmp_path: Path) -> None:
     document = read(make_client(tmp_path, make_stub(), immich_url=None, immich_external_url=None))
-    assert checks(document)["immich"]["detail"] == "IMMICH_URL is not set"
+    assert checks(document)["immich"]["detail"] == "IMMICH_URL is not set. Set it to Immich's address."
     assert document["queues_url"] is None
     assert steps(document)["jobs"]["link"] is None
 
@@ -519,15 +519,65 @@ def test_only_a_read_permission_check_names_what_is_missing(tmp_path: Path) -> N
     assert all(check["missing"] == [] for check in document["checks"])
 
 
+FIX = re.compile(r"(^|\. )(Set|Check|Run|Edit the API key|Turn it on) ")
+"""A detail sentence that says what to do."""
+
+
+def failing_setups() -> list[tuple[StubImmich, DatabaseStatus, dict[str, Any]]]:
+    """Setups that between them fail every item that can fail."""
+    off = make_stub(["user.read"])
+    off.version = (4, 1, 0)
+    off.config = copy.deepcopy(off.config)
+    machine = off.config["machineLearning"]
+    machine["enabled"] = machine["clip"]["enabled"] = machine["facialRecognition"]["enabled"] = False
+    unreachable = make_stub()
+    unreachable.unreachable = True
+    ungranted = DatabaseStatus(reachable=True, schema_ok=True, smart_search="not_granted")
+    setups: list[tuple[StubImmich, DatabaseStatus, dict[str, Any]]] = [
+        (off, DatabaseStatus(reachable=True, missing=["asset_face.personGroupId"]), {}),
+        (make_stub(), DatabaseStatus(error="Database check failed: OperationalError"), {}),
+        (make_stub(), ungranted, {}),
+        (unreachable, GOOD_DATABASE, {}),
+        (make_stub(), GOOD_DATABASE, {"immich_url": None}),
+        (make_stub(), GOOD_DATABASE, {"api_key": None}),
+    ]
+    for status in (401, 403):
+        refused = make_stub()
+        refused.before = lambda request, status=status: (
+            httpx.Response(status) if request.url.path == "/api/api-keys/me" else None
+        )
+        setups.append((refused, GOOD_DATABASE, {}))
+    return setups
+
+
 def test_without_an_external_url_each_failed_item_says_its_fix(tmp_path: Path) -> None:
-    stub = make_stub(["user.read", "asset.view"])
-    stub.config = copy.deepcopy(stub.config)
-    stub.config["machineLearning"]["enabled"] = False
-    database = DatabaseStatus(reachable=True, missing=["asset_face.personGroupId"])
-    found = checks(read(make_client(tmp_path, stub, database, immich_external_url=None)))
-    assert found["permissions_merge"]["detail"].endswith(f" {pipeline.EDIT_KEY_HINT}")
-    assert "under Administration, System Settings" in found["machine_learning"]["detail"]
-    assert "personGroupId. Check DATABASE_URL" in found["database"]["detail"]
+    """The duplicate photo permissions are only ever `later`, so that item cannot fail."""
+    failed: set[str] = set()
+    keys: set[str] = set()
+    for number, (stub, database, env) in enumerate(failing_setups()):
+        client = make_client(tmp_path / str(number), stub, database, immich_external_url=None, **env)
+        for check in read(client)["checks"]:
+            keys.add(check["key"])
+            if check["state"] == "fail":
+                failed.add(check["key"])
+                assert FIX.search(check["detail"]), (check["key"], check["detail"])
+    assert failed == keys - {"permissions_duplicates"}
+
+
+@pytest.mark.parametrize("case", ["no smart_search table", "a server error", "no permissions reported"])
+def test_the_failures_with_no_known_fix(tmp_path: Path, case: str) -> None:
+    """Immich's own table, an error inside Immich, and a key Immich describes incompletely are beyond a setting."""
+    stub = make_stub()
+    database, key = GOOD_DATABASE, "api_key"
+    if case == "no smart_search table":
+        database, key = DatabaseStatus(reachable=True, schema_ok=True, smart_search="missing"), "smart_search"
+    elif case == "a server error":
+        stub.before = lambda request: httpx.Response(500) if request.url.path == "/api/api-keys/me" else None
+    else:
+        stub.report_permissions = False
+    item = checks(read(make_client(tmp_path, stub, database, immich_external_url=None)))[key]
+    assert item["state"] == "fail"
+    assert not FIX.search(item["detail"])
 
 
 def test_a_missing_key_and_an_unreachable_immich_say_what_to_set(tmp_path: Path) -> None:

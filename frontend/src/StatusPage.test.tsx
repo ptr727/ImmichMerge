@@ -147,6 +147,13 @@ describe("Status page setup", () => {
     expect(card("API key").getByText("unknown")).toBeTruthy();
   });
 
+  it("says unknown where the setup document could not read the permissions the status read", async () => {
+    await open(keyed, { ...quietPipeline, checks: [check("permissions_merge", "unknown", ["people"])] });
+    await waitFor(() => expect(card("Setup").getByRole("list", { name: "Setup items" })).toBeTruthy());
+    expect(screen.queryByText("all granted")).toBeNull();
+    expect(card("API key").getByText("unknown")).toBeTruthy();
+  });
+
   it("holds the card's place while the document loads", async () => {
     await open(keyed, null);
     expect(card("Setup").getByRole("list", { name: "Loading setup items" })).toBeTruthy();

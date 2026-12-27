@@ -160,7 +160,8 @@ GRANT SELECT ON face_search, asset_face, person, asset, asset_edit, asset_exif, 
 A role created for an earlier version of the tool also needs `GRANT SELECT ON asset_edit TO peoplemerge_ro;`, since the tool reads rotate edits to show faces upright.
 It also needs `GRANT SELECT ON asset_exif TO peoplemerge_ro;`, since the tool reads the original size of an asset with a crop, rotate, or mirror edit to place its faces.
 It also needs `GRANT SELECT ON smart_search TO peoplemerge_ro;`, since the CLIP detector and the Duplicates page read the stored search embeddings.
-A role without that grant still passes the Status page's check.
+A role without that grant still passes the Database card's schema check.
+The setup list on the Status page shows Access to search embeddings as failed.
 Only the CLIP scan and the duplicate search are refused, naming the missing grant.
 The Status page names any table the role cannot read, and says where `smart_search` is missing or not granted.
 

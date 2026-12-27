@@ -36,7 +36,7 @@ function SetupCard({ data, error }: PolledState<Pipeline>) {
 function Permissions({ status, pipeline }: { status: Status; pipeline: PolledState<Pipeline> }) {
   const read = status.key.permissions !== null;
   const missing = read && pipeline.data !== null ? missingPermissions(pipeline.data.checks) : null;
-  let value = <>{read && pipeline.error === null ? "checking" : "unknown"}</>;
+  let value = <>{read && pipeline.data === null && pipeline.error === null ? "checking" : "unknown"}</>;
   if (missing !== null) {
     value = <Badge ok={missing.length === 0}>{missing.length === 0 ? "all granted" : `${missing.length} missing`}</Badge>;
   }

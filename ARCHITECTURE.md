@@ -976,7 +976,7 @@ The coupling to Immich is kept small and in two files, so a new Immich version i
    Its `merge_allowed` field covers every write despite its name, and `modes.settings_writable` is false whenever `merge_allowed` is.
    The merge confirmation dialog shows the reason and disables the live merge button.
    The explorer shows the same reason as each setting's write block.
-   The Status page shows it once, in the API key card under the merge mode.
+   The Status page shows it in the Setup card's version item, and in the API key card under the merge mode.
 7. **Tier 2 runs against every supported version** (section 8), the ones `tests/tier2/versions.json` lists.
 
 ### Database Reads (read-only)
@@ -2241,7 +2241,7 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
      With dry run off and the key's permissions unreadable or no key set, no mode is announced, since the permissions are unknown.
      The dialog shows "Merging is off" with how to proceed, and the disabled button reads "Merge".
      This reason comes before the untested-version one when both apply.
-     The Status page then shows it in place of the version refusal, beside the version note.
+     The Status page's merge mode then shows it in place of the version refusal, beside the version note.
      On an untested Immich version a live merge shows "Merging is off" with the version, the tested range, and the override.
      The button is disabled and reads "Merge".
    - warnings, each counted and listed.
@@ -4519,16 +4519,18 @@ A failed item such a step only uses leaves the step ready, and its sentence name
 The Status page's Setup card lists every item, and the setup step lists only the failed and unread ones.
 One component, `SetupList.tsx`, draws both from this document, and marks an optional item Optional rather than Fail.
 Each permission item names in `missing` the permissions the key lacks, and every other item's list is empty.
+The `permissions_duplicates` item is the exception.
+Its detail names permissions and its list stays empty, since nothing uses them yet.
 The Status page's API key card counts those names and lists them, required ones first, apart from the granted ones.
 The People preferences item names no step, since the Settings page is none.
 A failed or unread item carries a fix link.
 A permission item links to the API keys page in Immich, or to the Status page without `IMMICH_EXTERNAL_URL`.
 A setting read as off links to Immich's machine learning settings, or to the Status page without that URL.
 An unread setting links to the Status page.
-The Status page leaves out a link to itself.
-So an item's detail says what to set or change where no link leads there.
 Its detail names the admin key only where that key is missing, or Immich refused it with 401 or 403.
 Otherwise it gives the read error, says Immich is not reachable, or says the config does not report the setting.
+The Status page leaves out a link to itself.
+So a failed item's detail says what to set or change where no link leads there and a fix is known.
 Failing items are listed first.
 The items are built from the `/api/status` reads plus the admin config.
 
