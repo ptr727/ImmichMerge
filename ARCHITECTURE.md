@@ -724,6 +724,7 @@ Every photo, face, person, and answer of the file is asked for, already so, wait
 
 **Photos.** A photo's key is its SHA-1, or what `export_keys` or `import_keys` gives for it.
 Each table maps the SHA-1 of one side to a key of the caller's choice, for a library whose files differ.
+One key is for files that show the same picture, the same way up and uncropped, at any size.
 Photos match where key and EXIF orientation are equal, and neither is missing.
 Several photos of one side that match the same make one group.
 The original size is not compared, since Immich 4.0 stores another size for some raw files than 3.x did.
@@ -776,7 +777,7 @@ Nothing is asked where the answer is already stored here, either way round for a
 
 | Kind | Reason | Meaning |
 | --- | --- | --- |
-| `photo` | `no_identity` | The file lacks its key or EXIF orientation, which a photo with no stored size has none of |
+| `photo` | `no_identity` | The file lacks its key or its EXIF orientation, which is unknown for a photo with no stored size |
 | `photo` | `not_in_library` | No photo here has both |
 | `photo`, `dismissed_turn` | `conflicting_edits` | Photos of one group want different edits, so none is applied |
 | `photo` | `edits_differ` | This photo's edits are others than the file's, and a turn cannot bring them together |
