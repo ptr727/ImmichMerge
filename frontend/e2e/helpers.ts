@@ -29,7 +29,7 @@ export async function candidateCount(base: string, anchor: string): Promise<numb
   return ((await response.json()) as { candidates: unknown[] }).candidates.length;
 }
 
-// A person with enough candidates for several bands, and few enough faces that the search answers in about a second.
+// A person with enough candidates for several bands, and few enough faces that the search answers in a few seconds.
 export async function pickAnchors(count: number, base: string = BASE, minimum = 8, maxFaces = 5000): Promise<PersonSummary[]> {
   const found: PersonSummary[] = [];
   for (const person of await people(base, 50)) {
