@@ -15,7 +15,7 @@ export function Label({ children }: { children: string }) {
 
 export function FaceTile({ id, caption, size }: { id: string | null; caption: string; size: 160 | 320 }) {
   return (
-    <figure className="w-40 max-w-full shrink-0">
+    <figure className="w-40 shrink-0 max-sm:max-w-full">
       <div className="aspect-square w-full overflow-hidden rounded-md bg-raised ring-1 ring-line">
         {id !== null && <img src={faceUrl(id, size)} alt={caption} className="h-full w-full object-cover" />}
       </div>
@@ -196,11 +196,11 @@ export default function Inspector({ candidate, anchor, anchorId, externalUrl, ma
     <div className="space-y-4 p-4" data-testid="inspector" data-candidate={candidate.id}>
       <section aria-label="Compare">
         <Label>Compare</Label>
-        <div className="flex flex-wrap gap-3">
+        <div className="flex flex-wrap gap-3 sm:flex-nowrap">
           <FaceTile id={candidate.best_face.id} caption={name} size={320} />
           <FaceTile id={candidate.anchor_face_id} caption={`Matched ${anchor?.name || "anchor"} face`} size={320} />
           {showDistance && (
-            <p className="flex min-w-16 flex-1 flex-col justify-center">
+            <p className="flex min-w-14 flex-1 flex-col justify-center">
               <span className="text-3xl font-semibold tabular-nums" data-testid="inspector-distance">
                 {candidate.best_distance.toFixed(2)}
               </span>

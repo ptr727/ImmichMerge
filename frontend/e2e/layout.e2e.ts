@@ -120,6 +120,17 @@ test("Status, Settings and Pipeline share one centered column", async ({ page })
   expect(edges).toEqual([edges[0], edges[0], edges[0]]);
 });
 
+test("beside a 15 px scroll bar the inspector keeps the distance on the tiles' row", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openWorkbench(page, SMALL, await pickAnchor(SMALL));
+  await page.addStyleTag({ content: '[data-testid="inspector"] { padding-right: calc(1rem + 15px) !important; }' });
+  const compare = page.getByTestId("inspector").getByRole("region", { name: "Compare" });
+  const tile = (await compare.locator("figure").last().boundingBox())!;
+  const distance = (await compare.getByTestId("inspector-distance").boundingBox())!;
+  expect(distance.x).toBeGreaterThan(tile.x + tile.width);
+  expect(distance.y).toBeLessThan(tile.y + tile.height);
+});
+
 test("no page scrolls sideways on a phone, and the header keeps one height with the current link in view", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   const heights = new Set<number>();
