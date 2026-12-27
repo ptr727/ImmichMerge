@@ -314,7 +314,7 @@ A run that is already going keeps the dry run and chunk size it started with.
 | `dry_run` | Simulates merges, photo turns, and detection requests instead of sending them | `true` |
 | `default_distance_cap` | Initial distance cap for a candidate search, above 0 and at most 1 | `0.6` |
 | `merge_chunk_size` | People per merge call, 1 or more | `50` |
-| `theme` | `dark` or `light` | `dark` |
+| `theme` | `dark`, `light`, or `system`, which follows the browser | `dark` |
 | `allow_immich_config_writes` | Lets the tool change Immich settings, set by the Settings page checkbox | `false` |
 
 ### Upgrading

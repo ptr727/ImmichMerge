@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <defs>
+    <path id="left" d="M12 2a7.5 7.5 0 1 1 0 15a7.5 7.5 0 0 1 0-15ZM1 31c0-8 5-11.5 11-11.5S23 23 23 31Z"/>
+    <path id="right" d="M20 2a7.5 7.5 0 1 1 0 15a7.5 7.5 0 0 1 0-15ZM9 31c0-8 5-11.5 11-11.5S31 23 31 31Z"/>
+    <clipPath id="both"><use href="#left"/></clipPath>
+  </defs>
+  <use href="#left" fill="#2b7fe0"/>
+  <use href="#right" fill="#2b7fe0"/>
+  <use href="#right" fill="#b5dcff" clip-path="url(#both)"/>
+</svg>

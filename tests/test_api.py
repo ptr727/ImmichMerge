@@ -1,5 +1,6 @@
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
 import pytest
 from fastapi.testclient import TestClient
@@ -131,6 +132,21 @@ def test_static_serving_with_fallback(tmp_path: Path) -> None:
     assert client.get("/some/route").text == "<html>index</html>"
     assert client.get("/favicon.txt").text == "icon"
     assert client.get("/assets/app.js").status_code == 200
+
+
+def test_the_favicon_needs_no_sign_in_and_is_served_as_svg(tmp_path: Path) -> None:
+    frontend = Path(__file__).resolve().parent.parent / "frontend"
+    assert '<link rel="icon" type="image/svg+xml" href="/icon.svg" />' in (frontend / "index.html").read_text()
+    icon = (frontend / "public" / "icon.svg").read_bytes()
+    ElementTree.fromstring(icon)
+    static = tmp_path / "static"
+    static.mkdir()
+    (static / "index.html").write_text("<html>index</html>", encoding="utf-8")
+    (static / "icon.svg").write_bytes(icon)
+    client = make_client(tmp_path, [], sign_in=True)
+    assert client.get("/api/status").status_code == 401
+    answer = client.get("/icon.svg")
+    assert (answer.status_code, answer.headers["content-type"], answer.content) == (200, "image/svg+xml", icon)
 
 
 def test_static_serving_refuses_traversal_outside_static_dir(tmp_path: Path) -> None:

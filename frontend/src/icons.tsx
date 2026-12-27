@@ -23,6 +23,8 @@ function Svg({ className, children }: IconProps & { children: ReactNode }) {
   );
 }
 
+export const AppIcon = () => <img src="/icon.svg" alt="" width="22" height="22" />;
+
 // A dashed ring reads as "belongs to no person".
 export const LooseIcon = ({ className }: IconProps) => (
   <Svg className={className}>
