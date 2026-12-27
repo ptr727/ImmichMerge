@@ -6,6 +6,7 @@ import {
   firstPersonId,
   fixedCard,
   heldDetection,
+  holdRoute,
   openFixed,
   openOrientation,
   openWorkbench,
@@ -628,12 +629,7 @@ test.describe("Orientation tab", () => {
   });
 
   const cancelAcrossTheRead = async (page: Page, dialog: Locator, url: string, open: () => Promise<void>, ready: string) => {
-    let answer = () => {};
-    const held = new Promise<void>((resolve) => (answer = resolve));
-    await page.route(url, async (route) => {
-      await held;
-      await route.continue();
-    });
+    const answer = await holdRoute(page, url);
     await open();
     await expect(dialog.getByRole("button", { name: "Reading the queue..." })).toBeVisible();
     const cancel = dialog.getByRole("button", { name: "Cancel" });
@@ -660,12 +656,7 @@ test.describe("Orientation tab", () => {
   });
 
   test("keeps Cancel from moving sideways when a late status answer names the detection request", async ({ page }) => {
-    let answer = () => {};
-    const held = new Promise<void>((resolve) => (answer = resolve));
-    await page.route("**/api/status", async (route) => {
-      await held;
-      await route.continue();
-    });
+    const answer = await holdRoute(page, "**/api/status");
     await openFixed(page, SMALL);
     await fixedCard(page, 16).getByRole("checkbox").check();
     await page.getByRole("button", { name: "Detect faces again" }).click();
