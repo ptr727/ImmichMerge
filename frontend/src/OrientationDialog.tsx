@@ -540,11 +540,11 @@ export function RunPanel({ run, externalUrl, onState, onClose }: PanelProps) {
         </div>
       )}
       {run.mode === "dry_run" && run.dry_run_reason !== null && (
-        <p data-testid="run-dry-run" className="text-xs text-muted">
+        <p data-testid="run-dry-run" className="text-sm text-muted">
           Dry run: {run.dry_run_reason} Nothing is sent to Immich.
         </p>
       )}
-      {running && <p className="text-xs text-muted">The run keeps going if this page is closed. Stopping ends it after the photo in progress.</p>}
+      {running && <p className="text-sm text-muted">The run keeps going if this page is closed. Stopping ends it after the photo in progress.</p>}
       {(run.error ?? stopOrPollError) !== null && (
         <p role="alert" className="rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
           {run.error ?? stopOrPollError}
@@ -567,7 +567,7 @@ export function RunPanel({ run, externalUrl, onState, onClose }: PanelProps) {
                 >
                   {outcomeLabel(item, run.kind)}
                 </span>
-                <span className="min-w-0 flex-1 text-xs break-words">{detail}</span>
+                <span className="min-w-0 flex-1 text-sm break-words">{detail}</span>
                 {link !== null && (
                   <a
                     href={link}
@@ -584,7 +584,7 @@ export function RunPanel({ run, externalUrl, onState, onClose }: PanelProps) {
           })}
         </ul>
       )}
-      {note !== null && <p className="text-xs text-muted">{note}</p>}
+      {note !== null && <p className="text-sm text-muted">{note}</p>}
     </section>
   );
 }

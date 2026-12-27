@@ -240,14 +240,14 @@ function Confirm({ request, status, owner, onStarted, onCancel, onNotReady }: Co
               onChoose={() => setTarget({ kind: "person", id: each.id, name: nameOf(each), face: each.thumbnail_face_id, faces: each.face_count })}
             />
           ))}
-          {found.loading && <p className="px-2 text-xs text-muted">Searching...</p>}
+          {found.loading && <p className="px-2 text-muted">Searching...</p>}
           {found.error !== null && (
             <p role="alert" className="px-2 text-bad-fg">
               The people could not be read: {found.error}
             </p>
           )}
-          {found.data !== null && results.length === 0 && pinned === null && <p className="px-2 text-xs text-muted">No other person matches.</p>}
-          {found.data !== null && found.data.total > SEARCH_LIMIT && <p className="px-2 text-xs text-muted">Type more of a name to narrow the list.</p>}
+          {found.data !== null && results.length === 0 && pinned === null && <p className="px-2 text-muted">No other person matches.</p>}
+          {found.data !== null && found.data.total > SEARCH_LIMIT && <p className="px-2 text-muted">Type more of a name to narrow the list.</p>}
         </div>
       </fieldset>
       <div className="flex flex-wrap items-center gap-3 px-2">
@@ -335,7 +335,7 @@ function Report({ run, onClose, onUndo, onOpenPerson }: ReportProps) {
       }
     >
       <Headline run={run} />
-      <p className="text-xs text-muted" data-testid="move-people">
+      <p className="text-muted" data-testid="move-people">
         From <RunName id={run.person_id} recorded={run.person} /> to <MoveTarget run={run} />, started {new Date(run.started_at).toLocaleString()}
         {dry && ", dry run, nothing was sent to Immich"}
       </p>
@@ -372,7 +372,7 @@ function Report({ run, onClose, onUndo, onOpenPerson }: ReportProps) {
       {run.unsent.length > 0 && <WriteList title="Not sent to Immich" rows={rows(run.unsent)} testId="move-unsent" />}
       <p className="text-xs text-muted">Run {run.journal_id}</p>
       {run.undo_run_id !== null && (
-        <p className="text-xs text-muted" data-testid="move-undone">
+        <p className="text-muted" data-testid="move-undone">
           This move was undone by run {run.undo_run_id}.
         </p>
       )}

@@ -18,7 +18,7 @@ export default function CandidateMarks({ candidate }: { candidate: Candidate }) 
       {candidate.co_occurrence > 0 && (
         <span
           title="Shares a photo with the anchor"
-          className="flex items-center gap-0.5 rounded bg-black/75 px-1 py-0.5 text-[11px] leading-none font-bold text-amber-300"
+          className="flex items-center gap-0.5 rounded bg-black/75 px-1 py-0.5 text-xs leading-none font-bold text-amber-300"
         >
           <WarnIcon />
           {candidate.co_occurrence}

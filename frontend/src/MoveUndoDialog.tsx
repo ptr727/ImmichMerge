@@ -88,7 +88,7 @@ function Report({ run, onClose }: { run: FaceMoveUndoRun; onClose: () => void })
       }
     >
       <Headline run={run} />
-      <p className="text-xs text-muted">
+      <p className="text-muted">
         Undo of move {run.move_id}, back to <RunName id={run.person_id} /> from <RunName id={run.target_id} />, started {new Date(run.started_at).toLocaleString()}
         {run.mode === "dry_run" && ", dry run, nothing was sent to Immich"}
       </p>
@@ -101,7 +101,7 @@ function Report({ run, onClose }: { run: FaceMoveUndoRun; onClose: () => void })
       {run.unsent.length > 0 && <WriteList title="Not sent to Immich" rows={rows(run.unsent, null)} testId="undo-unsent" />}
       {/* A simulation answers that the cover needed no change, whatever a live undo would do. */}
       {run.mode !== "dry_run" && (
-        <p className="text-xs text-muted" data-testid="undo-cover">
+        <p className="text-muted" data-testid="undo-cover">
           {coverText(run.cover)}
         </p>
       )}
@@ -121,7 +121,7 @@ function Report({ run, onClose }: { run: FaceMoveUndoRun; onClose: () => void })
           {to} now has no face, and Immich removes such a person at night.
         </p>
       )}
-      <p className="text-xs text-muted">
+      <p className="text-muted">
         Run {run.journal_id}, {formatCount(run.done.faces_returned)} of {plural(run.totals.faces, "face", "faces")} moved back
       </p>
     </Modal>

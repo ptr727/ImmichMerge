@@ -109,7 +109,7 @@ export function RunProgress<T extends { state: string; run_id: string }>({ run, 
       >
         <div className="h-full bg-accent motion-safe:transition-[width]" style={{ width: `${percent}%` }} />
       </div>
-      <p className="text-xs text-muted">{note}</p>
+      <p className="text-muted">{note}</p>
       {error !== null && (
         <p role="alert" className="rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
           {error}

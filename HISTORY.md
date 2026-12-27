@@ -19,13 +19,17 @@ Find and merge similar people in Immich using face-embedding distance.
   - Records each decision about turning a photo, merging people, dismissing a candidate, or a duplicate pair with what was proposed, and `GET /api/decisions` answers the record.
   - Adds `GET /api/export`, one JSON file of your stored answers and decision record with the photos, people, and faces they are about. `POST /api/replay/plan` answers the requests that repeat those answers in another library, and `scripts/replay.py` sends them. `scripts/replay_score.py` grades the tool's own proposals in another library against that export.
   - Adds a **Can't tell** button, key X, to the Orientation tab for a photo with no clear way up.
-  - Opens on a Pipeline page with a setup check, Immich's job queues, and each step's outstanding work. The workbench is at `#/workbench`.
+  - Opens on a Pipeline page with a setup check, Immich's job queues, and each step's outstanding work. The workbench is at `#/workbench`. The Status page lists every setup item, and names the permissions the API key lacks.
   - Documents the HTTP API for scripts in `openapi.json`, with one full pass in the README. `GET /api/status` answers `api_version`, which rises when the API changes.
   - Adds a **This person's faces** view to the workbench. It ranks a person's faces by how unlike the rest each is, and stores the ones you confirm.
   - Moves wrong faces from that view to another person or to a new one, with undo. Undoing a merge leaves a face that a later move put on the same person.
   - Warns when a merge candidate is nearly as close to another named person, or closer. The card, the inspector, and the confirmation say so, and a filter chip shows only those candidates.
   - Refuses to start on a `state.db` that a newer version has changed, and names both versions. Before, it started and could lose changes without an error.
+  - Adds **Grant missing permissions** to the Status page, which adds them to the API key with the key owner's Immich sign-in.
   - Adds an optional sign-in, `IMMICHMERGE_SIGN_IN`, that lets only an Immich admin use the tool. It is off by default.
+  - Shows Pipeline, Status, and Settings in one centered column, with each value beside its label.
+  - Makes no text smaller than 13 px, and fits the header on a phone.
+  - Adds a **System** theme that follows the browser's light or dark preference, and an app icon and favicon.
   - Tested against Immich 4.0.0 and 4.0.1, on the PostgreSQL 19 and 14 images.
 
 - Version 0.2:

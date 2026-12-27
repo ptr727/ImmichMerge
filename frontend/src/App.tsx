@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import AccountControls from "./AccountControls";
 import DuplicatesPage, { useDuplicatesSession } from "./DuplicatesPage";
 import GroupsPage, { useGroupsSession } from "./GroupsPage";
 import { useLocationChange } from "./hooks";
+import { AppIcon } from "./icons";
 import { EditConfirm, type EditRequest } from "./OrientationDialog";
 import OrientationPage, { useOrientationSession } from "./OrientationPage";
 import PipelinePage from "./PipelinePage";
@@ -11,6 +12,7 @@ import StatusPage from "./StatusPage";
 import StepBanner from "./StepBanner";
 import type { AcceptedEntry } from "./SuspectCard";
 import type { OrientationRun, StepId, Suspect } from "./types";
+import { PageColumn } from "./ui";
 import Workbench from "./Workbench";
 import { useStatus } from "./useStatus";
 
@@ -77,15 +79,33 @@ export default function App() {
 
   useLocationChange(onLocationChange);
 
+  // On a narrow screen the page links scroll by themselves, so the current one is brought into view.
+  const nav = useRef<HTMLElement>(null);
   useEffect(() => {
-    document.documentElement.classList.toggle("dark", theme === "dark");
+    nav.current?.querySelector("[aria-current]")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [page]);
+
+  useEffect(() => {
+    const paint = (dark: boolean) => document.documentElement.classList.toggle("dark", dark);
+    if (theme !== "system") {
+      paint(theme === "dark");
+      return;
+    }
+    const preference = window.matchMedia("(prefers-color-scheme: dark)");
+    const follow = () => paint(preference.matches);
+    follow();
+    preference.addEventListener("change", follow);
+    return () => preference.removeEventListener("change", follow);
   }, [theme]);
 
   return (
     <div className="flex h-full flex-col bg-surface text-fg">
-      <header className="flex h-11 shrink-0 items-center gap-6 border-b border-line bg-panel px-4">
-        <h1 className="text-base font-bold">ImmichMerge</h1>
-        <nav aria-label="Pages" className="flex gap-1">
+      <header className="flex shrink-0 flex-wrap items-center gap-x-6 border-b border-line bg-panel px-4 sm:h-11 sm:flex-nowrap">
+        <h1 className="flex h-11 shrink-0 items-center gap-2 text-base font-bold sm:h-auto">
+          <AppIcon />
+          ImmichMerge
+        </h1>
+        <nav ref={nav} aria-label="Pages" className="order-last flex w-full min-w-0 gap-1 overflow-x-auto p-1 sm:order-none sm:w-auto">
           {links.map((link) => {
             const current = link.page === page;
             return (
@@ -94,7 +114,7 @@ export default function App() {
                 href={link.hash}
                 title={link.title}
                 aria-current={current ? "page" : undefined}
-                className={`rounded px-3 py-1 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                className={`shrink-0 rounded px-3 py-1 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                   current ? "bg-raised underline decoration-2 underline-offset-4" : "text-muted hover:bg-raised"
                 }`}
               >
@@ -129,10 +149,9 @@ export default function App() {
           ) : page === "duplicates" ? (
             <DuplicatesPage externalUrl={status.data?.immich.external_url ?? null} session={duplicates} />
           ) : (
-            <div className="h-full overflow-y-auto p-6">
-              <h2 className="mb-4 text-2xl font-bold">{page === "settings" ? "Settings" : "Status"}</h2>
+            <PageColumn title={page === "settings" ? "Settings" : "Status"}>
               {page === "settings" ? <SettingsPage status={status} /> : <StatusPage {...status} />}
-            </div>
+            </PageColumn>
           )}
         </div>
       </main>

@@ -160,6 +160,9 @@ export const signIn = (email: string, password: string): Promise<Session> => pos
 
 export const endSession = (): Promise<Session> => postJson<Session>(`${SESSION_URL}/end`, {});
 
+export const grantKeyPermissions = (email: string, password: string, permissions: string[]): Promise<{ permissions: string[] }> =>
+  postJson<{ permissions: string[] }>("/api/key/permissions", { email, password, permissions });
+
 export const isNotFound = (error: unknown): boolean => error instanceof ApiError && error.status === 404;
 
 export const readCurrentRun = (signal?: AbortSignal): Promise<ActiveRun | null> =>

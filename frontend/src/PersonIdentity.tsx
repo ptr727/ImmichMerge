@@ -45,7 +45,7 @@ interface Props {
 export default function PersonIdentity({ person, onChangePerson, children }: Props) {
   const name = person ? personName(person) : "...";
   return (
-    <div className="flex items-center gap-2" data-testid="anchor-identity">
+    <div className="flex flex-wrap items-center gap-2" data-testid="anchor-identity">
       {person !== null && <img src={faceUrl(person.thumbnail_face_id, 160)} alt="" width={32} height={32} className="h-8 w-8 shrink-0 rounded object-cover ring-1 ring-line" />}
       <span className="max-w-56 truncate text-sm font-medium" title={name}>
         {name}

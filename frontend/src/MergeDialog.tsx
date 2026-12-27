@@ -291,7 +291,7 @@ function Report({ run, lookup, onClose, onUndo }: { run: MergeRun; lookup: Reado
         {good ? <CheckIcon className="h-4 w-4 shrink-0" /> : <WarnIcon className="h-4 w-4 shrink-0" />}
         {headline(run, anchorName)}
       </p>
-      <p className="text-xs text-muted">
+      <p className="text-muted">
         Into {anchorName}, started {new Date(run.started_at).toLocaleString()}
         {run.mode === "dry_run" && ", dry run, nothing was sent to Immich"}
       </p>
@@ -306,15 +306,15 @@ function Report({ run, lookup, onClose, onUndo }: { run: MergeRun; lookup: Reado
       {inFlight.length > 0 && <ItemList title={run.mode === "dry_run" ? "In flight when interrupted" : "May already be merged in Immich"} items={inFlight} lookup={lookup} recorded={run.people} testId="report-in-flight" />}
       {unsent.length > 0 && <ItemList title="Not sent to Immich" items={unsent} lookup={lookup} recorded={run.people} testId="report-unsent" />}
       {anchorUpdate !== null && (
-        <p className="text-xs text-muted" data-testid="report-anchor-update">
+        <p className="text-muted" data-testid="report-anchor-update">
           {anchorUpdate}
         </p>
       )}
-      <p className="text-xs text-muted" data-testid="report-journal">
+      <p className="text-muted" data-testid="report-journal">
         Journal entry {run.journal_id}
       </p>
       {(run.undo_run_id ?? null) !== null && (
-        <p className="text-xs text-muted" data-testid="report-undone">
+        <p className="text-muted" data-testid="report-undone">
           This merge was undone by run {run.undo_run_id}.
         </p>
       )}

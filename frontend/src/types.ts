@@ -3,7 +3,7 @@ export interface Settings {
   default_distance_cap: number;
   merge_chunk_size: number;
   dry_run: boolean;
-  theme: "dark" | "light";
+  theme: "dark" | "light" | "system";
   allow_immich_config_writes: boolean;
 }
 
@@ -830,6 +830,8 @@ export interface PipelineCheck {
   needed_by: StepId[];
   required_by: StepId[];
   fix: PipelineLink | null;
+  missing: string[];
+  use: string;
 }
 
 export interface PipelineQueue {

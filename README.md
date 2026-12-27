@@ -160,7 +160,8 @@ GRANT SELECT ON face_search, asset_face, person, asset, asset_edit, asset_exif, 
 A role created for an earlier version of the tool also needs `GRANT SELECT ON asset_edit TO peoplemerge_ro;`, since the tool reads rotate edits to show faces upright.
 It also needs `GRANT SELECT ON asset_exif TO peoplemerge_ro;`, since the tool reads the original size of an asset with a crop, rotate, or mirror edit to place its faces.
 It also needs `GRANT SELECT ON smart_search TO peoplemerge_ro;`, since the CLIP detector and the Duplicates page read the stored search embeddings.
-A role without that grant still passes the Status page's check.
+A role without that grant still passes the Database card's schema check.
+The setup list on the Status page shows Access to search embeddings as failed.
 Only the CLIP scan and the duplicate search are refused, naming the missing grant.
 The Status page names any table the role cannot read, and says where `smart_search` is missing or not granted.
 
@@ -181,6 +182,13 @@ The key belongs to your account, and the tool reads and merges that account's pe
 | `asset.edit.get`, `asset.edit.create`, `asset.edit.delete` | Read, add, and remove the rotate edit of the Orientation tab. Without all three every fix and undo is a dry run |
 | `job.create` | Asks Immich to detect faces again on a photo the tool fixed. Without it that request is off |
 | `userPreference.read`, `userPreference.update` | Show and change your People preferences on the Settings page |
+
+The key can start with fewer of these, and you can add the rest from the tool's Status page.
+"Grant missing permissions", in the API key card, takes the email and password of the account that owns the key, and uses them once.
+It changes the key in Immich at once, even in dry run, and removes no permission.
+Put TLS in front of the tool first, since the password crosses the network to it.
+Without sign-in, anyone who can reach the tool can try an Immich password there, as often as they like.
+Where password login is turned off in Immich, edit the key in Immich instead.
 
 An optional second key, from an admin account, lets the Settings page show Immich's face recognition settings and job queues.
 The CLIP detector also needs it, since `adminConfig.read` is how a scan reads Immich's CLIP model and service URLs.
@@ -232,7 +240,8 @@ Open `http://127.0.0.1:8080`, or the address your reverse proxy gives it.
 The Pipeline page opens first.
 It checks the setup, shows Immich's job queues, and lists each step with its outstanding work.
 The workbench is at `#/workbench`.
-The Status page shows whether the tool reached Immich and the database, which permissions the key carries, and whether merges are live.
+The Status page lists every setup item, with a fix where one is known.
+It shows whether the tool reached Immich and the database, which permissions the key carries and lacks, and whether merges are live.
 
 ### 5. Turn Off Dry Run
 
@@ -314,7 +323,7 @@ A run that is already going keeps the dry run and chunk size it started with.
 | `dry_run` | Simulates merges, photo turns, and detection requests instead of sending them | `true` |
 | `default_distance_cap` | Initial distance cap for a candidate search, above 0 and at most 1 | `0.6` |
 | `merge_chunk_size` | People per merge call, 1 or more | `50` |
-| `theme` | `dark` or `light` | `dark` |
+| `theme` | `dark`, `light`, or `system`, which follows the browser | `dark` |
 | `allow_immich_config_writes` | Lets the tool change Immich settings, set by the Settings page checkbox | `false` |
 
 ### Upgrading
@@ -333,6 +342,8 @@ docker compose -f docker-compose.yml -f immich-merge.yml up -d immich-merge
 ```
 
 To go back, set the image in `immich-merge.yml` to the version you ran before, such as `ptr727/immichmerge:0.3.33` in place of `ptr727/immichmerge:latest`.
+Where the theme is `system`, choose `dark` or `light` before you go back.
+An earlier version rejects `system`, so it runs on default settings and saves none until `settings.json` is corrected.
 Then put the copy back and start that image:
 
 ```shell

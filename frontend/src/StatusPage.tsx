@@ -1,9 +1,53 @@
+import KeyGrant from "./KeyGrantDialog";
 import { formatCount, grants, keyUnknown, type MergeModeInfo, mergeMode, untestedReason } from "./merge";
+import { missingPermissions } from "./pipeline";
 import RecentMerges from "./RecentMerges";
-import type { Status } from "./types";
+import SetupList from "./SetupList";
+import type { Pipeline, Status } from "./types";
 import { Badge, Card, Chips, Note, Row } from "./ui";
+import { usePolled, type PolledState } from "./usePolled";
 import type { StatusState } from "./useStatus";
 
+// The setup items the document holds, so the placeholder takes their place.
+const SETUP_ROWS = 18;
+
+function SetupCard({ data, error }: PolledState<Pipeline>) {
+  return (
+    <Card title="Setup">
+      {error !== null && (
+        <p className="text-bad-fg">
+          The setup items could not be read: {error}
+        </p>
+      )}
+      {data !== null && <SetupList checks={data.checks} here="#/status" />}
+      {data === null && error === null && (
+        <ul className="divide-y divide-line" aria-label="Loading setup items" aria-busy="true">
+          {Array.from({ length: SETUP_ROWS }, (_, index) => (
+            <li key={index} className="py-1.5">
+              <p className="skeleton w-64 max-w-full rounded">&nbsp;</p>
+              <p className="skeleton mt-px w-96 max-w-full rounded">&nbsp;</p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+function Permissions({ status, pipeline }: { status: Status; pipeline: PolledState<Pipeline> }) {
+  const read = status.key.permissions !== null;
+  const missing = read && pipeline.data !== null ? missingPermissions(pipeline.data.checks) : null;
+  let value = <>{read && pipeline.data === null && pipeline.error === null ? "checking" : "unknown"}</>;
+  if (missing !== null) {
+    value = <Badge ok={missing.length === 0}>{missing.length === 0 ? "all granted" : `${missing.length} missing`}</Badge>;
+  }
+  return (
+    <>
+      <Row label="Permissions">{value}</Row>
+      {missing !== null && missing.length > 0 && <Chips items={missing} tone="warn" />}
+    </>
+  );
+}
 
 function settingsMode(status: Status): { label: string; text: string; versionGated: boolean } {
   const { modes } = status;
@@ -48,7 +92,7 @@ function mergeText(mode: MergeModeInfo, versionGated: boolean): { label: string;
   return { label: "Merge enabled", text: "Merges are sent to Immich." };
 }
 
-function KeyCard({ status }: { status: Status }) {
+function KeyCard({ status, pipeline, onGranted }: { status: Status; pipeline: PolledState<Pipeline>; onGranted: () => void }) {
   const { key, modes } = status;
   const settings = settingsMode(status);
   const mode = mergeMode(status);
@@ -64,8 +108,15 @@ function KeyCard({ status }: { status: Status }) {
       <Row label="Present">
         <Badge ok={key.present}>{key.present ? "yes" : "no"}</Badge>
       </Row>
-      {key.permissions !== null && <Chips items={key.permissions} />}
       {key.error !== null && <Note>{key.error}</Note>}
+      <Permissions status={status} pipeline={pipeline} />
+      <KeyGrant status={status} pipeline={pipeline} onGranted={onGranted} />
+      {key.permissions !== null && (
+        <>
+          <Row label="Granted">{null}</Row>
+          <Chips items={key.permissions} />
+        </>
+      )}
       <Row label="Merge mode">
         <Badge ok={!mode.dryRun && mode.blocked === null}>{merge.label}</Badge>
       </Row>
@@ -118,7 +169,9 @@ function ToolCard({ status }: { status: Status }) {
   );
 }
 
-export default function StatusPage({ data, error }: StatusState) {
+export default function StatusPage({ data, error, refetch }: StatusState) {
+  // The orientation count is slow to read and no part of this page.
+  const pipeline = usePolled<Pipeline>("/api/pipeline?work=false");
   return (
     <>
       {error !== null && (
@@ -126,17 +179,20 @@ export default function StatusPage({ data, error }: StatusState) {
           {error}
         </div>
       )}
-      {data === null ? (
-        error === null && <p>Loading...</p>
-      ) : (
-        <div className="space-y-4">
-          <ImmichCard status={data} />
-          <KeyCard status={data} />
-          <DatabaseCard status={data} />
-          <ToolCard status={data} />
-          <RecentMerges />
-        </div>
-      )}
+      <div className="space-y-4">
+        <SetupCard {...pipeline} />
+        {data === null ? (
+          error === null && <p>Loading...</p>
+        ) : (
+          <>
+            <ImmichCard status={data} />
+            <KeyCard status={data} pipeline={pipeline} onGranted={refetch} />
+            <DatabaseCard status={data} />
+            <ToolCard status={data} />
+            <RecentMerges />
+          </>
+        )}
+      </div>
     </>
   );
 }

@@ -303,8 +303,9 @@ One container, one process.
 | `immich_schema` | exists | The only module containing SQL. Names every table and column read, checks on request that each exists, and reports counts. It also holds the face, count, assignment, people, and person-faces queries that `postgres_source` runs, all scoped to one owner. The Orientation tab's image, edit, and face count reads live there too, scoped the same way. The CLIP detector's `smart_search` count, training sample, model-check sample, and stage-1 reads live there as well (section 14). The schema check and `postgres_source` both read through the read-only session it opens. |
 | `immich_client` | exists | REST client: server version, current user, signing a user in and out, key permissions, admin config, user preferences, and queues. It also makes the writes of a merge and an undo, `merge_people`, `reassign_face`, `create_person`, `update_person`, and `delete_person`, and reads `asset_image` with a streaming variant. It also holds the Orientation tab's calls: an asset's edits read, replaced, and cleared, the face detection request, and smart search. A second client there calls Immich's machine-learning service for the CLIP detector, with no key (section 14, CLIP Detector). Each id it puts in a path is checked where it enters. `merge` checks a merge's ids as UUIDs. An asset route serves only an asset of the face store, the orientation queue, or a duplicate pair. |
 | `api` | exists | FastAPI routes: `/healthz`, `/api/status`, `/api/pipeline`, `/api/settings`, the `/api/face-settings` routes, the workbench routes, the merge routes, and the `/img` routes (HTTP API below). It installs the sign-in gate where sign-in is on. It serves the built frontend after them. It builds what belongs to the server and the one `UserContext`. The server's part is the environment, the tool settings, the `RunManager`, the face crop cache, and the admin key's reads |
-| `user_context` | exists | `UserContext`, everything the app holds for one user. That is the `UserState`, the workbench, the proposals reader, and the merge, undo, and move managers. It is also the Orientation queue, the CLIP scan, the duplicate search, and the scan schedule. It also holds what these do with the user's key or reads, and starts and stops their threads as the app's lifespan. A route reaches it through the `CurrentUser` dependency. The status, the tool settings, the face settings, the active run, and the session routes do not. `tests/test_api_contract.py` lists each such route under `/api` and `/img`. The status and the face settings read the configured key themselves, the latter for its user's own People preferences |
+| `user_context` | exists | `UserContext`, everything the app holds for one user. That is the `UserState`, the workbench, the proposals reader, and the merge, undo, and move managers. It is also the Orientation queue, the CLIP scan, the duplicate search, and the scan schedule. It also holds what these do with the user's key or reads, and starts and stops their threads as the app's lifespan. A route reaches it through the `CurrentUser` dependency. The status, the tool settings, the face settings, the active run, the key grant, and the session routes do not. `tests/test_api_contract.py` lists each such route under `/api` and `/img`. The status and the face settings read the configured key themselves, the latter for its user's own People preferences |
 | `sign_in` | exists | The optional sign-in (Security below): the sessions and accepted API keys held in memory, the `/api/session` routes, and the middleware. That refuses every other `/api` and `/img` request without a credential |
+| `key_grant` | exists | Adds missing permissions to the configured API key through a sign-in of the account that owns it (Security below) |
 | `immich_api` | exists | `ImmichApi`, the client surface the app uses, and one read with a client that is closed after it |
 | `api_models` | exists | The answers of the supported routes, their version, and how a route declares them (Scripts below) |
 | `pipeline` | exists | Pure functions that turn already-read inputs into the pipeline document: the setup checks, the job queues, and the six steps (section 16) |
@@ -375,7 +376,7 @@ An unreadable file keeps the last good settings.
 | `default_distance_cap` | float above 0 and at most 1, `0.6` | Initial distance cap for a candidate search |
 | `merge_chunk_size` | integer, 1 or more, `50` | People per merge call |
 | `dry_run` | boolean, `true` | Simulates merges instead of sending them |
-| `theme` | `dark` or `light`, `dark` | UI theme |
+| `theme` | `dark`, `light`, or `system`, `dark` | UI theme |
 | `allow_immich_config_writes` | boolean, `false` | The in-app toggle that gates Immich settings writes |
 
 `state.db` is SQLite with a `schema_version` table and numbered migrations.
@@ -930,7 +931,8 @@ The coupling to Immich is kept small and in two files, so a new Immich version i
    Nothing else knows a table, column, or route name.
 4. **The REST surface is:**
    - server version, current user, and key permissions (`GET /api-keys/me`),
-   - `POST /auth/login` and `POST /auth/logout`, for the optional sign-in,
+   - `POST /auth/login` and `POST /auth/logout`, for the optional sign-in and the API key grant,
+   - `GET /api-keys` and `PATCH /api-keys/{id}`, for the API key grant (Security),
    - `POST /people/merge`,
    - `POST /people`, `PATCH /people/{id}`, and `DELETE /people/{id}`,
    - `PUT /faces/{personId}` to put a loose face on a person,
@@ -958,7 +960,7 @@ The coupling to Immich is kept small and in two files, so a new Immich version i
    A 4.0.0 release candidate reports `4.0.0`, the same as the final release.
    So the two cannot be told apart at runtime (`v4.0.0-rc.0`, `v4.0.0-rc.1`, and `v4.0.0-rc.3` all report it).
    So the range does not try to.
-   On a version outside that range, every write to Immich is refused.
+   On a version outside that range, every write to Immich is refused, the API key grant aside (Security).
    A live merge request is refused with 403 before anything is journaled.
    A settings preview or apply is refused with 409 before anything is journaled or sent.
    Each refusal names the version, the tested range, and `IMMICHMERGE_ALLOW_UNTESTED_VERSION`.
@@ -976,7 +978,7 @@ The coupling to Immich is kept small and in two files, so a new Immich version i
    Its `merge_allowed` field covers every write despite its name, and `modes.settings_writable` is false whenever `merge_allowed` is.
    The merge confirmation dialog shows the reason and disables the live merge button.
    The explorer shows the same reason as each setting's write block.
-   The Status page shows it once, in the API key card under the merge mode.
+   The Status page shows it in the Setup card's version item, and in the API key card under the merge mode.
 7. **Tier 2 runs against every supported version** (section 8), the ones `tests/tier2/versions.json` lists.
 
 ### Database Reads (read-only)
@@ -1600,6 +1602,7 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | Route | Answer |
 | --- | --- |
 | `GET /api/status` | `{api_version, tool, settings, immich, key, admin_key, modes, version_check, database}`. `api_version` is the version of the supported API (Scripts) |
+| `POST /api/key/permissions` | Body `{email, password, permissions}`, the sign-in of the account that owns the API key and the permissions to add to the key (Security). 200 with `{permissions}`, what the key holds then. 422 for a body that does not fit, an empty list, or a name the tool does not use. 401 with Immich's reason where Immich refuses the sign-in. 403 where the account does not own the key. 502 where no key is configured, where Immich cannot answer or refuses the change, and where the change cannot be confirmed |
 | `GET /api/decisions?after=&limit=` | `{decisions, newest}`. `decisions` holds the decision record's rows with an id above `after` (default 0), oldest first. `limit` is 1 to 1,000 with a default of 500. Each row is `{id, decided_at, kind, action, client, bulk, mode, run_id, app_version, detail}` (Decision Record). `newest` is the highest id of the key's user (Owners), 0 where that user has no record. It is 0 with a new key until Immich first answers. A `newest` below the caller's last id has one of three causes. `state.db` was replaced, the key is another user's, or a new key awaits Immich's first answer. It answers while the store loads and while the Orientation tab is unconfigured |
 | `GET /api/export` | The stored answers and the decision record with what they name, as an attachment (Export) |
 | `POST /api/replay/plan` | Body `{export, export_keys?, import_keys?, matches?}`. The requests that bring this library towards the export, and what cannot be (Replay) |
@@ -1673,7 +1676,7 @@ A request can name its sender in the `ImmichMerge-Client` header. That covers a 
 The sender is `page`, `script`, or `replay`.
 Without it the sender is `script`, and any other value answers 422. The pages send `page`.
 Every other route is internal and can change at any time.
-Those are `/healthz`, the pipeline, the face settings, an asset's faces, the `/img` routes, and the duplicate pair routes.
+Those are `/healthz`, the pipeline, the key grant, the face settings, an asset's faces, the `/img` routes, and the duplicate pair routes.
 
 - **The contract is `openapi.json`**, committed at the root of the repository and served at `/openapi.json`.
   An internal route is declared with `include_in_schema=False`, so it is in neither.
@@ -1724,6 +1727,26 @@ An apply takes only turns that are stored as accepted (section 14), so a script 
   The `dry_run` setting forces it regardless.
   A key whose permissions Immich does not report forces nothing, since whether it holds `person.merge` is unknown.
   With `dry_run` off, merging is refused until that is resolved, by the UI and at run start alike.
+- **The Status page can add the permissions the key lacks.**
+  Immich lets an API key grant only what it holds itself.
+  It lets a signed-in user set any permission on a key of their own.
+  So the grant takes the email and password of the account that owns the key, and uses them once, as signing in does.
+  It reads the key with `GET /api-keys/me` for its id before the password is sent anywhere.
+  It signs in with `POST /auth/login` and reads that user's keys with `GET /api-keys`.
+  A list without the configured key's id means another account owns it, and the request is refused, naming nobody.
+  The admin role is not asked for.
+  `PATCH /api-keys/{id}` then sends the permissions that list holds for the key and the chosen ones after them, so it removes none.
+  A key that already holds every chosen one, or `all`, is not written.
+  Only the permissions the tool uses can be chosen, so none that only a step not built yet would use.
+  The session is ended with `POST /auth/logout` on every outcome, and a failed logout is logged and does not fail the grant.
+  The key is read again with `GET /api-keys/me`, and only a key that holds what was chosen answers success.
+  A change that Immich did not refuse and that cannot be read back is reported as unconfirmed.
+  It changes the key and no photo, face, or person, so dry run and the untested-version gate do not stop it.
+  The dialog says that it changes the key at once.
+  With sign-in on, the route is protected as every other `/api` route is, with the same cross-site check.
+  With sign-in off, the Immich password is what guards it, and the tool does not limit how often one can be tried.
+  A JSON body is required, so another site's form post is refused.
+  Where Immich has password login turned off, the key is edited by hand in Immich.
 - **Main key permissions needed:**
   `user.read`, `person.merge`, `face.update` (to put a loose face on a person), and `asset.view`.
   `asset.read` is for the Orientation tab's smart search.
@@ -1916,7 +1939,17 @@ It starts no job, since every follow-up in the table above is a library-wide run
   Status lives at `#/status` and Settings at `#/settings`.
   The Orientation tab lives at `#/orientation` (section 14).
   A Settings page holds the Face Settings explorer (section 6) and the tool's own settings.
-  A Status page shows the Immich URL and version, key permissions and the derived modes, the schema check result, counts, and the tool version.
+  A Status page shows the setup items (section 16).
+  It also shows the Immich URL and version, key permissions and the derived modes, the schema check result, counts, and the tool version.
+- **Page widths and text:**
+  Pipeline, Status, and Settings share one centered column, 896 px wide at most, with the page title inside it.
+  The Workbench, Groups, Orientation, and Duplicates pages take the full width.
+  In a card of the column pages, a value stands right after its label, which has a fixed width.
+  Under 640 px wide the value goes under its label.
+  The page links then take a second header row that scrolls by itself, with the current page's link in view.
+  No page scrolls sideways at 390 px.
+  No text is smaller than 13 px: `index.css` sets Tailwind's `--text-xs` to that size, and no class sets an arbitrary text size.
+  Explanations in sentences take the next size up, 14 px.
 - **Top bar:** the anchor's thumbnail, name, and face count with a "Change person" button, filter chips, and sort.
   It also holds the distance slider, live counts, and the primary merge button.
 - **Grid:** a virtualized contact sheet, grouped under distance-band headers.
@@ -2082,6 +2115,10 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
   The server reports how many faces the load reads, but not how many it has read so far.
   So there is no true progress to show, and no progress bar.
 - **Themes:** the `dark` class on the root follows `settings.theme`, and every page paints with semantic color tokens.
+  `system` follows the browser's `prefers-color-scheme`, and an open page follows a change to it.
+  A page that has not read the settings is dark, the sign-in form of a fresh load included.
+- **The icon** is `frontend/public/icon.svg`, both the favicon and the drawing beside the name in the header and the sign-in form.
+  It is a static file, so it loads without a sign-in.
 
 ### Outlier Page Decisions
 
@@ -2240,7 +2277,7 @@ Every action goes through the confirmation, run, report, and undo of the Merge F
      With dry run off and the key's permissions unreadable or no key set, no mode is announced, since the permissions are unknown.
      The dialog shows "Merging is off" with how to proceed, and the disabled button reads "Merge".
      This reason comes before the untested-version one when both apply.
-     The Status page then shows it in place of the version refusal, beside the version note.
+     The Status page's merge mode then shows it in place of the version refusal, beside the version note.
      On an untested Immich version a live merge shows "Merging is off" with the version, the tested range, and the override.
      The button is disabled and reads "Merge".
    - warnings, each counted and listed.
@@ -4496,12 +4533,12 @@ The page starts no queue and writes nothing.
 
 | Step | State | Link |
 | --- | --- | --- |
-| 1. Check setup | Needs attention while any item fails | The Status page |
+| 1. Check setup | Needs attention while a required item fails | The Status page |
 | 2. Wait for Immich's jobs | Busy while a queue has work, unknown where the queues cannot be read | Immich's job queues page, none without `IMMICH_EXTERNAL_URL` |
 | 3. Analyze the library | Not built yet ([#330][issue-330]) | None |
-| 4. Fix orientation | Needs attention while a failed item is needed by it | The Orientation tab |
+| 4. Fix orientation | Needs attention while a failed item is required by it | The Orientation tab |
 | 5. Merge duplicate photos | Not built yet ([#334][issue-334]) | The Duplicates page, which records answers only |
-| 6. Merge people | Needs attention while a failed item is needed by it | The workbench |
+| 6. Merge people | Needs attention while a failed item is required by it | The workbench |
 
 The orientation step counts the queued photos still to review, as the Orientation tab counts them.
 The people step counts the people with no name in the face store who are not hidden, once the store is ready.
@@ -4511,14 +4548,27 @@ The route never loads or re-reads the store.
 
 Each item has a state of `pass`, `fail`, `unknown` (it could not be read), or `later` (only a step not built yet needs it).
 `needed_by` names the steps that use it, and `required_by` the steps among them whose page cannot do its job without it.
-A step needs attention while any failed item it uses is listed, required or not.
-A failed item that no step requires says `Optional:` before its detail.
+A failed item that some step requires is a required one, and any other failed item is optional.
+The setup step counts the two apart.
+The orientation and people steps need attention only while a failed item names them in `required_by`.
+A failed item such a step only uses leaves the step ready, and its sentence names it after `Limited without:`.
+The Status page's Setup card lists every item, and the setup step lists only the failed and unread ones.
+One component, `SetupList.tsx`, draws both from this document, and marks an optional item Optional rather than Fail.
+Each permission item names in `missing` the permissions the key lacks, and every other item's list is empty.
+Each also gives in `use` what its group of permissions is for, and every other item's is empty.
+The `permissions_duplicates` item is the exception.
+Its detail names permissions and its list stays empty, since nothing uses them yet.
+The Status page's API key card counts those names and lists them, required ones first, apart from the granted ones.
+Under them its **Grant missing permissions** button opens a dialog of those names, each group with its `use` (Security).
+The People preferences item names no step, since the Settings page is none.
 A failed or unread item carries a fix link.
 A permission item links to the API keys page in Immich, or to the Status page without `IMMICH_EXTERNAL_URL`.
 A setting read as off links to Immich's machine learning settings, or to the Status page without that URL.
 An unread setting links to the Status page.
 Its detail names the admin key only where that key is missing, or Immich refused it with 401 or 403.
 Otherwise it gives the read error, says Immich is not reachable, or says the config does not report the setting.
+The Status page leaves out a link to itself.
+So a failed item's detail says what to set or change where no link leads there and a fix is known.
 Failing items are listed first.
 The items are built from the `/api/status` reads plus the admin config.
 
@@ -4535,6 +4585,7 @@ The items are built from the `/api/status` reads plus the admin config.
 | `person.create`, `person.update`, `face.update`, `person.delete` (undo) | People | None |
 | `asset.edit.get`, `asset.edit.create`, `asset.edit.delete` | Orientation | Orientation |
 | `job.create` | Orientation | None |
+| `userPreference.read`, `userPreference.update` (People preferences) | None | None |
 | Database reachable and the schema check passing | Orientation, duplicates, people | Orientation, duplicates, people |
 | `smart_search` readable | Analyze, orientation, duplicates | Duplicates |
 | Machine learning, CLIP, and face recognition enabled | Analyze, orientation | None |

@@ -45,7 +45,7 @@ export default function ZoomPicture({ src, fullSrc, drawnWidth, onLoad, ...image
         onError={() => settle("failed")}
       />
       {current?.outcome === "failed" && (
-        <p role="status" className="pointer-events-none absolute inset-x-0 bottom-0 z-10 bg-black/80 px-3 py-1 text-center text-xs text-white">
+        <p role="status" className="pointer-events-none absolute inset-x-0 bottom-0 z-10 bg-black/80 px-3 py-1 text-center text-sm text-white">
           Full resolution could not be loaded, so this is the preview. The API key may lack asset.download.
         </p>
       )}
