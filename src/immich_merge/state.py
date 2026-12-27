@@ -759,7 +759,9 @@ def start_merge(
         conn.executemany(
             f"DELETE FROM confirmations WHERE {_CONFIRMATION}", [(owner, anchor_id, face) for face in unconfirmed]
         )
-        record_decisions(conn, owner, [replace(decision, mode=mode, run_id=journal_id) for decision in decisions])
+        record_decisions(
+            conn, owner, [replace(decision, mode=mode, run_id=journal_id) for decision in decisions], created
+        )
         return journal_id, created
 
 
@@ -789,7 +791,7 @@ def finish_merge(user: UserState, journal_id: int, outcome: str, results: dict[s
             "SELECT kind, mode FROM merge_journal WHERE owner_id = ? AND id = ?", (owner, journal_id)
         ).fetchone()
         if row is not None and row[0] in PEOPLE_KINDS:
-            record_decisions(conn, owner, [_ended(journal_id, row[0], row[1], outcome, results)])
+            record_decisions(conn, owner, [_ended(journal_id, row[0], row[1], outcome, results)], finished)
     return finished
 
 
@@ -913,7 +915,7 @@ def interrupt_open_merges(config_dir: Path, sweeps: Mapping[str, SweepHook] | No
                 (finished, json.dumps(results), journal_id),
             )
             if kind in PEOPLE_KINDS:
-                record_decisions(conn, owner, [_ended(journal_id, kind, mode, "interrupted", results)])
+                record_decisions(conn, owner, [_ended(journal_id, kind, mode, "interrupted", results)], finished)
         return len(open_rows)
 
 
@@ -1320,9 +1322,14 @@ class Decision:
     run_id: int | None = None
 
 
-def record_decisions(conn: sqlite3.Connection, owner_id: str, decisions: Sequence[Decision]) -> None:
-    """Add each decision to the record, in the caller's write transaction, so neither exists without the other."""
-    stamp = now()
+def record_decisions(
+    conn: sqlite3.Connection, owner_id: str, decisions: Sequence[Decision], at: str | None = None
+) -> None:
+    """Add each decision to the record, in the caller's write transaction, so neither exists without the other.
+
+    `at` is the time the caller stored for the same event, so that both hold one time. None reads the clock.
+    """
+    stamp = now() if at is None else at
     version = get_version()
     conn.executemany(
         "INSERT INTO decisions "
@@ -1717,7 +1724,7 @@ def flag_suspect(
         row = _suspect(conn, owner, asset_id)
         if row is None or not _flag_stands(conn, owner, row, seen):
             detail = _shown_detail(conn, owner, asset_id, seen)
-            record_decisions(conn, owner, [Decision("turn", "flag", detail, client, bulk=False)])
+            record_decisions(conn, owner, [Decision("turn", "flag", detail, client, bulk=False)], stamp)
         if row is not None:
             conn.execute(
                 "UPDATE orientation_suspects SET status = 'pending', proposed_turn = NULL, confidence = NULL, "
@@ -1785,7 +1792,7 @@ def set_suspect_status(
             ]
         else:
             records = [Decision("turn", "restore", {"asset_id": asset_id}, client, bulk) for asset_id in changed]
-        record_decisions(conn, owner, records)
+        record_decisions(conn, owner, records, stamp)
     return changed
 
 
@@ -1868,9 +1875,10 @@ def accept_turn(
                 record_decisions(conn, owner, [_accepted(conn, owner, item, client, seen, False)])
             return True
         conn.execute("DELETE FROM accepted_turns WHERE owner_id = ? AND asset_id = ?", (owner, item.asset_id))
-        stored = bool(conn.execute(_INSERT_TURN, (owner, *_turn_key(item), 0, now())).rowcount)
+        stamp = now()
+        stored = bool(conn.execute(_INSERT_TURN, (owner, *_turn_key(item), 0, stamp)).rowcount)
         if stored:
-            record_decisions(conn, owner, [_accepted(conn, owner, item, client, seen, False)])
+            record_decisions(conn, owner, [_accepted(conn, owner, item, client, seen, False)], stamp)
         return stored
 
 
@@ -1923,7 +1931,7 @@ def replace_bulk_turns(
             stands = last is not None and (last[0], last[2], last[3]) == ("accept", item.turn, item.edits_fingerprint)
             if _turn_key(item) in added or not stands:
                 records.append(_accepted(conn, owner, item, client, seen, True))
-        record_decisions(conn, owner, records)
+        record_decisions(conn, owner, records, stamp)
 
 
 def remove_turns(user: UserState, asset_ids: Sequence[str], client: Client = "script") -> int:
@@ -2065,6 +2073,7 @@ def journal_change(user: UserState, change: NewChange, *, clear_proposal: bool) 
     A dry run clears nothing, and its `simulated` outcome is final, so it is recorded here.
     """
     owner = user.owner_id
+    stamp = now()
     with closing(open_state(user.config_dir)) as conn:
         _begin(conn)
         try:
@@ -2076,7 +2085,7 @@ def journal_change(user: UserState, change: NewChange, *, clear_proposal: bool) 
                 (
                     owner,
                     change.run_id,
-                    now(),
+                    stamp,
                     change.asset_id,
                     change.mode,
                     json.dumps(change.before),
@@ -2105,6 +2114,7 @@ def journal_change(user: UserState, change: NewChange, *, clear_proposal: bool) 
                             change.undo_of,
                         )
                     ],
+                    stamp,
                 )
             conn.execute("COMMIT")
         except BaseException:
@@ -2395,6 +2405,7 @@ def add_dismissal(
     It is recorded with what was proposed, unless the pair is stored either way and that is still its last answer.
     """
     owner = user.owner_id
+    stamp = now()
     pair = (kind, anchor_id, candidate_id, owner)
     with _writing(user.config_dir) as conn:
         stored = conn.execute(f"SELECT 1 FROM dismissals WHERE {_DISMISSED_PAIR}", pair).fetchone()
@@ -2404,11 +2415,11 @@ def add_dismissal(
         conn.execute(
             "INSERT OR IGNORE INTO dismissals (owner_id, created_at, anchor_person_id, candidate_kind, candidate_id) "
             "VALUES (?, ?, ?, ?, ?)",
-            (owner, now(), anchor_id, kind, candidate_id),
+            (owner, stamp, anchor_id, kind, candidate_id),
         )
         if stored is None or last != ("not_same",):
             detail = {**pair_detail(anchor_id, kind, candidate_id), "proposed": proposed}
-            record_decisions(conn, owner, [Decision("person", "not_same", detail, client, bulk=False)])
+            record_decisions(conn, owner, [Decision("person", "not_same", detail, client, bulk=False)], stamp)
 
 
 def _delete_dismissals(user: UserState, where: str, parameters: tuple[str, ...], client: Client, *, bulk: bool) -> int:
@@ -2483,6 +2494,7 @@ def add_confirmations(
     Each is recorded with what was shown, unless it is stored and that is still the pair's last answer.
     """
     owner = user.owner_id
+    stamp = now()
     with _writing(user.config_dir) as conn:
         records: list[Decision] = []
         for face_id, shown in proposed.items():
@@ -2495,12 +2507,12 @@ def add_confirmations(
             ).fetchone()
             conn.execute(
                 "INSERT OR IGNORE INTO confirmations (owner_id, person_id, face_id, created_at) VALUES (?, ?, ?, ?)",
-                (owner, person_id, face_id, now()),
+                (owner, person_id, face_id, stamp),
             )
             if stored is None or last != ("confirm",):
                 detail = {**pair_detail(person_id, "face", face_id), "proposed": shown}
                 records.append(Decision("person", "confirm", detail, client, bulk=len(proposed) > 1))
-        record_decisions(conn, owner, records)
+        record_decisions(conn, owner, records, stamp)
 
 
 def clear_confirmations(user: UserState, person_id: str, face_ids: Sequence[str], client: Client = "script") -> int:
@@ -2845,14 +2857,17 @@ def answer_duplicate_pair(
                 "SELECT answer, revised FROM duplicate_answers WHERE owner_id = ? AND first = ? AND second = ?",
                 (owner, first, second),
             ).fetchone()
+            stamp = now()
             revised = held is not None and bool(held[1] or (held[0] != "skip" and held[0] != answer))
             conn.execute(
                 f"INSERT OR REPLACE INTO duplicate_answers (owner_id, {_PAIR_COLUMNS}, answer, answered_at, revised) "
                 f"VALUES (?, {_PAIR_MARKS}, ?, ?, ?)",
-                (owner, *_pair_values(pair), answer, now(), revised),
+                (owner, *_pair_values(pair), answer, stamp, revised),
             )
             if held is None or held[0] != answer:
-                record_decisions(conn, owner, [_duplicate_record(pair, answer, client, photos or {}, not revised)])
+                record_decisions(
+                    conn, owner, [_duplicate_record(pair, answer, client, photos or {}, not revised)], stamp
+                )
             conn.execute("COMMIT")
         except BaseException:
             conn.execute("ROLLBACK")
