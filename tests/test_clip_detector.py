@@ -204,13 +204,19 @@ def test_every_turn_is_png_even_for_a_jpeg_and_exif_orientation_is_ignored() -> 
         (b"CMYK", 500, False),
     ],
 )
-def test_the_color_profile_is_kept_unless_the_service_would_fail_on_it(space: bytes, size: int, kept: bool) -> None:
+def test_each_turn_keeps_the_pixels_and_the_profile_unless_the_service_would_fail_on_it(
+    space: bytes, size: int, kept: bool
+) -> None:
     profile = (bytes(16) + space).ljust(size, b"\0")
     buffer = io.BytesIO()
-    Image.new("RGB", (4, 2)).save(buffer, format="JPEG", icc_profile=profile)
-    for png in cd.turned_pngs(buffer.getvalue()):
+    noise = np.random.default_rng(13).integers(0, 256, size=(24, 40, 3), dtype=np.uint8)
+    Image.fromarray(noise).save(buffer, format="JPEG", icc_profile=profile)
+    with Image.open(buffer) as source:
+        pixels = np.asarray(source.convert("RGB"))
+    for quarters, png in enumerate(cd.turned_pngs(buffer.getvalue())):
         with Image.open(io.BytesIO(png)) as turned:
             assert turned.info.get("icc_profile") == (profile if kept else None)
+            assert np.array_equal(np.asarray(turned), np.rot90(pixels, k=-quarters))
 
 
 def test_bytes_that_are_not_an_image_are_refused() -> None:
