@@ -112,6 +112,13 @@ test("no page shows text under the smallest size", async ({ page }) => {
   });
 });
 
+test("the key grant dialog shows no text under the smallest size", async ({ page }) => {
+  await page.goto(`${SMALL}/#/status`);
+  await page.getByRole("button", { name: "Grant missing permissions" }).click();
+  await page.getByRole("button", { name: "Grant", exact: true }).waitFor();
+  expect(await smallText(page), "key grant").toEqual([]);
+});
+
 test("the merge and move confirmations show no text under the smallest size", async ({ page }) => {
   const dialog = page.getByTestId("merge-dialog");
   const anchor = await pickAnchor(SMALL);

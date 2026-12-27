@@ -1941,6 +1941,15 @@ It starts no job, since every follow-up in the table above is a library-wide run
   A Settings page holds the Face Settings explorer (section 6) and the tool's own settings.
   A Status page shows the setup items (section 16).
   It also shows the Immich URL and version, key permissions and the derived modes, the schema check result, counts, and the tool version.
+- **Page widths and text:**
+  Pipeline, Status, and Settings share one centered column, 896 px wide at most, with the page title inside it.
+  The Workbench, Groups, Orientation, and Duplicates pages take the full width.
+  In a card of the column pages, a value stands right after its label, which has a fixed width.
+  Under 640 px wide the value goes under its label.
+  The page links then take a second header row that scrolls by itself, with the current page's link in view.
+  No page scrolls sideways at 390 px.
+  No text is smaller than 13 px: `index.css` sets Tailwind's `--text-xs` to that size, and no class sets an arbitrary text size.
+  Explanations in sentences take the next size up, 14 px.
 - **Top bar:** the anchor's thumbnail, name, and face count with a "Change person" button, filter chips, and sort.
   It also holds the distance slider, live counts, and the primary merge button.
 - **Grid:** a virtualized contact sheet, grouped under distance-band headers.
