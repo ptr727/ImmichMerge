@@ -114,7 +114,7 @@ class Settings(BaseModel):
     default_distance_cap: float = Field(default=0.6, gt=0, le=MAX_DISTANCE_CAP)
     merge_chunk_size: int = Field(default=50, ge=1)
     dry_run: bool = True
-    theme: Literal["dark", "light"] = "dark"
+    theme: Literal["dark", "light", "system"] = "dark"
     allow_immich_config_writes: bool = False
 
 

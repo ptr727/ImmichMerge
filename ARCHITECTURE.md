@@ -376,7 +376,7 @@ An unreadable file keeps the last good settings.
 | `default_distance_cap` | float above 0 and at most 1, `0.6` | Initial distance cap for a candidate search |
 | `merge_chunk_size` | integer, 1 or more, `50` | People per merge call |
 | `dry_run` | boolean, `true` | Simulates merges instead of sending them |
-| `theme` | `dark` or `light`, `dark` | UI theme |
+| `theme` | `dark`, `light`, or `system`, `dark` | UI theme |
 | `allow_immich_config_writes` | boolean, `false` | The in-app toggle that gates Immich settings writes |
 
 `state.db` is SQLite with a `schema_version` table and numbered migrations.
@@ -2104,6 +2104,10 @@ Out of view selected cards count as selected, so they are cleared before Esc lea
   The server reports how many faces the load reads, but not how many it has read so far.
   So there is no true progress to show, and no progress bar.
 - **Themes:** the `dark` class on the root follows `settings.theme`, and every page paints with semantic color tokens.
+  `system` follows the browser's `prefers-color-scheme`, and an open page follows a change to it.
+  A page that has not read the settings is dark, the sign-in form of a fresh load included.
+- **The icon** is `frontend/public/icon.svg`, both the favicon and the drawing beside the name in the header and the sign-in form.
+  It is a static file, so it loads without a sign-in.
 
 ### Outlier Page Decisions
 

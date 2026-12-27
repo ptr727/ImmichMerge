@@ -66,13 +66,13 @@ export const TOOL_FIELDS: readonly ToolField[] = [
     key: "theme",
     title: "Theme",
     kind: "choice",
-    options: ["dark", "light"],
+    options: ["dark", "light", "system"],
     minimum: null,
     maximum: null,
-    range: "Dark or light",
+    range: "Dark, light, or system",
     default: "dark",
     meaning: "The colors of this tool's pages.",
-    effect: "Applies to every page as soon as it is saved.",
+    effect: "Applies to every page as soon as it is saved. System follows the browser's light or dark preference.",
   },
 ];
 

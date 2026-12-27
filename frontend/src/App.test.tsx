@@ -334,6 +334,36 @@ describe("Routing", () => {
     await waitFor(() => expect(document.documentElement.classList.contains("dark")).toBe(false));
   });
 
+  it("follows the browser's color scheme under the system theme, and stops listening when it goes", async () => {
+    let scheme = false;
+    const listeners = new Set<() => void>();
+    vi.stubGlobal("matchMedia", (media: string) => ({
+      media,
+      get matches() {
+        return scheme;
+      },
+      addEventListener: (_type: string, listener: () => void) => listeners.add(listener),
+      removeEventListener: (_type: string, listener: () => void) => listeners.delete(listener),
+    }));
+    const system = { ...status, settings: { ...status.settings, theme: "system" as const } };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(url.startsWith("/api/pipeline") ? quietPipeline : system) })),
+    );
+    window.location.hash = "#/";
+    const view = render(<App />);
+    const dark = () => document.documentElement.classList.contains("dark");
+    await waitFor(() => expect(listeners.size).toBe(1));
+    expect(dark()).toBe(false);
+    for (const next of [true, false]) {
+      scheme = next;
+      act(() => listeners.forEach((listener) => listener()));
+      expect(dark()).toBe(next);
+    }
+    view.unmount();
+    expect(listeners.size).toBe(0);
+  });
+
   it("follows a popstate that changes the page", async () => {
     window.location.hash = "#/status";
     const unconfigured = {

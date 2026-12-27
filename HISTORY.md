@@ -27,6 +27,7 @@ Find and merge similar people in Immich using face-embedding distance.
   - Refuses to start on a `state.db` that a newer version has changed, and names both versions. Before, it started and could lose changes without an error.
   - Adds **Grant missing permissions** to the Status page, which adds them to the API key with the key owner's Immich sign-in.
   - Adds an optional sign-in, `IMMICHMERGE_SIGN_IN`, that lets only an Immich admin use the tool. It is off by default.
+  - Adds a **System** theme that follows the browser's light or dark preference, and an app icon and favicon.
   - Tested against Immich 4.0.0 and 4.0.1, on the PostgreSQL 19 and 14 images.
 
 - Version 0.2:
