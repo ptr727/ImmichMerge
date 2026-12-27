@@ -659,6 +659,27 @@ test.describe("Orientation tab", () => {
     await cancelAcrossTheRead(page, page.getByRole("dialog", { name: "Confirm turns" }), "**/api/face-settings", () => apply.click(), "Simulate 1 turn");
   });
 
+  test("keeps Cancel from moving sideways when a late status answer names the detection request", async ({ page }) => {
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    await page.route("**/api/status", async (route) => {
+      await held;
+      await route.continue();
+    });
+    await openFixed(page, SMALL);
+    await fixedCard(page, 16).getByRole("checkbox").check();
+    await page.getByRole("button", { name: "Detect faces again" }).click();
+    const dialog = page.getByRole("dialog", { name: "Confirm face detection" });
+    await expect(dialog.getByRole("button", { name: "Reading the mode..." })).toBeDisabled();
+    const cancel = dialog.getByRole("button", { name: "Cancel" });
+    const before = await cancel.boundingBox();
+    answer();
+    await expect(dialog.getByRole("button", { name: "Simulate detecting faces on 1 photo" })).toBeVisible();
+    expect((await cancel.boundingBox())?.x).toBe(before?.x);
+    await cancel.click();
+    await expect(dialog).toHaveCount(0);
+  });
+
   test("holds off turns and detection requests while a run started elsewhere holds the slot", async ({ page }) => {
     await openOrientation(page, SMALL);
     await acceptTurn(page, 1, "2");
