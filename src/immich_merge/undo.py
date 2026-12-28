@@ -475,7 +475,6 @@ def claimed_after(
     One whose write a later move cannot vouch for is claimed where it was to go to this move's target.
     It is claimed too where `owners` shows it on that later move's own target, since the write landed.
     A move that unassigns faces sends them to no person, so for two such moves that is one target.
-    For such a later move, `owners` showing no person counts as its target too.
     Elsewhere it did not land, or this undo does not take it.
     That claim is not made where an undo of an older run holds the face against the later move.
     The later move's undo cannot take it then, and neither undo could finish.
@@ -486,10 +485,8 @@ def claimed_after(
     for move in state.later_moves(user, move_id):
         moved, uncertain = state.move_faces(move.results)
         if uncertain and move.target_id is not None:
-            unassigned = bool(move.results.get("unassign"))
-            to_target = move.target_id == target_id or (unassign and unassigned)
-            places = {move.target_id, None} if unassigned else {move.target_id}
-            reached = {face for face in uncertain if to_target or (face in owners and owners[face] in places)}
+            to_target = move.target_id == target_id or bool(unassign and move.results.get("unassign"))
+            reached = {face for face in uncertain if to_target or owners.get(face) == move.target_id}
             moved |= reached - older_undo_claims(user, move.journal_id, move.target_id)
         claimed |= moved - move.returned
     for merge in state.later_merges(user, move_id, ""):
