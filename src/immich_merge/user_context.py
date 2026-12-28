@@ -4,6 +4,7 @@ import asyncio
 import sqlite3
 import time
 from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 from typing import Annotated, Any
 
 import psycopg
@@ -41,6 +42,8 @@ from immich_merge.orientation import (
 )
 from immich_merge.orientation_schedule import ScanSchedule
 from immich_merge.replay import replay_plan
+from immich_merge.rotation_model import RotationModel
+from immich_merge.rotation_scan import RotationEnvironment, RotationJudge, RotationScan
 from immich_merge.state import Photo, UserState
 from immich_merge.undo import UndoManager
 from immich_merge.workbench import NotReady, Workbench
@@ -73,6 +76,7 @@ class UserContext:
         admin_config: Callable[[], dict[str, Any] | None],
         queue_status: Callable[[], list[dict[str, Any]] | None],
         unconfigured_reason: str,
+        load_rotation_model: Callable[[Path], RotationJudge] = RotationModel,
     ) -> None:
         self.state = state
         self.workbench = workbench
@@ -132,6 +136,12 @@ class UserContext:
             ),
             unconfigured_reason,
         )
+        self.rotation = RotationScan(
+            state,
+            self._queue,
+            RotationEnvironment(env.rotation_model, self.immich_client, load_rotation_model),
+            unconfigured_reason,
+        )
         self.schedule = ScanSchedule(
             state,
             env.scan_interval_hours,
@@ -157,9 +167,11 @@ class UserContext:
     async def __aexit__(self, *_exc: object) -> None:
         deadline = time.monotonic() + STOP_JOIN_SECONDS
         self.clip.begin_shutdown()
+        self.rotation.begin_shutdown()
         self.duplicates.begin_shutdown()
         await asyncio.to_thread(self.schedule.stop, STOP_JOIN_SECONDS)
         await asyncio.to_thread(self.clip.join, max(0.0, deadline - time.monotonic()))
+        await asyncio.to_thread(self.rotation.join, max(0.0, deadline - time.monotonic()))
         await asyncio.to_thread(self.duplicates.join, max(0.0, deadline - time.monotonic()))
 
     def immich_client(self) -> ImmichApi:

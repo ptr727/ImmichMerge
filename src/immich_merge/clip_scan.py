@@ -12,7 +12,6 @@ import itertools
 import json
 import threading
 import time
-import uuid
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -24,6 +23,21 @@ from numpy.typing import NDArray
 from PIL import Image
 
 from immich_merge import state
+from immich_merge.background_scan import FAILED as FAILED
+from immich_merge.background_scan import FINISHED as FINISHED
+from immich_merge.background_scan import IDLE as IDLE
+from immich_merge.background_scan import RUNNING as RUNNING
+from immich_merge.background_scan import STOPPED as STOPPED
+from immich_merge.background_scan import (
+    BackgroundScan,
+    EndedError,
+    Progress,
+    ScanEndedError,
+    StoppedError,
+)
+from immich_merge.background_scan import (
+    ScanHandle as ScanHandle,
+)
 from immich_merge.clip_detector import (
     ImageDecodeError,
     TurnClassifier,
@@ -78,11 +92,6 @@ READ_CHUNK = 500
 SEED_RANGE = 2**31
 STOP_JOIN_SECONDS = 5.0
 REMEDY = "Run smart search again on all assets in Immich to renew the stored embeddings."
-IDLE = "idle"
-RUNNING = "running"
-FINISHED = "finished"
-STOPPED = "stopped"
-FAILED = "failed"
 SETTINGS = ("machineLearning.enabled", "machineLearning.clip.enabled")
 
 
@@ -233,10 +242,6 @@ class AssetSkippedError(Exception):
         self.reason = reason
 
 
-class ScanEndedError(Exception):
-    """The run cannot go on, since Immich or the service is failing rather than one asset."""
-
-
 @dataclass(frozen=True)
 class AssetEncodes:
     """The service's answers for one asset: the preview as fetched, and the leading turned PNGs, each as asked."""
@@ -285,34 +290,6 @@ def encode_asset(
         raise ScanEndedError(f"The machine-learning service failed: {error}") from error
 
 
-class ScanHandle:
-    """The scan one `begin` started: its thread, its own stop event, and its final state document once it ended."""
-
-    def __init__(self) -> None:
-        self.thread: threading.Thread | None = None
-        self.final: dict[str, Any] | None = None
-        self.stop = threading.Event()
-        self.ended = False
-
-    def join(self, timeout: float | None = None) -> None:
-        """Wait for this scan's thread, never another scan's."""
-        if self.thread is not None:
-            self.thread.join(timeout)
-
-
-class _EndedError(Exception):
-    """A scan's end before its last step: `outcome` is finished or failed, with the message the tab shows."""
-
-    def __init__(self, outcome: str, message: str) -> None:
-        super().__init__(message)
-        self.outcome = outcome
-        self.message = message
-
-
-class _StoppedError(Exception):
-    """The user stopped the scan, which is noticed between two requests."""
-
-
 @dataclass
 class _Plan:
     """What the preflight found, which the thread then uses."""
@@ -337,19 +314,9 @@ class _Active:
 
 
 @dataclass
-class _Progress:
-    """The state document's moving parts, guarded by the scan's guard."""
+class _Progress(Progress):
+    """The CLIP scan's document adds the classifier it used and what its model check found."""
 
-    run: str | None = None
-    state: str = IDLE
-    phase: str | None = None
-    done: int = 0
-    total: int = 0
-    added: int = 0
-    updated: int = 0
-    kept: int = 0
-    unscored: int = 0
-    error: str | None = None
     classifier: dict[str, Any] | None = None
     model_check: dict[str, Any] | None = None
 
@@ -376,11 +343,14 @@ def _classifier_json(row: state.ClipClassifier) -> dict[str, Any]:
     return _classifier_info(row.model_name, row.immich_version, row.holdout_accuracy)
 
 
-class ClipScan:
+class ClipScan(BackgroundScan[_Plan, _Progress]):
     """The CLIP scan: one at a time, in the background, with a state document the routes read.
 
     `queue` and `environment` are None while the tab is unconfigured, and `unconfigured` then says why.
     """
+
+    name = "CLIP scan"
+    thread_name = "clip-scan"
 
     def __init__(
         self,
@@ -390,133 +360,35 @@ class ClipScan:
         unconfigured: str,
         seed: Callable[[], int] = lambda: time.time_ns() % SEED_RANGE,
     ) -> None:
+        super().__init__(_Progress(), unconfigured)
         self._seed = seed
         self._user = user
         self._queue = queue
         self._environment = environment
-        self._unconfigured = unconfigured
-        self._lock = threading.Lock()
-        self._guard = threading.Lock()
-        self._current: ScanHandle | None = None
-        self._closed = False
-        self._thread: threading.Thread | None = None
-        self._progress = _Progress()
         self._streak = 0
         self._mark = state.ChangeMark(0, frozenset())
         self._fixed: set[str] = set()
-
-    @property
-    def running(self) -> bool:
-        """Whether a scan holds the lock."""
-        return self._lock.locked()
 
     def document(self) -> dict[str, Any]:
         """`{run, state, phase, done, total, added, updated, kept, unscored, error, classifier, model_check}`.
 
         `run` is a random mark each scan gets as it starts, so a reader can tell one scan from the next.
         """
-        with self._guard:
-            document = self._snapshot()
+        document = super().document()
         if document["state"] == IDLE:
             latest = state.latest_clip_classifier(self._user)
             document["classifier"] = None if latest is None else _classifier_json(latest)
         return document
 
-    def _snapshot(self) -> dict[str, Any]:
-        """The progress as the state document holds it, read under the guard the caller holds."""
-        progress = self._progress
-        return {
-            "run": progress.run,
-            "state": progress.state,
-            "phase": progress.phase,
-            "done": progress.done,
-            "total": progress.total,
-            "added": progress.added,
-            "updated": progress.updated,
-            "kept": progress.kept,
-            "unscored": progress.unscored,
-            "error": progress.error,
-            "classifier": progress.classifier,
-            "model_check": progress.model_check,
-        }
+    def _configured(self) -> bool:
+        return self._queue is not None and self._environment is not None
 
-    def start(self) -> dict[str, Any]:
-        """Start a scan in the background and answer its state document, with the refusals of `begin`."""
-        self.begin()
-        return self.document()
+    def _started(self, run: str) -> _Progress:
+        return _Progress(run=run, state=RUNNING, phase="checking")
 
-    def begin(self) -> ScanHandle:
-        """Check what the scan needs and start it in the background, handing back the scan it started.
-
-        It raises `SuspectError` with 409 while a scan runs, 503 naming what is missing, and 502 for a failed read.
-        """
-        if self._queue is None or self._environment is None:
-            raise SuspectError(503, self._unconfigured)
-        if not self._lock.acquire(blocking=False):
-            raise SuspectError(409, "A CLIP scan is already running")
-        handle = ScanHandle()
-        plan: _Plan | None = None
-        with self._guard:
-            previous = self._progress
-            previous_thread = self._thread
-            closed = self._closed
-            if not closed:
-                self._progress = _Progress(run=uuid.uuid4().hex, state=RUNNING, phase="checking")
-                self._current = handle
-        if closed:
-            self._lock.release()
-            raise SuspectError(503, "The app is shutting down, so no CLIP scan starts")
-        try:
-            plan = self._prepare(self._environment)
-            plan.stop = handle.stop
-            self._streak = 0
-            thread = threading.Thread(target=self._run, args=(plan, handle), name="clip-scan", daemon=True)
-            with self._guard:
-                handle.thread = thread
-                self._thread = thread
-                thread.start()
-        except BaseException:
-            if plan is not None:
-                for close in (plan.machine_learning.close, plan.images.close):
-                    with contextlib.suppress(Exception):
-                        close()
-            with self._guard:
-                handle.ended = True
-                handle.thread = None
-                self._thread = previous_thread
-                self._progress = previous
-            self._lock.release()
-            raise
-        return handle
-
-    def stop(self) -> dict[str, Any]:
-        """Ask the scan to stop after its current request. It raises `SuspectError` with 409 where none runs.
-
-        The answer is read before the guard is released, so it is always of the scan asked to stop.
-        """
-        with self._guard:
-            handle = self._current
-            if handle is None or handle.ended:
-                raise SuspectError(409, "No CLIP scan is running")
-            handle.stop.set()
-            return self._snapshot()
-
-    def join(self, timeout: float | None = None) -> None:
-        """Wait for the latest scan's thread, which the app's shutdown does within its deadline."""
-        with self._guard:
-            thread = self._thread
-        if thread is not None:
-            thread.join(timeout)
-
-    def begin_shutdown(self) -> None:
-        """Refuse every later start and ask a running scan to stop, which also frees a tick waiting on it."""
-        with self._guard:
-            self._closed = True
-            handle = self._current
-            if handle is not None and not handle.ended:
-                handle.stop.set()
-
-    def _prepare(self, environment: ClipEnvironment) -> _Plan:
+    def _prepare(self) -> _Plan:
+        environment = self._environment
+        assert environment is not None
         try:
             config = environment.admin_config()
         except ImmichError as error:
@@ -556,50 +428,13 @@ class ClipScan:
         except BaseException:
             service.close()
             raise
+        self._streak = 0
         return _Plan(model, version, service, images, self._user.fixed(), self._seed())
 
-    def _run(self, plan: _Plan, handle: ScanHandle) -> None:
-        outcome: str | None = FAILED
-        message: str | None = "The CLIP scan ended unexpectedly"
-        try:
-            try:
-                self._scan(plan)
-                outcome, message = FINISHED, None
-            except _EndedError as ended:
-                outcome, message = ended.outcome, ended.message
-            except _StoppedError:
-                outcome, message = STOPPED, None
-            except ScanEndedError as error:
-                outcome, message = FAILED, str(error)
-            except (ReadFailedError, psycopg.Error, OSError, ValueError) as error:
-                outcome, message = FAILED, str(error) or type(error).__name__
-            except Exception as error:
-                outcome, message = FAILED, f"The CLIP scan crashed: {type(error).__name__}"
-        finally:
-            for close in (plan.machine_learning.close, plan.images.close):
-                with contextlib.suppress(Exception):
-                    close()
-            with self._guard:
-                self._progress.state = outcome or FAILED
-                self._progress.error = message
-                handle.ended = True
-            handle.final = self.document()
-            self._lock.release()
-
-    def _set(self, **changes: Any) -> None:
-        with self._guard:
-            for name, value in changes.items():
-                setattr(self._progress, name, value)
-
-    def _add(self, **amounts: int) -> None:
-        with self._guard:
-            for name, amount in amounts.items():
-                setattr(self._progress, name, getattr(self._progress, name) + amount)
-
-    @staticmethod
-    def _checkpoint(plan: _Plan) -> None:
-        if plan.stop.is_set():
-            raise _StoppedError
+    def _close(self, plan: _Plan) -> None:
+        for close in (plan.machine_learning.close, plan.images.close):
+            with contextlib.suppress(Exception):
+                close()
 
     def _scan(self, plan: _Plan) -> None:
         assert self._environment is not None
@@ -607,11 +442,11 @@ class ClipScan:
         reads = self._environment.reads
         count = reads.count()
         if count == 0:
-            raise _EndedError(
+            raise EndedError(
                 FINISHED, "There is nothing to score, since no admitted asset has a stored embedding and no edit"
             )
         if count < MODEL_CHECK_MINIMUM:
-            raise _EndedError(FINISHED, f"Only {count} assets can be scored, too few to check the model against")
+            raise EndedError(FINISHED, f"Only {count} assets can be scored, too few to check the model against")
         plan.dimension = self._model_check(plan)
         active = self._stored_classifier(plan) or self._train(plan)
         self._set(classifier=active.info)
@@ -636,7 +471,7 @@ class ClipScan:
             self._streak += 1
             self._add(unscored=1)
             if self._streak >= SKIP_RUN_LIMIT:
-                raise _EndedError(
+                raise EndedError(
                     FAILED, f"{SKIP_RUN_LIMIT} assets in a row were skipped, so Immich looks to be failing"
                 ) from None
             return None
@@ -648,7 +483,7 @@ class ClipScan:
         """End the scan as a service failure where an answer after the model check has another dimension."""
         for view in views:
             if view.shape != (plan.dimension,):
-                raise _EndedError(
+                raise EndedError(
                     FAILED,
                     f"The service answered {view.shape[0]} dimensions, where the stored embeddings hold "
                     f"{plan.dimension}",
@@ -666,13 +501,13 @@ class ClipScan:
         for asset_id in ids:
             try:
                 found = None if asset_id not in stored else self._encode(plan, asset_id, as_fetched=True, turns=0)
-            except ScanEndedError, _EndedError, _StoppedError:
+            except ScanEndedError, EndedError, StoppedError:
                 self._set(model_check={"answers": len(pairs), "median_cosine": None, "below_floor_share": None})
                 raise
             if found is not None and found.as_fetched is not None:
                 if found.as_fetched.shape != stored[asset_id].shape:
                     self._set(model_check={"answers": len(pairs), "median_cosine": None, "below_floor_share": None})
-                    raise _EndedError(
+                    raise EndedError(
                         FAILED,
                         f"Model mismatch: the service answered {found.as_fetched.shape[0]} dimensions and the "
                         f"stored embeddings hold {stored[asset_id].shape[0]}. {REMEDY}",
@@ -681,7 +516,7 @@ class ClipScan:
             self._add(done=1)
         if len(pairs) < MODEL_CHECK_MINIMUM:
             self._set(model_check={"answers": len(pairs), "median_cosine": None, "below_floor_share": None})
-            raise _EndedError(
+            raise EndedError(
                 FAILED, f"The model could not be checked, since {len(pairs)} of {len(ids)} sampled assets answered"
             )
         left, right = np.stack([left for left, _ in pairs]), np.stack([right for _, right in pairs])
@@ -689,7 +524,7 @@ class ClipScan:
         share = float((cosine_rows(left, right) < MODEL_CHECK_FLOOR).mean())
         self._set(model_check={"answers": len(pairs), "median_cosine": median, "below_floor_share": share})
         if median < MODEL_CHECK_FLOOR:
-            raise _EndedError(
+            raise EndedError(
                 FAILED,
                 f"Model mismatch: the median cosine between the stored embeddings and the service's is {median:.3f}, "
                 f"below {MODEL_CHECK_FLOOR}. {REMEDY}",
@@ -737,7 +572,7 @@ class ClipScan:
         drawn = self._environment.reads.sample(2 * TRAINING_SAMPLE + len(queued), plan.seed)
         pool = [asset_id for asset_id in drawn if asset_id not in queued]
         if len(pool) < TRAINING_MINIMUM:
-            raise _EndedError(FINISHED, f"Only {len(pool)} assets can be sampled, too few to train on")
+            raise EndedError(FINISHED, f"Only {len(pool)} assets can be sampled, too few to train on")
         self._set(total=min(len(pool), TRAINING_SAMPLE))
         ids: list[str] = []
         views: list[list[NDArray[np.float32]]] = []
@@ -752,7 +587,7 @@ class ClipScan:
             views.append(found.turns)
             self._set(done=len(ids))
         if len(ids) < TRAINING_MINIMUM:
-            raise _EndedError(FINISHED, f"Only {len(ids)} assets could be encoded, too few to train on")
+            raise EndedError(FINISHED, f"Only {len(ids)} assets could be encoded, too few to train on")
         by_id = dict(zip(ids, views, strict=True))
         training, held = split_assets(ids, plan.seed)
 
@@ -763,7 +598,7 @@ class ClipScan:
         classifier = train(*features(training))
         accuracy = classifier.accuracy(*features(held))
         if accuracy < CLASSIFIER_FLOOR:
-            raise _EndedError(
+            raise EndedError(
                 FAILED,
                 f"The classifier's held-out accuracy of {accuracy:.1%} is below the floor of {CLASSIFIER_FLOOR:.0%}, "
                 "so it was not stored",
@@ -800,7 +635,7 @@ class ClipScan:
             for chunk in chunks:
                 self._checkpoint(plan)
                 if chunk.matrix.shape[1] != plan.dimension:
-                    raise _EndedError(FAILED, "The stored embeddings changed dimension during the scan")
+                    raise EndedError(FAILED, "The stored embeddings changed dimension during the scan")
                 upright = active.classifier.upright_probability(chunk.matrix)
                 scored.extend(
                     (float(score), asset_id)

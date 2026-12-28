@@ -748,6 +748,11 @@ test.describe("Orientation tab", () => {
 
   test("the CLIP scan control shows its idle state and the reason a start is refused", async ({ page }) => {
     await openOrientation(page, SMALL);
+    const rotation = page.getByTestId("rotation-scan");
+    await expect(rotation.getByTestId("rotation-unavailable")).toContainText("IMMICHMERGE_ROTATION_MODEL is not set");
+    await expect(rotation.getByRole("button", { name: "Start rotation scan" })).toBeDisabled();
+    await expect(rotation.getByRole("button", { name: "Stop rotation scan" })).toBeDisabled();
+
     const clip = page.getByTestId("clip-scan");
     await expect(clip.getByTestId("clip-state")).toHaveText("Idle");
     await expect(clip.getByRole("button", { name: "Start CLIP scan" })).toBeEnabled();

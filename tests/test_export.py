@@ -476,3 +476,90 @@ def test_a_merge_that_immich_refused_does_not_make_its_target_assembled(library:
 
     assert [each["action"] for each in document["decisions"]] == ["merge", "ended"]
     assert by_id(document["people"], "person_id")[anchor]["assembled"] is False
+
+
+def look(user: UserState, asset: str, position: float, above: bool, revision: str = "a-revision") -> None:
+    detail = {"name": "rotation", "revision": revision, "position": position, "above_threshold": above}
+    opinion = state.Opinion(asset, "rotation", 90, 0.9, "print", detail)
+    state.record_rotation_look(user, opinion, None, set(), NO_MARK)
+
+
+def test_the_rotation_scans_mark_is_exported_with_what_it_judged_at_or_below_it(library: Library) -> None:
+    assert library.client.get("/api/export").json()["rotation_mark"] is None
+    for n, (position, above) in enumerate([(0.1, True), (0.25, False), (0.26, True)]):
+        look(library.user, asset_id(n), position, above)
+    look(library.user, asset_id(3), 0.1, True, "an-older-revision")
+    state.advance_rotation_mark(library.user, "a-revision", 0.25)
+    assert library.client.get("/api/export").json()["rotation_mark"] == {
+        "revision": "a-revision",
+        "position": 0.25,
+        "judged": 2,
+        "above_threshold": 1,
+    }
+
+
+def test_an_opinion_alone_adds_no_photo_to_the_file(library: Library) -> None:
+    edited, trashed, plain = asset_id(1), asset_id(2), asset_id(3)
+    rotate = [{"action": "rotate", "parameters": {"angle": 90}}]
+    library.stub.assets[edited] = StubAsset(edits=rotate)
+    library.stub.assets[trashed] = StubAsset(edits=rotate, trashed=True)
+    library.stub.assets[plain] = StubAsset()
+
+    def photo_ids() -> set[str]:
+        return {photo["asset_id"] for photo in library.client.get("/api/export").json()["photos"]}
+
+    before = photo_ids()
+    for each in (edited, trashed, plain):
+        look(library.user, each, 0.5, True)
+    assert photo_ids() == before
+    assert not before & {edited, trashed, plain}
+    assert library.client.get("/api/export").json()["opinions"] == []
+
+
+def test_opinions_are_exported_only_for_photos_with_a_turn_record_or_a_queue_row(library: Library) -> None:
+    named = library.asset_of[library.faces_of[library.named[0]][0]]
+    queued_named = library.asset_of[library.faces_of[library.named[1]][0]]
+    queued_alone, answered = asset_id(1), asset_id(2)
+    library.stub.assets[queued_alone] = StubAsset()
+    library.stub.assets[answered] = StubAsset()
+    queue(library.user, queued_named, queued_alone)
+    state.add_suspects(library.user, [Proposal(answered, "search")], set(), NO_MARK)
+    dismiss(library.user, answered, "upright", "print")
+    for each in (named, queued_named, queued_alone, answered):
+        look(library.user, each, 0.5, True)
+    exported = library.client.get("/api/export").json()["opinions"]
+    assert {each["asset_id"] for each in exported} == {queued_named, queued_alone, answered}
+
+
+def test_a_queued_photo_nothing_else_names_has_its_opinion_and_no_photo(library: Library) -> None:
+    waiting = asset_id(1)
+    library.stub.assets[waiting] = StubAsset()
+    queue(library.user, waiting)
+    look(library.user, waiting, 0.5, True)
+    document = library.client.get("/api/export").json()
+    assert [each["asset_id"] for each in document["opinions"]] == [waiting]
+    assert waiting not in {photo["asset_id"] for photo in document["photos"]}
+
+
+def test_the_opinions_of_both_detectors_are_exported_as_stored(library: Library) -> None:
+    named = library.asset_of[library.faces_of[library.named[0]][0]]
+    look(library.user, named, 0.5, True)
+    upright = state.Opinion(named, "clip", 0, None, "print", {"name": "clip", "stage": 1})
+    queue(library.user, named)
+    state.record_upright_opinions(library.user, [upright], set(), NO_MARK)
+    assert library.client.get("/api/export").json()["opinions"] == [
+        {
+            "asset_id": named,
+            "turn": 0,
+            "confidence": None,
+            "edits_fingerprint": "print",
+            "detector": {"name": "clip", "stage": 1},
+        },
+        {
+            "asset_id": named,
+            "turn": 90,
+            "confidence": 0.9,
+            "edits_fingerprint": "print",
+            "detector": {"name": "rotation", "revision": "a-revision", "position": 0.5, "above_threshold": True},
+        },
+    ]

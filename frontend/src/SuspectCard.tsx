@@ -11,10 +11,10 @@ export const TURNS: readonly Turn[] = [90, 180, 270];
 export const ANGLES: readonly (0 | Turn)[] = [0, ...TURNS];
 export const DEFAULT_SUSPECT_QUERY: SuspectQuery = { source: null, status: "pending", faces: "any" };
 
-export const SOURCES: readonly SuspectSource[] = ["duplicates", "clip", "import", "search", "flag"];
+export const SOURCES: readonly SuspectSource[] = ["duplicates", "clip", "rotation", "import", "search", "flag"];
 export const STATUSES: readonly SuspectStatus[] = ["pending", "dismissed", "fixed", "partner fixed"];
 
-const sourceLabels: Record<SuspectSource, string> = { duplicates: "Duplicates", clip: "CLIP", import: "Imported", search: "Search", flag: "Flagged" };
+const sourceLabels: Record<SuspectSource, string> = { duplicates: "Duplicates", clip: "CLIP", rotation: "Rotation model", import: "Imported", search: "Search", flag: "Flagged" };
 const statusLabels: Record<SuspectStatus, string> = { pending: "Pending", dismissed: "Dismissed", fixed: "Fixed", "partner fixed": "Partner fixed" };
 export const FACE_FILTERS: { value: FaceFilter; label: string; title: string }[] = [
   { value: "any", label: "Any", title: "Show suspects whatever the number of faces on the photo" },
@@ -185,7 +185,8 @@ export function acceptPlan(suspect: Suspect, entry: ReviewEntry | undefined, que
 // How a photo is named in text, by the tail of its id as the run's rows show it.
 export const photoLabel = (suspect: Pick<Suspect, "asset_id">): string => `Photo ${shortId(suspect.asset_id)}`;
 
-const detectorLabel = (detector: string): string => (detector === "clip" ? sourceLabels.clip : detector);
+const detectorLabels: Record<string, string> = { clip: "CLIP", rotation: "Model" };
+const detectorLabel = (detector: string): string => detectorLabels[detector] ?? detector;
 
 // The turns a detector names beside the proposed one, each with what its mark says.
 // A card with no proposed turn marks none, since a flag or an unpair cleared the proposal on purpose.

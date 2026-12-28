@@ -112,6 +112,7 @@ See [Release History][history] for complete release notes and older versions.
   - [Turn Dry Run Back On](#turn-dry-run-back-on)
   - [Move Your Answers to Another Library](#move-your-answers-to-another-library)
   - [Score the Tool Against Your Answers](#score-the-tool-against-your-answers)
+  - [Score the Rotation Model](#score-the-rotation-model)
 - [How This Project Is Built](#how-this-project-is-built)
 - [Questions or Issues](#questions-or-issues)
 - [Contributing](#contributing)
@@ -134,8 +135,8 @@ It never writes to the database.
   On another version you can browse and dry-run.
   A live merge, orientation change, face detection request, or settings change is refused until you set `IMMICHMERGE_ALLOW_UNTESTED_VERSION=true`.
 - Docker with Compose, on the host that runs Immich's own compose project.
-- Room for the image download, about 153 to 159 MB on amd64.
-  The OpenCV library is 55 to 61 MB of that, and adds 34 to 38 MB on arm64.
+- Room for the image download, about 168 MB on amd64 and 144 MB on arm64.
+  The OpenCV library is 55 to 61 MB of it on amd64, and 34 to 38 MB on arm64.
   The rotation model file is 19 MB of it, compressed.
 - An Immich API key, and access to Immich's Postgres to create a read-only role.
 
@@ -458,6 +459,18 @@ Scan now runs one at once, also while the schedule is off.
   It also shows Immich's remedy, which is running smart search again on all assets.
   It keeps showing them until the app restarts or a new scan starts.
   A scan that fails on a model mismatch shows that remedy in its error too.
+- **Rotation model.**
+  On trial as a second detector, to be compared with the CLIP one.
+  A ready-made model in the image looks at each photo's unedited thumbnail, without the admin key, smart search, or machine learning.
+  Start rotation scan and Stop rotation scan run it by hand, and no automatic scan runs it.
+  It looks first at the photos already queued, then at the rest of your photos in a fixed random order.
+  A turn it is confident of joins the queue, unless the photo is edited, fixed, or dismissed.
+  Where it disagrees with a card's proposed turn, the card marks its turn as "Model says".
+  It pauses while 300 of its proposals wait for an answer.
+  Start the rotation scan, run the CLIP scan when it pauses or ends, and only then answer, so that both opinions are stored.
+  Accepting a turn counts as an answer, so start the rotation scan again once you have answered some.
+  On an arm64 processor it takes about 112 ms to decode and judge a photo on one thread.
+  That is about 3.1 hours for 100,000 photos, not counting the time to read them.
 - **Imported proposals.**
   Proposals imported by an earlier version stay in the grid under the Imported filter.
   Like the rows of every other source, they leave the default Pending view once you apply or dismiss them.
@@ -474,7 +487,8 @@ Keeping a photo as is, or dismissing it as **Can't tell**, hides its suspect, an
 
 Pick the upright option on a card with the keys 2, 3, and 4 for a turn of 90, 180, and 270 degrees.
 Key 1 picks the current picture.
-A second mark, "CLIP says", shows where the CLIP detector would turn the photo another way than the proposed turn.
+A second mark, "CLIP says" or "Model says", shows another turn than the proposed one.
+It is the turn that the CLIP detector or the rotation model would make.
 Accept then acts on the pick.
 With the current picture picked, Keep as is dismisses the suspect at once, and D does the same.
 Both say that the photo is already the right way up, and [The Decision Record][decision-record] keeps that answer.
@@ -1019,6 +1033,45 @@ Turn dry run off in that tool first, and give the address of that tool, not of t
 uv run python scripts/replay_score.py --url http://test-library.example:8080 --export immichmerge-export.json --live --seeds seeds.txt --report score.json
 ```
 
+### Score the Rotation Model
+
+`scripts/rotation_score.py` shows how the rotation model and CLIP did against your answers.
+It helps you decide whether the model can replace CLIP.
+Do these steps in order.
+
+1. Start the rotation scan on the Orientation tab.
+2. Run the CLIP scan when the rotation scan pauses or ends, and do it before you answer.
+   A finished CLIP scan shows how many candidates it took, such as `500 of 500`.
+   Run it again until a finished scan shows a number below 500, or no number.
+   A large library can take several scans, and stopping early leaves CLIP's later finds and false alarms out of the totals.
+3. Answer the cards.
+   Start the rotation scan again for more, and repeat from step 2.
+4. [Export your answers](#export-your-answers).
+5. Run the script on that file.
+
+The command needs [uv][uv-link] and a checkout of this repository, at the release of the tool that wrote the file.
+Run it from that checkout, and give `--export` the path of your file.
+
+```shell
+uv run python scripts/rotation_score.py --export immichmerge-export.json
+```
+
+It reads only that file, and it prints totals only, with no id, name, or path of a photo.
+A card that was accepted in bulk counts only once its turn is applied.
+
+- **The sample** counts the photos the model judged, those above its threshold, and CLIP's proposals among them.
+  It says how many of each detector's proposals have an answer to score, and why the others have none.
+- **Each detector** shows how many of its proposals were right, and the sideways photos it did not propose.
+- **Side by side** counts only photos where both detectors have an opinion.
+  Each detector's own share covers different photos, so compare the two by this block.
+- **CLIP's opinion is unknown** where it stored none, so those photos are never counted against it.
+
+A sideways photo that neither detector proposed is mostly never answered, so the totals cannot show what both miss.
+The totals are not final while a card still waits for an answer, or for its accepted turn to be applied.
+Only the model's count of photos with no answer also holds photos that never got a card, so it need not reach 0.
+The grid shows each source's surest cards first, so shares read before every card is answered can look better than the final ones.
+[ARCHITECTURE.md][architecture-rotation-score] gives the rules for which answer counts.
+
 ## How This Project Is Built
 
 ImmichMerge is built mostly by an AI coding agent, [Claude Code][claude-code-link], working under a human maintainer.
@@ -1037,14 +1090,21 @@ It is merged once the maintainer has tested it and accepts it.
 
 ## Questions or Issues
 
-Report bugs and ask questions in [GitHub Issues][issues-link].
+Report a bug in [GitHub Issues][issues-link].
+This repository takes bug reports only.
+See [`CONTRIBUTING.md`][contributing] for what a report needs.
+For this project, a report also needs:
+
+- **Both versions.** The ImmichMerge version or image tag, and the Immich server version.
+- **A source for any claim about Immich.** Name the Immich version and the source file or document it comes from.
+- **Nothing from a real photo library.** Leave out people's names, photos, face crops, file paths, and album names.
 
 ## Contributing
 
-Bug reports, ideas, and questions from people and from AI agents are welcome in [GitHub Issues][issues-link].
 Only a collaborator, or one of the repository's own bots, opens a pull request.
-People and agents are held to the same bar.
-[CONTRIBUTING.md][contributing] explains how to write an issue, with guidance for agents, and what a collaborator's pull request owes.
+[CONTRIBUTING.md][contributing] says what a report and a pull request need, from a person or an AI agent.
+[OPERATIONS.md][operations] "Local Verification" holds the checks to run before opening one.
+Never test against a live Immich library, since the tool can merge people.
 
 ## 3rd Party Tools
 
@@ -1144,6 +1204,7 @@ Its `LICENSE` and `NOTICE` files sit beside it in `/app/models/rightwayup/`.
 
 [agents]: ./AGENTS.md
 [architecture]: ./ARCHITECTURE.md
+[architecture-rotation-score]: ./ARCHITECTURE.md#scoring-the-rotation-model
 [compose]: ./Docker/compose.yml
 [contributing]: ./CONTRIBUTING.md
 [domain]: ./DOMAIN.md

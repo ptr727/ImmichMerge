@@ -12,6 +12,7 @@ import Modal, { buttonClass, primaryClass } from "./Modal";
 import FixedList from "./FixedList";
 import AutomaticScans from "./AutomaticScans";
 import ClipScan from "./ClipScan";
+import RotationScan from "./RotationScan";
 import { RUNNING_REFRESH_MS, type ScanRefresh } from "./useScanPoll";
 import { RunPanel, isOrientationRun, runningRun, spentTurns } from "./OrientationDialog";
 import OtherRunNote from "./OtherRunNote";
@@ -1038,6 +1039,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <OrientationSources onChanged={refresh} />
           <ClipScan onChanged={refreshForScan} />
+          <RotationScan onChanged={refreshForScan} />
           <AutomaticScans onChanged={refreshForScan} />
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2 text-sm" data-testid="accepted-bar">
             <button type="button" className={buttonClass} disabled={count === 0} title={total === null ? "The suspects have not been read" : count === 0 ? "The current filter shows no suspect" : "Select every suspect the current filter shows, to apply the accepted turns on them"} onClick={selectVisible}>

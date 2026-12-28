@@ -119,7 +119,7 @@ export function useScanRun<T extends { state: string; run: string | null }>({ re
   const { act, acting, ...poll } = useScanPoll<T>({
     read,
     isRunning: (next) => next.state === "running",
-    ended: (before, next) => before.state === "running" && next.state !== "running",
+    ended: (before, next) => next.state !== "running" && (before.state === "running" || next.run !== before.run),
     onChanged,
   });
   const running = poll.data?.state === "running";
