@@ -174,6 +174,13 @@ export const moveHoldingState = (run: FaceMoveRun): ReturnType<typeof holdingSta
 
 export const facesMayBeHeld = (run: FaceMoveRun): boolean => moveHoldingState(run).left !== null && takenFaces(run).size > 0;
 
+// The backend records a face that its re-read found on a person again as moved and as failed.
+export function stillAssigned(run: FaceMoveRun): ReadonlySet<string> {
+  if (!run.unassign) return new Set();
+  const failed = new Set(run.failed.filter((item) => item.kind === "face").map((item) => item.id));
+  return new Set(run.moved.filter((item) => failed.has(item.id)).map((item) => item.id));
+}
+
 export const isFaceRun = (run: ActiveRun): run is FaceMoveRun | FaceMoveUndoRun => run.kind === MOVE_KIND || run.kind === MOVE_UNDO_KIND;
 
 const MOVE_HEADLINES: Record<string, string> = {
@@ -200,8 +207,8 @@ export const onlyCoverFailed = (run: FaceMoveRun | FaceMoveUndoRun): boolean =>
 
 export function faceRunHeadline(run: FaceMoveRun | FaceMoveUndoRun): string {
   if (onlyCoverFailed(run) && run.outcome === "partial") return "Undo moved every face back, but the cover picture could not be put back";
-  // A move to no person can be partial with every face sent, where only the delete of its holding person failed.
-  if (run.kind === MOVE_KIND && run.outcome === "partial" && facesMayBeHeld(run)) return "Move finished, but some faces may not be unassigned";
+  // A move to no person can be partial with every face sent, so "left where they are" would be untrue of it.
+  if (run.kind === MOVE_KIND && run.outcome === "partial" && (facesMayBeHeld(run) || stillAssigned(run).size > 0)) return "Move finished, but some faces may not be unassigned";
   const text = (run.kind === MOVE_KIND ? MOVE_HEADLINES : UNDO_HEADLINES)[run.outcome ?? "failed"] ?? "The run ended";
   return run.mode === "dry_run" && !text.startsWith("Simulated") ? `Simulated: ${text.toLowerCase()}` : text;
 }

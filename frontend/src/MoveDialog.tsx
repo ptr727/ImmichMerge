@@ -6,7 +6,7 @@ import { useDebounced, useHere, useJson } from "./hooks";
 import { WarnIcon } from "./icons";
 import { activeRunName, DRY_RUN_REASON, formatCount, plural } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
-import { facesMayBeHeld, HOLDING_NAME, isMoveResumable, isMoveUndoable, isUnverified, moveHoldingState, moveMode, moveReason, suggestions } from "./moves";
+import { facesMayBeHeld, HOLDING_NAME, isMoveResumable, isMoveUndoable, isUnverified, moveHoldingState, moveMode, moveReason, stillAssigned, suggestions } from "./moves";
 import { newer } from "./moveRuns";
 import MoveUndoDialog from "./MoveUndoDialog";
 import { flightText } from "./undo";
@@ -332,6 +332,7 @@ function Report({ run, onClose, onUndo, onOpenPerson }: ReportProps) {
     ...failed.filter((item) => item.kind === "face" && isUnverified(item.detail)),
   ];
   const dry = run.mode === "dry_run";
+  const assigned = stillAssigned(run);
   const moved = !run.unassign ? "Moved" : dry || run.holding?.deleted === true ? "Returned to unassigned" : "Taken off the person";
   return (
     <Modal
@@ -383,13 +384,15 @@ function Report({ run, onClose, onUndo, onOpenPerson }: ReportProps) {
       )}
       {held !== null && (
         <p role="alert" data-testid="move-holding" className="rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
-          {held === "unchecked"
+          {run.unfinished_undo_id !== null
+            ? `Faces that are not back on the person may still be on a hidden person named "${HOLDING_NAME}" in Immich. Resume the undo to put them back, or delete that person in Immich to leave them unassigned.`
+            : held === "unchecked"
             ? `The request to delete the hidden person named "${HOLDING_NAME}" was sent, but whether it took effect could not be checked. Look for that person in Immich. If it is there, undo this move to put the faces back, or delete that person to leave them unassigned.`
             : `The faces taken off the person ${run.holding?.faces ? "are" : "may be"} on a hidden person named "${HOLDING_NAME}" in Immich. Undo this move to put them back, or delete that person in Immich to leave them unassigned.`}
         </p>
       )}
       {holding.mayExist && <HoldingMayExist testId="move-holding-unknown" />}
-      <WriteList title={moved} rows={rows(run.moved)} testId="move-moved" />
+      <WriteList title={moved} rows={rows(run.moved.filter((item) => !assigned.has(item.id)))} testId="move-moved" />
       <WriteList title="Failed" rows={failed} testId="move-failed" />
       <WriteList title="Not attempted" rows={notAttempted} testId="move-not-attempted" />
       {inFlight.length > 0 && <WriteList title={dry ? "In flight when interrupted" : "May have moved"} rows={inFlight} testId="move-in-flight" />}

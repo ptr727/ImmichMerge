@@ -1748,6 +1748,55 @@ describe("a move to no person", () => {
     expect(readsHolding(reads)).toEqual([]);
   });
 
+  const STILL_ASSIGNED = "verification failed: the face is still assigned after the holding person";
+  const movedRows = () => [...screen.getByTestId("move-moved").querySelectorAll("[data-item-id]")].map((row) => row.getAttribute("data-item-id"));
+
+  it.each<[string, Partial<FaceMoveRun>, string[]]>([
+    ["deleted", { ...held({ faces: 2 }), failed: [{ id: "f1", kind: "face", error: STILL_ASSIGNED }] }, ["f2"]],
+    [
+      "not deleted",
+      {
+        ...held({ faces: 2, deleted: false }),
+        failed: [
+          { id: HOLDING_ID, kind: "holding", error: "unverified: Immich answered HTTP 500: the holding person still exists" },
+          { id: "f1", kind: "face", error: STILL_ASSIGNED },
+          { id: "f2", kind: "face", error: STILL_ASSIGNED },
+        ],
+      },
+      [],
+    ],
+  ])("lists a face only as failed where it is still assigned and the holding person is %s", async (_name, patch, returned) => {
+    await open({ faces: FACES(), movePatch: { outcome: "partial", ...patch } }, FULL);
+    await unassign("f1", "f2");
+    expect(movedRows()).toEqual(returned);
+    expect(screen.getByTestId("move-failed").textContent).toContain(STILL_ASSIGNED);
+    expect(heading()).toBe("Move finished, but some faces may not be unassigned");
+  });
+
+  const REFUSED: Partial<FaceMoveRun> = {
+    outcome: "partial",
+    failed: [{ id: HOLDING_ID, kind: "holding", error: "The holding person was not deleted: Immich answered HTTP 400" }],
+    ...held({ faces: 2, deleted: false, delete_sent: false }),
+  };
+
+  it.each<[string, Partial<FaceMoveRun>]>([
+    ["refused", REFUSED],
+    ["unchecked", { outcome: "failed", ...held({ faces: 2, deleted: null }) }],
+  ])("claims no more than the faces not yet back after an unfinished undo of a %s delete", async (_name, patch) => {
+    await open({ faces: FACES(), movePatch: { ...patch, unfinished_undo_id: 8 } }, FULL);
+    await unassign("f1", "f2");
+    expect(screen.getByTestId("move-holding").textContent).toBe(
+      'Faces that are not back on the person may still be on a hidden person named "ImmichMerge holding" in Immich. Resume the undo to put them back, or delete that person in Immich to leave them unassigned.',
+    );
+  });
+
+  it("says nothing of the holding person after a finished undo", async () => {
+    await open({ faces: FACES(), movePatch: { ...REFUSED, undo_run_id: 8 } }, FULL);
+    await unassign("f1", "f2");
+    expect(screen.getByTestId("move-undone")).toBeTruthy();
+    expect(screen.queryByTestId("move-holding")).toBeNull();
+  });
+
   it("says that stopping still returns the faces already sent", async () => {
     const current = moveRun({ state: "running", outcome: null, unassign: true, target_id: HOLDING_ID, target: null, ...held({ deleted: null, delete_sent: false }) });
     await open({ faces: FACES(), current, polled: current }, FULL);
