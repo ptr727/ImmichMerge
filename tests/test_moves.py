@@ -1538,3 +1538,17 @@ def test_a_merge_undo_cut_off_before_a_release_and_the_unassign_undo_both_finish
     mover.back(move)
     mover.undo(merge)
     assert (mover.post_back(move).status_code, mover.post_undo(merge).status_code) == (409, 409)
+
+
+def test_a_face_a_run_recorded_stays_proof_though_a_later_move_unassigned_it(mover: Mover) -> None:
+    anchor = mover.people_of_size(1)[0]
+    mover.anchor = anchor
+    first, second = mover.loose[:2]
+    merge = mover.run([], [first, second])
+    killed(mover, lambda: mover.post_undo(merge), "merge_undo", nth(changes, 3), landed=True)
+    mover.library.face_person[first] = anchor
+    mover.undo(merge)
+    mover.library.face_person[second] = anchor
+    mover.unassign(anchor, [second])
+    assert reasons(mover.undo(merge)["skipped"])[first] == "maybe_returned"
+    assert mover.owner(first) == anchor
