@@ -6,6 +6,7 @@ import {
   countMergePosts,
   firstPersonId,
   holdRoute,
+  interceptionReady,
   openWorkbench,
   people,
   putSetting,
@@ -99,6 +100,7 @@ async function stoppedRun(page: Page, reload: boolean): Promise<void> {
   if (reload) {
     await page.route("**/api/refresh", (route) => route.fulfill({ status: 503, json: { detail: { state: "loading", error: null } } }));
     await page.route("**/api/store", (route) => (reloading ? route.fulfill({ json: LOADING_STORE }) : route.continue()));
+    await interceptionReady(page);
   } else {
     release = await holdRoute(page, "**/api/candidates*");
   }
@@ -200,6 +202,7 @@ test.describe("merge flow on the dry-run stub", () => {
     let reloading = true;
     await page.route("**/api/refresh", (route) => route.fulfill({ json: LOADING_STORE }));
     await page.route("**/api/store", (route) => (reloading ? route.fulfill({ json: LOADING_STORE }) : route.continue()));
+    await interceptionReady(page);
     let searches = 0;
     page.on("request", (request) => {
       if (request.url().includes("/api/candidates")) searches += 1;
@@ -237,6 +240,7 @@ test.describe("merge flow on the dry-run stub", () => {
       route.request().method() === "POST" ? route.fulfill({ status: 503, json: { detail: { state: "loading", error: null } } }) : route.continue(),
     );
     await page.route("**/api/store", (route) => (reloading ? route.fulfill({ json: LOADING_STORE }) : route.continue()));
+    await interceptionReady(page);
     await dialog(page).getByRole("button", { name: "Simulate merge" }).click();
     await expect(page.getByTestId("store-panel")).toBeVisible();
     reloading = false;
