@@ -578,8 +578,8 @@ class Faulted:
 
     def mixed(self, steps: int) -> None:
         for _ in range(steps):
-            steps = ("move", "unassign", "merge", "undo", "hand", "recognize")
-            choice = self.random.choices(steps, (22, 16, 12, 40, 12, 8))[0]
+            kinds = ("move", "unassign", "merge", "undo", "hand", "recognize")
+            choice = self.random.choices(kinds, (22, 16, 12, 40, 12, 8))[0]
             if choice in ("move", "unassign"):
                 self.move(True, unassign=choice == "unassign")
             elif choice == "recognize":
