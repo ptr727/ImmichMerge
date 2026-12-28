@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { BASE, LARGE, OUT } from "./env";
-import { askedByAction, candidatesOf, cards, clearDismissals, openWorkbench, people, pickAnchor, pickAnchors, setSlider } from "./helpers";
+import { askedByAction, candidatesOf, cards, clearDismissals, interceptionReady, openWorkbench, people, pickAnchor, pickAnchors, setSlider } from "./helpers";
 
 const THUMB = 16;
 
@@ -320,6 +320,7 @@ test("the inspector and notice follow the shown result while another anchor load
     await new Promise((resolve) => setTimeout(resolve, 2500));
     await route.continue().catch(() => undefined);
   });
+  await interceptionReady(page);
   await page.evaluate((id) => {
     window.location.hash = `#/workbench?anchor=${id}`;
   }, second.id);

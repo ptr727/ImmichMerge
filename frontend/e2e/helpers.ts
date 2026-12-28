@@ -7,6 +7,17 @@ export interface PersonSummary {
   face_count: number;
 }
 
+const PROBE = "/?interception-probe";
+const isProbe = (url: URL) => `${url.pathname}${url.search}` === PROBE;
+
+// Returns once the loaded page's requests reach its routes.
+// The first route added after the page has loaded can miss a request sent right after it, on a busy machine.
+export async function interceptionReady(page: Page): Promise<void> {
+  await page.route(isProbe, (route) => route.fulfill({ status: 204 }));
+  await expect.poll(() => page.evaluate((url) => fetch(url).then((response) => response.status), PROBE)).toBe(204);
+  await page.unroute(isProbe);
+}
+
 export async function holdRoute(page: Page, url: string, answer: (route: Route) => Promise<void> = (route) => route.continue()): Promise<() => void> {
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
@@ -14,6 +25,7 @@ export async function holdRoute(page: Page, url: string, answer: (route: Route) 
     await held;
     await answer(route);
   });
+  if (page.url() !== "about:blank") await interceptionReady(page);
   return release;
 }
 

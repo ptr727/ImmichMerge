@@ -273,6 +273,37 @@ def test_a_skipped_photo_is_tried_again_and_the_mark_passes_it(library: Library)
     assert set(library.opinions()) == set(library.ids)
 
 
+def test_a_scan_with_nothing_left_makes_good_the_mark_a_killed_one_left_behind(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A kill between a photo's opinion and its mark leaves the photo judged and the mark short of it."""
+    advance = state.advance_rotation_mark
+
+    def killed_before_the_last(user: state.UserState, revision: str, place: float) -> None:
+        if place < position(library.order[7]):
+            advance(user, revision, place)
+
+    monkeypatch.setattr(state, "advance_rotation_mark", killed_before_the_last)
+    library.run()
+    assert len(library.opinions()) == 8
+    assert library.mark() == position(library.order[6])
+    monkeypatch.setattr(state, "advance_rotation_mark", advance)
+    assert library.run()["total"] == 0
+    assert library.mark() == position(library.order[7])
+
+
+def test_a_scan_of_queued_photos_alone_moves_the_mark_to_the_last(library: Library) -> None:
+    library.queue_photos(*library.ids)
+    library.run()
+    assert library.mark() == position(library.order[7])
+
+
+def test_a_scan_of_an_empty_library_stores_no_mark(tmp_path: Path) -> None:
+    library = Library(tmp_path, 0)
+    assert library.run()["state"] == "finished"
+    assert library.mark() is None
+
+
 def test_ten_skips_in_a_row_end_the_scan_with_the_mark_before_them(tmp_path: Path) -> None:
     library = Library(tmp_path, 14)
     library.images.failures = {each: ImmichError("broken", 500) for each in library.order[2:]}
