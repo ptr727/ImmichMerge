@@ -123,7 +123,7 @@ export function FaceRunProgress<T extends FaceMoveRun | FaceMoveUndoRun>({ run, 
         dry
           ? "Stop this simulation after the group of faces in progress. Nothing is sent to Immich, so stopping changes nothing."
           : unassigning
-            ? "Stop after the group of faces in progress. The faces already sent are still returned to unassigned."
+            ? "Stop after the group of faces in progress. The run still tries to return the faces already sent to unassigned."
             : "Stop after the group of faces in progress. What was already sent stays where it went."
       }
       testPrefix="face-run"

@@ -1801,7 +1801,7 @@ describe("a move to no person", () => {
     const current = moveRun({ state: "running", outcome: null, unassign: true, target_id: HOLDING_ID, target: null, ...held({ deleted: null, delete_sent: false }) });
     await open({ faces: FACES(), current, polled: current }, FULL);
     await waitFor(() => expect(screen.getByRole("button", { name: "Stop after this group" }).getAttribute("title")).toBe(
-      "Stop after the group of faces in progress. The faces already sent are still returned to unassigned.",
+      "Stop after the group of faces in progress. The run still tries to return the faces already sent to unassigned.",
     ));
   });
 });

@@ -2283,15 +2283,16 @@ The page is the workbench's second view of the open person, "This person's faces
   Where a new person's create was interrupted or unanswered, it says that a person may have been created.
 - **A move to no person** is reported as from the person "to no person".
   Its report has no link, and reads nothing by the holding person's id.
-  The moved faces are listed as "Returned to unassigned" where the holding person is confirmed deleted or the run is simulated, and else as "Taken off the person".
+  The moved faces are listed as "Returned to unassigned" where the holding person is confirmed deleted or the run is simulated.
+  Else they are listed as "Taken off the person".
   A face found on a person again also failed.
   "Returned to unassigned" leaves it out, so it is listed only under "Failed", and "Taken off the person" keeps it.
   Where faces may still be on the holding person, an alert says so.
-  It gives the two ways out, which are undo and deleting that person in Immich.
+  The ways out it gives are undo and deleting that person in Immich.
   Where the delete was sent and could not be checked, the alert says that instead.
   After an unfinished undo it says that faces not back on the person may still be there, and offers to resume the undo.
-  A partial run's headline says that some faces may not be unassigned in two cases.
-  Those are where faces may still be held, and where a moved face is on a person again.
+  A partial run's headline says that some faces may not be unassigned where faces may still be held.
+  It says so too where a moved face is on a person again.
   Where the holding person's create was not answered, it says that a hidden person with that name may exist.
   The undo and its report say "from no person", and use their own sentences for a face moved since or already back.
   The history row says "to no person".
