@@ -1535,9 +1535,9 @@ A newer merge that cannot vouch for its write claims the face only where it was 
 A claim ends once the newer run's own undo returned the face.
 A merge's claim also ends once its undo ended, and only a run of that undo that wrote something, or one after it, ends it.
 An undo begun after a run, of an older run, claims a face it returned, found back, restored, or may have sent there.
+That holds against the undo of a merge too, also where no move is involved.
 For a run that unassigned faces, that includes a loose face an older merge's undo may have released.
 It is claimed only while it is on no person, since only there would the run's undo take it from.
-That holds against the undo of a merge too, also where no move is involved.
 
 A face that an earlier run of the undo returned is never taken again.
 Nor is one that was in flight when a run ended and is found back on the person it came from.
@@ -2267,8 +2267,11 @@ The page is the workbench's second view of the open person, "This person's faces
   The "N confirmed" chip shows the confirmed faces dimmed, and `C` on those takes the answer back.
   Nothing is written to Immich.
 - **"Move to..."** (`M`) acts on the selected faces in view, at most 500, the API's limit for one move.
-  The dialog suggests the people the chosen faces are closest to, searches every person including unnamed ones, and offers a new person.
+  The dialog suggests the people the chosen faces are closest to, searches every person including unnamed ones, and offers a new person and "No person".
   Nothing is chosen in advance.
+  "No person" returns the faces to unassigned, and a note says that Immich's recognition can put them on a person again.
+  The note is always laid out and only shown when chosen, so choosing moves nothing below it.
+  A live move to no person needs `face.update`, `person.create`, and `person.delete`, and a blocked dialog names each one missing.
   An unnamed person is shown with a picture, a face count, and the tail of the id, and a chosen one stays listed.
   With dry run on it says the move is simulated.
   Where the key or the Immich version forbids the move, it says why, and a move is never turned into a simulation on its own.
@@ -2278,6 +2281,16 @@ The page is the workbench's second view of the open person, "This person's faces
   It links to the person the faces went to, and offers the undo.
   A simulation has neither.
   Where a new person's create was interrupted or unanswered, it says that a person may have been created.
+- **A move to no person** is reported as from the person "to no person".
+  Its report has no link, and reads nothing by the holding person's id.
+  The moved faces are listed as "Returned to unassigned" where the holding person is confirmed deleted or the run is simulated, and else as "Taken off the person".
+  Where faces may still be on the holding person, an alert says so.
+  It gives the two ways out, which are undo and deleting that person in Immich.
+  Where the delete was sent and could not be checked, the alert says that instead.
+  A partial run's headline then says that some faces may not be unassigned.
+  Where the holding person's create was not answered, it says that a hidden person with that name may exist.
+  The undo and its report say "from no person", and use their own sentences for a face moved since or already back.
+  The history row says "to no person".
 - **A started move or undo has one owner**, above both views and the people browser.
   It takes the run from the moment the request is sent, follows it to its end, and acts on that end once.
   So it does not matter which view is shown when the answer arrives, or whether a dialog is open.
@@ -2835,7 +2848,6 @@ A resume is an undo run like any other, with its own row and the steps above.
 It first reads every earlier live undo row of the merge that wrote something, oldest first, so it works from `state.db` alone after a restart.
 Those rows and one fresh read of Immich decide its plan, which holds only what is left.
 A face or person an earlier run restored that is still in place is not planned again.
-A face on no person proves nothing where a face move begun after that run took it off its person.
 Such a person is listed as `already_restored`.
 
 - **One person for each merged person.**
@@ -2894,6 +2906,8 @@ Such a person is listed as `already_restored`.
   They must be put back in Immich itself.
   A face put back with `Move to...` is claimed by that move, so it stays, and the resume ends the undo.
   A loose face that a run recorded as released stays proof wherever it is.
+  One that no run recorded so, and that is on no person, proves nothing in one case.
+  That is where a face move begun after the newest run with loose faces in flight unassigned it, and has not returned it.
   A face that no run recorded as released, and that the store no longer holds, is no proof.
   The rest are sent again, and the report says how many.
   The groups of several runs that were cut off are kept apart, since a face of one proves nothing about another.
