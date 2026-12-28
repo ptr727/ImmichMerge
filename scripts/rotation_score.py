@@ -21,6 +21,7 @@ from immich_merge.fingerprint import edits_fingerprint
 from immich_merge.state import LANDED_OUTCOMES
 
 NAME = "rotation_score"
+REASONS = ("unclear", "answered while edited", "edits unknown when answered", "not answered one by one")
 
 Record = dict[str, Any]
 Opinion = dict[str, Any]
@@ -48,24 +49,24 @@ def read_answer(records: list[Record]) -> Answer:
     """The truth of one photo from its `turn` records, which are in `id` order."""
     standing: Record | None = None
     bulk: Record | None = None
-    journal = False
+    aside = False
     for record in records:
         action, detail = record["action"], record["detail"]
-        live = record["mode"] == "live" and detail.get("outcome") in LANDED_OUTCOMES
-        if action in ("take_back", "restore", "flag") or (action == "undone" and live):
+        live, result = record["mode"] == "live", detail.get("outcome")
+        if action in ("take_back", "restore", "flag") or (action == "undone" and live and result in LANDED_OUTCOMES):
             standing = bulk = None
-            journal = False
+            aside = False
         elif action in ("accept", "dismiss"):
-            if record["client"] == "journal":
-                journal = True
+            if record["client"] == "journal" or (action == "accept" and record["client"] == "replay"):
+                aside = True
             elif action == "accept" and record["bulk"]:
                 bulk = record
             elif action == "accept" or detail.get("answer") in ("upright", "unclear"):
                 standing, bulk = record, None
-        elif action == "applied" and live and bulk is not None:
+        elif action == "applied" and live and result == "verified" and bulk is not None:
             standing, bulk = bulk, None
     if standing is None:
-        return Answer(None, "bulk only" if bulk else "journal only" if journal else "no answer")
+        return Answer(None, "not answered one by one" if bulk or aside else "no answer")
     detail = standing["detail"]
     if standing["action"] == "dismiss" and detail["answer"] == "unclear":
         return Answer(None, "unclear", standing)
@@ -79,7 +80,7 @@ def read_answer(records: list[Record]) -> Answer:
 def pick_opinions(current: list[Opinion], record: Record | None) -> dict[str, Opinion]:
     """Each detector's opinion of the unedited picture, the export's current one before the answer's own."""
     unedited = edits_fingerprint([])
-    stored: list[Opinion] = [] if record is None else record["detail"]["opinions"]
+    stored: list[Opinion] = [] if record is None else record["detail"].get("opinions", [])
     return {each["detector"]["name"]: each for each in (*stored, *current) if each["edits_fingerprint"] == unedited}
 
 
@@ -87,7 +88,7 @@ def sample(export: dict[str, Any]) -> list[Look]:
     """The photos the file names that the rotation model judged at or below its mark."""
     mark = export["rotation_mark"]
     records: dict[str, list[Record]] = defaultdict(list)
-    for record in sorted(export["decisions"], key=lambda each: each["id"]):
+    for record in export["decisions"]:
         if record["kind"] == "turn":
             records[record["detail"]["asset_id"]].append(record)
     current: dict[str, list[Opinion]] = defaultdict(list)
@@ -130,8 +131,11 @@ def tallies(looks: list[Look]) -> dict[str, Counter[str]]:
     for look in looks:
         proposed = model_proposal(look.model)
         truth = look.answer.truth
+        reason = look.answer.missing or "with a truth"
         if proposed is not None:
-            counts["above"][look.answer.missing or "with a truth"] += 1
+            counts["above"][reason] += 1
+        if look.clip is not None and clip_proposal(look.clip) is not None:
+            counts["clip proposals"][reason] += 1
         if truth is None:
             continue
         mine = outcome(proposed, truth)
@@ -169,20 +173,26 @@ def print_sides(title: str, found: Counter[str], word: str) -> None:
         print(f"    {word} {name}: {found[name]}")
 
 
+def print_reasons(found: Counter[str], unanswered: int) -> None:
+    print(f"    with a truth: {found['with a truth']}")
+    print(f"    no answer: {unanswered}")
+    for reason in REASONS:
+        print(f"    {reason}: {found[reason]}")
+
+
 def print_score(mark: dict[str, Any], counts: dict[str, Counter[str]]) -> None:
     """Print every block. A photo above the threshold with no other reason is one with no answer.
 
     That takes in a photo nobody answered and nothing queued, which the file holds no opinion of.
     """
-    above = counts["above"]
+    above, theirs = counts["above"], counts["clip proposals"]
     unanswered = mark["above_threshold"] - above.total() + above["no answer"]
     print("The sample")
     print(f"  photos judged: {mark['judged']}")
     print(f"  photos above the threshold: {mark['above_threshold']}")
-    print(f"    with a truth: {above['with a truth']}")
-    print(f"    no answer: {unanswered}")
-    for reason in ("unclear", "answered while edited", "edits unknown when answered", "bulk only", "journal only"):
-        print(f"    {reason}: {above[reason]}")
+    print_reasons(above, unanswered)
+    print(f"  CLIP's proposals in the sample: {theirs.total()}")
+    print_reasons(theirs, theirs["no answer"])
     print_detector("The rotation model", counts["model"])
     print_detector("CLIP", counts["clip"])
     print("\nSide by side, where both have an opinion")
@@ -195,8 +205,9 @@ def print_score(mark: dict[str, Any], counts: dict[str, Counter[str]]) -> None:
     print(f"  wrong, it needs another turn: {unknown['wrong turn']}")
     print("\nA sideways photo that neither detector proposed is mostly never answered.")
     print("So what both miss cannot be read from these totals.")
-    if unanswered:
+    if unanswered or theirs["no answer"]:
         print(f"Photos above the threshold with no answer: {unanswered}.")
+        print(f"CLIP proposals with no answer: {theirs['no answer']}.")
         print("While any of them still waits on the Orientation tab, these totals are not final.")
 
 

@@ -1051,11 +1051,13 @@ uv run python scripts/rotation_score.py --export immichmerge-export.json
 ```
 
 It reads only that file, and it prints totals only, with no id, name, or path of a photo.
+A card that was accepted in bulk counts only once its turn is applied.
 
-- **The sample** counts the photos the model judged, and those above its threshold.
+- **The sample** counts the photos the model judged, those above its threshold, and CLIP's proposals among them.
   It says how many of those have an answer to score, and why the others have none.
 - **Each detector** shows how many of its proposals were right, and the sideways photos it did not propose.
 - **Side by side** counts only photos where both detectors have an opinion.
+  Each detector's own share covers different photos, so compare the two by this block.
 - **CLIP's opinion is unknown** where it stored none, so those photos are never counted against it.
 
 A sideways photo that neither detector proposed is mostly never answered, so the totals cannot show what both miss.

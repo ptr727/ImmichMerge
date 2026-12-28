@@ -498,7 +498,7 @@ def test_the_rotation_scans_mark_is_exported_with_what_it_judged_at_or_below_it(
     }
 
 
-def test_an_opinion_names_no_photo_the_file_does_not(library: Library) -> None:
+def test_an_opinion_alone_adds_no_photo_to_the_file(library: Library) -> None:
     edited, trashed, plain = asset_id(1), asset_id(2), asset_id(3)
     rotate = [{"action": "rotate", "parameters": {"angle": 90}}]
     library.stub.assets[edited] = StubAsset(edits=rotate)
@@ -528,7 +528,17 @@ def test_opinions_are_exported_only_for_photos_with_a_turn_record_or_a_queue_row
     for each in (named, queued_named, queued_alone, answered):
         look(library.user, each, 0.5, True)
     exported = library.client.get("/api/export").json()["opinions"]
-    assert {each["asset_id"] for each in exported} == {queued_named, answered}
+    assert {each["asset_id"] for each in exported} == {queued_named, queued_alone, answered}
+
+
+def test_a_queued_photo_nothing_else_names_has_its_opinion_and_no_photo(library: Library) -> None:
+    waiting = asset_id(1)
+    library.stub.assets[waiting] = StubAsset()
+    queue(library.user, waiting)
+    look(library.user, waiting, 0.5, True)
+    document = library.client.get("/api/export").json()
+    assert [each["asset_id"] for each in document["opinions"]] == [waiting]
+    assert waiting not in {photo["asset_id"] for photo in document["photos"]}
 
 
 def test_the_opinions_of_both_detectors_are_exported_as_stored(library: Library) -> None:
