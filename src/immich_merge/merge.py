@@ -1193,10 +1193,14 @@ def start_journal(
     kind: str,
     decisions: Sequence[state.Decision],
     unconfirmed: Sequence[str] = (),
+    dismissed: Sequence[str] = (),
+    released_run: int | None = None,
 ) -> tuple[int, str]:
     """Journal a run and the decisions that started it, and close its executor where they cannot be written."""
     try:
-        return state.start_merge(user, anchor_id, payload, mode, results, kind, decisions, unconfirmed)
+        return state.start_merge(
+            user, anchor_id, payload, mode, results, kind, decisions, unconfirmed, dismissed, released_run
+        )
     except BaseException:
         executor.close()
         raise

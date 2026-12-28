@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from immich_merge import state
+from immich_merge.face_store import leftover_holding
 from immich_merge.immich_client import ImmichError, check_uuid
 from immich_merge.merge import (
     ANCHOR_GONE,
@@ -776,6 +777,16 @@ class MoveManager:
         for person_id in wanted:
             if person_id not in view.people:
                 raise RunRefused(404, f"{person_id} is not in the face store")
+
+        def holdings() -> frozenset[str]:
+            return state.holding_ids(self._env.user.fixed())
+
+        if target_id is not None and leftover_holding([view.people[target_id]], holdings):
+            raise RunRefused(
+                422,
+                "This person is a temporary one that an earlier run left behind, so no face can be moved to it. "
+                "Deleting it in Immich leaves its faces on no person",
+            )
         source = view.people[source_id]
         eligible: list[str] = []
         skipped: list[dict[str, str]] = []
@@ -797,7 +808,7 @@ class MoveManager:
         proposed: dict[str, dict[str, Any]] = {}
         if self._proposals is not None:
             try:
-                k, shown = self._workbench.shown_faces(source_id, eligible)
+                k, shown = self._workbench.shown_faces(source_id, eligible, holdings)
             except NotOnPerson as error:
                 raise RunRefused(409, "The faces changed while they were being read. Try again") from error
             proposed = self._proposals.shown(k, shown)
@@ -844,6 +855,7 @@ class MoveManager:
             MoveRun.kind,
             decisions,
             eligible if mode == "live" else (),
+            eligible if mode == "live" and unassign else (),
         )
         return MoveRun(
             journal_id=journal_id,
@@ -900,6 +912,7 @@ class MoveManager:
             },
             MoveUndoRun.kind,
             [state.Decision("person", "undo_move", undone, client, bulk=False)],
+            released_run=move_id if mode == "live" else None,
         )
         return MoveUndoRun(
             journal_id=journal_id,

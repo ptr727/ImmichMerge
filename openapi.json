@@ -6388,7 +6388,7 @@
     },
     "info": {
         "title": "ImmichMerge",
-        "version": "15"
+        "version": "16"
     },
     "openapi": "3.1.0",
     "paths": {
@@ -9406,6 +9406,16 @@
                             ],
                             "title": "Sort",
                             "type": "string"
+                        }
+                    },
+                    {
+                        "in": "query",
+                        "name": "holding",
+                        "required": false,
+                        "schema": {
+                            "default": true,
+                            "title": "Holding",
+                            "type": "boolean"
                         }
                     }
                 ],

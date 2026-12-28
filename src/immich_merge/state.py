@@ -576,6 +576,9 @@ MIGRATIONS: list[str] = [
         updated_at TEXT NOT NULL
     );
     """,
+    """
+    ALTER TABLE dismissals ADD COLUMN run_id INTEGER;
+    """,
 ]
 
 _OWNED_TABLES = (
@@ -779,12 +782,16 @@ def start_merge(
     kind: str = MERGE_KIND,
     decisions: Sequence[Decision] = (),
     unconfirmed: Sequence[str] = (),
+    dismissed: Sequence[str] = (),
+    released_run: int | None = None,
 ) -> tuple[int, str]:
     """Insert a journal row of a run of the kind with no outcome and return its id and creation time.
 
     A run of a kind with no anchor gives None.
     `decisions` are what the user decided by starting it, recorded in the same transaction with its mode and id.
     `unconfirmed` names faces whose stored confirmation as the anchor the same transaction deletes.
+    `dismissed` names faces it dismisses for the anchor in this run's name, leaving a dismissal of the user's own.
+    `released_run` is the run whose dismissals it deletes.
     """
     owner = user.owner_id
     created = now()
@@ -799,6 +806,16 @@ def start_merge(
         conn.executemany(
             f"DELETE FROM confirmations WHERE {_CONFIRMATION}", [(owner, anchor_id, face) for face in unconfirmed]
         )
+        conn.executemany(
+            "INSERT INTO dismissals (owner_id, created_at, anchor_person_id, candidate_kind, candidate_id, run_id) "
+            "VALUES (?, ?, ?, 'face', ?, ?) "
+            "ON CONFLICT (owner_id, anchor_person_id, candidate_kind, candidate_id) "
+            "DO UPDATE SET created_at = excluded.created_at, run_id = excluded.run_id "
+            "WHERE dismissals.run_id IS NOT NULL",
+            [(owner, created, anchor_id, face, journal_id) for face in dismissed],
+        )
+        if released_run is not None:
+            conn.execute("DELETE FROM dismissals WHERE owner_id = ? AND run_id = ?", (owner, released_run))
         record_decisions(
             conn, owner, [replace(decision, mode=mode, run_id=journal_id) for decision in decisions], created
         )
@@ -1208,6 +1225,18 @@ def _live_move_results(user: UserState) -> list[tuple[int, dict[str, Any]]]:
             (owner, FACE_MOVE_KIND),
         ).fetchall()
     return [(row[0], json.loads(row[1])) for row in rows]
+
+
+def holding_ids(user: UserState) -> frozenset[str]:
+    """The id of every holding person that a live face move or merge undo recorded creating."""
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
+        rows = conn.execute(
+            "SELECT json_extract(results_json, '$.holding.id') FROM merge_journal "
+            "WHERE owner_id = ? AND kind IN (?, ?) AND mode = 'live'",
+            (owner, FACE_MOVE_KIND, MERGE_UNDO_KIND),
+        ).fetchall()
+    return frozenset(str(row[0]) for row in rows if row[0] is not None)
 
 
 def returned_faces(rows: Sequence[UndoRow]) -> frozenset[str]:
@@ -2475,6 +2504,8 @@ def add_dismissal(
 ) -> None:
     """Store one dismissed candidate for an anchor; a pair already stored stays as it is.
 
+    One that a run stored becomes the user's own, so the undo of that run leaves it.
+
     It is recorded with what was proposed, unless the pair is stored either way and that is still its last answer.
     """
     owner = user.owner_id
@@ -2490,6 +2521,7 @@ def add_dismissal(
             "VALUES (?, ?, ?, ?, ?)",
             (owner, stamp, anchor_id, kind, candidate_id),
         )
+        conn.execute(f"UPDATE dismissals SET run_id = NULL WHERE {_DISMISSED_PAIR}", pair)
         if stored is None or last != ("not_same",):
             detail = {**pair_detail(anchor_id, kind, candidate_id), "proposed": proposed}
             record_decisions(conn, owner, [Decision("person", "not_same", detail, client, bulk=False)], stamp)

@@ -87,7 +87,7 @@ function Confirm({ request, status, owner, onStarted, onCancel, onNotReady }: Co
   const [openedBeforeStatus] = useState(status === null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const query = useDebounced(search.trim(), SEARCH_DEBOUNCE_MS);
-  const found = useJson<PeoplePage>(peopleUrl({ q: query, named: "all", hidden: true, minFaces: 1, sort: "faces" }, 0, SEARCH_LIMIT));
+  const found = useJson<PeoplePage>(`${peopleUrl({ q: query, named: "all", hidden: true, minFaces: 1, sort: "faces" }, 0, SEARCH_LIMIT)}&holding=false`);
   const suggested = suggestions(faces);
   const listed = new Set([person.id, ...suggested.map((item) => item.other.person_id)]);
   const results = (found.data?.people ?? []).filter((each) => !listed.has(each.id));

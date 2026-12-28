@@ -3,6 +3,7 @@
 import os
 import time
 from collections import OrderedDict
+from collections.abc import Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Literal
@@ -115,7 +116,7 @@ class Ranking:
 
 
 class OutlierEngine:
-    """Ranks the faces of a person and caches each ranking per (person, assignment generation)."""
+    """Ranks the faces of a person and caches each ranking per (person, assignment generation, left-out person rows)."""
 
     def __init__(
         self,
@@ -131,25 +132,26 @@ class OutlierEngine:
         self._neighbors = neighbors
         self._block_cells = block_cells
         self._cache_size = cache_size
-        self._cache: OrderedDict[tuple[str, int], Ranking] = OrderedDict()
+        self._cache: OrderedDict[tuple[str, int, tuple[int, ...]], Ranking] = OrderedDict()
 
-    def rank(self, person_id: str) -> Ranking:
+    def rank(self, person_id: str, excluded: Collection[int] = ()) -> Ranking:
+        """The person's ranking, where no person of the `excluded` rows is another person to be closer to."""
         store = self._store
         person_row = store.person_index.get(person_id)
         if person_row is None:
             raise UnknownPersonError(person_id)
-        key = (person_id, store.assignment_generation)
+        key = (person_id, store.assignment_generation, tuple(sorted(excluded)))
         cached = self._cache.get(key)
         if cached is not None:
             self._cache.move_to_end(key)
             return cached
-        ranking = self._compute(person_row)
+        ranking = self._compute(person_row, excluded=key[2])
         self._cache[key] = ranking
         while len(self._cache) > self._cache_size:
             self._cache.popitem(last=False)
         return ranking
 
-    def of_faces(self, person_id: str, rows: IndexArray) -> Ranking:
+    def of_faces(self, person_id: str, rows: IndexArray, excluded: Collection[int] = ()) -> Ranking:
         """A ranking that holds at least the faces of `rows`, which are all the person's.
 
         It is the person's cached ranking where there is one.
@@ -159,10 +161,11 @@ class OutlierEngine:
         person_row = store.person_index.get(person_id)
         if person_row is None:
             raise UnknownPersonError(person_id)
-        cached = self._cache.get((person_id, store.assignment_generation))
-        return cached if cached is not None else self._compute(person_row, rows)
+        key = (person_id, store.assignment_generation, tuple(sorted(excluded)))
+        cached = self._cache.get(key)
+        return cached if cached is not None else self._compute(person_row, rows, key[2])
 
-    def _compute(self, person_row: int, wanted: IndexArray | None = None) -> Ranking:
+    def _compute(self, person_row: int, wanted: IndexArray | None = None, excluded: Sequence[int] = ()) -> Ranking:
         started = time.perf_counter()
         store = self._store
         mine = np.flatnonzero(store.face_person == person_row)
@@ -179,7 +182,7 @@ class OutlierEngine:
         own = nearest.mean(axis=1) if k else np.full(rows.size, np.nan)
         closest_own = np.full(rows.size, -1, dtype=np.intp)
         closest_own[closest >= 0] = mine[closest[closest >= 0]]
-        other_distance, other = nearest_named_faces(store, rows, [person_row], block_cells=self._block_cells)
+        other_distance, other = nearest_named_faces(store, rows, [person_row, *excluded], block_cells=self._block_cells)
         typical = self._to_other(rows, k, other)
         id_order = np.empty(rows.size, dtype=np.intp)
         by_id = sorted(range(rows.size), key=lambda position: store.face_ids[int(rows[position])])
