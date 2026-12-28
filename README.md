@@ -112,6 +112,7 @@ See [Release History][history] for complete release notes and older versions.
   - [Turn Dry Run Back On](#turn-dry-run-back-on)
   - [Move Your Answers to Another Library](#move-your-answers-to-another-library)
   - [Score the Tool Against Your Answers](#score-the-tool-against-your-answers)
+  - [Score the Rotation Model](#score-the-rotation-model)
 - [How This Project Is Built](#how-this-project-is-built)
 - [Questions or Issues](#questions-or-issues)
 - [Contributing](#contributing)
@@ -1032,6 +1033,35 @@ Turn dry run off in that tool first, and give the address of that tool, not of t
 uv run python scripts/replay_score.py --url http://test-library.example:8080 --export immichmerge-export.json --live --seeds seeds.txt --report score.json
 ```
 
+### Score the Rotation Model
+
+`scripts/rotation_score.py` shows how the rotation model and CLIP did against your answers.
+It helps you decide whether the model can replace CLIP.
+Do these steps in order.
+
+1. Start the rotation scan on the Orientation tab.
+2. Run the CLIP scan when the rotation scan pauses or ends, before you answer.
+3. Answer the cards.
+   Start the rotation scan again for more, and repeat from step 2.
+4. [Export your answers](#export-your-answers).
+5. Run the script on that file.
+
+```shell
+uv run python scripts/rotation_score.py --export immichmerge-export.json
+```
+
+It reads only that file, and it prints totals only, with no id, name, or path of a photo.
+
+- **The sample** counts the photos the model judged, and those above its threshold.
+  It says how many of those have an answer to score, and why the others have none.
+- **Each detector** shows how many of its proposals were right, and the sideways photos it did not propose.
+- **Side by side** counts only photos where both detectors have an opinion.
+- **CLIP's opinion is unknown** where it stored none, so those photos are never counted against it.
+
+A sideways photo that neither detector proposed is mostly never answered, so the totals cannot show what both miss.
+Cards still waiting for an answer mean that the totals can still change.
+[ARCHITECTURE.md][architecture-rotation-score] gives the rules for which answer counts.
+
 ## How This Project Is Built
 
 ImmichMerge is built mostly by an AI coding agent, [Claude Code][claude-code-link], working under a human maintainer.
@@ -1164,6 +1194,7 @@ Its `LICENSE` and `NOTICE` files sit beside it in `/app/models/rightwayup/`.
 
 [agents]: ./AGENTS.md
 [architecture]: ./ARCHITECTURE.md
+[architecture-rotation-score]: ./ARCHITECTURE.md#scoring-the-rotation-model
 [compose]: ./Docker/compose.yml
 [contributing]: ./CONTRIBUTING.md
 [domain]: ./DOMAIN.md

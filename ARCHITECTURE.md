@@ -660,7 +660,7 @@ It covers only the photos the file already names that have a `turn` record or a 
 `rotation_mark` is null before the rotation scan has judged a photo of the rest.
 Both counts take in photos nobody answered, such as waiting ones, ones trashed since, and ones judged while edited.
 So `above_threshold` is not the number to divide right finds by.
-A script that scores the opinions against the answers comes later.
+`scripts/rotation_score.py` scores the opinions against the answers (Scoring the Rotation Model).
 
 The lists but `decisions` are the current state, and `decisions` is the record.
 The stored answers are read before the record.
@@ -698,6 +698,29 @@ The export has limits.
   A missing row alone does not say that Immich no longer has it.
 
 It answers 503 until the face store is ready, and 502 where a read of Immich's database fails.
+
+### Scoring the Rotation Model
+
+`scripts/rotation_score.py` reads one export and prints how the rotation model and the CLIP detector did against the answers in it.
+It needs no running tool, and it prints totals only, so its output can be published.
+These are its rules.
+
+- **Truth.** It is the clockwise turn that makes the unedited picture upright, 0 included.
+  It is read from answers alone, never from a photo's edits.
+- **Answers.** An answer is an `accept`, or a `dismiss` whose `answer` is `upright` or `unclear`.
+  A record whose `client` is `journal` is none.
+  A `bulk` accept is none until a live `applied` record that landed follows it with no withdrawal between.
+- **Withdrawal.** A later `take_back`, `restore`, `flag`, or live `undone` that landed or may have withdraws every answer before it.
+  The last answer not withdrawn stands.
+- **No truth.** The standing answer gives one only where its `edits` is an empty list, and an `unclear` one gives none.
+  A photo without a truth is counted by its reason, never as upright.
+- **Opinions.** Only one against an empty edit list counts, the export's own before the one in the standing answer's record.
+- **Sample.** It is the photos the rotation model judged under `rotation_mark.revision` at a position at or below the mark.
+- **Proposals.** The model proposes a turn other than 0 that is above its threshold, and CLIP proposes every turn other than 0.
+- **Comparison.** A missing CLIP opinion is unknown (section 14, The sample), so the two are compared only where both have one.
+
+The file holds no opinion for a photo with neither a `turn` record nor a queue row.
+So the photos above the threshold that no other reason explains are counted as not answered yet.
 
 ### Replay
 
