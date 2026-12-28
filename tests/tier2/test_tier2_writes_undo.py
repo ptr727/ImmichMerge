@@ -309,3 +309,48 @@ def test_a_real_face_move_and_its_undo_put_faces_and_cover_back(
             client.delete_person(moved_to)
         else:
             assert faces_of(db, target) == faces_before[target]
+
+
+def test_a_real_face_move_to_unassigned_and_its_undo(
+    db: psycopg.Connection[Any], tier2: Tier2, tmp_path: Path, workbench: Workbench, client: ImmichClient
+) -> None:
+    """Two faces, the cover among them, are taken off a person by way of a holding person, then put back."""
+    with db.cursor() as cur:
+        cur.execute('SELECT "assetId"::text, id::text FROM asset_face WHERE "deletedAt" IS NULL ORDER BY id')
+        taken = list(dict(cur.fetchall()).values())[:3]
+    assert len(taken) == 3, "too few photos with a face to build the scenario from"
+    source = make_source(db, client, taken)
+    workbench.refresh()
+    permissions = tier2.key_permissions
+    environment = MergeEnvironment(
+        user=user_state(tmp_path),
+        settings=lambda: (False, 50),
+        permissions=lambda: permissions,
+        live_executor=lambda: ImmichClient(tier2.url, tier2.api_key),
+        server_version=client.server_version_or_none,
+        allow_untested_version=False,
+    )
+    runs = RunManager(tmp_path, [MOVE, MOVE_UNDO])
+    moves = MoveManager(workbench, environment, runs)
+    read = partial(runs.get, user_state(tmp_path))
+    before = person_rows(db, [source])
+    faces_before = faces_of(db, source)
+    chosen = taken[:2]
+
+    move = finished(read, moves.start(source, chosen, unassign=True)["run_id"])
+
+    assert (move["outcome"], move["holding"]["deleted"]) == ("completed", True), move
+    assert unassigned(db, chosen) == len(chosen)
+    assert faces_of(db, source) == faces_before - set(chosen)
+    assert person_rows(db, [move["target_id"]]) == {}
+    assert person_rows(db, [source])[source][5] != before[source][5]
+
+    undo = finished(read, moves.undo(str(move["journal_id"]))["run_id"])
+
+    assert (undo["outcome"], undo["cover"], undo["remaining"]) == ("completed", "restored", 0), undo
+    assert faces_of(db, source) == faces_before
+    assert person_rows(db, [source])[source][5] == before[source][5], undo
+    with db.cursor() as cur:
+        cur.execute("SELECT count(*) FROM person WHERE name = %s", (HOLDING_NAME,))
+        assert cur.fetchone() == (0,)
+    assert state.move_undo_state(user_state(tmp_path), move["journal_id"]).finished == undo["journal_id"]

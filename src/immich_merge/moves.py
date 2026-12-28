@@ -3,6 +3,8 @@
 A move is a run of kind `face_move`, and its undo one of kind `face_move_undo`, each a `merge_journal` row.
 The person the faces leave is the row's anchor.
 Both send faces through the verified move that every run shares (`JournaledRun`).
+A move that unassigns faces sends them to a holding person and deletes it (`HoldingRun`), since Immich moves a face
+only to a person.
 """
 
 from collections.abc import Sequence
@@ -32,7 +34,15 @@ from immich_merge.merge import (
     start_journal,
 )
 from immich_merge.state import UserState
-from immich_merge.undo import MOVED_SINCE, UNVERIFIABLE, DryRunUndoExecutor, claimed_after, still_unsure
+from immich_merge.undo import (
+    MOVED_SINCE,
+    UNVERIFIABLE,
+    DryRunUndoExecutor,
+    HoldingRun,
+    claimed_after,
+    no_holding,
+    still_unsure,
+)
 from immich_merge.workbench import MergePerson, MergeView, NotOnPerson, Workbench
 
 MOVE_PAYLOAD_VERSION = 1
@@ -53,8 +63,8 @@ class NewPerson:
     name: str | None
 
 
-class MoveRun(JournaledRun):
-    """One move of faces from a person to another, existing or new, executing on a background thread."""
+class MoveRun(HoldingRun):
+    """One move of faces off a person, to another person, existing or new, or to none, on a background thread."""
 
     kind: ClassVar[str] = state.FACE_MOVE_KIND
     noun: ClassVar[str] = "face move"
@@ -73,6 +83,7 @@ class MoveRun(JournaledRun):
         executor: UndoExecutor,
         workbench: Workbench,
         user: UserState,
+        unassign: bool = False,
     ) -> None:
         super().__init__(
             journal_id=journal_id,
@@ -81,15 +92,16 @@ class MoveRun(JournaledRun):
             user=user,
             anchor_id=source.id,
             workbench=workbench,
+            executor=executor,
             settled={item["id"] for item in not_attempted},
         )
+        self._unassign = unassign
         self._source = source
         self._target = target
         self._new = new_person
         self._target_id = None if target is None else target.id
         self._created = False
         self._faces = list(faces)
-        self._executor = executor
         self._moved: list[str] = []
         self._cover_left: str | None = None
         self._failed: list[dict[str, str]] = []
@@ -107,6 +119,7 @@ class MoveRun(JournaledRun):
                 list(self._not_attempted),
                 self._cover_left,
                 self._error,
+                {**self._holding, "face_ids": list(self._holding["face_ids"])} if self._unassign else None,
             )
 
     def _fields(self) -> dict[str, Any]:
@@ -156,13 +169,23 @@ class MoveRun(JournaledRun):
 
     def _execute(self) -> None:
         self.check_stop()
-        if self._new is not None:
+        if self._new is not None or self._unassign:
             # Checked before the create, so that no person is made only to stay empty.
             first = self._faces[:FACE_GROUP]
             view = self._workbench.merge_view([self._anchor_id], first, every_face_of=[self._anchor_id])
             self._keeps_a_face(view, first)
+        if self._unassign:
+            holding_id = self._create_holding()
+            self._fill_holding(holding_id, lambda: self._send_to(holding_id))
+            return
         target_id = self._create(self._new) if self._new is not None else self._target_id
         assert target_id is not None
+        self._send_to(target_id)
+
+    def _holding_made(self, holding_id: str) -> None:
+        self._target_id, self._created = holding_id, True
+
+    def _send_to(self, target_id: str) -> None:
         move = self._face_move(target_id)
         # No stop is checked before the first group, so a new person is never left without a face for a stop.
         for start in range(0, len(self._faces), FACE_GROUP):
@@ -206,7 +229,8 @@ class MoveRun(JournaledRun):
             view = self._workbench.merge_view([self._anchor_id, target_id], faces, every_face_of=[self._anchor_id])
             self._keeps_a_face(view, faces)
             # A dry run creates nothing, so its new person is in no read.
-            if target_id not in view.people and not (self._mode == "dry_run" and self._new is not None):
+            creates = self._new is not None or self._unassign
+            if target_id not in view.people and not (self._mode == "dry_run" and creates):
                 raise Halt("failed", TARGET_GONE, "The person the faces go to no longer exists in Immich")
             return view
 
@@ -218,6 +242,9 @@ class MoveRun(JournaledRun):
 
         def landed(faces: set[str]) -> None:
             self._moved += sorted(faces)
+            if self._unassign:
+                self._holding["faces"] += len(faces)
+                self._holding["face_ids"] += sorted(faces)
 
         return FaceMove(
             self._anchor_id,
@@ -241,12 +268,16 @@ def _move_results(
     not_attempted: list[dict[str, str]],
     cover_left: str | None,
     error: str | None,
+    holding: dict[str, Any] | None,
 ) -> dict[str, Any]:
     """The results of a move as the journal stores them, which have no in-flight ids.
 
     `cover_left` is the cover the source showed at the last re-read that verified a group.
+    `holding` is the holding person of a move that unassigns faces, and None for a move to a person.
     """
     return {
+        "unassign": holding is not None,
+        "holding": holding,
         "cover_left": cover_left,
         "target_id": target_id,
         "target_created": created,
@@ -306,6 +337,8 @@ class MoveUndoPlan:
     `cover` is the cover the source had before the move, and `cover_due` says this run may have to put it back.
     `cover_left` is the cover the source showed at the move's last verified read, and None where it had none.
     `cover_unsure` says a later write of the move may have changed the cover, as one of its faces is uncertain.
+    `unassign` says the move left the faces on no person, and `target_id` is then its holding person.
+    `held` holds the faces to return that are still on that person, which was not deleted.
     """
 
     move_id: int
@@ -323,6 +356,8 @@ class MoveUndoPlan:
     cover_left: str | None
     cover_unsure: bool
     resumes: tuple[int, ...]
+    unassign: bool = False
+    held: frozenset[str] = frozenset()
 
     def payload(self, mode: Mode, started: str) -> dict[str, Any]:
         return {
@@ -332,6 +367,8 @@ class MoveUndoPlan:
             "move_id": self.move_id,
             "person_id": self.source_id,
             "target_id": self.target_id,
+            "unassign": self.unassign,
+            "held": sorted(self.held),
             "faces": [{"id": face, "asset_id": asset} for face, asset in self.faces],
             "skipped": [{"id": face, "reason": reason} for face, reason in self.skipped],
             "returned_before": list(self.settled),
@@ -351,6 +388,9 @@ def classify_move_undo(user: UserState, move_id: int, workbench: Workbench) -> M
     """Classify what a move did against a fresh re-read of Immich's assignments.
 
     A face is returned only where the move took it, it is on the target now, and no later run claims it.
+    For a move that unassigns faces, on the target means on its holding person or on no person.
+    A face it moved that is back on the source is then settled as returned, since Immich's recognition may put it
+    there by itself.
     The move took a face it recorded as moved.
     It may have taken one it cannot vouch for, which counts only where that face is on the target.
     A face that an earlier undo run returned is never taken again.
@@ -365,6 +405,7 @@ def classify_move_undo(user: UserState, move_id: int, workbench: Workbench) -> M
     source_id: str = payload["anchor_id"]
     target_id: str | None = results.get("target_id")
     moved, uncertain = state.move_faces(results)
+    unassign = bool(results.get("unassign"))
     if target_id is None or not moved | uncertain:
         raise RunRefused(409, f"Move {move_id} moved no face, so there is nothing to undo")
     rows = state.move_undo_rows(user, move_id)
@@ -384,9 +425,12 @@ def classify_move_undo(user: UserState, move_id: int, workbench: Workbench) -> M
         raise RunRefused(409, "The person the faces came from no longer exists in Immich, and is not recreated")
     target = view.people.get(target_id)
     on_target = set[str]() if target is None else set(target.face_ids)
+    on_holding = on_target if unassign else set[str]()
     on_source = set(source.face_ids)
     owners = {face: known.person_id for face, known in view.faces.items()}
-    claimed = claimed_after(user, move_id, target_id, owners)
+    if unassign:
+        on_target = on_holding | {face for face, owner in owners.items() if owner is None}
+    claimed = claimed_after(user, move_id, target_id, owners, unassign=unassign)
     # An undo that was cut off returned each face it sent before one that is back.
     # Such a face counts as returned wherever it is now, unless it is on the target.
     # There the user may have put it back by hand, so it is neither taken nor called returned.
@@ -414,14 +458,15 @@ def classify_move_undo(user: UserState, move_id: int, workbench: Workbench) -> M
         elif face in on_target:
             faces.append((face, asset))
             taken.add(face)
-        elif face in on_source and face in uncertain | resent:
-            skipped.append((face, state.ALREADY_RESTORED if face in resent else state.NOT_MOVED))
+        elif face in on_source and (unassign or face in uncertain | resent):
+            returned_already = face in resent or (unassign and face in moved)
+            skipped.append((face, state.ALREADY_RESTORED if returned_already else state.NOT_MOVED))
             settled.append(face)
         elif face not in moved | resent:
             skipped.append((face, state.NOT_MOVED))
         else:
             taken.add(face)
-            if target is None:
+            if target is None and not unassign:
                 skipped.append((face, TARGET_GONE))
             else:
                 skipped.append((face, MOVED_SINCE if face in view.faces else UNVERIFIABLE))
@@ -456,6 +501,8 @@ def classify_move_undo(user: UserState, move_id: int, workbench: Workbench) -> M
         cover_left,
         bool(uncertain),
         tuple(run.journal_id for run in rows),
+        unassign,
+        frozenset(planned & on_holding),
     )
 
 
@@ -542,21 +589,25 @@ class MoveUndoRun(JournaledRun):
 
     def _execute(self) -> None:
         faces = [face for face, _ in self._plan.faces]
+        held = [face for face in faces if face in self._plan.held]
+        others = [face for face in faces if face not in self._plan.held]
         move = self._face_move()
-        for start in range(0, len(faces), FACE_GROUP):
-            self.check_stop()
-            self._move_verified(move, faces[start : start + FACE_GROUP])
+        for part in (held, others):
+            for start in range(0, len(part), FACE_GROUP):
+                self.check_stop()
+                self._move_verified(move, part[start : start + FACE_GROUP])
         self._restore_cover()
         self._check_target()
 
     def _face_move(self) -> FaceMove:
         source_id, target_id = self._plan.source_id, self._plan.target_id
+        unassign = self._plan.unassign
 
         def read(faces: list[str]) -> MergeView:
             view = self._workbench.merge_view([target_id, source_id], faces, every_face_of=[target_id])
             if source_id not in view.people:
                 raise Halt("failed", ANCHOR_GONE, "The person the faces came from no longer exists in Immich")
-            if target_id not in view.people:
+            if target_id not in view.people and not unassign:
                 raise Halt("failed", TARGET_GONE, "The person the faces went to no longer exists in Immich")
             return view
 
@@ -569,7 +620,7 @@ class MoveUndoRun(JournaledRun):
             self._returned += sorted(faces)
 
         return FaceMove(
-            target_id,
+            None if unassign else target_id,
             source_id,
             "the person it came from",
             self._executor.reassign_face,
@@ -578,6 +629,7 @@ class MoveUndoRun(JournaledRun):
             lambda faces: None,
             lambda source, target: None,
             landed,
+            target_id if unassign else None,
         )
 
     def _restore_cover(self) -> None:
@@ -635,6 +687,7 @@ def _undo_results(
     """
     return {
         "move_id": plan.move_id,
+        "unassign": plan.unassign,
         "person_id": plan.source_id,
         "target_id": plan.target_id,
         "totals": {"faces": len(plan.faces)},
@@ -686,10 +739,11 @@ class MoveManager:
         target_id: str | None = None,
         new_person: NewPerson | None = None,
         client: state.Client = "script",
+        unassign: bool = False,
     ) -> dict[str, Any]:
         """Validate, journal, and start a move; answer its state document or raise RunRefused."""
-        source, faces, target, new = _validate(person_id, face_ids, target_id, new_person)
-        return self._runs.launch(lambda: self._begin(source, faces, target, new, client))
+        source, faces, target, new = _validate(person_id, face_ids, target_id, new_person, unassign)
+        return self._runs.launch(lambda: self._begin(source, faces, target, new, client, unassign))
 
     def undo(self, move_id: str, client: state.Client = "script") -> dict[str, Any]:
         """Check the move, the key, and the version, classify, journal, and start its undo; or raise RunRefused."""
@@ -702,10 +756,21 @@ class MoveManager:
         return self._env.gate(dry_run=dry_run, needs=needs, downgrades=[], subject="can move faces", purpose=purpose)
 
     def _begin(
-        self, source_id: str, face_ids: list[str], target_id: str | None, new: NewPerson | None, client: state.Client
+        self,
+        source_id: str,
+        face_ids: list[str],
+        target_id: str | None,
+        new: NewPerson | None,
+        client: state.Client,
+        unassign: bool,
     ) -> MoveRun:
         """Decide the mode, classify, and journal a move, under the run manager's lock; answer the unstarted run."""
-        mode = self._gate(["face.update", *(["person.create"] if new else [])], "moving faces")
+        needs = ["face.update"]
+        if new is not None or unassign:
+            needs.append("person.create")
+        if unassign:
+            needs.append("person.delete")
+        mode = self._gate(needs, "moving faces")
         wanted = [source_id, *([target_id] if target_id else [])]
         view = self._workbench.merge_view(wanted, face_ids, every_face_of=[source_id])
         for person_id in wanted:
@@ -725,10 +790,9 @@ class MoveManager:
         if not eligible:
             raise RunRefused(409, "None of these faces is on the person now")
         if not set(source.face_ids) - set(eligible):
+            why = "" if unassign else "Moving every face is a merge, and "
             raise RunRefused(
-                422,
-                "This would leave the person with no face. Moving every face is a merge, "
-                "and Immich deletes a person with no faces at night",
+                422, f"This would leave the person with no face. {why}Immich deletes a person with no faces at night"
             )
         proposed: dict[str, dict[str, Any]] = {}
         if self._proposals is not None:
@@ -748,19 +812,16 @@ class MoveManager:
             "source": person_record(source),
             "target": None if target is None else person_record(target),
             "new_person": None if new is None else {"name": new.name},
+            "unassign": unassign,
             "faces": [{"id": face, "asset_id": view.faces[face].asset_id} for face in eligible],
             "not_attempted": skipped,
         }
+        went: dict[str, Any] = {} if unassign else {"target_id": target_id, "target_created": new is not None}
         decisions = [
             state.Decision(
                 "person",
-                "move",
-                {
-                    **state.pair_detail(source_id, "face", face),
-                    "target_id": target_id,
-                    "target_created": new is not None,
-                    "proposed": proposed.get(face),
-                },
+                "unassign" if unassign else "move",
+                {**state.pair_detail(source_id, "face", face), **went, "proposed": proposed.get(face)},
                 client,
                 bulk=len(face_ids) > 1,
             )
@@ -774,7 +835,12 @@ class MoveManager:
             source_id,
             payload,
             mode,
-            {**_move_results(target_id, False, len(eligible), [], [], skipped, None, None), "in_flight": []},
+            {
+                **_move_results(
+                    target_id, False, len(eligible), [], [], skipped, None, None, no_holding() if unassign else None
+                ),
+                "in_flight": [],
+            },
             MoveRun.kind,
             decisions,
             eligible if mode == "live" else (),
@@ -791,6 +857,7 @@ class MoveManager:
             executor=executor,
             workbench=self._workbench,
             user=user,
+            unassign=unassign,
         )
 
     def _begin_undo(self, move_id: int, client: state.Client) -> MoveUndoRun:
@@ -846,11 +913,11 @@ class MoveManager:
 
 
 def _validate(
-    person_id: str, face_ids: Sequence[str], target_id: str | None, new_person: NewPerson | None
+    person_id: str, face_ids: Sequence[str], target_id: str | None, new_person: NewPerson | None, unassign: bool
 ) -> tuple[str, list[str], str | None, NewPerson | None]:
     """Check the ids and that exactly one target is given; answer them canonical, with the new name stripped."""
-    if (target_id is None) == (new_person is None):
-        raise RunRefused(422, "Give either a person to move the faces to or a new person, and not both")
+    if (target_id is not None) + (new_person is not None) + unassign != 1:
+        raise RunRefused(422, "Give exactly one of a person to move the faces to, a new person, or unassign")
     try:
         source = check_uuid(person_id, "person_id")
         faces = [check_uuid(item, "face id") for item in face_ids]

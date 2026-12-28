@@ -407,7 +407,7 @@ class NewPersonBody(BaseModel):
 
 
 class FaceMoveBody(BaseModel):
-    """A move of faces off a person, to `target_id` or to a new person, one of the two."""
+    """A move of faces off a person, to `target_id`, to a new person, or to none with `unassign`, one of the three."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -415,6 +415,7 @@ class FaceMoveBody(BaseModel):
     face_ids: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1, max_length=MAX_FACES)
     target_id: str | None = None
     new_person: NewPersonBody | None = None
+    unassign: bool = False
 
 
 class DismissalBody(BaseModel):
@@ -803,6 +804,7 @@ def create_app(deps: Dependencies) -> FastAPI:
                 body.target_id,
                 None if body.new_person is None else NewPerson(body.new_person.name),
                 client,
+                body.unassign,
             )
         except RunRefused as error:
             raise HTTPException(status_code=error.status, detail=error.detail) from error

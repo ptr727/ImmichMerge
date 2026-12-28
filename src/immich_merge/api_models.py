@@ -18,7 +18,7 @@ from immich_merge.orientation import Source, Status
 from immich_merge.replay import Reason, Step, UnmatchedKind
 from immich_merge.workbench import State
 
-API_VERSION = 14
+API_VERSION = 15
 """The version of the supported API, raised by one whenever `openapi.json` changes in anything but its wording."""
 
 type Kind = Literal["person", "face"]
@@ -528,7 +528,7 @@ class RestoredAnchor(TypedDict):
 
 
 class HoldingPerson(TypedDict):
-    """The temporary person that takes loose faces off the anchor, and is then deleted."""
+    """The temporary person that takes faces off a person to leave them on none, and is then deleted."""
 
     id: str | None
     faces: int
@@ -592,16 +592,17 @@ class FaceSkip(FaceItem):
 
 class MoveFailure(TypedDict):
     id: str
-    kind: Literal["face", "new_person", "feature_face"]
+    kind: Literal["face", "new_person", "feature_face", "holding"]
     error: str
 
 
 class MoveFlight(TypedDict):
-    """A write that may have reached Immich: a face, the create of the new person, or the cover."""
+    """A write that may have reached Immich: a face, the new person, the cover, or the holding person."""
 
     id: str
-    kind: Literal["face", "new_person", "feature_face"]
-    action: NotRequired[Literal["create", "update"]]
+    kind: Literal["face", "new_person", "feature_face", "holding"]
+    action: NotRequired[Literal["create", "update", "delete"]]
+    name: NotRequired[str]
 
 
 class MoveTotals(TypedDict):
@@ -617,7 +618,10 @@ class NewPersonName(TypedDict):
 
 
 class FaceMoveRun(TypedDict):
-    """A move of faces from one person to another. The history leaves out `person`, `target`, and `new_person`."""
+    """A move of faces off a person, to another or to none with `unassign`.
+
+    The history leaves out `person`, `target`, and `new_person`.
+    """
 
     run_id: str
     journal_id: int
@@ -631,6 +635,8 @@ class FaceMoveRun(TypedDict):
     new_person: NotRequired[NewPersonName | None]
     target_id: str | None
     target_created: bool
+    unassign: bool
+    holding: HoldingPerson | None
     cover_left: str | None
     totals: MoveTotals
     done: MovedCount
@@ -660,6 +666,7 @@ class FaceMoveUndoRun(TypedDict):
     mode: Mode | None
     outcome: Outcome | None
     move_id: int
+    unassign: bool
     person_id: str
     target_id: str
     totals: MoveTotals

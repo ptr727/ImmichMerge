@@ -231,7 +231,7 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
       )}
       {holdingMayExist && (
         <p role="alert" data-testid="undo-holding-unknown" className="rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
-          A hidden person whose name ends in &quot;undo holding&quot; may have been created in Immich. Delete it there if it is present.
+          A hidden person named &quot;ImmichMerge holding&quot; may have been created in Immich. Delete it there if it is present.
         </p>
       )}
       {leftToResume(run) && (
