@@ -330,6 +330,7 @@ class Earlier:
     `holdings` holds the holding persons not known to be deleted.
     `released` holds the loose faces that reached one, and `loose_unsure` the groups in flight when a run ended.
     `recorded` holds only the loose faces a run recorded on a holding person, without those a later merge lists.
+    `loose_run` is the newest run that had loose faces in flight when it ended, and 0 for none.
     `settled` names the anchor's fields that a run cleared or found empty.
     `cover_moved` is the anchor's cover that a run moved away without putting the recorded one back.
     `anchor_cover` is the cover the anchor last showed after that.
@@ -345,6 +346,7 @@ class Earlier:
     cover_moved: str | None = None
     anchor_cover: str | None = None
     recorded: frozenset[str] = frozenset()
+    loose_run: int = 0
 
 
 def read_earlier(rows: Iterable[state.UndoRow], later: Sequence[state.LaterMerge] = ()) -> Earlier:
@@ -432,6 +434,7 @@ def _after_run(earlier: Earlier, row: state.UndoRow, listed: Collection[str]) ->
         cover_moved,
         anchor_cover,
         earlier.recorded | released,
+        row.journal_id if loose else earlier.loose_run,
     )
 
 
@@ -444,7 +447,7 @@ def still_unsure(
     return tuple(group for group in groups if group)
 
 
-def older_undo_claims(user: UserState, run_id: int, destination: str, *, unassign: bool) -> set[str]:
+def older_undo_claims(user: UserState, run_id: int, destination: str, *, on_no_person: Collection[str]) -> set[str]:
     """The faces that undo runs begun after a run, of runs before it, claim against its undo.
 
     Such an undo is a newer decision of the user than the run.
@@ -452,6 +455,8 @@ def older_undo_claims(user: UserState, run_id: int, destination: str, *, unassig
     One whose write it cannot vouch for is claimed only where it was to go to `destination`, where the run put it.
     A run that unassigned faces put them on no person, which is where a merge's undo sends its loose faces.
     It sends them by way of its holding person, and no undo of a move sends a face to no person.
+    So such a loose face is claimed too, only while it is in `on_no_person`, since only there would that undo take it.
+    `on_no_person` is empty for a run that did not unassign.
     """
     merges, moves = state.undos_of_older_runs(user, run_id)
     claimed: set[str] = set()
@@ -464,8 +469,7 @@ def older_undo_claims(user: UserState, run_id: int, destination: str, *, unassig
         claimed.update(row.results.get("holding", {}).get("face_ids", []))
         sent_to = {entry["old_id"] for entry in row.results.get("restored", []) if entry["new_id"] == destination}
         owned = {face for person in row.payload["people"] if person["id"] in sent_to for face in person["face_ids"]}
-        if unassign:
-            owned |= {face["id"] for face in row.payload["loose_faces"]}
+        owned |= {face["id"] for face in row.payload["loose_faces"] if face["id"] in on_no_person}
         claimed |= owned & state.move_faces(row.results)[1]
     return claimed
 
@@ -485,14 +489,15 @@ def claimed_after(
     A claim ends once the later run's own undo returned the face, or, for a merge, once its undo ended.
     Later undos of runs before the move claim too (`older_undo_claims`).
     """
-    claimed = older_undo_claims(user, move_id, target_id, unassign=unassign)
+    loose = {face for face, owner in owners.items() if owner is None}
+    claimed = older_undo_claims(user, move_id, target_id, on_no_person=loose if unassign else ())
     for move in state.later_moves(user, move_id):
         moved, uncertain = state.move_faces(move.results)
         if uncertain and move.target_id is not None:
             to_target = move.target_id == target_id or bool(unassign and move.results.get("unassign"))
             reached = {face for face in uncertain if to_target or owners.get(face) == move.target_id}
-            unassigned = bool(move.results.get("unassign"))
-            moved |= reached - older_undo_claims(user, move.journal_id, move.target_id, unassign=unassigned)
+            on_no_person = loose if move.results.get("unassign") else ()
+            moved |= reached - older_undo_claims(user, move.journal_id, move.target_id, on_no_person=on_no_person)
         claimed |= moved - move.returned
     for merge in state.later_merges(user, move_id, ""):
         if state.undo_state(user, merge.journal_id).finished is not None:
@@ -736,7 +741,8 @@ def classify(
     A face on the anchor that only the order of the sends shows as returned is left too, as `maybe_returned`.
     It may never have moved back, so such a skip keeps the undo open (`state.undo_ended`).
     A loose face that no run recorded as released, and that the store no longer holds, is no proof for the others.
-    Nor is one that a newer face move unassigned, and has not returned.
+    A face on no person is no proof where a later face move unassigned it, and has not returned it.
+    That is a move begun after the newest run with loose faces in flight.
     Raises `RunRefused` where the anchor no longer exists.
     """
     earlier = earlier or Earlier()
@@ -838,8 +844,10 @@ def classify(
         if face not in on_anchor and ((known := view.faces.get(face)) is None or known.person_id is None)
     }
     unassigned = {face for face in released if face in view.faces}
-    taken_off = _still_taken(move for move in moves if move.results.get("unassign"))
-    inferred_loose = landed_by_order(earlier.loose_unsure, (held | earlier.recorded | unassigned) - taken_off)
+    taken_off = _still_taken(
+        move for move in moves if move.journal_id > earlier.loose_run and move.results.get("unassign")
+    )
+    inferred_loose = landed_by_order(earlier.loose_unsure, held | earlier.recorded | (unassigned - taken_off))
     doubted |= inferred_loose - earlier.released - claimed
     withheld_loose = claimed | earlier.released | inferred_loose
     loose = tuple(
@@ -1789,7 +1797,7 @@ class UndoManager:
         }
         earlier = resolve_lost(earlier, payload, anchor_id, people, self._workbench, created, listed)
         moves = state.later_moves(user, merge_id)
-        older = older_undo_claims(user, merge_id, anchor_id, unassign=False)
+        older = older_undo_claims(user, merge_id, anchor_id, on_no_person=())
         plan = classify(merge_id, payload, row["results"], self._workbench, anchor_id, earlier, later, moves, older)
         plan = replace(plan, newest_person=newest_person(people))
         started = state.now()

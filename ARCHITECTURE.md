@@ -1535,6 +1535,8 @@ A newer merge that cannot vouch for its write claims the face only where it was 
 A claim ends once the newer run's own undo returned the face.
 A merge's claim also ends once its undo ended, and only a run of that undo that wrote something, or one after it, ends it.
 An undo begun after a run, of an older run, claims a face it returned, found back, restored, or may have sent there.
+For a run that unassigned faces, that includes a loose face an older merge's undo may have released.
+It is claimed only while it is on no person, since only there would the run's undo take it from.
 That holds against the undo of a merge too, also where no move is involved.
 
 A face that an earlier run of the undo returned is never taken again.
@@ -2833,6 +2835,7 @@ A resume is an undo run like any other, with its own row and the steps above.
 It first reads every earlier live undo row of the merge that wrote something, oldest first, so it works from `state.db` alone after a restart.
 Those rows and one fresh read of Immich decide its plan, which holds only what is left.
 A face or person an earlier run restored that is still in place is not planned again.
+A face on no person proves nothing where a face move begun after that run took it off its person.
 Such a person is listed as `already_restored`.
 
 - **One person for each merged person.**

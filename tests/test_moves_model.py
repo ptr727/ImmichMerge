@@ -596,13 +596,39 @@ class Faulted:
                 self.undo(run, False)
 
     def cut_release(self) -> None:
-        """Merge loose faces, break the undo, unassign some of those still on the anchor, and run the undo again."""
+        """Merge loose faces, break the undo, and run it again after a change to those faces.
+
+        Some runs first unassign faces and let recognition put them back, before the undo that is broken.
+        The change is an unassign of faces still on the anchor, or one face the undo released put back by hand.
+        One put back before another that is still released was sent before it, so it must stay.
+        """
         anchor = self.random.choice(self.people())
         self.mover.anchor = anchor
         self.launch("merge", anchor, lambda: self.mover.start([], self.loose), False)
         merge = self.runs[-1]
+        if self.random.random() < 0.5:
+            early = self.random.sample(self.loose, self.random.randint(1, len(self.loose)))
+            self.launch("unassign", anchor, lambda: self.mover.post_move(anchor, early, unassign=True), False)
+            for face in early:
+                self.mover.library.face_person[face] = anchor
+                self.writer[face] = ("hand", 0)
         self.undo(merge, True)
         left = [face for face in self.loose if self.mover.library.face_person[face] == anchor]
+        sent = merge.undos[-1][0] if merge.undos else []
+        holders = {None, *(p for p, record in self.mover.library.people.items() if record.name == HOLDING_NAME)}
+        proven = [
+            face
+            for index, face in enumerate(sent)
+            if any(self.mover.library.face_person[later] in holders for later in sent[index + 1 :])
+        ]
+        if proven and self.random.random() < 0.5:
+            face = self.random.choice(proven)
+            self.mover.library.face_person[face] = anchor
+            self.writer[face] = ("hand", 0)
+            self.log.append(f"hand {face[-4:]} -> {anchor[-4:]}")
+            self.undo(merge, False)
+            assert self.mover.library.face_person[face] == anchor, ("released again", face, self.log)
+            return
         if left:
             chosen = self.random.sample(left, self.random.randint(1, len(left)))
             self.launch("unassign", anchor, lambda: self.mover.post_move(anchor, chosen, unassign=True), False)

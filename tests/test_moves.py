@@ -1495,3 +1495,46 @@ def test_an_unassign_that_failed_keeps_a_person_assembled_only_while_the_face_st
     assert (mover.owner(face) == target) is assembled
     faces = mover.workbench.export_view([], [face]).faces
     assert (target in _assembled(mover.decisions(), faces)) is assembled
+
+
+@pytest.mark.parametrize("gone", [False, True])
+def test_a_face_unassigned_before_a_cut_off_release_is_still_its_proof(mover: Mover, gone: bool) -> None:
+    anchor = mover.people_of_size(1)[0]
+    mover.anchor = anchor
+    first, second = mover.loose[:2]
+    merge = mover.run([], [first, second])
+    mover.unassign(anchor, [second])
+    mover.library.face_person[second] = anchor
+    cut = killed(mover, lambda: mover.post_undo(merge), "merge_undo", nth(changes, 3), landed=True)
+    assert ids(cut["in_flight"]) == [first, second]
+    if gone:
+        mover.delete_by_hand(mover.holding_people()[0])
+    mover.library.face_person[first] = anchor
+    assert reasons(mover.undo(merge)["skipped"])[first] == "maybe_returned"
+    assert mover.owner(first) == anchor
+
+
+def test_an_unassign_undo_ends_where_an_older_merge_undo_was_to_release_a_face_on_the_source(mover: Mover) -> None:
+    anchor = mover.people_of_size(1)[0]
+    mover.anchor = anchor
+    face, other = mover.loose[:2]
+    merge = mover.run([], [face, other])
+    move = mover.unassign(anchor, [face])
+    mover.library.face_person[face] = anchor
+    cut = killed(mover, lambda: mover.post_undo(merge), "merge_undo", nth(changes, 3), landed=True)
+    assert ids(cut["in_flight"]) == [face, other]
+    mover.library.face_person[face] = anchor
+    assert (mover.back(move)["outcome"], mover.post_back(move).status_code) == ("completed", 409)
+
+
+def test_a_merge_undo_cut_off_before_a_release_and_the_unassign_undo_both_finish(mover: Mover) -> None:
+    anchor = mover.people_of_size(1)[0]
+    mover.anchor = anchor
+    face = mover.loose[0]
+    merge = mover.run([], [face])
+    move = mover.unassign(anchor, [face])
+    mover.library.face_person[face] = anchor
+    killed(mover, lambda: mover.post_undo(merge), "merge_undo", nth(changes, 2), landed=False)
+    mover.back(move)
+    mover.undo(merge)
+    assert (mover.post_back(move).status_code, mover.post_undo(merge).status_code) == (409, 409)
