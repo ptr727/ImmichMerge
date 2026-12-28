@@ -2284,7 +2284,8 @@ The page is the workbench's second view of the open person, "This person's faces
 - **A move to no person** is reported as from the person "to no person".
   Its report has no link, and reads nothing by the holding person's id.
   The moved faces are listed as "Returned to unassigned" where the holding person is confirmed deleted or the run is simulated, and else as "Taken off the person".
-  A face that was found on a person again also failed, and is listed only under "Failed".
+  A face found on a person again also failed.
+  "Returned to unassigned" leaves it out, so it is listed only under "Failed", and "Taken off the person" keeps it.
   The headline then says that some faces may not be unassigned.
   Where faces may still be on the holding person, an alert says so.
   It gives the two ways out, which are undo and deleting that person in Immich.

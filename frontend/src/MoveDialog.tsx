@@ -332,8 +332,9 @@ function Report({ run, onClose, onUndo, onOpenPerson }: ReportProps) {
     ...failed.filter((item) => item.kind === "face" && isUnverified(item.detail)),
   ];
   const dry = run.mode === "dry_run";
-  const assigned = stillAssigned(run);
-  const moved = !run.unassign ? "Moved" : dry || run.holding?.deleted === true ? "Returned to unassigned" : "Taken off the person";
+  const returned = run.unassign === true && (dry || run.holding?.deleted === true);
+  const moved = !run.unassign ? "Moved" : returned ? "Returned to unassigned" : "Taken off the person";
+  const assigned = returned ? stillAssigned(run) : null;
   return (
     <Modal
       title="Move report"
@@ -392,7 +393,7 @@ function Report({ run, onClose, onUndo, onOpenPerson }: ReportProps) {
         </p>
       )}
       {holding.mayExist && <HoldingMayExist testId="move-holding-unknown" />}
-      <WriteList title={moved} rows={rows(run.moved.filter((item) => !assigned.has(item.id)))} testId="move-moved" />
+      <WriteList title={moved} rows={rows(run.moved.filter((item) => !assigned?.has(item.id)))} testId="move-moved" />
       <WriteList title="Failed" rows={failed} testId="move-failed" />
       <WriteList title="Not attempted" rows={notAttempted} testId="move-not-attempted" />
       {inFlight.length > 0 && <WriteList title={dry ? "In flight when interrupted" : "May have moved"} rows={inFlight} testId="move-in-flight" />}

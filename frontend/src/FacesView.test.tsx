@@ -1763,12 +1763,12 @@ describe("a move to no person", () => {
           { id: "f2", kind: "face", error: STILL_ASSIGNED },
         ],
       },
-      [],
+      ["f1", "f2"],
     ],
-  ])("lists a face only as failed where it is still assigned and the holding person is %s", async (_name, patch, returned) => {
+  ])("lists a face still assigned as the list's title allows where the holding person is %s", async (_name, patch, listed) => {
     await open({ faces: FACES(), movePatch: { outcome: "partial", ...patch } }, FULL);
     await unassign("f1", "f2");
-    expect(movedRows()).toEqual(returned);
+    expect(movedRows()).toEqual(listed);
     expect(screen.getByTestId("move-failed").textContent).toContain(STILL_ASSIGNED);
     expect(heading()).toBe("Move finished, but some faces may not be unassigned");
   });
