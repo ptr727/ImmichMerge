@@ -1595,12 +1595,12 @@ That of an undo holds `move_id`, `unassign`, `person_id`, `target_id`, `totals`,
 - After a cut-off undo with one face in flight, a face put back on the target by hand reads as one that never returned.
   Running the undo again takes it again.
 - After a cut-off undo, faces on the target that may have been put back by hand are left there, and the undo stays open.
+  A face move takes them back.
 - Recognition may assign an unassigned or returned face again, to the same person included.
   It does so at its next run: nightly where a face was added since the last one, or "Missing".
 - After a cut-off undo of an unassigning move, a face that recognition put on the source reads as proof.
   It shows that the undo landed the faces sent before it.
-- A face that recognition put back can come up again as a candidate for the person, where you can dismiss it.
-  A face move takes them back.
+- A face returned to unassigned can come up again as a candidate for the person, where you can dismiss it.
 - A newer merge onto the move's target can land nothing and still keep its claim on a face it lists.
   That happens where its write got a 5xx answer or a transport error, and also where it was cut off before its write.
   It keeps the claim also after an undo of that merge that wrote nothing, whether that undo ended `completed` or `partial`.
