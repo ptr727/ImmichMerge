@@ -174,6 +174,51 @@ test("a move to a new person creates it, and its report links to it", async ({ p
   await expect(page.getByTestId("recent-merges").locator('[data-kind="face_move"]').first()).toContainText("Person New");
 });
 
+test("two faces are returned to unassigned, and the undo brings them back", async ({ page }) => {
+  const person = await named(5);
+  const requested: string[] = [];
+  page.on("request", (request) => requested.push(request.url()));
+  await openFaces(page, person.id);
+  const before = await faceIds(page);
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Shift+ArrowRight");
+  await expect(chosen(page)).toHaveText("2 selected");
+  await page.keyboard.press("m");
+  const note = page.getByTestId("move-none-note");
+  await expect(note).toBeHidden();
+  const to = await page.getByTestId("move-to").boundingBox();
+  await page.getByRole("radio", { name: "No person" }).check();
+  await expect(note).toBeVisible();
+  expect(await page.getByTestId("move-to").boundingBox()).toEqual(to);
+  await expect(page.getByTestId("move-to")).toHaveText("To: no person");
+  await page.getByRole("button", { name: "Return 2 faces to unassigned" }).click();
+  await expect(page.getByTestId("face-run-headline")).toHaveText("Move completed");
+  await expect(page.getByTestId("move-people")).toContainText("to no person");
+  await expect(page.getByTestId("move-moved")).toContainText("Returned to unassigned");
+  await expect(page.getByTestId("merge-dialog").getByRole("link")).toHaveCount(0);
+  await expect(page.getByTestId("move-holding")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await faceIds(page)).sort()).toEqual(before.slice(2).sort());
+  await expect(page.getByTestId("move-banner")).toContainText("to no person");
+
+  await page.getByTestId("move-banner").getByRole("button", { name: "View report" }).click();
+  await page.getByTestId("move-undo-open").click();
+  await expect(page.getByTestId("move-undo-summary")).toContainText("from no person.");
+  await page.getByRole("button", { name: "Undo move" }).click();
+  await expect(page.getByTestId("face-run-headline")).toHaveText("Undo completed");
+  await expect(page.getByTestId("merge-dialog")).toContainText("from no person");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("move-undone")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await faceIds(page)).sort()).toEqual([...before].sort());
+
+  const moves = (await (await fetch(`${MERGE}/api/merges?limit=1&kind=face_move`)).json()) as { target_id: string; unassign: boolean }[];
+  expect(moves[0].unassign).toBe(true);
+  expect(requested.filter((url) => url.includes(moves[0].target_id))).toEqual([]);
+  await page.goto(`${MERGE}/#/status`);
+  await expect(page.getByTestId("recent-merges").locator('[data-kind="face_move"]').first()).toContainText("to no person");
+});
+
 test("keeps Cancel in place when a late status answer makes the move a simulation", async ({ page }) => {
   const answer = await holdRoute(page, "**/api/status", async (route) => {
     const response = await route.fetch();
