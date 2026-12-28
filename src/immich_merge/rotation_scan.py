@@ -153,6 +153,7 @@ class RotationScan(BackgroundScan[_Plan, Progress]):
         """Judge the queued photos, then the rest by rising position, until the pause or the end.
 
         The mark covers every position below it, so queued photos the first phase left join the rest by theirs.
+        A scan that runs out has judged all it could, so the mark then covers every photo it read.
         """
         assert self._queue is not None
         self._checkpoint(plan)
@@ -173,13 +174,14 @@ class RotationScan(BackgroundScan[_Plan, Progress]):
         unread = self._pass(plan, queue, queued, in_order=False)
         self._streak = 0
         self._pass(plan, queue, sorted([*rest, *unread], key=position), in_order=True)
+        if images:
+            state.advance_rotation_mark(plan.user, rotation_model.REVISION, max(map(position, images)))
 
     def _pass(self, plan: _Plan, queue: Orientation, asset_ids: Sequence[str], *, in_order: bool) -> Sequence[str]:
         """Judge one phase's photos, and give back those it left. `in_order` is the phase of the mark and the pause.
 
         Ten skips in a row end the scan in that phase, and only end the phase of the queued photos.
         A skip holds the mark until a later photo is judged, so the failures that end a scan stay ahead of it.
-        A phase that runs out has judged all it could, so the mark then passes the photos it skipped last.
         """
         phase: Literal["queued", "library"] = "library" if in_order else "queued"
         if asset_ids:
@@ -212,8 +214,6 @@ class RotationScan(BackgroundScan[_Plan, Progress]):
                     self._add(done=1)
                 if in_order and self._streak == 0:
                     state.advance_rotation_mark(plan.user, rotation_model.REVISION, position(asset_id))
-        if in_order and asset_ids:
-            state.advance_rotation_mark(plan.user, rotation_model.REVISION, position(asset_ids[-1]))
         return ()
 
     def _pause(self, queue: Orientation) -> None:

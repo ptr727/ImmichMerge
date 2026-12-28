@@ -6,15 +6,17 @@ import type { RotationScanState } from "./types";
 
 function serve(initial: RotationScanState) {
   const calls: string[] = [];
-  const server = { document: initial, calls, refusal: null as string | null };
+  const server = { document: initial, calls, refusal: null as string | null, refusalStatus: 503, readFails: false, startLost: false };
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
       calls.push(`${method} ${url}`);
+      if (method === "POST" && server.startLost) return Promise.reject(new TypeError("Failed to fetch"));
+      if (method === "GET" && server.readFails) return Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve("Bad Gateway") });
       if (method === "POST" && server.refusal !== null) {
         const body = { detail: server.refusal };
-        return Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+        return Promise.resolve({ ok: false, status: server.refusalStatus, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
       }
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(server.document) });
     }),
@@ -55,6 +57,52 @@ describe("RotationScan", () => {
     fireEvent.click(button("Start rotation scan"));
     await waitFor(() => expect(changed).toHaveBeenCalledWith("ended"));
     expect(changed).toHaveBeenCalledTimes(1);
+  });
+
+  describe("where Start is clicked before any read has succeeded", () => {
+    const FINISHED: RotationScanState = { ...ROTATION_IDLE, run: "one", state: "finished", done: 2, total: 2, added: 1 };
+
+    async function unread() {
+      const server = serve(ROTATION_IDLE);
+      const changed = vi.fn();
+      server.readFails = true;
+      render(<RotationScan onChanged={changed} />);
+      await waitFor(() => expect(screen.getByTestId("rotation-poll-error").textContent).toContain("502"));
+      expect(screen.getByTestId("rotation-state").textContent).toBe("");
+      return { server, changed };
+    }
+
+    it("reads the suspects again for a scan that ended before Start answered", async () => {
+      const { server, changed } = await unread();
+      server.document = FINISHED;
+      fireEvent.click(button("Start rotation scan"));
+      await waitFor(() => expect(changed).toHaveBeenCalledWith("ended"));
+      server.readFails = false;
+      await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).toBe("finished"));
+      expect(changed).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(["refused as already running", "lost"])("reads the suspects again where the start was %s and the scan has ended by the next read", async (kind) => {
+      const { server, changed } = await unread();
+      server.startLost = kind === "lost";
+      server.refusal = "A rotation model scan is already running";
+      server.refusalStatus = 409;
+      server.readFails = false;
+      server.document = FINISHED;
+      fireEvent.click(button("Start rotation scan"));
+      await waitFor(() => expect(changed).toHaveBeenCalledWith("ended"));
+      expect(changed).toHaveBeenCalledTimes(1);
+    });
+
+    it("reports no end where the start was refused", async () => {
+      const { server, changed } = await unread();
+      server.refusal = "The model file is missing";
+      server.readFails = false;
+      server.document = FINISHED;
+      fireEvent.click(button("Start rotation scan"));
+      await waitFor(() => expect(screen.getByTestId("rotation-state").textContent).toBe("finished"));
+      expect(changed).not.toHaveBeenCalled();
+    });
   });
 
   it("says why a paused scan ended", async () => {

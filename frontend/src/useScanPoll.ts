@@ -32,6 +32,7 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
   const previous = useRef<T | null>(null);
   const runningSeen = useRef(false);
   const errorStarts = useRef(false);
+  const startTaken = useRef(false);
   const latest = useRef(options);
   useEffect(() => {
     latest.current = options;
@@ -40,7 +41,8 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
   const observe = useCallback((next: T) => {
     const { isRunning, ended, onChanged } = latest.current;
     const running = isRunning(next);
-    if (previous.current !== null && ended(previous.current, next)) onChanged("ended");
+    const over = previous.current === null ? startTaken.current && !running : ended(previous.current, next);
+    if (over) onChanged("ended");
     else if (running) onChanged("running");
     if (running === errorStarts.current) setActionError(null);
     previous.current = next;
@@ -68,12 +70,15 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
       setPending((count) => count + 1);
       return call().then(
         (next) => {
+          if (starts) startTaken.current = true;
           observe(next);
           setPending((count) => count - 1);
           return null;
         },
         (failure: unknown) => {
           setPending((count) => count - 1);
+          const refused = failure instanceof ApiError && failure.status !== 409;
+          if (starts && !refused) startTaken.current = true;
           if (failure instanceof ApiError && failure.status === 409) {
             if (!starts) return failure;
             runningSeen.current = true;
