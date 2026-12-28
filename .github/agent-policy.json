@@ -4,13 +4,13 @@
     "review": {
         "bots": {
             "copilot": {
-                "trigger": "auto",
+                "trigger": "explicit",
                 "bases": [
                     "@default"
                 ],
-                "when": "on-open",
+                "when": "after-checks",
                 "rounds": "per-push",
-                "maxRounds": null,
+                "maxRounds": 3,
                 "gate": true
             },
             "coderabbit": {
