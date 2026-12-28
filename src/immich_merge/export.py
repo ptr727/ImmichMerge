@@ -175,6 +175,7 @@ def _assembled(decisions: list[dict[str, Any]], faces: list[ExportFace]) -> set[
     A merge counts once its end is recorded and at least one item of it landed.
     A run that a later live undo names counts for nothing.
     A face still on the person a move took it from never left, so it says nothing about that person.
+    A later live unassign of a face, not undone, drops what the moves before it said of that face.
     """
     live = [each for each in decisions if each["mode"] == "live"]
     undone_merges = {each["detail"]["merge_id"] for each in live if each["action"] == "undo_merge"}
@@ -194,6 +195,8 @@ def _assembled(decisions: list[dict[str, Any]], faces: list[ExportFace]) -> set[
                 found.add(detail["anchor_id"])
         elif record["action"] == "move" and record["run_id"] not in undone_moves:
             sources.setdefault(detail["candidate_id"], set()).add(detail["anchor_id"])
+        elif record["action"] == "unassign" and record["run_id"] not in undone_moves:
+            sources.pop(detail["candidate_id"], None)
     found.update(
         face.person_id
         for face in faces

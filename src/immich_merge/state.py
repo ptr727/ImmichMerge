@@ -841,12 +841,12 @@ def _not_landed(results: dict[str, Any]) -> list[dict[str, str | None]]:
     `reason` is the code the entry holds, or None, and never its error, whose text can hold a name.
     An item with nothing left to undo is not listed.
     A person an undo recreated is listed as the merged one.
-    A loose face still on the holding person is `held`, unless the run knows that person is gone.
+    A face still on a run's holding person is `held`, unless the run knows that person is gone.
     Any other kind of entry is a step that decides nothing about who is who, and is left out.
     Migration 12 holds the same rule in SQL.
     """
     merged_as = {entry["new_id"]: entry["old_id"] for entry in results.get("restored", [])}
-    holding: dict[str, Any] = results.get("holding", {})
+    holding: dict[str, Any] = results.get("holding") or {}
     held = [] if holding.get("deleted") else [{"id": face, "kind": "face"} for face in holding.get("face_ids", [])]
     buckets = {why: results.get(why, []) for why in ("failed", "not_attempted", "skipped", "in_flight", "unsent")}
     missed: dict[tuple[str, str], dict[str, str | None]] = {}
@@ -1318,6 +1318,7 @@ DecisionAction = Literal[
     "undo_merge",
     "move",
     "undo_move",
+    "unassign",
     "ended",
     "same",
     "different",
