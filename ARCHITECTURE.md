@@ -713,6 +713,7 @@ These are its rules.
   An `accept` whose `client` is `replay` is none, since a replay builds it from another library's edits and stored turns.
   A replayed `dismiss` is one, since it repeats an answer the user gave.
   A `bulk` accept is none until a live `applied` record whose `outcome` is `verified` follows it with no withdrawal between.
+  That record's `after` must be the edits the accepted turn asks for, since an apply still running can land an older turn.
   An apply confirms the last accept before it, so any later accept or dismissal takes a `bulk` one's place.
 - **Withdrawal.** A later `take_back`, `restore`, `flag`, or live `undone` that landed or may have withdraws every answer before it.
   The last answer not withdrawn stands.
@@ -721,6 +722,7 @@ These are its rules.
   A photo without a truth is counted by its reason, never as upright.
   An accept that is none above, and a journal record, count as not answered one by one until a withdrawal.
 - **Opinions.** Only one against an empty edit list counts, the export's own before the one in the standing answer's record.
+  The model's is read from the export alone, which is what `rotation_mark` counts.
 - **Sample.** It is the photos the rotation model judged under `rotation_mark.revision` at a position at or below the mark.
 - **Proposals.** The model proposes a turn other than 0 that is above its threshold, and CLIP proposes every turn other than 0.
 - **Comparison.** A missing CLIP opinion is unknown (section 14, The sample), so the two are compared only where both have one.

@@ -45,8 +45,9 @@ def dismiss(answer: str, **more: Any) -> dict[str, Any]:
     return record("dismiss", answer=answer, **more)
 
 
-def outcome(action: str, result: str = "verified", mode: str = "live") -> dict[str, Any]:
-    return record(action, client=None, bulk=None, mode=mode, outcome=result)
+def outcome(action: str, result: str = "verified", mode: str = "live", turn: int = 90) -> dict[str, Any]:
+    after = [{"action": "rotate", "parameters": {"angle": turn}}]
+    return record(action, client=None, bulk=None, mode=mode, outcome=result, after=after)
 
 
 def model(turn: int, above: bool = True, position: float = 0.1, revision: str = "r1") -> dict[str, Any]:
@@ -149,10 +150,21 @@ def test_a_replayed_accept_takes_the_place_of_an_unapplied_bulk_accept(script: M
 
 @pytest.mark.parametrize("client", ["replay", "journal"])
 def test_an_apply_confirms_the_last_accept_before_it(script: ModuleType, client: str) -> None:
-    later = [accept(90, client=client), accept(180, bulk=True), outcome("applied")]
+    later = [accept(90, client=client), accept(180, bulk=True), outcome("applied", turn=180)]
     assert script.read_answer(later).truth == 180
-    second = [accept(90, bulk=True), accept(270, bulk=True), outcome("applied")]
+    second = [accept(90, bulk=True), accept(270, bulk=True), outcome("applied", turn=270)]
     assert script.read_answer(second).truth == 270
+
+
+def test_an_apply_of_another_turn_confirms_no_bulk_accept(script: ModuleType) -> None:
+    taken = [accept(90, bulk=True), record("take_back"), accept(180, bulk=True), outcome("applied")]
+    assert script.read_answer(taken).missing == "not answered one by one"
+    assert script.read_answer([*taken, outcome("applied", turn=180)]).truth == 180
+
+
+def test_the_sample_takes_the_models_opinion_from_the_export_alone(script: ModuleType) -> None:
+    export = document({"one": ([accept(90, opinions=[model(90)])], [])})
+    assert script.sample(export) == []
 
 
 def test_a_journal_dismissal_is_no_answer_and_a_replayed_one_is(script: ModuleType) -> None:

@@ -1041,16 +1041,17 @@ Do these steps in order.
 
 1. Start the rotation scan on the Orientation tab.
 2. Run the CLIP scan when the rotation scan pauses or ends, and do it before you answer.
-   A finished CLIP scan shows how many candidates it confirmed, such as `500 of 500`.
-   Run it again until that number is below 500, or no number shows.
-   A large library can take several scans, and stopping early makes the model look better than it is.
+   A finished CLIP scan shows how many candidates it took, such as `500 of 500`, and how many it could not score.
+   Run it again until a finished scan shows a number below 500, or no number.
+   Run it again too where a scan could not score some photos, since a later scan tries those again.
+   A large library can take several scans, and stopping early leaves CLIP's later finds and false alarms out of the totals.
 3. Answer the cards.
    Start the rotation scan again for more, and repeat from step 2.
 4. [Export your answers](#export-your-answers).
 5. Run the script on that file.
 
 The command needs [uv][uv-link] and a checkout of this repository, at the release of the tool that wrote the file.
-Run it from that checkout.
+Run it from that checkout, and give `--export` the path of your file.
 
 ```shell
 uv run python scripts/rotation_score.py --export immichmerge-export.json
@@ -1060,7 +1061,7 @@ It reads only that file, and it prints totals only, with no id, name, or path of
 A card that was accepted in bulk counts only once its turn is applied.
 
 - **The sample** counts the photos the model judged, those above its threshold, and CLIP's proposals among them.
-  It says how many of those have an answer to score, and why the others have none.
+  It says how many of each detector's proposals have an answer to score, and why the others have none.
 - **Each detector** shows how many of its proposals were right, and the sideways photos it did not propose.
 - **Side by side** counts only photos where both detectors have an opinion.
   Each detector's own share covers different photos, so compare the two by this block.

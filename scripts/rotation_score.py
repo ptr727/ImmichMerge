@@ -18,6 +18,7 @@ from typing import Any
 from immich_merge import interrupt
 from immich_merge.export import EXPORT_FORMAT
 from immich_merge.fingerprint import edits_fingerprint
+from immich_merge.orientation import turned_edits
 from immich_merge.state import LANDED_OUTCOMES
 
 NAME = "rotation_score"
@@ -45,6 +46,12 @@ class Look:
     clip: Opinion | None
 
 
+def applies(change: Record, accept: Record) -> bool:
+    """Whether an applied change left the edits that the accepted turn asks for."""
+    detail = accept["detail"]
+    return change["detail"]["after"] == turned_edits(detail.get("edits") or [], detail["turn"])
+
+
 def read_answer(records: list[Record]) -> Answer:
     """The truth of one photo from its `turn` records, which are in `id` order."""
     standing: Record | None = None
@@ -64,7 +71,7 @@ def read_answer(records: list[Record]) -> Answer:
                 bulk = record
             elif action == "accept" or detail.get("answer") in ("upright", "unclear"):
                 standing = record
-        elif action == "applied" and live and result == "verified" and bulk is not None:
+        elif action == "applied" and live and result == "verified" and bulk is not None and applies(record, bulk):
             standing, bulk = bulk, None
     if standing is None:
         return Answer(None, "not answered one by one" if bulk or aside else "no answer")
@@ -98,12 +105,12 @@ def sample(export: dict[str, Any]) -> list[Look]:
     looks: list[Look] = []
     for asset_id in current.keys() | records.keys():
         answer = read_answer(records.get(asset_id, []))
-        found = pick_opinions(current.get(asset_id, []), answer.record)
-        model = found.get("rotation")
+        stored = current.get(asset_id, [])
+        model = pick_opinions(stored, None).get("rotation")
         if model is None or model["detector"]["revision"] != mark["revision"]:
             continue
         if model["detector"]["position"] <= mark["position"]:
-            looks.append(Look(answer, model, found.get("clip")))
+            looks.append(Look(answer, model, pick_opinions(stored, answer.record).get("clip")))
     return looks
 
 
