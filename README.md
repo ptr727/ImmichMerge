@@ -1059,7 +1059,8 @@ It reads only that file, and it prints totals only, with no id, name, or path of
 - **CLIP's opinion is unknown** where it stored none, so those photos are never counted against it.
 
 A sideways photo that neither detector proposed is mostly never answered, so the totals cannot show what both miss.
-Cards still waiting for an answer mean that the totals can still change.
+The totals are not final while a card still waits for an answer.
+The count of photos with no answer also holds photos that never got a card, so it need not reach 0.
 [ARCHITECTURE.md][architecture-rotation-score] gives the rules for which answer counts.
 
 ## How This Project Is Built

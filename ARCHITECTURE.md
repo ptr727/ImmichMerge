@@ -709,10 +709,12 @@ These are its rules.
   It is read from answers alone, never from a photo's edits.
 - **Answers.** An answer is an `accept`, or a `dismiss` whose `answer` is `upright` or `unclear`.
   A record whose `client` is `journal` is none.
+  A record whose `client` is `replay` counts, since it repeats an answer the user gave.
   A `bulk` accept is none until a live `applied` record that landed follows it with no withdrawal between.
 - **Withdrawal.** A later `take_back`, `restore`, `flag`, or live `undone` that landed or may have withdraws every answer before it.
   The last answer not withdrawn stands.
 - **No truth.** The standing answer gives one only where its `edits` is an empty list, and an `unclear` one gives none.
+  A standing answer whose `edits` is null gives none either, since the edits were unknown when it was given.
   A photo without a truth is counted by its reason, never as upright.
 - **Opinions.** Only one against an empty edit list counts, the export's own before the one in the standing answer's record.
 - **Sample.** It is the photos the rotation model judged under `rotation_mark.revision` at a position at or below the mark.
@@ -720,7 +722,9 @@ These are its rules.
 - **Comparison.** A missing CLIP opinion is unknown (section 14, The sample), so the two are compared only where both have one.
 
 The file holds no opinion for a photo with neither a `turn` record nor a queue row.
-So the photos above the threshold that no other reason explains are counted as not answered yet.
+So the photos above the threshold that no other reason explains are counted as having no answer.
+That count takes in waiting cards, and also photos trashed since, judged while edited, or never queued.
+The file cannot tell these apart, so the count need not reach 0.
 
 ### Replay
 

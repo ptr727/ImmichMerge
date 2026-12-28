@@ -65,11 +65,13 @@ def read_answer(records: list[Record]) -> Answer:
         elif action == "applied" and live and bulk is not None:
             standing, bulk = bulk, None
     if standing is None:
-        return Answer(None, "bulk only" if bulk else "journal only" if journal else "no answer yet")
+        return Answer(None, "bulk only" if bulk else "journal only" if journal else "no answer")
     detail = standing["detail"]
     if standing["action"] == "dismiss" and detail["answer"] == "unclear":
         return Answer(None, "unclear", standing)
-    if detail.get("edits") != []:
+    if detail.get("edits") is None:
+        return Answer(None, "edits unknown when answered", standing)
+    if detail["edits"]:
         return Answer(None, "answered while edited", standing)
     return Answer(detail["turn"] if standing["action"] == "accept" else 0, None, standing)
 
@@ -168,18 +170,18 @@ def print_sides(title: str, found: Counter[str], word: str) -> None:
 
 
 def print_score(mark: dict[str, Any], counts: dict[str, Counter[str]]) -> None:
-    """Print every block. A photo above the threshold with no other reason is one not answered yet.
+    """Print every block. A photo above the threshold with no other reason is one with no answer.
 
     That takes in a photo nobody answered and nothing queued, which the file holds no opinion of.
     """
     above = counts["above"]
-    unanswered = mark["above_threshold"] - above.total() + above["no answer yet"]
+    unanswered = mark["above_threshold"] - above.total() + above["no answer"]
     print("The sample")
     print(f"  photos judged: {mark['judged']}")
     print(f"  photos above the threshold: {mark['above_threshold']}")
     print(f"    with a truth: {above['with a truth']}")
-    print(f"    no answer yet: {unanswered}")
-    for reason in ("unclear", "answered while edited", "bulk only", "journal only"):
+    print(f"    no answer: {unanswered}")
+    for reason in ("unclear", "answered while edited", "edits unknown when answered", "bulk only", "journal only"):
         print(f"    {reason}: {above[reason]}")
     print_detector("The rotation model", counts["model"])
     print_detector("CLIP", counts["clip"])
@@ -194,7 +196,8 @@ def print_score(mark: dict[str, Any], counts: dict[str, Counter[str]]) -> None:
     print("\nA sideways photo that neither detector proposed is mostly never answered.")
     print("So what both miss cannot be read from these totals.")
     if unanswered:
-        print("Proposals of the model still wait for an answer, so these totals are not final.")
+        print(f"Photos above the threshold with no answer: {unanswered}.")
+        print("While any of them still waits on the Orientation tab, these totals are not final.")
 
 
 def read_export(path: Path) -> dict[str, Any]:

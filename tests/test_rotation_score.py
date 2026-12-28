@@ -71,7 +71,7 @@ def document(photos: dict[str, Photo], above: int | None = None) -> dict[str, An
         "rotation_mark": {
             "revision": "r1",
             "position": 0.5,
-            "judged": len(photos),
+            "judged": len(photos) + (0 if above is None else above - counted),
             "above_threshold": counted if above is None else above,
         },
         "decisions": [{**each, "id": number} for number, each in enumerate(records, start=1)],
@@ -92,7 +92,7 @@ def document(photos: dict[str, Photo], above: int | None = None) -> dict[str, An
 )
 def test_a_withdrawal_leaves_no_truth(script: ModuleType, withdrawal: dict[str, Any]) -> None:
     answer = script.read_answer([accept(90), withdrawal])
-    assert (answer.truth, answer.missing) == (None, "no answer yet")
+    assert (answer.truth, answer.missing) == (None, "no answer")
 
 
 @pytest.mark.parametrize("other", [outcome("undone", "failed"), outcome("undone", "simulated", "dry_run")])
@@ -117,7 +117,7 @@ def test_a_bulk_accept_is_an_answer_only_once_a_live_apply_landed(script: Module
     for failed in (outcome("applied", "failed"), outcome("applied", "simulated", "dry_run")):
         assert script.read_answer([taken, failed]).missing == "bulk only"
     assert script.read_answer([taken, outcome("applied")]).truth == 90
-    assert script.read_answer([taken, record("take_back"), outcome("applied")]).missing == "no answer yet"
+    assert script.read_answer([taken, record("take_back"), outcome("applied")]).missing == "no answer"
     assert script.read_answer([dismiss("upright"), taken]).truth == 0
     assert script.read_answer([dismiss("upright"), taken, outcome("applied")]).truth == 90
 
@@ -129,10 +129,15 @@ def test_a_journal_record_is_no_answer_and_a_later_answer_counts(script: ModuleT
     assert script.read_answer([*taken, dismiss("upright")]).truth == 0
 
 
-@pytest.mark.parametrize("edits", [ROTATED, None])
-def test_an_answer_on_an_edited_photo_gives_no_truth(script: ModuleType, edits: list[Any] | None) -> None:
-    assert script.read_answer([accept(90), accept(180, edits=edits)]).missing == "answered while edited"
-    assert script.read_answer([dismiss("upright", edits=edits)]).truth is None
+@pytest.mark.parametrize(
+    ("edits", "reason"), [(ROTATED, "answered while edited"), (None, "edits unknown when answered")]
+)
+def test_an_answer_with_edits_or_unknown_edits_gives_no_truth(
+    script: ModuleType, edits: list[Any] | None, reason: str
+) -> None:
+    assert script.read_answer([accept(90), accept(180, edits=edits)]).missing == reason
+    answer = script.read_answer([dismiss("upright", edits=edits)])
+    assert (answer.truth, answer.missing) == (None, reason)
 
 
 def test_the_answers_record_gives_the_opinion_the_export_lacks(script: ModuleType) -> None:
@@ -188,7 +193,7 @@ def test_every_block_adds_up_and_a_missing_clip_opinion_is_in_no_comparison(scri
     export = document(mixed(), above=20)
     counts = script.tallies(script.sample(export))
     assert counts["above"] == Counter(
-        {"with a truth": 8, "no answer yet": 1, "unclear": 1, "answered while edited": 1, "bulk only": 1}
+        {"with a truth": 8, "no answer": 1, "unclear": 1, "answered while edited": 1, "bulk only": 1}
     ) + Counter({"journal only": 1})
     assert counts["model"] == Counter(
         {
@@ -226,8 +231,10 @@ def test_the_totals_are_printed_with_no_id(
 ) -> None:
     assert run(script, tmp_path, document(mixed(), above=20)) == 0
     printed = capsys.readouterr().out
-    assert "    with a truth: 8\n    no answer yet: 8\n" in printed
+    assert "    with a truth: 8\n    no answer: 8\n" in printed
     assert "share of its proposals that are right: 3 of 8 (37.5%)" in printed
+    assert "  photos judged: 24\n  photos above the threshold: 20\n" in printed
+    assert "Photos above the threshold with no answer: 8.\n" in printed
     assert "these totals are not final" in printed
     assert not any(name in printed for name in mixed() if "-" in name)
 
@@ -301,7 +308,7 @@ def test_the_export_of_the_app_is_scored(
 
     assert run(script, tmp_path, library.export()) == 0
     printed = capsys.readouterr().out
-    assert "  photos judged: 5\n  photos above the threshold: 5\n    with a truth: 3\n    no answer yet: 2\n" in printed
+    assert "  photos judged: 5\n  photos above the threshold: 5\n    with a truth: 3\n    no answer: 2\n" in printed
     assert "The rotation model: 3 photos with a truth and its opinion\n  proposals: 3\n    right: 2\n" in printed
     assert "CLIP: 1 photos with a truth and its opinion" in printed
     assert "upright photos: 1\n    proposed by both: 0\n    proposed by only the model: 1" in printed
