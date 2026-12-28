@@ -2,7 +2,7 @@ import { faceUrl } from "./api";
 import { usePerson } from "./hooks";
 import { CheckIcon, WarnIcon } from "./icons";
 import { plural, shortId } from "./merge";
-import { faceRunFraction, faceRunHeadline, faceRunProgress, faceRunTone, writeLabel } from "./moves";
+import { faceRunFraction, faceRunHeadline, faceRunProgress, faceRunTone, HOLDING_NAME, writeLabel } from "./moves";
 import { ROW_HEIGHT, RowList, RunProgress, Thumbnail } from "./RunParts";
 import type { FaceMoveRun, FaceMoveUndoRun, MoveWriteKind, RunPerson } from "./types";
 
@@ -40,8 +40,10 @@ export function RunName({ id, recorded }: { id: string; recorded?: RunPerson | n
 // Where a move sends its faces, which may be a person it creates.
 export function MoveTarget({ run }: { run: FaceMoveRun }) {
   const id = run.target_id ?? "";
-  const made = run.target_created && id !== "";
+  // A move to no person names its holding person as the target, which is not read, being deleted.
+  const made = !run.unassign && run.target_created && id !== "";
   const read = usePerson(made ? id : null);
+  if (run.unassign) return <>no person</>;
   if (!run.new_person) return <RunName id={id} recorded={run.target} />;
   if (run.new_person.name) return <>a new person, {run.new_person.name}</>;
   if (!made) return <>a new unnamed person</>;
@@ -99,9 +101,18 @@ export function RunError({ run }: { run: FaceMoveRun | FaceMoveUndoRun }) {
   );
 }
 
+export function HoldingMayExist({ testId }: { testId: string }) {
+  return (
+    <p role="alert" data-testid={testId} className="rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
+      A hidden person named &quot;{HOLDING_NAME}&quot; may have been created in Immich. Delete it there if it is present.
+    </p>
+  );
+}
+
 export function FaceRunProgress<T extends FaceMoveRun | FaceMoveUndoRun>({ run, onState }: { run: T; onState: (run: T) => void }) {
   const undo = run.kind === "face_move_undo";
   const dry = run.mode === "dry_run";
+  const unassigning = run.kind === "face_move" && run.unassign;
   return (
     <RunProgress
       run={run}
@@ -111,7 +122,9 @@ export function FaceRunProgress<T extends FaceMoveRun | FaceMoveUndoRun>({ run, 
       stopTitle={
         dry
           ? "Stop this simulation after the group of faces in progress. Nothing is sent to Immich, so stopping changes nothing."
-          : "Stop after the group of faces in progress. What was already sent stays where it went."
+          : unassigning
+            ? "Stop after the group of faces in progress. The faces already sent are still returned to unassigned."
+            : "Stop after the group of faces in progress. What was already sent stays where it went."
       }
       testPrefix="face-run"
       label={undo ? "Undo progress" : "Move progress"}

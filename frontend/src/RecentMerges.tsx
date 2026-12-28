@@ -27,7 +27,7 @@ function Subject({ run }: { run: Listed }) {
   if (run.kind === "merge" || run.kind === "merge_undo") return <Anchor id={run.anchor_id} />;
   return (
     <>
-      <Anchor id={run.person_id} /> to {run.target_id === null ? "a new person" : <Anchor id={run.target_id} />}
+      <Anchor id={run.person_id} /> to {run.unassign ? "no person" : run.target_id === null ? "a new person" : <Anchor id={run.target_id} />}
     </>
   );
 }

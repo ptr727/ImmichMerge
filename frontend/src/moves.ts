@@ -1,5 +1,5 @@
 import { formatCount, grants, keyUnknown, plural, unknownKeyBlock, untestedReason, type Tone } from "./merge";
-import type { ActiveRun, FaceMoveReason, FaceMoveRun, FaceMoveUndoRun, MoveWriteKind, OutlierFace, OutlierOrder, OtherPerson, RestoreStatus, Status } from "./types";
+import type { ActiveRun, FaceMoveReason, FaceMoveRun, FaceMoveUndoRun, MergeMode, MoveWriteKind, OutlierFace, OutlierOrder, OtherPerson, RestoreStatus, Status, UndoHolding } from "./types";
 
 export const OUTLIER_PAGE = 500;
 export const OUTLIER_MAX = 5000;
@@ -60,11 +60,20 @@ export interface MoveModeInfo {
 
 const BLOCK_REMEDY = "Turn dry run on in Settings, This tool, to simulate.";
 
+export type MoveTargetKind = "person" | "new" | "none";
+
+const TARGET_PERMISSIONS: Record<MoveTargetKind, readonly string[]> = {
+  person: ["face.update"],
+  new: ["face.update", "person.create"],
+  none: ["face.update", "person.create", "person.delete"],
+};
+
 // A key that lacks a permission does not downgrade a move to a dry run, as it does a merge.
-export function moveMode(status: Status, newPerson: boolean): MoveModeInfo {
+export function moveMode(status: Status, target: MoveTargetKind): MoveModeInfo {
   if (status.settings.dry_run) return { dryRun: true, blocked: null };
-  const needed = ["face.update", ...(newPerson ? ["person.create"] : [])];
-  if (keyUnknown(status)) return { dryRun: false, blocked: unknownKeyBlock(status, needed.join(" and "), "moving faces is off") };
+  const needed = TARGET_PERMISSIONS[target];
+  const named = needed.length > 2 ? `${needed.slice(0, -1).join(", ")}, and ${needed[needed.length - 1]}` : needed.join(" and ");
+  if (keyUnknown(status)) return { dryRun: false, blocked: unknownKeyBlock(status, named, "moving faces is off") };
   const missing = needed.filter((name) => !grants(status.key.permissions, name));
   if (missing.length > 0) return { dryRun: false, blocked: `The API key lacks ${missing.join(", ")}, which moving faces needs. ${BLOCK_REMEDY}` };
   const check = status.version_check;
@@ -99,7 +108,14 @@ const UNDO_REASONS: Record<FaceMoveReason, string> = {
   already_restored: "An earlier undo already returned it",
 };
 
-export const moveReason = (reason: FaceMoveReason, undo = false): string => (undo ? UNDO_REASONS : MOVE_REASONS)[reason] ?? reason;
+// A move to no person has no target to go back from, and Immich's face recognition can return a face before the undo does.
+const UNASSIGN_UNDO_REASONS: Partial<Record<FaceMoveReason, string>> = {
+  moved_since: "Was moved since, or may have been taken off again by hand, so it was left. If it is on a person now, Move to... there can move it back.",
+  already_restored: "An earlier undo returned it, or it was already back on the person",
+};
+
+export const moveReason = (reason: FaceMoveReason, undo = false, unassign = false): string =>
+  (undo && unassign ? UNASSIGN_UNDO_REASONS[reason] : undefined) ?? (undo ? UNDO_REASONS : MOVE_REASONS)[reason] ?? reason;
 
 const COVER_TEXT: Record<RestoreStatus, string> = {
   pending: "was not reached",
@@ -116,7 +132,7 @@ const COVER_TEXT: Record<RestoreStatus, string> = {
 
 export const coverText = (status: RestoreStatus): string => `The cover picture ${COVER_TEXT[status] ?? status}.`;
 
-const WRITE_LABEL: Record<MoveWriteKind, string> = { face: "Face", new_person: "New person", feature_face: "Cover picture" };
+const WRITE_LABEL: Record<MoveWriteKind, string> = { face: "Face", new_person: "New person", feature_face: "Cover picture", holding: "Holding person" };
 
 export const writeLabel = (kind: MoveWriteKind): string => WRITE_LABEL[kind] ?? kind;
 
@@ -132,6 +148,29 @@ export function isMoveUndoable(run: FaceMoveRun): boolean {
 }
 
 export const isMoveResumable = (run: FaceMoveRun): boolean => isMoveUndoable(run) && run.unfinished_undo_id !== null;
+
+export const HOLDING_NAME = "ImmichMerge holding";
+
+interface HoldingRunLike {
+  mode: MergeMode | null;
+  holding: UndoHolding | null;
+  failed: readonly { id: string; kind: string; error: string }[];
+  in_flight?: readonly { id: string; kind: string }[];
+}
+
+// `left` is a holding person not confirmed gone, and `mayExist` one whose unanswered create gave no id.
+export function holdingState({ mode, holding, failed, in_flight = [] }: HoldingRunLike): { left: "kept" | "unchecked" | null; mayExist: boolean } {
+  if (holding === null || mode === "dry_run") return { left: null, mayExist: false };
+  if (holding.id !== null) {
+    if (holding.deleted === true) return { left: null, mayExist: false };
+    return { left: holding.deleted === null && holding.delete_sent === true ? "unchecked" : "kept", mayExist: false };
+  }
+  const mayExist =
+    failed.some((item) => item.id === "holding" && item.kind === "holding" && isUnverified(item.error)) || in_flight.some((item) => item.id === "holding" && item.kind === "holding");
+  return { left: null, mayExist };
+}
+
+export const facesMayBeHeld = (run: FaceMoveRun): boolean => holdingState(run).left !== null && takenFaces(run).size > 0;
 
 export const isFaceRun = (run: ActiveRun): run is FaceMoveRun | FaceMoveUndoRun => run.kind === MOVE_KIND || run.kind === MOVE_UNDO_KIND;
 
@@ -159,6 +198,8 @@ export const onlyCoverFailed = (run: FaceMoveRun | FaceMoveUndoRun): boolean =>
 
 export function faceRunHeadline(run: FaceMoveRun | FaceMoveUndoRun): string {
   if (onlyCoverFailed(run) && run.outcome === "partial") return "Undo moved every face back, but the cover picture could not be put back";
+  // A move to no person can be partial with every face sent, where only the delete of its holding person failed.
+  if (run.kind === MOVE_KIND && run.outcome === "partial" && facesMayBeHeld(run)) return "Move finished, but some faces may not be unassigned";
   const text = (run.kind === MOVE_KIND ? MOVE_HEADLINES : UNDO_HEADLINES)[run.outcome ?? "failed"] ?? "The run ended";
   return run.mode === "dry_run" && !text.startsWith("Simulated") ? `Simulated: ${text.toLowerCase()}` : text;
 }

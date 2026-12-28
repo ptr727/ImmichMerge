@@ -100,20 +100,20 @@ describe("what a move may do", () => {
   const full = ["face.update", "person.create"];
 
   it("simulates with dry run on, whatever the key holds", () => {
-    expect(moveMode(status({ permissions: null }, true), true)).toEqual({ dryRun: true, blocked: null });
+    expect(moveMode(status({ permissions: null }, true), "new")).toEqual({ dryRun: true, blocked: null });
   });
 
   it("is refused, and never downgraded, naming what is missing", () => {
     const remedy = " Turn dry run on in Settings, This tool, to simulate.";
-    expect(moveMode(status({ permissions: ["person.read"] }), false).blocked).toBe(`The API key lacks face.update, which moving faces needs.${remedy}`);
-    expect(moveMode(status({ permissions: ["face.update"] }), true).blocked).toBe(`The API key lacks person.create, which moving faces needs.${remedy}`);
-    expect(moveMode(status({ permissions: [] }), true).blocked).toBe(`The API key lacks face.update, person.create, which moving faces needs.${remedy}`);
-    expect(moveMode(status({ permissions: null }), false).blocked).toBe(
+    expect(moveMode(status({ permissions: ["person.read"] }), "person").blocked).toBe(`The API key lacks face.update, which moving faces needs.${remedy}`);
+    expect(moveMode(status({ permissions: ["face.update"] }), "new").blocked).toBe(`The API key lacks person.create, which moving faces needs.${remedy}`);
+    expect(moveMode(status({ permissions: [] }), "new").blocked).toBe(`The API key lacks face.update, person.create, which moving faces needs.${remedy}`);
+    expect(moveMode(status({ permissions: null }), "person").blocked).toBe(
       "The API key's permissions could not be read, so whether it holds face.update is unknown, so moving faces is off until that is resolved. Turn dry run on in Settings, This tool, to simulate meanwhile.",
     );
     const none = status({ permissions: null });
-    expect(moveMode({ ...none, key: { ...none.key, present: false } }, true).blocked).toContain("No API key is set (set IMMICH_API_KEY or IMMICH_API_KEY_FILE), so moving faces is off");
-    expect(moveMode(status({ permissions: full }), true)).toEqual({ dryRun: false, blocked: null });
+    expect(moveMode({ ...none, key: { ...none.key, present: false } }, "new").blocked).toContain("No API key is set (set IMMICH_API_KEY or IMMICH_API_KEY_FILE), so moving faces is off");
+    expect(moveMode(status({ permissions: full }), "new")).toEqual({ dryRun: false, blocked: null });
   });
 
   it("is refused on an untested version", () => {
@@ -123,7 +123,7 @@ describe("what a move may do", () => {
       immich: { ...base.immich, version: "9.0.0" },
       version_check: { ...base.version_check, tested_lowest: "4.0.0", tested_highest: "4.0.0", merge_allowed: false },
     };
-    expect(moveMode(untested, false).blocked).toBe(
+    expect(moveMode(untested, "person").blocked).toBe(
       "Immich 9.0.0 is outside the range this release was tested on (4.0.0 to 4.0.0), so writes to Immich are off. Turn dry run on in Settings, This tool, to simulate, or set IMMICHMERGE_ALLOW_UNTESTED_VERSION=true to write anyway.",
     );
   });
@@ -142,6 +142,8 @@ describe("what a finished move leaves", () => {
     totals: { faces: 4 },
     done: { faces_moved: 1 },
     target_created: false,
+    unassign: false,
+    holding: null,
     moved: [{ id: "a", kind: "face" }],
     failed: [{ id: "b", kind: "face", error: "refused" }],
     not_attempted: [{ id: "c", kind: "face", reason: "stopped" }],

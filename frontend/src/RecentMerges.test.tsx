@@ -72,6 +72,8 @@ const move: FaceMoveRun = {
   totals: { faces: 2 },
   done: { faces_moved: 2 },
   target_created: false,
+  unassign: false,
+  holding: null,
   moved: [
     { id: "face-1", kind: "face" },
     { id: "face-2", kind: "face" },
@@ -95,6 +97,7 @@ const moveUndo: FaceMoveUndoRun = {
   mode: "live",
   outcome: "partial",
   move_id: 6,
+  unassign: false,
   person_id: "from",
   target_id: "to",
   totals: { faces: 2 },

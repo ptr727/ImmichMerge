@@ -5,9 +5,13 @@ import { formatCount, plural } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
 import type { RunOwner } from "./MoveDialog";
 import { useHere } from "./hooks";
-import { coverText, moveReason, onlyCoverFailed, takenFaces } from "./moves";
+import { coverText, HOLDING_NAME, moveReason, onlyCoverFailed, takenFaces } from "./moves";
 import { newer } from "./moveRuns";
 import type { FaceMoveRun, FaceMoveUndoRun } from "./types";
+
+function MoveSource({ move }: { move: FaceMoveRun }) {
+  return move.unassign ? <>no person</> : <RunName id={move.target_id ?? ""} recorded={move.target} />;
+}
 
 function Confirm({ move, owner, onStarted, onCancel }: { move: FaceMoveRun; owner?: RunOwner; onStarted: (run: FaceMoveUndoRun) => void; onCancel: () => void }) {
   const here = useHere();
@@ -53,12 +57,16 @@ function Confirm({ move, owner, onStarted, onCancel }: { move: FaceMoveRun; owne
         {resuming
           ? `Undo run ${move.unfinished_undo_id} did not finish. Resuming moves what is left back to `
           : `Undoing moves up to ${plural(took, "face", "faces")} back to `}
-        <RunName id={move.person_id} recorded={move.person} /> from <RunName id={move.target_id ?? ""} recorded={move.target} />.
+        <RunName id={move.person_id} recorded={move.person} /> from <MoveSource move={move} />.
       </p>
       <ul className="list-disc space-y-1 pl-5 text-muted">
         <li>A face that was moved since, or that cannot be checked, is left where it is. Use Move to... to move it back.</li>
         <li>Where the move took the face that was {from}&apos;s cover picture, the cover is put back if nothing changed it since.</li>
-        {move.target_created && <li>The person the move created is not deleted. Where this leaves it with no face, Immich removes it at night.</li>}
+        {move.unassign ? (
+          <li>A face that Immich or somebody has put on another person since is left there.</li>
+        ) : (
+          move.target_created && <li>The person the move created is not deleted. Where this leaves it with no face, Immich removes it at night.</li>
+        )}
         <li>An undo that stops or fails can be run again, and does what is left.</li>
       </ul>
       {refusal !== null && (
@@ -71,10 +79,10 @@ function Confirm({ move, owner, onStarted, onCancel }: { move: FaceMoveRun; owne
 }
 
 function Report({ run, onClose }: { run: FaceMoveUndoRun; onClose: () => void }) {
-  const to = useRunName(run.target_id);
+  const to = useRunName(run.unassign ? "" : run.target_id);
   const rows = (items: readonly { id: string }[], detail: string | null) => items.map((item) => ({ id: item.id, kind: "face" as const, detail }));
-  const skipped = run.skipped.map((item) => ({ id: item.id, kind: item.kind, detail: moveReason(item.reason, true) }));
-  const notAttempted = run.not_attempted.map((item) => ({ id: item.id, kind: item.kind, detail: moveReason(item.reason, true) }));
+  const skipped = run.skipped.map((item) => ({ id: item.id, kind: item.kind, detail: moveReason(item.reason, true, run.unassign) }));
+  const notAttempted = run.not_attempted.map((item) => ({ id: item.id, kind: item.kind, detail: moveReason(item.reason, true, run.unassign) }));
   const failed = run.failed.map((item) => ({ id: item.id, kind: item.kind, detail: item.error }));
   const inFlight = run.in_flight.map((item) => ({ id: item.id, kind: item.kind, detail: null }));
   return (
@@ -89,7 +97,7 @@ function Report({ run, onClose }: { run: FaceMoveUndoRun; onClose: () => void })
     >
       <Headline run={run} />
       <p className="text-muted">
-        Undo of move {run.move_id}, back to <RunName id={run.person_id} /> from <RunName id={run.target_id} />, started {new Date(run.started_at).toLocaleString()}
+        Undo of move {run.move_id}, back to <RunName id={run.person_id} /> from {run.unassign ? "no person" : <RunName id={run.target_id} />}, started {new Date(run.started_at).toLocaleString()}
         {run.mode === "dry_run" && ", dry run, nothing was sent to Immich"}
       </p>
       <RunError run={run} />
@@ -118,7 +126,7 @@ function Report({ run, onClose }: { run: FaceMoveUndoRun; onClose: () => void })
       )}
       {run.target_emptied && (
         <p data-testid="undo-emptied" className="rounded bg-warn-bg px-3 py-2 text-warn-fg first-letter:uppercase">
-          {to} now has no face, and Immich removes such a person at night.
+          {run.unassign ? `The hidden person named "${HOLDING_NAME}"` : to} now has no face, and Immich removes such a person at night.
         </p>
       )}
       <p className="text-muted">

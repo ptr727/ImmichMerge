@@ -504,7 +504,7 @@ export interface FaceSkip extends FaceItem {
   reason: FaceMoveReason;
 }
 
-export type MoveWriteKind = "face" | "new_person" | "feature_face";
+export type MoveWriteKind = "face" | "new_person" | "feature_face" | "holding";
 
 export interface MoveFailure {
   id: string;
@@ -515,7 +515,8 @@ export interface MoveFailure {
 export interface MoveFlight {
   id: string;
   kind: MoveWriteKind;
-  action?: "create" | "update";
+  action?: "create" | "update" | "delete";
+  name?: string;
 }
 
 interface FaceRunBase {
@@ -543,6 +544,8 @@ export interface FaceMoveRun extends FaceRunBase {
   target?: RunPerson | null;
   new_person?: { name: string | null } | null;
   target_created: boolean;
+  unassign: boolean;
+  holding: UndoHolding | null;
   done: { faces_moved: number };
   moved: FaceItem[];
   undo_run_id: number | null;
@@ -553,6 +556,7 @@ export interface FaceMoveUndoRun extends FaceRunBase {
   kind: "face_move_undo";
   target_id: string;
   move_id: number;
+  unassign: boolean;
   done: { faces_returned: number };
   returned: FaceItem[];
   skipped: FaceSkip[];
