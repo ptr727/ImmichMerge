@@ -254,6 +254,24 @@ describe("RecentMerges", () => {
     await waitFor(() => expect(screen.getByTestId("face-run-headline")).toBeTruthy());
   });
 
+  it("says of a move to no person that its faces went there, and reads no holding person", async () => {
+    const unassigned: FaceMoveRun = { ...move, unassign: true, target_id: "holding-person", target_created: true, holding: { id: "holding-person", faces: 2, deleted: true } };
+    const mock = vi.fn((url: string) => {
+      if (url.includes("kind=face_move_undo")) return answer([{ ...moveUndo, unassign: true, target_id: "holding-person" }]);
+      if (url.includes("kind=face_move")) return answer([unassigned]);
+      if (url.startsWith("/api/merges")) return answer([]);
+      if (url === "/api/merge/6") return answer(unassigned);
+      return answer({ name: "Anchor Person" });
+    });
+    vi.stubGlobal("fetch", mock);
+    render(<RecentMerges />);
+    await waitFor(() => expect(screen.getAllByRole("button")).toHaveLength(2));
+    for (const row of screen.getAllByRole("button")) await waitFor(() => expect(row.textContent).toContain("Anchor Person to no person"));
+    await act(async () => fireEvent.click(screen.getAllByRole("button")[1]));
+    await waitFor(() => expect(screen.getByTestId("move-people").textContent).toContain("to no person"));
+    expect(mock.mock.calls.filter(([url]) => url.includes("holding-person"))).toEqual([]);
+  });
+
   it("says each row opens a report that sends nothing to Immich", async () => {
     serve();
     render(<RecentMerges />);

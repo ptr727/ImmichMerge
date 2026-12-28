@@ -118,6 +118,9 @@ const undoRun: FaceMoveUndoRun = {
   finished_at: "2026-01-01T00:03:00+00:00",
 };
 
+const HOLDING_ID = "holding-person";
+const FULL = groupsStatus({ permissions: ["face.update", "person.create", "person.delete"] });
+
 interface Server {
   faces: OutlierFace[];
   current?: ActiveRun;
@@ -194,12 +197,15 @@ function serve(server: Server): { posted: Posted[]; reads: string[] } {
       if (path === "/api/face-moves") {
         const started = server.startHeld ?? Promise.resolve();
         if (server.moveAnswer) return started.then(() => answer(server.moveAnswer!.code, server.moveAnswer!.body));
-        const body = posted[posted.length - 1].body as { face_ids: string[]; new_person?: { name: string | null } };
+        const body = posted[posted.length - 1].body as { face_ids: string[]; new_person?: { name: string | null }; unassign?: boolean };
         run = moveRun({
           moved: body.face_ids.map((id) => ({ id, kind: "face" })),
           totals: { faces: body.face_ids.length },
           done: { faces_moved: body.face_ids.length },
           ...(body.new_person ? { new_person: body.new_person, target_created: true, target_id: "n", target: null } : {}),
+          ...(body.unassign
+            ? { unassign: true, target_created: true, target_id: HOLDING_ID, target: null, holding: { id: HOLDING_ID, faces: body.face_ids.length, deleted: true, delete_sent: true } }
+            : {}),
           ...server.movePatch,
         });
         server.faces = server.faces.filter((each) => !body.face_ids.includes(each.id));
@@ -1583,5 +1589,157 @@ describe("what follows a move left behind", () => {
     await closeReport();
     await closeReport();
     expect(screen.queryByTestId("merge-dialog")).toBeNull();
+  });
+});
+
+const noPerson = () => fireEvent.click(screen.getByRole("radio", { name: "No person" }));
+const note = () => screen.getByTestId("move-none-note").classList.contains("invisible");
+
+async function unassign(...ids: string[]): Promise<void> {
+  for (const id of ids) fireEvent.click(card(id));
+  press("m");
+  noPerson();
+  await sendMove();
+}
+
+const held = (holding: Partial<NonNullable<FaceMoveRun["holding"]>>): Partial<FaceMoveRun> => ({
+  holding: { id: HOLDING_ID, faces: 1, deleted: true, delete_sent: true, ...holding },
+});
+
+describe("a move to no person", () => {
+  const readsHolding = (reads: string[]) => reads.filter((url) => url.includes(HOLDING_ID));
+  const heading = () => screen.getByTestId("face-run-headline").textContent;
+
+  it("sends unassign, says where the faces go, and reports without the holding person", async () => {
+    const { posted, reads } = await open({ faces: FACES() }, FULL);
+    fireEvent.click(card("f1"));
+    fireEvent.click(card("f2"));
+    press("m");
+    expect(note()).toBe(true);
+    noPerson();
+    expect(note()).toBe(false);
+    expect(screen.getByTestId("move-none-note").textContent).toBe(
+      "The faces are left on no person. Immich's face recognition can put them on a person again, this one included, the next time it runs.",
+    );
+    expect(screen.getByTestId("move-to").textContent).toBe("To: no person");
+    expect(screen.getByTestId("move-send").textContent).toBe("Return 2 faces to unassigned");
+    await sendMove();
+    expect(posted.filter((each) => each.path === "/api/face-moves").map((each) => each.body)).toEqual([{ person_id: "a", face_ids: ["f1", "f2"], unassign: true }]);
+    expect(screen.getByTestId("move-people").textContent).toContain("From Person A to no person, started");
+    expect(screen.getByTestId("move-moved").textContent).toContain("Returned to unassigned");
+    expect(screen.queryByRole("link", { name: /Open / })).toBeNull();
+    expect(screen.queryByTestId("move-holding")).toBeNull();
+    expect(screen.queryByTestId("move-holding-unknown")).toBeNull();
+    await closeReport();
+    await waitFor(() => expect(cards()).toEqual(["f3", "f4"]));
+    await waitFor(() => expect(selected()).toBe("0 selected"));
+    expect(banner()).toContain("2 of 2 faces from Person A to no person");
+    expect(readsHolding(reads)).toEqual([]);
+  });
+
+  it.each([
+    ["face.update", ["person.create", "person.delete"]],
+    ["person.create", ["face.update", "person.delete"]],
+    ["person.delete", ["face.update", "person.create"]],
+  ])("is off for a key that holds only %s, naming the rest", async (held, missing) => {
+    await open({ faces: FACES() }, groupsStatus({ permissions: [held] }));
+    fireEvent.click(card("f1"));
+    press("m");
+    noPerson();
+    expect(screen.getByTestId("move-blocked").textContent).toContain(`The API key lacks ${missing.join(", ")}, which moving faces needs.`);
+    expect((screen.getByTestId("move-send") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("is simulated with dry run on, and says so of the faces", async () => {
+    await open({ faces: FACES(), movePatch: { mode: "dry_run", outcome: "simulated" } }, groupsStatus({ permissions: [] }, true));
+    fireEvent.click(card("f1"));
+    press("m");
+    noPerson();
+    expect(screen.getByTestId("move-send").textContent).toBe("Simulate move");
+    await sendMove();
+    expect(screen.getByTestId("move-moved").textContent).toContain("Returned to unassigned");
+    expect(screen.getByTestId("move-simulated").textContent).toBe("A simulation sends nothing to Immich, so there is nothing to undo.");
+    expect(screen.queryByTestId("move-holding")).toBeNull();
+  });
+
+  it("says where the faces are when the holding person was not deleted", async () => {
+    const movePatch: Partial<FaceMoveRun> = {
+      outcome: "partial",
+      ...held({ deleted: false, delete_sent: false }),
+      failed: [{ id: HOLDING_ID, kind: "holding", error: "The holding person was not deleted: Immich answered HTTP 400" }],
+    };
+    const { reads } = await open({ faces: FACES(), movePatch }, FULL);
+    await unassign("f1");
+    expect(screen.getByTestId("move-holding").textContent).toBe(
+      'The faces taken off the person are on a hidden person named "ImmichMerge holding" in Immich. Undo this move to put them back, or delete that person in Immich to leave them unassigned.',
+    );
+    expect(screen.getByTestId("move-moved").textContent).toContain("Taken off the person");
+    expect(screen.getByTestId("move-failed").textContent).toContain("Holding person");
+    expect(heading()).toBe("Move finished, but some faces may not be unassigned");
+    expect(screen.getByTestId("move-undo-open")).toBeTruthy();
+    expect(readsHolding(reads)).toEqual([]);
+  });
+
+  it("says the delete of the holding person could not be checked", async () => {
+    await open({ faces: FACES(), movePatch: { outcome: "failed", ...held({ deleted: null }) } }, FULL);
+    await unassign("f1");
+    expect(screen.getByTestId("move-holding").textContent).toBe(
+      'The request to delete the hidden person named "ImmichMerge holding" was sent, but whether it took effect could not be checked. Look for that person in Immich. If it is there, undo this move to put the faces back, or delete that person to leave them unassigned.',
+    );
+    expect(screen.getByTestId("move-moved").textContent).toContain("Taken off the person");
+  });
+
+  it("says only that the faces may be there where none was confirmed to have landed", async () => {
+    await open({ faces: FACES(), movePatch: { outcome: "interrupted", moved: [], ...held({ faces: 0, deleted: null, delete_sent: false }), in_flight: [{ id: "f1", kind: "face" }] } }, FULL);
+    await unassign("f1");
+    expect(screen.getByTestId("move-holding").textContent).toContain("may be on a hidden person");
+  });
+
+  it.each<[string, Partial<FaceMoveRun>]>([
+    ["unanswered", { outcome: "failed", failed: [{ id: "holding", kind: "holding", error: "unverified: no answer" }] }],
+    ["interrupted", { outcome: "interrupted", in_flight: [{ id: "holding", kind: "holding", action: "create" }] }],
+  ])("says a holding person may exist where its create was %s", async (_name, patch) => {
+    await open({ faces: FACES(), movePatch: { ...patch, moved: [], target_id: null, target_created: false, ...held({ id: null, faces: 0, deleted: null, delete_sent: false }) } }, FULL);
+    await unassign("f1");
+    expect(screen.getByTestId("move-holding-unknown").textContent).toBe(
+      'A hidden person named "ImmichMerge holding" may have been created in Immich. Delete it there if it is present.',
+    );
+    expect(screen.queryByTestId("move-holding")).toBeNull();
+    expect(screen.queryByTestId("move-in-flight")).toBeNull();
+  });
+
+  it("undoes from no person, and drops the holding alert once undone", async () => {
+    const undoPatch: Partial<FaceMoveUndoRun> = {
+      unassign: true,
+      target_id: HOLDING_ID,
+      skipped: [
+        { id: "f1", kind: "face", reason: "moved_since" },
+        { id: "f2", kind: "face", reason: "already_restored" },
+      ],
+    };
+    const server: Server = { faces: FACES(), movePatch: { outcome: "partial", ...held({ deleted: false }) }, undoPatch, afterUndo: { undo_run_id: 8 } };
+    const { reads } = await open(server, FULL);
+    await unassign("f1", "f2");
+    fireEvent.click(screen.getByTestId("move-undo-open"));
+    expect(screen.getByTestId("move-undo-summary").textContent).toBe("Undoing moves up to 2 faces back to Person A from no person.");
+    expect(dialog().textContent).toContain("A face that Immich or somebody has put on another person since is left there.");
+    expect(dialog().textContent).not.toContain("The person the move created");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Undo move" })));
+    expect(dialog().textContent).toContain("Undo of move 7, back to Person A from no person, started");
+    expect(screen.getByTestId("undo-emptied").textContent).toBe('The hidden person named "ImmichMerge holding" now has no face, and Immich removes such a person at night.');
+    expect(screen.getByTestId("undo-skipped").textContent).toContain("If it is on a person now, Move to... there can move it back.");
+    expect(screen.getByTestId("undo-skipped").textContent).toContain("An earlier undo returned it, or it was already back on the person");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Close" })));
+    await waitFor(() => expect(screen.getByTestId("move-undone")).toBeTruthy());
+    expect(screen.queryByTestId("move-holding")).toBeNull();
+    expect(readsHolding(reads)).toEqual([]);
+  });
+
+  it("says that stopping still returns the faces already sent", async () => {
+    const current = moveRun({ state: "running", outcome: null, unassign: true, target_id: HOLDING_ID, target: null, ...held({ deleted: null, delete_sent: false }) });
+    await open({ faces: FACES(), current, polled: current }, FULL);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Stop after this group" }).getAttribute("title")).toBe(
+      "Stop after the group of faces in progress. The faces already sent are still returned to unassigned.",
+    ));
   });
 });

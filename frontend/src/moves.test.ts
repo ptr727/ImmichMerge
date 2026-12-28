@@ -116,6 +116,14 @@ describe("what a move may do", () => {
     expect(moveMode(status({ permissions: full }), "new")).toEqual({ dryRun: false, blocked: null });
   });
 
+  it("needs three permissions for a move to no person, and names each missing one", () => {
+    const remedy = " Turn dry run on in Settings, This tool, to simulate.";
+    expect(moveMode(status({ permissions: [] }), "none").blocked).toBe(`The API key lacks face.update, person.create, person.delete, which moving faces needs.${remedy}`);
+    expect(moveMode(status({ permissions: full }), "none").blocked).toBe(`The API key lacks person.delete, which moving faces needs.${remedy}`);
+    expect(moveMode(status({ permissions: null }), "none").blocked).toContain("whether it holds face.update, person.create, and person.delete is unknown");
+    expect(moveMode(status({ permissions: [...full, "person.delete"] }), "none")).toEqual({ dryRun: false, blocked: null });
+  });
+
   it("is refused on an untested version", () => {
     const base = status({ permissions: full });
     const untested: Status = {
