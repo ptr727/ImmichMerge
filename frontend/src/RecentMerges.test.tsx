@@ -72,6 +72,8 @@ const move: FaceMoveRun = {
   totals: { faces: 2 },
   done: { faces_moved: 2 },
   target_created: false,
+  unassign: false,
+  holding: null,
   moved: [
     { id: "face-1", kind: "face" },
     { id: "face-2", kind: "face" },
@@ -95,6 +97,7 @@ const moveUndo: FaceMoveUndoRun = {
   mode: "live",
   outcome: "partial",
   move_id: 6,
+  unassign: false,
   person_id: "from",
   target_id: "to",
   totals: { faces: 2 },
@@ -249,6 +252,55 @@ describe("RecentMerges", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await act(async () => fireEvent.click(screen.getAllByRole("button")[0]));
     await waitFor(() => expect(screen.getByTestId("face-run-headline")).toBeTruthy());
+  });
+
+  it("says of a move to no person that its faces went there, and reads no holding person", async () => {
+    const unassigned: FaceMoveRun = { ...move, unassign: true, target_id: "holding-person", target_created: true, holding: { id: "holding-person", faces: 2, deleted: true } };
+    const mock = vi.fn((url: string) => {
+      if (url.includes("kind=face_move_undo")) return answer([{ ...moveUndo, unassign: true, target_id: "holding-person" }]);
+      if (url.includes("kind=face_move")) return answer([unassigned]);
+      if (url.startsWith("/api/merges")) return answer([]);
+      if (url === "/api/merge/6") return answer(unassigned);
+      return answer({ name: "Anchor Person" });
+    });
+    vi.stubGlobal("fetch", mock);
+    render(<RecentMerges />);
+    await waitFor(() => expect(screen.getAllByRole("button")).toHaveLength(2));
+    for (const row of screen.getAllByRole("button")) await waitFor(() => expect(row.textContent).toContain("Anchor Person to no person"));
+    await act(async () => fireEvent.click(screen.getAllByRole("button")[1]));
+    await waitFor(() => expect(screen.getByTestId("move-people").textContent).toContain("to no person"));
+    expect(mock.mock.calls.filter(([url]) => url.includes("holding-person"))).toEqual([]);
+  });
+
+  it.each([
+    ["move", 1],
+    ["undo of a move", 0],
+  ])("opens a %s recorded before a move could go to no person as the ordinary one", async (_name, row) => {
+    const olderMove: FaceMoveRun = { ...move, outcome: "partial" };
+    delete olderMove.unassign;
+    delete olderMove.holding;
+    const olderUndo: FaceMoveUndoRun = { ...moveUndo };
+    delete olderUndo.unassign;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url.includes("kind=face_move_undo")) return answer([olderUndo]);
+        if (url.includes("kind=face_move")) return answer([olderMove]);
+        if (url.startsWith("/api/merges")) return answer([]);
+        if (url === "/api/merge/6") return answer(olderMove);
+        if (url === "/api/merge/7") return answer(olderUndo);
+        return answer({ name: "Anchor Person" });
+      }),
+    );
+    render(<RecentMerges />);
+    await waitFor(() => expect(screen.getAllByRole("button")).toHaveLength(2));
+    await act(async () => fireEvent.click(screen.getAllByRole("button")[row]));
+    await waitFor(() => expect(screen.getByTestId("face-run-headline")).toBeTruthy());
+    const report = screen.getByRole("dialog").textContent;
+    expect(report).toContain("Anchor Person");
+    expect(report).not.toContain("no person");
+    expect(report).not.toContain("unassigned");
+    expect(screen.getByTestId("face-run-headline").textContent).toContain("some faces were left where they are");
   });
 
   it("says each row opens a report that sends nothing to Immich", async () => {

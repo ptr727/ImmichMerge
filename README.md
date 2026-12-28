@@ -380,8 +380,11 @@ In the workbench, **This person's faces** lists the open person's own faces, the
 The order **Closer to someone else** lists first the faces that are nearer to another named person.
 Select the faces that are right and press `C`, **This is them**, to hide them from the list, which writes nothing to Immich.
 Select the faces that are wrong and press `M`, **Move to...**, then choose a suggested person, search for one, or create a new one.
+Choose **No person** for a face of a stranger, or for something that is no face, which returns it to unassigned.
+Immich's face recognition can put such a face on a person again, the same one included, the next time it runs.
 With dry run on, the move is only simulated.
 A live move needs `face.update`, and `person.create` for a new person.
+A live move to no person needs `face.update`, `person.create`, and `person.delete`.
 Its report offers the undo, and so does Recent merges and moves on the Status page later.
 
 ## The Orientation Tab
