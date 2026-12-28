@@ -1437,6 +1437,24 @@ def test_an_unconfirmed_later_unassign_claims_the_face_it_released(mover: Mover)
     assert mover.owner(face) == other
 
 
+def test_an_unconfirmed_unassign_holds_the_undo_of_an_older_unconfirmed_move_open(mover: Mover) -> None:
+    source, target = mover.people_of_size(2, 5)
+    face = mover.faces[source][1]
+    move = killed(mover, lambda: mover.post_move(source, [face], target), "face_move", nth(changes, 1), landed=True)
+    unassign = killed(
+        mover, lambda: mover.post_move(target, [face], unassign=True), "face_move", nth(changes, 2), landed=True
+    )
+    mover.delete_by_hand(mover.holding_people()[0])
+    assert mover.owner(face) is None
+
+    first = mover.back(move)
+    assert (first["outcome"], reasons(first["skipped"])) == ("partial", {face: "moved_since"})
+    mover.back(unassign)
+    assert mover.owner(face) == target
+    assert mover.back(move)["outcome"] == "completed"
+    assert mover.owner(face) == source
+
+
 def test_an_unconfirmed_later_unassign_claims_a_face_still_on_the_same_source(mover: Mover) -> None:
     source = mover.people_of_size(1)[0]
     face = mover.faces[source][1]
