@@ -12,8 +12,10 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
+FROM ghcr.io/astral-sh/uv:0.13.13 AS uv
+
 FROM python:3.14-slim AS builder
-COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /usr/local/bin/uv
+COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_PROJECT_ENVIRONMENT=/app/.venv \
     UV_LINK_MODE=copy \
     UV_PYTHON_DOWNLOADS=never
