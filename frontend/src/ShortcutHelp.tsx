@@ -28,7 +28,7 @@ const faceKeys: [string, string][] = [
   ["Space", "Toggle selection"],
   ["Shift + arrows or click", "Select a range"],
   ["C", "This is them: confirm the selected or focused faces, or take the answer back"],
-  ["M", "Move the selected faces to another person, after a confirmation"],
+  ["M", "Move the selected faces to another person or to no person, after a confirmation"],
   ["Enter", "Open the photo viewer"],
   ["Z", "In the viewer, toggle between face and whole photo"],
   ["Left, Right", "In the viewer, step through faces"],

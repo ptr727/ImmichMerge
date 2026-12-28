@@ -1,14 +1,15 @@
 import { useCallback, useRef, useState } from "react";
 import { ApiError, messageOf, postJson } from "./api";
 import { CheckIcon, WarnIcon } from "./icons";
+import { HoldingMayExist } from "./faceRunParts";
 import { usePersonName } from "./hooks";
 import { formatCount, isUpdateOnly, plural, shortId } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
+import { holdingState } from "./moves";
 import { ROW_HEIGHT, RowList, RunProgress } from "./RunParts";
 import type { MergeRun, UndoRun } from "./types";
 import {
   VERSION_ONE_LIMITS,
-  isUnverified,
   skippedText,
   anchorStatusText,
   featureStatusText,
@@ -187,13 +188,7 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
   const unsent = (run.unsent ?? []).map((item, index) => ({ key: `${item.id}-${index}`, id: item.id, label: item.kind, detail: null }));
   const tone = good ? "bg-ok-bg text-ok-fg" : "bg-warn-bg text-warn-fg";
   const live = run.mode !== "dry_run";
-  const stranded = live && run.holding.id !== null && run.holding.deleted !== true;
-  const unknownDelete = run.holding.deleted === null && run.holding.delete_sent === true;
-  const holdingMayExist =
-    live &&
-    run.holding.id === null &&
-    (run.failed.some((item) => item.id === "holding" && item.kind === "holding" && isUnverified(item.error)) ||
-      (run.in_flight ?? []).some((item) => item.id === "holding" && item.kind === "holding"));
+  const holding = holdingState(run);
   const resent = run.faces_resent ?? 0;
   const orphans = leftOnTarget(run);
   const doubted = run.skipped.filter((item) => item.reason === "maybe_returned");
@@ -222,18 +217,14 @@ export function UndoReport({ run, onClose }: { run: UndoRun; onClose: () => void
           {run.error}
         </p>
       )}
-      {stranded && (
+      {holding.left !== null && (
         <p role="alert" data-testid="undo-holding" className="rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
-          {unknownDelete
+          {holding.left === "unchecked"
             ? `The request to delete the holding person ${run.holding.id} was sent, but whether it took effect could not be checked. Look for that person in Immich, and delete it if it is still there. Resuming the undo also deletes it.`
             : `The holding person ${run.holding.id} was not deleted in Immich, so its ${plural(run.holding.faces, "face", "faces")} stay assigned to it. Resume the undo, or delete that person in Immich, to leave them unassigned.`}
         </p>
       )}
-      {holdingMayExist && (
-        <p role="alert" data-testid="undo-holding-unknown" className="rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
-          A hidden person whose name ends in &quot;undo holding&quot; may have been created in Immich. Delete it there if it is present.
-        </p>
-      )}
+      {holding.mayExist && <HoldingMayExist testId="undo-holding-unknown" />}
       {leftToResume(run) && (
         <p data-testid="undo-left" className="rounded bg-warn-bg px-3 py-2 text-warn-fg">
           This undo left something to restore. Unless a later undo finished it, the report of merge {run.merge_id} offers to undo the rest.

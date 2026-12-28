@@ -8,11 +8,12 @@ So a person an earlier run recreated takes the rest of its faces, and is never c
 Immich can move a face only to a person.
 So the merge's loose faces return to unassigned by way of a holding person that the run creates, moves them to, and
 deletes.
+A face move that unassigns faces does the same, and both runs share `HoldingRun` for it.
 """
 
 import sqlite3
 import uuid
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, ClassVar, Protocol
@@ -44,7 +45,7 @@ from immich_merge.workbench import MergeFace, MergePerson, MergeView, Workbench
 
 UNDO_KIND = state.MERGE_UNDO_KIND
 UNDO_PAYLOAD_VERSION = 1
-HOLDING_NAME = "ImmichMerge undo holding"
+HOLDING_NAME = "ImmichMerge holding"
 UNDO_PERMISSIONS = ("person.create", "person.update", "face.update", "person.delete")
 NOT_MERGED = state.NOT_MERGED
 MOVED_SINCE = "moved_since"
@@ -329,6 +330,7 @@ class Earlier:
     `holdings` holds the holding persons not known to be deleted.
     `released` holds the loose faces that reached one, and `loose_unsure` the groups in flight when a run ended.
     `recorded` holds only the loose faces a run recorded on a holding person, without those a later merge lists.
+    `loose_run` is the newest run that had loose faces in flight when it ended, and 0 for none.
     `settled` names the anchor's fields that a run cleared or found empty.
     `cover_moved` is the anchor's cover that a run moved away without putting the recorded one back.
     `anchor_cover` is the cover the anchor last showed after that.
@@ -344,6 +346,7 @@ class Earlier:
     cover_moved: str | None = None
     anchor_cover: str | None = None
     recorded: frozenset[str] = frozenset()
+    loose_run: int = 0
 
 
 def read_earlier(rows: Iterable[state.UndoRow], later: Sequence[state.LaterMerge] = ()) -> Earlier:
@@ -431,6 +434,7 @@ def _after_run(earlier: Earlier, row: state.UndoRow, listed: Collection[str]) ->
         cover_moved,
         anchor_cover,
         earlier.recorded | released,
+        row.journal_id if loose else earlier.loose_run,
     )
 
 
@@ -443,12 +447,16 @@ def still_unsure(
     return tuple(group for group in groups if group)
 
 
-def older_undo_claims(user: UserState, run_id: int, destination: str) -> set[str]:
+def older_undo_claims(user: UserState, run_id: int, destination: str, *, on_no_person: Collection[str]) -> set[str]:
     """The faces that undo runs begun after a run, of runs before it, claim against its undo.
 
     Such an undo is a newer decision of the user than the run.
     A face it returned, found back, or restored is claimed, wherever it went.
     One whose write it cannot vouch for is claimed only where it was to go to `destination`, where the run put it.
+    A run that unassigned faces put them on no person, which is where a merge's undo sends its loose faces.
+    It sends them by way of its holding person, and no undo of a move sends a face to no person.
+    So such a loose face is claimed too, only while it is in `on_no_person`, since only there would that undo take it.
+    `on_no_person` is empty for a run that did not unassign.
     """
     merges, moves = state.undos_of_older_runs(user, run_id)
     claimed: set[str] = set()
@@ -461,29 +469,38 @@ def older_undo_claims(user: UserState, run_id: int, destination: str) -> set[str
         claimed.update(row.results.get("holding", {}).get("face_ids", []))
         sent_to = {entry["old_id"] for entry in row.results.get("restored", []) if entry["new_id"] == destination}
         owned = {face for person in row.payload["people"] if person["id"] in sent_to for face in person["face_ids"]}
+        owned |= {face["id"] for face in row.payload["loose_faces"] if face["id"] in on_no_person}
         claimed |= owned & state.move_faces(row.results)[1]
     return claimed
 
 
-def claimed_after(user: UserState, move_id: int, target_id: str, owners: Mapping[str, str | None]) -> set[str]:
+def claimed_after(
+    user: UserState, move_id: int, target_id: str, owners: Mapping[str, str | None], *, unassign: bool = False
+) -> set[str]:
     """The faces that live runs begun after a move claim against its undo.
 
     A face a later run recorded as moved is claimed, wherever it went.
     One whose write a later move cannot vouch for is claimed where it was to go to this move's target.
     It is claimed too where `owners` shows it on that later move's own target, since the write landed.
+    A move that unassigns faces sends them to no person, so for two such moves that is one target.
+    A face on no person is on its target too, since its holding person may be deleted by now.
     Elsewhere it did not land, or this undo does not take it.
     That claim is not made where an undo of an older run holds the face against the later move.
     The later move's undo cannot take it then, and neither undo could finish.
     A claim ends once the later run's own undo returned the face, or, for a merge, once its undo ended.
     Later undos of runs before the move claim too (`older_undo_claims`).
     """
-    claimed = older_undo_claims(user, move_id, target_id)
+    loose = {face for face, owner in owners.items() if owner is None}
+    claimed = older_undo_claims(user, move_id, target_id, on_no_person=loose if unassign else ())
     for move in state.later_moves(user, move_id):
         moved, uncertain = state.move_faces(move.results)
         if uncertain and move.target_id is not None:
-            to_target = move.target_id == target_id
-            reached = {face for face in uncertain if to_target or owners.get(face) == move.target_id}
-            moved |= reached - older_undo_claims(user, move.journal_id, move.target_id)
+            to_target = move.target_id == target_id or bool(unassign and move.results.get("unassign"))
+            on_no_person = loose if move.results.get("unassign") else set[str]()
+            reached = {
+                face for face in uncertain if to_target or face in on_no_person or owners.get(face) == move.target_id
+            }
+            moved |= reached - older_undo_claims(user, move.journal_id, move.target_id, on_no_person=on_no_person)
         claimed |= moved - move.returned
     for merge in state.later_merges(user, move_id, ""):
         if state.undo_state(user, merge.journal_id).finished is not None:
@@ -628,14 +645,18 @@ def _took(results: dict[str, Any], reached_since: Collection[str], standing: Col
     return (merged | (_reached(results) - set(reached_since))) - set(standing)
 
 
+def _still_taken(moves: Iterable[state.LaterMove]) -> set[str]:
+    """The faces that the face moves took, or may have, and have not returned."""
+    taken: set[str] = set()
+    for move in moves:
+        moved, uncertain = state.move_faces(move.results)
+        taken |= (moved | uncertain) - move.returned
+    return taken
+
+
 def _moved_onto(anchor_id: str, moves: Iterable[state.LaterMove], after: int = 0) -> set[str]:
     """The faces that face moves begun after the run `after` put on the anchor, and have not returned."""
-    onto: set[str] = set()
-    for move in moves:
-        if move.journal_id > after and move.target_id == anchor_id:
-            moved, uncertain = state.move_faces(move.results)
-            onto |= (moved | uncertain) - move.returned
-    return onto
+    return _still_taken(move for move in moves if move.journal_id > after and move.target_id == anchor_id)
 
 
 def _claimed(
@@ -723,6 +744,8 @@ def classify(
     A face on the anchor that only the order of the sends shows as returned is left too, as `maybe_returned`.
     It may never have moved back, so such a skip keeps the undo open (`state.undo_ended`).
     A loose face that no run recorded as released, and that the store no longer holds, is no proof for the others.
+    A face on no person is no proof where a later face move unassigned it, and has not returned it.
+    That is a move begun after the newest run with loose faces in flight.
     Raises `RunRefused` where the anchor no longer exists.
     """
     earlier = earlier or Earlier()
@@ -824,7 +847,10 @@ def classify(
         if face not in on_anchor and ((known := view.faces.get(face)) is None or known.person_id is None)
     }
     unassigned = {face for face in released if face in view.faces}
-    inferred_loose = landed_by_order(earlier.loose_unsure, held | earlier.recorded | unassigned)
+    taken_off = _still_taken(
+        move for move in moves if move.journal_id > earlier.loose_run and move.results.get("unassign")
+    )
+    inferred_loose = landed_by_order(earlier.loose_unsure, held | earlier.recorded | (unassigned - taken_off))
     doubted |= inferred_loose - earlier.released - claimed
     withheld_loose = claimed | earlier.released | inferred_loose
     loose = tuple(
@@ -1026,7 +1052,7 @@ def _initial_results(plan: UndoPlan) -> dict[str, Any]:
         [],
         [],
         {"feature_face": "pending", "name": "pending", "birth_date": "pending", "hidden": "pending"},
-        _no_holding(),
+        no_holding(),
         None,
     )
     return {**document, "in_flight": []}
@@ -1038,7 +1064,124 @@ def _may_exist(error: ImmichError, label: str) -> str:
     return text if error.refused else f"{text}. {label} may have been created in Immich; delete it there if it exists"
 
 
-class UndoRun(JournaledRun):
+class HoldingRun(JournaledRun):
+    """A run that takes faces off every person by way of a hidden holding person, which it creates and deletes.
+
+    Immich can move a face only to a person, and deleting a person leaves its faces unassigned.
+    `holding` mirrors the faces that landed on the holding person, which a kind records as they verify.
+    """
+
+    def __init__(
+        self,
+        *,
+        journal_id: int,
+        started_at: str,
+        mode: Mode,
+        user: UserState,
+        anchor_id: str,
+        workbench: Workbench,
+        executor: UndoExecutor,
+        settled: Collection[str] = (),
+    ) -> None:
+        super().__init__(
+            journal_id=journal_id,
+            started_at=started_at,
+            mode=mode,
+            user=user,
+            anchor_id=anchor_id,
+            workbench=workbench,
+            settled=settled,
+        )
+        self._executor = executor
+        self._holding: dict[str, Any] = no_holding()
+
+    def _holding_made(self, holding_id: str) -> None:
+        """Note the id of a holding person just created, with the lock held and before it is journaled."""
+
+    def _count_released(self, faces: int) -> None:
+        """Count faces released by the delete of the holding person, with the lock held."""
+
+    def _create_holding(self) -> str:
+        """Create the holding person, journaled as in flight before it is sent, and journal its id once it is known."""
+        item = {"id": "holding", "kind": "holding", "action": "create", "name": HOLDING_NAME}
+        try:
+            holding_id = self._write_once(
+                item, lambda: self._executor.create_person({"name": HOLDING_NAME, "isHidden": True})
+            )
+        except ImmichError as error:
+            self._failed_with("holding", "holding", _may_exist(error, f"A hidden person named '{HOLDING_NAME}'"))
+            self._land_saved()
+            raise Halt("failed", EARLIER_FAILURE, str(error)) from error
+        with self._lock:
+            self._holding["id"] = holding_id
+            self._holding_made(holding_id)
+        self._land_saved()
+        return holding_id
+
+    def _fill_holding(self, holding_id: str, send: Callable[[], object]) -> None:
+        """Send faces to the holding person, and delete it even where a send ends the run."""
+        try:
+            send()
+        except Exception as error:
+            self._settle_in_flight(error)
+            self._delete_holding(holding_id)
+            raise
+        self._delete_holding(holding_id)
+
+    def _delete_holding(self, holding_id: str) -> None:
+        """Delete the holding person and verify its faces are unassigned; a failure is recorded.
+
+        A 5xx or a transport error on the delete leaves the re-read to decide whether the person is gone.
+        A re-read that fails after the delete was sent leaves `deleted` unknown, with `delete_sent` set.
+        A face the store leaves out cannot be checked, and counts as released only once the person is confirmed gone.
+        While the person still exists its faces still sit on it, so none counts.
+        """
+        item = {"id": holding_id, "kind": "holding", "action": "delete", "name": HOLDING_NAME}
+        with self._lock:
+            self._holding["delete_sent"] = True
+        lead = "verification failed"
+        try:
+            self._write_once(item, lambda: self._executor.delete_person(holding_id))
+        except ImmichError as error:
+            lead = failure_text(error)
+            if error.refused:
+                self._failed_with(holding_id, "holding", f"The holding person was not deleted: {error}")
+                with self._lock:
+                    self._holding["deleted"] = False
+                    self._holding["delete_sent"] = False
+                self._land_saved()
+                return
+        with self._lock:
+            released = list(self._holding["face_ids"])
+        if self._mode == "dry_run":
+            with self._lock:
+                self._holding["deleted"] = True
+                self._count_released(len(released))
+            self._land_saved()
+            return
+        try:
+            view = self._workbench.merge_view([holding_id], released)
+        except Exception as error:
+            self._failed_with(holding_id, "holding", f"unverified: the delete was sent and its check failed: {error}")
+            raise
+        gone = holding_id not in view.people
+        with self._lock:
+            self._holding["deleted"] = gone
+        if not gone:
+            self._failed_with(holding_id, "holding", f"{lead}: the holding person still exists")
+        for face in released:
+            now = view.faces.get(face)
+            if now is not None and now.person_id is not None:
+                self._failed_with(
+                    face, "face", "verification failed: the face is still assigned after the holding person"
+                )
+            elif gone:
+                with self._lock:
+                    self._count_released(1)
+        self._land_saved()
+
+
+class UndoRun(HoldingRun):
     """One undo of a merge executing on a background thread."""
 
     kind: ClassVar[str] = UNDO_KIND
@@ -1061,16 +1204,15 @@ class UndoRun(JournaledRun):
             user=user,
             anchor_id=plan.anchor_id,
             workbench=workbench,
+            executor=executor,
         )
         self._plan = plan
-        self._executor = executor
         self._done = {"people_restored": 0, "faces_restored": 0, "loose_faces_released": 0}
         self._restored: list[dict[str, Any]] = []
         self._skipped = _skipped_entries(plan)
         self._failed: list[dict[str, str]] = []
         self._not_attempted: list[dict[str, str]] = []
         self._anchor = {"feature_face": "pending", "name": "pending", "birth_date": "pending", "hidden": "pending"}
-        self._holding: dict[str, Any] = _no_holding()
         self._moved: set[str] = set()
         self._anchor_cover: str | None = None
         self._resent = 0
@@ -1136,6 +1278,9 @@ class UndoRun(JournaledRun):
                 or self._holding["deleted"] is False
             )
         return "partial" if partial else ("simulated" if self._mode == "dry_run" else "completed")
+
+    def _count_released(self, faces: int) -> None:
+        self._done["loose_faces_released"] += faces
 
     def _close(self) -> None:
         self._executor.close()
@@ -1398,26 +1543,12 @@ class UndoRun(JournaledRun):
             return
         self.check_stop()
         faces = [face.id for face in self._plan.loose if face.id not in self._plan.held]
-        left = self._reuse_holding()
-        if left is not None:
-            self._fill_holding(left, faces)
-            return
-        if not faces:
-            return
-        item = {"id": "holding", "kind": "holding", "action": "create", "name": HOLDING_NAME}
-        label = f"A hidden person named '{HOLDING_NAME}'"
-        try:
-            holding_id = self._write_once(
-                item, lambda: self._executor.create_person({"name": HOLDING_NAME, "isHidden": True})
-            )
-        except ImmichError as error:
-            self._failed_with("holding", "holding", _may_exist(error, label))
-            self._land_saved()
-            raise Halt("failed", EARLIER_FAILURE, str(error)) from error
-        with self._lock:
-            self._holding["id"] = holding_id
-        self._land_saved()
-        self._fill_holding(holding_id, faces)
+        holding_id = self._reuse_holding()
+        if holding_id is None:
+            if not faces:
+                return
+            holding_id = self._create_holding()
+        self._fill_holding(holding_id, lambda: self._move_faces(holding_id, faces, None, None))
 
     def _reuse_holding(self) -> str | None:
         """Take over the holding person an earlier undo left, with the faces on it, and answer its id.
@@ -1444,68 +1575,6 @@ class UndoRun(JournaledRun):
             self._skip(face, None, MOVED_SINCE)
         self._land_saved()
         return holding_id
-
-    def _fill_holding(self, holding_id: str, faces: list[str]) -> None:
-        """Move loose faces to the holding person, and delete it even where a move ends the run."""
-        try:
-            self._move_faces(holding_id, faces, None, None)
-        except Exception as error:
-            self._settle_in_flight(error)
-            self._delete_holding(holding_id)
-            raise
-        self._delete_holding(holding_id)
-
-    def _delete_holding(self, holding_id: str) -> None:
-        """Delete the holding person and verify its faces are unassigned; a failure is recorded.
-
-        A 5xx or a transport error on the delete leaves the re-read to decide whether the person is gone.
-        A re-read that fails after the delete was sent leaves `deleted` unknown, with `delete_sent` set.
-        A face the store leaves out cannot be checked, and counts as released only once the person is confirmed gone.
-        While the person still exists its faces still sit on it, so none counts.
-        """
-        item = {"id": holding_id, "kind": "holding", "action": "delete", "name": HOLDING_NAME}
-        with self._lock:
-            self._holding["delete_sent"] = True
-        lead = "verification failed"
-        try:
-            self._write_once(item, lambda: self._executor.delete_person(holding_id))
-        except ImmichError as error:
-            lead = failure_text(error)
-            if error.refused:
-                self._failed_with(holding_id, "holding", f"The holding person was not deleted: {error}")
-                with self._lock:
-                    self._holding["deleted"] = False
-                    self._holding["delete_sent"] = False
-                self._land_saved()
-                return
-        with self._lock:
-            released = list(self._holding["face_ids"])
-        if self._mode == "dry_run":
-            with self._lock:
-                self._holding["deleted"] = True
-                self._done["loose_faces_released"] += len(released)
-            self._land_saved()
-            return
-        try:
-            view = self._workbench.merge_view([holding_id], released)
-        except Exception as error:
-            self._failed_with(holding_id, "holding", f"unverified: the delete was sent and its check failed: {error}")
-            raise
-        gone = holding_id not in view.people
-        with self._lock:
-            self._holding["deleted"] = gone
-        if not gone:
-            self._failed_with(holding_id, "holding", f"{lead}: the holding person still exists")
-        for face in released:
-            now = view.faces.get(face)
-            if now is not None and now.person_id is not None:
-                self._failed_with(
-                    face, "face", "verification failed: the face is still assigned after the holding person"
-                )
-            elif gone:
-                with self._lock:
-                    self._done["loose_faces_released"] += 1
-        self._land_saved()
 
     def _restore_anchor(self) -> None:
         plan = self._plan.anchor
@@ -1635,7 +1704,7 @@ def _clear_status(recorded: str | None, current: str | None, copied: str | None,
     return "restored" if current == copied and not settled else "changed_since"
 
 
-def _no_holding() -> dict[str, Any]:
+def no_holding() -> dict[str, Any]:
     return {"id": None, "faces": 0, "deleted": None, "delete_sent": False, "face_ids": []}
 
 
@@ -1668,7 +1737,7 @@ def _undo_document(_user: UserState, row: dict[str, Any], _detail: bool) -> dict
         "failed": results.get("failed", []),
         "not_attempted": results.get("not_attempted", []),
         "anchor": results.get("anchor", {}),
-        "holding": results.get("holding", _no_holding()),
+        "holding": results.get("holding", no_holding()),
         "limits": results.get("limits", []),
         "error": results.get("error"),
         "resumes": results.get("resumes", []),
@@ -1731,7 +1800,7 @@ class UndoManager:
         }
         earlier = resolve_lost(earlier, payload, anchor_id, people, self._workbench, created, listed)
         moves = state.later_moves(user, merge_id)
-        older = older_undo_claims(user, merge_id, anchor_id)
+        older = older_undo_claims(user, merge_id, anchor_id, on_no_person=())
         plan = classify(merge_id, payload, row["results"], self._workbench, anchor_id, earlier, later, moves, older)
         plan = replace(plan, newest_person=newest_person(people))
         started = state.now()

@@ -1,12 +1,12 @@
 import { useCallback, useId, useRef, useState } from "react";
 import { ApiError, faceUrl, getJson, messageOf, postJson, readCurrentRun } from "./api";
 import { TILE, TileSheet } from "./ContactSheet";
-import { FaceRunProgress, Headline, MoveTarget, RunError, RunName, UnnamedPerson, unnamed, useRunName, WriteList } from "./faceRunParts";
+import { FaceRunProgress, Headline, HoldingMayExist, MoveTarget, RunError, RunName, UnnamedPerson, unnamed, useRunName, WriteList } from "./faceRunParts";
 import { useDebounced, useHere, useJson } from "./hooks";
 import { WarnIcon } from "./icons";
 import { activeRunName, DRY_RUN_REASON, formatCount, plural } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
-import { isMoveResumable, isMoveUndoable, isUnverified, moveMode, moveReason, suggestions } from "./moves";
+import { facesMayBeHeld, HOLDING_NAME, isMoveResumable, isMoveUndoable, isUnverified, moveHoldingState, moveMode, moveReason, stillAssigned, suggestions } from "./moves";
 import { newer } from "./moveRuns";
 import MoveUndoDialog from "./MoveUndoDialog";
 import { flightText } from "./undo";
@@ -31,7 +31,7 @@ interface Chosen {
   faces: number | null;
 }
 
-type Target = Chosen | { kind: "new" };
+type Target = Chosen | { kind: "new" } | { kind: "none" };
 
 // Who a dialog tells about its runs, so that they are followed after it is gone.
 export interface RunOwner {
@@ -93,9 +93,9 @@ function Confirm({ request, status, owner, onStarted, onCancel, onNotReady }: Co
   const results = (found.data?.people ?? []).filter((each) => !listed.has(each.id));
   // A person chosen from the search stays in its list, checked, whatever is typed afterwards.
   const pinned = target?.kind === "person" && !listed.has(target.id) && !results.some((each) => each.id === target.id) ? target : null;
-  const mode = status === null ? null : moveMode(status, target?.kind === "new");
+  const mode = status === null ? null : moveMode(status, target?.kind ?? "person");
   const count = plural(faces.length, "face", "faces");
-  const targetName = target === null ? null : target.kind === "person" ? target.name : newName.trim() === "" ? "a new unnamed person" : newName.trim();
+  const targetName = target?.kind === "person" ? target.name : newName.trim() === "" ? "a new unnamed person" : newName.trim();
   const ready = target !== null && mode !== null && mode.blocked === null && !sending;
 
   const send = () => {
@@ -105,7 +105,7 @@ function Confirm({ request, status, owner, onStarted, onCancel, onNotReady }: Co
     const body = {
       person_id: person.id,
       face_ids: faces.map(faceKey),
-      ...(target.kind === "new" ? { new_person: { name: newName.trim() === "" ? null : newName.trim() } } : { target_id: target.id }),
+      ...(target.kind === "person" ? { target_id: target.id } : target.kind === "new" ? { new_person: { name: newName.trim() === "" ? null : newName.trim() } } : { unassign: true }),
     };
     const sent = postJson<FaceMoveRun>("/api/face-moves", body);
     owner?.send(sent);
@@ -128,7 +128,7 @@ function Confirm({ request, status, owner, onStarted, onCancel, onNotReady }: Co
     });
   };
 
-  const liveVerb = targetName === null ? `Move ${count}` : `Move ${count} to ${targetName}`;
+  const liveVerb = target === null ? `Move ${count}` : target.kind === "none" ? `Return ${count} to unassigned` : `Move ${count} to ${targetName}`;
   const verb = mode?.dryRun ? "Simulate move" : mode?.blocked ? `Move ${count}` : liveVerb;
   const title = mode === null
     ? "Waiting to read the tool's status before a move can start"
@@ -268,11 +268,23 @@ function Confirm({ request, status, owner, onStarted, onCancel, onNotReady }: Co
           className="h-8 min-w-48 flex-1 rounded border border-line bg-surface px-2 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
         />
       </div>
+      <div className="px-2">
+        <label className="flex cursor-pointer items-center gap-3 font-medium">
+          <input type="radio" name={`${group}-none`} checked={target?.kind === "none"} onChange={() => setTarget({ kind: "none" })} aria-describedby={`${group}-none-note`} />
+          No person
+        </label>
+        {/* Always laid out, so that choosing it moves nothing below. */}
+        <p id={`${group}-none-note`} data-testid="move-none-note" className={`pl-6 text-muted ${target?.kind === "none" ? "" : "invisible"}`}>
+          The faces are left on no person. Immich&apos;s face recognition can put them on a person again, this one included, the next time it runs.
+        </p>
+      </div>
       <p role="status" data-testid="move-to">
         To:{" "}
         <span className="font-semibold">
           {target === null ? (
             "nothing chosen yet"
+          ) : target.kind === "none" ? (
+            "no person"
           ) : target.kind === "person" ? (
             target.name === unnamed(target.id) ? (
               <UnnamedPerson text={target.name} face={target.face} faces={target.faces} />
@@ -303,8 +315,12 @@ interface ReportProps {
 }
 
 function Report({ run, onClose, onUndo, onOpenPerson }: ReportProps) {
-  const readName = useRunName(run.target_id ?? "", run.target);
+  // A move to no person has no person to read or to open: its target is the holding person.
+  const target = run.unassign ? null : run.target_id;
+  const readName = useRunName(target ?? "", run.target);
   const to = run.new_person ? run.new_person.name || "the new person" : readName;
+  const holding = moveHoldingState(run);
+  const held = run.undo_run_id === null && facesMayBeHeld(run) ? holding.left : null;
   // A create that was interrupted or unanswered may have made the person, which no face was then sent to.
   const maybeMade =
     !run.target_created && run.mode === "live" && [...run.in_flight, ...run.failed.filter((item) => isUnverified(item.error))].some((item) => item.kind === "new_person");
@@ -312,11 +328,13 @@ function Report({ run, onClose, onUndo, onOpenPerson }: ReportProps) {
   const failed = run.failed.map((item) => ({ id: item.id, kind: item.kind, detail: item.error }));
   const notAttempted = run.not_attempted.map((item) => ({ id: item.id, kind: item.kind, detail: moveReason(item.reason) }));
   const inFlight = [
-    ...run.in_flight.filter((item) => item.kind !== "new_person").map((item) => ({ id: item.id, kind: item.kind, detail: null })),
+    ...run.in_flight.filter((item) => item.kind !== "new_person" && item.kind !== "holding").map((item) => ({ id: item.id, kind: item.kind, detail: null })),
     ...failed.filter((item) => item.kind === "face" && isUnverified(item.detail)),
   ];
   const dry = run.mode === "dry_run";
-  const target = run.target_id;
+  const returned = run.unassign === true && (dry || run.holding?.deleted === true);
+  const moved = !run.unassign ? "Moved" : returned ? "Returned to unassigned" : "Taken off the person";
+  const assigned = returned ? stillAssigned(run) : null;
   return (
     <Modal
       title="Move report"
@@ -365,7 +383,17 @@ function Report({ run, onClose, onUndo, onOpenPerson }: ReportProps) {
           {flightText({ id: "", kind: "person", action: "create", name: run.new_person?.name ?? undefined })}. It has no faces, and Immich removes such a person at night.
         </p>
       )}
-      <WriteList title="Moved" rows={rows(run.moved)} testId="move-moved" />
+      {held !== null && (
+        <p role="alert" data-testid="move-holding" className="rounded border border-bad-fg bg-bad-bg px-3 py-2 text-bad-fg">
+          {run.unfinished_undo_id !== null
+            ? `Faces that are not back on the person may still be on a hidden person named "${HOLDING_NAME}" in Immich. Resume the undo to put them back, or delete that person in Immich to leave them unassigned.`
+            : held === "unchecked"
+            ? `The request to delete the hidden person named "${HOLDING_NAME}" was sent, but whether it took effect could not be checked. Look for that person in Immich. If it is there, undo this move to put the faces back, or delete that person to leave them unassigned.`
+            : `The faces taken off the person ${run.holding?.faces ? "are" : "may be"} on a hidden person named "${HOLDING_NAME}" in Immich. Undo this move to put them back, or delete that person in Immich to leave them unassigned.`}
+        </p>
+      )}
+      {holding.mayExist && <HoldingMayExist testId="move-holding-unknown" />}
+      <WriteList title={moved} rows={rows(run.moved.filter((item) => !assigned?.has(item.id)))} testId="move-moved" />
       <WriteList title="Failed" rows={failed} testId="move-failed" />
       <WriteList title="Not attempted" rows={notAttempted} testId="move-not-attempted" />
       {inFlight.length > 0 && <WriteList title={dry ? "In flight when interrupted" : "May have moved"} rows={inFlight} testId="move-in-flight" />}

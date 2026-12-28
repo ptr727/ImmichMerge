@@ -303,6 +303,8 @@ class FaceSend:
 class FaceMove:
     """A verified move of faces from one person to another, and where its run records each step.
 
+    `source_id` is None where the faces are on no person.
+    `holding_id` then names a hidden holding person, whose faces count as on no person too.
     `read` re-reads before a group and ends the run where the move cannot go on.
     `skip` takes a face that is not on the source, and whether the store holds it.
     `target_label` names the target where a face is found elsewhere after its call.
@@ -310,7 +312,7 @@ class FaceMove:
     `checked` takes the target and the source as the verifying re-read shows them.
     """
 
-    source_id: str
+    source_id: str | None
     target_id: str
     target_label: str
     reassign: Callable[[str, str], object]
@@ -319,6 +321,20 @@ class FaceMove:
     sent: Callable[[list[str]], None]
     checked: Callable[[MergePerson | None, MergePerson | None], None]
     landed: Callable[[set[str]], None]
+    holding_id: str | None = None
+
+    @property
+    def origin_id(self) -> str | None:
+        """The person to re-read for the faces not yet sent: the source, or else the holding person."""
+        return self.source_id or self.holding_id
+
+    def still_there(self, view: MergeView) -> set[str]:
+        """The faces a re-read shows where the move takes them from."""
+        person = None if self.origin_id is None else view.people.get(self.origin_id)
+        found: set[str] = set() if person is None else set(person.face_ids)
+        if self.source_id is None:
+            found |= {face for face, known in view.faces.items() if known.person_id is None}
+        return found
 
 
 class JournaledRun(Run):
@@ -501,7 +517,7 @@ class JournaledRun(Run):
         A face that no longer exists is recorded as failed, as in a merge, and the run goes on.
         """
         view = move.read(group)
-        on_source = set(view.people[move.source_id].face_ids)
+        on_source = move.still_there(view)
         sendable: list[str] = []
         for face in group:
             if face in on_source:
@@ -519,12 +535,12 @@ class JournaledRun(Run):
         if self._mode == "dry_run":
             landed = set(outcome.sent)
         elif outcome.sent:
-            both = [move.target_id, move.source_id]
+            both = [person for person in (move.target_id, move.origin_id) if person is not None]
             after = self._workbench.merge_view(both, outcome.sent, every_face_of=both)
             target = after.people.get(move.target_id)
             held: set[str] = set(target.face_ids) if target is not None else set()
-            source = after.people.get(move.source_id)
-            kept: set[str] = set(source.face_ids) if source is not None else set()
+            source = None if move.source_id is None else after.people.get(move.source_id)
+            kept = move.still_there(after)
             with self._lock:
                 move.checked(target, source)
             for face in outcome.sent:

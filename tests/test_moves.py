@@ -17,8 +17,10 @@ from test_merge import wait_done
 from test_undo import UNDO_KEYS, Match, Undoer, nth
 
 from immich_merge import state
+from immich_merge.export import _assembled  # pyright: ignore[reportPrivateUsage]
 from immich_merge.immich_client import ImmichClient, ImmichError
 from immich_merge.moves import MoveRun
+from immich_merge.undo import HOLDING_NAME
 
 pytestmark = pytest.mark.filterwarnings(
     "error::pytest.PytestUnhandledThreadExceptionWarning",
@@ -36,8 +38,17 @@ class Mover(Undoer):
         assert len(found) == count
         return found
 
-    def body(self, person: str, faces: list[str], target: str | None = None, new: str | bool | None = False) -> Doc:
+    def body(
+        self,
+        person: str,
+        faces: list[str],
+        target: str | None = None,
+        new: str | bool | None = False,
+        unassign: bool = False,
+    ) -> Doc:
         body: Doc = {"person_id": person, "face_ids": faces}
+        if unassign:
+            body["unassign"] = True
         if target is not None:
             body["target_id"] = target
         if new is not False:
@@ -51,6 +62,12 @@ class Mover(Undoer):
         response = self.post_move(person, faces, target, **options)
         assert response.status_code == 202, response.text
         return wait_done(self.client, response.json()["run_id"])
+
+    def unassign(self, person: str, faces: list[str]) -> Doc:
+        return self.move(person, faces, unassign=True)
+
+    def holding_people(self) -> list[str]:
+        return [person for person, record in self.library.people.items() if record.name == HOLDING_NAME]
 
     def post_back(self, move: Doc) -> httpx.Response:
         return self.client.post(f"/api/face-moves/{move['run_id']}/undo", json={})
@@ -95,8 +112,11 @@ def ids(items: list[Doc]) -> list[str]:
     [
         ({"person_id": str(uuid.uuid4())}, 404, "not in the face store"),
         ({"target_id": str(uuid.uuid4())}, 404, "not in the face store"),
-        ({"target_id": None}, 422, "not both"),
-        ({"new_person": {"name": "A"}}, 422, "not both"),
+        ({"target_id": None}, 422, "exactly one"),
+        ({"new_person": {"name": "A"}}, 422, "exactly one"),
+        ({"unassign": True}, 422, "exactly one"),
+        ({"target_id": None, "new_person": {"name": "A"}, "unassign": True}, 422, "exactly one"),
+        ({"new_person": {"name": "A"}, "unassign": True}, 422, "exactly one"),
         ({"target_id": "person"}, 422, "already"),
         ({"target_id": None, "new_person": {"name": "  "}}, 422, "empty"),
         ({"face_ids": []}, 422, ""),
@@ -642,6 +662,11 @@ def killed(mover: Mover, post: Callable[[], httpx.Response], kind: str, match: M
     return document
 
 
+def changes(request: httpx.Request) -> bool:
+    """A write of any kind to a person or a face, the delete of a holding person included."""
+    return request.method == "DELETE" or writes(request)
+
+
 def writes(request: httpx.Request) -> bool:
     return request.method in ("POST", "PUT", "PATCH") and request.url.path.startswith(("/api/people", "/api/faces"))
 
@@ -1070,3 +1095,478 @@ def test_two_undos_do_not_block_each_other_after_an_unanswered_call(mover: Mover
     assert ids(mover.back(one)["returned"]) == [face]
     assert mover.back(three)["outcome"] == "partial"
     assert mover.owner(face) == source
+
+
+def left_holding(mover: Mover, source: str, faces: list[str]) -> Doc:
+    """An unassigning move whose holding person Immich refused to delete, so that the faces are still on it."""
+    mover.stub.person_fail_methods = {"DELETE"}
+    move = mover.unassign(source, faces)
+    mover.stub.person_fail_methods = set()
+    assert move["holding"]["deleted"] is False
+    return move
+
+
+def test_an_unassigning_move_takes_the_faces_off_every_person(mover: Mover) -> None:
+    source = mover.people_of_size(1)[0]
+    faces = mover.faces[source][:2]
+    mover.client.post("/api/confirmations", json={"person_id": source, "face_ids": faces[:1]})
+    move = mover.unassign(source, faces)
+    holding = move["target_id"]
+    assert (move["outcome"], move["unassign"], move["target_created"]) == ("completed", True, True)
+    assert (move["done"], sorted(ids(move["moved"]))) == ({"faces_moved": 2}, sorted(faces))
+    assert move["holding"] == {
+        "id": holding,
+        "faces": 2,
+        "deleted": True,
+        "delete_sent": True,
+        "face_ids": sorted(faces),
+    }
+    assert [mover.owner(face) for face in faces] == [None, None]
+    assert holding not in mover.library.people
+    assert json.loads(mover.created()[0].content) == {"name": HOLDING_NAME, "isHidden": True}
+    assert state.confirmed_faces(user_state(mover.tmp_path / "cfg"), source) == set()
+    assert holding in state.move_created(user_state(mover.tmp_path / "cfg"))
+    records = [item for item in mover.decisions() if item["action"] in ("move", "unassign", "ended")]
+    assert [item["action"] for item in records] == ["unassign", "unassign", "ended"]
+    detail = dict(records[0]["detail"])
+    assert detail.pop("proposed")["face"]["face_id"] == faces[0]
+    assert detail == {"anchor_id": source, "candidate_kind": "face", "candidate_id": faces[0]}
+    assert records[2]["detail"] == {"run_kind": "face_move", "outcome": "completed", "not_landed": []}
+    read = mover.client.get(f"/api/merge/{move['run_id']}").json()
+    assert (read["target"], read["new_person"], read["holding"]) == (None, None, move["holding"])
+    mover.client.post("/api/confirmations", json={"person_id": source, "face_ids": faces[:1]})
+    assert len(state.confirmed_faces(user_state(mover.tmp_path / "cfg"), source)) == 0
+
+
+def test_the_undo_of_an_unassigning_move_puts_the_faces_back(mover: Mover) -> None:
+    source = mover.people_of_size(1)[0]
+    cover, other = mover.faces[source][:2]
+    move = mover.unassign(source, [cover, other])
+    assert mover.library.people[source].feature_face_id != cover
+    undo = mover.back(move)
+    assert (undo["outcome"], undo["unassign"], undo["remaining"], undo["cover"]) == ("completed", True, 0, "restored")
+    assert (sorted(ids(undo["returned"])), undo["target_emptied"]) == (sorted([cover, other]), False)
+    assert (mover.owner(cover), mover.owner(other)) == (source, source)
+    assert mover.library.people[source].feature_face_id == cover
+    assert len(mover.writes_of("DELETE")) == 1
+    assert [item["detail"] for item in mover.decisions() if item["action"] == "undo_move"] == [
+        {"anchor_id": source, "move_id": move["journal_id"]}
+    ]
+    assert mover.post_back(move).status_code == 409
+
+
+def test_a_refusal_to_unassign_every_face_does_not_speak_of_a_merge(mover: Mover) -> None:
+    source = mover.people_of_size(1)[0]
+    response = mover.post_move(source, mover.faces[source], unassign=True)
+    assert response.status_code == 422
+    assert "no face" in response.json()["detail"]
+    assert "merge" not in response.json()["detail"]
+    assert mover.created() == []
+
+
+@pytest.mark.parametrize("missing", ["face.update", "person.create", "person.delete"])
+def test_an_unassigning_move_without_its_permission_is_refused(tmp_path: Path, corpus: Corpus, missing: str) -> None:
+    mover = Mover(tmp_path, corpus, permissions=[name for name in UNDO_KEYS if name != missing])
+    source = mover.people_of_size(1)[0]
+    response = mover.post_move(source, mover.faces[source][:1], unassign=True)
+    assert response.status_code == 403
+    assert missing in response.json()["detail"]
+    assert mover.rows() == []
+
+
+def test_the_undo_of_an_unassigning_move_needs_no_permission_to_create_or_delete(mover: Mover) -> None:
+    source = mover.people_of_size(1)[0]
+    move = mover.unassign(source, mover.faces[source][1:3])
+    for key in mover.stub.keys.values():
+        key.permissions = [name for name in key.permissions if name not in ("person.create", "person.delete")]
+    assert mover.back(move)["outcome"] == "completed"
+
+
+def test_a_dry_unassigning_move_writes_nothing_and_keeps_confirmations(mover: Mover) -> None:
+    source = mover.people_of_size(1)[0]
+    faces = mover.faces[source][:2]
+    mover.client.post("/api/confirmations", json={"person_id": source, "face_ids": faces[:1]})
+    mover.client.put("/api/settings", json={"dry_run": True})
+    before = len(mover.writes_of("PUT", "POST", "PATCH", "DELETE"))
+    move = mover.unassign(source, faces)
+    assert (move["mode"], move["outcome"], move["holding"]["deleted"]) == ("dry_run", "simulated", True)
+    assert len(mover.writes_of("PUT", "POST", "PATCH", "DELETE")) == before
+    assert state.confirmed_faces(user_state(mover.tmp_path / "cfg"), source) == {faces[0]}
+
+
+@pytest.mark.parametrize("at", ["create", "face"])
+def test_a_stop_still_deletes_the_holding_person(mover: Mover, monkeypatch: pytest.MonkeyPatch, at: str) -> None:
+    monkeypatch.setattr("immich_merge.moves.FACE_GROUP", 1)
+    source = mover.people_of_size(1)[0]
+    faces = mover.faces[source][:2]
+    gate, reached = threading.Event(), threading.Event()
+
+    def hold(request: httpx.Request) -> None:
+        create = (request.method, request.url.path) == ("POST", "/api/people")
+        if create if at == "create" else request.method == "PUT":
+            reached.set()
+            assert gate.wait(20)
+
+    mover.stub.before = hold
+    run_id = mover.post_move(source, faces, unassign=True).json()["run_id"]
+    assert reached.wait(20)
+    mover.client.post(f"/api/merge/{run_id}/stop", json={})
+    gate.set()
+    move = wait_done(mover.client, run_id)
+    assert (move["outcome"], ids(move["moved"])) == ("stopped", faces[:1])
+    assert reasons(move["not_attempted"]) == {faces[1]: "stopped"}
+    assert (move["holding"]["deleted"], mover.holding_people()) == (True, [])
+    assert (mover.owner(faces[0]), mover.owner(faces[1])) == (None, source)
+
+
+def test_a_refused_face_still_deletes_the_holding_person(mover: Mover) -> None:
+    source = mover.people_of_size(1)[0]
+    first, refused = mover.faces[source][:2]
+    mover.stub.reassign_fail_ids = {refused}
+    move = mover.unassign(source, [first, refused])
+    assert (move["outcome"], move["holding"]["deleted"], mover.holding_people()) == ("failed", True, [])
+    assert (mover.owner(first), mover.owner(refused)) == (None, source)
+
+
+@pytest.mark.parametrize(("status", "landed"), [(500, True), (500, False), (400, False)])
+def test_a_holding_create_that_fails_sends_no_face(
+    mover: Mover, monkeypatch: pytest.MonkeyPatch, status: int, landed: bool
+) -> None:
+    source = mover.people_of_size(1)[0]
+    faces = mover.faces[source][:2]
+    original = ImmichClient.create_person
+
+    def failing(self: ImmichClient, fields: dict[str, Any]) -> str:
+        if landed:
+            original(self, fields)
+        raise ImmichError(f"Immich answered HTTP {status}", status)
+
+    monkeypatch.setattr(ImmichClient, "create_person", failing)
+    move = mover.unassign(source, faces)
+    assert (move["outcome"], move["target_id"], move["moved"]) == ("failed", None, [])
+    assert [(item["kind"], item["id"]) for item in move["failed"]] == [("holding", "holding")]
+    assert ("may have been created" in move["failed"][0]["error"]) is (status == 500)
+    assert (move["in_flight"], mover.face_writes(), mover.writes_of("DELETE")) == ([], [], [])
+    assert {mover.owner(face) for face in faces} == {source}
+    assert len(mover.holding_people()) == int(landed)
+    assert mover.post_back(move).status_code == 409
+
+
+@pytest.mark.parametrize(("status", "landed"), [(500, True), (500, False), (400, False)])
+def test_a_holding_delete_that_fails_is_decided_by_the_re_read(
+    mover: Mover, monkeypatch: pytest.MonkeyPatch, status: int, landed: bool
+) -> None:
+    source = mover.people_of_size(1)[0]
+    faces = mover.faces[source][:2]
+    original = ImmichClient.delete_person
+
+    def failing(self: ImmichClient, person_id: str) -> None:
+        if landed:
+            original(self, person_id)
+        raise ImmichError(f"Immich answered HTTP {status}", status)
+
+    monkeypatch.setattr(ImmichClient, "delete_person", failing)
+    move = mover.unassign(source, faces)
+    held = next(item for item in mover.decisions() if item["action"] == "ended")["detail"]["not_landed"]
+    if landed:
+        assert (move["outcome"], move["holding"]["deleted"], move["failed"], held) == ("completed", True, [], [])
+        assert {mover.owner(face) for face in faces} == {None}
+        return
+    assert (move["outcome"], move["holding"]["deleted"]) == ("partial", False)
+    assert ("holding", move["target_id"]) in [(item["kind"], item["id"]) for item in move["failed"]]
+    why = "held" if status == 400 else "failed"
+    assert sorted((item["id"], item["why"]) for item in held) == sorted((face, why) for face in faces)
+    assert {mover.owner(face) for face in faces} == {move["target_id"]}
+
+
+def test_a_holding_delete_whose_check_fails_leaves_it_unknown(mover: Mover, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = mover.people_of_size(1)[0]
+    original = mover.workbench.merge_view
+
+    def failing(*args: Any, **options: Any) -> Any:
+        if mover.writes_of("DELETE"):
+            raise RuntimeError("no answer")
+        return original(*args, **options)
+
+    monkeypatch.setattr(mover.workbench, "merge_view", failing)
+    move = mover.unassign(source, mover.faces[source][:2])
+    assert (move["outcome"], move["holding"]["deleted"], move["holding"]["delete_sent"]) == ("failed", None, True)
+    assert [item["kind"] for item in move["failed"]] == ["holding"]
+    assert move["failed"][0]["error"].startswith("unverified")
+
+
+@pytest.mark.parametrize("landed", [True, False])
+@pytest.mark.parametrize("number", [1, 2, 3, 4])
+def test_an_unassigning_move_cut_off_at_any_write_is_swept_and_undone(mover: Mover, number: int, landed: bool) -> None:
+    source = mover.people_of_size(1)[0]
+    faces = mover.faces[source][:2]
+    move = killed(
+        mover, lambda: mover.post_move(source, faces, unassign=True), "face_move", nth(changes, number), landed=landed
+    )
+    if number == 1:
+        assert (move["target_id"], ids(move["unsent"])) == (None, faces)
+        assert mover.post_back(move).status_code == 409
+        assert len(mover.holding_people()) == int(landed)
+        return
+    on_none = [face for face in faces if mover.owner(face) is None]
+    off = [face for face in faces if mover.owner(face) != source]
+    assert len(off) == min(number - 2 + int(landed), 2)
+    assert bool(on_none) is (number == 4 and landed)
+    undo = mover.back(move)
+    assert (undo["outcome"], sorted(ids(undo["returned"])), undo["remaining"]) == ("completed", sorted(off), 0)
+    assert {mover.owner(face) for face in faces} == {source}
+    assert mover.post_back(move).status_code == 409
+
+
+@pytest.mark.parametrize("left", [False, True])
+@pytest.mark.parametrize("landed", [True, False])
+@pytest.mark.parametrize("number", [1, 2, 3])
+def test_an_undo_of_an_unassigning_move_cut_off_at_any_write_is_run_again(
+    mover: Mover, number: int, landed: bool, left: bool
+) -> None:
+    source = mover.people_of_size(1)[0]
+    cover, other = mover.faces[source][:2]
+    move = left_holding(mover, source, [cover, other]) if left else mover.unassign(source, [cover, other])
+    killed(mover, lambda: mover.post_back(move), "face_move_undo", nth(changes, number), landed=landed)
+    again = mover.post_back(move)
+    assert again.status_code == 202, again.text
+    assert wait_done(mover.client, again.json()["run_id"])["outcome"] == "completed"
+    assert (mover.owner(cover), mover.owner(other)) == (source, source)
+    assert mover.library.people[source].feature_face_id == cover
+    assert mover.post_back(move).status_code == 409
+
+
+def test_an_undo_moves_the_faces_off_a_left_holding_person_first(mover: Mover) -> None:
+    source = mover.people_of_size(1)[0]
+    loose, held = mover.faces[source][1:3]
+    move = left_holding(mover, source, [loose, held])
+    mover.library.face_person[loose] = None
+    before = len(mover.face_writes())
+    undo = mover.back(move)
+    assert (undo["outcome"], undo["remaining"], undo["target_emptied"]) == ("completed", 0, True)
+    assert mover.face_writes()[before:] == [held, loose]
+    assert (mover.owner(loose), mover.owner(held)) == (source, source)
+
+
+@pytest.mark.parametrize("cover_back", [True, False])
+def test_a_face_recognition_put_back_on_the_source_is_settled(mover: Mover, cover_back: bool) -> None:
+    source = mover.people_of_size(1)[0]
+    cover, other = mover.faces[source][:2]
+    move = mover.unassign(source, [cover, other])
+    back = cover if cover_back else other
+    mover.library.face_person[back] = source
+    undo = mover.back(move)
+    assert (undo["outcome"], undo["remaining"], undo["returned_before"]) == ("completed", 0, [back])
+    assert reasons(undo["skipped"]) == {back: "already_restored"}
+    assert undo["cover"] == "restored"
+    assert mover.post_back(move).status_code == 409
+
+
+def test_a_face_recognition_put_on_another_person_keeps_the_undo_open(mover: Mover) -> None:
+    source, other = mover.people_of_size(2)
+    face, returned = mover.faces[source][1:3]
+    move = mover.unassign(source, [face, returned])
+    mover.library.face_person[face] = other
+    undo = mover.back(move)
+    assert (undo["outcome"], ids(undo["returned"]), undo["remaining"]) == ("partial", [returned], 1)
+    assert reasons(undo["skipped"]) == {face: "moved_since"}
+    mover.library.face_person[face] = None
+    assert ids(mover.back(move)["returned"]) == [face]
+
+
+def test_an_unassigned_face_the_store_does_not_hold_is_unverifiable(mover: Mover) -> None:
+    source = mover.people_of_size(1)[0]
+    face = mover.faces[source][1]
+    move = mover.unassign(source, [face])
+    del mover.library.face_person[face]
+    assert reasons(mover.back(move)["skipped"]) == {face: "unverifiable"}
+
+
+def test_a_newer_move_claims_an_unassigned_face(mover: Mover) -> None:
+    source, target, third = mover.people_of_size(3)
+    face = mover.faces[source][1]
+    older = mover.unassign(source, [face])
+    mover.library.face_person[face] = target
+    newer = mover.move(target, [face], third)
+    mover.library.face_person[face] = None
+    assert reasons(mover.back(older)["skipped"]) == {face: "moved_since"}
+    assert mover.owner(face) is None
+    mover.library.face_person[face] = third
+    assert mover.back(newer)["outcome"] == "completed"
+    mover.library.face_person[face] = None
+    assert ids(mover.back(older)["returned"]) == [face]
+
+
+def test_a_newer_merge_that_assigned_an_unassigned_face_claims_it(mover: Mover) -> None:
+    source, target = mover.people_of_size(2)
+    face = mover.faces[source][1]
+    move = mover.unassign(source, [face])
+    mover.anchor = target
+    merge = mover.run([], [face])
+    mover.library.face_person[face] = None
+    assert reasons(mover.back(move)["skipped"]) == {face: "moved_since"}
+    mover.library.face_person[face] = target
+    assert mover.undo(merge)["outcome"] == "completed"
+    assert ids(mover.back(move)["returned"]) == [face]
+
+
+def test_a_cut_off_unassign_cannot_take_back_what_the_undo_of_an_older_move_returned(mover: Mover) -> None:
+    source, target = mover.people_of_size(2)
+    face = mover.faces[source][1]
+    older = mover.move(source, [face], target)
+    newer = killed(
+        mover, lambda: mover.post_move(target, [face], unassign=True), "face_move", nth(changes, 2), landed=False
+    )
+    assert ids(mover.back(older)["returned"]) == [face]
+    mover.library.face_person[face] = None
+    assert reasons(mover.back(newer)["skipped"]) == {face: "moved_since"}
+    assert mover.owner(face) is None
+
+
+def test_an_unconfirmed_later_unassign_claims_the_face_it_released(mover: Mover) -> None:
+    source, other = mover.people_of_size(2)
+    face = mover.faces[source][1]
+    older = mover.unassign(source, [face])
+    mover.library.face_person[face] = other
+    newer = killed(
+        mover, lambda: mover.post_move(other, [face], unassign=True), "face_move", nth(changes, 2), landed=True
+    )
+    mover.delete_by_hand(mover.holding_people()[0])
+    assert reasons(mover.back(older)["skipped"]) == {face: "moved_since"}
+    assert ids(mover.back(newer)["returned"]) == [face]
+    assert mover.owner(face) == other
+
+
+def test_an_unconfirmed_unassign_holds_the_undo_of_an_older_unconfirmed_move_open(mover: Mover) -> None:
+    source, target = mover.people_of_size(2, 5)
+    face = mover.faces[source][1]
+    move = killed(mover, lambda: mover.post_move(source, [face], target), "face_move", nth(changes, 1), landed=True)
+    unassign = killed(
+        mover, lambda: mover.post_move(target, [face], unassign=True), "face_move", nth(changes, 2), landed=True
+    )
+    mover.delete_by_hand(mover.holding_people()[0])
+    assert mover.owner(face) is None
+
+    first = mover.back(move)
+    assert (first["outcome"], reasons(first["skipped"])) == ("partial", {face: "moved_since"})
+    mover.back(unassign)
+    assert mover.owner(face) == target
+    assert mover.back(move)["outcome"] == "completed"
+    assert mover.owner(face) == source
+
+
+def test_an_unconfirmed_later_unassign_claims_a_face_still_on_the_same_source(mover: Mover) -> None:
+    source = mover.people_of_size(1)[0]
+    face = mover.faces[source][1]
+    older = mover.unassign(source, [face])
+    mover.library.face_person[face] = source
+    killed(mover, lambda: mover.post_move(source, [face], unassign=True), "face_move", nth(changes, 2), landed=False)
+    assert reasons(mover.back(older)["skipped"]) == {face: "moved_since"}
+
+
+@pytest.mark.parametrize("loose", [False, True])
+def test_the_undo_of_a_merge_skips_a_face_unassigned_since(mover: Mover, loose: bool) -> None:
+    anchor, source = mover.people_of_size(2)
+    mover.anchor = anchor
+    face = mover.loose[0] if loose else mover.faces[source][1]
+    merge = mover.run([source], [face] if loose else [])
+    mover.unassign(anchor, [face])
+    document = mover.undo(merge)
+    assert reasons(document["skipped"])[face] == "moved_since"
+    assert mover.owner(face) is None
+
+
+def test_a_face_unassigned_since_is_no_proof_that_a_cut_off_release_landed_the_one_before(mover: Mover) -> None:
+    anchor = mover.people_of_size(1)[0]
+    mover.anchor = anchor
+    merge = mover.run([], mover.loose[:2])
+    cut = killed(mover, lambda: mover.post_undo(merge), "merge_undo", nth(changes, 2), landed=False)
+    first, second = ids(cut["in_flight"])
+    mover.unassign(anchor, [second])
+    document = mover.undo(merge)
+    assert first not in reasons(document["skipped"])
+    assert mover.owner(first) is None
+
+
+def test_an_unassign_undo_leaves_a_face_an_older_merge_undo_may_have_released(mover: Mover) -> None:
+    anchor = mover.people_of_size(1)[0]
+    mover.anchor = anchor
+    face = mover.loose[0]
+    merge = mover.run([], [face])
+    move = mover.unassign(anchor, [face])
+    mover.library.face_person[face] = anchor
+    killed(mover, lambda: mover.post_undo(merge), "merge_undo", nth(changes, 2), landed=True)
+    mover.delete_by_hand(mover.holding_people()[0])
+    assert reasons(mover.back(move)["skipped"]) == {face: "moved_since"}
+    assert mover.owner(face) is None
+
+
+@pytest.mark.parametrize(("method", "assembled"), [("POST", True), ("DELETE", False)])
+def test_an_unassign_that_failed_keeps_a_person_assembled_only_while_the_face_stays_on_it(
+    mover: Mover, method: str, assembled: bool
+) -> None:
+    source, target = mover.people_of_size(2)
+    face = mover.faces[source][1]
+    mover.move(source, [face], target)
+    mover.stub.person_fail_methods = {method}
+    mover.unassign(target, [face])
+    assert (mover.owner(face) == target) is assembled
+    faces = mover.workbench.export_view([], [face]).faces
+    assert (target in _assembled(mover.decisions(), faces)) is assembled
+
+
+@pytest.mark.parametrize("gone", [False, True])
+def test_a_face_unassigned_before_a_cut_off_release_is_still_its_proof(mover: Mover, gone: bool) -> None:
+    anchor = mover.people_of_size(1)[0]
+    mover.anchor = anchor
+    first, second = mover.loose[:2]
+    merge = mover.run([], [first, second])
+    mover.unassign(anchor, [second])
+    mover.library.face_person[second] = anchor
+    cut = killed(mover, lambda: mover.post_undo(merge), "merge_undo", nth(changes, 3), landed=True)
+    assert ids(cut["in_flight"]) == [first, second]
+    if gone:
+        mover.delete_by_hand(mover.holding_people()[0])
+    mover.library.face_person[first] = anchor
+    assert reasons(mover.undo(merge)["skipped"])[first] == "maybe_returned"
+    assert mover.owner(first) == anchor
+
+
+def test_an_unassign_undo_ends_where_an_older_merge_undo_was_to_release_a_face_on_the_source(mover: Mover) -> None:
+    anchor = mover.people_of_size(1)[0]
+    mover.anchor = anchor
+    face, other = mover.loose[:2]
+    merge = mover.run([], [face, other])
+    move = mover.unassign(anchor, [face])
+    mover.library.face_person[face] = anchor
+    cut = killed(mover, lambda: mover.post_undo(merge), "merge_undo", nth(changes, 3), landed=True)
+    assert ids(cut["in_flight"]) == [face, other]
+    mover.library.face_person[face] = anchor
+    assert (mover.back(move)["outcome"], mover.post_back(move).status_code) == ("completed", 409)
+
+
+def test_a_merge_undo_cut_off_before_a_release_and_the_unassign_undo_both_finish(mover: Mover) -> None:
+    anchor = mover.people_of_size(1)[0]
+    mover.anchor = anchor
+    face = mover.loose[0]
+    merge = mover.run([], [face])
+    move = mover.unassign(anchor, [face])
+    mover.library.face_person[face] = anchor
+    killed(mover, lambda: mover.post_undo(merge), "merge_undo", nth(changes, 2), landed=False)
+    mover.back(move)
+    mover.undo(merge)
+    assert (mover.post_back(move).status_code, mover.post_undo(merge).status_code) == (409, 409)
+
+
+def test_a_face_a_run_recorded_stays_proof_though_a_later_move_unassigned_it(mover: Mover) -> None:
+    anchor = mover.people_of_size(1)[0]
+    mover.anchor = anchor
+    first, second = mover.loose[:2]
+    merge = mover.run([], [first, second])
+    killed(mover, lambda: mover.post_undo(merge), "merge_undo", nth(changes, 3), landed=True)
+    mover.library.face_person[first] = anchor
+    mover.undo(merge)
+    mover.library.face_person[second] = anchor
+    mover.unassign(anchor, [second])
+    assert reasons(mover.undo(merge)["skipped"])[first] == "maybe_returned"
+    assert mover.owner(first) == anchor

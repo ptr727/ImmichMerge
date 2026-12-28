@@ -180,7 +180,7 @@ The key belongs to your account, and the tool reads and merges that account's pe
 | `asset.read` | Smart search on the Orientation tab |
 | `person.merge` | Merges people. Without it every merge is a dry run |
 | `face.update` | Puts a face on a person. Without it loose faces are view-only, and an undo and a face move are refused |
-| `person.create`, `person.update`, `person.delete` | Undo a merge, together with `face.update`. Undo recreates each deleted person, sets its fields, and deletes a temporary person that returns loose faces to unassigned. A key lacking any of the four is refused before anything changes. A face move to a new person needs `person.create` too, and its undo needs `person.update` only to put a cover photo back |
+| `person.create`, `person.update`, `person.delete` | Undo a merge, together with `face.update`. Undo recreates each deleted person, sets its fields, and deletes a temporary person that returns loose faces to unassigned. A key lacking any of the four is refused before anything changes. A face move to a new person needs `person.create` too, and one that returns faces to unassigned needs `person.create` and `person.delete`. Undoing a face move needs `person.update` only to put a cover photo back |
 | `asset.edit.get`, `asset.edit.create`, `asset.edit.delete` | Read, add, and remove the rotate edit of the Orientation tab. Without all three every fix and undo is a dry run |
 | `job.create` | Asks Immich to detect faces again on a photo the tool fixed. Without it that request is off |
 | `userPreference.read`, `userPreference.update` | Show and change your People preferences on the Settings page |
@@ -380,8 +380,11 @@ In the workbench, **This person's faces** lists the open person's own faces, the
 The order **Closer to someone else** lists first the faces that are nearer to another named person.
 Select the faces that are right and press `C`, **This is them**, to hide them from the list, which writes nothing to Immich.
 Select the faces that are wrong and press `M`, **Move to...**, then choose a suggested person, search for one, or create a new one.
+Choose **No person** for a face of a stranger, or for something that is no face, which returns it to unassigned.
+Immich's face recognition can put such a face on a person again, the same one included, the next time it runs.
 With dry run on, the move is only simulated.
 A live move needs `face.update`, and `person.create` for a new person.
+A live move to no person needs `face.update`, `person.create`, and `person.delete`.
 Its report offers the undo, and so does Recent merges and moves on the Status page later.
 
 ## The Orientation Tab
@@ -1174,8 +1177,8 @@ Its `LICENSE` and `NOTICE` files sit beside it in `/app/models/rightwayup/`.
 [automatic-scans]: #automatic-scans
 [decision-record]: #the-decision-record
 [go-live]: #go-live
-[sign-in]: #sign-in
 [setup]: #setup
+[sign-in]: #sign-in
 [upgrading]: #upgrading-from-immichpeoplemerge
 [upgrading-steps]: #upgrading
 
