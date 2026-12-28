@@ -432,6 +432,39 @@ SECOND_ITEM = ("face", "second")
 
 
 @pytest.mark.parametrize(
+    ("after", "assembled"),
+    [
+        (["unassign"], False),
+        (["unassign", "undo"], True),
+        (["unassign", "move"], True),
+        (["dry_unassign"], True),
+    ],
+)
+def test_an_unassign_drops_what_earlier_moves_said_of_a_face(
+    library: Library, after: list[str], assembled: bool
+) -> None:
+    source, target = library.unnamed[:2]
+    face = library.faces_of[target][0]
+    pair = state.pair_detail(source, "face", face)
+    records = [Decision("person", "move", {**pair, "target_id": None}, mode="live", run_id=1)]
+    for number, step in enumerate(after, 2):
+        if step == "undo":
+            detail = {"anchor_id": source, "move_id": number - 1}
+            records.append(Decision("person", "undo_move", detail, mode="live", run_id=number))
+        elif step == "move":
+            records.append(Decision("person", "move", {**pair, "target_id": None}, mode="live", run_id=number))
+        else:
+            mode = "dry_run" if step == "dry_unassign" else "live"
+            records.append(Decision("person", "unassign", pair, mode=mode, run_id=number))
+    with closing(state.open_state(library.user.config_dir)) as conn, conn:
+        state.record_decisions(conn, library.user.owner_id, records)
+
+    found = by_id(library.export()["people"], "person_id")
+
+    assert found[target]["assembled"] is assembled
+
+
+@pytest.mark.parametrize(
     ("not_landed", "assembled"),
     [
         ([], True),

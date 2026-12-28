@@ -249,7 +249,7 @@ def test_every_supported_route_answers_and_fits_its_model(
     ok(client, "GET", "/api/merges")
 
     moved = ok(client, "GET", f"/api/people/{anchor}/faces")["faces"][0]["id"]
-    for target in ({"target_id": others[1]}, {"new_person": {"name": "Someone Else"}}):
+    for target in ({"target_id": others[1]}, {"new_person": {"name": "Someone Else"}}, {"unassign": True}):
         move = ok(client, "POST", "/api/face-moves", json={"person_id": anchor, "face_ids": [moved], **target})
         finish(client, move)
         finish(client, ok(client, "POST", f"/api/face-moves/{move['run_id']}/undo", json={}))
