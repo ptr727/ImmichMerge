@@ -460,7 +460,8 @@ Work that started with an empty owner follows its rows to the user when they are
 #### Stored Pairs
 
 A dismissal is a pair of Immich ids, kept as they were when the user dismissed the card.
-A live face move that unassigns faces stores one for each face it sends too, under the person the face leaves (Moving Faces below).
+A live face move that unassigns faces stores one too, for each face it is to send.
+It stores it under the person the face leaves (Moving Faces below).
 `candidate_kind` is `person` or `face`, and the owner, anchor, kind, and candidate are unique together.
 A merge deletes its source people, and an undo recreates each deleted one with a new id.
 Neither changes a stored pair.
@@ -1530,10 +1531,13 @@ Both are needed, since a user may give that name to a person of theirs, and may 
 The "Move to..." search leaves it out, it is never the other person of Outlier Faces, and a move to it is refused.
 The people browser lists it like any other, so it can be found and deleted.
 
-A live run dismisses each face it sends for the person the face leaves.
+A live run dismisses each face it is to send for the person the face leaves.
 So the face is not offered back there as a candidate.
 It stores those in the transaction that adds its journal row, before any face lands, since starting the move is the answer.
+So a face that a stopped or halted run never sent has one too.
 A run that is cut off needs no further step, and a dismissal of a face still on the person hides nothing.
+A move that moved nothing cannot be undone.
+Its dismissals stay until the user restores them, or a later move of the same face takes them over.
 A pair that the user stored is left as it is.
 A pair that an earlier move stored takes this run's id, so the newest move owns it.
 The user dismissing the pair again makes it their own, which no undo deletes.
@@ -1628,7 +1632,8 @@ That of an undo holds `move_id`, `unassign`, `person_id`, `target_id`, `totals`,
   It can list it as a candidate, and name it as also close to.
 - A face returned to unassigned is hidden from the candidates of the person it left, where Restore shows it.
   Recognition can still put it back on that person.
-  A replay of the export into another library does not repeat this yet ([#571][issue-571]).
+  The export carries the dismissal, and a replay asks for it where the face is loose in the other library.
+  A replay does not take the face off the person there ([#571][issue-571]).
 - A newer merge onto the move's target can land nothing and still keep its claim on a face it lists.
   That happens where its write got a 5xx answer or a transport error, and also where it was cut off before its write.
   It keeps the claim also after an undo of that merge that wrote nothing, whether that undo ended `completed` or `partial`.

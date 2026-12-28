@@ -1239,7 +1239,7 @@ def test_the_undo_of_a_move_keeps_a_dismissal_the_user_stored_before(mover: Move
     assert dismissed(mover, source) == [mine]
 
 
-def test_the_undo_after_the_user_restored_a_moves_dismissal_changes_nothing(mover: Mover) -> None:
+def test_the_undo_does_not_store_again_a_dismissal_the_user_restored(mover: Mover) -> None:
     source = mover.people_of_size(1)[0]
     face = mover.faces[source][0]
     move = mover.unassign(source, [face])
@@ -1312,7 +1312,7 @@ def test_a_leftover_holding_person_is_neither_found_nor_suggested_nor_a_target(m
     writes = len(mover.writes_of("PUT", "POST", "PATCH", "DELETE"))
     response = mover.post_move(other, mover.faces[other][:1], holding)
     assert response.status_code == 422
-    assert "holding person" in response.json()["detail"]
+    assert "temporary" in response.json()["detail"]
     assert len(mover.client.get("/api/merges", params={"kind": "face_move"}).json()) == journaled
     assert len(mover.writes_of("PUT", "POST", "PATCH", "DELETE")) == writes
 
@@ -1321,6 +1321,19 @@ def test_a_leftover_holding_person_is_neither_found_nor_suggested_nor_a_target(m
     assert holding in others(mover, source)
     assert mover.client.get("/api/people", params={"holding": False}).json()["total"] == everyone
     assert mover.move(other, mover.faces[other][:1], holding)["outcome"] == "completed"
+
+
+def test_a_holding_person_a_merge_undo_left_is_neither_found_nor_a_target(mover: Mover) -> None:
+    merge = mover.run([], mover.loose[:2])
+    mover.stub.person_fail_methods = {"DELETE"}
+    holding = mover.undo(merge)["holding"]["id"]
+    mover.stub.person_fail_methods = set()
+    assert found(mover) == (1, [holding])
+    assert found(mover, holding=False) == (0, [])
+    source = mover.people_of_size(1)[0]
+    response = mover.post_move(source, mover.faces[source][:1], holding)
+    assert response.status_code == 422
+    assert "temporary" in response.json()["detail"]
 
 
 def test_a_person_that_only_has_the_holding_name_is_still_offered(mover: Mover) -> None:

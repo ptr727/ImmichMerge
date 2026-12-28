@@ -784,8 +784,8 @@ class MoveManager:
         if target_id is not None and leftover_holding([view.people[target_id]], holdings):
             raise RunRefused(
                 422,
-                "This is a holding person that an earlier run left behind, so no face can be moved to it. "
-                "Undoing the move that made it, or deleting it in Immich, releases its faces",
+                "This person is a temporary one that an earlier run left behind, so no face can be moved to it. "
+                "Deleting it in Immich leaves its faces on no person",
             )
         source = view.people[source_id]
         eligible: list[str] = []

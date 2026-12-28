@@ -116,7 +116,7 @@ class Ranking:
 
 
 class OutlierEngine:
-    """Ranks the faces of a person and caches each ranking per (person, assignment generation)."""
+    """Ranks the faces of a person and caches each ranking per (person, assignment generation, left-out person rows)."""
 
     def __init__(
         self,
