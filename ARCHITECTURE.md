@@ -690,6 +690,8 @@ It is true too where a face that a live move sent is on the person now, unless a
 A face that is still on the person the move took it from does not count.
 A live `unassign` of a face, unless an undo of it started, drops what earlier `move` records said of that face.
 Whoever holds the face then got it from Immich's recognition or by hand, and a later `move` counts again.
+The earlier records keep their word only where the unassign's `ended` record lists the face in `not_landed`.
+The face must also still be on the person the unassign names as `anchor_id`, so one left on a holding person counts for none.
 An answer or a `person` record can name a face on a person nothing else names.
 That person is listed too, with all its faces.
 So every `person_id` in `faces` is in `people`.

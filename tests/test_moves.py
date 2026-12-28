@@ -17,6 +17,7 @@ from test_merge import wait_done
 from test_undo import UNDO_KEYS, Match, Undoer, nth
 
 from immich_merge import state
+from immich_merge.export import _assembled  # pyright: ignore[reportPrivateUsage]
 from immich_merge.immich_client import ImmichClient, ImmichError
 from immich_merge.moves import MoveRun
 from immich_merge.undo import HOLDING_NAME
@@ -1455,3 +1456,42 @@ def test_the_undo_of_a_merge_skips_a_face_unassigned_since(mover: Mover, loose: 
     document = mover.undo(merge)
     assert reasons(document["skipped"])[face] == "moved_since"
     assert mover.owner(face) is None
+
+
+def test_a_face_unassigned_since_is_no_proof_that_a_cut_off_release_landed_the_one_before(mover: Mover) -> None:
+    anchor = mover.people_of_size(1)[0]
+    mover.anchor = anchor
+    merge = mover.run([], mover.loose[:2])
+    cut = killed(mover, lambda: mover.post_undo(merge), "merge_undo", nth(changes, 2), landed=False)
+    first, second = ids(cut["in_flight"])
+    mover.unassign(anchor, [second])
+    document = mover.undo(merge)
+    assert first not in reasons(document["skipped"])
+    assert mover.owner(first) is None
+
+
+def test_an_unassign_undo_leaves_a_face_an_older_merge_undo_may_have_released(mover: Mover) -> None:
+    anchor = mover.people_of_size(1)[0]
+    mover.anchor = anchor
+    face = mover.loose[0]
+    merge = mover.run([], [face])
+    move = mover.unassign(anchor, [face])
+    mover.library.face_person[face] = anchor
+    killed(mover, lambda: mover.post_undo(merge), "merge_undo", nth(changes, 2), landed=True)
+    mover.delete_by_hand(mover.holding_people()[0])
+    assert reasons(mover.back(move)["skipped"]) == {face: "moved_since"}
+    assert mover.owner(face) is None
+
+
+@pytest.mark.parametrize(("method", "assembled"), [("POST", True), ("DELETE", False)])
+def test_an_unassign_that_failed_keeps_a_person_assembled_only_while_the_face_stays_on_it(
+    mover: Mover, method: str, assembled: bool
+) -> None:
+    source, target = mover.people_of_size(2)
+    face = mover.faces[source][1]
+    mover.move(source, [face], target)
+    mover.stub.person_fail_methods = {method}
+    mover.unassign(target, [face])
+    assert (mover.owner(face) == target) is assembled
+    faces = mover.workbench.export_view([], [face]).faces
+    assert (target in _assembled(mover.decisions(), faces)) is assembled

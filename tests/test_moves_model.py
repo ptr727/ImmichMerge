@@ -595,6 +595,19 @@ class Faulted:
             for run in reversed(self.runs):
                 self.undo(run, False)
 
+    def cut_release(self) -> None:
+        """Merge loose faces, break the undo, unassign some of those still on the anchor, and run the undo again."""
+        anchor = self.random.choice(self.people())
+        self.mover.anchor = anchor
+        self.launch("merge", anchor, lambda: self.mover.start([], self.loose), False)
+        merge = self.runs[-1]
+        self.undo(merge, True)
+        left = [face for face in self.loose if self.mover.library.face_person[face] == anchor]
+        if left:
+            chosen = self.random.sample(left, self.random.randint(1, len(left)))
+            self.launch("unassign", anchor, lambda: self.mover.post_move(anchor, chosen, unassign=True), False)
+        self.undo(merge, False)
+
     def newest_first(self, broken: bool) -> None:
         """Run merges and moves, undo them all newest first until none answers, and compare with the start."""
         for _ in range(self.random.randint(2, 6)):
@@ -665,3 +678,8 @@ def test_undoing_everything_newest_first_puts_it_all_back(
 ) -> None:
     small_groups(monkeypatch.setattr, seed)
     Faulted(Mover(tmp_path, corpus), seed, Counter()).newest_first(broken)
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_no_cut_off_release_leaves_a_loose_face_on_the_anchor(tmp_path: Path, corpus: Corpus, seed: int) -> None:
+    Faulted(Mover(tmp_path, corpus), seed, Counter()).cut_release()

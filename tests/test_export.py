@@ -465,6 +465,33 @@ def test_an_unassign_drops_what_earlier_moves_said_of_a_face(
 
 
 @pytest.mark.parametrize(
+    ("on_anchor", "listed", "assembled"),
+    [(True, True, True), (True, False, False), (False, True, False)],
+    ids=["did_not_land", "landed", "left_the_anchor"],
+)
+def test_an_unassign_keeps_the_word_of_earlier_moves_only_where_the_face_stayed(
+    library: Library, on_anchor: bool, listed: bool, assembled: bool
+) -> None:
+    source, target, other = library.unnamed[:3]
+    face = library.faces_of[target][0]
+    moved = {**state.pair_detail(source, "face", face), "target_id": None}
+    unassigned = state.pair_detail(target if on_anchor else other, "face", face)
+    missed = [{"id": face, "kind": "face", "why": "not_attempted", "reason": "stopped"}] if listed else []
+    ended = {"run_kind": "face_move", "outcome": "stopped", "not_landed": missed}
+    records = [
+        Decision("person", "move", moved, mode="live", run_id=1),
+        Decision("person", "unassign", unassigned, mode="live", run_id=2),
+        Decision("person", "ended", ended, mode="live", run_id=2),
+    ]
+    with closing(state.open_state(library.user.config_dir)) as conn, conn:
+        state.record_decisions(conn, library.user.owner_id, records)
+
+    found = by_id(library.export()["people"], "person_id")
+
+    assert found[target]["assembled"] is assembled
+
+
+@pytest.mark.parametrize(
     ("not_landed", "assembled"),
     [
         ([], True),
