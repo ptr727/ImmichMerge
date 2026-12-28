@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterator, MutableMapping
 from contextlib import AbstractContextManager
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import psycopg
@@ -63,6 +64,8 @@ from immich_merge.orientation_api import ClientHeader, build_router
 from immich_merge.outliers import Order
 from immich_merge.postgres_source import PostgresSource
 from immich_merge.replay import ReplayRefused
+from immich_merge.rotation_model import RotationModel
+from immich_merge.rotation_scan import RotationJudge
 from immich_merge.sign_in import SignIn, SignInGate
 from immich_merge.state import (
     UserState,
@@ -120,6 +123,7 @@ class Dependencies:
     the key is not set. `clip_reads` is the CLIP scan's, under the same rule.
     `duplicate_reads` is the duplicate search's embeddings, `clip_reads` where it is None.
     `machine_learning` finds and binds the machine-learning service, which production reads from the admin config.
+    `load_rotation_model` loads the model file the rotation scan judges with.
     `key_owner` owns the rows of `state.db`, and the database reads resolve their owner through it.
     `clock` counts the seconds a sign-in and an accepted key last.
     """
@@ -134,6 +138,7 @@ class Dependencies:
     clip_reads: ClipReads | None = None
     duplicate_reads: ClipReads | None = None
     machine_learning: MachineLearningConnect | None = None
+    load_rotation_model: Callable[[Path], RotationJudge] = RotationModel
     key_owner: KeyOwner = field(default_factory=KeyOwner)
     clock: Callable[[], float] = time.monotonic
 
@@ -663,6 +668,7 @@ def create_app(deps: Dependencies) -> FastAPI:
         admin_config=admin_config,
         queue_status=queue_status,
         unconfigured_reason=_unconfigured_reason(deps.env),
+        load_rotation_model=deps.load_rotation_model,
     )
     app.state.user = context
     app.router.lifespan_context = lambda _app: context

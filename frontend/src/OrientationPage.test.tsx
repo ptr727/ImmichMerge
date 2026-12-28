@@ -3,7 +3,7 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SUSPECT_QUERY, type ReviewEntry } from "./SuspectCard";
 import OrientationPage, { suspectAt, useOrientationSession, useSuspects } from "./OrientationPage";
-import { TurnsServer, sizedObserver } from "./testStubs";
+import { ROTATION_IDLE, TurnsServer, sizedObserver } from "./testStubs";
 import type { ActiveRun, OrientationRun, Suspect, SuspectSource, SuspectStatus } from "./types";
 
 function suspect(n: number, patch: Partial<Suspect> = {}): Suspect {
@@ -89,6 +89,7 @@ function serve(queue: Suspect[]): Server {
       if (parsed.pathname === "/api/orientation/clip") {
         return answer(server.clip);
       }
+      if (parsed.pathname === "/api/orientation/rotation") return answer(ROTATION_IDLE);
       if (parsed.pathname === "/api/orientation/schedule") return answer(server.schedule);
       server.gets.push(parsed);
       if (server.gate !== null) {
@@ -110,7 +111,7 @@ function serve(queue: Suspect[]): Server {
     return answer({
       total: chosen.length,
       counts: {
-        source: count<SuspectSource>(["duplicates", "clip", "import", "search", "flag"], (item) => item.source),
+        source: count<SuspectSource>(["duplicates", "clip", "rotation", "import", "search", "flag"], (item) => item.source),
         status: count<SuspectStatus>(["pending", "dismissed", "fixed", "partner fixed"], (item) => item.status),
       },
       suspects: chosen.slice(offset, offset + limit),

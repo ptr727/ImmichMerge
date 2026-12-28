@@ -97,7 +97,7 @@ def build_router() -> APIRouter:
     """The suspect routes over the request's user's queue, which raises an HTTP error while unconfigured.
 
     The schedule routes answer while unconfigured, where a tick records itself as skipped.
-    The CLIP routes answer 503 while unconfigured, as every route but the schedule's does.
+    The CLIP and rotation routes answer 503 while unconfigured, as every route but the schedule's does.
     """
     router = APIRouter(prefix="/api/orientation")
 
@@ -140,6 +140,18 @@ def build_router() -> APIRouter:
     @router.post("/clip/stop", **answers(models.ClipAnswer, 409, 422, 503))
     def stop_clip(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         return run(user, lambda _queue: user.clip.stop())
+
+    @router.post("/rotation", status_code=202, **answers(models.RotationAnswer, 409, 422, 503))
+    def start_rotation(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        return run(user, lambda _queue: user.rotation.start())
+
+    @router.get("/rotation", **answers(models.RotationAnswer, 503))
+    def get_rotation(user: CurrentUser) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        return run(user, lambda _queue: user.rotation.document())
+
+    @router.post("/rotation/stop", **answers(models.RotationAnswer, 409, 422, 503))
+    def stop_rotation(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        return run(user, lambda _queue: user.rotation.stop())
 
     @router.post("/search", **answers(models.SearchAnswer, 422, 502, 503))
     def search(user: CurrentUser, body: SearchBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]

@@ -4,6 +4,7 @@ The stored answers are read before the decision record, and each is written with
 """
 
 import json
+from dataclasses import asdict
 from typing import Any
 
 from immich_merge import get_version
@@ -11,13 +12,17 @@ from immich_merge.media import plan_crop
 from immich_merge.orientation import SuspectReads
 from immich_merge.state import (
     MERGE_KIND,
+    Opinion,
+    RotationMark,
     UserState,
     accepted_turns,
     all_confirmations,
     all_dismissals,
+    all_opinions,
     duplicate_answers,
     list_decisions,
     now,
+    rotation_mark,
     suspects,
 )
 from immich_merge.workbench import ExportFace, Workbench
@@ -32,9 +37,12 @@ def export_json(user: UserState, workbench: Workbench, reads: SuspectReads) -> s
     """
     dismissals = all_dismissals(user)
     confirmations = all_confirmations(user)
-    dismissed = [row.asset_id for row in suspects(user) if row.status == "dismissed"]
+    queue = suspects(user)
+    dismissed = [row.asset_id for row in queue if row.status == "dismissed"]
     accepted = accepted_turns(user)
     duplicates = duplicate_answers(user)
+    mark = rotation_mark(user)
+    opinions = all_opinions(user)
     decisions, _ = list_decisions(user, 0, -1)
 
     person_ids: set[str] = set()
@@ -74,6 +82,8 @@ def export_json(user: UserState, workbench: Workbench, reads: SuspectReads) -> s
     with reads.open() as session:
         photos = session.photos(ordered)
         edits = session.edits(ordered)
+    scorable = {row.asset_id for row in queue}
+    scorable.update(record["detail"]["asset_id"] for record in decisions if record["kind"] == "turn")
 
     dismissed_turns: list[dict[str, Any]] = []
     for asset_id in dismissed:
@@ -127,9 +137,36 @@ def export_json(user: UserState, workbench: Workbench, reads: SuspectReads) -> s
         "duplicates": [
             {"first": each.pair.first, "second": each.pair.second, "answer": each.answer} for each in duplicates
         ],
+        "opinions": [
+            {
+                "asset_id": asset_id,
+                "turn": opinion.turn,
+                "confidence": opinion.confidence,
+                "edits_fingerprint": opinion.edits_fingerprint,
+                "detector": opinion.detail,
+            }
+            for asset_id, held in opinions.items()
+            if asset_id in scorable and asset_id in asset_ids
+            for opinion in held
+        ],
+        "rotation_mark": None if mark is None else _rotation_mark(mark, opinions),
         "decisions": decisions,
     }
     return json.dumps(document, default=_face_json, separators=(",", ":"))
+
+
+def _rotation_mark(mark: RotationMark, opinions: dict[str, list[Opinion]]) -> dict[str, Any]:
+    """The mark, with the count of photos judged at or below it and of those above the threshold."""
+    judged = [
+        opinion
+        for held in opinions.values()
+        for opinion in held
+        if opinion.detector == "rotation"
+        and opinion.detail.get("revision") == mark.revision
+        and opinion.detail["position"] <= mark.position
+    ]
+    above = sum(bool(opinion.detail["above_threshold"]) for opinion in judged)
+    return {**asdict(mark), "judged": len(judged), "above_threshold": above}
 
 
 def _assembled(decisions: list[dict[str, Any]], faces: list[ExportFace]) -> set[str]:

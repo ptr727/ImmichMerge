@@ -625,6 +625,24 @@ def test_the_reverse_person_pair_lookup_reads_the_dismissals_through_an_index(
     assert any("dismissals_candidate" in step for step in plan), plan
 
 
+def test_the_opinions_of_named_photos_are_found_by_the_primary_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run: list[str] = []
+
+    def traced(config_dir: Path) -> sqlite3.Connection:
+        conn = open_state(config_dir)
+        conn.set_trace_callback(run.append)
+        return conn
+
+    monkeypatch.setattr(state, "open_state", traced)
+    state.turn_opinions(user_state(tmp_path), [ASSET_A])
+    (statement,) = [each for each in run if "FROM turn_opinions" in each]
+    with closing(open_state(tmp_path)) as conn:
+        plan = [str(row[3]) for row in conn.execute(f"EXPLAIN QUERY PLAN {statement}")]
+    assert any("sqlite_autoindex_turn_opinions_1 (owner_id=? AND asset_id=?)" in step for step in plan), plan
+
+
 def test_landed_changes_are_those_that_may_have_reached_immich_newest_first(tmp_path: Path) -> None:
     first = journal_change(tmp_path, ASSET_A, "verified")
     journal_change(tmp_path, ASSET_A, "refused")

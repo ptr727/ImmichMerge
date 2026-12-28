@@ -3,6 +3,7 @@
 import io
 import json
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 import cv2
@@ -44,7 +45,7 @@ class StubNetwork:
 
 
 @pytest.fixture
-def load(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+def load(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[[object], rm.RotationModel]:
     path = tmp_path / "model.onnx"
     path.write_bytes(b"stub")
 
@@ -59,20 +60,24 @@ def load(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     ("degree", "turn"),
     [(0, 0), (44, 0), (45, 270), (90, 270), (180, 180), (270, 90), (314, 90), (315, 0), (359, 0)],
 )
-def test_the_turn_needed_undoes_the_turn_the_model_names(load, degree: int, turn: int) -> None:
+def test_the_turn_needed_undoes_the_turn_the_model_names(
+    load: Callable[[object], rm.RotationModel], degree: int, turn: int
+) -> None:
     network = StubNetwork(degrees(**{f"d{degree}": 1.0}))
     assert load(network).judge(jpeg()).turn == turn
     assert network.batches[0].shape == (1, 3, 224, 224)
 
 
-def test_the_confidence_is_the_turn_less_upright(load) -> None:
+def test_the_confidence_is_the_turn_less_upright(load: Callable[[object], rm.RotationModel]) -> None:
     judgment = load(StubNetwork(degrees(d0=0.2, d270=0.7, d180=0.1))).judge(jpeg())
     assert judgment.turn == 90
     assert judgment.confidence == pytest.approx(0.5)
 
 
 @pytest.mark.parametrize("output", [degrees(d0=1.0), degrees(d0=0.5, d90=0.5)])
-def test_a_turn_of_zero_has_no_confidence_and_is_no_proposal(load, output: np.ndarray) -> None:
+def test_a_turn_of_zero_has_no_confidence_and_is_no_proposal(
+    load: Callable[[object], rm.RotationModel], output: np.ndarray
+) -> None:
     judgment = load(StubNetwork(output)).judge(jpeg())
     assert judgment == rm.Judgment(0, None)
     assert not rm.is_proposal(judgment)
@@ -92,7 +97,7 @@ def test_the_picture_is_letterboxed_and_normalized() -> None:
     assert batch[0, :, 56, 0] == pytest.approx((1 - mean) / std, abs=1e-5)
 
 
-def test_an_exif_orientation_is_not_applied(load) -> None:
+def test_an_exif_orientation_is_not_applied(load: Callable[[object], rm.RotationModel]) -> None:
     network = StubNetwork(degrees(d0=1.0))
     model = load(network)
     model.judge(jpeg(color=(255, 255, 255)))
@@ -100,7 +105,7 @@ def test_an_exif_orientation_is_not_applied(load) -> None:
     assert np.array_equal(network.batches[0], network.batches[1])
 
 
-def test_bytes_that_are_no_picture_raise_the_shared_decode_error(load) -> None:
+def test_bytes_that_are_no_picture_raise_the_shared_decode_error(load: Callable[[object], rm.RotationModel]) -> None:
     with pytest.raises(ImageDecodeError):
         load(StubNetwork(degrees(d0=1.0))).judge(b"not a picture")
 
@@ -115,7 +120,9 @@ def test_bytes_that_are_no_picture_raise_the_shared_decode_error(load) -> None:
         degrees(d0=1.5, d90=-0.5),
     ],
 )
-def test_an_answer_that_is_not_360_probabilities_raises(load, output: np.ndarray) -> None:
+def test_an_answer_that_is_not_360_probabilities_raises(
+    load: Callable[[object], rm.RotationModel], output: np.ndarray
+) -> None:
     with pytest.raises(rm.RotationModelError, match="360 numbers"):
         load(StubNetwork(output)).judge(jpeg())
 
@@ -125,7 +132,7 @@ def test_an_answer_off_by_rounding_is_scaled(total: float) -> None:
     assert rm.applied_probabilities(degrees(d90=total)).sum() == pytest.approx(1)
 
 
-def test_a_network_that_fails_on_a_picture_raises(load) -> None:
+def test_a_network_that_fails_on_a_picture_raises(load: Callable[[object], rm.RotationModel]) -> None:
     class Failing(StubNetwork):
         def forward(self) -> np.ndarray:
             raise cv2.error("boom")
@@ -143,7 +150,7 @@ def test_a_model_file_that_cannot_be_loaded_says_what_to_set(tmp_path: Path, con
         rm.RotationModel(path)
 
 
-def test_the_network_answers_one_caller_at_a_time(load) -> None:
+def test_the_network_answers_one_caller_at_a_time(load: Callable[[object], rm.RotationModel]) -> None:
     entered, release, second_in = threading.Event(), threading.Event(), threading.Event()
 
     class Slow(StubNetwork):

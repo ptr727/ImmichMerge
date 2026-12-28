@@ -19,6 +19,9 @@ from test_orientation_api import A, B, make_client, make_stub
 from test_orientation_clip_api import ADMIN, HeldMachineLearning
 from test_orientation_clip_api import make_client as make_clip_client
 from test_orientation_clip_api import make_stub as make_clip_stub
+from test_orientation_rotation_api import HeldModel
+from test_orientation_rotation_api import make_client as make_rotation_client
+from test_orientation_rotation_api import make_stub as make_rotation_stub
 
 from immich_merge.api_models import API_VERSION, Cleared, answers
 from immich_merge.fingerprint import edits_fingerprint
@@ -285,6 +288,13 @@ def test_every_supported_route_answers_and_fits_its_model(
     service.release.set()
     wait_for(lambda: ok(scans, "GET", "/api/orientation/clip")["state"] != "running")
     ok(scans, "POST", "/api/orientation/schedule/run", json={})
+
+    model = HeldModel()
+    rotations = make_rotation_client(tmp_path / "rotation", make_rotation_stub(), model)
+    ok(rotations, "POST", "/api/orientation/rotation", json={})
+    ok(rotations, "POST", "/api/orientation/rotation/stop", json={})
+    model.release.set()
+    wait_for(lambda: ok(rotations, "GET", "/api/orientation/rotation")["state"] != "running")
 
     missed = operations(json.loads(OPENAPI_FILE.read_text())) - answer_check.answered
     assert sorted(missed) == [], "Add a request to this test for each supported route it does not call yet."

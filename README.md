@@ -134,8 +134,8 @@ It never writes to the database.
   On another version you can browse and dry-run.
   A live merge, orientation change, face detection request, or settings change is refused until you set `IMMICHMERGE_ALLOW_UNTESTED_VERSION=true`.
 - Docker with Compose, on the host that runs Immich's own compose project.
-- Room for the image download, about 153 to 159 MB on amd64.
-  The OpenCV library is 55 to 61 MB of that, and adds 34 to 38 MB on arm64.
+- Room for the image download, about 168 MB on amd64 and 144 MB on arm64.
+  The OpenCV library is 55 to 61 MB of it on amd64, and 34 to 38 MB on arm64.
   The rotation model file is 19 MB of it, compressed.
 - An Immich API key, and access to Immich's Postgres to create a read-only role.
 
@@ -458,6 +458,18 @@ Scan now runs one at once, also while the schedule is off.
   It also shows Immich's remedy, which is running smart search again on all assets.
   It keeps showing them until the app restarts or a new scan starts.
   A scan that fails on a model mismatch shows that remedy in its error too.
+- **Rotation model.**
+  On trial as a second detector, to be compared with the CLIP one.
+  A ready-made model in the image looks at each photo's unedited thumbnail, without the admin key, smart search, or machine learning.
+  Start rotation scan and Stop rotation scan run it by hand, and no automatic scan runs it.
+  It looks first at the photos already queued, then at the rest of your photos in a fixed random order.
+  A turn it is confident of joins the queue, unless the photo is edited, fixed, or dismissed.
+  Where it disagrees with a card's proposed turn, the card marks its turn as "Model says".
+  It pauses while 300 of its proposals wait for an answer.
+  Start the rotation scan, run the CLIP scan when it pauses or ends, and only then answer, so that both opinions are stored.
+  Accepting a turn counts as an answer, so start the rotation scan again once you have answered some.
+  On an arm64 processor it takes about 112 ms to decode and judge a photo on one thread.
+  That is about 3.1 hours for 100,000 photos, not counting the time to read them.
 - **Imported proposals.**
   Proposals imported by an earlier version stay in the grid under the Imported filter.
   Like the rows of every other source, they leave the default Pending view once you apply or dismiss them.
@@ -474,7 +486,8 @@ Keeping a photo as is, or dismissing it as **Can't tell**, hides its suspect, an
 
 Pick the upright option on a card with the keys 2, 3, and 4 for a turn of 90, 180, and 270 degrees.
 Key 1 picks the current picture.
-A second mark, "CLIP says", shows where the CLIP detector would turn the photo another way than the proposed turn.
+A second mark, "CLIP says" or "Model says", shows another turn than the proposed one.
+It is the turn that the CLIP detector or the rotation model would make.
 Accept then acts on the pick.
 With the current picture picked, Keep as is dismisses the suspect at once, and D does the same.
 Both say that the photo is already the right way up, and [The Decision Record][decision-record] keeps that answer.
