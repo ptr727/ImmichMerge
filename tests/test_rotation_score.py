@@ -263,7 +263,8 @@ def test_the_totals_are_printed_with_no_id(
     assert "    with a truth: 8\n    no answer: 8\n" in printed
     assert "share of its proposals that are right: 3 of 8 (37.5%)" in printed
     assert "  photos judged: 24\n  photos above the threshold: 20\n" in printed
-    assert "Photos above the threshold with no answer: 8.\nCLIP proposals with no answer: 1.\n" in printed
+    assert "Photos above the threshold with no answer given one by one: 10.\n" in printed
+    assert "CLIP proposals with no answer given one by one: 1.\n" in printed
     assert "  CLIP's proposals in the sample: 6\n    with a truth: 5\n    no answer: 1\n" in printed
     assert "these totals are not final" in printed
     assert not any(name in printed for name in mixed() if "-" in name)
@@ -285,7 +286,18 @@ def test_a_clip_proposal_with_no_answer_keeps_the_totals_from_being_final(
     export = document({"one": ([], [model(0, above=False), clip(90)])})
     assert run(script, tmp_path, export) == 0
     printed = capsys.readouterr().out
-    assert "CLIP proposals with no answer: 1.\n" in printed
+    assert "CLIP proposals with no answer given one by one: 1.\n" in printed
+    assert "not final" in printed
+
+
+def test_an_unapplied_bulk_accept_alone_keeps_the_totals_from_being_final(
+    script: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    export = document({"one": ([accept(90, bulk=True)], [model(90), clip(90)])})
+    assert run(script, tmp_path, export) == 0
+    printed = capsys.readouterr().out
+    assert "Photos above the threshold with no answer given one by one: 1.\n" in printed
+    assert "CLIP proposals with no answer given one by one: 1.\n" in printed
     assert "not final" in printed
 
 

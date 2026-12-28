@@ -1122,7 +1122,7 @@ class ExportRotationMark(TypedDict):
 
 
 class ExportOpinion(TypedDict):
-    """What one picture detector last said of a photo the export names. `detector` names it."""
+    """What one picture detector last said of a photo with a turn record or a queue row. `detector` names it."""
 
     asset_id: str
     turn: Literal[0, 90, 180, 270]

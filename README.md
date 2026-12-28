@@ -1061,7 +1061,7 @@ A card that was accepted in bulk counts only once its turn is applied.
 - **CLIP's opinion is unknown** where it stored none, so those photos are never counted against it.
 
 A sideways photo that neither detector proposed is mostly never answered, so the totals cannot show what both miss.
-The totals are not final while a card still waits for an answer.
+The totals are not final while a card still waits for an answer, or for its accepted turn to be applied.
 The count of photos with no answer also holds photos that never got a card, so it need not reach 0.
 [ARCHITECTURE.md][architecture-rotation-score] gives the rules for which answer counts.
 

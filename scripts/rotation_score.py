@@ -205,9 +205,11 @@ def print_score(mark: dict[str, Any], counts: dict[str, Counter[str]]) -> None:
     print(f"  wrong, it needs another turn: {unknown['wrong turn']}")
     print("\nA sideways photo that neither detector proposed is mostly never answered.")
     print("So what both miss cannot be read from these totals.")
-    if unanswered or theirs["no answer"]:
-        print(f"Photos above the threshold with no answer: {unanswered}.")
-        print(f"CLIP proposals with no answer: {theirs['no answer']}.")
+    waiting = unanswered + above["not answered one by one"]
+    clip_waiting = theirs["no answer"] + theirs["not answered one by one"]
+    if waiting or clip_waiting:
+        print(f"Photos above the threshold with no answer given one by one: {waiting}.")
+        print(f"CLIP proposals with no answer given one by one: {clip_waiting}.")
         print("While any of them still waits on the Orientation tab, these totals are not final.")
 
 
