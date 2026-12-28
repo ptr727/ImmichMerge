@@ -722,7 +722,7 @@ These are its rules.
   A photo without a truth is counted by its reason, never as upright.
   An accept that is none above, and a journal record, count as not answered one by one until a withdrawal.
 - **Opinions.** Only one against an empty edit list counts, the export's own before the one in the standing answer's record.
-  The model's is read from the export alone, which is what `rotation_mark` counts.
+  The model's is read from the export's `opinions` alone, which is what `rotation_mark` counts.
 - **Sample.** It is the photos the rotation model judged under `rotation_mark.revision` at a position at or below the mark.
 - **Proposals.** The model proposes a turn other than 0 that is above its threshold, and CLIP proposes every turn other than 0.
 - **Comparison.** A missing CLIP opinion is unknown (section 14, The sample), so the two are compared only where both have one.

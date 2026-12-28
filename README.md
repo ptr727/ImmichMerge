@@ -1041,9 +1041,8 @@ Do these steps in order.
 
 1. Start the rotation scan on the Orientation tab.
 2. Run the CLIP scan when the rotation scan pauses or ends, and do it before you answer.
-   A finished CLIP scan shows how many candidates it took, such as `500 of 500`, and how many it could not score.
+   A finished CLIP scan shows how many candidates it took, such as `500 of 500`.
    Run it again until a finished scan shows a number below 500, or no number.
-   Run it again too where a scan could not score some photos, since a later scan tries those again.
    A large library can take several scans, and stopping early leaves CLIP's later finds and false alarms out of the totals.
 3. Answer the cards.
    Start the rotation scan again for more, and repeat from step 2.
