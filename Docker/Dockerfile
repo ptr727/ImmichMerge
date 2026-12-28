@@ -5,7 +5,7 @@
 
 # Frontend assets are platform independent, so they build once on the build platform.
 # The stage stays on an even-numbered (LTS) Node major, so a Dependabot bump onto an odd major is declined and fails the image build tests.
-FROM --platform=$BUILDPLATFORM node:24-alpine AS frontend
+FROM --platform=$BUILDPLATFORM node:26-alpine AS frontend
 WORKDIR /build/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
@@ -14,7 +14,7 @@ RUN npm run build
 
 FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 
-FROM python:3.14-slim AS builder
+FROM python:3.15-slim AS builder
 COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_PROJECT_ENVIRONMENT=/app/.venv \
     UV_LINK_MODE=copy \
@@ -35,7 +35,7 @@ ADD --checksum=sha256:21b3cba0850eeaf7159ac18b3f80b65d70c90d36718f5ad49ec5accaa0
     https://huggingface.co/ortusai/rightwayup/resolve/69076d99f16fafbc3d7e12958390972b5f291e81/NOTICE \
     /rightwayup/NOTICE
 
-FROM python:3.14-slim
+FROM python:3.15-slim
 ARG LABEL_VERSION=0.0.0-dev
 
 LABEL org.opencontainers.image.title="ImmichMerge" \
