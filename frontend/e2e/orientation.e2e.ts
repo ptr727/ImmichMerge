@@ -7,6 +7,7 @@ import {
   fixedCard,
   heldDetection,
   holdRoute,
+  interceptionReady,
   openFixed,
   openOrientation,
   openWorkbench,
@@ -593,6 +594,7 @@ test.describe("Orientation tab", () => {
 
     const detail = `Face detection is sent only for fixed photos whose new edited preview Immich has drawn, and these are not: ${orientationAsset(8)} (pending redraw)`;
     await page.route("**/api/orientation/refresh-faces", (route) => route.fulfill({ status: 409, json: { detail } }));
+    await interceptionReady(page);
     await fixedCard(page, 8).getByRole("checkbox").check();
     await page.getByRole("button", { name: "Detect faces again" }).click();
     await dialog.getByRole("checkbox", { name: "Each photo above is upright" }).check();
@@ -622,6 +624,7 @@ test.describe("Orientation tab", () => {
     await page.route("**/api/orientation/detection", (route) =>
       route.fulfill({ json: { running: null, last_request_at: new Date().toISOString(), warn: true } }),
     );
+    await interceptionReady(page);
     await page.keyboard.press("m");
     await expect(merge.locator('[data-warning="detection"]')).toContainText("Immich's queue status could not be read, and this tool last requested face detection at ");
     await merge.getByRole("button", { name: "Cancel" }).click();
