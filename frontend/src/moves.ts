@@ -170,7 +170,9 @@ export function holdingState({ mode, holding, failed, in_flight = [] }: HoldingR
   return { left: null, mayExist };
 }
 
-export const facesMayBeHeld = (run: FaceMoveRun): boolean => holdingState(run).left !== null && takenFaces(run).size > 0;
+export const moveHoldingState = (run: FaceMoveRun): ReturnType<typeof holdingState> => holdingState({ ...run, holding: run.unassign ? (run.holding ?? null) : null });
+
+export const facesMayBeHeld = (run: FaceMoveRun): boolean => moveHoldingState(run).left !== null && takenFaces(run).size > 0;
 
 export const isFaceRun = (run: ActiveRun): run is FaceMoveRun | FaceMoveUndoRun => run.kind === MOVE_KIND || run.kind === MOVE_UNDO_KIND;
 

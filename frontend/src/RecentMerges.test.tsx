@@ -272,6 +272,37 @@ describe("RecentMerges", () => {
     expect(mock.mock.calls.filter(([url]) => url.includes("holding-person"))).toEqual([]);
   });
 
+  it.each([
+    ["move", 1],
+    ["undo of a move", 0],
+  ])("opens a %s recorded before a move could go to no person as the ordinary one", async (_name, row) => {
+    const olderMove: FaceMoveRun = { ...move, outcome: "partial" };
+    delete olderMove.unassign;
+    delete olderMove.holding;
+    const olderUndo: FaceMoveUndoRun = { ...moveUndo };
+    delete olderUndo.unassign;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url.includes("kind=face_move_undo")) return answer([olderUndo]);
+        if (url.includes("kind=face_move")) return answer([olderMove]);
+        if (url.startsWith("/api/merges")) return answer([]);
+        if (url === "/api/merge/6") return answer(olderMove);
+        if (url === "/api/merge/7") return answer(olderUndo);
+        return answer({ name: "Anchor Person" });
+      }),
+    );
+    render(<RecentMerges />);
+    await waitFor(() => expect(screen.getAllByRole("button")).toHaveLength(2));
+    await act(async () => fireEvent.click(screen.getAllByRole("button")[row]));
+    await waitFor(() => expect(screen.getByTestId("face-run-headline")).toBeTruthy());
+    const report = screen.getByRole("dialog").textContent;
+    expect(report).toContain("Anchor Person");
+    expect(report).not.toContain("no person");
+    expect(report).not.toContain("unassigned");
+    expect(screen.getByTestId("face-run-headline").textContent).toContain("some faces were left where they are");
+  });
+
   it("says each row opens a report that sends nothing to Immich", async () => {
     serve();
     render(<RecentMerges />);

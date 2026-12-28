@@ -544,8 +544,9 @@ export interface FaceMoveRun extends FaceRunBase {
   target?: RunPerson | null;
   new_person?: { name: string | null } | null;
   target_created: boolean;
-  unassign: boolean;
-  holding: UndoHolding | null;
+  // A move recorded before these fields existed has neither.
+  unassign?: boolean;
+  holding?: UndoHolding | null;
   done: { faces_moved: number };
   moved: FaceItem[];
   undo_run_id: number | null;
@@ -556,7 +557,7 @@ export interface FaceMoveUndoRun extends FaceRunBase {
   kind: "face_move_undo";
   target_id: string;
   move_id: number;
-  unassign: boolean;
+  unassign?: boolean;
   done: { faces_returned: number };
   returned: FaceItem[];
   skipped: FaceSkip[];

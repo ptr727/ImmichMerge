@@ -6,7 +6,7 @@ import { useDebounced, useHere, useJson } from "./hooks";
 import { WarnIcon } from "./icons";
 import { activeRunName, DRY_RUN_REASON, formatCount, plural } from "./merge";
 import Modal, { buttonClass, primaryClass } from "./Modal";
-import { facesMayBeHeld, HOLDING_NAME, holdingState, isMoveResumable, isMoveUndoable, isUnverified, moveMode, moveReason, suggestions } from "./moves";
+import { facesMayBeHeld, HOLDING_NAME, isMoveResumable, isMoveUndoable, isUnverified, moveHoldingState, moveMode, moveReason, suggestions } from "./moves";
 import { newer } from "./moveRuns";
 import MoveUndoDialog from "./MoveUndoDialog";
 import { flightText } from "./undo";
@@ -319,7 +319,7 @@ function Report({ run, onClose, onUndo, onOpenPerson }: ReportProps) {
   const target = run.unassign ? null : run.target_id;
   const readName = useRunName(target ?? "", run.target);
   const to = run.new_person ? run.new_person.name || "the new person" : readName;
-  const holding = holdingState(run);
+  const holding = moveHoldingState(run);
   const held = run.undo_run_id === null && facesMayBeHeld(run) ? holding.left : null;
   // A create that was interrupted or unanswered may have made the person, which no face was then sent to.
   const maybeMade =
