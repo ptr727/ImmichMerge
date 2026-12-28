@@ -658,7 +658,7 @@ It covers only the photos that have a `turn` record or a queue row, so that the 
 A queued photo nobody answered can have an opinion and no row in `photos`.
 `rotation_mark` is `{revision, position, judged, above_threshold}` (section 14, Rotation Model).
 `judged` counts the photos the model judged at or below that position, and `above_threshold` those of them above the threshold.
-`rotation_mark` is null before the rotation scan has judged a photo of the rest.
+`rotation_mark` is null before the rotation scan has judged a photo of the rest or run to its end.
 Both counts take in photos nobody answered, such as waiting ones, ones trashed since, and ones judged while edited.
 So `above_threshold` is not the number to divide right finds by.
 `scripts/rotation_score.py` scores the opinions against the answers (Scoring the Rotation Model).
@@ -4065,6 +4065,8 @@ Bulk accept does not take its turns.
   A CLIP scan run after this one and before the answers looks at the queued photos, within those limits.
 - **The mark.**
   `rotation_marks` holds, for each owner and model revision, the highest position up to which the scan judged all it could of the rest.
+  A scan that runs to its end moves it to the highest position of all the admitted images, queued ones included.
+  So a mark that a killed scan left behind is made good by the next one that finishes.
   It never moves down, and another revision replaces it.
   It says nothing about a photo added to the library since the scan passed its position, so a comparison also needs the photo's opinion.
 - **Pause.**
@@ -4081,7 +4083,7 @@ Bulk accept does not take its turns.
   Ten skipped in a row among the queued photos end that phase, and the rest starts with a fresh count.
   Ten skipped in a row in the rest end the scan as failed.
   A connection failure or a timeout ends it at once.
-  The mark passes a skipped photo only once a later photo is judged, or the rest runs out.
+  The mark passes a skipped photo only once a later photo is judged, or the scan runs to its end.
   A skip at or below the mark the scan started with is a retry, and does not count toward the ten.
   So skipped photos the mark has passed do not end a later scan.
   Ten unreadable photos in a row above the mark, in the rest, still end each scan at the same place.

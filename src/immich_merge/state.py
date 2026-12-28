@@ -2901,7 +2901,7 @@ class RotationMark:
 
 
 def rotation_mark(user: UserState) -> RotationMark | None:
-    """The stored mark, or None where no scan has judged a photo in its order."""
+    """The stored mark, or None where no scan has judged a photo in its order or run to its end."""
     owner = user.owner_id
     with closing(open_state(user.config_dir)) as conn:
         row = conn.execute("SELECT revision, position FROM rotation_marks WHERE owner_id = ?", (owner,)).fetchone()
