@@ -1719,7 +1719,7 @@
                 "type": "object"
             },
             "ExportOpinion": {
-                "description": "What one picture detector last said of a photo the export names. `detector` names it.",
+                "description": "What one picture detector last said of a photo with a turn record or a queue row. `detector` names it.",
                 "properties": {
                     "asset_id": {
                         "title": "Asset Id",

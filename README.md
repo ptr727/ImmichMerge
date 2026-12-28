@@ -112,6 +112,7 @@ See [Release History][history] for complete release notes and older versions.
   - [Turn Dry Run Back On](#turn-dry-run-back-on)
   - [Move Your Answers to Another Library](#move-your-answers-to-another-library)
   - [Score the Tool Against Your Answers](#score-the-tool-against-your-answers)
+  - [Score the Rotation Model](#score-the-rotation-model)
 - [How This Project Is Built](#how-this-project-is-built)
 - [Questions or Issues](#questions-or-issues)
 - [Contributing](#contributing)
@@ -1032,6 +1033,45 @@ Turn dry run off in that tool first, and give the address of that tool, not of t
 uv run python scripts/replay_score.py --url http://test-library.example:8080 --export immichmerge-export.json --live --seeds seeds.txt --report score.json
 ```
 
+### Score the Rotation Model
+
+`scripts/rotation_score.py` shows how the rotation model and CLIP did against your answers.
+It helps you decide whether the model can replace CLIP.
+Do these steps in order.
+
+1. Start the rotation scan on the Orientation tab.
+2. Run the CLIP scan when the rotation scan pauses or ends, and do it before you answer.
+   A finished CLIP scan shows how many candidates it took, such as `500 of 500`.
+   Run it again until a finished scan shows a number below 500, or no number.
+   A large library can take several scans, and stopping early leaves CLIP's later finds and false alarms out of the totals.
+3. Answer the cards.
+   Start the rotation scan again for more, and repeat from step 2.
+4. [Export your answers](#export-your-answers).
+5. Run the script on that file.
+
+The command needs [uv][uv-link] and a checkout of this repository, at the release of the tool that wrote the file.
+Run it from that checkout, and give `--export` the path of your file.
+
+```shell
+uv run python scripts/rotation_score.py --export immichmerge-export.json
+```
+
+It reads only that file, and it prints totals only, with no id, name, or path of a photo.
+A card that was accepted in bulk counts only once its turn is applied.
+
+- **The sample** counts the photos the model judged, those above its threshold, and CLIP's proposals among them.
+  It says how many of each detector's proposals have an answer to score, and why the others have none.
+- **Each detector** shows how many of its proposals were right, and the sideways photos it did not propose.
+- **Side by side** counts only photos where both detectors have an opinion.
+  Each detector's own share covers different photos, so compare the two by this block.
+- **CLIP's opinion is unknown** where it stored none, so those photos are never counted against it.
+
+A sideways photo that neither detector proposed is mostly never answered, so the totals cannot show what both miss.
+The totals are not final while a card still waits for an answer, or for its accepted turn to be applied.
+Only the model's count of photos with no answer also holds photos that never got a card, so it need not reach 0.
+The grid shows each source's surest cards first, so shares read before every card is answered can look better than the final ones.
+[ARCHITECTURE.md][architecture-rotation-score] gives the rules for which answer counts.
+
 ## How This Project Is Built
 
 ImmichMerge is built mostly by an AI coding agent, [Claude Code][claude-code-link], working under a human maintainer.
@@ -1164,6 +1204,7 @@ Its `LICENSE` and `NOTICE` files sit beside it in `/app/models/rightwayup/`.
 
 [agents]: ./AGENTS.md
 [architecture]: ./ARCHITECTURE.md
+[architecture-rotation-score]: ./ARCHITECTURE.md#scoring-the-rotation-model
 [compose]: ./Docker/compose.yml
 [contributing]: ./CONTRIBUTING.md
 [domain]: ./DOMAIN.md

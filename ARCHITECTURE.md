@@ -650,17 +650,18 @@ It holds the names of people beside where their faces are, so it is private.
 | `dismissed_turns` | `{asset_id, answer, proposed_turn, edits_fingerprint}` for every dismissed suspect. The last three come from the photo's last `dismiss` record, and each is null where that record lacks it |
 | `accepted_turns` | `{asset_id, turn, edits_fingerprint}` for every accepted turn not yet applied |
 | `duplicates` | `{first, second, answer}` for every answered pair |
-| `opinions` | `{asset_id, turn, confidence, edits_fingerprint, detector}` for each opinion of the CLIP detector and the rotation model. Only for a photo the file names that has a `turn` record or a queue row (Opinions, section 14) |
+| `opinions` | `{asset_id, turn, confidence, edits_fingerprint, detector}` for each opinion of the CLIP detector and the rotation model. Only for a photo with a `turn` record or a queue row, whether or not `photos` lists it (Opinions, section 14) |
 | `decisions` | Every row that `GET /api/decisions` answers, over all its pages |
 
 `opinions` is here since an opinion can be stored after the answer on its photo, where the decision record cannot hold it.
-It covers only the photos the file already names that have a `turn` record or a queue row, so that the file stays small.
+It covers only the photos that have a `turn` record or a queue row, so that the file stays small.
+A queued photo nobody answered can have an opinion and no row in `photos`.
 `rotation_mark` is `{revision, position, judged, above_threshold}` (section 14, Rotation Model).
 `judged` counts the photos the model judged at or below that position, and `above_threshold` those of them above the threshold.
 `rotation_mark` is null before the rotation scan has judged a photo of the rest.
 Both counts take in photos nobody answered, such as waiting ones, ones trashed since, and ones judged while edited.
 So `above_threshold` is not the number to divide right finds by.
-A script that scores the opinions against the answers comes later.
+`scripts/rotation_score.py` scores the opinions against the answers (Scoring the Rotation Model).
 
 The lists but `decisions` are the current state, and `decisions` is the record.
 The stored answers are read before the record.
@@ -698,6 +699,41 @@ The export has limits.
   A missing row alone does not say that Immich no longer has it.
 
 It answers 503 until the face store is ready, and 502 where a read of Immich's database fails.
+
+### Scoring the Rotation Model
+
+`scripts/rotation_score.py` reads one export and prints how the rotation model and the CLIP detector did against the answers in it.
+It needs no running tool, and it prints totals only, so its output can be published.
+These are its rules.
+
+- **Truth.** It is the clockwise turn that makes the unedited picture upright, 0 included.
+  It is read from answers alone, never from a photo's edits.
+- **Answers.** An answer is an `accept`, or a `dismiss` whose `answer` is `upright` or `unclear`.
+  A record whose `client` is `journal` is none.
+  An `accept` whose `client` is `replay` is none, since a replay builds it from another library's edits and stored turns.
+  A replayed `dismiss` is one, since it repeats an answer the user gave.
+  A `bulk` accept is none until a live `applied` record whose `outcome` is `verified` follows it with no withdrawal between.
+  That record's `after` must be the edits the accepted turn asks for, since an apply still running can land an older turn.
+  An apply confirms the last accept before it, so any later accept or dismissal takes a `bulk` one's place.
+- **Withdrawal.** A later `take_back`, `restore`, `flag`, or live `undone` that landed or may have withdraws every answer before it.
+  The last answer not withdrawn stands.
+- **No truth.** The standing answer gives one only where its `edits` is an empty list, and an `unclear` one gives none.
+  A standing answer whose `edits` is null gives none either, since the edits were unknown when it was given.
+  A photo without a truth is counted by its reason, never as upright.
+  An accept that is none above, and a journal record, count as not answered one by one until a withdrawal.
+- **Opinions.** Only one against an empty edit list counts, the export's own before the one in the standing answer's record.
+  The model's is read from the export's `opinions` alone, which is what `rotation_mark` counts.
+- **Sample.** It is the photos the rotation model judged under `rotation_mark.revision` at a position at or below the mark.
+- **Proposals.** The model proposes a turn other than 0 that is above its threshold, and CLIP proposes every turn other than 0.
+- **Comparison.** A missing CLIP opinion is unknown (section 14, The sample), so the two are compared only where both have one.
+- **CLIP's reach.** A find that no CLIP scan has confirmed yet, past the 500 candidates of one scan, is in no total.
+
+The file holds no opinion for a photo with neither a `turn` record nor a queue row.
+So the photos above the threshold that no other reason explains are counted as having no answer.
+The CLIP proposals in the sample are counted by the same reasons.
+The model's count of photos above the threshold with no answer given one by one takes in waiting cards.
+It also takes in photos trashed since, judged while edited, or never queued.
+The file cannot tell these apart, so that count need not reach 0.
 
 ### Replay
 

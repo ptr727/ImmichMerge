@@ -146,7 +146,7 @@ def export_json(user: UserState, workbench: Workbench, reads: SuspectReads) -> s
                 "detector": opinion.detail,
             }
             for asset_id, held in opinions.items()
-            if asset_id in scorable and asset_id in asset_ids
+            if asset_id in scorable
             for opinion in held
         ],
         "rotation_mark": None if mark is None else _rotation_mark(mark, opinions),
