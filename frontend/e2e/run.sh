@@ -118,7 +118,7 @@ fi
 version="$(node -p "require('$root/frontend/package.json').devDependencies['@playwright/test']")"
 playwright_image="mcr.microsoft.com/playwright:v${version}-noble"
 python_image="python:3.14-slim"
-uv_version="0.13.13"
+uv_version="$(sed -nE 's|^FROM ghcr\.io/astral-sh/uv:([^[:space:]]+) AS uv$|\1|p' "$root/Docker/Dockerfile")"
 name="ipm-e2e-$(date +%s)-$$"
 containers=()
 docker_bound=30

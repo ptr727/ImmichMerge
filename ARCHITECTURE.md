@@ -200,9 +200,14 @@ Ideas worth borrowing are the audit log and backup discipline of Face Workbench,
   The shared build workflow chooses the platforms.
   The build stages are a Node frontend stage on the build platform, a Python builder stage, and a `rotation-model` stage for the model files.
   A slim final stage takes from all three.
+  A `uv` stage only names the uv image, and the builder stage copies the program from it.
 - **The Dockerfile sets the toolchain versions.**
   Dependabot's Docker updates rewrite only the Dockerfile, so its uv version, Python image, and Node major are the ones that count.
-  `frontend/e2e/run.sh` repeats the uv version and the Python image, and the frontend test workflow repeats the Node major.
+  They read only the images its `FROM` lines name, so uv has a stage of its own.
+  uv also stays out of the update group of the other images.
+  So an upgrade of Python or Node that has to wait does not hold it back.
+  `frontend/e2e/run.sh` reads the uv version from the Dockerfile.
+  It repeats the Python image, and the frontend test workflow repeats the Node major.
   `.python-version`, the `requires-python` floor, and the workflows' `python-versions` repeat the Python minor, the line the tests run on.
   `tests/test_image_build.py` fails when a copy disagrees with the Dockerfile.
 - **Settings and state live in `/config`.**

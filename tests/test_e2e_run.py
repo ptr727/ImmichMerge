@@ -1,5 +1,6 @@
 import contextlib
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -119,6 +120,14 @@ def test_a_clean_run_with_nothing_left_exits_zero(tmp_path: Path) -> None:
     result = run_fake(tmp_path, fake_env(tmp_path, E2E_RUN_BOUNDED="1", FAKE_RUN_EXITS="1"))
     assert result.returncode == 0
     assert "left over after the run" in result.stdout
+
+
+def test_a_stub_installs_the_uv_version_of_the_dockerfile_from_line(tmp_path: Path) -> None:
+    """Dependabot updates only the images that FROM lines name, so the pin has to stay on one."""
+    dockerfile = (SCRIPT.parents[2] / "Docker" / "Dockerfile").read_text(encoding="utf-8")
+    (version,) = re.findall(r"^FROM ghcr\.io/astral-sh/uv:(\S+) AS uv$", dockerfile, flags=re.MULTILINE)
+    assert run_fake(tmp_path, fake_env(tmp_path, E2E_RUN_BOUNDED="1", FAKE_RUN_EXITS="1")).returncode == 0
+    assert f"pip install -q uv=={version} " in (tmp_path / "calls").read_text()
 
 
 def test_a_child_that_ignores_term_is_killed_after_the_grace(tmp_path: Path) -> None:

@@ -100,6 +100,8 @@ updates:
       docker-deps:
         patterns:
           - "*"
+        exclude-patterns:
+          - "astral-sh/uv"
 
   - package-ecosystem: "docker"
     target-branch: "develop"
@@ -110,3 +112,5 @@ updates:
       docker-deps:
         patterns:
           - "*"
+        exclude-patterns:
+          - "astral-sh/uv"
