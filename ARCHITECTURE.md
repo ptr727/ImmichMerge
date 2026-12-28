@@ -4066,7 +4066,7 @@ Bulk accept does not take its turns.
 - **The mark.**
   `rotation_marks` holds, for each owner and model revision, the highest position up to which the scan judged all it could of the rest.
   A scan that runs to its end moves it to the highest position of all the admitted images, queued ones included.
-  So a mark that a killed scan left behind is made good by the next one that finishes.
+  So a mark that a killed scan left behind is made good by the next one that runs to its end.
   It never moves down, and another revision replaces it.
   It says nothing about a photo added to the library since the scan passed its position, so a comparison also needs the photo's opinion.
 - **Pause.**
