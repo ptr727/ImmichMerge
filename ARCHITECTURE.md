@@ -414,13 +414,15 @@ It adds the `key_owners` table and an index on `decisions` by owner.
 Every row made before it keeps its values and takes an empty owner.
 Migration 16 adds the Orientation tab's `turn_opinions` table (section 14, State and Routes).
 Migration 17 adds `rotation_marks`, the rotation scan's mark (section 14, Rotation Model).
+Migration 18 adds `run_id` to `dismissals`, which names the face move that stored the pair and is null for one the user stored.
+It fills in nothing for moves made before it.
 
 | Table | Columns |
 | --- | --- |
 | `merge_journal` | `id`, `created_at`, `anchor_person_id`, `payload_json`, `outcome`, `mode`, `finished_at`, `results_json`, `kind`, `owner_id` |
 | `immich_config_changes` | `id`, `created_at`, `path`, `before_json`, `after_json`, `outcome` |
 | `settings_audit` | `id`, `created_at`, `before_json`, `after_json` |
-| `dismissals` | `owner_id`, `id`, `created_at`, `anchor_person_id`, `candidate_kind`, `candidate_id` |
+| `dismissals` | `owner_id`, `id`, `created_at`, `anchor_person_id`, `candidate_kind`, `candidate_id`, `run_id` |
 | `confirmations` | `owner_id`, `person_id`, `face_id`, `created_at` |
 | `key_owners` | `key_sha256` (primary key), `owner_id`, `resolved_at` |
 
@@ -458,6 +460,7 @@ Work that started with an empty owner follows its rows to the user when they are
 #### Stored Pairs
 
 A dismissal is a pair of Immich ids, kept as they were when the user dismissed the card.
+A live face move that unassigns faces stores one for each face it sends too, under the person the face leaves (Moving Faces below).
 `candidate_kind` is `person` or `face`, and the owner, anchor, kind, and candidate are unique together.
 A merge deletes its source people, and an undo recreates each deleted one with a new id.
 Neither changes a stored pair.
@@ -467,6 +470,7 @@ A person pair holds both ways, so it hides the second person under the first, an
 A face pair is one-way, since a loose face is never an anchor.
 Clearing a person pair deletes it in both orientations.
 A dismissal is local state, so `dry_run`, the untested-version gate, and an active run do not apply to it.
+Those decide whether a move is live, and so whether it stores one.
 
 A confirmation is the answer that a face is the person it is on, stored by the person's and the face's Immich ids.
 The pair is unique for its owner, and storing and clearing it are idempotent.
@@ -571,6 +575,8 @@ Its `proposed` is `{own_distance, k, model, face, own_face, other}`, what the ou
 `own_distance` is null and `own_face` too for a person with one face.
 A confirmation whose evidence cannot be read is refused with 502, and nothing is stored.
 A dismissal and a confirmation of one pair each count as another answer for the other.
+A dismissal that a face move stores, or that its undo deletes, adds no `not_same` or `take_back` record, since `unassign` and `undo_move` say it.
+One the user clears or dismisses again is recorded as any other.
 A live `move` or `unassign` ends an earlier `confirm` of the same pair, so a reader of the record treats that answer as taken back.
 A dry-run one, which its `mode` says, ends none.
 A live move deletes the stored confirmation and adds no `unconfirm` record.
@@ -652,7 +658,7 @@ It holds the names of people beside where their faces are, so it is private.
 | `photos` | `{asset_id, sha1, exif_orientation, original_width, original_height, edits}` for every edited photo outside the trash. Also for every photo that `faces`, `dismissed_turns`, `accepted_turns`, or `duplicates` is about. Also for the subject of every `turn` or `duplicate` record. Also for every `candidate_asset_id` of a `person` record. `edits` is the photo's edit list now, in Immich's order, and empty for none. The other fields are those of the decision record |
 | `people` | `{person_id, name, is_hidden, assembled}` for every named person, and each unnamed one that an answer or a `person` record names, or that a face they name is on |
 | `faces` | `{face_id, asset_id, person_id, box, image_width, image_height, box_edited}` for every face of those people, and for each face that `not_same`, `confirmed`, or a `person` record names. `person_id` is null for a loose face |
-| `not_same` | `{anchor_id, kind, id}` for every stored dismissal |
+| `not_same` | `{anchor_id, kind, id}` for every stored dismissal, those a face move stored included |
 | `confirmed` | `{person_id, face_id}` for every stored confirmation |
 | `dismissed_turns` | `{asset_id, answer, proposed_turn, edits_fingerprint}` for every dismissed suspect. The last three come from the photo's last `dismiss` record, and each is null where that record lacks it |
 | `accepted_turns` | `{asset_id, turn, edits_fingerprint}` for every accepted turn not yet applied |
@@ -1515,6 +1521,14 @@ A delete that Immich refuses, or that a re-read does not confirm, makes the outc
 The faces then stay on the hidden person, and `holding.deleted` is false, or null where the check of the delete failed.
 The run is a `face_move` like any other: `target_id` is the holding person's id once known, and `target_created` is true.
 
+A live run dismisses each face it sends for the person the face leaves.
+So the face is not offered back there as a candidate.
+It stores those in the transaction that adds its journal row, before any face lands, since starting the move is the answer.
+A run that is cut off needs no further step, and a dismissal of a face still on the person hides nothing.
+A pair that the user stored is left as it is.
+A pair that an earlier move stored takes this run's id, so the newest move owns it.
+The user dismissing the pair again makes it their own, which no undo deletes.
+
 **The undo** moves the faces the move took back to the person they came from.
 A face is returned only where all of these hold.
 
@@ -1559,6 +1573,7 @@ Where the target is gone, every face is skipped.
 - A face on any other person is `moved_since` and keeps the undo open, and one the store does not hold is `unverifiable`.
 - Faces still on a holding person that was not deleted go back first, then those on no person, each in groups of 50.
 - It needs no `person.create`, and an emptied holding person is left for Immich to remove at night.
+- A live one deletes the dismissals that the move still owns, all of them, in the transaction that adds its journal row.
 
 The cover is put back only where the move took the cover face, the face is back, and the person shows `cover_left`.
 Any other cover is left.
@@ -1600,7 +1615,9 @@ That of an undo holds `move_id`, `unassign`, `person_id`, `target_id`, `totals`,
   It does so at its next run: nightly where a face was added since the last one, or "Missing".
 - After a cut-off undo of an unassigning move, a face that recognition put on the source reads as proof.
   It shows that the undo landed the faces sent before it.
-- A face returned to unassigned can come up again as a candidate for the person, where you can dismiss it.
+- A face returned to unassigned is hidden from the candidates of the person it left, where Restore shows it.
+  Recognition can still put it back on that person.
+  A replay of the export into another library does not repeat this yet ([#571][issue-571]).
 - A newer merge onto the move's target can land nothing and still keep its claim on a face it lists.
   That happens where its write got a 5xx answer or a transport error, and also where it was cut off before its write.
   It keeps the claim also after an undo of that merge that wrote nothing, whether that undo ended `completed` or `partial`.
@@ -4898,3 +4915,4 @@ The banner reads `GET /api/pipeline?work=false`, which leaves out the orientatio
 [issue-333]: https://github.com/ptr727/ImmichMerge/issues/333
 [issue-334]: https://github.com/ptr727/ImmichMerge/issues/334
 [issue-439]: https://github.com/ptr727/ImmichMerge/issues/439
+[issue-571]: https://github.com/ptr727/ImmichMerge/issues/571

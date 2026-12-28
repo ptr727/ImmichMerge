@@ -844,6 +844,7 @@ class MoveManager:
             MoveRun.kind,
             decisions,
             eligible if mode == "live" else (),
+            eligible if mode == "live" and unassign else (),
         )
         return MoveRun(
             journal_id=journal_id,
@@ -900,6 +901,7 @@ class MoveManager:
             },
             MoveUndoRun.kind,
             [state.Decision("person", "undo_move", undone, client, bulk=False)],
+            released_run=move_id if mode == "live" else None,
         )
         return MoveUndoRun(
             journal_id=journal_id,
