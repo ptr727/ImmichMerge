@@ -1722,7 +1722,8 @@ describe("a move to no person", () => {
     await unassign("f1", "f2");
     fireEvent.click(screen.getByTestId("move-undo-open"));
     expect(screen.getByTestId("move-undo-summary").textContent).toBe("Undoing moves up to 2 faces back to Person A from no person.");
-    expect(dialog().textContent).toContain("A face that Immich or somebody has put on another person since is left there.");
+    expect(dialog().textContent).toContain("A face that Immich or somebody has put on another person since is left there, and so is one that cannot be checked.");
+    expect(dialog().textContent).not.toContain("Use Move to... to move it back.");
     expect(dialog().textContent).not.toContain("The person the move created");
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Undo move" })));
     expect(dialog().textContent).toContain("Undo of move 7, back to Person A from no person, started");
@@ -1732,6 +1733,18 @@ describe("a move to no person", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Close" })));
     await waitFor(() => expect(screen.getByTestId("move-undone")).toBeTruthy());
     expect(screen.queryByTestId("move-holding")).toBeNull();
+    expect(readsHolding(reads)).toEqual([]);
+  });
+
+  it("tells an undo that ended on another view as taking the faces from no person", async () => {
+    const server: Server = { faces: FACES(), undoPatch: { state: "running", outcome: null, unassign: true, target_id: HOLDING_ID }, afterUndo: { undo_run_id: 8 } };
+    const { reads } = await open(server, FULL);
+    await unassign("f1");
+    fireEvent.click(screen.getByTestId("move-undo-open"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Undo move" })));
+    server.polled = { ...undoRun, unassign: true, target_id: HOLDING_ID, outcome: "completed", done: { faces_returned: 1 }, remaining: 0, skipped: [] };
+    await navigate(workbenchHash("a", "unknown"));
+    await waitFor(() => expect(banner()).toContain("Undo completed: 1 of 1 face back to Person A from no person"), { timeout: 4000 });
     expect(readsHolding(reads)).toEqual([]);
   });
 

@@ -60,13 +60,13 @@ function Confirm({ move, owner, onStarted, onCancel }: { move: FaceMoveRun; owne
         <RunName id={move.person_id} recorded={move.person} /> from <MoveSource move={move} />.
       </p>
       <ul className="list-disc space-y-1 pl-5 text-muted">
-        <li>A face that was moved since, or that cannot be checked, is left where it is. Use Move to... to move it back.</li>
-        <li>Where the move took the face that was {from}&apos;s cover picture, the cover is put back if nothing changed it since.</li>
         {move.unassign ? (
-          <li>A face that Immich or somebody has put on another person since is left there.</li>
+          <li>A face that Immich or somebody has put on another person since is left there, and so is one that cannot be checked.</li>
         ) : (
-          move.target_created && <li>The person the move created is not deleted. Where this leaves it with no face, Immich removes it at night.</li>
+          <li>A face that was moved since, or that cannot be checked, is left where it is. Use Move to... to move it back.</li>
         )}
+        <li>Where the move took the face that was {from}&apos;s cover picture, the cover is put back if nothing changed it since.</li>
+        {!move.unassign && move.target_created && <li>The person the move created is not deleted. Where this leaves it with no face, Immich removes it at night.</li>}
         <li>An undo that stops or fails can be run again, and does what is left.</li>
       </ul>
       {refusal !== null && (

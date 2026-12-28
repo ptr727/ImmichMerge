@@ -2906,7 +2906,7 @@ Such a person is listed as `already_restored`.
   They must be put back in Immich itself.
   A face put back with `Move to...` is claimed by that move, so it stays, and the resume ends the undo.
   A loose face that a run recorded as released stays proof wherever it is.
-  One that no run recorded so, and that is on no person, proves nothing in one case.
+  One on no person that no run recorded as released proves nothing in one case.
   That is where a face move begun after the newest run with loose faces in flight unassigned it, and has not returned it.
   A face that no run recorded as released, and that the store no longer holds, is no proof.
   The rest are sent again, and the report says how many.

@@ -33,7 +33,7 @@ export function MoveBanner({ run, onReport, onDismiss }: BannerProps & { run: Fa
 function UndoBanner({ run, onReport, onDismiss }: BannerProps & { run: FaceMoveUndoRun }) {
   return (
     <RunBanner good={faceRunTone(run) === "good"} testId="move-banner" reportTitle="Open the report of this undo. Nothing is sent to Immich by opening it." onReport={onReport} onDismiss={onDismiss}>
-      {faceRunHeadline(run)}: {faceRunCounts(run)} back to <RunName id={run.person_id} /> from <RunName id={run.target_id} />
+      {faceRunHeadline(run)}: {faceRunCounts(run)} back to <RunName id={run.person_id} /> from {run.unassign ? "no person" : <RunName id={run.target_id} />}
     </RunBanner>
   );
 }

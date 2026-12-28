@@ -1400,8 +1400,6 @@ describe("the focus across a new search", () => {
       totals: { faces: 1 },
       done: { faces_moved: 0 },
       target_created: false,
-      unassign: false,
-      holding: null,
       moved: [],
       failed: [],
       not_attempted: [],
