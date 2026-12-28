@@ -1227,6 +1227,18 @@ def _live_move_results(user: UserState) -> list[tuple[int, dict[str, Any]]]:
     return [(row[0], json.loads(row[1])) for row in rows]
 
 
+def holding_ids(user: UserState) -> frozenset[str]:
+    """The id of every holding person that a live face move or merge undo recorded creating."""
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
+        rows = conn.execute(
+            "SELECT json_extract(results_json, '$.holding.id') FROM merge_journal "
+            "WHERE owner_id = ? AND kind IN (?, ?) AND mode = 'live'",
+            (owner, FACE_MOVE_KIND, MERGE_UNDO_KIND),
+        ).fetchall()
+    return frozenset(str(row[0]) for row in rows if row[0] is not None)
+
+
 def returned_faces(rows: Sequence[UndoRow]) -> frozenset[str]:
     """The faces that the undo runs of a move returned, or found back where the move took them from."""
     found: set[str] = set()

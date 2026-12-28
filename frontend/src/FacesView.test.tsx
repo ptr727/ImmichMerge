@@ -666,11 +666,11 @@ describe("what the faces view sends and keeps", () => {
     expect(selected()).toBe("1 selected");
   });
 
-  it("asks for hidden people in the search", async () => {
+  it("asks for hidden people in the search, and for no leftover holding person", async () => {
     const { reads } = await open({ faces: FACES() });
     fireEvent.click(card("f1"));
     press("m");
-    await waitFor(() => expect(reads.some((url) => url.startsWith("/api/people?") && url.includes("limit=20") && url.includes("hidden=true"))).toBe(true));
+    await waitFor(() => expect(reads.some((url) => url.startsWith("/api/people?") && url.includes("limit=20") && url.includes("hidden=true") && url.includes("holding=false"))).toBe(true));
   });
 
   it("takes no key while a dialog is open", async () => {

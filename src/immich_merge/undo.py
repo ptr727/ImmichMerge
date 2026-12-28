@@ -19,7 +19,7 @@ from datetime import datetime
 from typing import Any, ClassVar, Protocol
 
 from immich_merge import state
-from immich_merge.face_store import PersonRecord
+from immich_merge.face_store import HOLDING_NAME, PersonRecord
 from immich_merge.immich_client import ImmichError
 from immich_merge.merge import (
     ANCHOR_GONE,
@@ -45,7 +45,6 @@ from immich_merge.workbench import MergeFace, MergePerson, MergeView, Workbench
 
 UNDO_KIND = state.MERGE_UNDO_KIND
 UNDO_PAYLOAD_VERSION = 1
-HOLDING_NAME = "ImmichMerge holding"
 UNDO_PERMISSIONS = ("person.create", "person.update", "face.update", "person.delete")
 NOT_MERGED = state.NOT_MERGED
 MOVED_SINCE = "moved_since"

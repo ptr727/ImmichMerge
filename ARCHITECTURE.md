@@ -1371,6 +1371,7 @@ The page's decisions are under Outlier Page Decisions in section 7.
   A face is left out of its own neighbors by its row, so an identical face still counts.
 - **The other person.**
   For every face, the closest face of any named person but this one is found, hidden named people included.
+  A leftover holding person is not one of them (Moving Faces below).
   It gives that person, the face, and `distance`.
   `typical_distance` is the mean distance to that person's nearest faces, over up to `k` of them.
   A person with fewer than `k` faces gives all of theirs.
@@ -1383,7 +1384,7 @@ The page's decisions are under Outlier Page Decisions in section 7.
 - **Cost and cache.**
   The faces are compared in blocks sized by the engine's `row_step`, so no n by n matrix is held.
   Each block's nearest faces are selected on up to 8 threads, since NumPy partitions on one core.
-  The ranking is cached in memory per (person, assignment generation), eight at most.
+  The ranking is cached in memory per (person, assignment generation, people left out as holding persons), eight at most.
   Both orders share it, and a confirmation changes only what is filtered from it.
   A confirmation reads the cached ranking where there is one.
   Otherwise it computes the named faces alone, through the same functions, and caches nothing.
@@ -1487,6 +1488,7 @@ A move to none unassigns the faces ([#439][issue-439]).
 **Refusals**, all before anything is journaled.
 404 for an unknown person.
 422 unless exactly one of a target, a new person, and `unassign` is given, and for the person itself or an empty new name.
+422 too for a target that is a leftover holding person (below).
 422 too for a selection that would leave the person with no face, those the store leaves out included.
 Immich deletes a person with no faces at night (section 12), and moving every face to another person is a merge.
 409 where none of the faces is on the person now.
@@ -1520,6 +1522,13 @@ The create is journaled as in flight as kind `holding`, and so is the delete.
 A delete that Immich refuses, or that a re-read does not confirm, makes the outcome `partial` and records a failure of kind `holding`.
 The faces then stay on the hidden person, and `holding.deleted` is false, or null where the check of the delete failed.
 The run is a `face_move` like any other: `target_id` is the holding person's id once known, and `target_created` is true.
+
+**A leftover holding person** is no real person, so it is not offered as the target of a move ([#578][issue-578]).
+It is one whose id a live unassigning move or merge undo of this owner recorded, and whose name is still "ImmichMerge holding".
+Both are needed, since a user may give that name to a person of theirs, and may rename a leftover to a real one.
+`leftover_holding` in `face_store.py` holds the rule, and reads the journal only where some person has the name.
+The "Move to..." search leaves it out, it is never the other person of Outlier Faces, and a move to it is refused.
+The people browser lists it like any other, so it can be found and deleted.
 
 A live run dismisses each face it sends for the person the face leaves.
 So the face is not offered back there as a candidate.
@@ -1615,6 +1624,8 @@ That of an undo holds `move_id`, `unassign`, `person_id`, `target_id`, `totals`,
   It does so at its next run: nightly where a face was added since the last one, or "Missing".
 - After a cut-off undo of an unassigning move, a face that recognition put on the source reads as proof.
   It shows that the undo landed the faces sent before it.
+- The candidate search treats a leftover holding person as any named person.
+  It can list it as a candidate, and name it as also close to.
 - A face returned to unassigned is hidden from the candidates of the person it left, where Restore shows it.
   Recognition can still put it back on that person.
   A replay of the export into another library does not repeat this yet ([#571][issue-571]).
@@ -1738,7 +1749,7 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `GET /api/store` | The workbench state (`unconfigured`, `loading`, `ready`, `error`, or `cancelled`), its error, and the counts: faces, people, named people, loose faces, dimension, and assignment generation. While loading, `expected_faces` is the number of faces the load reads, once the source has counted them, and `null` before that and outside `loading` |
 | `POST /api/store/cancel` | Body `{}`, a JSON object with no fields, so a cross-site form post is refused with 422. Sets a flag that the load thread checks between its steps (faces, assignments, the store, publishing). It returns the document, which still reads `loading` until the thread notices. A load that saw the flag publishes nothing and the state becomes `cancelled`. Outside `loading` it answers 409. |
 | `POST /api/refresh` | Body `{}`, the same empty JSON object as the cancel request, so a cross-site form post is refused with 422. Re-reads assignments and returns the same document. In the `error` and `cancelled` states it restarts the background load instead and returns the document, which then reads `loading`. In `loading` and `unconfigured` it answers 503. |
-| `GET /api/people?q=&limit=&offset=&named=&hidden=&min_faces=&sort=` | `{total, people}` for people with at least one face, where `total` counts the filtered set and `people` is the page. `q` matches a name substring or an id prefix. `limit` is 1 to 500 with a default of 50, and `offset` is 0 or more. `named` is `named`, `unnamed`, or `all` (default). `hidden` is a bool that defaults to true and means hidden people are included. `min_faces` is 1 or more. `sort=name` (the default) puts named people first by name and then unnamed by face count. `sort=faces` is face count descending with ties by name. Any other value answers 422. Each person has `id`, `name`, `is_hidden`, `face_count`, and `thumbnail_face_id`, which is the feature face when Immich has one, else the first face. |
+| `GET /api/people?q=&limit=&offset=&named=&hidden=&min_faces=&sort=&holding=` | `{total, people}` for people with at least one face, where `total` counts the filtered set and `people` is the page. `q` matches a name substring or an id prefix. `limit` is 1 to 500 with a default of 50, and `offset` is 0 or more. `named` is `named`, `unnamed`, or `all` (default). `hidden` is a bool that defaults to true and means hidden people are included. `holding` is a bool that defaults to true, and false leaves leftover holding persons out (Moving Faces). `min_faces` is 1 or more. `sort=name` (the default) puts named people first by name and then unnamed by face count. `sort=faces` is face count descending with ties by name. Any other value answers 422. Each person has `id`, `name`, `is_hidden`, `face_count`, and `thumbnail_face_id`, which is the feature face when Immich has one, else the first face. |
 | `GET /api/people/{id}` | One person of the same shape |
 | `GET /api/people/{id}/faces?near=&limit=` | `{person_id, total, faces}`, each face with `id`, `asset_id`, `box`, `image_width`, `image_height`, and `photo_date`. Faces are ordered by distance in time from `near`, else by date ascending. |
 | `GET /api/candidates?anchor=&cap=` | The engine's result for the anchor. `cap` defaults to `default_distance_cap` and an explicit one outside 0 to 1 answers 422. The document holds `anchor_id`, `cap`, `method`, `anchor_faces`, `candidate_faces`, `survivors`, `seconds`, `assignment_generation`, `dismissed`, and `candidates`. `dismissed` lists `{kind, id}` for every stored dismissal of the anchor, people before faces. It is read from `state.db` on each request and never held with the cached result. A pair that matches no candidate is listed too. Each candidate is as in the candidate engine's output with ISO 8601 dates, including `in_cap_distances`, `known_companions`, and `also_close_to`. |
@@ -1758,7 +1769,7 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `POST /api/merge/{run_id}/undo` | Body `{}`. Starts an undo of the live merge with that journal id (Undo Flow), and answers 202 with the undo run's state document, of kind `merge_undo`. 404 for an id that is not a merge, and 422 for a dry-run merge. 403 when a live undo meets an untested Immich version or a key whose permissions Immich does not report. 403 too for a key lacking `person.create`, `person.update`, `face.update`, or `person.delete`. 409 for an anchor that no longer exists or a merge that is already undone. 409 too for a resume that cannot tell whether an earlier create landed, with the ids to look at. 409 too for an active run of any kind, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails, as for a merge. |
 | `GET /api/merge/current` | The active run's state document, whatever its kind, or the held document while the face detection request holds the slot (section 14), else 404 |
 | `GET /api/merge/{run_id}` | A run's state document, of any kind, from memory for a run started since the process began and else from the journal. 404 for an unknown id. |
-| `POST /api/face-moves` | Body `{person_id, face_ids, target_id}`, `{person_id, face_ids, new_person: {name}}`, or `{person_id, face_ids, unassign: true}`, with 1 to 500 ids and a `name` that may be null. Starts a face move (Moving Faces) and answers 202 with its state document. 404 for an unknown person. 422 for an invalid request or a selection that leaves the person no face. 409 where no face is on the person, or while a run of any kind is active. 403, 502, and 503 as for a merge |
+| `POST /api/face-moves` | Body `{person_id, face_ids, target_id}`, `{person_id, face_ids, new_person: {name}}`, or `{person_id, face_ids, unassign: true}`, with 1 to 500 ids and a `name` that may be null. Starts a face move (Moving Faces) and answers 202 with its state document. 404 for an unknown person. 422 for an invalid request, a target that is a leftover holding person, or a selection that leaves the person no face. 409 where no face is on the person, or while a run of any kind is active. 403, 502, and 503 as for a merge |
 | `POST /api/face-moves/{run_id}/undo` | Body `{}`. Starts the undo of a live face move and answers 202 with its state document. 404 for an id that is not a move, and 422 for a dry run. 409 for one still running or already undone, one that moved no face, a person that is gone, or an active run. 403, 502, and 503 as for a merge |
 | `POST /api/merge/{run_id}/stop` | Body `{}`. Asks the run to stop after its current chunk or face group, or a run of another kind after its current item. It answers the state document, which a finished run answers unchanged. 404 for an unknown id. |
 | `GET /api/merges?limit=&kind=` | Journal rows of one kind newest first as state documents, `limit` 1 to 500 with a default of 50, with no payload. `kind` defaults to `merge`, and a kind the tool does not run answers 422. `merge_undo` lists the undo runs of merges, `face_move` the face moves, and `face_move_undo` their undos |
@@ -4916,3 +4927,4 @@ The banner reads `GET /api/pipeline?work=false`, which leaves out the orientatio
 [issue-334]: https://github.com/ptr727/ImmichMerge/issues/334
 [issue-439]: https://github.com/ptr727/ImmichMerge/issues/439
 [issue-571]: https://github.com/ptr727/ImmichMerge/issues/571
+[issue-578]: https://github.com/ptr727/ImmichMerge/issues/578

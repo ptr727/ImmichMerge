@@ -104,7 +104,12 @@ def seed(user: UserState, tag: str = "b") -> World:
     )
     state.finish_merge(user, undo, "completed", {"restored": [{"old_id": PERSON_2, "new_id": PERSON_3}]})
     move, _ = state.start_merge(user, PERSON_1, {}, "live", {}, kind=state.FACE_MOVE_KIND, dismissed=[FACE_1])
-    state.finish_merge(user, move, "completed", {"target_id": PERSON_3, "target_created": True, "moved": []})
+    state.finish_merge(
+        user,
+        move,
+        "completed",
+        {"target_id": PERSON_3, "target_created": True, "moved": [], "holding": {"id": PERSON_2}},
+    )
     move_undo, _ = state.start_merge(
         user, PERSON_1, {"move_id": move, "person_id": PERSON_3}, "live", {}, kind=state.FACE_MOVE_UNDO_KIND
     )
@@ -227,6 +232,7 @@ CALLS: dict[str, list[Call]] = {
     "last_detection_request": [lambda u, w: state.last_detection_request(u)],
     "later_merges": [lambda u, w: state.later_merges(u, 0, PERSON_1)],
     "later_moves": [lambda u, w: state.later_moves(u, 0)],
+    "holding_ids": [lambda u, w: state.holding_ids(u)],
     "latest_clip_classifier": [lambda u, w: state.latest_clip_classifier(u)],
     "list_changes": [
         lambda u, w: state.list_changes(u, None, 10),
