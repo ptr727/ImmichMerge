@@ -140,6 +140,21 @@ def test_an_accept_not_made_one_by_one_is_no_answer_and_is_withdrawn(script: Mod
     assert script.read_answer([taken, dismiss("upright")]).truth == 0
 
 
+@pytest.mark.parametrize("turn", [90, 180])
+def test_a_replayed_accept_takes_the_place_of_an_unapplied_bulk_accept(script: ModuleType, turn: int) -> None:
+    records = [accept(90, bulk=True), accept(turn, client="replay"), outcome("applied")]
+    answer = script.read_answer(records)
+    assert (answer.truth, answer.missing) == (None, "not answered one by one")
+
+
+@pytest.mark.parametrize("client", ["replay", "journal"])
+def test_an_apply_confirms_the_last_accept_before_it(script: ModuleType, client: str) -> None:
+    later = [accept(90, client=client), accept(180, bulk=True), outcome("applied")]
+    assert script.read_answer(later).truth == 180
+    second = [accept(90, bulk=True), accept(270, bulk=True), outcome("applied")]
+    assert script.read_answer(second).truth == 270
+
+
 def test_a_journal_dismissal_is_no_answer_and_a_replayed_one_is(script: ModuleType) -> None:
     assert script.read_answer([record("dismiss", client="journal")]).missing == "not answered one by one"
     assert script.read_answer([dismiss("upright", client="replay")]).truth == 0
@@ -267,6 +282,7 @@ def test_the_totals_are_printed_with_no_id(
     assert "CLIP proposals with no answer given one by one: 1.\n" in printed
     assert "  CLIP's proposals in the sample: 6\n    with a truth: 5\n    no answer: 1\n" in printed
     assert "these totals are not final" in printed
+    assert "Finds that CLIP has not reached yet are missing from these totals.\n" in printed
     assert not any(name in printed for name in mixed() if "-" in name)
 
 

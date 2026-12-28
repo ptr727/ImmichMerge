@@ -57,12 +57,13 @@ def read_answer(records: list[Record]) -> Answer:
             standing = bulk = None
             aside = False
         elif action in ("accept", "dismiss"):
+            bulk = None
             if record["client"] == "journal" or (action == "accept" and record["client"] == "replay"):
                 aside = True
             elif action == "accept" and record["bulk"]:
                 bulk = record
             elif action == "accept" or detail.get("answer") in ("upright", "unclear"):
-                standing, bulk = record, None
+                standing = record
         elif action == "applied" and live and result == "verified" and bulk is not None:
             standing, bulk = bulk, None
     if standing is None:
@@ -205,6 +206,8 @@ def print_score(mark: dict[str, Any], counts: dict[str, Counter[str]]) -> None:
     print(f"  wrong, it needs another turn: {unknown['wrong turn']}")
     print("\nA sideways photo that neither detector proposed is mostly never answered.")
     print("So what both miss cannot be read from these totals.")
+    print("Finds that CLIP has not reached yet are missing from these totals.")
+    print('So "right by only CLIP" can be too low, and the export cannot say by how much.')
     waiting = unanswered + above["not answered one by one"]
     clip_waiting = theirs["no answer"] + theirs["not answered one by one"]
     if waiting or clip_waiting:

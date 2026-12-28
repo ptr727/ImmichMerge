@@ -713,6 +713,7 @@ These are its rules.
   An `accept` whose `client` is `replay` is none, since a replay builds it from another library's edits and stored turns.
   A replayed `dismiss` is one, since it repeats an answer the user gave.
   A `bulk` accept is none until a live `applied` record whose `outcome` is `verified` follows it with no withdrawal between.
+  An apply confirms the last accept before it, so any later accept or dismissal takes a `bulk` one's place.
 - **Withdrawal.** A later `take_back`, `restore`, `flag`, or live `undone` that landed or may have withdraws every answer before it.
   The last answer not withdrawn stands.
 - **No truth.** The standing answer gives one only where its `edits` is an empty list, and an `unclear` one gives none.
@@ -723,12 +724,14 @@ These are its rules.
 - **Sample.** It is the photos the rotation model judged under `rotation_mark.revision` at a position at or below the mark.
 - **Proposals.** The model proposes a turn other than 0 that is above its threshold, and CLIP proposes every turn other than 0.
 - **Comparison.** A missing CLIP opinion is unknown (section 14, The sample), so the two are compared only where both have one.
+- **CLIP's reach.** A find that no CLIP scan has confirmed yet, past the 500 candidates of one scan, is in no total.
 
 The file holds no opinion for a photo with neither a `turn` record nor a queue row.
 So the photos above the threshold that no other reason explains are counted as having no answer.
 The CLIP proposals in the sample are counted by the same reasons.
-That count takes in waiting cards, and also photos trashed since, judged while edited, or never queued.
-The file cannot tell these apart, so the count need not reach 0.
+The model's count of photos above the threshold with no answer given one by one takes in waiting cards.
+It also takes in photos trashed since, judged while edited, or never queued.
+The file cannot tell these apart, so that count need not reach 0.
 
 ### Replay
 

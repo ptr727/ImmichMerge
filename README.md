@@ -1040,11 +1040,17 @@ It helps you decide whether the model can replace CLIP.
 Do these steps in order.
 
 1. Start the rotation scan on the Orientation tab.
-2. Run the CLIP scan when the rotation scan pauses or ends, before you answer.
+2. Run the CLIP scan when the rotation scan pauses or ends, and do it before you answer.
+   A finished CLIP scan shows how many candidates it confirmed, such as `500 of 500`.
+   Run it again until that number is below 500, or no number shows.
+   A large library can take several scans, and stopping early makes the model look better than it is.
 3. Answer the cards.
    Start the rotation scan again for more, and repeat from step 2.
 4. [Export your answers](#export-your-answers).
 5. Run the script on that file.
+
+The command needs [uv][uv-link] and a checkout of this repository, at the release of the tool that wrote the file.
+Run it from that checkout.
 
 ```shell
 uv run python scripts/rotation_score.py --export immichmerge-export.json
@@ -1062,7 +1068,8 @@ A card that was accepted in bulk counts only once its turn is applied.
 
 A sideways photo that neither detector proposed is mostly never answered, so the totals cannot show what both miss.
 The totals are not final while a card still waits for an answer, or for its accepted turn to be applied.
-The count of photos with no answer also holds photos that never got a card, so it need not reach 0.
+Only the model's count of photos with no answer also holds photos that never got a card, so it need not reach 0.
+The grid shows each source's surest cards first, so shares read before every card is answered can look better than the final ones.
 [ARCHITECTURE.md][architecture-rotation-score] gives the rules for which answer counts.
 
 ## How This Project Is Built
