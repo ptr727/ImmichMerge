@@ -1,5 +1,7 @@
 """Random sequences of merges, face moves, their undos, and changes made in Immich, against what really happened.
 
+A face move goes to a person or, unassigning, to none, and Immich may assign a face that is on none by itself.
+
 Each model watches Immich itself, never the tool's account of what it did.
 
 `Model` runs without faults and states exactly what each undo returns.
@@ -7,6 +9,7 @@ It keeps, for each face, the runs that moved it and have not given it back, each
 An undo may return a face only where the run's own entry is there and the face is where that run put it.
 No newer run may hold it either. For a move's undo that is any newer run. For a merge's it is one that put the face
 on the same person.
+An unassigning move's undo takes a face that is on no person, and settles one found back where it came from.
 Nor may an undo of an older run have returned it since the run: that was a newer decision.
 
 `Faulted` breaks a run at one of its writes: a stop, the process ending, a refusal, or an answer that is lost.
@@ -43,7 +46,10 @@ Doc = dict[str, Any]
 
 @dataclass
 class Ran:
-    """A run of the sequence: a move from `source` to `target`, or a merge of `source` into `target`."""
+    """A run of the sequence: a move from `source` to `target`, or a merge of `source` into `target`.
+
+    An `unassign` move's `target` is its holding person.
+    """
 
     kind: str
     document: Doc
@@ -95,7 +101,8 @@ class Model:
         )
 
     def step(self) -> None:
-        choice = self.random.choices(("move", "merge", "undo", "hand", "delete"), (30, 10, 35, 20, 5))[0]
+        steps = ("move", "unassign", "merge", "undo", "hand", "recognize", "delete")
+        choice = self.random.choices(steps, (22, 14, 10, 38, 16, 10, 5))[0]
         getattr(self, choice)()
         actual = {face: owner for face, owner in self.mover.library.face_person.items() if face in self.owner}
         differ = {face: (self.owner[face], owner) for face, owner in actual.items() if self.owner[face] != owner}
@@ -123,6 +130,40 @@ class Model:
             self.owner[face] = target
         self.runs.append(Ran("move", document, source, target, set(chosen), covers))
 
+    def unassign(self) -> None:
+        sources = [person for person in self.people() if len(self.faces(person)) >= 2]
+        if not sources:
+            return
+        source = self.random.choice(sources)
+        faces = self.faces(source)
+        chosen = self.random.sample(faces, self.random.randint(1, min(3, len(faces) - 1)))
+        covers = {source: self.cover(source)}
+        document = self.mover.unassign(source, chosen)
+        assert document["outcome"] == "completed", (document, self.log)
+        self.log.append(f"unassign {document['journal_id']} {source[-4:]} {[f[-4:] for f in chosen]}")
+        self.counts["unassigns"] += 1
+        for face in chosen:
+            self.owner[face] = None
+        self.runs.append(Ran("unassign", document, source, document["target_id"], set(chosen), covers))
+
+    def recognize(self) -> None:
+        """Assign one face that is on no person, as Immich's recognition does, mostly one a run took off a person."""
+        loose = [face for face, owner in self.owner.items() if owner is None]
+        people = self.people()
+        if not loose or not people:
+            return
+        taken = [(face, run.source) for run in self.runs if run.kind == "unassign" for face in run.took - run.returned]
+        aimed = [(face, person) for face, person in taken if face in loose and person in people]
+        if aimed and self.random.random() < 0.8:
+            face, person = self.random.choice(aimed)
+            person = person if self.random.random() < 0.6 else self.random.choice(people)
+        else:
+            face, person = self.random.choice(loose), self.random.choice(people)
+        self.log.append(f"recognize {face[-4:]} -> {person[-4:]}")
+        self.counts["faces recognized"] += 1
+        self.mover.library.face_person[face] = person
+        self.owner[face] = person
+
     def merge(self) -> None:
         people = self.people()
         if len(people) < 3:
@@ -145,7 +186,7 @@ class Model:
         # Mostly a run that still holds a face, since a finished one only answers 409.
         holding = [run for run in self.runs if run.took - run.returned and not run.merge_undone]
         run = self.random.choice(holding if holding and self.random.random() < 0.8 else self.runs)
-        if run.kind == "move":
+        if run.kind != "merge":
             self.undo_move(run)
         else:
             self.undo_merge(run)
@@ -161,18 +202,24 @@ class Model:
             return
         assert response.status_code == 202, (response.text, self.log)
         document = wait_done(self.mover.client, response.json()["run_id"])
-        expected = {face for face in left if self.owner[face] == run.target and not self.held(face, run)}
+        there = None if run.kind == "unassign" else run.target
+        expected = {face for face in left if self.owner[face] == there and not self.held(face, run)}
+        back = set[str]()
+        if run.kind == "unassign":
+            back = {face for face in left if self.owner[face] == run.source and not self.held(face, run)}
+        assert set(document["returned_before"]) == back, (document["returned_before"], back, self.log)
         returned = {item["id"] for item in document["returned"]}
         # A failed cover leaves the undo to run again, though every face is back.
         run.cover_failed = document["cover"] == "failed"
         assert returned == expected, (returned ^ expected, document["skipped"], self.log)
         self.counts["move undos"] += 1
         self.counts["faces returned by a move undo"] += len(returned)
-        self.counts["faces left by a move undo"] += len(left - returned)
+        self.counts["faces left by a move undo"] += len(left - returned - back)
+        self.counts["faces settled by an unassign undo"] += len(back)
         for face in returned:
             self.owner[face] = run.source
-        run.returned |= returned
-        self.undone.append((self.place(run), len(self.runs), returned))
+        run.returned |= returned | back
+        self.undone.append((self.place(run), len(self.runs), returned | back))
 
     def undo_merge(self, run: Ran) -> None:
         covered: set[str] = set()
@@ -285,6 +332,7 @@ class Faulted:
         self.owners = {face: library.face_person[face] for face in self.watched}
         self.covers = {person: library.people[person].feature_face_id for person in self.pool}
         self.writer: dict[str, tuple[str, int]] = {}
+        self.recognized: set[tuple[str, str]] = set()
         self.alias: dict[str, str] = {}
         self.broken = False
 
@@ -393,7 +441,18 @@ class Faulted:
         rows = self.mover.rows()
         return (rows[-1][0] if rows else 0) + 1
 
-    def move(self, broken: bool) -> None:
+    def recognize(self) -> None:
+        loose = [face for face in self.watched if self.mover.library.face_person.get(face, "") is None]
+        if not loose or not self.people():
+            return
+        face, person = self.random.choice(loose), self.random.choice(self.people())
+        self.mover.library.face_person[face] = person
+        self.writer[face] = ("hand", 0)
+        self.recognized.add((face, person))
+        self.counts["faces recognized"] += 1
+        self.log.append(f"recognize {face[-4:]} -> {person[-4:]}")
+
+    def move(self, broken: bool, unassign: bool = False) -> None:
         sources = [person for person in self.people() if len(self.mover.faces_of(person)) >= 2 and self.on(person)]
         if not sources:
             return
@@ -403,6 +462,9 @@ class Faulted:
         if len(chosen) == len(self.mover.faces_of(source)):
             chosen = chosen[:-1]
         if not chosen:
+            return
+        if unassign:
+            self.launch("unassign", source, lambda: self.mover.post_move(source, chosen, unassign=True), broken)
             return
         others = [person for person in self.people() if person != source]
         target = self.random.choice(others) if others and self.random.random() < 0.7 else None
@@ -417,7 +479,7 @@ class Faulted:
             return
         anchor, *sources = self.random.sample(people, self.random.choice((2, 2, 3)))
         # A move cannot be undone to a person that a merge's undo recreated under a new id.
-        moved = {run.source for run in self.runs if run.kind == "move"}
+        moved = {run.source for run in self.runs if run.kind != "merge"}
         moved |= {run.document["target_id"] for run in self.runs if run.kind == "move"}
         if restricted and moved.intersection(sources):
             return
@@ -439,7 +501,7 @@ class Faulted:
     def undo(self, run: Seen, broken: bool) -> tuple[int, str]:
         post = (
             (lambda: self.mover.post_back(run.document))
-            if run.kind == "move"
+            if run.kind != "merge"
             else (lambda: self.mover.post_undo(run.document))
         )
         status, document = self.run(post, "undo", run, broken)
@@ -457,21 +519,28 @@ class Faulted:
 
         The undo of a newer run that returned a face there hands it back to this run, so that counts as well.
         Where that undo was broken, the newer run still claims the face until its undo runs again.
+        A cut-off undo of an unassigning move reads a face recognition put on the source as proof of earlier sends.
+        The faces it then skips as moved are left.
         """
-        move = run.kind == "move"
+        move = run.kind != "merge"
         if move and run.source not in self.mover.library.people:
             return
         target = run.document["target_id"] if move else run.source
+        places = {target, None} if run.kind == "unassign" else {target}
         gone = {item["id"] for item in document["skipped"] if item.get("reason") == "restored_person_gone"}
         # A face this run's undo already took back is never taken again, wherever it went since.
         returned_once = {face for taken, _ in run.undos for face in taken}
         # A newer run that moved a face claims it until its own undo takes it back, whoever put it where it is now.
         claimed = {face for face in run.landed if self.claimed_after(run.id, face)}
-        for face in run.landed - gone - returned_once - claimed:
+        misread = set[str]()
+        proof = any(person == run.source and face in run.landed for face, person in self.recognized)
+        if run.kind == "unassign" and proof and any(broke for _, broke in run.undos):
+            misread = {item["id"] for item in document["skipped"] if item.get("reason") == "moved_since"}
+        for face in run.landed - gone - returned_once - claimed - misread:
             who, number = self.writer.get(face, ("", 0))
             returned = who == "undo" and number > run.id and not self.broke(number, face)
             own = (who, number) == ("run", run.id) or returned
-            left = own and self.mover.library.face_person[face] == target
+            left = own and self.mover.library.face_person[face] in places
             assert not left, ("left behind", face, document["skipped"], self.log)
 
     def claimed_after(self, number: int, face: str) -> bool:
@@ -509,9 +578,12 @@ class Faulted:
 
     def mixed(self, steps: int) -> None:
         for _ in range(steps):
-            choice = self.random.choices(("move", "merge", "undo", "hand"), (30, 12, 40, 14))[0]
-            if choice == "move":
-                self.move(True)
+            steps = ("move", "unassign", "merge", "undo", "hand", "recognize")
+            choice = self.random.choices(steps, (22, 16, 12, 40, 12, 8))[0]
+            if choice in ("move", "unassign"):
+                self.move(True, unassign=choice == "unassign")
+            elif choice == "recognize":
+                self.recognize()
             elif choice == "merge":
                 self.merge(True, restricted=False)
             elif choice == "hand":
@@ -527,7 +599,7 @@ class Faulted:
         """Run merges and moves, undo them all newest first until none answers, and compare with the start."""
         for _ in range(self.random.randint(2, 6)):
             if self.random.random() < 0.7:
-                self.move(broken)
+                self.move(broken, unassign=self.random.random() < 0.4)
             else:
                 self.merge(broken, restricted=True)
         for run in reversed(self.runs):
