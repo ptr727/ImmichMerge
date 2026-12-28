@@ -1174,8 +1174,8 @@ Its `LICENSE` and `NOTICE` files sit beside it in `/app/models/rightwayup/`.
 [automatic-scans]: #automatic-scans
 [decision-record]: #the-decision-record
 [go-live]: #go-live
-[sign-in]: #sign-in
 [setup]: #setup
+[sign-in]: #sign-in
 [upgrading]: #upgrading-from-immichpeoplemerge
 [upgrading-steps]: #upgrading
 
