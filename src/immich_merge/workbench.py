@@ -688,13 +688,11 @@ class Workbench:
             faces_of = _store_faces(store, {person_id: store.person_index[person_id] for person_id in people})
             return ReplayView(_export_faces(store, rows), people, dict(faces_of))
 
-    def search(
-        self, anchor_id: str, cap: float, holdings: Callable[[], Mapping[str, Collection[str]]] = dict
-    ) -> Searched:
+    def search(self, anchor_id: str, cap: float, holdings: Callable[[], Mapping[str, str]] = dict) -> Searched:
         """Re-read assignments and search, as one step, so the answer matches Immich as of this call.
 
-        `holdings` answers the holding persons on record with the people each one's faces left. A leftover one is no
-        candidate of those people, and its name counts for nobody.
+        `holdings` answers the holding persons on record with the person each one's faces left. A leftover one is no
+        candidate of that person, and its name counts for nobody.
         """
         with self._lock:
             store, engine = self._ready()
@@ -704,7 +702,7 @@ class Workbench:
             try:
                 recorded = cache(holdings)
                 leftover = _leftover_rows(store, recorded)
-                hidden = [row for row in leftover if anchor_id in recorded()[store.people[row].id]]
+                hidden = [row for row in leftover if recorded()[store.people[row].id] == anchor_id]
                 result = engine.search(anchor_id, cap, hidden=hidden, unnamed=leftover)
                 return Searched(result, store.assignment_generation)
             except KeyError as error:

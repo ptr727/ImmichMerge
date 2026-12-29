@@ -1177,7 +1177,7 @@ The UI shows load progress while the store is not ready.
   The exemplar path is therefore exact, not an approximation, and the response states which path ran.
   Its value is in skipping most of the product at small caps, because a large cap lets nearly every face survive.
 - **Targets:** under 5 s for a 2,000-face anchor and under 20 s for a 36,000-face anchor.
-  Results are cached per anchor, cap, and assignment generation until assignments change.
+  Results are cached per anchor, cap, assignment generation, and the leftover holding persons left out, until assignments change.
   The targets are for the synthetic corpus below with its 20 named people.
   The "Also close to" step below grows with the faces on named people.
   With every person named, the 2,000-face target is missed at cap 0.6, and the 36,000-face one can be.
@@ -1635,6 +1635,10 @@ That of an undo holds `move_id`, `unassign`, `person_id`, `target_id`, `totals`,
   It does so at its next run: nightly where a face was added since the last one, or "Missing".
 - After a cut-off undo of an unassigning move, a face that recognition put on the source reads as proof.
   It shows that the undo landed the faces sent before it.
+- A leftover holding person and the person its faces left are both known by the ids they had at the run.
+  A merge that removes either one, and its undo, gives that one a new id.
+  The candidate search then offers the holding person to the person its faces left.
+  Where the holding person has the new id, it counts as any named person everywhere.
 - A face returned to unassigned is hidden from the candidates of the person it left, where Restore shows it.
   Recognition can still put it back on that person.
   The export carries the dismissal, and a replay asks for it where the face is loose in the other library.
