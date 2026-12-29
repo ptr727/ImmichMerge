@@ -175,7 +175,8 @@ PREVIEW_VERSIONS_SQL: LiteralString = (
 )
 """Every image the photo analysis reads, live photos and GIFs included, with the version of its preview.
 
-Immich sets `updatedAt` on every update of the row, so a changed preview always has a newer one.
+Immich sets `updatedAt` on every update of the row. The edit job always updates it after it writes the edited preview.
+Any other redraw does so where the picture's thumbhash changes.
 The owner is the only parameter.
 """
 

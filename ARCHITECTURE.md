@@ -417,8 +417,8 @@ Every row made before it keeps its values and takes an empty owner.
 Migration 16 adds the Orientation tab's `turn_opinions` table (section 14, State and Routes).
 Migration 17 adds `rotation_marks`, the rotation scan's mark (section 14, Rotation Model).
 Migration 18 adds `run_id` to `dismissals`, which names the face move that stored the pair and is null for one the user stored.
-Migration 19 adds `photo_features`, what the photo analysis found in each photo (section 15, Analysis).
 It fills in nothing for moves made before it.
+Migration 19 adds `photo_features`, what the photo analysis found in each photo (section 15, Analysis).
 
 | Table | Columns |
 | --- | --- |
@@ -4705,7 +4705,8 @@ A change to the features raises their version, and the next run analyzes every p
 The preview version is the asset's `updatedAt`.
 At Immich `v4.0.0`, read on 2026-12-29, a trigger (`updated_at` in `server/src/schema/functions.ts`) sets it before every update of the row.
 `handleAssetEditThumbnailGeneration` updates the row after it writes an edited preview, and `handleGenerateThumbnails` updates it where the thumbhash changes.
-So a changed picture always has a newer value.
+So the edit job always gives a newer value, and any other redraw does where the picture's thumbhash changes.
+A redraw that keeps the value keeps the features, which is fine, since the picture is the same.
 Any other change to the row, such as a favorite, gives one too, which costs one extra analysis of that photo.
 Immich's own CLIP vector stays stale after an edit until smart search is run again on all assets.
 These features do not depend on it.
