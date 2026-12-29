@@ -220,7 +220,11 @@ def build_status(deps: Dependencies) -> dict[str, Any]:
 
 
 def build_pipeline(
-    deps: Dependencies, suspects_waiting: Callable[[], int | None], store: Callable[[], StoreStatus]
+    deps: Dependencies,
+    suspects_waiting: Callable[[], int | None],
+    store: Callable[[], StoreStatus],
+    photos_to_analyze: Callable[[], int | None],
+    analyzing: bool,
 ) -> dict[str, Any]:
     """The pipeline document; every failure is reported in it, never raised."""
     status = build_status(deps)
@@ -248,14 +252,17 @@ def build_pipeline(
         except ImmichError as error:
             queues_error = f"Reading Immich's job queues failed: {error}"
     loaded = store()
+    readable = database["reachable"] and database["schema_ok"]
     return pipeline.build_document(
         status,
         config,
         config_error,
         queues,
         queues_error,
-        suspects_waiting() if database["reachable"] and database["schema_ok"] else None,
+        suspects_waiting() if readable else None,
         loaded.unnamed_people if loaded.state == "ready" else None,
+        photos_to_analyze() if readable else None,
+        analyzing,
     )
 
 
@@ -724,8 +731,14 @@ def create_app(deps: Dependencies) -> FastAPI:
 
     @app.get("/api/pipeline", include_in_schema=False)
     def get_pipeline(user: CurrentUser, work: bool = True) -> dict[str, Any]:
-        """`work=false` leaves out the orientation count, whose cost grows with the queue, for the banner's poll."""
-        return build_pipeline(deps, user.suspects_waiting if work else lambda: None, user.workbench.status)
+        """`work=false` leaves out the counts whose cost grows with the library, for the banner's poll."""
+        return build_pipeline(
+            deps,
+            user.suspects_waiting if work else lambda: None,
+            user.workbench.status,
+            user.photos_to_analyze if work else lambda: None,
+            user.analysis_running(),
+        )
 
     @app.get("/api/face-settings", include_in_schema=False)
     def get_face_settings() -> dict[str, Any]:

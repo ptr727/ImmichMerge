@@ -24,6 +24,24 @@ async function stacksClearOfTheAnswers(page: Page): Promise<void> {
   if (full !== null) await page.setViewportSize(full);
 }
 
+async function answersStayClearOfThePhotos(page: Page): Promise<void> {
+  const full = page.viewportSize();
+  await page.getByRole("button", { name: "Find pairs", exact: true }).click();
+  await ready(page);
+  for (const size of [{ width: 1280, height: 420 }, { width: 800, height: 420 }, { width: 480, height: 600 }]) {
+    await page.setViewportSize(size);
+    const answers = page.getByTestId("answer-bar");
+    await answers.scrollIntoViewIfNeeded();
+    const bar = await answers.boundingBox();
+    for (const frame of await page.getByTestId("pair-frame").all()) {
+      const box = await frame.boundingBox();
+      expect(box!.y + box!.height, `${size.width}x${size.height}`).toBeLessThanOrEqual(bar!.y);
+    }
+    await expect(page.getByRole("button", { name: /^Same/ })).toBeInViewport({ ratio: 1 });
+  }
+  if (full !== null) await page.setViewportSize(full);
+}
+
 test.afterAll(async ({ request }) => {
   const document = (await (await request.get(`${SMALL}/api/duplicates`)).json()) as { state: string };
   if (document.state === "running") expect((await request.post(`${SMALL}/api/duplicates/stop`, { data: {} })).ok()).toBe(true);
@@ -82,4 +100,21 @@ test("finds pairs, takes answers by key, goes back, and exports them", async ({ 
   expect(lines.map((line) => JSON.parse(line) as { first: string; second: string; category: string })).toEqual([
     { first: second.split(":")[0], second: second.split(":")[1], category: "control" },
   ]);
+});
+
+test("analyzes the photos, keeps the result over a reload, and leaves the pipeline nothing to analyze", async ({ page }) => {
+  await page.goto(`${SMALL}/#/duplicates`);
+  const state = page.getByTestId("analysis-state");
+  await expect(state).toHaveText(/^(Idle|Finished|Stopped)$/);
+  await page.getByRole("button", { name: "Start photo analysis" }).click();
+  await expect(state).toHaveText("Finished", { timeout: 60_000 });
+  await expect(page.getByTestId("analysis-counts")).toHaveText(/^\d+ already analyzed, 0 skipped$/);
+  await page.reload();
+  await expect(state).toHaveText("Finished");
+  await answersStayClearOfThePhotos(page);
+  await page.getByRole("link", { name: "Pipeline", exact: true }).click();
+  const step = page.locator('[data-step="analyze"]');
+  await expect(step.getByTestId("step-work")).toHaveText("0 photos to analyze");
+  await step.getByRole("link", { name: "Open Duplicates" }).click();
+  await expect(page.getByTestId("duplicates-page")).toBeVisible();
 });

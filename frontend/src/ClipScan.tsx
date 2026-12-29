@@ -10,10 +10,6 @@ export function clipPhase(doc: ClipScanState): string {
   return doc.phase === null ? doc.state : `${doc.state}, ${doc.phase}`;
 }
 
-export function clipDone(doc: ClipScanState): string {
-  return doc.total > 0 ? `${doc.done} of ${doc.total}` : "";
-}
-
 export function clipCounts(doc: ClipScanState): string {
   const unscored = doc.unscored > 0 ? `, ${doc.unscored} unscored` : "";
   return `${queueChange(doc)}${unscored}`;
@@ -50,7 +46,6 @@ export default function ClipScan({ onChanged }: Props) {
       scan={scan}
       onStart={() => start(startClipScan, "Starting the CLIP scan")}
       phase={clipPhase}
-      done={clipDone}
       counts={clipCounts}
     >
       {doc?.classifier != null && (

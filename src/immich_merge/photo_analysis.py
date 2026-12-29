@@ -2,7 +2,7 @@
 
 It runs in the background by the lifecycle of `background_scan`, beside any other scan and any run.
 It looks once at each photo's edited preview, stores small features of it in `state.db`, and writes nothing to Immich.
-A later run analyzes only the photos whose preview or whose features changed.
+A later run analyzes only the photos whose preview or whose features changed, and those that failed.
 """
 
 import threading
@@ -52,6 +52,30 @@ def color_statistics(image: Image.Image) -> bytes:
     return np.concatenate((lab.mean(axis=(0, 1)), lab.std(axis=(0, 1)))).astype("<f4").tobytes()
 
 
+def not_current(versions: dict[str, str], held: dict[str, HeldFeatures]) -> tuple[list[str], list[str]]:
+    """The photos whose stored row is not of the current versions, then those whose failure is.
+
+    A run does both. Only the first are left to analyze, since a failed photo has been looked at.
+    """
+    changed: list[str] = []
+    failed: list[str] = []
+    for asset_id, preview_version in versions.items():
+        row = held.get(asset_id)
+        if row is None or row.preview_version != preview_version or row.features_version != FEATURES_VERSION:
+            changed.append(asset_id)
+        elif row.failed:
+            failed.append(asset_id)
+    return changed, failed
+
+
+def photos_to_analyze(user: UserState, reads: SuspectReads) -> int:
+    """How many photos of the library are left to analyze."""
+    with reads.open() as session:
+        versions = session.preview_versions()
+    changed, _failed = not_current(versions, state.held_features(user))
+    return len(changed)
+
+
 @dataclass(frozen=True)
 class AnalysisEnvironment:
     """What a run reads and calls. `queue_status` answers None where the admin key cannot read queues."""
@@ -63,9 +87,12 @@ class AnalysisEnvironment:
 
 @dataclass
 class AnalysisProgress(Progress):
-    """What the analysis's document adds. `total` counts the photos this run has to do."""
+    """What the analysis's document adds. `total` counts the photos this run has to do.
 
-    unchanged: int = 0
+    `unchanged` is None until the run has read the library.
+    """
+
+    unchanged: int | None = None
     skipped: int = 0
     waiting_for: list[str] = field(default_factory=list[str])
 
@@ -127,15 +154,8 @@ class PhotoAnalysis(BackgroundScan[_Plan, AnalysisProgress]):
             versions = session.preview_versions()
         state.drop_missing_features(plan.user, versions.keys())
         held = state.held_features(plan.user)
-        changed: list[str] = []
-        failed: list[str] = []
-        for asset_id in sorted(versions):
-            row = held.get(asset_id)
-            if row is None or (row.preview_version, row.features_version) != (versions[asset_id], FEATURES_VERSION):
-                changed.append(asset_id)
-            elif row.failed:
-                failed.append(asset_id)
-        wanted = [*changed, *failed]
+        changed, failed = not_current(versions, held)
+        wanted = [*sorted(changed), *sorted(failed)]
         self._set(total=len(wanted), unchanged=len(versions) - len(wanted))
         self._analyze_all(plan, wanted, versions, held)
 
