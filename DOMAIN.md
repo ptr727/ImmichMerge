@@ -267,7 +267,7 @@ The bold row is the setup recommended below.
 
 - **None of these rows is the tool as it runs today.**
   No classifier trained on public photos ships, and every scan trains on the user's own library.
-  For local training, only the figures under [The Detector](#the-detector) exist, such as 98.5% for the right turn from all four turns.
+  For local training, only the figures under [The Detector][the-detector] exist, such as 98.5% for the right turn from all four turns.
   Those cover one library, one CLIP model, and photos turned on purpose, so they are not comparable with this table.
 - **One look by a photo model finds many more turned photos than a classifier trained on public photos.**
   Most of the gap is the classifier's own answers, since four looks with no first stage still give only 56% to 67% the recorded turn.
@@ -331,7 +331,7 @@ Shipping classifiers trained on public photos is dropped.
 [Issue 227][issue-227] keeps its goal, a first scan without training, and its plan is now RightWayUp Fast.
 
 **Decided on 2026-12-27:** the maintainer chose to build it as a second detector beside the CLIP one, on trial.
-The image holds the model file, as [ARCHITECTURE.md](./ARCHITECTURE.md#rotation-model) describes.
+The image holds the model file, as [ARCHITECTURE.md][architecture-rotation-model] describes.
 
 **This evidence alone does not replace local training.**
 The test below comes first. It is approved, and it has not run.
@@ -645,7 +645,7 @@ No result from these pairs is recorded yet.
 
 - Do the simple checks and a model catch more copies together than either does alone? See [issue 336][issue-336].
 - Does alignment confirm copies reliably on pairs it did not label?
-- Does RightWayUp Fast match local training on one real library? See [the test](#a-test-before-replacing-local-training).
+- Does RightWayUp Fast match local training on one real library? See [the test][replacement-test].
 
 ## Repeating the Experiments
 
@@ -680,9 +680,12 @@ Keep a result that a later one replaces, and say what replaced it.
 [architecture-clip]: ./ARCHITECTURE.md#clip-detector
 [architecture-groups]: ./ARCHITECTURE.md#groups-of-unnamed-people
 [architecture-outliers]: ./ARCHITECTURE.md#outlier-faces
+[architecture-rotation-model]: ./ARCHITECTURE.md#rotation-model
 [architecture-shipped]: ./ARCHITECTURE.md#shipped-classifiers
 [architecture-survey]: ./ARCHITECTURE.md#existing-tools-surveyed
 [operations-tools]: ./OPERATIONS.md#tool-usage
+[replacement-test]: #a-test-before-replacing-local-training
+[the-detector]: #the-detector
 
 <!-- External -->
 
