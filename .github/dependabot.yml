@@ -15,7 +15,9 @@ updates:
   # The "/" directory covers only .github/workflows and a root action.yml.
   - package-ecosystem: "github-actions"
     target-branch: "main"
-    directory: "/"
+    directories:
+      - "/"
+      - "/.github/actions/*"
     schedule:
       interval: "daily"
     groups:
@@ -25,7 +27,9 @@ updates:
 
   - package-ecosystem: "github-actions"
     target-branch: "develop"
-    directory: "/"
+    directories:
+      - "/"
+      - "/.github/actions/*"
     schedule:
       interval: "daily"
     groups:
@@ -45,6 +49,7 @@ updates:
         exclude-patterns:
           - "ruff"
           - "mypy"
+          - "pyright"
 
   - package-ecosystem: "uv"
     target-branch: "develop"
@@ -58,6 +63,7 @@ updates:
         exclude-patterns:
           - "ruff"
           - "mypy"
+          - "pyright"
 
   - package-ecosystem: "npm"
     target-branch: "main"

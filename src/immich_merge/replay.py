@@ -7,7 +7,7 @@ ARCHITECTURE.md section 5, Replay, holds the rules.
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -36,13 +36,25 @@ from immich_merge.state import (
 from immich_merge.workbench import ReplayView, Workbench
 
 PLAN_FORMAT = 1
+EXPORT_LISTS = (
+    "photos",
+    "people",
+    "faces",
+    "not_same",
+    "confirmed",
+    "unassigned",
+    "dismissed_turns",
+    "accepted_turns",
+    "duplicates",
+)
+"""The lists of an export that a plan reads, each of which the file must hold."""
 MIN_OVERLAP = 0.5
 CONFIRMATIONS_MAX = 500
 _SHA1 = re.compile("[0-9a-f]{40}")
 
 Step = Literal["turns", "people", "answers"]
 UnmatchedKind = Literal[
-    "photo", "face", "person", "not_same", "confirmed", "accepted_turn", "dismissed_turn", "duplicate"
+    "photo", "face", "person", "not_same", "confirmed", "unassigned", "accepted_turn", "dismissed_turn", "duplicate"
 ]
 Reason = Literal[
     "no_identity",
@@ -126,6 +138,8 @@ def replay_plan(
     """
     if export.get("format") != EXPORT_FORMAT:
         raise ReplayRefused(f"Not an export this version reads: `format` must be {EXPORT_FORMAT}")
+    if missing := [name for name in EXPORT_LISTS if not isinstance(export.get(name), list)]:
+        raise ReplayRefused(f"Not an export this version reads: no list `{'`, `'.join(missing)}`")
     file_table = _table(export_keys)
     here_table = _table(import_keys)
     plan = _Plan()
@@ -163,6 +177,7 @@ def replay_plan(
         plan.ask("turns", "/api/orientation/apply", {"items": items[start : start + ASSET_IDS_MAX]}, run=True)
     people = _PeoplePlan(plan, export, paired, library.view)
     people.run()
+    people.unassign(library.dismissals)
     _plan_answers(plan, export, people, library)
     for each in export["duplicates"]:
         plan.unmatched("duplicate", "not_supported", each["first"], each["second"])
@@ -520,7 +535,10 @@ def _plan_dismissed_turns(
 
 
 class _PeoplePlan:
-    """The merges, moves, names, and hides that put the faces of each answered person of the file on one person here."""
+    """The merges, moves, names, and hides that put the faces of each answered person of the file on one person here.
+
+    Then the moves that take the faces the user returned to unassigned off the people here they were returned from.
+    """
 
     def __init__(
         self, plan: _Plan, export: Mapping[str, Any], paired: Mapping[str, set[str]], view: ReplayView
@@ -536,6 +554,9 @@ class _PeoplePlan:
         for face in export["faces"]:
             if face["person_id"] is not None:
                 self.file_faces[face["person_id"]].append(face["face_id"])
+        self.returned: dict[str, list[str]] = defaultdict(list)
+        for each in export["unassigned"]:
+            self.returned[each["person_id"]].append(each["face_id"])
         self.owner = {face.id: face.person_id for face in view.faces}
         self.faces_of = {person_id: set(faces) for person_id, faces in view.faces_of.items()}
         self.faces = {each: self.faces_here(each) for each in self.answers}
@@ -687,6 +708,46 @@ class _PeoplePlan:
             self.busy_faces.update(loose)
             self.plan.ask("people", "/api/merge", body, run=True)
 
+    def unassign(self, dismissals: Collection[tuple[str, str, str]]) -> None:
+        """Take each returned face off the person here that stands for the one it was returned from.
+
+        Taking it off stores a dismissal here, so a face that recognition put back is listed and not asked for again.
+        """
+        asked: dict[str, tuple[str, set[str]]] = {}
+        for person_id, returned in sorted(self.returned.items()):
+            own, sides = self.faces_here(person_id), self.sides(person_id)
+            for each in returned:
+                here = self.paired.get(each, set())
+                if not here:
+                    self.plan.unmatched("unassigned", "no_target", person_id, each)
+                for face in here:
+                    holder = self.owner[face]
+                    reason: Reason | None = None
+                    if face in own:
+                        reason = "conflicting_answers"
+                    elif holder is None:
+                        continue
+                    elif sides is None or holder in self.busy_people or face in self.busy_faces:
+                        self.plan.waiting_faces.add(face)
+                    elif not sides:
+                        reason = "no_target"
+                    elif holder not in sides:
+                        continue
+                    elif self.named_otherwise(person_id, holder):
+                        reason = "named_otherwise"
+                    elif (holder, "face", face) in dismissals:
+                        reason = "dismissed_here"
+                    elif asked.setdefault(holder, (person_id, set()))[0] == person_id:
+                        asked[holder][1].add(face)
+                    else:
+                        self.plan.waiting_faces.add(face)
+                    if reason is not None:
+                        self.plan.unmatched("unassigned", reason, person_id, each)
+        for source, (person_id, sent) in sorted(asked.items()):
+            faces = sorted(sent)
+            for start in range(0, len(faces), MAX_FACES):
+                self._ask_move(person_id, source, faces[start : start + MAX_FACES], {"unassign": True})
+
     def summary(self) -> list[dict[str, Any]]:
         found: list[dict[str, Any]] = []
         for person_id in self.answers:
@@ -704,7 +765,10 @@ class _PeoplePlan:
         return found
 
     def sides(self, person_id: str) -> list[str] | None:
-        """The people here that a person of the file stands for, None while they still need a request."""
+        """The people here that a person of the file stands for, None while they still need a request.
+
+        One that is no answer stands for whoever holds some of its faces, and else only faces returned from it.
+        """
         if person_id in self.answers:
             if person_id in self.pending:
                 return None
@@ -714,7 +778,8 @@ class _PeoplePlan:
         holders = {owner for face in faces if (owner := self.owner[face]) is not None}
         if not holders.isdisjoint(self.busy_people):
             return None
-        return sorted(each for each in holders if self.faces_of[each] <= faces)
+        known = faces.union(*(self.paired.get(each, set()) for each in self.returned.get(person_id, [])))
+        return sorted(each for each in holders - set(self.target.values()) if self.faces_of[each] <= known)
 
 
 def _plan_answers(plan: _Plan, export: Mapping[str, Any], people: _PeoplePlan, library: _Library) -> None:

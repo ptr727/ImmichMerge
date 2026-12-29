@@ -1523,6 +1523,13 @@
                                 "type": "null"
                             }
                         ]
+                    },
+                    "unassigned": {
+                        "items": {
+                            "$ref": "#/components/schemas/ExportUnassigned"
+                        },
+                        "title": "Unassigned",
+                        "type": "array"
                     }
                 },
                 "required": [
@@ -1534,6 +1541,7 @@
                     "faces",
                     "not_same",
                     "confirmed",
+                    "unassigned",
                     "dismissed_turns",
                     "accepted_turns",
                     "duplicates",
@@ -1899,6 +1907,25 @@
                     "above_threshold"
                 ],
                 "title": "ExportRotationMark",
+                "type": "object"
+            },
+            "ExportUnassigned": {
+                "description": "A face the user returned to unassigned, and the person it was on.",
+                "properties": {
+                    "face_id": {
+                        "title": "Face Id",
+                        "type": "string"
+                    },
+                    "person_id": {
+                        "title": "Person Id",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "person_id",
+                    "face_id"
+                ],
+                "title": "ExportUnassigned",
                 "type": "object"
             },
             "FaceCrop": {
@@ -4637,6 +4664,7 @@
                             "person",
                             "not_same",
                             "confirmed",
+                            "unassigned",
                             "accepted_turn",
                             "dismissed_turn",
                             "duplicate"
@@ -6388,7 +6416,7 @@
     },
     "info": {
         "title": "ImmichMerge",
-        "version": "16"
+        "version": "17"
     },
     "openapi": "3.1.0",
     "paths": {

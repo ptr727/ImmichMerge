@@ -71,7 +71,7 @@
             }
         },
         {
-            "label": "Python Types",
+            "label": "mypy",
             "type": "process",
             "command": "uv",
             "args": [
@@ -83,6 +83,29 @@
                 "showReuseMessage": false,
                 "clear": false
             }
+        },
+        {
+            "label": "pyright",
+            "type": "process",
+            "command": "uv",
+            "args": [
+                "run",
+                "pyright"
+            ],
+            "problemMatcher": [],
+            "presentation": {
+                "showReuseMessage": false,
+                "clear": false
+            }
+        },
+        {
+            "label": "Python Types",
+            "dependsOrder": "sequence",
+            "dependsOn": [
+                "mypy",
+                "pyright"
+            ],
+            "problemMatcher": []
         },
         {
             // The clean-compile aggregator formats in place, then lints, then type-checks, in order.

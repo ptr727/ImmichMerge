@@ -31,8 +31,13 @@ repos:
         language: system
         pass_filenames: false
       - id: type-check
-        name: mypy (the CI checker, run from the project environment)
+        name: mypy (a CI checker, run from the project environment)
         entry: uv run mypy
+        language: system
+        pass_filenames: false
+      - id: type-check-pyright
+        name: pyright (a CI checker, run from the project environment)
+        entry: uv run pyright
         language: system
         pass_filenames: false
       - id: prose-gate

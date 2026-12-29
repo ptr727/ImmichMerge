@@ -280,6 +280,7 @@ Everyone who signs in works on the library of the one configured API key, with t
 Put TLS in front of the tool, such as a reverse proxy that serves HTTPS, since the password crosses the network to the tool.
 The reverse proxy has to pass the browser's `Host` header on unchanged.
 The tool sends the password to Immich at `IMMICH_URL` and ends the Immich session that opens at once.
+If ending it fails, the tool logs a warning, and the session stays until Immich ends it.
 It stores neither the password nor Immich's token.
 It does not limit how often a password can be tried.
 OAuth is not supported yet, so an Immich with password login turned off cannot be used to sign in.
@@ -1085,7 +1086,7 @@ It is the maintainer's first project built this way, and this section says so pl
 - **The maintainer writes the specification.** The problem, the requirements, the design decisions, and the [architecture document][architecture] come from the maintainer.
 - **The agent writes most of the code, tests, and documentation.** It works from that specification and the rules in [AGENTS.md][agents].
 - **The maintainer validates the result.** Each feature is tested by hand against a disposable copy of a real Immich library before it is trusted.
-- **Automated gates check every change.** Linters, strict mypy and TypeScript type checks, and tests run on every change, and an independent agent review runs before each pull request.
+- **Automated gates check every change.** Linters, strict mypy, pyright, and TypeScript type checks, and tests run on every change, and an independent agent review runs before each pull request.
   GitHub Copilot also reviews the pull request that promotes `develop` to `main`.
 
 The [domain knowledge][domain] document records what was researched, tested, and rejected, and why the tool works the way it does.
@@ -1115,11 +1116,13 @@ Never test against a live Immich library, since the tool can merge people.
 
 The third-party tools, libraries, and actions this project depends on.
 
+- [@vitejs/plugin-react][vitejs-plugin-react-link]: React plugin for Vite.
 - [actionlint][actionlint-link]: GitHub Actions workflow linter.
 - [Claude Code][claude-code-link]: AI coding agent that writes most of this project.
 - [Codecov][codecov-link]: Coverage reporting service.
 - [CodeRabbit][coderabbit-link]: AI code review service.
 - [cspell][cspell-link]: Spell checker.
+- [DefinitelyTyped][definitelytyped-link]: TypeScript type definitions for packages that ship none.
 - [Docker][docker-link]: Container build and runtime platform.
 - [editorconfig-checker][editorconfig-checker-link]: Line-ending and whitespace linter.
 - [ESLint][eslint-link]: JavaScript and TypeScript linter, with [typescript-eslint][typescript-eslint-link] and the React Hooks plugin.
@@ -1127,7 +1130,7 @@ The third-party tools, libraries, and actions this project depends on.
 - [GitHub Actions][github-actions-link]: CI and automation runner.
 - [GitHub Copilot][github-copilot-link]: AI coding assistant and code reviewer.
 - [GitHub Dependabot][dependabot-link]: Dependency update bot.
-- [Hatchling][hatchling-link]: Python build backend.
+- [globals][globals-link]: Lists of the global identifiers of JavaScript environments.
 - [HTTPX][httpx-link]: HTTP client for the Immich API.
 - [HTTPX2][httpx2-link]: HTTP client under the test client of the backend tests.
 - [Immich][immich-link]: Self-hosted photo and video management platform.
@@ -1135,9 +1138,10 @@ The third-party tools, libraries, and actions this project depends on.
 - [markdownlint-cli2][markdownlint-link]: Markdown linter.
 - [mypy][mypy-link]: Static type checker for Python.
 - [Nerdbank.GitVersioning][nbgv-link]: Version computation from git height.
-- [Node.js][nodejs-link]: JavaScript runtime and npm, which build and test the frontend.
 - [NumPy][numpy-link]: Numerical computing library for Python.
+- [ONNX Runtime][onnxruntime-link]: Inference engine for ONNX models.
 - [OpenCV][opencv-link]: Computer vision library that matches details between two photos.
+- [OpenVINO][openvino-link]: Inference toolkit for machine learning models.
 - [Paths Filter][paths-filter-link]: GitHub action that filters jobs by changed paths.
 - [Pillow][pillow-link]: Imaging library for Python.
 - [Playwright][playwright-link]: Browser automation framework.
@@ -1148,7 +1152,7 @@ The third-party tools, libraries, and actions this project depends on.
 - [pyright][pyright-link]: Static type checker for Python.
 - [pytest][pytest-link]: Test framework for Python.
 - [pytest-cov][pytest-cov-link]: Coverage plugin for pytest.
-- [Python][python-link]: Backend language and runtime.
+- [Qodo][qodo-link]: AI code review service.
 - [React][react-link]: UI library for the frontend.
 - [RightWayUp][rightwayup-link]: Ready-made rotation model by ORTUS AI, whose Fast file the image holds under the Apache 2.0 license.
 - [ruff][ruff-link]: Python linter and formatter.
@@ -1161,6 +1165,7 @@ The third-party tools, libraries, and actions this project depends on.
 - [TypeScript][typescript-link]: Typed language of the frontend.
 - [uv][uv-link]: Python package and project manager.
 - [Uvicorn][uvicorn-link]: ASGI server that runs the backend.
+- [Valkey][valkey-link]: In-memory key-value data store.
 - [Vite][vite-link]: Frontend build tool and development server.
 - [Vitest][vitest-link]: Frontend unit test runner.
 
@@ -1226,6 +1231,7 @@ Its `LICENSE` and `NOTICE` files sit beside it in `/app/models/rightwayup/`.
 [codecov-link]: https://about.codecov.io/
 [coderabbit-link]: https://www.coderabbit.ai/
 [cspell-link]: https://cspell.org
+[definitelytyped-link]: https://github.com/DefinitelyTyped/DefinitelyTyped
 [dependabot-link]: https://github.com/dependabot
 [docker-link]: https://www.docker.com/
 [editorconfig-checker-link]: https://github.com/editorconfig-checker/editorconfig-checker
@@ -1233,7 +1239,7 @@ Its `LICENSE` and `NOTICE` files sit beside it in `/app/models/rightwayup/`.
 [fastapi-link]: https://fastapi.tiangolo.com/
 [github-actions-link]: https://github.com/actions
 [github-copilot-link]: https://github.com/features/copilot
-[hatchling-link]: https://hatch.pypa.io/
+[globals-link]: https://github.com/sindresorhus/globals
 [httpx-link]: https://www.python-httpx.org/
 [httpx2-link]: https://github.com/pydantic/httpx2
 [immich-link]: https://immich.app
@@ -1241,9 +1247,10 @@ Its `LICENSE` and `NOTICE` files sit beside it in `/app/models/rightwayup/`.
 [markdownlint-link]: https://github.com/DavidAnson/markdownlint-cli2
 [mypy-link]: https://mypy-lang.org/
 [nbgv-link]: https://github.com/dotnet/Nerdbank.GitVersioning
-[nodejs-link]: https://nodejs.org/
 [numpy-link]: https://numpy.org/
+[onnxruntime-link]: https://onnxruntime.ai/
 [opencv-link]: https://github.com/opencv/opencv-python
+[openvino-link]: https://github.com/openvinotoolkit/openvino
 [paths-filter-link]: https://github.com/dorny/paths-filter
 [pillow-link]: https://python-pillow.org/
 [playwright-link]: https://playwright.dev/
@@ -1254,7 +1261,7 @@ Its `LICENSE` and `NOTICE` files sit beside it in `/app/models/rightwayup/`.
 [pyright-link]: https://github.com/microsoft/pyright
 [pytest-cov-link]: https://github.com/pytest-dev/pytest-cov
 [pytest-link]: https://docs.pytest.org/
-[python-link]: https://www.python.org/
+[qodo-link]: https://www.qodo.ai/
 [react-link]: https://react.dev/
 [rightwayup-link]: https://huggingface.co/ortusai/rightwayup
 [ruff-link]: https://docs.astral.sh/ruff/
@@ -1268,5 +1275,7 @@ Its `LICENSE` and `NOTICE` files sit beside it in `/app/models/rightwayup/`.
 [typescript-link]: https://www.typescriptlang.org/
 [uv-link]: https://docs.astral.sh/uv/
 [uvicorn-link]: https://www.uvicorn.org/
+[valkey-link]: https://valkey.io/
 [vite-link]: https://vite.dev/
+[vitejs-plugin-react-link]: https://github.com/vitejs/vite-plugin-react
 [vitest-link]: https://vitest.dev/
