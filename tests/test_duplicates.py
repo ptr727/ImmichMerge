@@ -436,6 +436,7 @@ def test_ten_failed_pairs_in_a_row_end_the_search(tmp_path: Path) -> None:
     assert document["state"] == "failed"
     assert "in a row" in document["error"]
     assert document["skipped"] == {"immich refused the preview": 10}
+    assert document["done"] == 10
 
 
 def test_a_failed_pair_is_counted_and_the_search_goes_on(tmp_path: Path) -> None:
@@ -445,6 +446,41 @@ def test_a_failed_pair_is_counted_and_the_search_goes_on(tmp_path: Path) -> None
     assert (document["state"], document["done"], document["queued"]) == ("finished", 2, 1)
     assert document["waiting"] == 1
     assert document["skipped"] == {"undecodable preview": 1}
+
+
+class ReadingGuard:
+    """A guard that reads the document after each release, so no state between two updates goes unread."""
+
+    def __init__(self, search: Duplicates) -> None:
+        self.search = search
+        self.lock = threading.Lock()
+        self.reading = False
+        self.counts: list[tuple[int, int]] = []
+
+    def __enter__(self) -> None:
+        self.lock.acquire()
+
+    def __exit__(self, *_error: object) -> None:
+        self.lock.release()
+        if not self.reading:
+            self.reading = True
+            document = self.search.document()
+            self.counts.append((document["done"], sum(document["skipped"].values())))
+            self.reading = False
+
+
+@pytest.mark.parametrize("failing", [(1, 5), tuple(range(1, 24, 2))])
+def test_no_document_counts_more_failed_pairs_than_done_ones(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: tuple[int, ...]
+) -> None:
+    library = Library(tmp_path, twins([0.9] * 12))
+    library.images.failures = {asset_id(n): ImmichError("gone", 404) for n in failing}
+    guard = ReadingGuard(library.search)
+    monkeypatch.setattr(library.search, "_guard", guard)
+    document = library.run()
+    assert any(failed for _, failed in guard.counts)
+    assert all(done >= failed for done, failed in guard.counts)
+    assert document["done"] == (10 if len(failing) > 10 else 12)
 
 
 def test_immich_that_cannot_be_reached_ends_the_search(tmp_path: Path) -> None:

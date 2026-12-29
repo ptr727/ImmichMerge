@@ -366,7 +366,8 @@ class Duplicates:
     def document(self) -> dict[str, Any]:
         """`{run, state, done, total, queued, skipped, error, same, different, skip, revised, exportable, waiting}`.
 
-        `total` counts the pairs the search chose to compare, and `done` those it has tried, failed ones included.
+        `total` counts the pairs the search chose to compare.
+        `done` counts those it has finished with, failed ones included, and not one that the run's end cut short.
         `queued` counts the pairs it added to the queue.
         A search also ends once it has queued `RUN_PAIRS`, so a finished one can have `done` under `total`.
         `exportable` counts the answers the export would hold, which the other counts cannot give.
@@ -562,7 +563,7 @@ class Duplicates:
                         stored = True
                 queued += stored
                 with self._guard:
-                    self._progress.done += 1
+                    self._progress.done += verdicts is not None
                     self._progress.queued = queued
                 if queued >= RUN_PAIRS:
                     break
@@ -692,6 +693,7 @@ class Duplicates:
                 in_a_row += 1
                 with self._guard:
                     self._progress.skipped[reason] = self._progress.skipped.get(reason, 0) + 1
+                    self._progress.done += 1
                 if in_a_row >= SKIP_RUN_LIMIT:
                     raise _EndedError(f"{SKIP_RUN_LIMIT} pairs in a row failed, so the search ends")
             else:

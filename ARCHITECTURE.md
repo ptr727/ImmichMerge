@@ -4888,7 +4888,7 @@ A search runs in the background, one at a time, with a stop that lands between r
 It compares a group pair and a CLIP pair in turn, so a search that ends early has compared both sources.
 For each pair it fetches both edited previews and runs every engine.
 A queued pair is stored at once, so it can be answered while the search goes on.
-It ends when every chosen pair is tried, or once it has queued 300.
+It ends when every chosen pair is compared or failed, or once it has queued 300.
 
 A search queues only so many of the pairs that every engine agrees on.
 The category is the one a pair answered `same` would take (Category above).
@@ -4905,7 +4905,8 @@ A pair past its cap is not stored, so a later search can compare it again.
 **Known limit:** the engines can reject an edited copy, so the two `different` caps can drop one.
 
 The document's `total` counts the pairs chosen to compare.
-`done` counts the pairs tried, failed ones included, and the page shows it less the failed ones.
+`done` counts the pairs finished with, failed ones included, and the page shows it less the failed ones.
+A pair that a stop or a failed run cuts short is not among them.
 `queued` counts the pairs this search added to the queue.
 So a search that ends at 300 queued is `finished` with `done` under `total`.
 A pair whose preview is refused or cannot be decoded is counted by reason, and 10 in a row end the search.
