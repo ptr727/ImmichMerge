@@ -14,13 +14,14 @@ In the repository root, the Python checks:
 uv run ruff format --check
 uv run ruff check
 uv run mypy
+uv run pyright
 uv run pytest
 ```
 
-mypy is the type checker CI runs, configured by `[tool.mypy]` in `pyproject.toml`.
-It checks `src/`, `tests/`, and `scripts/` in strict mode, and so does pyright.
-pyright runs only in the editor, through Pylance, so CI does not catch its errors.
-`uv run --no-project --isolated --with pyright pyright --pythonpath .venv/bin/python` checks the whole project from the command line, and should report none.
+CI runs two type checkers, mypy and pyright, since each catches errors the other misses.
+`pyproject.toml` configures them in `[tool.mypy]` and `[tool.pyright]`, and `uv.lock` pins their versions.
+Both check `src/`, `tests/`, and `scripts/` in strict mode.
+The hub's reusable validate workflow runs only mypy here, so `.github/actions/validate/action.yml` runs pyright.
 `pytest` skips the Tier 2 suite unless `scripts/tier2.py` set its environment.
 It skips the database-gated tests unless `IMMICHMERGE_TEST_DATABASE_URL` is set, so a plain run needs neither Docker nor a database.
 
@@ -61,7 +62,7 @@ So run it before pushing a change to what it covers.
 
 CI also runs markdownlint, cspell over `README.md` and `HISTORY.md`, actionlint, editorconfig-checker, shellcheck, shfmt, and the fleet prose gate, from the hub's reusable validate workflow.
 `uv run --no-project python hub_fetch_run.py scripts/docker_lint.py` runs the Docker-hosted linters among them from this checkout.
-The hooks in `.pre-commit-config.yaml` run ruff, mypy, the prose gate, and the line-ending gate on each commit.
+The hooks in `.pre-commit-config.yaml` run ruff, mypy, pyright, the prose gate, and the line-ending gate on each commit.
 Install the runner with `uv tool install pre-commit` once per host.
 Enable the hooks once per clone with `python3 hub_fetch_run.py scripts/enable_hooks.py`.
 
