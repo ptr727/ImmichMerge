@@ -161,7 +161,7 @@ def test_a_graded_run_grades_each_candidate_once_and_writes_nothing(
 ) -> None:
     client, stub, export = scoring_world(tmp_path)
     before = state_rows(tmp_path / "cfg")
-    sent: list[httpx.Request] = []
+    sent: list[httpx2.Request] = []
     client.event_hooks = {"request": [sent.append]}
 
     assert run(client, tmp_path, export) == 0
@@ -199,7 +199,7 @@ def test_an_accepted_run_merges_what_is_right_dismisses_what_is_wrong_and_leaves
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     client, stub, export = scoring_world(tmp_path)
-    sent: list[httpx.Request] = []
+    sent: list[httpx2.Request] = []
     client.event_hooks = {"request": [sent.append]}
 
     assert run(client, tmp_path, export, "--live", "--seeds", seeds_file(tmp_path, "a1", "b1")) == 0
@@ -354,7 +354,7 @@ def test_a_seed_never_moves_a_face_that_the_full_export_gives_to_another(tmp_pat
         {"a1": ("a1", "ann", 0), "a9": ("x", "ann", 0), "b1": ("x", "bo", 0.08), "b2": ("b2", "bo", 0)},
     )
     seeds = seeds_file(tmp_path, *(["b1"] if alone else ["a1", "b2", "b1"]))
-    sent: list[httpx.Request] = []
+    sent: list[httpx2.Request] = []
     client.event_hooks = {"request": [sent.append]}
 
     assert run(client, tmp_path, export, "--live", "--seeds", seeds) == 0
@@ -429,7 +429,7 @@ def test_an_interrupt_names_this_script(
     client, _, export = scoring_world(tmp_path)
     posted: list[str] = []
 
-    def interrupt_one(request: httpx.Request) -> None:
+    def interrupt_one(request: httpx2.Request) -> None:
         if request.url.path == path:
             posted.append(path)
             if len(posted) == nth:

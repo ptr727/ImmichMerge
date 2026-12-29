@@ -163,7 +163,7 @@ def queue(name: str, **counts: int) -> dict[str, object]:
     return {"name": name, "statistics": {"active": 0, "waiting": 0, "delayed": 0, "failed": 0, **counts}}
 
 
-def test_prepare_config_leaves_clip_on_and_turns_the_slow_jobs_off(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_prepare_config_leaves_clip_on_and_turns_the_slow_jobs_off() -> None:
     config = {
         "machineLearning": {
             "facialRecognition": {"maxDistance": 0.5, "minFaces": 3},
@@ -180,14 +180,14 @@ def test_prepare_config_leaves_clip_on_and_turns_the_slow_jobs_off(monkeypatch: 
     assert config["machineLearning"]["ocr"] == {"enabled": True}
 
 
-def test_a_waiting_or_delayed_smart_search_job_keeps_the_drain_busy(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_waiting_or_delayed_smart_search_job_keeps_the_drain_busy() -> None:
     assert tier2.queue_load([queue("smartSearch"), queue("faceDetection")]) == 0
     assert tier2.queue_load([queue("smartSearch", waiting=2), queue("faceDetection")]) == 2
     assert tier2.queue_load([queue("smartSearch", delayed=1), queue("faceDetection", delayed=3)]) == 4
     assert tier2.queue_load([queue("backgroundTask", delayed=5), queue("smartSearch", active=1)]) == 1
 
 
-def test_a_queue_answer_of_an_unknown_shape_fails_the_check(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_queue_answer_of_an_unknown_shape_fails_the_check() -> None:
     with pytest.raises(tier2.CheckFailed):
         tier2.queue_load([{"name": "smartSearch"}])
     with pytest.raises(tier2.CheckFailed):
@@ -203,7 +203,7 @@ def test_a_queue_answer_of_an_unknown_shape_fails_the_check(monkeypatch: pytest.
 
 
 @pytest.mark.parametrize("name", ["smartSearch", "faceDetection", "facialRecognition", "metadataExtraction"])
-def test_a_failed_job_in_any_queue_fails_the_drain_check_at_once(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_failed_job_in_any_queue_fails_the_drain_check_at_once(name: str) -> None:
     with pytest.raises(tier2.CheckFailed, match=f"'{name}': 2"):
         tier2.queue_load([queue("backgroundTask"), queue(name, failed=2)])
 
@@ -239,13 +239,13 @@ class FakeStack:
         return (faces,) if "asset_face" in self.last else (embedded,)
 
 
-def test_the_drain_passes_once_idle_queues_hold_complete_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_drain_passes_once_idle_queues_hold_complete_counts() -> None:
     stack = FakeStack((3, 5, 3))
     drain = tier2.Drain(cast("tier2.Immich", stack), cast("Connect", stack.connect), 3)
     assert [drain() for _ in range(tier2.IDLE_POLLS + 1)] == [False] * tier2.IDLE_POLLS + [True]
 
 
-def test_idle_queues_with_a_short_count_fail_the_drain_once_it_stalls(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_idle_queues_with_a_short_count_fail_the_drain_once_it_stalls() -> None:
     stack = FakeStack((3, 5, 2))
     drain = tier2.Drain(cast("tier2.Immich", stack), cast("Connect", stack.connect), 3)
     for _ in range(tier2.STALLED_POLLS):
@@ -254,7 +254,7 @@ def test_idle_queues_with_a_short_count_fail_the_drain_once_it_stalls(monkeypatc
         drain()
 
 
-def test_a_busy_queue_never_counts_as_stalled(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_busy_queue_never_counts_as_stalled() -> None:
     stack = FakeStack((3, 5, 2), busy=1)
     drain = tier2.Drain(cast("tier2.Immich", stack), cast("Connect", stack.connect), 3)
     for _ in range(tier2.STALLED_POLLS * 2):
@@ -262,9 +262,7 @@ def test_a_busy_queue_never_counts_as_stalled(monkeypatch: pytest.MonkeyPatch) -
 
 
 @pytest.mark.parametrize("body", ['"pong"', "pong"])
-def test_the_machine_learning_wait_holds_once_the_service_answers_pong(
-    monkeypatch: pytest.MonkeyPatch, body: str
-) -> None:
+def test_the_machine_learning_wait_holds_once_the_service_answers_pong(body: str) -> None:
     seen: list[str] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
@@ -275,7 +273,7 @@ def test_the_machine_learning_wait_holds_once_the_service_answers_pong(
     assert seen == ["/ping"]
 
 
-def test_a_machine_learning_wait_that_times_out_names_the_services_reason(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_machine_learning_wait_that_times_out_names_the_services_reason() -> None:
     calls: list[str] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
@@ -290,9 +288,7 @@ def test_a_machine_learning_wait_that_times_out_names_the_services_reason(monkey
     assert len(calls) >= 2
 
 
-def test_each_exif_photo_is_stored_turned_and_reads_upright_by_its_orientation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_each_exif_photo_is_stored_turned_and_reads_upright_by_its_orientation(tmp_path: Path) -> None:
     corpus = tier2_corpus.load_manifest()
     orientations = {image.key: image.exif_orientation for image in corpus.images if image.exif_orientation}
     assert sorted(orientations.values()) == [3, 6, 8]
@@ -343,9 +339,7 @@ def split_library() -> tier2.Library:
     return library
 
 
-def test_half_the_portrait_faces_of_the_largest_identity_move_to_a_new_person(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_half_the_portrait_faces_of_the_largest_identity_move_to_a_new_person() -> None:
     immich = FakeFaces(["f1", "f2", "f3", "f4", "f5"])
     library = split_library()
     tier2.split_identity(cast("Connect", immich.connect), cast("tier2.Immich", immich), library)
@@ -358,16 +352,14 @@ def test_half_the_portrait_faces_of_the_largest_identity_move_to_a_new_person(
     assert library.identities["b"] == {"person_id": "person-b", "faces": 3}
 
 
-def test_a_library_with_no_identity_to_split_fails_before_any_write(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_library_with_no_identity_to_split_fails_before_any_write() -> None:
     immich = FakeFaces(["f1"])
     with pytest.raises(tier2.HarnessError, match="none can be split"):
         tier2.split_identity(cast("Connect", immich.connect), cast("tier2.Immich", immich), split_library())
     assert immich.writes == []
 
 
-def test_a_retagged_file_has_the_same_picture_and_tag_and_another_checksum(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_retagged_file_has_the_same_picture_and_tag_and_another_checksum(tmp_path: Path) -> None:
     exif = Image.Exif()
     exif[0x0112] = 6
     source = tmp_path / "turned.jpg"
@@ -385,9 +377,7 @@ def test_a_retagged_file_has_the_same_picture_and_tag_and_another_checksum(
         tier2.retagged(b"\x89PNG")
 
 
-def test_the_second_library_retags_the_chosen_files_and_leaves_the_missing_one_out(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_second_library_retags_the_chosen_files_and_leaves_the_missing_one_out(tmp_path: Path) -> None:
     corpus = tier2_corpus.load_manifest()
     keys = [image.key for image in corpus.images[:4]]
     corpus = tier2_corpus.Corpus(corpus.identities, corpus.images[:4])

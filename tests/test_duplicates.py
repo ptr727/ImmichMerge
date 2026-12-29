@@ -34,7 +34,6 @@ from immich_merge.state import MIGRATIONS, DuplicatePair, open_state
 from immich_merge.workbench import Workbench
 
 DIMENSION = 64
-ROOT = Path(__file__).resolve().parent.parent
 
 
 def unit(*values: tuple[int, float]) -> NDArray[np.float32]:
@@ -366,9 +365,7 @@ def test_the_search_that_chose_the_pairs_leaves_no_pattern_in_the_queue(seed: in
     assert 50 < sum(one_stratum[:150]) < 100
 
 
-def test_the_export_holds_each_answer_but_a_skip_and_the_benchmark_reads_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_export_holds_each_answer_but_a_skip_and_the_benchmark_reads_it(tmp_path: Path) -> None:
     library = Library(tmp_path, twins([0.9, 0.95, 0.97]))
     library.run()
     assert library.search.answer(asset_id(2), asset_id(1), "same")["category"] == "unaligned"

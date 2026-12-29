@@ -16,7 +16,6 @@ from immich_merge import rotation_model, state
 from immich_merge.fingerprint import edits_fingerprint
 from immich_merge.state import Proposal, TurnItem
 
-ROOT = Path(__file__).resolve().parent.parent
 UNEDITED = edits_fingerprint([])
 ROTATED = [{"action": "rotate", "parameters": {"angle": 90}}]
 
