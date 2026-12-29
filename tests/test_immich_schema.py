@@ -268,6 +268,18 @@ def test_an_orientation_image_query_admits_only_an_editable_image_on_the_timelin
         assert condition in query
 
 
+def test_the_photo_analysis_reads_every_timeline_image_live_photos_and_gifs_included() -> None:
+    query = immich_schema.PREVIEW_VERSIONS_SQL
+    assert query.split(" WHERE ")[1].split(" AND ") == [
+        'asset."ownerId" = %s',
+        "asset.type = 'IMAGE'",
+        "asset.visibility = 'timeline'",
+        'asset."deletedAt" IS NULL',
+        "asset.width > 0",
+        "asset.height > 0",
+    ]
+
+
 def test_required_is_exactly_what_the_queries_read() -> None:
     read = set[tuple[str, str]]().union(*(read_columns(query) for query in queries().values()))
     required = {(table, column) for table, columns in REQUIRED.items() for column in columns}
