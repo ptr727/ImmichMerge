@@ -79,6 +79,7 @@ const answers = (server: Server) => server.posts.filter((post) => post.path === 
 const shownPair = () => screen.getByTestId("pair").getAttribute("data-pair");
 const keyOf = (n: number) => `${pair(n).first}:${pair(n).second}`;
 const strip = () => screen.getByTestId("last-answer").textContent;
+const line = (testId: string) => screen.queryByTestId(testId)?.textContent;
 const scales = () => screen.getAllByTestId("pair-frame").map((frame) => frame.getAttribute("data-scale"));
 const press = (key: string, extra: KeyboardEventInit = {}) => fireEvent.keyDown(document.body, { key, ...extra });
 const button = (name: string) => screen.getByRole("button", { name });
@@ -435,8 +436,8 @@ describe("Duplicates page", () => {
     await shows(2);
     press("b");
     await shows(1);
-    expect(strip()).toBe("This pair is not answered yet.");
-    expect(screen.getByTestId("duplicates-page").textContent).not.toMatch(/engine|score|kind:/i);
+    expect(line("own-answer")).toBe("This pair is not answered yet.");
+    expect(line("latest-answer")).toContain("Last answer: SameKind: cropped");
     expect(screen.queryByTestId("revisit-note")).toBeNull();
     press("d");
     await shows(2);
@@ -453,6 +454,53 @@ describe("Duplicates page", () => {
     press("k");
     await shows(3);
     expect(strip()).toBe("Last answer: Skipped");
+  });
+
+  it("shows each first answer given while the page moves to the next passed pair", async () => {
+    serve(4);
+    render(<DuplicatesPage externalUrl={null} />);
+    await shows(1);
+    for (const n of [2, 3, 4]) {
+      press("ArrowRight");
+      await shows(n);
+    }
+    for (const n of [3, 2, 1]) {
+      press("b");
+      await shows(n);
+    }
+    expect(line("latest-answer")).toBeUndefined();
+    press("s");
+    await shows(2);
+    expect(line("own-answer")).toBe("This pair is not answered yet.");
+    expect(line("latest-answer")).toContain("Last answer: SameKind: cropped");
+    expect(screen.getByTestId("last-answer").getAttribute("aria-atomic")).toBe("false");
+    const said = screen.getByTestId("latest-answer");
+    press("ArrowRight");
+    await shows(3);
+    expect(screen.getByTestId("latest-answer")).toBe(said);
+    press("d");
+    await shows(4);
+    expect(screen.queryByTestId("own-answer")).toBeNull();
+    expect(line("latest-answer")).toContain("Last answer: DifferentKind: control");
+  });
+
+  it("keeps a reopened pair's answer first, with the latest one only where it is another pair's", async () => {
+    serve(3);
+    render(<DuplicatesPage externalUrl={null} />);
+    await shows(1);
+    press("s");
+    await shows(2);
+    press("d");
+    await shows(3);
+    press("b");
+    await shows(2);
+    expect(line("own-answer")).toContain("This pair's answer: DifferentKind: control");
+    expect(line("latest-answer")).toBeUndefined();
+    press("b");
+    await shows(1);
+    expect(line("own-answer")).toContain("This pair's answer: SameKind: cropped");
+    expect(line("latest-answer")).toContain("Last answer: DifferentKind: control");
+    expect(strip()?.indexOf("This pair's answer")).toBe(0);
   });
 
   it("names no newer pair on Next where none is held", async () => {

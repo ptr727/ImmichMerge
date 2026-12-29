@@ -4919,6 +4919,8 @@ A failed save keeps the pair on screen with the error, except a 404, which says 
 Then the page drops the pair, says that nothing was saved, and reads the queue afresh.
 A save's outcome is held with the page's place, so a page returned to during a save refreshes and shows a failure on its pair.
 After a save the strip under the pair shows the answer, the category, and each engine's outcome and score, in a live region.
+On a reopened pair that pair's own line comes first, its answer or that it has none.
+The latest answer stands on a line under it, where it is another pair's.
 
 Previous reopens an earlier pair with its answer marked, and says first what a change does to the export.
 Answering it the same way again sends nothing.

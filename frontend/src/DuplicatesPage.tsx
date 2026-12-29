@@ -169,11 +169,11 @@ function Pane({ label, assetId, size, view, onView, onLoaded, externalUrl, advic
   );
 }
 
-function LastAnswer({ result, again }: { result: DuplicateResult; again: boolean }) {
+function AnswerLine({ result, label, testId, className = "" }: { result: DuplicateResult; label: string; testId: string; className?: string }) {
   return (
-    <>
+    <div className={`flex flex-wrap gap-x-3 ${className}`} data-testid={testId}>
       <span className="font-semibold">
-        {again ? "This pair's answer" : "Last answer"}: {ANSWER_LABELS[result.answer]}
+        {label}: {ANSWER_LABELS[result.answer]}
       </span>
       {result.category !== null && <span>Kind: {result.category}</span>}
       {Object.entries(result.verdicts ?? {}).map(([engine, verdict]) => (
@@ -181,7 +181,41 @@ function LastAnswer({ result, again }: { result: DuplicateResult; again: boolean
           {engine} engine: {verdict.outcome}, score {verdict.score.toFixed(2)}
         </span>
       ))}
-    </>
+    </div>
+  );
+}
+
+// Not atomic, and each line is keyed by what it says, so a line that stays is not read out again.
+function AnswerStrip({ memory }: { memory: DuplicatesMemory }) {
+  const entry = revisited(memory);
+  const { latest, gone } = memory;
+  const last = latest !== null && (entry === null || pairKey(latest) !== pairKey(entry.pair)) ? latest : null;
+  return (
+    <div role="status" aria-atomic="false" className="flex min-w-0 flex-col gap-1 pl-2" data-testid="last-answer">
+      {gone ? (
+        <span>That pair is no longer proposed, so nothing was saved.</span>
+      ) : (
+        <>
+          {entry !== null &&
+            (entry.result === null ? (
+              <div key={`own:${pairKey(entry.pair)}`} className="font-semibold" data-testid="own-answer">
+                This pair is not answered yet.
+              </div>
+            ) : (
+              <AnswerLine key={`own:${pairKey(entry.pair)}:${entry.result.answer}`} result={entry.result} label="This pair's answer" testId="own-answer" />
+            ))}
+          {last !== null && (
+            <AnswerLine
+              key={`last:${pairKey(last)}:${last.answer}`}
+              result={last}
+              label="Last answer"
+              testId="latest-answer"
+              className={entry === null ? "" : "border-t border-line pt-1 text-muted"}
+            />
+          )}
+        </>
+      )}
+    </div>
   );
 }
 
@@ -251,7 +285,6 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
   const pair = currentPair(memory);
   const key = pair === null ? "" : pairKey(pair);
   const entry = revisited(memory);
-  const last = entry === null ? memory.latest : entry.result;
   const passed = passedCount(memory);
   const upcoming = nextPair(memory);
 
@@ -582,15 +615,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
             Zoom
             <Kbd>Z</Kbd>
           </button>
-          <div role="status" className="flex flex-wrap gap-x-3 pl-2" data-testid="last-answer">
-            {memory.gone ? (
-              <span>That pair is no longer proposed, so nothing was saved.</span>
-            ) : last !== null ? (
-              <LastAnswer result={last} again={entry !== null} />
-            ) : (
-              entry !== null && <span>This pair is not answered yet.</span>
-            )}
-          </div>
+          <AnswerStrip memory={memory} />
           {doc !== null && <Progress doc={doc} running={running} />}
         </div>
       </div>
