@@ -67,9 +67,9 @@ RUN_PAIRS = 300
 """How many of the compared pairs one search queues at most."""
 GROUP_PAIRS = COMPARE_PAIRS // 2
 LIKELY_IDENTICAL_COSINE = 0.999
-"""At or above it, a group pair of equal recorded sizes is likely an identical one."""
+"""At or above it, a pair of equal recorded sizes is likely an identical one."""
 LIKELY_IDENTICAL_PAIRS = 30
-"""How many likely identical group pairs one search compares."""
+"""How many likely identical pairs one search compares, from both sources together."""
 GROUP_PAIR_CAP = 6
 """The pairs one Immich duplicate group can give a search, so a large group cannot fill it."""
 GROUP_BATCH = 200
@@ -222,6 +222,11 @@ def band_pairs(scored: Mapping[PairKey, float], total: int, seed: int) -> list[P
     return sorted(chosen, key=lambda key: hash_order("mix", *key, seed=seed))
 
 
+def likely_identical(score: float, first_size: tuple[int, int], second_size: tuple[int, int]) -> bool:
+    """Whether a pair's CLIP cosine and recorded sizes make it likely an identical one, before any engine sees it."""
+    return score >= LIKELY_IDENTICAL_COSINE and first_size == second_size
+
+
 def alternated(first: Sequence[Candidate], second: Sequence[Candidate]) -> list[Candidate]:
     """One of each in turn, then the rest of the longer, so a search that ends early has compared both sources."""
     turns = itertools.zip_longest(first, second)
@@ -361,7 +366,7 @@ class Duplicates:
     def document(self) -> dict[str, Any]:
         """`{run, state, done, total, queued, skipped, error, same, different, skip, revised, exportable, waiting}`.
 
-        `done` and `total` count comparisons, `total` being the pairs the search chose to compare.
+        `total` counts the pairs the search chose to compare, and `done` those it has tried, failed ones included.
         `queued` counts the pairs it added to the queue.
         A search also ends once it has queued `RUN_PAIRS`, so a finished one can have `done` under `total`.
         `exportable` counts the answers the export would hold, which the other counts cannot give.
@@ -523,9 +528,12 @@ class Duplicates:
         state.drop_stale_duplicate_pairs(user, key)
         known = state.known_duplicate_pairs(user)
         seed = state.take_duplicate_seed(user)
-        group, left_out = self._group_candidates(environment, known, seed, checkpoint)
-        known |= left_out | {candidate.key for candidate in group}
-        clip = self._clip_candidates(environment, known, seed, COMPARE_PAIRS - len(group), checkpoint)
+        group = self._group_candidates(environment, known, seed, checkpoint)
+        known |= {candidate.key for candidate in group}
+        identical = sum(likely_identical(pair.clip_score, pair.first_size, pair.second_size) for pair in group)
+        clip = self._clip_candidates(
+            environment, known, seed, COMPARE_PAIRS - len(group), LIKELY_IDENTICAL_PAIRS - identical, checkpoint
+        )
         candidates = alternated(group, clip)
         with self._guard:
             self._progress.total = len(candidates)
@@ -561,19 +569,17 @@ class Duplicates:
 
     def _group_candidates(
         self, environment: DuplicateEnvironment, known: Collection[PairKey], seed: int, checkpoint: Checkpoint
-    ) -> tuple[list[Candidate], set[PairKey]]:
+    ) -> list[Candidate]:
         """Up to `GROUP_PAIRS` pairs from Immich's duplicate groups whose two assets have a stored embedding.
 
         At most `LIKELY_IDENTICAL_PAIRS` of them are likely identical ones.
-        Also answers the likely identical pairs passed over, which this search takes from no other source.
         """
         checkpoint()
         with environment.suspects.open() as session:
             images = session.duplicate_images()
         sizes = {image.asset_id: (image.width, image.height) for image in images}
         found: list[Candidate] = []
-        left_out: set[PairKey] = set()
-        likely_identical = 0
+        identical = 0
         for batch in itertools.batched(group_pairs(images, known, seed), GROUP_BATCH, strict=False):
             checkpoint()
             chunk = environment.reads.read(list(dict.fromkeys(itertools.chain.from_iterable(batch))))
@@ -583,15 +589,14 @@ class Duplicates:
             for one, other in batch:
                 if one in units and other in units:
                     score = min(float(units[one] @ units[other]), 1.0)
-                    if score >= LIKELY_IDENTICAL_COSINE and sizes[one] == sizes[other]:
-                        if likely_identical >= LIKELY_IDENTICAL_PAIRS:
-                            left_out.add((one, other))
+                    if likely_identical(score, sizes[one], sizes[other]):
+                        if identical >= LIKELY_IDENTICAL_PAIRS:
                             continue
-                        likely_identical += 1
+                        identical += 1
                     found.append(Candidate((one, other), FROM_IMMICH, score, sizes[one], sizes[other]))
                     if len(found) >= GROUP_PAIRS:
-                        return found, left_out
-        return found, left_out
+                        return found
+        return found
 
     def _clip_candidates(
         self,
@@ -599,9 +604,13 @@ class Duplicates:
         known: Collection[PairKey],
         seed: int,
         total: int,
+        identical: int,
         checkpoint: Checkpoint,
     ) -> list[Candidate]:
-        """Up to `total` pairs of CLIP neighbors, from a sample of assets the seed chooses."""
+        """Up to `total` pairs of CLIP neighbors, from a sample of assets the seed chooses.
+
+        At most `identical` of them are likely identical ones.
+        """
         checkpoint()
         chunks: list[EmbeddingChunk] = []
         for batch in itertools.batched(environment.reads.sample(QUERY_SAMPLE, seed), READ_CHUNK, strict=False):
@@ -616,6 +625,7 @@ class Duplicates:
         with closing(environment.reads.stream(STREAM_CHUNK)) as library:
             scored = neighbor_pairs(ids, queries, library, checkpoint)
         unknown = {key: score for key, score in scored.items() if key not in known}
+        unknown = self._limit_identical(environment, unknown, identical, seed, checkpoint)
         keys = band_pairs(unknown, total, seed)
         with environment.suspects.open() as session:
             sizes = session.admitted(list(dict.fromkeys(itertools.chain.from_iterable(keys))))
@@ -624,6 +634,35 @@ class Duplicates:
             for key in keys
             if key[0] in sizes and key[1] in sizes
         ]
+
+    def _limit_identical(
+        self,
+        environment: DuplicateEnvironment,
+        scored: Mapping[PairKey, float],
+        limit: int,
+        seed: int,
+        checkpoint: Checkpoint,
+    ) -> dict[PairKey, float]:
+        """The scored pairs with no more than `limit` likely identical ones, which the seed chooses.
+
+        Sizes are read for the pairs close enough to be one, which are at most `NEIGHBORS` for each query.
+        """
+        close = [key for key, score in scored.items() if score >= LIKELY_IDENTICAL_COSINE]
+        sizes: dict[str, tuple[int, int]] = {}
+        with environment.suspects.open() as session:
+            for batch in itertools.batched(
+                dict.fromkeys(itertools.chain.from_iterable(close)), READ_CHUNK, strict=False
+            ):
+                checkpoint()
+                sizes |= session.admitted(list(batch))
+        identical = [
+            (one, other)
+            for one, other in close
+            if one in sizes and other in sizes and likely_identical(scored[one, other], sizes[one], sizes[other])
+        ]
+        identical.sort(key=lambda key: hash_order("identical", *key, seed=seed))
+        passed_over = set(identical[limit:])
+        return {key: score for key, score in scored.items() if key not in passed_over}
 
     def _judged(
         self, client: ImageClient, candidates: Sequence[Candidate], checkpoint: Checkpoint

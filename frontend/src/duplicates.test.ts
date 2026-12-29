@@ -116,6 +116,9 @@ describe("the strip's words", () => {
     expect(searchPhase(doc({ state: "failed", done: 2, total: 6 }))).toBe("Failed, 2 of 6 pairs compared, 0 queued");
     expect(searchPhase(doc({ state: "finished", done: 850, total: 2000, queued: 300 }))).toBe("Finished, 850 pairs compared, 300 queued");
     expect(searchPhase(doc({ state: "finished" }))).toBe("Finished");
+    const failed = { done: 5, total: 5, queued: 3, skipped: { "undecodable preview": 2 } };
+    expect(searchPhase(doc({ state: "running", ...failed }))).toBe("3 of 5 pairs compared, 3 queued");
+    expect(searchPhase(doc({ state: "finished", ...failed }))).toBe("Finished, 3 pairs compared, 3 queued");
     expect(skippedNote({})).toBe("");
     expect(skippedNote({ "undecodable preview": 2 })).toBe("Pairs not compared: 2 (undecodable preview)");
   });

@@ -67,9 +67,10 @@ export const panStep = (view: View, across: number, down: number): View =>
 export function searchPhase(doc: DuplicatesDocument): string {
   if (doc.state === "idle") return "";
   const queued = `${doc.queued} queued`;
-  const compared = doc.total > 0 ? `${doc.done} of ${doc.total} pairs compared, ${queued}` : "";
+  const done = doc.done - Object.values(doc.skipped).reduce((sum, count) => sum + count, 0);
+  const compared = doc.total > 0 ? `${done} of ${doc.total} pairs compared, ${queued}` : "";
   if (doc.state === "running") return compared === "" ? "Choosing pairs" : compared;
-  if (doc.state === "finished") return doc.total > 0 ? `Finished, ${doc.done} pairs compared, ${queued}` : "Finished";
+  if (doc.state === "finished") return doc.total > 0 ? `Finished, ${done} pairs compared, ${queued}` : "Finished";
   const ended = doc.state === "stopped" ? "Stopped" : "Failed";
   return compared === "" ? ended : `${ended}, ${compared}`;
 }

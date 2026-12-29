@@ -336,6 +336,42 @@ def test_a_search_takes_few_likely_identical_group_pairs_and_leaves_the_rest_out
     assert {key(11, 12), key(13, 14)} <= set(found)
 
 
+def test_likely_identical_neighbors_are_limited_with_no_duplicate_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(duplicates, "LIKELY_IDENTICAL_PAIRS", 2)
+    library = Library(tmp_path, twins([1.0] * 6 + [1.0, 0.998]))
+    library.stub.assets[asset_id(14)].size = (32, 24)
+    assert library.run()["total"] == 4
+    found = {(pair.first, pair.second) for pair in library.pairs()}
+    assert {key(13, 14), key(15, 16)} <= found
+
+
+@pytest.mark.parametrize("identical_groups", [1, 2])
+def test_the_likely_identical_limit_holds_across_both_sources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, identical_groups: int
+) -> None:
+    """A group of three copies has a third pair that only the neighbors give."""
+    monkeypatch.setattr(duplicates, "LIKELY_IDENTICAL_PAIRS", 2 * identical_groups)
+    vectors = {asset_id(3 * group + n + 1): unit((group, 1.0)) for group in range(3) for n in range(3)}
+    groups = {asset_id(n): f"group {(n - 1) // 3}" for n in range(1, 10)}
+    library = Library(tmp_path, vectors, groups)
+    assert library.run()["total"] == 2 * identical_groups
+
+
+def test_group_pairs_left_unread_stay_within_the_likely_identical_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(duplicates, "LIKELY_IDENTICAL_PAIRS", 3)
+    shrink_budgets(monkeypatch, compare=8, queue=100)
+    monkeypatch.setattr(duplicates, "GROUP_PAIRS", 2)
+    groups = {asset_id(n): f"group {(n - 1) // 2}" for n in range(1, 13)}
+    library = Library(tmp_path, twins([1.0] * 6), groups)
+    assert library.run()["total"] == 3
+    sources = [pair.source for pair in library.pairs()]
+    assert (sources.count("immich"), sources.count("clip")) == (2, 1)
+
+
 @pytest.mark.parametrize(
     ("available", "total", "taken"),
     [
@@ -355,7 +391,7 @@ def test_the_chosen_neighbors_are_mixed_across_the_bands() -> None:
     low = {key(2 * n, 2 * n + 1): 0.86 for n in range(1, 2001)}
     high = {key(2 * n, 2 * n + 1): 0.99 for n in range(2001, 2051)}
     chosen = duplicates.band_pairs(low | high, 100, 0)
-    assert sorted(chosen) == sorted(duplicates.band_pairs(low | high, 100, 0))
+    assert chosen == duplicates.band_pairs(low | high, 100, 0)
     assert 10 < sum(pair in high for pair in chosen[:50]) < 40
 
 

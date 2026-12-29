@@ -613,6 +613,7 @@ Press Find pairs to start a search.
 It takes pairs from Immich's duplicate groups and from photos whose CLIP embeddings are close.
 A search compares up to 2000 new pairs and queues up to 300 of them, and ends at whichever comes first.
 It queues only some of the pairs that every engine plainly agrees on, so more of the queue is worth looking at.
+So a search can leave out an edited copy that both its methods take for two different photos.
 It needs the database, with the `smart_search` grant from step 1, and it needs no admin key or machine-learning service.
 The search runs in the background, and each pair can be answered as soon as it is queued.
 A full search can take about half an hour, and Stop keeps what it has found.

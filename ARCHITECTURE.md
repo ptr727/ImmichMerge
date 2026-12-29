@@ -4742,8 +4742,6 @@ A search compares at most 2000 new pairs from two sources, and queues at most 30
 
 - **Immich's duplicate groups** give up to half.
   One group gives at most 6 pairs, so a large group cannot fill the search.
-  A pair of equal recorded sizes and a cosine of 0.999 or more is likely an identical one.
-  A search takes at most 30 of those, and keeps the ones it passed over out of its CLIP neighbors.
 - **CLIP neighbors** give the rest.
   A seeded sample of up to 10,000 assets are the queries.
   The stored vectors are streamed in chunks, and each query keeps its 3 nearest other assets at a cosine of 0.85 or more.
@@ -4755,6 +4753,11 @@ A search compares at most 2000 new pairs from two sources, and queues at most 30
 
 Edited copies are expected mostly in duplicate groups and among the closest neighbors.
 So likely identical pairs and the lower bands are held to a few, and most of the comparisons go elsewhere.
+
+A pair of equal recorded sizes and a cosine of 0.999 or more is likely an identical one.
+A search takes at most 30 of those from the two sources together, the groups' first.
+The CLIP neighbors give what the groups left of the 30, chosen by the seed.
+For that, sizes are read for every neighbor pair at that cosine before the bands are filled.
 
 Both assets of a pair are ones the CLIP detector's reads admit.
 Each is the key owner's image on the timeline, with a stored vector and no Immich edit.
@@ -4885,7 +4888,7 @@ A search runs in the background, one at a time, with a stop that lands between r
 It compares a group pair and a CLIP pair in turn, so a search that ends early has compared both sources.
 For each pair it fetches both edited previews and runs every engine.
 A queued pair is stored at once, so it can be answered while the search goes on.
-It ends when every chosen pair is compared, or once it has queued 300.
+It ends when every chosen pair is tried, or once it has queued 300.
 
 A search queues only so many of the pairs that every engine agrees on.
 The category is the one a pair answered `same` would take (Category above).
@@ -4901,7 +4904,8 @@ The caps add up to less than 300, so these kinds cannot fill the queue alone.
 A pair past its cap is not stored, so a later search can compare it again.
 **Known limit:** the engines can reject an edited copy, so the two `different` caps can drop one.
 
-The document's `done` and `total` count comparisons, `total` being the pairs chosen to compare.
+The document's `total` counts the pairs chosen to compare.
+`done` counts the pairs tried, failed ones included, and the page shows it less the failed ones.
 `queued` counts the pairs this search added to the queue.
 So a search that ends at 300 queued is `finished` with `done` under `total`.
 A pair whose preview is refused or cannot be decoded is counted by reason, and 10 in a row end the search.
