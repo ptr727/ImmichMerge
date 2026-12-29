@@ -204,12 +204,12 @@ class SignIn:
         router = APIRouter()
 
         @router.get("/api/session")
-        def read_session(request: Request) -> dict[str, bool | str | None]:  # pyright: ignore[reportUnusedFunction]
+        def read_session(request: Request) -> dict[str, bool | str | None]:
             required = self._env.sign_in
             return _document(required, self.signed_in_name(request) if required else None)
 
         @router.post("/api/session")
-        def start_session(request: Request, body: object = Body(None)) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        def start_session(request: Request, body: object = Body(None)) -> JSONResponse:
             if not self._env.sign_in:
                 raise HTTPException(status_code=409, detail="Sign-in is not turned on")
             name = self._log_in(read_credentials(body, Credentials, UNFIT))
@@ -225,7 +225,7 @@ class SignIn:
             return response
 
         @router.post("/api/session/end")
-        def end_session(request: Request, _body: EmptyBody) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        def end_session(request: Request, _body: EmptyBody) -> JSONResponse:
             token = request.cookies.get(COOKIE)
             if token is not None:
                 self.sessions.drop(token)

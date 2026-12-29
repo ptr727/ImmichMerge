@@ -1,5 +1,6 @@
 from dataclasses import replace
 from datetime import datetime
+from typing import Any
 
 import numpy as np
 import pytest
@@ -31,12 +32,12 @@ def build(min_faces: int = 1) -> tuple[synthetic.Corpus, FaceStore]:
     return corpus, FaceStore(corpus.faces, corpus.assignments)
 
 
-def brute_force(store: FaceStore, anchor_id: str, cap: float) -> list[dict[str, object]]:
+def brute_force(store: FaceStore, anchor_id: str, cap: float) -> list[dict[str, Any]]:
     """A plain full distance matrix, written without the engine's chunking or grouping."""
     people = [p.id for p in store.people]
     anchor_person = people.index(anchor_id)
     faces = store.embeddings
-    owner = store.face_person.tolist()
+    owner: list[int] = store.face_person.tolist()
     anchor_faces = [i for i, p in enumerate(owner) if p == anchor_person]
     other_faces = [i for i, p in enumerate(owner) if p != anchor_person]
     distance = 1.0 - faces[other_faces].astype(np.float64) @ faces[anchor_faces].astype(np.float64).T
@@ -49,7 +50,7 @@ def brute_force(store: FaceStore, anchor_id: str, cap: float) -> list[dict[str, 
     for face, person in enumerate(owner):
         if person >= 0 and person != anchor_person and store.people[person].name is not None:
             named_on_asset.setdefault(int(store.face_asset[face]), set()).add(person)
-    found = []
+    found: list[dict[str, Any]] = []
     for key, positions in groups.items():
         per_face = distance[positions].min(axis=1)
         if per_face.min() > cap:
@@ -64,7 +65,9 @@ def brute_force(store: FaceStore, anchor_id: str, cap: float) -> list[dict[str, 
                 "in_cap": int((per_face <= cap).sum()),
                 "dists": sorted(round(float(d), 4) for d in per_face if d <= cap),
                 "companions": len(
-                    set().union(*(named_on_asset.get(int(store.face_asset[other_faces[p]]), set()) for p in positions))
+                    set[int]().union(
+                        *(named_on_asset.get(int(store.face_asset[other_faces[p]]), set()) for p in positions)
+                    )
                     - {key}
                 ),
                 "co": len({int(store.face_asset[other_faces[p]]) for p in positions} & anchor_assets),
@@ -80,7 +83,7 @@ def brute_force(store: FaceStore, anchor_id: str, cap: float) -> list[dict[str, 
                 },
             }
         )
-    found.sort(key=lambda item: (item["best"], item["id"]))  # type: ignore[arg-type,return-value]
+    found.sort(key=lambda item: (item["best"], item["id"]))
     return found
 
 
@@ -88,17 +91,14 @@ def nearest_other(store: FaceStore, anchor_id: str, candidate_id: str) -> tuple[
     """By a full matrix, the distance to the nearest other named person, that person, and the faces that tie for it."""
     anchor = store.person_index[anchor_id]
     own = store.person_index.get(candidate_id)
+    owners: list[int] = store.face_person.tolist()
     if own is None:
         row = store.face_index[candidate_id]
         mine = [row]
         own = int(store.face_person[row])
     else:
-        mine = [i for i, p in enumerate(store.face_person.tolist()) if p == own]
-    theirs = [
-        i
-        for i, p in enumerate(store.face_person.tolist())
-        if p >= 0 and p not in (anchor, own) and store.people[p].name is not None
-    ]
+        mine = [i for i, p in enumerate(owners) if p == own]
+    theirs = [i for i, p in enumerate(owners) if p >= 0 and p not in (anchor, own) and store.people[p].name is not None]
     if not theirs:
         return None
     faces = store.embeddings.astype(np.float64)
@@ -129,11 +129,11 @@ def assert_matches(store: FaceStore, result: SearchResult, anchor_id: str, cap: 
     assert [c.id for c in result.candidates] == [item["id"] for item in expected]
     for candidate, item in zip(result.candidates, expected, strict=True):
         assert candidate.best_distance == pytest.approx(item["best"], abs=1e-5)
-        assert candidate.best_face.id in item["tie_faces"]  # type: ignore[operator]
-        assert candidate.anchor_face_id in item["tie_anchors"]  # type: ignore[operator]
+        assert candidate.best_face.id in item["tie_faces"]
+        assert candidate.anchor_face_id in item["tie_anchors"]
         assert candidate.in_cap_count == item["in_cap"]
         assert candidate.co_occurrence == item["co"]
-        assert candidate.in_cap_distances == pytest.approx(item["dists"], abs=1.1e-4)  # type: ignore[arg-type]
+        assert candidate.in_cap_distances == pytest.approx(item["dists"], abs=1.1e-4)
         assert len(candidate.in_cap_distances) == candidate.in_cap_count
         assert candidate.known_companions == item["companions"]
         assert_other(store, anchor_id, candidate)
@@ -519,7 +519,8 @@ def test_a_candidate_warns_up_to_the_margin_beyond_its_best_distance(beyond: flo
         assert candidate.also_close_to is None
     other = CandidateEngine(store).match("A", ["C"], [])["person", "C"].other
     assert other is not None
-    assert (other.person_id, other.distance) == ("S", pytest.approx(0.2 + beyond, abs=1e-5))
+    assert other.person_id == "S"
+    assert other.distance == pytest.approx(0.2 + beyond, abs=1e-5)
 
 
 def test_any_face_of_the_candidate_counts_and_not_only_the_one_nearest_the_anchor() -> None:
@@ -549,7 +550,8 @@ def test_the_other_person_is_never_the_anchor_or_the_candidate_and_a_hidden_one_
     assert CandidateEngine(store).match("A", ["N"], [])["person", "N"].other is None
     loose = also(store, "x").also_close_to
     assert loose is not None
-    assert (loose.person_id, loose.distance) == ("N", pytest.approx(0.0, abs=1e-6))
+    assert loose.person_id == "N"
+    assert loose.distance == pytest.approx(0.0, abs=1e-6)
     hidden = planar(faces, [ANCHOR, replace(named, is_hidden=True)])
     other = also(hidden, "x").also_close_to
     assert other is not None

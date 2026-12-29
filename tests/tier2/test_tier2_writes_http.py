@@ -8,33 +8,13 @@ Whether it passes or fails, it leaves the photo with no edits and the face it bo
 import hashlib
 import io
 import json
-import os
-import subprocess
-import sys
-from collections.abc import Iterator
-from pathlib import Path
 from typing import Any
 
 import httpx
 import psycopg
 import pytest
-from conftest import HERE, STORE_FACES, Tier2, finished, settled
 from PIL import ExifTags, Image
-from support import free_port, isolated_environment
-
-STOP_SECONDS = 30
-
-
-def call(client: httpx.Client, method: str, path: str, **kwargs: Any) -> Any:
-    response = client.request(method, path, **kwargs)
-    assert response.is_success, f"{method} {path} answered {response.status_code}: {response.text}"
-    return response.json() if response.content else None
-
-
-def run(tool: httpx.Client, path: str, body: dict[str, Any]) -> dict[str, Any]:
-    """Start a run, wait for its end, and return its last state document."""
-    started = call(tool, "POST", path, json=body)
-    return finished(lambda run_id: call(tool, "GET", f"/api/merge/{run_id}"), started["run_id"])
+from tier2_support import STORE_FACES, TIER2, Tier2, call, run, settled
 
 
 def every(tool: httpx.Client, path: str, key: str, **params: Any) -> list[dict[str, Any]]:
@@ -119,7 +99,7 @@ def uploaded_file(immich: httpx.Client, tier2: Tier2, asset_id: str) -> bytes:
     assert response.is_success, response.text
     (key,) = [each for each, asset in tier2.assets.items() if asset == asset_id]
     if key not in tier2.exif_photos:
-        manifest = json.loads((HERE / "corpus.json").read_text(encoding="utf-8"))
+        manifest = json.loads((TIER2 / "corpus.json").read_text(encoding="utf-8"))
         (sha256,) = [image["sha256"] for image in manifest["images"] if image["key"] == key]
         assert hashlib.sha256(response.content).hexdigest() == sha256
     return response.content
@@ -263,46 +243,6 @@ def full_pass(tool: httpx.Client, immich: httpx.Client, tier2: Tier2, db: psycop
     assert call(tool, "PUT", "/api/settings", json={"dry_run": False})["dry_run"] is False
     turn_and_undo(tool, immich, tier2, photo)
     merge_and_undo(tool, immich, tier2, db)
-
-
-@pytest.fixture
-def tool(tier2: Tier2, tmp_path: Path) -> Iterator[httpx.Client]:
-    """The tool as its own process, configured as a deployment is, with its scheduled scans off."""
-    port = free_port()
-    environment = {
-        **isolated_environment(os.environ, tmp_path),
-        "IMMICH_URL": tier2.url,
-        "IMMICH_API_KEY": tier2.api_key,
-        "IMMICH_ADMIN_API_KEY": tier2.api_key,
-        "DATABASE_URL": tier2.database_url,
-        "IMMICHMERGE_PORT": str(port),
-        "IMMICHMERGE_SCAN_INTERVAL": "0",
-    }
-    log = tmp_path / "tool.log"
-    with log.open("wb") as output:
-        process = subprocess.Popen(
-            [sys.executable, "-m", "immich_merge"], env=environment, stdout=output, stderr=subprocess.STDOUT
-        )
-    try:
-        with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=60) as client:
-
-            def answers() -> bool:
-                assert process.poll() is None, log.read_text()
-                try:
-                    return client.get("/healthz").is_success
-                except httpx.TransportError:
-                    return False
-
-            settled("the tool answering", answers)
-            yield client
-    finally:
-        process.terminate()
-        try:
-            process.wait(STOP_SECONDS)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-        print(log.read_text())
 
 
 def test_a_script_turns_a_photo_and_merges_a_person_over_http_and_undoes_both(

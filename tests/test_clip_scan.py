@@ -98,7 +98,7 @@ class FakeMachineLearning:
     """The service: `embed` turns the image into an embedding, and `hook` runs before each call."""
 
     def __init__(self, embed: Callable[[bytes], NDArray[np.float32]] = embedding_of) -> None:
-        self.embed = embed
+        self.embed: Callable[[bytes], NDArray[np.float32]] = embed
         self.calls = 0
         self.hook: Callable[[int], None] = lambda _call: None
         self.refused: set[bytes] = set()
@@ -395,7 +395,10 @@ def test_an_opinion_is_listed_only_while_the_photo_has_the_edits_it_was_judged_a
 
     def listed() -> list[dict[str, Any]]:
         page = library.queue.page("import", None, "any", 10, 0)
-        return next(entry["opinions"] for entry in page["suspects"] if entry["asset_id"] == asset_id(5))
+        opinions: list[dict[str, Any]] = next(
+            entry["opinions"] for entry in page["suspects"] if entry["asset_id"] == asset_id(5)
+        )
+        return opinions
 
     assert listed() == [{"detector": "clip", "turn": 270, "confidence": library.checks()[asset_id(5)][1]}]
     library.queue.accept(asset_id(5), 90, edits_fingerprint([]))
@@ -802,7 +805,12 @@ def test_join_waits_for_a_second_scan_begun_as_soon_as_the_first_ended(
     assert began.wait(60)
     monkeypatch.undo()
     joined = threading.Event()
-    waiter = threading.Thread(target=lambda: (library.scan.join(10), joined.set()))
+
+    def join_then_set() -> None:
+        library.scan.join(10)
+        joined.set()
+
+    waiter = threading.Thread(target=join_then_set)
     waiter.start()
     try:
         assert not joined.wait(0.5)
@@ -1131,12 +1139,14 @@ def test_a_shutdown_that_lands_during_the_start_is_honored_and_later_starts_are_
     refused(library, 503, "shutting down")
 
 
-def test_a_client_that_raises_on_close_does_not_leave_the_scan_running(library: Library) -> None:
+def test_a_client_that_raises_on_close_does_not_leave_the_scan_running(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
     def broken_close() -> None:
         raise RuntimeError("close failed")
 
-    library.images.close = broken_close  # type: ignore[method-assign]
-    library.ml.close = broken_close  # type: ignore[method-assign]
+    monkeypatch.setattr(library.images, "close", broken_close)
+    monkeypatch.setattr(library.ml, "close", broken_close)
     document = library.run()
     assert document["state"] == "finished"
     assert not library.scan.running
@@ -1169,7 +1179,7 @@ class BrokenStream(FakeReads):
 
     def stream(self, rows: int) -> Generator[EmbeddingChunk]:
         if not self.shrink:
-            raise clip_scan.ReadFailedError("The database could not be read: OperationalError")
+            raise orientation.ReadFailedError("The database could not be read: OperationalError")
         for chunk in super().stream(rows):
             yield EmbeddingChunk(chunk.ids, chunk.matrix[:, :32])
 
@@ -1207,7 +1217,7 @@ def test_an_answer_of_another_dimension_in_stage_two_is_a_service_failure(librar
 def test_a_failed_smart_search_read_at_start_answers_502(library: Library) -> None:
     class Failing(FakeReads):
         def smart_search_state(self) -> str:
-            raise clip_scan.ReadFailedError("The database could not be read: OperationalError")
+            raise orientation.ReadFailedError("The database could not be read: OperationalError")
 
     library.reads = Failing(library.reads.stored)
     library.rebuild()
@@ -1225,6 +1235,7 @@ def test_the_postgres_reads_map_each_failure_to_a_read_failure(monkeypatch: pyte
     def owner_lookup() -> str:
         raise OwnerLookupError("the key cannot read its user", retryable=False)
 
+    call: Callable[[], object]
     for resolver in (owner_lookup, lambda: "not-a-uuid"):
         reads = clip_scan.PostgresClipReads(URL, resolver)
         for call in (
@@ -1234,7 +1245,7 @@ def test_the_postgres_reads_map_each_failure_to_a_read_failure(monkeypatch: pyte
             lambda reads=reads: reads.edited([asset_id(1)]),
             lambda reads=reads: list(reads.stream(10)),
         ):
-            with pytest.raises(clip_scan.ReadFailedError):
+            with pytest.raises(orientation.ReadFailedError):
                 call()
     monkeypatch.setattr(postgres_source, "connect_read_only", failing_connect)
     monkeypatch.setattr(orientation, "connect_read_only", failing_connect)
@@ -1248,7 +1259,7 @@ def test_the_postgres_reads_map_each_failure_to_a_read_failure(monkeypatch: pyte
         lambda: list(reads.stream(10)),
         reads.smart_search_state,
     ):
-        with pytest.raises(clip_scan.ReadFailedError, match="OperationalError"):
+        with pytest.raises(orientation.ReadFailedError, match="OperationalError"):
             call()
 
 

@@ -26,7 +26,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Container
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 from tier2_corpus import replace_file
@@ -75,6 +75,7 @@ def read_body(args: argparse.Namespace) -> dict[str, Any]:
     export = json.loads(args.export.read_text(encoding="utf-8"))
     if not isinstance(export, dict):
         raise ValueError(f"{args.export}: not an export")
+    export = cast("dict[str, Any]", export)
     body: dict[str, Any] = {"export": {name: value for name, value in export.items() if name != "decisions"}}
     for name, path in (("export_keys", args.export_keys), ("import_keys", args.import_keys)):
         if path is not None:

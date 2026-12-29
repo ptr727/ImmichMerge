@@ -60,7 +60,8 @@ def make_app(tmp_path: Path, stub: StubImmich, writes: bool = True, **env: Any) 
 
 
 def setting(document: dict[str, Any], key: str) -> dict[str, Any]:
-    return next(item for item in document["settings"] if item["key"] == key)
+    found: dict[str, Any] = next(item for item in document["settings"] if item["key"] == key)
+    return found
 
 
 def batch(*pairs: tuple[str, object]) -> dict[str, Any]:
@@ -81,7 +82,8 @@ def apply_of(client: TestClient, *pairs: tuple[str, object], fingerprints: dict[
 def only(response: Any) -> dict[str, Any]:
     """The single result of a one-change apply that was processed, whatever its outcome."""
     assert response.status_code == 200
-    [result] = response.json()["results"]
+    results: list[dict[str, Any]] = response.json()["results"]
+    [result] = results
     return result
 
 

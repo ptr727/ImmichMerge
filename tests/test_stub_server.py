@@ -8,6 +8,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 import pytest
 import stub_server
@@ -84,7 +85,8 @@ def wait_ready(app_port: int, process: subprocess.Popen[str]) -> dict[str, objec
             time.sleep(0.2)
             continue
         if status == 200 and json.loads(body)["state"] == "ready":
-            return json.loads(body)
+            answer: dict[str, object] = json.loads(body)
+            return answer
         time.sleep(0.2)
     raise AssertionError("the app never became ready")
 
@@ -246,14 +248,14 @@ def test_a_live_run_with_seeded_failures_reports_a_partial_merge_over_http() -> 
         status, body = post(f"{base}/api/merge", "", {"anchor_id": anchor, "person_ids": people})
         assert status == 202
         run_id = json.loads(body)["run_id"]
-        document: dict[str, object] = {}
+        document: dict[str, Any] = {}
         deadline = time.monotonic() + 30
         while document.get("state") != "done" and time.monotonic() < deadline:
             time.sleep(0.1)
             document = json.loads(fetch(f"{base}/api/merge/{run_id}")[1])
         assert document["mode"] == "live"
         assert document["outcome"] == "partial"
-        assert [item["id"] for item in document["failed"]] == [people[1]]  # type: ignore[attr-defined]
+        assert [item["id"] for item in document["failed"]] == [people[1]]
         process.send_signal(signal.SIGTERM)
         assert process.wait(timeout=20) == -signal.SIGTERM
     finally:

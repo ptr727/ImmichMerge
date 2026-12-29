@@ -67,7 +67,8 @@ def make_client(
 def read(client: TestClient) -> dict[str, Any]:
     response = client.get("/api/pipeline")
     assert response.status_code == 200
-    return response.json()
+    document: dict[str, Any] = response.json()
+    return document
 
 
 def checks(document: dict[str, Any]) -> dict[str, dict[str, Any]]:

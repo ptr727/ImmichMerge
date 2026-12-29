@@ -11,14 +11,15 @@ from typing import Any
 
 import psycopg
 import pytest
-from conftest import Tier2, finished
 from support import user_state
+from tier2_support import Tier2, finished, first_row
 
 from immich_merge import state
+from immich_merge.face_store import HOLDING_NAME
 from immich_merge.immich_client import ImmichClient, ImmichError
 from immich_merge.merge import MergeEnvironment, MergeManager, RunManager
 from immich_merge.moves import MOVE, MOVE_UNDO, MoveManager, NewPerson
-from immich_merge.undo import HOLDING_NAME, UNDO_KIND, UndoManager
+from immich_merge.undo import UNDO_KIND, UndoManager
 from immich_merge.workbench import Workbench
 
 FIRST_NAME, FIRST_BIRTH, FIRST_COLOR = "Undo Source A", "1990-04-05", "#336699"
@@ -49,7 +50,7 @@ def unassigned(db: psycopg.Connection[Any], faces: list[str]) -> int:
             "AND id = ANY(%s::uuid[])",
             (faces,),
         )
-        return int(cur.fetchone()[0])  # pyright: ignore[reportOptionalSubscript]
+        return int(first_row(cur)[0])
 
 
 def spare_faces(db: psycopg.Connection[Any], avoid: set[str], count: int) -> list[str]:
@@ -90,7 +91,7 @@ def make_source(db: psycopg.Connection[Any], client: ImmichClient, faces: list[s
         client.reassign_face(person, face)
     with db.cursor() as cur:
         cur.execute('SELECT "assetId"::text FROM asset_face WHERE id = %s::uuid', (faces[0],))
-        asset = str(cur.fetchone()[0])  # pyright: ignore[reportOptionalSubscript]
+        asset = str(first_row(cur)[0])
     client.update_person(person, {"featureFaceAssetId": asset})
     return person
 
@@ -134,7 +135,7 @@ def test_undoing_a_real_merge_restores_each_person_its_faces_and_the_loose_faces
         borrowed = sorted(faces_before[first])[0]
         with db.cursor() as cur:
             cur.execute('SELECT "assetId"::text FROM asset_face WHERE id = %s::uuid', (borrowed,))
-            borrowed_asset = str(cur.fetchone()[0])  # pyright: ignore[reportOptionalSubscript]
+            borrowed_asset = str(first_row(cur)[0])
         client.update_person(anchor, {"featureFaceAssetId": borrowed_asset})
         assert person_rows(db, [anchor])[anchor][5] != before[anchor][5]
         document = finished(manager.get, undo.start(str(merged["journal_id"]))["run_id"])

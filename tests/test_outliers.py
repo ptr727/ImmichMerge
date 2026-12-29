@@ -63,7 +63,14 @@ def random_store(seed: int = 0) -> FaceStore:
     rng = np.random.default_rng(seed)
     person_of_face = [person for person, size in enumerate(SIZES) for _ in range(size)] + [LOOSE] * 5
     vectors = rng.standard_normal((len(person_of_face), 8)).astype(np.float32)
-    people = [("Big", False), ("Named", False), ("Hidden", True), (None, False), ("One", False), (None, False)]
+    people: list[tuple[str | None, bool]] = [
+        ("Big", False),
+        ("Named", False),
+        ("Hidden", True),
+        (None, False),
+        ("One", False),
+        (None, False),
+    ]
     return build_store(vectors, person_of_face, people)
 
 
@@ -82,7 +89,7 @@ def check_against_brute_force(store: FaceStore, person: int, ranking: Ranking, n
     named = [
         row
         for row in range(len(store.face_ids))
-        if store.face_person[row] not in (LOOSE, person) and store.people[store.face_person[row]].name is not None
+        if store.face_person[row] not in (LOOSE, person) and store.people[int(store.face_person[row])].name is not None
     ]
     k = min(neighbors, len(mine) - 1)
     assert ranking.rows.tolist() == mine
@@ -218,7 +225,7 @@ def test_named_faces_alone_are_ranked_again_once_the_assignments_change() -> Non
     engine = OutlierEngine(store, neighbors=5)
     before = engine.rank("person-0")
     owners = {
-        face_id: (None if store.face_person[row] == LOOSE else store.people[store.face_person[row]].id)
+        face_id: (None if store.face_person[row] == LOOSE else store.people[int(store.face_person[row])].id)
         for row, face_id in enumerate(store.face_ids)
     }
     owners[store.face_ids[int(before.closest_own[-1])]] = None
@@ -238,7 +245,7 @@ def test_the_cache_holds_until_the_assignments_change() -> None:
     first = engine.rank("person-0")
     assert engine.rank("person-0") is first
     owners = {
-        face_id: (None if store.face_person[row] == LOOSE else store.people[store.face_person[row]].id)
+        face_id: (None if store.face_person[row] == LOOSE else store.people[int(store.face_person[row])].id)
         for row, face_id in enumerate(store.face_ids)
     }
     owners[store.face_ids[0]] = None
@@ -294,7 +301,8 @@ class Reviewed(Recorder):
     def outliers(self, **params: Any) -> dict[str, Any]:
         response = self.client.get(f"/api/people/{self.anchor}/outliers", params=params)
         assert response.status_code == 200, response.text
-        return response.json()
+        body: dict[str, Any] = response.json()
+        return body
 
     def confirm(self, face_ids: list[str], path: str = "/api/confirmations") -> Any:
         return self.client.post(path, json={"person_id": self.anchor, "face_ids": face_ids}, headers=PAGE)

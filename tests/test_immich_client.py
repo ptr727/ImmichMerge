@@ -1,5 +1,6 @@
 import json
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -346,17 +347,17 @@ def test_another_users_asset_is_refused_on_every_edit_route() -> None:
         client.delete_asset_edits(FOREIGN)
 
 
-@pytest.mark.parametrize(
-    ("call", "permission"),
-    [
-        (lambda client: client.asset_edits(ASSET), "asset.edit.get"),
-        (lambda client: client.replace_asset_edits(ASSET, [ROTATE]), "asset.edit.create"),
-        (lambda client: client.delete_asset_edits(ASSET), "asset.edit.delete"),
-        (lambda client: client.refresh_faces([ASSET]), "job.create"),
-        (lambda client: client.smart_search("a sideways photo", 10), "asset.read"),
-    ],
-)
-def test_each_call_needs_its_permission(call: Any, permission: str) -> None:
+PERMISSION_CALLS: list[tuple[Callable[[ImmichClient], object], str]] = [
+    (lambda client: client.asset_edits(ASSET), "asset.edit.get"),
+    (lambda client: client.replace_asset_edits(ASSET, [ROTATE]), "asset.edit.create"),
+    (lambda client: client.delete_asset_edits(ASSET), "asset.edit.delete"),
+    (lambda client: client.refresh_faces([ASSET]), "job.create"),
+    (lambda client: client.smart_search("a sideways photo", 10), "asset.read"),
+]
+
+
+@pytest.mark.parametrize(("call", "permission"), PERMISSION_CALLS)
+def test_each_call_needs_its_permission(call: Callable[[ImmichClient], object], permission: str) -> None:
     stub = stub_with_assets([item for item in EDIT_PERMISSIONS if item != permission])
     with pytest.raises(ImmichError, match=f"HTTP 403\\): Missing required permission: {permission}"):
         call(client_over(stub))

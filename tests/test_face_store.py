@@ -2,6 +2,7 @@ from datetime import datetime
 
 import numpy as np
 import pytest
+from numpy.typing import NDArray
 
 from immich_merge.face_store import (
     AssetEdit,
@@ -198,7 +199,8 @@ def test_new_faces_are_appended_into_spare_rows_with_assets_deduplicated() -> No
     assert store.spare_rows == 1
     assert np.allclose(np.linalg.norm(store.embeddings, axis=1), 1.0)
     full = build_database(8)
-    expected = full.embeddings[5] / np.linalg.norm(full.embeddings[5])
+    row: NDArray[np.float32] = full.embeddings[5]
+    expected = row / np.linalg.norm(row)
     assert np.allclose(store.embeddings[5], expected)
     # Face f3 shares asset a1 with f2, and f4 and f5 share a2, so only a2 is new.
     assert [asset.id for asset in store.assets] == ["a0", "a1", "a2"]

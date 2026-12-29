@@ -1,8 +1,10 @@
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 from support import library_stub, make_app, user_state
 from synthetic import Corpus
 
@@ -141,8 +143,9 @@ def test_a_pair_naming_a_missing_person_is_kept_and_read_unchanged(tmp_path: Pat
         assert conn.execute("SELECT COUNT(*) FROM dismissals").fetchone()[0] == 1
 
 
-def candidates_of(client: object, anchor: str) -> dict[str, object]:
-    return client.get("/api/candidates", params={"anchor": anchor, "cap": 0.6}).json()  # type: ignore[attr-defined]
+def candidates_of(client: TestClient, anchor: str) -> dict[str, Any]:
+    body: dict[str, Any] = client.get("/api/candidates", params={"anchor": anchor, "cap": 0.6}).json()
+    return body
 
 
 def test_the_candidates_answer_lists_the_stored_dismissals(tmp_path: Path, corpus: Corpus) -> None:
@@ -159,7 +162,7 @@ def test_a_dismissal_after_a_cached_search_shows_on_the_next_request(tmp_path: P
     client, _ = make_app(tmp_path, library_stub(corpus))
     anchor = corpus.largest_person[0]
     first = candidates_of(client, anchor)
-    other = next(row for row in first["candidates"] if row["kind"] == "person")  # type: ignore[attr-defined]
+    other = next(row for row in first["candidates"] if row["kind"] == "person")
     client.post("/api/dismissals", json={"anchor_id": anchor, "kind": "person", "id": other["person_id"]})
     second = candidates_of(client, anchor)
     assert second["dismissed"] == [{"kind": "person", "id": other["person_id"]}]
@@ -199,7 +202,7 @@ def test_a_stale_pair_is_ignored_by_the_search_and_kept(tmp_path: Path, corpus: 
     client.post("/api/dismissals", json={"anchor_id": anchor, "kind": "person", "id": "no-such-person"})
     body = candidates_of(client, anchor)
     assert body["dismissed"] == [{"kind": "person", "id": "no-such-person"}]
-    assert "no-such-person" not in {row["id"] for row in body["candidates"]}  # type: ignore[attr-defined]
+    assert "no-such-person" not in {row["id"] for row in body["candidates"]}
     with closing(open_state(tmp_path / "cfg")) as conn:
         assert conn.execute("SELECT COUNT(*) FROM dismissals").fetchone()[0] == 1
 

@@ -3,6 +3,7 @@
 import itertools
 from dataclasses import replace
 from datetime import datetime
+from typing import Any
 
 import pytest
 
@@ -22,9 +23,9 @@ EARLY = datetime(2020, 5, 1, 12, 0)
 LATE = datetime(2021, 5, 1, 12, 0)
 
 
-def photo(asset_id: str, extension: str = "jpg", width: int = 4000, height: int = 3000, **facts: object) -> CopyFacts:
+def photo(asset_id: str, extension: str = "jpg", width: int = 4000, height: int = 3000, **facts: Any) -> CopyFacts:
     """A camera photo, alike in every fact but its id and path unless told otherwise."""
-    held: dict[str, object] = {"size": 3_000_000, "camera": True, "exif_fields": 12, "capture_date": EARLY, **facts}
+    held: dict[str, Any] = {"size": 3_000_000, "camera": True, "exif_fields": 12, "capture_date": EARLY, **facts}
     return replace(CopyFacts(asset_id, f"/photos/{asset_id}.{extension}", width, height), **held)
 
 
@@ -174,7 +175,7 @@ def test_a_missing_value_loses_to_a_known_one() -> None:
     ],
     ids=["favorite", "rating", "albums", "tags", "faces", "date", "path"],
 )
-def test_the_tie_breakers(better: dict[str, object], reason: str) -> None:
+def test_the_tie_breakers(better: dict[str, Any], reason: str) -> None:
     first, second = photo("first"), photo("other")
     choice = choose_keeper([first, replace(second, **better)])
     assert choice.keeper_id == "other"

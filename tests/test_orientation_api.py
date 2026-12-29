@@ -22,7 +22,7 @@ from immich_merge.immich_client import ImmichClient
 from immich_merge.immich_schema import DatabaseStatus
 from immich_merge.orientation import NOT_ADMITTED, PostgresSuspectReads
 from immich_merge.state import UserState, open_state
-from immich_merge.workbench import Workbench
+from immich_merge.workbench import StoreStatus, Workbench
 
 
 def asset_id(n: int) -> str:
@@ -422,7 +422,7 @@ def test_a_live_apply_is_refused_with_403_on_an_untested_version_before_anything
     assert client.get("/api/merges", params={"kind": "apply"}).json() == []
 
 
-def test_an_orientation_run_and_a_merge_run_exclude_each_other(tmp_path: Path) -> None:
+def test_an_orientation_run_and_a_merge_run_exclude_each_other(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     stub = make_stub()
     release = threading.Event()
     handle = stub.handle
@@ -432,7 +432,7 @@ def test_an_orientation_run_and_a_merge_run_exclude_each_other(tmp_path: Path) -
             release.wait(5)
         return handle(request)
 
-    stub.handle = held  # type: ignore[method-assign]
+    monkeypatch.setattr(stub, "handle", held)
     client = live_client(tmp_path, stub)
     body = accept(client, A)
     started = client.post("/api/orientation/apply", json=body).json()
@@ -502,7 +502,12 @@ def test_a_live_run_asks_the_admin_key_for_the_queue_status_and_reads_the_ready_
     workbench.load()
     refreshed: list[int] = []
     original = workbench.refresh
-    monkeypatch.setattr(workbench, "refresh", lambda: refreshed.append(1) or original())
+
+    def refresh() -> StoreStatus:
+        refreshed.append(1)
+        return original()
+
+    monkeypatch.setattr(workbench, "refresh", refresh)
     client = make_client(tmp_path, stub, workbench, admin_api_key="admin-key")
     assert client.put("/api/settings", json={"dry_run": False}).status_code == 200
     client.post("/api/orientation/flags", json={"asset_id": A})
@@ -529,7 +534,7 @@ def test_the_fixed_list_answers_503_until_the_store_is_ready_while_the_other_rou
 
 
 def test_a_detection_request_holds_the_run_slot_which_the_current_run_route_answers(
-    tmp_path: Path, corpus: Corpus
+    tmp_path: Path, corpus: Corpus, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stub = make_stub(corpus)
     reached, release = threading.Event(), threading.Event()
@@ -541,7 +546,7 @@ def test_a_detection_request_holds_the_run_slot_which_the_current_run_route_answ
             release.wait(5)
         return handle(request)
 
-    stub.handle = held  # type: ignore[method-assign]
+    monkeypatch.setattr(stub, "handle", held)
     workbench = Workbench(stub.face_source())
     workbench.load()
     client = make_client(tmp_path, stub, workbench)
@@ -585,7 +590,8 @@ def test_a_detection_request_holds_the_run_slot_which_the_current_run_route_answ
 def decisions(client: TestClient, **params: int) -> dict[str, Any]:
     response = client.get("/api/decisions", params=params)
     assert response.status_code == 200
-    return response.json()
+    document: dict[str, Any] = response.json()
+    return document
 
 
 def test_each_deciding_route_records_who_sent_it(tmp_path: Path) -> None:

@@ -680,27 +680,27 @@ def create_app(deps: Dependencies) -> FastAPI:
     app.include_router(build_duplicates_router(), include_in_schema=False)
 
     @app.exception_handler(NotReady)
-    def not_ready(_request: Request, error: NotReady) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+    def not_ready(_request: Request, error: NotReady) -> JSONResponse:
         return JSONResponse(status_code=503, content={"detail": {"state": error.state, "error": error.error}})
 
     @app.exception_handler(psycopg.Error)
-    def database_read_failed(_request: Request, error: psycopg.Error) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+    def database_read_failed(_request: Request, error: psycopg.Error) -> JSONResponse:
         return JSONResponse(status_code=502, content={"detail": str(database_failure(error))})
 
     @app.get("/healthz", include_in_schema=False)
-    def healthz() -> dict[str, str]:  # pyright: ignore[reportUnusedFunction]
+    def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
     @app.get("/api/status", **answers(models.StatusAnswer))
-    def status() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def status() -> dict[str, Any]:
         return build_status(deps)
 
     @app.post("/api/key/permissions", include_in_schema=False)
-    def grant_key_permissions(body: object = Body(None)) -> dict[str, list[str]]:  # pyright: ignore[reportUnusedFunction]
+    def grant_key_permissions(body: object = Body(None)) -> dict[str, list[str]]:
         return {"permissions": key_grant.grant(deps.env, deps.client_factory, body)}
 
     @app.get("/api/decisions", **answers(models.DecisionsPage, 422))
-    def get_decisions(  # pyright: ignore[reportUnusedFunction]
+    def get_decisions(
         user: CurrentUser,
         after: int = Query(0, ge=0, le=2**63 - 1),
         limit: int = Query(500, ge=1, le=1000),
@@ -709,46 +709,46 @@ def create_app(deps: Dependencies) -> FastAPI:
         return {"decisions": found, "newest": newest}
 
     @app.get("/api/export", **answers(models.Export, 502, 503))
-    def get_export(user: CurrentUser) -> Response:  # pyright: ignore[reportUnusedFunction]
+    def get_export(user: CurrentUser) -> Response:
         headers = {"Content-Disposition": 'attachment; filename="immichmerge-export.json"', "Cache-Control": "no-store"}
         return Response(user.export(), media_type="application/json", headers=headers)
 
     @app.post("/api/replay/plan", **answers(models.ReplayPlan, 422, 502, 503))
-    def plan_replay(user: CurrentUser, body: ReplayPlanBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def plan_replay(user: CurrentUser, body: ReplayPlanBody) -> dict[str, Any]:
         try:
             return user.replay_plan(body.export, body.export_keys, body.import_keys, body.matches)
         except ReplayRefused as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
 
     @app.get("/api/pipeline", include_in_schema=False)
-    def get_pipeline(user: CurrentUser, work: bool = True) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def get_pipeline(user: CurrentUser, work: bool = True) -> dict[str, Any]:
         """`work=false` leaves out the orientation count, whose cost grows with the queue, for the banner's poll."""
         return build_pipeline(deps, user.suspects_waiting if work else lambda: None, user.workbench.status)
 
     @app.get("/api/face-settings", include_in_schema=False)
-    def get_face_settings() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def get_face_settings() -> dict[str, Any]:
         return build_face_settings(deps)
 
     @app.post("/api/face-settings/preview", include_in_schema=False)
-    def preview_face_settings(batch: SettingsChange) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def preview_face_settings(batch: SettingsChange) -> dict[str, Any]:
         try:
             return change_settings(deps, batch, confirm=False)
         except WriteRefused as error:
             raise HTTPException(status_code=error.status, detail=str(error)) from error
 
     @app.post("/api/face-settings/apply", include_in_schema=False)
-    def apply_face_settings(batch: SettingsChange) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def apply_face_settings(batch: SettingsChange) -> dict[str, Any]:
         try:
             return change_settings(deps, batch, confirm=True)
         except WriteRefused as error:
             raise HTTPException(status_code=error.status, detail=str(error)) from error
 
     @app.get("/api/face-settings/changes", include_in_schema=False)
-    def face_setting_changes() -> list[dict[str, Any]]:  # pyright: ignore[reportUnusedFunction]
+    def face_setting_changes() -> list[dict[str, Any]]:
         return config_changes(deps.env.config_dir)
 
     @app.put("/api/settings", **answers(models.ToolSettings, 409, 422))
-    def put_settings(  # pyright: ignore[reportUnusedFunction]
+    def put_settings(
         changes: Annotated[
             dict[str, Any], Body(), WithJsonSchema(TypeAdapter(models.SettingsUpdate).json_schema(), mode="validation")
         ],
@@ -756,22 +756,22 @@ def create_app(deps: Dependencies) -> FastAPI:
         return update_tool_settings(deps, changes)
 
     @app.get("/api/store", **answers(models.StoreAnswer))
-    def store_status(user: CurrentUser) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def store_status(user: CurrentUser) -> dict[str, Any]:
         return _status_json(user.workbench.status())
 
     @app.post("/api/store/cancel", **answers(models.StoreAnswer, 409, 422))
-    def cancel_store_load(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def cancel_store_load(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:
         try:
             return _status_json(user.workbench.cancel())
         except NotLoading as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
 
     @app.post("/api/refresh", **answers(models.StoreAnswer, 422, 502, 503))
-    def refresh(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def refresh(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:
         return _status_json(user.workbench.refresh())
 
     @app.post("/api/merge", status_code=202, **answers(models.MergeRun, 403, 404, 409, 422, 502, 503))
-    def start_merge(user: CurrentUser, body: MergeBody, client: ClientHeader = "script") -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def start_merge(user: CurrentUser, body: MergeBody, client: ClientHeader = "script") -> dict[str, Any]:
         try:
             return user.merges.start(
                 body.anchor_id,
@@ -786,7 +786,7 @@ def create_app(deps: Dependencies) -> FastAPI:
             raise HTTPException(status_code=error.status, detail=error.detail) from error
 
     @app.post("/api/merge/{run_id}/undo", status_code=202, **answers(models.MergeUndoRun, 403, 404, 409, 422, 502, 503))
-    def start_merge_undo(  # pyright: ignore[reportUnusedFunction]
+    def start_merge_undo(
         user: CurrentUser,
         run_id: str,
         _body: EmptyBody,
@@ -798,7 +798,7 @@ def create_app(deps: Dependencies) -> FastAPI:
             raise HTTPException(status_code=error.status, detail=error.detail) from error
 
     @app.post("/api/face-moves", status_code=202, **answers(models.FaceMoveRun, 403, 404, 409, 422, 502, 503))
-    def start_face_move(user: CurrentUser, body: FaceMoveBody, client: ClientHeader = "script") -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def start_face_move(user: CurrentUser, body: FaceMoveBody, client: ClientHeader = "script") -> dict[str, Any]:
         try:
             return user.moves.start(
                 body.person_id,
@@ -816,7 +816,7 @@ def create_app(deps: Dependencies) -> FastAPI:
         status_code=202,
         **answers(models.FaceMoveUndoRun, 403, 404, 409, 422, 502, 503),
     )
-    def start_face_move_undo(  # pyright: ignore[reportUnusedFunction]
+    def start_face_move_undo(
         user: CurrentUser,
         run_id: str,
         _body: EmptyBody,
@@ -828,28 +828,28 @@ def create_app(deps: Dependencies) -> FastAPI:
             raise HTTPException(status_code=error.status, detail=error.detail) from error
 
     @app.get("/api/merge/current", **answers(models.ActiveRun, 404))
-    def current_merge() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def current_merge() -> dict[str, Any]:
         document = runs.current()
         if document is None:
             raise HTTPException(status_code=404, detail="No run is active")
         return document
 
     @app.get("/api/merge/{run_id}", **answers(models.Run, 404, 422))
-    def get_merge_run(user: CurrentUser, run_id: str) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def get_merge_run(user: CurrentUser, run_id: str) -> dict[str, Any]:
         document = runs.get(user.state, run_id)
         if document is None:
             raise HTTPException(status_code=404, detail=f"{run_id} is not a run")
         return document
 
     @app.post("/api/merge/{run_id}/stop", **answers(models.Run, 404, 422))
-    def stop_merge_run(user: CurrentUser, run_id: str, _body: EmptyBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def stop_merge_run(user: CurrentUser, run_id: str, _body: EmptyBody) -> dict[str, Any]:
         document = runs.stop(user.state, run_id)
         if document is None:
             raise HTTPException(status_code=404, detail=f"{run_id} is not a run")
         return document
 
     @app.get("/api/merges", **answers(list[models.Run], 422))
-    def list_merges(  # pyright: ignore[reportUnusedFunction]
+    def list_merges(
         user: CurrentUser,
         limit: int = Query(50, ge=1, le=500),
         kind: str = MERGE.name,
@@ -859,7 +859,7 @@ def create_app(deps: Dependencies) -> FastAPI:
         return runs.history(user.state, limit, kind)
 
     @app.get("/api/people", **answers(models.PeoplePage, 422, 503))
-    def list_people(  # pyright: ignore[reportUnusedFunction]
+    def list_people(
         user: CurrentUser,
         q: str = "",
         limit: int = Query(50, ge=1, le=500),
@@ -883,14 +883,14 @@ def create_app(deps: Dependencies) -> FastAPI:
         return {"total": page.total, "people": [_person_json(person) for person in page.people]}
 
     @app.get("/api/people/{person_id}", **answers(models.Person, 404, 422, 503))
-    def get_person(user: CurrentUser, person_id: str) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def get_person(user: CurrentUser, person_id: str) -> dict[str, Any]:
         try:
             return _person_json(user.workbench.person(person_id))
         except UnknownIdError as error:
             raise _not_found(error) from error
 
     @app.get("/api/people/{person_id}/faces", **answers(models.PersonFaces, 404, 422, 503))
-    def get_person_faces(  # pyright: ignore[reportUnusedFunction]
+    def get_person_faces(
         user: CurrentUser,
         person_id: str,
         near: datetime | None = None,
@@ -907,7 +907,7 @@ def create_app(deps: Dependencies) -> FastAPI:
         }
 
     @app.get("/api/people/{person_id}/outliers", **answers(models.OutliersAnswer, 404, 422, 502, 503))
-    def get_outliers(  # pyright: ignore[reportUnusedFunction]
+    def get_outliers(
         user: CurrentUser,
         person_id: str,
         order: Order = "unlike",
@@ -937,7 +937,7 @@ def create_app(deps: Dependencies) -> FastAPI:
         }
 
     @app.post("/api/confirmations", **answers(models.Confirmations, 422, 502, 503))
-    def add_confirmation(user: CurrentUser, body: ConfirmationsBody, client: ClientHeader = "script") -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def add_confirmation(user: CurrentUser, body: ConfirmationsBody, client: ClientHeader = "script") -> dict[str, Any]:
         face_ids = list(dict.fromkeys(body.face_ids))
         try:
             k, shown = user.workbench.shown_faces(body.person_id, face_ids, lambda: holding_ids(user.state))
@@ -947,7 +947,7 @@ def create_app(deps: Dependencies) -> FastAPI:
         return {"person_id": body.person_id, "face_ids": face_ids}
 
     @app.post("/api/confirmations/clear", **answers(models.ClearedConfirmations, 422))
-    def clear_confirmation(  # pyright: ignore[reportUnusedFunction]
+    def clear_confirmation(
         user: CurrentUser, body: ConfirmationsBody, client: ClientHeader = "script"
     ) -> dict[str, Any]:
         face_ids = list(dict.fromkeys(body.face_ids))
@@ -961,7 +961,7 @@ def create_app(deps: Dependencies) -> FastAPI:
         return default if cap is None else cap
 
     @app.get("/api/candidates", **answers(models.CandidatesAnswer, 404, 422, 502, 503))
-    def get_candidates(user: CurrentUser, anchor: str, cap: float | None = None) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def get_candidates(user: CurrentUser, anchor: str, cap: float | None = None) -> dict[str, Any]:
         used = _cap(cap, MAX_DISTANCE_CAP, deps.settings.get().default_distance_cap)
         try:
             searched = user.workbench.search(anchor, used, lambda: holding_sources(user.state))
@@ -1006,21 +1006,21 @@ def create_app(deps: Dependencies) -> FastAPI:
         }
 
     @app.post("/api/groups", status_code=202, **answers(models.GroupingAnswer, 422, 502, 503))
-    def start_groups(user: CurrentUser, body: GroupingBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def start_groups(user: CurrentUser, body: GroupingBody) -> dict[str, Any]:
         return _grouping_status_json(
             user.workbench.start_grouping(_cap(body.cap, MAX_GROUPING_CAP, DEFAULT_GROUPING_CAP), body.method)
         )
 
     @app.get("/api/groups/status", **answers(models.GroupingAnswer))
-    def groups_status(user: CurrentUser) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def groups_status(user: CurrentUser) -> dict[str, Any]:
         return _grouping_status_json(user.workbench.grouping_status())
 
     @app.post("/api/groups/stop", **answers(models.GroupingAnswer, 422))
-    def stop_groups(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def stop_groups(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:
         return _grouping_status_json(user.workbench.stop_grouping())
 
     @app.get("/api/groups", **answers(models.GroupsAnswer, 404, 422, 502, 503))
-    def get_groups(  # pyright: ignore[reportUnusedFunction]
+    def get_groups(
         user: CurrentUser,
         cap: float | None = None,
         method: Method = DEFAULT_METHOD,
@@ -1031,7 +1031,7 @@ def create_app(deps: Dependencies) -> FastAPI:
         return _grouping_json(result)
 
     @app.post("/api/dismissals", **answers(models.StoredDismissal, 422, 502, 503))
-    def add_dismissals(user: CurrentUser, body: NewDismissalBody, client: ClientHeader = "script") -> dict[str, str]:  # pyright: ignore[reportUnusedFunction]
+    def add_dismissals(user: CurrentUser, body: NewDismissalBody, client: ClientHeader = "script") -> dict[str, str]:
         people, faces = ([body.id], []) if body.kind == "person" else ([], [body.id])
         found_by = None if body.found_by is None else body.found_by.model_dump()
         proposed = user.proposals.read(body.anchor_id, people, faces, found_by).get((body.kind, body.id))
@@ -1039,7 +1039,7 @@ def create_app(deps: Dependencies) -> FastAPI:
         return {"anchor_id": body.anchor_id, "kind": body.kind, "id": body.id}
 
     @app.post("/api/dismissals/clear", **answers(models.ClearedDismissal, 422))
-    def clear_one_dismissal(  # pyright: ignore[reportUnusedFunction]
+    def clear_one_dismissal(
         user: CurrentUser,
         body: DismissalBody,
         client: ClientHeader = "script",
@@ -1048,13 +1048,13 @@ def create_app(deps: Dependencies) -> FastAPI:
         return {"anchor_id": body.anchor_id, "kind": body.kind, "id": body.id, "cleared": cleared}
 
     @app.post("/api/dismissals/clear-all", **answers(models.Cleared, 422))
-    def clear_all_dismissals(  # pyright: ignore[reportUnusedFunction]
+    def clear_all_dismissals(
         user: CurrentUser, body: DismissalsBody, client: ClientHeader = "script"
     ) -> dict[str, int]:
         return {"cleared": clear_dismissals(user.state, body.anchor_id, client)}
 
     @app.get("/api/assets/{asset_id}/faces", include_in_schema=False)
-    def get_asset_faces(user: CurrentUser, asset_id: str) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def get_asset_faces(user: CurrentUser, asset_id: str) -> dict[str, Any]:
         try:
             result = user.workbench.asset_faces(asset_id)
         except UnknownIdError as error:
@@ -1068,7 +1068,7 @@ def create_app(deps: Dependencies) -> FastAPI:
         }
 
     @app.get("/img/face/{face_id}", include_in_schema=False)
-    def face_image(request: Request, user: CurrentUser, face_id: str, s: int = 160) -> Response:  # pyright: ignore[reportUnusedFunction]
+    def face_image(request: Request, user: CurrentUser, face_id: str, s: int = 160) -> Response:
         if s not in FACE_SIZES:
             raise HTTPException(status_code=422, detail="s must be 160 or 320")
         try:
@@ -1105,7 +1105,7 @@ def create_app(deps: Dependencies) -> FastAPI:
         return Response(crop, media_type="image/jpeg", headers=headers)
 
     @app.get("/img/asset/{asset_id}", include_in_schema=False)
-    def asset_image(  # pyright: ignore[reportUnusedFunction]
+    def asset_image(
         user: CurrentUser,
         asset_id: str,
         size: Literal["preview", "fullsize"] = "preview",
@@ -1148,7 +1148,7 @@ def create_app(deps: Dependencies) -> FastAPI:
         index = static_dir / "index.html"
 
         @app.get("/{path:path}", include_in_schema=False)
-        def spa(path: str) -> Response:  # pyright: ignore[reportUnusedFunction]
+        def spa(path: str) -> Response:
             candidate = (static_dir / path).resolve()
             if path and candidate.is_file() and candidate.is_relative_to(static_dir.resolve()):
                 return FileResponse(candidate)

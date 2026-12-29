@@ -1,6 +1,5 @@
 """The duplicate search, its candidates, its queue and answers, and the `/api/duplicates` routes."""
 
-import importlib
 import json
 import sqlite3
 import threading
@@ -9,6 +8,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any, Literal
 
+import duplicate_bench as bench
 import numpy as np
 import pytest
 import stub_server
@@ -34,7 +34,6 @@ from immich_merge.state import MIGRATIONS, DuplicatePair, open_state
 from immich_merge.workbench import Workbench
 
 DIMENSION = 64
-ROOT = Path(__file__).resolve().parent.parent
 
 
 def unit(*values: tuple[int, float]) -> NDArray[np.float32]:
@@ -317,7 +316,9 @@ def test_a_newer_engine_drops_the_old_pairs_and_judges_them_again(tmp_path: Path
 
 
 def stored_pair(n: int, outcomes: tuple[str, str]) -> DuplicatePair:
-    verdicts = {name: {"outcome": outcome, "measures": {}} for name, outcome in zip("ab", outcomes, strict=True)}
+    verdicts: dict[str, dict[str, Any]] = {
+        name: {"outcome": outcome, "measures": {}} for name, outcome in zip("ab", outcomes, strict=True)
+    }
     return DuplicatePair(*key(2 * n, 2 * n + 1), "clip", 0.9, (4, 3), (4, 3), json.dumps(verdicts), "key")
 
 
@@ -364,9 +365,7 @@ def test_the_search_that_chose_the_pairs_leaves_no_pattern_in_the_queue(seed: in
     assert 50 < sum(one_stratum[:150]) < 100
 
 
-def test_the_export_holds_each_answer_but_a_skip_and_the_benchmark_reads_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_export_holds_each_answer_but_a_skip_and_the_benchmark_reads_it(tmp_path: Path) -> None:
     library = Library(tmp_path, twins([0.9, 0.95, 0.97]))
     library.run()
     assert library.search.answer(asset_id(2), asset_id(1), "same")["category"] == "unaligned"
@@ -378,8 +377,6 @@ def test_the_export_holds_each_answer_but_a_skip_and_the_benchmark_reads_it(
     assert document["exportable"] == 2
     path = tmp_path / "pairs.jsonl"
     path.write_text(library.search.export(), encoding="utf-8")
-    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
-    bench = importlib.import_module("duplicate_bench")
     assert [(pair.first, pair.second, pair.category) for pair in bench.load_pairs(path)] == [
         (*key(1, 2), "unaligned"),
         (*key(5, 6), "control"),
@@ -538,7 +535,8 @@ def stub_with_a_copy() -> tuple[StubImmich, FakeReads]:
 def find_and_wait(client: TestClient) -> dict[str, Any]:
     assert client.post("/api/duplicates/find", json={}).status_code == 202
     wait_for(lambda: client.get("/api/duplicates").json()["state"] != "running", 60, "the search ending")
-    return client.get("/api/duplicates").json()
+    found: dict[str, Any] = client.get("/api/duplicates").json()
+    return found
 
 
 def test_the_routes_queue_a_pair_without_saying_what_the_engines_said(tmp_path: Path) -> None:

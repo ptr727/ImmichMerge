@@ -325,7 +325,7 @@ def ml_ready(url: str, transport: httpx.BaseTransport | None = None) -> bool:
 
 def prepare_config(config: dict[str, Any], min_faces: int) -> dict[str, Any]:
     """Return the admin config with strict recognition and the unneeded jobs off, touching only keys Immich reports."""
-    updated = json.loads(json.dumps(config))
+    updated: dict[str, Any] = json.loads(json.dumps(config))
     ml = cast("dict[str, Any]", updated["machineLearning"])
     recognition = cast("dict[str, Any]", ml["facialRecognition"])
     recognition["maxDistance"] = MAX_DISTANCE
@@ -750,7 +750,8 @@ def one_run(
         note = str(error)
         log(f"harness failure: {note}")
     except subprocess.TimeoutExpired as error:
-        note = f"timed out running {error.cmd[:3] if isinstance(error.cmd, list) else error.cmd}"
+        cmd = cast("list[str] | str", error.cmd)
+        note = f"timed out running {cmd[:3] if isinstance(cmd, list) else cmd}"
         log(note)
     finally:
         try:

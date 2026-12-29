@@ -18,7 +18,7 @@ import argparse
 import math
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,14 +28,14 @@ from turn_classifier import positive
 
 from immich_merge import interrupt
 from immich_merge.candidates import IndexArray, nearest_faces
-from immich_merge.face_store import FaceStore, FixtureSource
+from immich_merge.face_store import FaceStore, FixtureSource, PersonRecord
 from immich_merge.outliers import OutlierEngine, neighbor_distances
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tests"))
 import synthetic
 
 NEIGHBORS = (1, 3, 5, 10, 20)
-STATISTICS = {"mean": np.mean, "median": np.median}
+STATISTICS: dict[str, Callable[..., NDArray[np.float64]]] = {"mean": np.mean, "median": np.median}
 HOST_SIZES = (30, 100, 1000, 4000)
 LOOKALIKE_SIZE = 200
 DONORS = 12
@@ -175,13 +175,14 @@ def compare_other(
         here = np.arange(trial.rows.size)
         found, _ = neighbor_distances(embeddings, trial.rows, trial.rows, k, self_positions=here)
         own = scores(found, k, statistic)
-        targets = np.concatenate(trial.others)
-        person_of_target = np.repeat(np.arange(len(trial.others)), [each.size for each in trial.others])
+        targets: IndexArray = np.concatenate(trial.others)
+        person_of_target: IndexArray = np.repeat(np.arange(len(trial.others)), [each.size for each in trial.others])
         nearest, position = nearest_faces(embeddings, trial.rows, targets)
         alike = np.empty(trial.rows.size)
         cut = np.empty(trial.rows.size)
-        chosen = person_of_target[position]
-        for person in np.unique(chosen):
+        chosen: IndexArray = person_of_target[position]
+        people: list[int] = np.unique(chosen).tolist()
+        for person in people:
             mine = chosen == person
             to_other, _ = neighbor_distances(embeddings, trial.rows[mine], trial.others[person], k)
             alike[mine] = scores(to_other, k, statistic)
@@ -206,7 +207,7 @@ def time_engine(seed: int) -> None:
         store = FaceStore.from_source(FixtureSource(corpus.faces, corpus.assignments))
         if named_all:
             for row, person in enumerate(store.people):
-                store.people[row] = synthetic.PersonRecord(person.id, person.name or "Named", person.is_hidden)
+                store.people[row] = PersonRecord(person.id, person.name or "Named", person.is_hidden)
         named = sum(1 for person in store.people if person.name is not None)
         engine = OutlierEngine(store)
         for identity in (1, 0):

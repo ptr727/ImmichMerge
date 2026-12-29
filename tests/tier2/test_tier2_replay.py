@@ -20,15 +20,14 @@ from typing import Any
 import httpx
 import psycopg
 import pytest
-from conftest import HERE, Tier2, settled
 from replay_proof import counterpart, edited, faces, scaled
-from test_tier2_writes_http import call, tool  # noqa: F401 - `tool` is the fixture used here
+from tier2_support import TIER2, Tier2, call, settled
 
 from immich_merge import state
 from immich_merge.postgres_source import PostgresSource
 
 FOLDER = "IMMICHMERGE_TEST_REPLAY_PROOF"
-SCRIPT = HERE.parent.parent / "scripts" / "replay.py"
+SCRIPT = TIER2.parent.parent / "scripts" / "replay.py"
 SCORE_SCRIPT = SCRIPT.with_name("replay_score.py")
 SCRIPT_SECONDS = 600
 
@@ -113,7 +112,7 @@ def names(tier2: Tier2) -> set[str]:
 
 
 def test_the_script_brings_a_second_library_to_the_answers_of_the_first(
-    tool: httpx.Client,  # noqa: F811
+    tool: httpx.Client,
     tier2: Tier2,
     db: psycopg.Connection[Any],
     tmp_path: Path,

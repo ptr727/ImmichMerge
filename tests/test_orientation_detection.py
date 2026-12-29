@@ -147,7 +147,7 @@ def test_a_live_request_is_journaled_pending_then_sent_with_the_version(tmp_path
     wire = Wire(make_stub(A, B))
     harness = fixed(tmp_path, A, B, wire=wire)
     harness.queue.fixed(10, 0)
-    seen: list[tuple[str, ...]] = []
+    seen: list[str] = []
 
     def during() -> None:
         with closing(state.open_state(tmp_path)) as conn:

@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from PIL import Image
 from stub_immich import KeyRecord, StubAsset, StubImmich
-from support import user_state
+from support import answering, user_state
 from synthetic_images import render_scene
 
 from immich_merge import orientation, state
@@ -90,7 +90,10 @@ def test_the_duplicate_turn_is_right_on_a_synthetic_rotated_pair() -> None:
     turn, confidence = duplicate_turn(sideways, upright) or (0, 0.0)
     assert turn == 90
     assert 0.3 < confidence <= 1
-    assert duplicate_turn(upright, sideways) == (270, pytest.approx(confidence, abs=0.02))  # pyright: ignore[reportUnknownMemberType]
+    back = duplicate_turn(upright, sideways)
+    assert back is not None
+    assert back[0] == 270
+    assert back[1] == pytest.approx(confidence, abs=0.02)
     flipped = upright.transpose(Image.Transpose.ROTATE_270)
     assert (duplicate_turn(flipped, upright) or (0, 0.0))[0] == 270
 
@@ -376,7 +379,7 @@ def test_the_listing_sorts_by_confidence_within_a_source_and_counts_every_source
         "width": 300,
         "height": 400,
         "edits": ROTATE_90,
-        "edits_fingerprint": orientation.edits_fingerprint(ROTATE_90),
+        "edits_fingerprint": edits_fingerprint(ROTATE_90),
         "face_count": 1,
         "source": "import",
         "pair_asset_id": None,
@@ -547,7 +550,7 @@ def test_the_postgres_reads_scope_each_query_to_the_resolved_owner(monkeypatch: 
             immich_schema.PHOTOS_BY_SHA1_SQL: [(A, "ab" * 20, "6", 400, 300)],
         }
     )
-    monkeypatch.setattr(orientation, "connect_read_only", lambda _url: conn)  # pyright: ignore[reportUnknownLambdaType]
+    monkeypatch.setattr(orientation, "connect_read_only", answering(conn))
     calls: list[int] = []
 
     def resolve() -> str:
@@ -605,7 +608,11 @@ def test_a_thumbnail_that_is_not_an_image_leaves_its_pair_unscored(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stub = pair_stub()
-    monkeypatch.setattr(orientation, "_decode", lambda _image: Image.open(io.BytesIO(b"not an image")))  # pyright: ignore[reportUnknownLambdaType]
+
+    def undecodable(_image: object) -> Image.Image:
+        return Image.open(io.BytesIO(b"not an image"))
+
+    monkeypatch.setattr(orientation, "_decode", undecodable)
     answer = make_queue(tmp_path, stub).scan_duplicates()
     assert answer["unscored"] == 1
 

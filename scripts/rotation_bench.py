@@ -32,7 +32,10 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 import httpx
 import numpy as np
@@ -55,8 +58,9 @@ from turn_classifier import (
 )
 
 from immich_merge import interrupt
+from immich_merge.background_scan import ScanEndedError
 from immich_merge.clip_detector import split_assets, turn_labels, turn_probabilities
-from immich_merge.clip_scan import STAGE1_THRESHOLD, AssetSkippedError, ScanEndedError
+from immich_merge.clip_scan import STAGE1_THRESHOLD, AssetSkippedError
 from immich_merge.media import decode_rgb
 from immich_merge.rotation_model import (
     FILL,
@@ -175,7 +179,7 @@ def check_listed(path: Path, table: Path) -> str:
     return digest
 
 
-def load_runtime(name: str) -> object:
+def load_runtime(name: str) -> ModuleType:
     """Import a runtime here, since the project depends on neither ONNX Runtime nor OpenVINO."""
     module = "cv2" if name == "opencv" else name
     try:
@@ -188,7 +192,11 @@ def load_runtime(name: str) -> object:
 
 def load_model(path: Path, runtime: str, threads: int) -> Infer:
     """Load a model file for the CPU with a fixed thread count. The answer is its first output."""
-    loaders = {"onnxruntime": load_onnxruntime, "openvino": load_openvino, "opencv": load_opencv}
+    loaders: dict[str, Callable[[ModuleType, Path, int], Infer]] = {
+        "onnxruntime": load_onnxruntime,
+        "openvino": load_openvino,
+        "opencv": load_opencv,
+    }
     module = load_runtime(runtime)
     try:
         run = loaders[runtime](module, path, threads)
@@ -204,23 +212,23 @@ def load_model(path: Path, runtime: str, threads: int) -> Infer:
     return infer
 
 
-def load_onnxruntime(runtime, path: Path, threads: int) -> Infer:
-    options = runtime.SessionOptions()
+def load_onnxruntime(runtime: ModuleType, path: Path, threads: int) -> Infer:
+    options: Any = runtime.SessionOptions()
     options.intra_op_num_threads = threads
     options.inter_op_num_threads = 1
-    session = runtime.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
-    name = session.get_inputs()[0].name
+    session: Any = runtime.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
+    name: str = session.get_inputs()[0].name
     return lambda batch: session.run(None, {name: batch})[0]
 
 
-def load_openvino(runtime, path: Path, threads: int) -> Infer:
+def load_openvino(runtime: ModuleType, path: Path, threads: int) -> Infer:
     return compile_openvino(runtime, path, {"INFERENCE_NUM_THREADS": threads})
 
 
-def load_opencv(runtime, path: Path, threads: int) -> Infer:
+def load_opencv(runtime: ModuleType, path: Path, threads: int) -> Infer:
     """OpenCV's thread count is one setting for the process, and a network answers one caller at a time."""
     runtime.setNumThreads(threads)
-    network = runtime.dnn.readNetFromONNX(str(path))
+    network: Any = runtime.dnn.readNetFromONNX(str(path))
 
     def infer(batch: Array) -> NDArray[np.floating]:
         network.setInput(batch)
@@ -306,7 +314,7 @@ def load_answers(photos: Sequence[Photo], runs: Path, names: Sequence[str]) -> t
         raise StepError("no photo is answered by every run named")
     answers: dict[str, Answers] = {}
     for name in names:
-        _, turns = load_turns(shared, lambda image_id, name=name: embedding_path(runs, name, image_id))
+        _, turns = load_turns(shared, partial(embedding_path, runs, name))
         if turns.shape[1:] != (4, 4):
             raise StepError(f"the run {name} does not hold four answers of four turns")
         answers[name] = turns.astype(np.float64)
@@ -366,14 +374,14 @@ def behind(first: str, method: Method, threshold: float) -> Method:
 def pair_methods(left: str, right: str) -> list[Method]:
     """Two runs compared, by one look and by four."""
     looks = (("one look", 2, one_look), ("four looks", 8, four_looks))
-    return [
-        Method(
-            f"{left} and {right}, {label}",
-            str(count),
-            lambda runs, look=look: agreement(look(runs[left]), look(runs[right])),
-        )
-        for label, count, look in looks
-    ]
+    methods: list[Method] = []
+    for label, count, look in looks:
+
+        def agreed(runs: dict[str, Answers], look: Callable[[Answers], Turns] = look) -> Turns:
+            return agreement(look(runs[left]), look(runs[right]))
+
+        methods.append(Method(f"{left} and {right}, {label}", str(count), agreed))
+    return methods
 
 
 @dataclass(frozen=True)
@@ -516,14 +524,16 @@ def named_photos(lines: Iterable[str], photos: Sequence[Photo]) -> set[str]:
     named: set[str] = set()
     for line in lines:
         try:
-            row = json.loads(line)
+            row: dict[str, Any] = json.loads(line)
             replaced = (row.get("replaces") or "").rpartition(":")[2]
             if replaced in listed:
                 named.add(replaced)
             if not row.get("used_in_training", True):
                 continue
-            image_id = (row.get("locator") or {}).get("openimages_id")
-            source = (row.get("attribution") or {}).get("source_url") or ""
+            locator: dict[str, Any] = row.get("locator") or {}
+            attribution: dict[str, Any] = row.get("attribution") or {}
+            image_id = locator.get("openimages_id")
+            source = attribution.get("source_url") or ""
         except (ValueError, AttributeError) as error:
             raise StepError(f"the manifest holds a line that is not a row: {error}") from error
         if image_id in listed:
@@ -534,7 +544,8 @@ def named_photos(lines: Iterable[str], photos: Sequence[Photo]) -> set[str]:
 
 
 def runs_dir(args: argparse.Namespace) -> Path:
-    return args.cache_dir / "predictions"
+    folder: Path = args.cache_dir / "predictions"
+    return folder
 
 
 def run_predict(args: argparse.Namespace) -> None:
@@ -579,7 +590,7 @@ def run_clip(args: argparse.Namespace) -> None:
     claim_run(runs_dir(args) / args.run_name, {"kind": supplied.model, "sha256": sha256_of(args.classifier)})
     for photo, answer in zip(photos, answers.astype(np.float32), strict=True):
         target = embedding_path(runs_dir(args), args.run_name, photo.image_id)
-        replace_file(target, lambda path, answer=answer: save_array(path, answer))
+        replace_file(target, partial(save_array, array=answer))
     print(f"{len(photos)} photos answered by {supplied.model}, {supplied.revision}")
 
 
@@ -604,7 +615,7 @@ def run_report(args: argparse.Namespace) -> None:
     if not names:
         raise StepError("name at least one run with --run")
     photos = tested_photos(read_photos(args.photos), args.seed)
-    left_out = set(args.exclude.read_text(encoding="utf-8").split()) if args.exclude else set()
+    left_out: set[str] = set(args.exclude.read_text(encoding="utf-8").split()) if args.exclude else set()
     kept = [photo for photo in photos if photo.image_id not in left_out]
     shared, runs = load_answers(kept, runs_dir(args), names)
     sample = Sample.of(shared)

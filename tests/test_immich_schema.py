@@ -1,7 +1,9 @@
 import re
+from typing import Any, cast
 
 import psycopg
 import pytest
+from support import answering
 
 from immich_merge import immich_schema
 from immich_merge.immich_schema import OPTIONAL, REQUIRED, check_database, find_missing
@@ -82,7 +84,7 @@ def test_counts_from_a_complete_schema_over_a_read_only_session(monkeypatch: pyt
             return FakeCursor()
 
     conn = FakeConnection()
-    monkeypatch.setattr(psycopg, "connect", lambda *_a, **_k: conn)  # pyright: ignore[reportUnknownLambdaType]
+    monkeypatch.setattr(psycopg, "connect", answering(conn))
     status = check_database("postgresql://example.invalid/db")
     assert conn.read_only
     assert conn.isolation_level == psycopg.IsolationLevel.REPEATABLE_READ
@@ -157,7 +159,8 @@ def read_columns(query: str) -> set[tuple[str, str]]:
     Such a column must sit in a query on one table, so the table it belongs to is never a guess.
     """
     tables = set(re.findall(r"\b(?:FROM|JOIN) (\w+)", query))
-    pairs = {(table, column) for table, column in re.findall(r'\b(\w+)\."?(\w+)"?', query) if table in tables}
+    qualified: list[tuple[str, str]] = re.findall(r'\b(\w+)\."?(\w+)"?', query)
+    pairs = {(table, column) for table, column in qualified if table in tables}
     rest = re.sub(r"'[^']*'|%s|\b\w+\.\"?\w+\"?", " ", query)
     bare = set(re.findall(r"\b([A-Za-z_]\w*)\b", rest)) - SQL_WORDS - tables
     if bare:
@@ -264,7 +267,7 @@ def test_an_orientation_image_query_admits_only_an_editable_image_on_the_timelin
 
 
 def test_required_is_exactly_what_the_queries_read() -> None:
-    read = set().union(*(read_columns(query) for query in queries().values()))
+    read = set[tuple[str, str]]().union(*(read_columns(query) for query in queries().values()))
     required = {(table, column) for table, columns in REQUIRED.items() for column in columns}
     optional = {(table, column) for table, columns in OPTIONAL.items() for column in columns}
     assert sorted(read - required - optional) == []
@@ -298,22 +301,26 @@ class SmartSearchCursor:
         return (self.present if self.last == immich_schema.SMART_SEARCH_PRESENT_SQL else self.granted,)
 
 
+def as_cursor(fake: SmartSearchCursor) -> psycopg.Cursor[Any]:
+    return cast("psycopg.Cursor[Any]", fake)
+
+
 @pytest.mark.parametrize(
     ("present", "granted", "expected"),
     [(True, True, "granted"), (False, False, "missing"), (True, False, "not_granted")],
 )
 def test_the_optional_smart_search_entry_has_three_states(present: bool, granted: bool, expected: str) -> None:
     cursor = SmartSearchCursor(present, granted)
-    assert immich_schema.check_smart_search(cursor) == expected  # pyright: ignore[reportArgumentType]
+    assert immich_schema.check_smart_search(as_cursor(cursor)) == expected
     assert immich_schema.smart_search_state(present, granted) == expected
 
 
 def test_the_grant_is_read_only_for_a_table_that_is_present() -> None:
     absent = SmartSearchCursor(False, True)
-    immich_schema.check_smart_search(absent)  # pyright: ignore[reportArgumentType]
+    immich_schema.check_smart_search(as_cursor(absent))
     assert absent.ran == [immich_schema.SMART_SEARCH_PRESENT_SQL]
     there = SmartSearchCursor(True, True)
-    immich_schema.check_smart_search(there)  # pyright: ignore[reportArgumentType]
+    immich_schema.check_smart_search(as_cursor(there))
     assert there.ran == [immich_schema.SMART_SEARCH_PRESENT_SQL, immich_schema.SMART_SEARCH_GRANT_SQL]
 
 

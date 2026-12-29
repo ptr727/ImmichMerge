@@ -30,6 +30,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
+from functools import partial
 from pathlib import Path
 from typing import cast
 
@@ -41,6 +42,7 @@ from PIL import Image
 from tier2_corpus import cache_dir, replace_file
 
 from immich_merge import interrupt
+from immich_merge.background_scan import ScanEndedError
 from immich_merge.clip_detector import (
     TurnClassifier,
     choose_turn,
@@ -55,7 +57,6 @@ from immich_merge.clip_scan import (
     STAGE1_THRESHOLD,
     TRAINING_MINIMUM,
     AssetSkippedError,
-    ScanEndedError,
     encode_asset,
 )
 from immich_merge.immich_client import MachineLearningClient, MachineLearningError
@@ -416,7 +417,7 @@ def run_train(args: argparse.Namespace) -> None:
 def run_compare(args: argparse.Namespace) -> None:
     listed = read_photos(args.photos)
     sides = [
-        load_turns(listed, lambda image_id, folder=folder: embedding_path(folder, args.model, image_id))
+        load_turns(listed, partial(embedding_path, folder, args.model))
         for folder in (embeddings_dir(args, args.revision), embeddings_dir(args, args.other_revision))
     ]
     (left_photos, left), (right_photos, right) = sides

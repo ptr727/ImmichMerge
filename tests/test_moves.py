@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import httpx2
 import pytest
 from stub_immich import StubPerson
 from support import make_app, user_state
@@ -18,9 +19,9 @@ from test_undo import UNDO_KEYS, Match, Undoer, nth
 
 from immich_merge import state
 from immich_merge.export import _assembled  # pyright: ignore[reportPrivateUsage]
+from immich_merge.face_store import HOLDING_NAME
 from immich_merge.immich_client import ImmichClient, ImmichError
 from immich_merge.moves import MoveRun
-from immich_merge.undo import HOLDING_NAME
 
 pytestmark = pytest.mark.filterwarnings(
     "error::pytest.PytestUnhandledThreadExceptionWarning",
@@ -55,7 +56,7 @@ class Mover(Undoer):
             body["new_person"] = {"name": new}
         return body
 
-    def post_move(self, person: str, faces: list[str], target: str | None = None, **options: Any) -> httpx.Response:
+    def post_move(self, person: str, faces: list[str], target: str | None = None, **options: Any) -> httpx2.Response:
         return self.client.post("/api/face-moves", json=self.body(person, faces, target, **options))
 
     def move(self, person: str, faces: list[str], target: str | None = None, **options: Any) -> Doc:
@@ -69,7 +70,7 @@ class Mover(Undoer):
     def holding_people(self) -> list[str]:
         return [person for person, record in self.library.people.items() if record.name == HOLDING_NAME]
 
-    def post_back(self, move: Doc) -> httpx.Response:
+    def post_back(self, move: Doc) -> httpx2.Response:
         return self.client.post(f"/api/face-moves/{move['run_id']}/undo", json={})
 
     def back(self, move: Doc) -> Doc:
@@ -81,7 +82,8 @@ class Mover(Undoer):
         return self.library.face_person[face]
 
     def decisions(self) -> list[Doc]:
-        return self.client.get("/api/decisions?limit=1000").json()["decisions"]
+        decisions: list[Doc] = self.client.get("/api/decisions?limit=1000").json()["decisions"]
+        return decisions
 
     def delete_by_hand(self, person: str) -> None:
         """Delete a person as Immich does, which leaves its faces on no person."""
@@ -607,7 +609,7 @@ def test_a_move_halts_before_it_would_take_the_persons_last_face(
 ) -> None:
     source, target = mover.people_of_size(2)
     faces = mover.faces[source]
-    execute = MoveRun._execute
+    execute = MoveRun._execute  # pyright: ignore[reportPrivateUsage]
 
     def after_the_others_left(run: MoveRun) -> None:
         mover.library.face_person[faces[-1]] = target
@@ -641,7 +643,7 @@ def test_a_move_halts_between_groups_before_the_persons_last_face(
     assert mover.owner(faces[-2]) == source
 
 
-def killed(mover: Mover, post: Callable[[], httpx.Response], kind: str, match: Match, *, landed: bool) -> Doc:
+def killed(mover: Mover, post: Callable[[], httpx2.Response], kind: str, match: Match, *, landed: bool) -> Doc:
     """A run whose process ends at the matching request, before or after Immich applied it, and the app restarted."""
 
     def die(request: httpx.Request) -> None:
@@ -657,7 +659,7 @@ def killed(mover: Mover, post: Callable[[], httpx.Response], kind: str, match: M
         time.sleep(0.01)
     mover.stub.before = mover.stub.after = None
     mover.client, mover.workbench = make_app(mover.tmp_path, mover.stub)
-    document = mover.client.get(f"/api/merge/{run_id}").json()
+    document: Doc = mover.client.get(f"/api/merge/{run_id}").json()
     assert document["outcome"] == "interrupted"
     return document
 
@@ -1354,7 +1356,8 @@ def recorded_other(mover: Mover, anchor: str, face: str) -> str:
     assert mover.client.post("/api/dismissals/clear", json=body).status_code == 200
     records = [each["detail"] for each in mover.decisions() if each["detail"].get("proposed")]
     proposed = [each["proposed"] for each in records if each["candidate_id"] == face]
-    return proposed[-1]["other"]["person_id"]
+    person_id: str = proposed[-1]["other"]["person_id"]
+    return person_id
 
 
 def test_a_leftover_holding_person_is_a_candidate_only_of_people_its_faces_did_not_leave(mover: Mover) -> None:

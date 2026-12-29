@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 import psycopg
-from conftest import STORE_FACES
+from tier2_support import STORE_FACES
 
 from immich_merge.replay import MIN_OVERLAP, overlap
 

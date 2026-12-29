@@ -8,8 +8,8 @@ from typing import Any
 
 import psycopg
 import pytest
-from conftest import Tier2, finished, portrait_people
 from support import user_state
+from tier2_support import Tier2, finished, first_row, portrait_people
 
 from immich_merge import state
 from immich_merge.immich_client import ImmichClient, ImmichError
@@ -56,7 +56,7 @@ def test_a_real_merge_moves_every_face_and_writes_the_journal(
     sources = sorted(others)[:3]
     with db.cursor() as cur:
         cur.execute('SELECT count(*) FROM asset_face WHERE "personGroupId" = ANY(%s::uuid[])', ([anchor, *sources],))
-        expected_faces = int(cur.fetchone()[0])  # pyright: ignore[reportOptionalSubscript]
+        expected_faces = int(first_row(cur)[0])
     started = manager.start(anchor, sources, [])
     assert started["mode"] == "live"
     document = finished(manager.get, started["run_id"])
@@ -110,7 +110,7 @@ def test_a_face_is_assigned_to_a_person_through_the_real_route(
             cur.execute(
                 'SELECT id::text FROM asset_face WHERE "personGroupId" = %s::uuid ORDER BY id LIMIT 1', (donor,)
             )
-            face = str(cur.fetchone()[0])  # pyright: ignore[reportOptionalSubscript]
+            face = str(first_row(cur)[0])
         target = named[label]
         executor = ImmichClient(tier2.url, tier2.api_key)
         try:
@@ -154,7 +154,7 @@ def test_reassigning_a_face_needs_face_update_and_not_person_update(db: psycopg.
             "LIMIT 1",
             (source,),
         )
-        face = str(cur.fetchone()[0])  # pyright: ignore[reportOptionalSubscript]
+        face = str(first_row(cur)[0])
 
     def owner() -> str | None:
         with db.cursor() as cur:

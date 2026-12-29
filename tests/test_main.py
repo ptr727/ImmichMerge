@@ -9,11 +9,10 @@ import types
 import urllib.request
 from contextlib import closing
 from pathlib import Path
-from typing import Any
 
 import pytest
 import uvicorn
-from support import default_signals, free_port, isolated_environment
+from support import answering, default_signals, free_port, isolated_environment
 
 from immich_merge import __main__ as entry
 from immich_merge.__main__ import build_parser, main
@@ -39,10 +38,14 @@ def test_parser_has_version() -> None:
 
 
 def test_main_runs_server(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    calls: list[dict[str, Any]] = []
+    calls: list[dict[str, object]] = []
+
+    def serve(_app: object, **kwargs: object) -> None:
+        calls.append(kwargs)
+
     monkeypatch.setattr(os, "environ", isolated_environment(os.environ, tmp_path))
     monkeypatch.setenv("IMMICHMERGE_PORT", "9999")
-    monkeypatch.setattr(entry, "serve", lambda _app, **kwargs: calls.append(kwargs))  # pyright: ignore[reportUnknownLambdaType]
+    monkeypatch.setattr(entry, "serve", serve)
     assert main([]) == 0
     assert calls[0]["port"] == 9999
     assert (tmp_path / "config" / "state.db").exists()
@@ -56,10 +59,14 @@ def test_main_refuses_a_state_db_from_a_newer_version(
     with closing(open_state(database.parent)) as conn, conn:
         conn.execute("INSERT INTO schema_version (version) VALUES (?)", (newer,))
     before = database.read_bytes()
-    calls: list[dict[str, Any]] = []
+    calls: list[dict[str, object]] = []
+
+    def serve(_app: object, **kwargs: object) -> None:
+        calls.append(kwargs)
+
     monkeypatch.setattr(os, "environ", isolated_environment(os.environ, tmp_path))
     monkeypatch.setenv("IMMICHMERGE_VERSION", "1.2.3")
-    monkeypatch.setattr(entry, "serve", lambda _app, **kwargs: calls.append(kwargs))  # pyright: ignore[reportUnknownLambdaType]
+    monkeypatch.setattr(entry, "serve", serve)
     assert main([]) == 1
     assert calls == []
     assert database.read_bytes() == before
@@ -75,7 +82,7 @@ def test_main_upgrades_a_state_db_from_an_older_version(monkeypatch: pytest.Monk
     open_state(config).close()
     monkeypatch.setattr("immich_merge.state.MIGRATIONS", MIGRATIONS)
     monkeypatch.setattr(os, "environ", isolated_environment(os.environ, tmp_path))
-    monkeypatch.setattr(entry, "serve", lambda _app, **_kwargs: None)  # pyright: ignore[reportUnknownLambdaType]
+    monkeypatch.setattr(entry, "serve", answering(None))
     assert main([]) == 0
     with closing(sqlite3.connect(config / "state.db")) as conn:
         assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == len(MIGRATIONS)
@@ -212,12 +219,21 @@ def test_main_starts_the_workbench(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
 
     apps: list[FastAPI] = []
     monkeypatch.setattr(os, "environ", isolated_environment(os.environ, tmp_path))
-    monkeypatch.setattr(entry, "serve", lambda app, **_kwargs: apps.append(app))  # pyright: ignore[reportUnknownLambdaType]
+
+    def serve(app: FastAPI, **_kwargs: object) -> None:
+        apps.append(app)
+
+    monkeypatch.setattr(entry, "serve", serve)
     started: list[bool] = []
     from immich_merge.workbench import Workbench
 
     original = Workbench.start
-    monkeypatch.setattr(Workbench, "start", lambda self: (started.append(True), original(self))[1])
+
+    def start(self: Workbench) -> None:
+        started.append(True)
+        original(self)
+
+    monkeypatch.setattr(Workbench, "start", start)
     assert main([]) == 0
     assert started == [True]
     body = TestClient(apps[0]).get("/api/store").json()

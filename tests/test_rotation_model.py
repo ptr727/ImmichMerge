@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 import pytest
 from PIL import Image
+from support import answering
 
 from immich_merge import rotation_model as rm
 from immich_merge.clip_detector import ImageDecodeError
@@ -50,7 +51,7 @@ def load(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[[object], 
     path.write_bytes(b"stub")
 
     def make(network: object) -> rm.RotationModel:
-        monkeypatch.setattr(cv2.dnn, "readNetFromONNX", lambda name: network)
+        monkeypatch.setattr(cv2.dnn, "readNetFromONNX", answering(network))
         return rm.RotationModel(path)
 
     return make

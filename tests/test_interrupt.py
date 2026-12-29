@@ -1,9 +1,11 @@
+import os
 import signal
 import sys
 import types
 from typing import Any
 
 import pytest
+from support import answering
 
 from immich_merge import interrupt
 
@@ -43,10 +45,15 @@ def test_handler_ignores_a_signal_that_interrupts_itself(handler: types.Function
 def test_every_ignored_signal_stays_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
     installed: dict[int, Any] = {}
     ignored = {signal.SIGINT, signal.SIGHUP}
-    monkeypatch.setattr(
-        signal, "getsignal", lambda sig: signal.SIG_IGN if sig in ignored else signal.default_int_handler
-    )
-    monkeypatch.setattr(signal, "signal", lambda sig, handler: installed.setdefault(sig, handler))
+
+    def current(sig: int) -> object:
+        return signal.SIG_IGN if sig in ignored else signal.default_int_handler
+
+    def install(sig: int, handler: object) -> object:
+        return installed.setdefault(sig, handler)
+
+    monkeypatch.setattr(signal, "getsignal", current)
+    monkeypatch.setattr(signal, "signal", install)
     interrupt.install_signal_handlers((signal.SIGINT, signal.SIGTERM, signal.SIGHUP))
     assert installed == {signal.SIGTERM: interrupt.on_signal}
 
@@ -56,21 +63,30 @@ def test_an_interrupt_ends_the_run_through_reraise(monkeypatch: pytest.MonkeyPat
         received.append(signal.SIGTERM)
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(interrupt, "install_signal_handlers", lambda _signals: None)
-    monkeypatch.setattr(interrupt, "reraise_signal", lambda name: 128 + len(name))
+    monkeypatch.setattr(interrupt, "install_signal_handlers", answering(None))
+
+    def status_of(name: str) -> int:
+        return 128 + len(name)
+
+    monkeypatch.setattr(interrupt, "reraise_signal", status_of)
     assert interrupt.run_interruptible(entry, "abc") == 131
 
 
 def test_a_signal_recorded_by_a_swallowed_interrupt_still_ends_the_run(
     monkeypatch: pytest.MonkeyPatch, received: list[int]
 ) -> None:
-    monkeypatch.setattr(interrupt, "install_signal_handlers", lambda _signals: None)
-    monkeypatch.setattr(interrupt, "reraise_signal", lambda _name: 143)
-    assert interrupt.run_interruptible(lambda: (received.append(signal.SIGTERM), 0)[1], "x") == 143
+    monkeypatch.setattr(interrupt, "install_signal_handlers", answering(None))
+    monkeypatch.setattr(interrupt, "reraise_signal", answering(143))
+
+    def swallowed() -> int:
+        received.append(signal.SIGTERM)
+        return 0
+
+    assert interrupt.run_interruptible(swallowed, "x") == 143
 
 
 def test_a_run_without_a_signal_keeps_its_status(monkeypatch: pytest.MonkeyPatch, received: list[int]) -> None:
-    monkeypatch.setattr(interrupt, "install_signal_handlers", lambda _signals: None)
+    monkeypatch.setattr(interrupt, "install_signal_handlers", answering(None))
     assert interrupt.run_interruptible(lambda: 3, "x") == 3
     assert received == []
 
@@ -79,8 +95,8 @@ def test_reraise_returns_the_status_where_the_signal_cannot_end_the_process(
     monkeypatch: pytest.MonkeyPatch, received: list[int], capsys: pytest.CaptureFixture[str]
 ) -> None:
     received.append(signal.SIGTERM)
-    monkeypatch.setattr(interrupt.os, "kill", lambda _pid, _sig: None)
-    monkeypatch.setattr(signal, "signal", lambda _sig, _handler: None)
+    monkeypatch.setattr(os, "kill", answering(None))
+    monkeypatch.setattr(signal, "signal", answering(None))
     assert interrupt.reraise_signal("tool") == 128 + signal.SIGTERM
     assert "tool: interrupted by SIGTERM" in capsys.readouterr().err
 
@@ -96,7 +112,11 @@ def test_reraise_survives_a_closed_error_stream(monkeypatch: pytest.MonkeyPatch,
     sent: list[int] = []
     received.append(signal.SIGTERM)
     monkeypatch.setattr(sys, "stderr", Broken())
-    monkeypatch.setattr(interrupt.os, "kill", lambda _pid, sig: sent.append(sig))
-    monkeypatch.setattr(signal, "signal", lambda _sig, _handler: None)
+
+    def kill(_pid: int, sig: int) -> None:
+        sent.append(sig)
+
+    monkeypatch.setattr(os, "kill", kill)
+    monkeypatch.setattr(signal, "signal", answering(None))
     assert interrupt.reraise_signal("tool") == 128 + signal.SIGTERM
     assert sent == [signal.SIGTERM]

@@ -4,7 +4,7 @@ from typing import Any
 
 import psycopg
 import pytest
-from conftest import Tier2, portrait_people
+from tier2_support import Tier2, portrait_people
 
 from immich_merge.candidates import CandidateEngine
 from immich_merge.face_store import FaceStore

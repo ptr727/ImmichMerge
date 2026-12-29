@@ -7,7 +7,7 @@ Each undoes its edit through the app before it ends.
 import hashlib
 import io
 import json
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
@@ -15,9 +15,9 @@ from typing import Any
 
 import psycopg
 import pytest
-from conftest import WAIT_SECONDS, Tier2, finished, settled, turn_errors
 from PIL import ExifTags, Image
 from support import user_state
+from tier2_support import WAIT_SECONDS, Tier2, finished, settled, turn_errors
 
 from immich_merge import rotation_model, state
 from immich_merge.fingerprint import edits_fingerprint
@@ -38,7 +38,7 @@ def preview(client: ImmichClient, asset_id: str, *, edited: bool) -> Image.Image
 
 
 @contextmanager
-def no_edits_left(client: ImmichClient, asset_id: str) -> Iterator[None]:
+def no_edits_left(client: ImmichClient, asset_id: str) -> Generator[None]:
     """Delete any edit of the photo on the way out, so a failed test leaves it as uploaded."""
     try:
         yield
