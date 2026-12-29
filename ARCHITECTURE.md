@@ -4926,7 +4926,7 @@ Previous reopens an earlier pair with its answer marked, and says first what a c
 Answering it the same way again sends nothing.
 Next on a reopened pair steps toward the newest, and keeps the stored answer.
 Next on an unanswered pair passes it, sending nothing, so it stays waiting on the server and joins the trail unanswered.
-A passed pair reopened shows no verdicts, and answering it is a first answer.
+A passed pair reopened shows no verdicts of its own, and answering it is a first answer.
 Passed pairs come up again, oldest first, once a read of the queue lists no other waiting pair.
 A read asks for 20 pairs more than are passed over, up to the server's 200, so it reaches past them.
 At 199 passed pairs Next is disabled on an unanswered one, so a read of 200 still reaches any other waiting pair.

@@ -357,8 +357,15 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
     setSaves((previous) => ({ ...previous, failure: null }));
     change(step);
   };
-  const back = () => move(stepBack);
-  const forward = () => move(stepNext);
+  // A press on a disabled arrow goes nowhere, so it must leave a save's error on screen.
+  const earliest = memory.back >= memory.trail.length;
+  const nothingAhead = memory.back === 0 && !canPass(memory);
+  const back = () => {
+    if (!earliest) move(stepBack);
+  };
+  const forward = () => {
+    if (!nothingAhead) move(stepNext);
+  };
 
   const keys = useRef<(event: KeyboardEvent) => void>(() => undefined);
   useLayoutEffect(() => {
@@ -419,8 +426,6 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
   const skipped = doc === null ? "" : skippedNote(doc.skipped);
   const note = entry === null ? null : revisitNote(entry);
   const advice = entry?.result == null || entry.result.answer === "skip" ? "Skip the pair." : "Press the same answer again to move on.";
-  const earliest = memory.back >= memory.trail.length;
-  const nothingAhead = memory.back === 0 && !canPass(memory);
   const nextTitle = saving
     ? "An answer is being saved"
     : memory.back > 0

@@ -213,6 +213,19 @@ describe("Duplicates page", () => {
     expect(screen.queryByTestId("answer-error")).toBeNull();
   });
 
+  it("keeps a save's error on screen over a press on a disabled arrow", async () => {
+    const server = serve(1);
+    server.refusal = "the disk is full";
+    render(<DuplicatesPage externalUrl={null} />);
+    await shows(1);
+    press("s");
+    await waitFor(() => expect(screen.getByTestId("answer-error")).toBeTruthy());
+    for (const key of ["ArrowRight", "ArrowLeft", "b"]) press(key);
+    fireEvent.click(button("Next pair"));
+    fireEvent.click(button("Previous pair"));
+    expect(screen.getByTestId("answer-error").textContent).toBe("Saving the answer failed: the disk is full");
+  });
+
   it("drops a waiting pair the server no longer knows, and moves on without saving", async () => {
     const server = serve(3);
     render(<DuplicatesPage externalUrl={null} />);
