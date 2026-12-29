@@ -209,15 +209,14 @@ Check those in Immich before merging them again.
   `--revision` names the model files the service runs, and the cache keeps each revision's encodes apart.
   The service does not report its revision, so a resumed run encodes one finished photo again and ends where the answer differs.
   It reads no Immich library and no database.
-- **`scripts/rotation_bench.py`** compares ready-made rotation models with that classifier on the same photos, run as `uv run --with onnxruntime python scripts/rotation_bench.py`.
+- **`scripts/rotation_bench.py`** compares ready-made rotation models with that classifier on the same photos, run as `uv run --with openvino python scripts/rotation_bench.py`.
   `predict` downloads the held-out upright photos and the ones recorded as needing a turn, and keeps a model's answers for each.
   It names the model's way of taking a picture with `--kind`, the file with `--model`, and the folder of answers with `--run`.
   A run refuses a second model file, runtime, or picture size, and a stopped one resumes.
   Download each model file by hand, as an ONNX file.
   `scripts/rotation_bench_files.jsonl` lists the known downloads by SHA-256, so add a row with its source for a new one.
-  `--runtime` picks ONNX Runtime, OpenVINO, or OpenCV, and only the last is a dependency of the project.
+  `--runtime` picks OpenVINO, the default, ONNX Runtime, or OpenCV, and only the last is a dependency of the project.
   As of 2026-12-28, ONNX Runtime has no wheel for the project's Python 3.15, so `uv run --with onnxruntime` fails.
-  Until it has one, pass `--runtime openvino` and run the script with `--with openvino` instead.
   OpenCV uses one network for every photo, so it answers one photo at a time.
   `clip` turns the encodes `scripts/turn_classifier.py encode` kept into the same answers, with no service.
   `report` scores the runs, `--pair` compares two of them, and `--first` names the one that picks the candidates.

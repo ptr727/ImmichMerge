@@ -1,6 +1,6 @@
 """Compare ready-made image rotation models with the turn classifier, on the public photos it was scored on.
 
-Run it as `uv run --with onnxruntime python scripts/rotation_bench.py COMMAND`, one command per step:
+Run it as `uv run --with openvino python scripts/rotation_bench.py COMMAND`, one command per step:
 
   predict  run a model file on the held-out upright photos and the ones recorded as needing a turn.
            Each photo is answered at all four quarter turns, and a stopped run goes on where it ended.
@@ -11,8 +11,7 @@ Run it as `uv run --with onnxruntime python scripts/rotation_bench.py COMMAND`, 
 
 A run is a folder of answers under the cache, named by `--run`. A run holds one model file, one runtime, and one size.
 
-`--runtime onnxruntime` and `--runtime openvino` need that package, which the project does not depend on.
-Until ONNX Runtime publishes a wheel for Python 3.15, use `--with openvino` and `--runtime openvino`.
+`--runtime openvino`, the default, and `--runtime onnxruntime` need that package, which the project does not depend on.
 `--runtime opencv` uses the OpenCV the project already holds, which cannot run every model.
 
 It reads no Immich library and calls no service but the photo host. Model files are downloaded by hand.
@@ -76,7 +75,7 @@ Answers = NDArray[np.float64]
 Turns = NDArray[np.int64]
 
 FILES = Path(__file__).resolve().with_name("rotation_bench_files.jsonl")
-RUNTIMES = ("onnxruntime", "openvino", "opencv")
+RUNTIMES = ("openvino", "onnxruntime", "opencv")
 REVIEW = -1
 """The answer of two models that disagree."""
 UPRIGHT_SHARES = (0.01, 0.04, 0.08)
