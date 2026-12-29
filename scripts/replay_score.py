@@ -144,7 +144,8 @@ def grade(answers: Answers, matches: Matches, person_id: str, faces: set[str]) -
 
 def matched_plan(http: httpx.Client, body: dict[str, Any]) -> dict[str, Any]:
     """A plan with its matches, which is never sent. It re-reads the library first."""
-    return call(http, "POST", "/api/replay/plan", json={**body, "matches": True})
+    plan: dict[str, Any] = call(http, "POST", "/api/replay/plan", json={**body, "matches": True})
+    return plan
 
 
 class Scoring:

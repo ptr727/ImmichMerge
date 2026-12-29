@@ -1,25 +1,30 @@
 """The public-photo training script: its photo list, its encoding loop, its scores, and its command line."""
 
 import csv
-import importlib
 import io
 import signal
 import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from types import ModuleType
+from typing import Any
 
+import clip_spike
 import httpx
 import numpy as np
 import pytest
+import turn_classifier as script
 from numpy.typing import NDArray
 from PIL import Image
+from tier2_corpus import replace_file
 
 from immich_merge import clip_scan
-from immich_merge.clip_detector import train
+from immich_merge.background_scan import ScanEndedError
+from immich_merge.clip_detector import train, turn_labels
 from immich_merge.immich_client import MachineLearningAssetError, MachineLearningServiceError
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -28,13 +33,7 @@ DIMENSION = 24
 MODEL = "ViT-Test__synthetic"
 
 
-@pytest.fixture
-def script(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
-    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
-    return importlib.import_module("turn_classifier")
-
-
-def metadata_row(script: ModuleType, image_id: str, rotation: str, **changes: str) -> dict[str, str]:
+def metadata_row(image_id: str, rotation: str, **changes: str) -> dict[str, str]:
     return {
         "ImageID": image_id,
         "Subset": "test",
@@ -73,27 +72,28 @@ def synthetic_turns(count: int, seed: int = 5, noise: float = 0.02) -> NDArray[n
     return np.stack(turns, axis=1).astype(np.float32)
 
 
-def photo(script: ModuleType, image_id: str, turn: int = 0) -> object:
+def photo(image_id: str, turn: int = 0) -> script.Photo:
     return script.Photo(image_id, "test", turn, script.LICENSE, "A, Photographer", "https://photos.example/1")
 
 
 @pytest.mark.parametrize(("rotation", "turn"), [("0.0", 0), ("90.0", 270), ("180.0", 180), ("270.0", 90)])
-def test_a_counterclockwise_rotation_becomes_the_clockwise_turn(script: ModuleType, rotation: str, turn: int) -> None:
+def test_a_counterclockwise_rotation_becomes_the_clockwise_turn(rotation: str, turn: int) -> None:
     assert script.clockwise_turn(rotation) == turn
 
 
-def test_a_rotation_that_is_no_quarter_turn_is_refused(script: ModuleType) -> None:
+def test_a_rotation_that_is_no_quarter_turn_is_refused() -> None:
     with pytest.raises(script.StepError, match="quarter turn"):
         script.clockwise_turn("45.0")
-    for bad in ("sideways", None):
+    refused: tuple[Any, ...] = ("sideways", None)
+    for bad in refused:
         with pytest.raises(script.StepError, match="not a number"):
             script.clockwise_turn(bad)
 
 
-def test_the_selection_keeps_every_turned_photo_and_samples_the_upright_ones(script: ModuleType) -> None:
-    rows = [metadata_row(script, f"u{i:02d}", "0.0") for i in range(20)]
-    rows += [metadata_row(script, "t1", "90.0"), metadata_row(script, "t2", "270.0")]
-    rows += [metadata_row(script, "none", ""), metadata_row(script, "other", "90.0", License="https://example/other")]
+def test_the_selection_keeps_every_turned_photo_and_samples_the_upright_ones() -> None:
+    rows = [metadata_row(f"u{i:02d}", "0.0") for i in range(20)]
+    rows += [metadata_row("t1", "90.0"), metadata_row("t2", "270.0")]
+    rows += [metadata_row("none", ""), metadata_row("other", "90.0", License="https://example/other")]
     chosen = script.select_photos(rows, 5, seed=3)
     assert chosen == script.select_photos(reversed(rows), 5, seed=3)
     assert [p.image_id for p in chosen] == sorted(p.image_id for p in chosen)
@@ -103,22 +103,22 @@ def test_the_selection_keeps_every_turned_photo_and_samples_the_upright_ones(scr
         script.select_photos(rows, 21, seed=3)
 
 
-def test_the_selection_unescapes_author_names(script: ModuleType) -> None:
-    rows = [metadata_row(script, "u1", "0.0", Author="A &amp; B &#39;C&#39;")]
+def test_the_selection_unescapes_author_names() -> None:
+    rows = [metadata_row("u1", "0.0", Author="A &amp; B &#39;C&#39;")]
     assert script.select_photos(rows, 1, seed=3)[0].author == "A & B 'C'"
 
 
-def test_a_name_in_any_script_reads_back_from_an_ascii_list(script: ModuleType, tmp_path: Path) -> None:
-    rows = [metadata_row(script, "u1", "0.0", Author="\u5199\u771f\u5bb6 \u00e9")]
+def test_a_name_in_any_script_reads_back_from_an_ascii_list(tmp_path: Path) -> None:
+    rows = [metadata_row("u1", "0.0", Author="\u5199\u771f\u5bb6 \u00e9")]
     photos = script.select_photos(rows, 1, seed=3)
     script.write_photos(tmp_path / "photos.jsonl", photos)
     assert (tmp_path / "photos.jsonl").read_bytes().isascii()
     assert script.read_photos(tmp_path / "photos.jsonl") == photos
 
 
-def test_the_photo_list_reads_back_and_a_bad_one_is_refused(script: ModuleType, tmp_path: Path) -> None:
+def test_the_photo_list_reads_back_and_a_bad_one_is_refused(tmp_path: Path) -> None:
     path = tmp_path / "photos.jsonl"
-    photos = [photo(script, "a1"), photo(script, "a2", 90)]
+    photos = [photo("a1"), photo("a2", 90)]
     script.write_photos(path, photos)
     assert script.read_photos(path) == photos
     assert [p.name for p in tmp_path.iterdir()] == ["photos.jsonl"]
@@ -134,45 +134,47 @@ def test_the_photo_list_reads_back_and_a_bad_one_is_refused(script: ModuleType, 
             script.read_photos(path)
 
 
-def fetch_with(script: ModuleType, folder: Path, handler: object, calls: list[str] | None = None) -> bytes:
+def fetch_with(
+    folder: Path, handler: Callable[[httpx.Request], httpx.Response], calls: list[str] | None = None
+) -> bytes:
     def answer(request: httpx.Request) -> httpx.Response:
         if calls is not None:
             calls.append(str(request.url))
-        return handler(request)  # type: ignore[operator]
+        return handler(request)
 
     with httpx.Client(transport=httpx.MockTransport(answer)) as http:
-        return script.fetch_photo(http, photo(script, "a1"), folder)
+        return script.fetch_photo(http, photo("a1"), folder)
 
 
-def test_a_photo_is_downloaded_once(script: ModuleType, tmp_path: Path) -> None:
+def test_a_photo_is_downloaded_once(tmp_path: Path) -> None:
     calls: list[str] = []
     for _ in range(2):
-        assert fetch_with(script, tmp_path, lambda _r: httpx.Response(200, content=b"jpeg"), calls) == b"jpeg"
+        assert fetch_with(tmp_path, lambda _r: httpx.Response(200, content=b"jpeg"), calls) == b"jpeg"
     assert calls == [f"{script.PHOTO_HOST}/test/a1.jpg"]
 
 
-def test_a_refused_photo_is_skipped_and_a_failed_host_ends_the_run(script: ModuleType, tmp_path: Path) -> None:
+def test_a_refused_photo_is_skipped_and_a_failed_host_ends_the_run(tmp_path: Path) -> None:
     def unreachable(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("no route", request=request)
 
     with pytest.raises(clip_scan.AssetSkippedError):
-        fetch_with(script, tmp_path, lambda _r: httpx.Response(404))
-    with pytest.raises(clip_scan.ScanEndedError, match="503"):
-        fetch_with(script, tmp_path, lambda _r: httpx.Response(503))
-    with pytest.raises(clip_scan.ScanEndedError, match="ConnectError"):
-        fetch_with(script, tmp_path, unreachable)
+        fetch_with(tmp_path, lambda _r: httpx.Response(404))
+    with pytest.raises(ScanEndedError, match="503"):
+        fetch_with(tmp_path, lambda _r: httpx.Response(503))
+    with pytest.raises(ScanEndedError, match="ConnectError"):
+        fetch_with(tmp_path, unreachable)
     assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize("exif", [b"Exif\0\0XXXXXXXXXXXX", b"Exif\0\0II*\0"])
-def test_a_photo_with_malformed_exif_is_skipped(script: ModuleType, exif: bytes) -> None:
+def test_a_photo_with_malformed_exif_is_skipped(exif: bytes) -> None:
     with pytest.raises(clip_scan.AssetSkippedError):
         script.check_orientation(jpeg_with_exif(exif))
 
 
-def test_encoding_skips_a_photo_that_fails_alone_and_resumes(script: ModuleType, tmp_path: Path) -> None:
+def test_encoding_skips_a_photo_that_fails_alone_and_resumes(tmp_path: Path) -> None:
     images = {"a1": jpeg(), "a2": jpeg(6), "a3": b"not an image", "a4": jpeg(1)}
-    photos = [photo(script, image_id) for image_id in images]
+    photos = [photo(image_id) for image_id in images]
     encodes: list[int] = []
 
     def encode(image: bytes) -> NDArray[np.float32]:
@@ -194,8 +196,8 @@ def test_encoding_skips_a_photo_that_fails_alone_and_resumes(script: ModuleType,
     assert turns.shape == (2, 4, 3)
 
 
-def test_a_run_resumes_past_many_photos_with_an_exif_orientation(script: ModuleType, tmp_path: Path) -> None:
-    photos = [photo(script, f"a{i:02d}") for i in range(13)]
+def test_a_run_resumes_past_many_photos_with_an_exif_orientation(tmp_path: Path) -> None:
+    photos = [photo(f"a{i:02d}") for i in range(13)]
     skipped = script.encode_photos(
         photos,
         lambda p: jpeg(None if p.image_id == "a12" else 6),
@@ -208,7 +210,7 @@ def test_a_run_resumes_past_many_photos_with_an_exif_orientation(script: ModuleT
 
 
 @pytest.mark.parametrize("command", ["encode", "train", "compare"])
-def test_the_owner_prefix_of_a_model_name_is_dropped(script: ModuleType, command: str) -> None:
+def test_the_owner_prefix_of_a_model_name_is_dropped(command: str) -> None:
     more = {
         "encode": ["--ml-url", "http://ml.example"],
         "train": ["--out", "c.npz"],
@@ -225,19 +227,19 @@ def test_the_owner_prefix_of_a_model_name_is_dropped(script: ModuleType, command
     [(MachineLearningServiceError("down"), "down"), (MachineLearningAssetError("refused"), "in a row")],
 )
 def test_encoding_ends_on_a_service_failure_or_ten_skips_in_a_row(
-    script: ModuleType, tmp_path: Path, error: Exception, reason: str
+    tmp_path: Path, error: Exception, reason: str
 ) -> None:
     def encode(_image: bytes) -> NDArray[np.float32]:
         raise error
 
-    photos = [photo(script, f"a{i}") for i in range(12)]
+    photos = [photo(f"a{i}") for i in range(12)]
     with pytest.raises(script.StepError, match=reason):
         script.encode_photos(photos, lambda _p: jpeg(), encode, lambda image_id: tmp_path / f"{image_id}.npy", 2)
     assert list(tmp_path.iterdir()) == []
 
 
-def test_a_resumed_run_refuses_a_service_with_other_model_files(script: ModuleType, tmp_path: Path) -> None:
-    photos = [photo(script, "a1"), photo(script, "a2")]
+def test_a_resumed_run_refuses_a_service_with_other_model_files(tmp_path: Path) -> None:
+    photos = [photo("a1"), photo("a2")]
     answer = np.array([1.0, 0.0], dtype=np.float32)
 
     def path_of(image_id: str) -> Path:
@@ -254,10 +256,10 @@ def test_a_resumed_run_refuses_a_service_with_other_model_files(script: ModuleTy
             check(other)
 
 
-def test_photos_needing_a_turn_are_scored_by_the_recorded_turn(script: ModuleType) -> None:
+def test_photos_needing_a_turn_are_scored_by_the_recorded_turn() -> None:
     """A photo needing a clockwise turn `k` is the upright one already turned by the rest of the circle."""
     fit = synthetic_turns(200)
-    classifier = train(fit.reshape(-1, DIMENSION), script.turn_labels(len(fit)))
+    classifier = train(fit.reshape(-1, DIMENSION), turn_labels(len(fit)))
     upright = synthetic_turns(30, seed=9)
     needed = [90, 180, 270] * 10
     turns = np.stack([np.roll(upright[i], needed[i] // 90, axis=0) for i in range(30)])
@@ -268,13 +270,13 @@ def test_photos_needing_a_turn_are_scored_by_the_recorded_turn(script: ModuleTyp
     assert mislabeled[0].right < 0.1
 
 
-def prepare(script: ModuleType, folder: Path, count: int = 120) -> list[str]:
-    photos = [photo(script, f"u{i:03d}") for i in range(count)] + [photo(script, f"w{i}", 90) for i in range(8)]
+def prepare(folder: Path, count: int = 120) -> list[str]:
+    photos = [photo(f"u{i:03d}") for i in range(count)] + [photo(f"w{i}", 90) for i in range(8)]
     script.write_photos(folder / "photos.jsonl", photos)
     turns = np.concatenate([synthetic_turns(count), np.roll(synthetic_turns(8, seed=9), 1, axis=1)])
     for item, encoded in zip(photos, turns, strict=True):
-        path = folder / "cache" / "embeddings" / "v2" / MODEL / f"{item.image_id}.npy"  # type: ignore[attr-defined]
-        script.replace_file(path, lambda target, encoded=encoded: script.save_array(target, encoded))
+        path = folder / "cache" / "embeddings" / "v2" / MODEL / f"{item.image_id}.npy"
+        replace_file(path, partial(script.save_array, array=encoded))
     common = ["--photos", str(folder / "photos.jsonl"), "--model", MODEL, "--revision", "v2"]
     return [*common, "--cache-dir", str(folder / "cache")]
 
@@ -285,12 +287,12 @@ def run_script(*arguments: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_train_writes_a_classifier_the_spike_reads_and_a_report(script: ModuleType, tmp_path: Path) -> None:
-    common = prepare(script, tmp_path)
+def test_train_writes_a_classifier_the_spike_reads_and_a_report(tmp_path: Path) -> None:
+    common = prepare(tmp_path)
     out, report = tmp_path / "classifier.npz", tmp_path / "report.md"
     done = run_script("train", *common, "--out", str(out), "--report", str(report))
     assert done.returncode == 0, done.stderr
-    held = importlib.import_module("clip_spike").load_classifier(out)
+    held = clip_spike.load_classifier(out)
     assert (held.model, held.revision) == (MODEL, "v2")
     assert held.classifier.dimension == DIMENSION
     text = report.read_text(encoding="utf-8")
@@ -300,16 +302,16 @@ def test_train_writes_a_classifier_the_spike_reads_and_a_report(script: ModuleTy
     assert "Photographer" not in text
 
 
-def test_train_refuses_too_few_encoded_photos(script: ModuleType, tmp_path: Path) -> None:
-    common = prepare(script, tmp_path, count=99)
+def test_train_refuses_too_few_encoded_photos(tmp_path: Path) -> None:
+    common = prepare(tmp_path, count=99)
     done = run_script("train", *common, "--out", str(tmp_path / "classifier.npz"))
     assert done.returncode == 1
     assert "only 99 upright photos" in done.stderr
     assert not (tmp_path / "classifier.npz").exists()
 
 
-def test_compare_reports_the_cosine_of_the_unturned_encodes(script: ModuleType, tmp_path: Path) -> None:
-    common = prepare(script, tmp_path)
+def test_compare_reports_the_cosine_of_the_unturned_encodes(tmp_path: Path) -> None:
+    common = prepare(tmp_path)
     same = run_script("compare", *common, "--other-revision", "v2")
     assert "128 unturned photos: cosine min 1.0000, median 1.0000" in same.stdout
     none = run_script("compare", *common, "--other-revision", "main")
@@ -317,9 +319,9 @@ def test_compare_reports_the_cosine_of_the_unturned_encodes(script: ModuleType, 
     assert "no photo is encoded in both" in none.stderr
 
 
-def test_select_reads_the_metadata_files(script: ModuleType, tmp_path: Path) -> None:
+def test_select_reads_the_metadata_files(tmp_path: Path) -> None:
     source = tmp_path / "images.csv"
-    rows = [metadata_row(script, "u1", "0.0"), metadata_row(script, "t1", "90.0")]
+    rows = [metadata_row("u1", "0.0"), metadata_row("t1", "90.0")]
     with source.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, list(rows[0]))
         writer.writeheader()
@@ -341,7 +343,7 @@ def test_help_changes_nothing_and_an_unknown_argument_is_refused(command: list[s
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no SIGTERM to send")
-def test_a_signal_during_encoding_leaves_no_partial_file(script: ModuleType, tmp_path: Path) -> None:
+def test_a_signal_during_encoding_leaves_no_partial_file(tmp_path: Path) -> None:
     encoding = threading.Event()
 
     class SlowService(BaseHTTPRequestHandler):
@@ -364,10 +366,10 @@ def test_a_signal_during_encoding_leaves_no_partial_file(script: ModuleType, tmp
             """Keep the test output free of the request log."""
 
     cache = tmp_path / "cache"
-    photos = [photo(script, f"a{i}") for i in range(40)]
+    photos = [photo(f"a{i}") for i in range(40)]
     script.write_photos(tmp_path / "photos.jsonl", photos)
     for i in range(40):
-        script.replace_file(cache / "photos" / f"a{i}.jpg", lambda target: target.write_bytes(jpeg()))
+        replace_file(cache / "photos" / f"a{i}.jpg", lambda target: target.write_bytes(jpeg()))
     server = ThreadingHTTPServer(("127.0.0.1", 0), SlowService)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     arguments = ["encode", "--photos", str(tmp_path / "photos.jsonl"), "--model", MODEL, "--revision", "v2"]

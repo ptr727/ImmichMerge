@@ -128,3 +128,12 @@ def make_app(
 def user_state(config_dir: Path) -> UserState:
     """The rows a test reads and writes: those of no resolved owner."""
     return UserState(config_dir, UNCLAIMED)
+
+
+def answering[T](value: T) -> Callable[..., T]:
+    """A stand-in that takes any arguments and answers the same value each time, for a patch or a callback."""
+
+    def answer(*_args: object, **_named: object) -> T:
+        return value
+
+    return answer

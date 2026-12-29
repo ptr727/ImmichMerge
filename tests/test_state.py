@@ -1285,6 +1285,11 @@ def answer(user: state.UserState) -> None:
     state.answer_duplicate_pair(user, "a", "b", "same")
 
 
+def deciding(call: Callable[[state.UserState], object]) -> Callable[[state.UserState], object]:
+    """Type a lambda's argument, and keep the lambda, whose name the test id carries."""
+    return call
+
+
 @pytest.mark.usefixtures("ticking")
 @pytest.mark.parametrize(
     ("decide", "query"),
@@ -1294,7 +1299,7 @@ def answer(user: state.UserState) -> None:
         (accept, "SELECT accepted_at FROM accepted_turns"),
         (accept_in_bulk, "SELECT accepted_at FROM accepted_turns"),
         (simulate, "SELECT created_at FROM asset_edit_changes"),
-        (lambda user: state.add_dismissal(user, "a", "person", "p"), "SELECT created_at FROM dismissals"),
+        (deciding(lambda user: state.add_dismissal(user, "a", "person", "p")), "SELECT created_at FROM dismissals"),
         (confirm, "SELECT created_at FROM confirmations"),
         (answer, "SELECT answered_at FROM duplicate_answers"),
     ],
@@ -1416,7 +1421,7 @@ def open_beside_another(config_dirs: list[Path], barrier: Barrier, failures: Que
     connect = sqlite3.connect
 
     def unsynced(*args: Any, **options: Any) -> sqlite3.Connection:
-        conn = connect(*args, **options)
+        conn: sqlite3.Connection = connect(*args, **options)
         conn.execute("PRAGMA synchronous = OFF")
         return conn
 

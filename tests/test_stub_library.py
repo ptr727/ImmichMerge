@@ -181,7 +181,9 @@ def decode(content: bytes) -> Image.Image:
 def test_image_sizes_and_content_type(corpus: Corpus) -> None:
     stub = library_stub(corpus)
     asset = asset_with_faces(corpus)
-    width, height = stub.library.asset_sizes[asset]  # type: ignore[union-attr]
+    library = stub.library
+    assert library is not None
+    width, height = library.asset_sizes[asset]
     thumb = client(stub).asset_image(asset, "thumbnail")
     assert thumb.content_type == "image/jpeg"
     assert max(decode(thumb.content).size) == 250

@@ -5,10 +5,11 @@ import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import psycopg
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from stub_immich import StubAsset, StubImmich
 from support import library_stub, make_app, run_end, user_state
@@ -44,11 +45,11 @@ class Library:
     def export(self) -> dict[str, Any]:
         response = self.client.get("/api/export")
         assert response.status_code == 200, response.text
-        return response.json()
+        body: dict[str, Any] = response.json()
+        return body
 
 
-@pytest.fixture
-def library(tmp_path: Path, corpus: Corpus) -> Library:
+def build_library(tmp_path: Path, corpus: Corpus) -> Library:
     stub = library_stub(corpus)
     faces = corpus.faces
     for number, asset in enumerate(faces.assets):
@@ -75,6 +76,11 @@ def library(tmp_path: Path, corpus: Corpus) -> Library:
         {face: size.tolist() for face, size in zip(faces.face_ids, faces.image_sizes, strict=True)},
         {face: box.tolist() for face, box in zip(faces.face_ids, faces.boxes, strict=True)},
     )
+
+
+@pytest.fixture
+def library(tmp_path: Path, corpus: Corpus) -> Library:
+    return build_library(tmp_path, corpus)
 
 
 def people_ids(document: dict[str, Any]) -> set[str]:
@@ -380,7 +386,7 @@ def test_a_failed_photo_read_answers_502(library: Library) -> None:
 
 
 def test_a_failed_assignment_read_answers_502(library: Library, monkeypatch: pytest.MonkeyPatch) -> None:
-    workbench: Workbench = library.client.app.state.user.workbench  # pyright: ignore
+    workbench: Workbench = cast("FastAPI", library.client.app).state.user.workbench
 
     def fail() -> None:
         raise psycopg.OperationalError("gone")

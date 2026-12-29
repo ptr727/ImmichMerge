@@ -3,11 +3,12 @@
 import json
 import os
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
-from answer_check import OPENAPI_FILE, AnswerCheck, operations
+from answer_check import OPENAPI_FILE, AnswerCheck, is_array, is_object, operations
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.routing import iter_route_contexts
@@ -63,13 +64,13 @@ SESSION_ROUTES = frozenset({"GET /api/session", "POST /api/session", "POST /api/
 
 def contract(node: Any) -> Any:
     """An OpenAPI document without its version and its wording, which may change freely."""
-    if isinstance(node, dict):
+    if is_object(node):
         return {
             key: contract(value)
             for key, value in node.items()
             if not (key in ("description", "summary", "title", "version") and isinstance(value, str))
         }
-    return [contract(each) for each in node] if isinstance(node, list) else node
+    return [contract(each) for each in node] if is_array(node) else node
 
 
 def verdict(served: dict[str, Any], committed: dict[str, Any] | None) -> str | None:
@@ -98,7 +99,7 @@ def test_the_committed_openapi_file_matches_the_app(document: dict[str, Any]) ->
 
 
 def test_a_changed_contract_needs_a_new_version_and_new_wording_does_not(document: dict[str, Any]) -> None:
-    def changed(edit: Any, version: int = API_VERSION) -> str | None:
+    def changed(edit: Callable[[dict[str, Any]], object], version: int = API_VERSION) -> str | None:
         served = json.loads(json.dumps(document))
         edit(served["components"]["schemas"]["Person"])
         served["info"]["version"] = str(version)

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.routing import iter_route_contexts
@@ -61,7 +62,7 @@ def client(tmp_path: Path, stub: StubImmich, clock: Clock) -> TestClient:
     return build(tmp_path, stub, clock)
 
 
-def sign_in(client: TestClient, account: dict[str, str] = ADMIN, **kwargs: Any) -> httpx.Response:
+def sign_in(client: TestClient, account: dict[str, str] = ADMIN, **kwargs: Any) -> httpx2.Response:
     return client.post("/api/session", json=account, **kwargs)
 
 

@@ -1,20 +1,24 @@
 import contextlib
-import importlib
 import json
 import os
 import signal
 import subprocess
 import sys
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import numpy as np
+import psycopg
 import pytest
+import replay
+import tier2
+import tier2_corpus
 from PIL import Image, ImageOps
-from support import default_signals
+from support import answering, default_signals
 
+Connect = Callable[[], psycopg.Connection[Any]]
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "scripts"
 
@@ -135,8 +139,6 @@ def test_a_signal_in_teardown_keeps_the_finished_run_in_the_summary(sent: signal
 
 
 def test_a_signal_during_teardown_is_held_and_raised_afterwards(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.syspath_prepend(str(SCRIPTS))
-    tier2 = importlib.import_module("tier2")
     from immich_merge import interrupt
 
     monkeypatch.setattr(interrupt, "received", [])
@@ -149,8 +151,6 @@ def test_a_signal_during_teardown_is_held_and_raised_afterwards(monkeypatch: pyt
 
 
 def test_a_signal_already_recorded_is_not_raised_again(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.syspath_prepend(str(SCRIPTS))
-    tier2 = importlib.import_module("tier2")
     from immich_merge import interrupt
 
     monkeypatch.setattr(interrupt, "received", [signal.SIGINT])
@@ -163,9 +163,7 @@ def queue(name: str, **counts: int) -> dict[str, object]:
     return {"name": name, "statistics": {"active": 0, "waiting": 0, "delayed": 0, "failed": 0, **counts}}
 
 
-def test_prepare_config_leaves_clip_on_and_turns_the_slow_jobs_off(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.syspath_prepend(str(SCRIPTS))
-    tier2 = importlib.import_module("tier2")
+def test_prepare_config_leaves_clip_on_and_turns_the_slow_jobs_off() -> None:
     config = {
         "machineLearning": {
             "facialRecognition": {"maxDistance": 0.5, "minFaces": 3},
@@ -182,18 +180,14 @@ def test_prepare_config_leaves_clip_on_and_turns_the_slow_jobs_off(monkeypatch: 
     assert config["machineLearning"]["ocr"] == {"enabled": True}
 
 
-def test_a_waiting_or_delayed_smart_search_job_keeps_the_drain_busy(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.syspath_prepend(str(SCRIPTS))
-    tier2 = importlib.import_module("tier2")
+def test_a_waiting_or_delayed_smart_search_job_keeps_the_drain_busy() -> None:
     assert tier2.queue_load([queue("smartSearch"), queue("faceDetection")]) == 0
     assert tier2.queue_load([queue("smartSearch", waiting=2), queue("faceDetection")]) == 2
     assert tier2.queue_load([queue("smartSearch", delayed=1), queue("faceDetection", delayed=3)]) == 4
     assert tier2.queue_load([queue("backgroundTask", delayed=5), queue("smartSearch", active=1)]) == 1
 
 
-def test_a_queue_answer_of_an_unknown_shape_fails_the_check(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.syspath_prepend(str(SCRIPTS))
-    tier2 = importlib.import_module("tier2")
+def test_a_queue_answer_of_an_unknown_shape_fails_the_check() -> None:
     with pytest.raises(tier2.CheckFailed):
         tier2.queue_load([{"name": "smartSearch"}])
     with pytest.raises(tier2.CheckFailed):
@@ -209,9 +203,7 @@ def test_a_queue_answer_of_an_unknown_shape_fails_the_check(monkeypatch: pytest.
 
 
 @pytest.mark.parametrize("name", ["smartSearch", "faceDetection", "facialRecognition", "metadataExtraction"])
-def test_a_failed_job_in_any_queue_fails_the_drain_check_at_once(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.syspath_prepend(str(SCRIPTS))
-    tier2 = importlib.import_module("tier2")
+def test_a_failed_job_in_any_queue_fails_the_drain_check_at_once(name: str) -> None:
     with pytest.raises(tier2.CheckFailed, match=f"'{name}': 2"):
         tier2.queue_load([queue("backgroundTask"), queue(name, failed=2)])
 
@@ -247,40 +239,30 @@ class FakeStack:
         return (faces,) if "asset_face" in self.last else (embedded,)
 
 
-def test_the_drain_passes_once_idle_queues_hold_complete_counts(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.syspath_prepend(str(SCRIPTS))
-    tier2 = importlib.import_module("tier2")
+def test_the_drain_passes_once_idle_queues_hold_complete_counts() -> None:
     stack = FakeStack((3, 5, 3))
-    drain = tier2.Drain(stack, stack.connect, 3)
+    drain = tier2.Drain(cast("tier2.Immich", stack), cast("Connect", stack.connect), 3)
     assert [drain() for _ in range(tier2.IDLE_POLLS + 1)] == [False] * tier2.IDLE_POLLS + [True]
 
 
-def test_idle_queues_with_a_short_count_fail_the_drain_once_it_stalls(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.syspath_prepend(str(SCRIPTS))
-    tier2 = importlib.import_module("tier2")
+def test_idle_queues_with_a_short_count_fail_the_drain_once_it_stalls() -> None:
     stack = FakeStack((3, 5, 2))
-    drain = tier2.Drain(stack, stack.connect, 3)
+    drain = tier2.Drain(cast("tier2.Immich", stack), cast("Connect", stack.connect), 3)
     for _ in range(tier2.STALLED_POLLS):
         assert not drain()
     with pytest.raises(tier2.CheckFailed, match="only 3 of 3 assets are recognized and 2 are embedded"):
         drain()
 
 
-def test_a_busy_queue_never_counts_as_stalled(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.syspath_prepend(str(SCRIPTS))
-    tier2 = importlib.import_module("tier2")
+def test_a_busy_queue_never_counts_as_stalled() -> None:
     stack = FakeStack((3, 5, 2), busy=1)
-    drain = tier2.Drain(stack, stack.connect, 3)
+    drain = tier2.Drain(cast("tier2.Immich", stack), cast("Connect", stack.connect), 3)
     for _ in range(tier2.STALLED_POLLS * 2):
         assert not drain()
 
 
 @pytest.mark.parametrize("body", ['"pong"', "pong"])
-def test_the_machine_learning_wait_holds_once_the_service_answers_pong(
-    monkeypatch: pytest.MonkeyPatch, body: str
-) -> None:
-    monkeypatch.syspath_prepend(str(SCRIPTS))
-    tier2 = importlib.import_module("tier2")
+def test_the_machine_learning_wait_holds_once_the_service_answers_pong(body: str) -> None:
     seen: list[str] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
@@ -291,9 +273,7 @@ def test_the_machine_learning_wait_holds_once_the_service_answers_pong(
     assert seen == ["/ping"]
 
 
-def test_a_machine_learning_wait_that_times_out_names_the_services_reason(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.syspath_prepend(str(SCRIPTS))
-    tier2 = importlib.import_module("tier2")
+def test_a_machine_learning_wait_that_times_out_names_the_services_reason() -> None:
     calls: list[str] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
@@ -308,12 +288,8 @@ def test_a_machine_learning_wait_that_times_out_names_the_services_reason(monkey
     assert len(calls) >= 2
 
 
-def test_each_exif_photo_is_stored_turned_and_reads_upright_by_its_orientation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.syspath_prepend(str(SCRIPTS))
-    tier2 = importlib.import_module("tier2")
-    corpus = tier2.tier2_corpus.load_manifest()
+def test_each_exif_photo_is_stored_turned_and_reads_upright_by_its_orientation(tmp_path: Path) -> None:
+    corpus = tier2_corpus.load_manifest()
     orientations = {image.key: image.exif_orientation for image in corpus.images if image.exif_orientation}
     assert sorted(orientations.values()) == [3, 6, 8]
     upright = Image.new("L", (160, 240), 0)
@@ -354,23 +330,19 @@ class FakeFaces(FakeStack):
         self.writes.append((path, body))
 
 
-def split_library(tier2: Any) -> Any:
+def split_library() -> tier2.Library:
     """Two identities, where `b` has the named person holding the most portrait faces."""
-    library = tier2.Library(None, 3, "", "", "", "")
+    library = tier2.Library(tier2.VersionSpec("", "", "", "", ""), 3, "", "", "", "")
     library.assets = {"a1": "asset-a1", "b1": "asset-b1", "b2": "asset-b2", "group": "asset-group"}
     library.portraits = {"a1": "a", "b1": "b", "b2": "b"}
     library.identities = {"a": {"person_id": "person-a", "faces": 1}, "b": {"person_id": "person-b", "faces": 5}}
     return library
 
 
-def test_half_the_portrait_faces_of_the_largest_identity_move_to_a_new_person(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.syspath_prepend(str(SCRIPTS))
-    tier2 = importlib.import_module("tier2")
+def test_half_the_portrait_faces_of_the_largest_identity_move_to_a_new_person() -> None:
     immich = FakeFaces(["f1", "f2", "f3", "f4", "f5"])
-    library = split_library(tier2)
-    tier2.split_identity(immich.connect, immich, library)
+    library = split_library()
+    tier2.split_identity(cast("Connect", immich.connect), cast("tier2.Immich", immich), library)
     assert immich.params == ("person-b", ["asset-b1", "asset-b2"])
     assert immich.writes == [
         ("/api/people", {}),
@@ -380,20 +352,14 @@ def test_half_the_portrait_faces_of_the_largest_identity_move_to_a_new_person(
     assert library.identities["b"] == {"person_id": "person-b", "faces": 3}
 
 
-def test_a_library_with_no_identity_to_split_fails_before_any_write(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.syspath_prepend(str(SCRIPTS))
-    tier2 = importlib.import_module("tier2")
+def test_a_library_with_no_identity_to_split_fails_before_any_write() -> None:
     immich = FakeFaces(["f1"])
     with pytest.raises(tier2.HarnessError, match="none can be split"):
-        tier2.split_identity(immich.connect, immich, split_library(tier2))
+        tier2.split_identity(cast("Connect", immich.connect), cast("tier2.Immich", immich), split_library())
     assert immich.writes == []
 
 
-def test_a_retagged_file_has_the_same_picture_and_tag_and_another_checksum(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.syspath_prepend(str(SCRIPTS))
-    tier2 = importlib.import_module("tier2")
+def test_a_retagged_file_has_the_same_picture_and_tag_and_another_checksum(tmp_path: Path) -> None:
     exif = Image.Exif()
     exif[0x0112] = 6
     source = tmp_path / "turned.jpg"
@@ -411,15 +377,10 @@ def test_a_retagged_file_has_the_same_picture_and_tag_and_another_checksum(
         tier2.retagged(b"\x89PNG")
 
 
-def test_the_second_library_retags_the_chosen_files_and_leaves_the_missing_one_out(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.syspath_prepend(str(SCRIPTS))
-    tier2 = importlib.import_module("tier2")
-    replay = importlib.import_module("replay")
-    corpus = tier2.tier2_corpus.load_manifest()
+def test_the_second_library_retags_the_chosen_files_and_leaves_the_missing_one_out(tmp_path: Path) -> None:
+    corpus = tier2_corpus.load_manifest()
     keys = [image.key for image in corpus.images[:4]]
-    corpus = tier2.tier2_corpus.Corpus(corpus.identities, corpus.images[:4])
+    corpus = tier2_corpus.Corpus(corpus.identities, corpus.images[:4])
     files = {key: tmp_path / f"{key}.jpg" for key in keys}
     for path in files.values():
         Image.new("L", (8, 8)).save(path, "JPEG")
@@ -441,8 +402,6 @@ def test_the_second_library_retags_the_chosen_files_and_leaves_the_missing_one_o
 def test_a_proof_step_that_passed_has_written_its_result(
     code: int, written: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.syspath_prepend(str(SCRIPTS))
-    tier2 = importlib.import_module("tier2")
     seen: list[tuple[list[str], str]] = []
 
     def pytest_run(arguments: list[str], env: dict[str, str], _timeout: float) -> int:
@@ -477,8 +436,6 @@ def test_the_replay_proof_follows_the_run_that_wrote_an_export(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.syspath_prepend(str(SCRIPTS))
-    tier2 = importlib.import_module("tier2")
     seen: list[tuple[int, bool, bool]] = []
     folders: list[Path] = []
 
@@ -492,7 +449,7 @@ def test_the_replay_proof_follows_the_run_that_wrote_an_export(
         return tier2.RunResult(spec.name, "run", 0.0, 0)
 
     monkeypatch.setattr(tier2, "one_run", one_run)
-    monkeypatch.setattr(tier2.tier2_corpus, "fetch_all", lambda *_args: {})
+    monkeypatch.setattr(tier2_corpus, "fetch_all", answering(dict[str, Path]()))
 
     assert tier2.main(["--version", "4.0.1", *arguments]) == 0
 

@@ -112,7 +112,7 @@ def build_router() -> APIRouter:
             raise HTTPException(status_code=error.status, detail=error.detail) from error
 
     @router.get("/suspects", **answers(models.SuspectsPage, 422, 502, 503))
-    def suspects(  # pyright: ignore[reportUnusedFunction]
+    def suspects(
         user: CurrentUser,
         source: Source | None = None,
         status: Status | None = None,
@@ -123,82 +123,82 @@ def build_router() -> APIRouter:
         return run(user, lambda queue: queue.page(source, status, faces, limit, offset))
 
     @router.post("/scan", **answers(models.ScanAnswer, 409, 422, 502, 503))
-    def scan(user: CurrentUser, _body: ScanBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def scan(user: CurrentUser, _body: ScanBody) -> dict[str, Any]:
         return run(user, lambda queue: queue.scan_duplicates())
 
     @router.post("/clip", status_code=202, **answers(models.ClipAnswer, 409, 422, 502, 503))
-    def start_clip(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def start_clip(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:
         try:
             return user.clip.start()
         except SuspectError as error:
             raise HTTPException(status_code=error.status, detail=error.detail) from error
 
     @router.get("/clip", **answers(models.ClipAnswer, 503))
-    def get_clip(user: CurrentUser) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def get_clip(user: CurrentUser) -> dict[str, Any]:
         return run(user, lambda _queue: user.clip.document())
 
     @router.post("/clip/stop", **answers(models.ClipAnswer, 409, 422, 503))
-    def stop_clip(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def stop_clip(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:
         return run(user, lambda _queue: user.clip.stop())
 
     @router.post("/rotation", status_code=202, **answers(models.RotationAnswer, 409, 422, 503))
-    def start_rotation(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def start_rotation(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:
         return run(user, lambda _queue: user.rotation.start())
 
     @router.get("/rotation", **answers(models.RotationAnswer, 503))
-    def get_rotation(user: CurrentUser) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def get_rotation(user: CurrentUser) -> dict[str, Any]:
         return run(user, lambda _queue: user.rotation.document())
 
     @router.post("/rotation/stop", **answers(models.RotationAnswer, 409, 422, 503))
-    def stop_rotation(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def stop_rotation(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:
         return run(user, lambda _queue: user.rotation.stop())
 
     @router.post("/search", **answers(models.SearchAnswer, 422, 502, 503))
-    def search(user: CurrentUser, body: SearchBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def search(user: CurrentUser, body: SearchBody) -> dict[str, Any]:
         return run(user, lambda queue: queue.search(body.prompt.strip(), body.limit))
 
     @router.post("/flags", **answers(models.Flagged, 422, 502, 503))
-    def flag(user: CurrentUser, body: FlagBody, client: ClientHeader = "script") -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def flag(user: CurrentUser, body: FlagBody, client: ClientHeader = "script") -> dict[str, Any]:
         return run(user, lambda queue: queue.flag(body.asset_id, client))
 
     @router.post("/dismiss", **answers(models.StatusChanged, 422, 502, 503))
-    def dismiss(user: CurrentUser, body: DismissBody, client: ClientHeader = "script") -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def dismiss(user: CurrentUser, body: DismissBody, client: ClientHeader = "script") -> dict[str, Any]:
         return run(user, lambda queue: queue.dismiss(body.asset_ids, body.answer, client))
 
     @router.post("/restore", **answers(models.StatusChanged, 422, 502, 503))
-    def restore(user: CurrentUser, body: AssetIdsBody, client: ClientHeader = "script") -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def restore(user: CurrentUser, body: AssetIdsBody, client: ClientHeader = "script") -> dict[str, Any]:
         return run(user, lambda queue: queue.restore(body.asset_ids, client))
 
     @router.post("/unpair", **answers(models.Unpaired, 422, 503))
-    def unpair(user: CurrentUser, body: AssetIdsBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def unpair(user: CurrentUser, body: AssetIdsBody) -> dict[str, Any]:
         return run(user, lambda queue: queue.unpair(body.asset_ids))
 
     @router.get("/turns", **answers(models.TurnsAnswer, 502, 503))
-    def turns(user: CurrentUser) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def turns(user: CurrentUser) -> dict[str, Any]:
         return run(user, lambda queue: queue.turns())
 
     @router.post("/turns", **answers(models.AcceptedTurn, 409, 422, 502, 503))
-    def accept(user: CurrentUser, body: TurnBody, client: ClientHeader = "script") -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def accept(user: CurrentUser, body: TurnBody, client: ClientHeader = "script") -> dict[str, Any]:
         return run(user, lambda queue: queue.accept(body.asset_id, body.turn, body.edits_fingerprint, client))
 
     @router.post("/turns/bulk", **answers(models.TurnsAnswer, 422, 502, 503))
-    def accept_bulk(user: CurrentUser, body: BulkBody, client: ClientHeader = "script") -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def accept_bulk(user: CurrentUser, body: BulkBody, client: ClientHeader = "script") -> dict[str, Any]:
         return run(user, lambda queue: queue.accept_bulk(_items(body.items), client))
 
     @router.post("/turns/remove", **answers(models.RemovedTurns, 422, 503))
-    def remove_turns(user: CurrentUser, body: AssetIdsBody, client: ClientHeader = "script") -> dict[str, int]:  # pyright: ignore[reportUnusedFunction]
+    def remove_turns(user: CurrentUser, body: AssetIdsBody, client: ClientHeader = "script") -> dict[str, int]:
         return run(user, lambda queue: queue.remove_turns(body.asset_ids, client))
 
     @router.post("/apply", status_code=202, **answers(models.ApplyRun, 403, 409, 422, 502, 503))
-    def apply(user: CurrentUser, body: ApplyBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def apply(user: CurrentUser, body: ApplyBody) -> dict[str, Any]:
         return run(user, lambda queue: queue.apply(_items(body.items), accepted_only=True))
 
     @router.post("/undo", status_code=202, **answers(models.UndoRun, 403, 409, 422, 502, 503))
-    def undo(user: CurrentUser, body: AssetIdsBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def undo(user: CurrentUser, body: AssetIdsBody) -> dict[str, Any]:
         return run(user, lambda queue: queue.undo(body.asset_ids))
 
     @router.get("/fixed", **answers(models.FixedPage, 422, 502, 503))
-    def fixed(  # pyright: ignore[reportUnusedFunction]
+    def fixed(
         user: CurrentUser,
         limit: int = Query(100, ge=1, le=500),
         offset: int = Query(0, ge=0),
@@ -206,26 +206,26 @@ def build_router() -> APIRouter:
         return run(user, lambda queue: queue.fixed(limit, offset))
 
     @router.post("/refresh-faces", **answers(list[models.DetectionRequest], 403, 409, 422, 502, 503))
-    def refresh_faces(user: CurrentUser, body: AssetIdsBody) -> list[dict[str, Any]]:  # pyright: ignore[reportUnusedFunction]
+    def refresh_faces(user: CurrentUser, body: AssetIdsBody) -> list[dict[str, Any]]:
         return run(user, lambda queue: queue.refresh_faces(body.asset_ids))
 
     @router.get("/schedule", **answers(models.ScheduleAnswer))
-    def get_schedule(user: CurrentUser) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def get_schedule(user: CurrentUser) -> dict[str, Any]:
         return user.schedule.document()
 
     @router.post("/schedule/run", **answers(models.ScheduleAnswer, 409, 422))
-    def run_schedule(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def run_schedule(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:
         try:
             return user.schedule.run_now()
         except SuspectError as error:
             raise HTTPException(status_code=error.status, detail=error.detail) from error
 
     @router.get("/detection", **answers(models.DetectionAnswer, 503))
-    def detection(user: CurrentUser) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def detection(user: CurrentUser) -> dict[str, Any]:
         return run(user, lambda queue: queue.detection_warning())
 
     @router.get("/changes", **answers(list[models.EditChange], 422, 502, 503))
-    def changes(  # pyright: ignore[reportUnusedFunction]
+    def changes(
         user: CurrentUser,
         asset_id: str | None = None,
         limit: int = Query(50, ge=1, le=500),

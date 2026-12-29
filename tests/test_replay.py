@@ -3,10 +3,11 @@
 import random
 import sqlite3
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence, Set
 from contextlib import closing
 from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -49,14 +50,15 @@ def ok(client: TestClient, method: str, path: str, **kwargs: Any) -> Any:
 
 
 def plan_of(client: TestClient, export: Mapping[str, Any], **tables: Mapping[str, str]) -> dict[str, Any]:
-    return ok(client, "POST", "/api/replay/plan", json={"export": export, **tables})
+    plan: dict[str, Any] = ok(client, "POST", "/api/replay/plan", json={"export": export, **tables})
+    return plan
 
 
 def send(client: TestClient, plan: Mapping[str, Any]) -> None:
     for request in plan["requests"]:
         answer = ok(client, "POST", request["path"], json=request["body"], headers=REPLAY)
         if request["run"]:
-            done = run_end(lambda run=answer["run_id"]: ok(client, "GET", f"/api/merge/{run}"))
+            done = run_end(partial(ok, client, "GET", f"/api/merge/{answer['run_id']}"))
             assert done["outcome"] == "completed", done
 
 
@@ -124,13 +126,13 @@ def _regrouped(corpus: Corpus, grouping: Mapping[str, str | None], seed: int = 1
             face_person[face_id] = groups[-1] if leak else parts[position % len(parts)]
         groups.extend(parts)
     people = [PersonRecord(each, None, False) for each in groups if each in face_person.values()]
-    faces = corpus.faces
+    snapshot = corpus.faces
     return replace(
         corpus,
         faces=replace(
-            faces,
-            face_ids=[_other_id(each) for each in faces.face_ids],
-            assets=[AssetRecord(_other_id(each.id), each.local_datetime) for each in faces.assets],
+            snapshot,
+            face_ids=[_other_id(each) for each in snapshot.face_ids],
+            assets=[AssetRecord(_other_id(each.id), each.local_datetime) for each in snapshot.assets],
         ),
         assignments=AssignmentSnapshot(people, face_person),
     )
@@ -193,8 +195,7 @@ def _answer(
     return dismissal, confirmation, turned, dismissed, loose[3]
 
 
-@pytest.fixture
-def pair(tmp_path: Path, corpus: Corpus) -> Pair:
+def build_pair(tmp_path: Path, corpus: Corpus) -> Pair:
     first = _library_stub(corpus)
     source = app(tmp_path / "first", first)
     not_same, confirmed, turned, dismissed, not_same_face = _answer(source, first, corpus)
@@ -216,7 +217,12 @@ def pair(tmp_path: Path, corpus: Corpus) -> Pair:
     )
 
 
-def _check_replayed(pair: Pair, skipped_faces: set[str] = frozenset()) -> None:  # pyright: ignore[reportArgumentType]
+@pytest.fixture
+def pair(tmp_path: Path, corpus: Corpus) -> Pair:
+    return build_pair(tmp_path, corpus)
+
+
+def check_replayed(pair: Pair, skipped_faces: Set[str] = frozenset()) -> None:
     """Each answered person of the export is one person of the second library, with its faces, name, and hiding."""
     library = pair.stub.library
     assert library is not None
@@ -271,7 +277,7 @@ def test_the_plans_of_an_export_bring_another_library_to_its_answers(pair: Pair)
         "/api/confirmations",
     }
     assert first["waiting"] > 0
-    _check_replayed(pair)
+    check_replayed(pair)
     assert pair.stub.assets[pair.asset[pair.turned]].edits[0]["parameters"] == {"angle": 90}
     record = ok(pair.client, "GET", "/api/decisions", params={"limit": 1000})["decisions"]
     assert [each["client"] for each in record if each["action"] == "dismiss"] == ["replay"]
@@ -318,7 +324,7 @@ def test_the_key_tables_match_photos_whose_checksums_differ_and_a_missing_one_is
     assert listed(plans[-1])[("photo", "not_in_library")] == [[missing]]
     lost = {each["face_id"] for each in pair.export["faces"] if each["asset_id"] == missing}
     assert [[face] for face in sorted(lost)] == listed(plans[-1])[("face", "photo_unmatched")]
-    _check_replayed(pair, lost)
+    check_replayed(pair, lost)
 
 
 # Small libraries built by hand, with the file beside them.
@@ -779,7 +785,8 @@ def by_id(*names: str) -> list[str]:
 
 def turned(plan: Mapping[str, Any]) -> tuple[list[str], list[str]]:
     """The photos a plan asks to turn, and those it asks to flag."""
-    applied, flagged = [], []
+    applied: list[str] = []
+    flagged: list[str] = []
     for request in plan["requests"]:
         if request["path"] == "/api/orientation/apply":
             applied += [each["asset_id"] for each in request["body"]["items"]]
@@ -857,7 +864,8 @@ def test_an_answer_larger_than_one_request_leaves_a_claimed_person_over_several_
 
 @pytest.mark.parametrize(("name", "stored"), [("Ann ", "Ann"), ("   ", None)])
 def test_a_name_is_taken_without_the_space_around_it(tmp_path: Path, name: str, stored: str | None) -> None:
-    faces = {f"a{n}": (f"a{n}", "A", 0) for n in range(3)} | {"q0": ("q0", "Q", 0), "q1": ("q1", "Q", 0)}
+    faces: dict[str, tuple[str, str | None, int]] = {f"a{n}": (f"a{n}", "A", 0) for n in range(3)}
+    faces |= {"q0": ("q0", "Q", 0), "q1": ("q1", "Q", 0)}
     faces |= {"l": ("l", None, 0)}
     client, stub = world(tmp_path, {"A": None, "Q": None}, faces)
     export = document(
@@ -915,7 +923,8 @@ def test_a_plan_names_what_it_matched_only_where_it_is_asked_to(tmp_path: Path) 
 
 def test_a_plan_of_another_format_or_a_body_that_is_not_one_is_refused(tmp_path: Path) -> None:
     client, _ = world(tmp_path, {}, {}, ["p"])
-    for body in ({"export": {"format": 2}}, {"export": {}}, {}, {"export": [], "extra": 1}):
+    bodies: tuple[dict[str, Any], ...] = ({"export": {"format": 2}}, {"export": {}}, {}, {"export": [], "extra": 1})
+    for body in bodies:
         assert client.post("/api/replay/plan", json=body).status_code == 422, body
 
 

@@ -9,8 +9,9 @@ import pytest
 from support import make_env
 from synthetic import Corpus
 
-from immich_merge.api import ImmichApi, default_app_dependencies
+from immich_merge.api import default_app_dependencies
 from immich_merge.face_store import AssignmentSnapshot, FaceSnapshot, FixtureSource
+from immich_merge.immich_api import ImmichApi
 from immich_merge.immich_client import ImmichClient
 from immich_merge.postgres_source import PostgresSource
 from immich_merge.workbench import Workbench
@@ -216,7 +217,10 @@ def test_the_assignments_read_uses_the_resolved_owner_and_never_resolves(
         def fetchall(self) -> list[Any]:
             return []
 
-    monkeypatch.setattr("immich_merge.postgres_source.connect_read_only", lambda url: Conn())
+    def connect(url: str) -> Conn:
+        return Conn()
+
+    monkeypatch.setattr("immich_merge.postgres_source.connect_read_only", connect)
     source = PostgresSource(DATABASE, resolver)
     with pytest.raises(RuntimeError, match="resolved by the faces read"):
         source.load_assignments()

@@ -437,8 +437,11 @@ def test_a_reset_during_the_grouping_phase_ends_the_run_before_the_groups_are_bu
         grouper.reset()
         return original(data, links, checkpoint)
 
+    def building(*_args: object) -> None:
+        built.append(1)
+
     monkeypatch.setitem(grouping.METHODS, "majority", resetting)
-    monkeypatch.setattr(grouping, "build_groups", lambda *args: built.append(1))
+    monkeypatch.setattr(grouping, "build_groups", building)
     grouper.start(0.2, "majority", 0, chain)
     assert grouper.wait(5)
     assert grouper.status().state == "idle"

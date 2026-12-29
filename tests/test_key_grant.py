@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from stub_immich import KeyRecord, StubAccount, StubImmich
@@ -35,7 +36,7 @@ def client(tmp_path: Path, stub: StubImmich) -> TestClient:
     return make_app(tmp_path, stub, Workbench())[0]
 
 
-def grant(client: TestClient, *permissions: str, account: dict[str, str] = OWNER) -> httpx.Response:
+def grant(client: TestClient, *permissions: str, account: dict[str, str] = OWNER) -> httpx2.Response:
     return client.post(ROUTE, json={**account, "permissions": list(permissions)})
 
 

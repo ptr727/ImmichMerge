@@ -13,7 +13,7 @@ import sys
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from immich_merge import interrupt
 from immich_merge.export import EXPORT_FORMAT
@@ -49,7 +49,8 @@ class Look:
 def applies(change: Record, accept: Record) -> bool:
     """Whether an applied change left the edits that the accepted turn asks for."""
     detail = accept["detail"]
-    return change["detail"]["after"] == turned_edits(detail.get("edits") or [], detail["turn"])
+    matches: bool = change["detail"]["after"] == turned_edits(detail.get("edits") or [], detail["turn"])
+    return matches
 
 
 def read_answer(records: list[Record]) -> Answer:
@@ -231,7 +232,8 @@ def read_export(path: Path) -> dict[str, Any]:
         raise ValueError(f"the export cannot be read: {error.strerror}") from error
     except ValueError as error:
         raise ValueError("the file is not an export, since it is not JSON") from error
-    if not isinstance(export, dict) or export.get("format") != EXPORT_FORMAT:
+    export = cast("dict[str, Any]", export) if isinstance(export, dict) else None
+    if export is None or export.get("format") != EXPORT_FORMAT:
         raise ValueError(f"the file is not an export this script reads, whose `format` is {EXPORT_FORMAT}")
     if export.get("rotation_mark") is None:
         raise ValueError("the export holds no rotation scan, so run one and export again")

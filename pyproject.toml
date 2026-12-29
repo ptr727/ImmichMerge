@@ -22,6 +22,7 @@ dev = [
     "mypy",
     "pytest",
     "pytest-cov",
+    "httpx2",
 ]
 
 [build-system]
@@ -42,19 +43,20 @@ select = ["E", "W", "F", "I", "B", "UP", "N", "SIM", "RUF"]
 [tool.pyright]
 pythonPlatform = "Linux"
 include = ["src", "tests", "scripts"]
-strict = ["src"]
-
-# The benchmark script imports the corpus generator from tests/, which is test code the package never holds.
-[[tool.pyright.executionEnvironments]]
-root = "scripts"
-extraPaths = ["tests"]
+typeCheckingMode = "strict"
+extraPaths = ["scripts", "tests"]
+enableTypeIgnoreComments = false
+reportUnnecessaryTypeIgnoreComment = "error"
 
 [tool.mypy]
 platform = "linux"
-files = ["src"]
+files = ["src", "tests", "scripts"]
 strict = true
+mypy_path = ["src", "tests", "scripts"]
+explicit_package_bases = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["scripts", "tests"]
 addopts = "--strict-markers --cov=immich_merge --cov-report=term-missing"
 markers = ["tier2: needs a real Immich prepared by scripts/tier2.py, and is skipped without one"]

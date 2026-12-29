@@ -9,7 +9,7 @@ from collections.abc import Callable, Collection, Generator
 from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeIs
 from unittest.mock import patch
 
 from fastapi import FastAPI
@@ -46,15 +46,23 @@ def declared_model(route: Any, status: int) -> Any:
     return described[0].model if described else None
 
 
+def is_object(value: object) -> TypeIs[dict[str, Any]]:
+    return isinstance(value, dict)
+
+
+def is_array(value: object) -> TypeIs[list[Any]]:
+    return isinstance(value, list)
+
+
 def differences(sent: Any, declared: Any, where: str = "") -> list[str]:
     """The fields in which an answer differs from the same answer read and written through its model."""
-    if isinstance(sent, dict) and isinstance(declared, dict):
+    if is_object(sent) and is_object(declared):
         found = [f"{where}{key} is not declared" for key in sent if key not in declared]
         found += [f"{where}{key} is declared and was not sent" for key in declared if key not in sent]
         for key in sent.keys() & declared.keys():
             found += differences(sent[key], declared[key], f"{where}{key}.")
         return found
-    if isinstance(sent, list) and isinstance(declared, list) and len(sent) == len(declared):
+    if is_array(sent) and is_array(declared) and len(sent) == len(declared):
         return [
             text
             for index, pair in enumerate(zip(sent, declared, strict=True))

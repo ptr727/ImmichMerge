@@ -1,7 +1,6 @@
 """The duplicate benchmark's scoring, cutoffs, refusals, and report on synthetic images, and its command line."""
 
 import csv
-import importlib
 import io
 import json
 import math
@@ -12,26 +11,26 @@ import sys
 import uuid
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 from typing import Any
 
+import duplicate_bench as bench
 import numpy as np
 import pytest
+from clip_spike import RunEndedError
 from numpy.typing import NDArray
 from PIL import Image, ImageEnhance
+from support import answering
 from synthetic_images import render_scene
 
+from immich_merge.duplicate_engines import color_difference, correlation
 from immich_merge.immich_client import ImageBytes, ImmichError
+from immich_merge.media import CLOCKWISE
+from immich_merge.orientation import gray_square
 from immich_merge.postgres_source import EmbeddingChunk
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "duplicate_bench.py"
-
-
-@pytest.fixture
-def bench(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
-    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
-    return importlib.import_module("duplicate_bench")
 
 
 def asset(number: int) -> str:
@@ -52,7 +51,7 @@ def jpeg(image: Image.Image, quality: int = 90) -> bytes:
     return buffer.getvalue()
 
 
-def scores(bench: ModuleType, first: Image.Image, second: Image.Image) -> Any:
+def scores(first: Image.Image, second: Image.Image) -> bench.PairScores:
     clip = np.ones(4, dtype=np.float32)
     return bench.score_pair(
         bench.Pair(asset(0), asset(1), "identical"),
@@ -65,63 +64,64 @@ def graded(image: Image.Image) -> Image.Image:
     return ImageEnhance.Color(ImageEnhance.Brightness(image).enhance(1.2)).enhance(0.3)
 
 
+COPIES: list[Callable[[Image.Image], Image.Image]] = [
+    lambda image: image.copy(),
+    lambda image: image.resize((160, 120), Image.Resampling.LANCZOS),
+    lambda image: Image.open(io.BytesIO(jpeg(image, 60))).convert("RGB"),
+    graded,
+    lambda image: image.transpose(Image.Transpose.ROTATE_90),
+    lambda image: image.transpose(Image.Transpose.ROTATE_180),
+    lambda image: image.transpose(Image.Transpose.ROTATE_270),
+]
+
+
 @pytest.mark.parametrize(
     "copy",
-    [
-        lambda image: image.copy(),
-        lambda image: image.resize((160, 120), Image.Resampling.LANCZOS),
-        lambda image: Image.open(io.BytesIO(jpeg(image, 60))).convert("RGB"),
-        graded,
-        lambda image: image.transpose(Image.Transpose.ROTATE_90),
-        lambda image: image.transpose(Image.Transpose.ROTATE_180),
-        lambda image: image.transpose(Image.Transpose.ROTATE_270),
-    ],
+    COPIES,
     ids=["copy", "resized", "recompressed", "graded", "turned 90", "turned 180", "turned 270"],
 )
-def test_a_copy_outscores_an_unrelated_photo_on_every_pixel_method(
-    bench: ModuleType, copy: Callable[[Image.Image], Image.Image]
-) -> None:
+def test_a_copy_outscores_an_unrelated_photo_on_every_pixel_method(copy: Callable[[Image.Image], Image.Image]) -> None:
     original = scene(1)
-    found = scores(bench, copy(original), original)
-    other = scores(bench, scene(2), original)
+    found = scores(copy(original), original)
+    other = scores(scene(2), original)
     for method in bench.VERIFIED_METHODS:
         assert found.scores[method] > 0.9
         assert found.scores[method] > other.scores[method]
 
 
 @pytest.mark.parametrize("degrees", [90, 180, 270])
-def test_the_color_of_a_turned_copy_is_compared_at_the_turn_that_matches(bench: ModuleType, degrees: int) -> None:
+def test_the_color_of_a_turned_copy_is_compared_at_the_turn_that_matches(degrees: int) -> None:
     original = scene(1)
-    turn = bench.CLOCKWISE[degrees]
-    assert scores(bench, original.transpose(turn), original).color < 0.01
-    assert scores(bench, graded(original), original).color > 0.03
+    turn = CLOCKWISE[degrees]
+    assert scores(original.transpose(turn), original).color < 0.01
+    assert scores(graded(original), original).color > 0.03
 
 
-def test_a_uniform_image_has_no_correlation_and_a_fixed_hash(bench: ModuleType) -> None:
+def test_a_uniform_image_has_no_correlation_and_a_fixed_hash() -> None:
     flat, other = Image.new("RGB", (64, 48), (90, 90, 90)), Image.new("RGB", (64, 48), (200, 200, 200))
-    against_scene = scores(bench, flat, scene())
+    against_scene = scores(flat, scene())
     assert against_scene.scores["signature"] == 0.0
-    both = scores(bench, flat, other)
+    both = scores(flat, other)
     assert both.scores["signature"] == 0.0
     assert both.scores["hash"] == 1.0
     assert both.scores["mean"] == 0.5
     assert both.color == pytest.approx(110 / 255)
 
 
-def test_each_scoring_function_on_known_arrays(bench: ModuleType) -> None:
+def test_each_scoring_function_on_known_arrays() -> None:
     ramp = np.arange(1024, dtype=np.float32).reshape(32, 32)
-    assert bench.correlation(ramp, ramp * 2 + 3) == pytest.approx(1.0)
-    assert bench.correlation(ramp, -ramp) == pytest.approx(-1.0)
-    assert bench.correlation(ramp, np.full((32, 32), 5, np.float32)) == 0.0
-    bits = bench.perceptual_hash(bench.gray_square(scene()))
+    assert correlation(ramp, ramp * 2 + 3) == pytest.approx(1.0)
+    assert correlation(ramp, -ramp) == pytest.approx(-1.0)
+    assert correlation(ramp, np.full((32, 32), 5, np.float32)) == 0.0
+    bits = bench.perceptual_hash(gray_square(scene()))
     assert bits.shape == (63,)
     assert bench.hash_similarity(bits, bits) == 1.0
     assert bench.hash_similarity(bits, ~bits) == 0.0
     black, white = np.zeros((32, 32, 3), np.float32), np.full((32, 32, 3), 255, np.float32)
-    assert bench.color_difference(black, white) == 1.0
+    assert color_difference(black, white) == 1.0
 
 
-def test_the_hash_bits_match_the_double_sum_form_of_the_dct(bench: ModuleType) -> None:
+def test_the_hash_bits_match_the_double_sum_form_of_the_dct() -> None:
     signature = np.random.default_rng(3).integers(0, 256, (32, 32)).astype(np.float32)
     values = signature.tolist()
     waves = [[math.cos(math.pi * (2 * n + 1) * k / 64) for n in range(32)] for k in range(8)]
@@ -134,19 +134,20 @@ def test_the_hash_bits_match_the_double_sum_form_of_the_dct(bench: ModuleType) -
     assert bench.perceptual_hash(signature).tolist() == [value > middle for value in block]
 
 
-def test_clip_is_the_cosine_of_the_stored_vectors(bench: ModuleType) -> None:
+def test_clip_is_the_cosine_of_the_stored_vectors() -> None:
     pair = bench.Pair(asset(0), asset(1), "identical")
     first = bench.extract(scene(), np.array([1, 0], np.float32), {})
     second = bench.extract(scene(), np.array([3, 4], np.float32), {})
     assert bench.score_pair(pair, first, second).scores["clip"] == pytest.approx(0.6)
 
 
-def test_a_model_score_is_the_best_cosine_over_the_turns(bench: ModuleType) -> None:
+def test_a_model_score_is_the_best_cosine_over_the_turns() -> None:
     def encode(image: Image.Image) -> NDArray[np.float32]:
         """The corner colors tell the four turns apart."""
         corners = np.asarray(image.resize((2, 2), Image.Resampling.BOX), np.float32).ravel()
         centered = corners - corners.mean()
-        return (centered / np.linalg.norm(centered)).astype(np.float32)
+        unit: NDArray[np.float32] = (centered / np.linalg.norm(centered)).astype(np.float32)
+        return unit
 
     original = scene()
     clip = np.ones(4, np.float32)
@@ -159,7 +160,7 @@ def test_a_model_score_is_the_best_cosine_over_the_turns(bench: ModuleType) -> N
     assert result.scores["sscd"] == pytest.approx(1.0)
 
 
-def test_a_pair_scores_the_same_in_either_order(bench: ModuleType) -> None:
+def test_a_pair_scores_the_same_in_either_order() -> None:
     def encode(image: Image.Image) -> NDArray[np.float32]:
         """Weighting the pixels by position makes the answer to a turned image more than a reordering."""
         pixels = np.asarray(image.convert("L").resize((4, 4), Image.Resampling.BOX), np.float32).ravel()
@@ -177,17 +178,17 @@ def test_a_pair_scores_the_same_in_either_order(bench: ModuleType) -> None:
         assert forward.color == pytest.approx(backward.color)
 
 
-def row(bench: ModuleType, number: int, category: str, clip: float, value: float, color: float = 0.0) -> Any:
+def row(number: int, category: str, clip: float, value: float, color: float = 0.0) -> bench.PairScores:
     scored = {"clip": clip, "hash": value, "signature": value, "mean": value}
     return bench.PairScores(bench.Pair(asset(2 * number), asset(2 * number + 1), category), scored, color)
 
 
-def test_a_pair_is_caught_only_strictly_above_the_highest_control(bench: ModuleType) -> None:
+def test_a_pair_is_caught_only_strictly_above_the_highest_control() -> None:
     rows = [
-        row(bench, 0, "control", 0.9, 0.5),
-        row(bench, 1, "control", 0.6, 0.7),
-        row(bench, 2, "resized", 0.99, 0.7),
-        row(bench, 3, "resized", 0.99, 0.71),
+        row(0, "control", 0.9, 0.5),
+        row(1, "control", 0.6, 0.7),
+        row(2, "resized", 0.99, 0.7),
+        row(3, "resized", 0.99, 0.71),
     ]
     result = bench.catch(rows, "hash")
     assert result.cutoff == 0.7
@@ -196,12 +197,12 @@ def test_a_pair_is_caught_only_strictly_above_the_highest_control(bench: ModuleT
     assert result.shares["graded"] is None
 
 
-def test_a_floor_drops_controls_from_the_cutoff_and_counts_pairs_under_it_as_missed(bench: ModuleType) -> None:
+def test_a_floor_drops_controls_from_the_cutoff_and_counts_pairs_under_it_as_missed() -> None:
     rows = [
-        row(bench, 0, "control", 0.60, 0.9),
-        row(bench, 1, "control", 0.85, 0.5),
-        row(bench, 2, "graded", 0.85, 0.6),
-        row(bench, 3, "graded", 0.84, 1.0),
+        row(0, "control", 0.60, 0.9),
+        row(1, "control", 0.85, 0.5),
+        row(2, "graded", 0.85, 0.6),
+        row(3, "graded", 0.84, 1.0),
     ]
     assert bench.catch(rows, "hash").cutoff == 0.9
     floored = bench.catch(rows, "hash", 0.85)
@@ -209,11 +210,11 @@ def test_a_floor_drops_controls_from_the_cutoff_and_counts_pairs_under_it_as_mis
     assert floored.shares["graded"] == 0.5
 
 
-def test_with_no_control_left_every_pair_at_or_above_the_floor_is_caught(bench: ModuleType) -> None:
+def test_with_no_control_left_every_pair_at_or_above_the_floor_is_caught() -> None:
     rows = [
-        row(bench, 0, "control", 0.5, 1.0),
-        row(bench, 1, "identical", 0.99, 0.0),
-        row(bench, 2, "identical", 0.5, 1.0),
+        row(0, "control", 0.5, 1.0),
+        row(1, "identical", 0.99, 0.0),
+        row(2, "identical", 0.5, 1.0),
     ]
     result = bench.catch(rows, "mean", 0.95)
     assert result.cutoff is None
@@ -222,11 +223,9 @@ def test_with_no_control_left_every_pair_at_or_above_the_floor_is_caught(bench: 
 
 
 @pytest.mark.parametrize(("at_floor", "marked"), [(100, False), (99, True), (0, True)])
-def test_a_floor_with_few_controls_is_marked_though_the_controls_are_many(
-    bench: ModuleType, at_floor: int, marked: bool
-) -> None:
-    rows = [row(bench, i, "control", 0.99 if i < at_floor else 0.5, 0.1) for i in range(200)]
-    rows.append(row(bench, 200, "resized", 0.99, 0.9))
+def test_a_floor_with_few_controls_is_marked_though_the_controls_are_many(at_floor: int, marked: bool) -> None:
+    rows = [row(i, "control", 0.99 if i < at_floor else 0.5, 0.1) for i in range(200)]
+    rows.append(row(200, "resized", 0.99, 0.9))
     text = bench.render(rows)
     lines = [one for one in text.splitlines() if one.startswith("| hash | ")]
     assert [bench.FEW_MARK in one for one in lines] == [False, *[marked] * len(bench.FLOORS)]
@@ -234,10 +233,10 @@ def test_a_floor_with_few_controls_is_marked_though_the_controls_are_many(
     assert "Every cutoff rests on few control pairs." not in text
 
 
-def test_the_share_of_graded_pairs_above_the_ungraded_color_differences(bench: ModuleType) -> None:
-    rows = [row(bench, i, category, 1, 1, 0.01) for i, category in enumerate(bench.UNGRADED)]
-    rows += [row(bench, 10, "graded", 1, 1, 0.01), row(bench, 11, "graded", 1, 1, 0.2)]
-    rows += [row(bench, 12, "control", 0, 0, 0.9)]
+def test_the_share_of_graded_pairs_above_the_ungraded_color_differences() -> None:
+    rows = [row(i, category, 1, 1, 0.01) for i, category in enumerate(bench.UNGRADED)]
+    rows += [row(10, "graded", 1, 1, 0.01), row(11, "graded", 1, 1, 0.2)]
+    rows += [row(12, "control", 0, 0, 0.9)]
     assert bench.graded_above_ungraded(rows) == 0.5
     assert bench.graded_above_ungraded(rows[:3]) is None
 
@@ -262,7 +261,7 @@ def test_the_share_of_graded_pairs_above_the_ungraded_color_differences(bench: M
     ],
 )
 def test_a_bad_pair_line_exits_2_naming_the_line(
-    bench: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str], bad: str, message: str
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], bad: str, message: str
 ) -> None:
     path = tmp_path / "pairs.jsonl"
     path.write_text(f"{line(asset(0), asset(9), 'control')}\n{bad}\n", encoding="utf-8")
@@ -275,7 +274,7 @@ def test_a_bad_pair_line_exits_2_naming_the_line(
 
 @pytest.mark.parametrize("content", [None, b"\xff\xfe", line(asset(0), asset(1), "resized").encode()])
 def test_a_pair_file_with_no_control_or_that_cannot_be_read_exits_2(
-    bench: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str], content: bytes | None
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], content: bytes | None
 ) -> None:
     path = tmp_path / "pairs.jsonl"
     if content is not None:
@@ -285,7 +284,7 @@ def test_a_pair_file_with_no_control_or_that_cannot_be_read_exits_2(
 
 
 def test_missing_settings_are_named_and_no_admin_key_is_asked_for(
-    bench: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     for name in ("IMMICH_URL", "IMMICH_API_KEY", "DATABASE_URL"):
         monkeypatch.delenv(name, raising=False)
@@ -300,7 +299,7 @@ def test_missing_settings_are_named_and_no_admin_key_is_asked_for(
 
 
 def test_a_model_without_openvino_exits_2_naming_how_to_add_it(
-    bench: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setitem(sys.modules, "openvino", None)
     path = tmp_path / "pairs.jsonl"
@@ -314,14 +313,21 @@ def fake_openvino(output: NDArray[np.float32], seen: list[tuple[str, str]]) -> S
     def compile_model(model: str, device: str, options: dict[str, object]) -> SimpleNamespace:
         assert options == {}
         seen.append((model, device))
-        request = SimpleNamespace(infer=lambda _inputs: [output, output * -1])
+
+        def infer(_inputs: object) -> list[NDArray[np.float32]]:
+            return [output, output * -1]
+
+        request = SimpleNamespace(infer=infer)
         return SimpleNamespace(create_infer_request=lambda: request)
 
-    return SimpleNamespace(Core=lambda: SimpleNamespace(read_model=lambda path: path, compile_model=compile_model))
+    def read_model(path: str) -> str:
+        return path
+
+    return SimpleNamespace(Core=lambda: SimpleNamespace(read_model=read_model, compile_model=compile_model))
 
 
 def test_a_model_is_compiled_for_the_cpu_and_its_first_output_is_normalized(
-    bench: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / "model.xml"
     path.write_text("synthetic", encoding="utf-8")
@@ -334,21 +340,21 @@ def test_a_model_is_compiled_for_the_cpu_and_its_first_output_is_normalized(
         bench.load_model(tmp_path / "absent.xml")
 
 
-def test_an_output_that_is_not_one_vector_ends_the_run(bench: ModuleType) -> None:
+def test_an_output_that_is_not_one_vector_ends_the_run() -> None:
     encode = bench.make_encoder("dinov2", lambda _batch: np.zeros((1, 5, 8), np.float32))
-    with pytest.raises(bench.RunEndedError, match="not one vector"):
+    with pytest.raises(RunEndedError, match="not one vector"):
         encode(scene())
 
 
 @pytest.mark.parametrize("value", ["sscd", "other=model.onnx", "sscd=model.pt"])
-def test_a_model_argument_that_names_no_known_model_file_is_refused(bench: ModuleType, value: str) -> None:
+def test_a_model_argument_that_names_no_known_model_file_is_refused(value: str) -> None:
     with pytest.raises(SystemExit) as refused:
         bench.build_parser().parse_args(["--pairs", "p", "--model", value])
     assert refused.value.code == 2
 
 
 @pytest.mark.parametrize(("name", "edge"), [("sscd", 288), ("dinov2", 224)])
-def test_preprocessing_gives_one_normalized_nchw_image(bench: ModuleType, name: str, edge: int) -> None:
+def test_preprocessing_gives_one_normalized_nchw_image(name: str, edge: int) -> None:
     batch = bench.PREPROCESS[name](Image.new("RGB", (400, 300), (255, 0, 51)))
     assert batch.shape == (1, 3, edge, edge)
     assert batch.dtype == np.float32
@@ -358,7 +364,7 @@ def test_preprocessing_gives_one_normalized_nchw_image(bench: ModuleType, name: 
 
 
 @pytest.mark.parametrize("portrait", [False, True])
-def test_dinov2_resizes_the_short_edge_to_256_and_takes_the_center(bench: ModuleType, portrait: bool) -> None:
+def test_dinov2_resizes_the_short_edge_to_256_and_takes_the_center(portrait: bool) -> None:
     """A 1000x500 image becomes 512x256, so the crop starts at (144, 16) and the block lands inside it.
 
     The block spans x 400 to 500 and y 100 to 200.
@@ -379,7 +385,7 @@ def test_dinov2_resizes_the_short_edge_to_256_and_takes_the_center(bench: Module
 
 
 @pytest.mark.parametrize("portrait", [False, True])
-def test_sscd_resizes_the_whole_image_and_crops_nothing(bench: ModuleType, portrait: bool) -> None:
+def test_sscd_resizes_the_whole_image_and_crops_nothing(portrait: bool) -> None:
     image = Image.new("RGB", (576, 288), (255, 255, 255))
     image.paste((0, 0, 0), (0, 0, 40, 288))
     image.paste((0, 0, 0), (536, 0, 576, 288))
@@ -397,7 +403,7 @@ def stored(ids: Sequence[str]) -> dict[str, NDArray[np.float32]]:
     return {asset_id: np.ones(4, np.float32) for asset_id in ids}
 
 
-def test_each_asset_is_fetched_once_and_one_that_fails_on_its_own_is_skipped(bench: ModuleType) -> None:
+def test_each_asset_is_fetched_once_and_one_that_fails_on_its_own_is_skipped() -> None:
     ids = [asset(i) for i in range(5)]
     fetched: list[str] = []
     preview = jpeg(scene())
@@ -418,15 +424,15 @@ def test_each_asset_is_fetched_once_and_one_that_fails_on_its_own_is_skipped(ben
     assert reported == [1, 2, 3, 4, 5]
 
 
-def test_an_immich_failure_with_no_status_ends_the_run(bench: ModuleType) -> None:
+def test_an_immich_failure_with_no_status_ends_the_run() -> None:
     def fetch(_asset_id: str) -> bytes:
         raise ImmichError("Immich is unreachable: ConnectError")
 
-    with pytest.raises(bench.RunEndedError, match="Immich failed"):
+    with pytest.raises(RunEndedError, match="Immich failed"):
         bench.collect([asset(0)], stored, fetch, {})
 
 
-def test_ten_skips_in_a_row_end_the_run_but_a_success_resets_the_count(bench: ModuleType) -> None:
+def test_ten_skips_in_a_row_end_the_run_but_a_success_resets_the_count() -> None:
     ids = [asset(i) for i in range(19)]
     preview = jpeg(scene())
 
@@ -437,11 +443,11 @@ def test_ten_skips_in_a_row_end_the_run_but_a_success_resets_the_count(bench: Mo
 
     _, skipped = bench.collect(ids, stored, fetch, {})
     assert skipped == {"immich refused the preview": 18}
-    with pytest.raises(bench.RunEndedError, match="in a row"):
+    with pytest.raises(RunEndedError, match="in a row"):
         bench.collect([*ids, asset(19)], stored, fetch, {})
 
 
-def test_assets_left_out_of_the_read_neither_end_the_run_nor_reset_the_count(bench: ModuleType) -> None:
+def test_assets_left_out_of_the_read_neither_end_the_run_nor_reset_the_count() -> None:
     preview = jpeg(scene())
     left_out = [asset(i) for i in range(12)]
     good = [asset(100), asset(101)]
@@ -457,18 +463,18 @@ def test_assets_left_out_of_the_read_neither_end_the_run_nor_reset_the_count(ben
         raise ImmichError("gone", 404)
 
     refused = [asset(i) for i in range(200, 210)]
-    with pytest.raises(bench.RunEndedError, match="in a row"):
+    with pytest.raises(RunEndedError, match="in a row"):
         bench.collect([*refused[:5], left_out[0], *refused[5:]], read_all_but_left_out, refuse, {})
 
 
-def test_the_report_holds_no_count_id_or_path(bench: ModuleType) -> None:
+def test_the_report_holds_no_count_id_or_path() -> None:
     """Every CLIP score is above each floor, so no cutoff here rests on few controls."""
     sizes = {"identical": 41, "resized": 43, "graded": 47, "rotated": 53, "control": 137}
     rows: list[Any] = []
     for category, size in sizes.items():
         for _ in range(size):
             value = 0.2 if category == "control" else 0.9
-            rows.append(row(bench, len(rows), category, 0.99, value))
+            rows.append(row(len(rows), category, 0.99, value))
     text = bench.render(rows)
     for scored in rows:
         assert scored.pair.first not in text
@@ -486,17 +492,17 @@ def test_the_report_holds_no_count_id_or_path(bench: ModuleType) -> None:
     [(29, 100, True, False), (30, 99, False, True), (0, 100, False, False)],
 )
 def test_few_pairs_are_said_without_the_number(
-    bench: ModuleType, identical: int, controls: int, few_identical: bool, few_controls: bool
+    identical: int, controls: int, few_identical: bool, few_controls: bool
 ) -> None:
-    rows = [row(bench, i, "identical", 1, 1) for i in range(identical)]
-    rows += [row(bench, identical + i, "control", 0, 0) for i in range(controls)]
+    rows = [row(i, "identical", 1, 1) for i in range(identical)]
+    rows += [row(identical + i, "control", 0, 0) for i in range(controls)]
     text = bench.render(rows)
     assert ("The `identical` rates rest on few pairs." in text) is few_identical
     assert ("Every cutoff rests on few control pairs." in text) is few_controls
     assert "| resized | n/a | n/a | n/a |" in text
 
 
-def fake_library(bench: ModuleType, monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+def fake_library(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
     """Stand in for Immich and its database, holding assets 0 to 3, and return the record of the client's closing."""
     monkeypatch.setenv("IMMICH_URL", "http://immich.example")
     monkeypatch.setenv("IMMICH_API_KEY", "synthetic")
@@ -513,19 +519,19 @@ def fake_library(bench: ModuleType, monkeypatch: pytest.MonkeyPatch) -> list[boo
     client = SimpleNamespace(
         my_user=lambda: {"id": asset(100)}, asset_image=asset_image, close=lambda: closed.append(True)
     )
-    monkeypatch.setattr(bench, "ImmichClient", lambda _url, _key: client)
+    monkeypatch.setattr(bench, "ImmichClient", answering(client))
 
     def read(ids: Sequence[str]) -> EmbeddingChunk:
         return EmbeddingChunk(list(ids), np.stack([np.eye(8, dtype=np.float32)[uuid.UUID(i).int] for i in ids]))
 
-    monkeypatch.setattr(bench, "SmartSearchReads", lambda _url, _owner: SimpleNamespace(read=read))
+    monkeypatch.setattr(bench, "SmartSearchReads", answering(SimpleNamespace(read=read)))
     return closed
 
 
 def test_a_run_with_no_usable_control_exits_1_with_the_scores_and_no_report(
-    bench: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    fake_library(bench, monkeypatch)
+    fake_library(monkeypatch)
     pairs = tmp_path / "pairs.jsonl"
     pairs.write_text(
         f"{line(asset(0), asset(1), 'resized')}\n{line(asset(2), asset(4), 'control')}\n", encoding="utf-8"
@@ -542,9 +548,9 @@ def test_a_run_with_no_usable_control_exits_1_with_the_scores_and_no_report(
 
 
 def test_a_run_writes_rates_to_the_report_ids_to_the_scores_and_counts_to_stderr(
-    bench: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    closed = fake_library(bench, monkeypatch)
+    closed = fake_library(monkeypatch)
     pairs = tmp_path / "pairs.jsonl"
     pairs.write_text(
         "\n".join(
@@ -582,7 +588,7 @@ def test_help_lists_every_option_and_says_the_scores_file_holds_ids() -> None:
     assert "outside the repository" in " ".join(done.stdout.split())
 
 
-def test_the_engines_are_scored_in_a_second_pass_over_the_ordered_pair(bench: ModuleType) -> None:
+def test_the_engines_are_scored_in_a_second_pass_over_the_ordered_pair() -> None:
     first, second, gone = asset(0), asset(1), asset(2)
     preview = jpeg(scene())
     fetched: list[str] = []
@@ -604,8 +610,8 @@ def test_the_engines_are_scored_in_a_second_pass_over_the_ordered_pair(bench: Mo
     assert skipped == {"immich refused the preview": 1}
 
 
-def test_the_report_holds_a_row_for_each_engine(bench: ModuleType) -> None:
-    rows = [row(bench, 0, "control", 0.9, 0.1), row(bench, 1, "cropped", 0.9, 0.9)]
+def test_the_report_holds_a_row_for_each_engine() -> None:
+    rows = [row(0, "control", 0.9, 0.1), row(1, "cropped", 0.9, 0.9)]
     rows = [bench.PairScores(one.pair, {**one.scores, "alignment": one.scores["mean"]}, 0.0) for one in rows]
     text = bench.render(rows, engines=bench.ENGINE_METHODS)
     assert "| alignment | none | 0.1000 (few) | n/a | n/a | n/a | 100.0% |" in text

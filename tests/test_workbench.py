@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 
 import numpy as np
 import pytest
+from numpy.typing import NDArray
 from stub_immich import HeldSource, StepSource
 from support import KEY, URL, library_stub
 from synthetic import Corpus
@@ -68,7 +69,7 @@ def test_unconfigured_has_a_reason_and_refuses_calls() -> None:
 
 def test_every_read_refuses_before_ready() -> None:
     bench = Workbench(None)
-    calls = [
+    calls: list[Callable[[], object]] = [
         lambda: bench.search("x", 0.3),
         bench.refresh,
         lambda: bench.person("x"),
@@ -506,7 +507,12 @@ def test_assignment_reads_do_wait_for_the_lock(corpus: Corpus) -> None:
     bench = loaded(corpus)
     done = threading.Event()
     with bench._lock:  # pyright: ignore[reportPrivateUsage]
-        worker = threading.Thread(target=lambda: (bench.people(), done.set()))
+
+        def read() -> None:
+            bench.people()
+            done.set()
+
+        worker = threading.Thread(target=read)
         worker.start()
         assert not done.wait(0.3)
     worker.join(5)
@@ -600,7 +606,7 @@ def assert_store_matches_source(bench: Workbench, source: FixtureSource) -> None
     assert store.face_index == {face_id: row for row, face_id in enumerate(store.face_ids)}
     database = {face_id: row for row, face_id in enumerate(source.faces.face_ids)}
     for face_id, row in store.face_index.items():
-        raw = source.faces.embeddings[database[face_id]]
+        raw: NDArray[np.float32] = source.faces.embeddings[database[face_id]]
         assert np.allclose(store.embeddings[row], raw / np.linalg.norm(raw), atol=1e-6)
         person = listed.face_person[face_id]
         assert (store.people[int(store.face_person[row])].id if store.face_person[row] >= 0 else None) == person
