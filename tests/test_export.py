@@ -134,7 +134,8 @@ def test_an_empty_record_exports_the_named_people_and_their_faces(library: Libra
         "original_height": 3000,
         "edits": [],
     }
-    for empty in ("not_same", "confirmed", "dismissed_turns", "accepted_turns", "duplicates", "decisions"):
+    lists = ("not_same", "confirmed", "unassigned", "dismissed_turns", "accepted_turns", "duplicates", "decisions")
+    for empty in lists:
         assert document[empty] == []
 
 
@@ -360,7 +361,8 @@ def test_another_users_rows_are_not_exported(library: Library) -> None:
     document = library.export()
 
     assert people_ids(document) == set(library.named)
-    for empty in ("not_same", "confirmed", "dismissed_turns", "accepted_turns", "duplicates", "decisions"):
+    lists = ("not_same", "confirmed", "unassigned", "dismissed_turns", "accepted_turns", "duplicates", "decisions")
+    for empty in lists:
         assert document[empty] == []
 
 
@@ -495,6 +497,68 @@ def test_an_unassign_keeps_the_word_of_earlier_moves_only_where_the_face_stayed(
     found = by_id(library.export()["people"], "person_id")
 
     assert found[target]["assembled"] is assembled
+
+
+@pytest.mark.parametrize(
+    ("steps", "on_source", "listed"),
+    [
+        (["unassign"], False, True),
+        (["unassign"], True, False),
+        (["dry_run unassign"], False, False),
+        (["unassign", "undo"], False, False),
+        (["unassign", "dry_run undo"], False, True),
+        (["unassign", "move"], False, False),
+        (["unassign", "dry_run move"], False, True),
+        (["unassign", "move", "undo"], False, True),
+        (["move", "unassign"], False, True),
+        (["unassign", "merge"], False, False),
+        (["unassign", "merge", "undo_merge"], False, True),
+        (["unassign", "restore"], False, False),
+        (["unassign", "confirm"], False, False),
+        (["unassign", "unassign_other"], False, True),
+        ([], False, False),
+    ],
+)
+def test_a_returned_face_is_listed_while_that_is_the_last_answer_and_it_is_off_the_person(
+    library: Library, steps: list[str], on_source: bool, listed: bool
+) -> None:
+    source, other = library.unnamed[:2]
+    face = library.faces_of[source][0] if on_source else library.loose[0]
+    pair = state.pair_detail(source, "face", face)
+    state.add_dismissal(library.user, source, "face", face)
+    records: list[Decision] = []
+    for number, step in enumerate(steps, 1):
+        mode, _, action = step.rpartition(" ")
+        run: tuple[state.DecisionAction, dict[str, Any]] = "unassign", pair
+        if step == "restore":
+            state.clear_dismissal(library.user, source, "face", face)
+            continue
+        if step == "confirm":
+            state.add_confirmations(library.user, source, {face: {}})
+            continue
+        if action == "undo":
+            run = "undo_move", {"anchor_id": source, "move_id": number - 1}
+        elif action == "undo_merge":
+            run = "undo_merge", {"anchor_id": other, "merge_id": number - 1}
+        elif action == "merge":
+            run = "merge", state.pair_detail(other, "face", face)
+        elif action == "move":
+            run = "move", {**pair, "target_id": other}
+        elif step == "unassign_other":
+            state.add_dismissal(library.user, other, "face", face)
+            run = "unassign", state.pair_detail(other, "face", face)
+        name, detail = run
+        records.append(Decision("person", name, detail, mode=mode or "live", run_id=number))
+    with closing(state.open_state(library.user.config_dir)) as conn, conn:
+        state.record_decisions(conn, library.user.owner_id, records)
+
+    document = library.export()
+
+    also = [{"person_id": other, "face_id": face}] if "unassign_other" in steps else []
+    expected = [*([{"person_id": source, "face_id": face}] if listed else []), *also]
+    assert document["unassigned"] == sorted(expected, key=lambda each: each["person_id"])
+    if listed:
+        assert face in by_id(document["faces"], "face_id") and source in people_ids(document)
 
 
 @pytest.mark.parametrize(

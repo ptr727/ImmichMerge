@@ -103,6 +103,31 @@ def check_the_score(
             assert label not in labels, row
 
 
+def put_on_its_person(
+    tool_client: httpx.Client, tier2: Tier2, db: psycopg.Connection[Any], folder: Path, export: dict[str, Any]
+) -> str:
+    """Put the face the file has as returned on the person here it was returned from, and answer the face here.
+
+    Immich grouped the faces by itself here, so nothing else says that the face starts on that person.
+    """
+    ((person_id, file_face),) = [(each["person_id"], each["face_id"]) for each in export["unassigned"]]
+    body: dict[str, Any] = {"export": export, "matches": True}
+    body |= {
+        name: dict(csv.reader((folder / f"{name}.csv").read_text("utf-8").splitlines()))
+        for name in ("export_keys", "import_keys")
+    }
+    settled("the store being ready", lambda: call(tool_client, "GET", "/api/store")["state"] == "ready")
+    plan = call(tool_client, "POST", "/api/replay/plan", json=body)
+    (target,) = [each["target_id"] for each in plan["people"] if each["person_id"] == person_id]
+    (matched,) = [each["here"] for each in plan["matches"]["faces"] if each["face_id"] == file_face]
+    (face,) = matched
+    if face["person_id"] != target:
+        with httpx.Client(base_url=tier2.url, headers={"x-api-key": tier2.api_key}, timeout=60) as immich:
+            call(immich, "PUT", f"/api/faces/{target}", json={"id": face["face_id"]})
+    assert faces(db, tier2.owner_id)[face["face_id"]].person_id == target
+    return str(face["face_id"])
+
+
 def names(tier2: Tier2) -> set[str]:
     return {
         person.name
@@ -126,6 +151,7 @@ def test_the_script_brings_a_second_library_to_the_answers_of_the_first(
     missing = there[chosen["missing"]]
     report = tmp_path / "report.json"
     user = state.UserState(tmp_path / "config", tier2.owner_id)
+    returned = put_on_its_person(tool, tier2, db, folder, export)
     before = faces(db, tier2.owner_id)
     assert not names(tier2) and not edited(db)
 
@@ -196,11 +222,14 @@ def test_the_script_brings_a_second_library_to_the_answers_of_the_first(
 
     answered = {each for held in faces_of.values() for each in held}
     moved = {each for each in before if each not in answered and after[each].person_id != before[each].person_id}
-    assert not moved
+    assert moved == {returned} and after[returned].person_id is None
 
-    (not_same,) = export["not_same"]
-    ((anchor, kind, other),) = state.all_dismissals(user)
-    assert (kind, {anchor, other}) == ("person", {target[not_same["anchor_id"]], target[not_same["id"]]})
+    (not_same,) = [each for each in export["not_same"] if each["kind"] == "person"]
+    (unassigned,) = export["unassigned"]
+    stored = state.all_dismissals(user)
+    assert [each for each in stored if each[1] == "face"] == [(target[unassigned["person_id"]], "face", returned)]
+    ((anchor, _, other),) = [each for each in stored if each[1] == "person"]
+    assert {anchor, other} == {target[not_same["anchor_id"]], target[not_same["id"]]}
     (confirmed,) = export["confirmed"]
     assert state.all_confirmations(user) == [(target[confirmed["person_id"]], found[confirmed["face_id"]])]
     dismissed = tier2.assets[chosen["dismissed"]]

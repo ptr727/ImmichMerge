@@ -130,6 +130,10 @@ def export_json(user: UserState, workbench: Workbench, reads: SuspectReads) -> s
             {"anchor_id": anchor_id, "kind": kind, "id": candidate_id} for anchor_id, kind, candidate_id in dismissals
         ],
         "confirmed": [{"person_id": person_id, "face_id": face_id} for person_id, face_id in confirmations],
+        "unassigned": [
+            {"person_id": person_id, "face_id": face_id}
+            for person_id, face_id in _returned(decisions, view.faces, dismissals, confirmations)
+        ],
         "dismissed_turns": dismissed_turns,
         "accepted_turns": [
             {"asset_id": turn.asset_id, "turn": turn.turn, "edits_fingerprint": turn.edits_fingerprint}
@@ -170,35 +174,41 @@ def _rotation_mark(mark: RotationMark, opinions: dict[str, list[Opinion]]) -> di
     return {**asdict(mark), "judged": len(judged), "above_threshold": above}
 
 
+def _standing(decisions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The live merge, move, and unassign records in order, but those of a run that a later live undo names."""
+    live = [each for each in decisions if each["mode"] == "live"]
+    undone = {each["detail"]["merge_id"] for each in live if each["action"] == "undo_merge"}
+    undone |= {each["detail"]["move_id"] for each in live if each["action"] == "undo_move"}
+    return [each for each in live if each["action"] in ("merge", "move", "unassign") and each["run_id"] not in undone]
+
+
 def _assembled(decisions: list[dict[str, Any]], faces: list[ExportFace]) -> set[str]:
-    """The people the user put faces on: a live merge's target, and whoever holds a face a live move sent.
+    """The people the user put faces on: a standing merge's target, and whoever holds a face a standing move sent.
 
     A merge counts once its end is recorded and at least one item of it landed.
-    A run that a later live undo names counts for nothing.
     A face still on the person a move took it from never left, so it says nothing about that person.
-    A later live unassign of a face, not undone, drops what the moves before it said of that face.
+    A later standing unassign of a face drops what the moves before it said of that face.
     It keeps their word only where its end lists the face as not landed and the face is still on the person it was on.
     """
-    live = [each for each in decisions if each["mode"] == "live"]
-    undone_merges = {each["detail"]["merge_id"] for each in live if each["action"] == "undo_merge"}
-    undone_moves = {each["detail"]["move_id"] for each in live if each["action"] == "undo_move"}
     not_landed = {
         each["run_id"]: {(item["kind"], item["id"]) for item in each["detail"]["not_landed"]}
-        for each in live
-        if each["action"] == "ended" and each["detail"]["run_kind"] in (MERGE_KIND, FACE_MOVE_KIND)
+        for each in decisions
+        if each["mode"] == "live"
+        and each["action"] == "ended"
+        and each["detail"]["run_kind"] in (MERGE_KIND, FACE_MOVE_KIND)
     }
     holders = {face.id: face.person_id for face in faces}
     found: set[str] = set()
     sources: dict[str, set[str]] = {}
-    for record in live:
+    for record in _standing(decisions):
         detail = record["detail"]
-        if record["action"] == "merge" and record["run_id"] not in undone_merges:
+        if record["action"] == "merge":
             missed = not_landed.get(record["run_id"])
             if missed is not None and (detail["candidate_kind"], detail["candidate_id"]) not in missed:
                 found.add(detail["anchor_id"])
-        elif record["action"] == "move" and record["run_id"] not in undone_moves:
+        elif record["action"] == "move":
             sources.setdefault(detail["candidate_id"], set()).add(detail["anchor_id"])
-        elif record["action"] == "unassign" and record["run_id"] not in undone_moves:
+        else:
             face_id = detail["candidate_id"]
             stayed = ("face", face_id) in not_landed.get(record["run_id"], set())
             if not (stayed and holders.get(face_id) == detail["anchor_id"]):
@@ -209,6 +219,35 @@ def _assembled(decisions: list[dict[str, Any]], faces: list[ExportFace]) -> set[
         if face.person_id is not None and face.id in sources and sources[face.id] != {face.person_id}
     )
     return found
+
+
+def _returned(
+    decisions: list[dict[str, Any]],
+    faces: list[ExportFace],
+    dismissals: list[tuple[str, str, str]],
+    confirmations: list[tuple[str, str]],
+) -> list[tuple[str, str]]:
+    """Each person and a face the user returned to unassigned from it, where that is still the answer.
+
+    A later standing merge or move of the face is a newer answer, whether or not it landed.
+    So is a confirmation of the pair, and clearing the dismissal that the unassign stored takes the answer back.
+    A face that is on the person now is left out, as a replay puts it there.
+    """
+    taken_from: dict[str, set[str]] = {}
+    for record in _standing(decisions):
+        detail = record["detail"]
+        if record["action"] == "unassign":
+            taken_from.setdefault(detail["candidate_id"], set()).add(detail["anchor_id"])
+        elif detail["candidate_kind"] == "face":
+            taken_from.pop(detail["candidate_id"], None)
+    holders = {face.id: face.person_id for face in faces}
+    stored = {(anchor_id, face_id) for anchor_id, kind, face_id in dismissals if kind == "face"} - set(confirmations)
+    return sorted(
+        (person_id, face_id)
+        for face_id, people in taken_from.items()
+        for person_id in people
+        if (person_id, face_id) in stored and holders.get(face_id) != person_id
+    )
 
 
 def _face_json(face: ExportFace) -> dict[str, Any]:

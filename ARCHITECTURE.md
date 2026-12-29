@@ -661,6 +661,7 @@ It holds the names of people beside where their faces are, so it is private.
 | `faces` | `{face_id, asset_id, person_id, box, image_width, image_height, box_edited}` for every face of those people, and for each face that `not_same`, `confirmed`, or a `person` record names. `person_id` is null for a loose face |
 | `not_same` | `{anchor_id, kind, id}` for every stored dismissal, those a face move stored included |
 | `confirmed` | `{person_id, face_id}` for every stored confirmation |
+| `unassigned` | `{person_id, face_id}` for every face you returned to unassigned from that person, where that still stands |
 | `dismissed_turns` | `{asset_id, answer, proposed_turn, edits_fingerprint}` for every dismissed suspect. The last three come from the photo's last `dismiss` record, and each is null where that record lacks it |
 | `accepted_turns` | `{asset_id, turn, edits_fingerprint}` for every accepted turn not yet applied |
 | `duplicates` | `{first, second, answer}` for every answered pair |
@@ -699,6 +700,16 @@ A live `unassign` of a face, unless an undo of it started, drops what earlier `m
 Whoever holds the face then got it from Immich's recognition or by hand, and a later `move` counts again.
 The earlier records keep their word only where the unassign's `ended` record lists the face in `not_landed`.
 The face must also still be on the person the unassign names as `anchor_id`, so one left on a holding person counts for none.
+
+`unassigned` is read from the live `unassign` records, since a face on nobody was in most cases never on anyone.
+A record stands unless an undo of its run started.
+A later live `merge` or `move` of the face that no undo names is a newer answer, whether or not it landed.
+The dismissal that the unassign stored must still be there, and the pair must not be confirmed since.
+A face that is on the person now is left out, one that the unassign did not land included.
+Recognition may have put it there or you by hand, and the file cannot tell, so a replay puts it on that person.
+A face that recognition put on another person is listed, since it is still off the one you took it from.
+An entry names the person by its id at the time, so one merged away since has no row in `people`.
+
 An answer or a `person` record can name a face on a person nothing else names.
 That person is listed too, with all its faces.
 So every `person_id` in `faces` is in `people`.
@@ -759,7 +770,8 @@ The file cannot tell these apart, so that count need not reach 0.
 It reads only, and writes nothing to Immich or to `state.db`.
 The body is `{export, export_keys?, import_keys?, matches?}`, with `export` the document of `GET /api/export`.
 `export.format` must be 1, and `decisions` is not read and may be left out.
-The export is the tool's own document, so it is checked for its format and no further.
+The export is the tool's own document, so it is checked for its format and no further, but for its `unassigned` list.
+An export made before that list existed is refused with 422, since it cannot say which faces were returned.
 No id of the file is looked up in this library.
 
 The caller sends the requests in order, to the existing routes, and waits for each run that a request with `run` true starts.
@@ -781,7 +793,8 @@ A script sends `ImmichMerge-Client: replay` with them.
 `waiting` counts the faces and answers put off to a later plan.
 `people` holds each answered person of the file, with the person here chosen for it.
 `faces` counts its faces in the file and `matched` those found here.
-`extra` counts the faces of the chosen person that are not among them, which stay where they are.
+`extra` counts the faces of the chosen person that are not among them.
+They stay where they are, but for those the file lists in `unassigned`.
 `matches` is null unless the body holds `matches: true`, and then names what of the file was found here as what.
 Its `photos` holds `{file, here}` for each matched group, the ids of the file's photos and of the photos here.
 Its `faces` holds `{face_id, here}` for each matched face of the file.
@@ -837,8 +850,18 @@ The largest of those parts then waits for the next plan.
 An answer whose faces are all on people that other answers took moves them to a new person with its name.
 One plan moves at most 500 faces off one of those people to the new person, and the rest wait.
 
+**Returned faces.** A face of the file's `unassigned` is taken off the person here that stands for the one it names ([#571][issue-571]).
+The request is `POST /api/face-moves` with `unassign` true, for at most 500 faces, and more take several requests.
+It waits while the person of the file or the one here needs another request, or another request is to move the face.
+Nothing is asked of a face that is on nobody here, or on a person that does not stand for that one.
+A person here stands for one only by a face that the file has on it, so the request never leaves it with no face.
+Where one here stands for two of the file, only one of them asks in each plan.
+The request stores a dismissal of the face for the person here, as any live unassign does.
+A face with such a dismissal is listed and never asked for, so recognition putting it back starts no second round.
+
 **Answers.** A pair marked not the same, and a confirmed face, are asked once the people they name need no request.
-A person that is not an answer stands for each person here whose faces are all among its own.
+A person that is not an answer stands for each person here that holds one of its faces and is no answer's target.
+Every other face there must also be its own, or one the file's `unassigned` says was returned from it.
 A face candidate stands for the face here while it is loose.
 Nothing is asked where the answer is already stored here, either way round for a pair of people.
 
@@ -863,6 +886,9 @@ Nothing is asked where the answer is already stored here, either way round for a
 | `person` | `no_matched_face` | None of its faces was found here |
 | `person` | `all_loose` | Every face found for it is loose, so there is no person to build on |
 | `not_same`, `confirmed` | `no_target` | No person or face here can carry the answer |
+| `unassigned` | `no_target` | No face here is it, or it is on a person here and none stands for the one it was returned from |
+| `unassigned` | `dismissed_here` | It is on the person here again, or still, and is dismissed for that person here |
+| `unassigned` | `conflicting_answers` | The file has the face on that person in another copy of the photo |
 | `not_same` | `same_person` | Both sides are one person here |
 | `duplicate` | `not_supported` | Duplicate answers are not replayed |
 
@@ -870,8 +896,12 @@ The plan has limits.
 
 - A turn is the only edit it can ask for, and a crop or a mirror is listed.
 - A face that Immich has not detected here cannot be matched.
-- Faces that a target holds beyond the file's stay on it.
-- The plan does not ask for a face to be taken off a person because the file has it on none.
+- Faces that a target holds beyond the file's stay on it, but for those the file lists in `unassigned`.
+- A face the file has on nobody is not taken off a person here unless `unassigned` lists it.
+- A run that stopped or failed before it sent a returned face has dismissed it already.
+  So a later plan lists that face as `dismissed_here`, and it has to be taken off by hand.
+- The person a returned face was taken from is known by its id then.
+  Where it was merged into another one since, the face is listed as `no_target`.
 - A person that is not an answer keeps its faces wherever they are.
 
 It answers 503 until the face store is ready, and 502 where a read of Immich's database fails.
@@ -1642,7 +1672,7 @@ That of an undo holds `move_id`, `unassign`, `person_id`, `target_id`, `totals`,
 - A face returned to unassigned is hidden from the candidates of the person it left, where Restore shows it.
   Recognition can still put it back on that person.
   The export carries the dismissal, and a replay asks for it where the face is loose in the other library.
-  A replay does not take the face off the person there ([#571][issue-571]).
+  Where the face is on that person there, a replay takes it off (Replay, Returned faces).
 - A newer merge onto the move's target can land nothing and still keep its claim on a face it lists.
   That happens where its write got a 5xx answer or a transport error, and also where it was cut off before its write.
   It keeps the claim also after an undo of that merge that wrote nothing, whether that undo ended `completed` or `partial`.
@@ -3114,12 +3144,14 @@ It is torn down after the run.
   It takes each version's run at minimum recognized faces 1, and is left out where `--min-faces` leaves that setting out.
   After that run's suite, `test_tier2_replay_answers.py` takes back every edit, name, and hiding.
   Through the tool it then names one person per identity and puts that identity's faces on it.
-  It turns two photos, dismisses one turn, marks two people not the same, and confirms one face, and saves the export.
+  It turns two photos, dismisses one turn, marks two people not the same, and confirms one face.
+  It returns one face of a named person to unassigned, and saves the export.
   It also chooses three files to rewrite, one of them a turned photo, and one to leave out.
   The driver then starts one more project at minimum recognized faces 1, after the first is removed.
   It holds those three files with a comment tag added, which changes the SHA-1 and no pixel, and lacks the one left out.
   Nobody is named or split there, and the driver writes both key tables with each image's SHA-256 as its key.
-  `test_tier2_replay.py` runs `scripts/replay.py` there, as a dry run without tables and then with `--live` and both.
+  There `test_tier2_replay.py` first puts the returned face on its person's target, where recognition did not.
+  It runs `scripts/replay.py`, as a dry run without tables and then with `--live` and both.
   It checks the result in Immich's database and API and in the tool's `state.db`, and that a second start sends nothing.
   Before the dry run, that file runs `scripts/replay_score.py` in its graded mode, at the cap of 1.
   It checks that the run changes nothing, that the counts add up, and that each turn of the file is `missed`.

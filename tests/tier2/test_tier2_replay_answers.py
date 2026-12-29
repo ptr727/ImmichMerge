@@ -108,8 +108,10 @@ def test_answers_are_given_through_the_tool_and_exported(
         for label in target
     }
     order = sorted((label for label in target if photos[label]), key=lambda label: (-len(photos[label]), label))
-    assert len(order) >= 5 and len(photos[order[0]]) >= 2, photos
+    assert len(order) >= 5 and len(photos[order[0]]) >= 4, photos
     first, second, third, fourth, fifth = order[:5]
+    (returned,) = [each for each in mine[first] if key_of[library[each].asset_id] == photos[first][1]]
+    mine[first].discard(returned)
     turned = {photos[first][0]: 90, photos[second][0]: 180}
     dismissed = photos[third][0]
     confirmed = photos[fourth][0]
@@ -118,6 +120,7 @@ def test_answers_are_given_through_the_tool_and_exported(
         "dismissed": dismissed,
         "rewritten": [photos[first][0], confirmed, photos[fifth][0]],
         "missing": photos[first][-1],
+        "returned": photos[first][1],
         "assets": tier2.assets,
         "names": {tier2.identities[label]["name"]: label for label in target},
         "faces": {label: sorted(mine[label]) for label in target},
@@ -139,18 +142,16 @@ def test_answers_are_given_through_the_tool_and_exported(
     call(tool, "POST", "/api/dismissals", json=pair)
     (face_id,) = [each for each in mine[fourth] if key_of[library[each].asset_id] == confirmed]
     call(tool, "POST", "/api/confirmations", json={"person_id": target[fourth], "face_ids": [face_id]})
+    done(tool, "/api/face-moves", {"person_id": target[first], "face_ids": [returned], "unassign": True})
 
     response = tool.get("/api/export")
     assert response.is_success, response.text
     export = response.json()
     named = {each["person_id"] for each in export["people"] if each["name"]}
     assert named == set(target.values())
-    assert [len(export[each]) for each in ("not_same", "confirmed", "dismissed_turns", "accepted_turns")] == [
-        1,
-        1,
-        1,
-        0,
-    ]
+    counts = {"not_same": 2, "confirmed": 1, "dismissed_turns": 1, "accepted_turns": 0}
+    assert {each: len(export[each]) for each in counts} == counts
+    assert export["unassigned"] == [{"person_id": target[first], "face_id": returned}]
     exported = {each["asset_id"] for each in export["photos"]}
     assert exported >= {tier2.assets[key] for key in [*chosen["rewritten"], chosen["missing"]]}
     (folder / "answers.json").write_text(json.dumps(chosen), encoding="utf-8")

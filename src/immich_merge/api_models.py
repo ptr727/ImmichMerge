@@ -18,7 +18,7 @@ from immich_merge.orientation import Source, Status
 from immich_merge.replay import Reason, Step, UnmatchedKind
 from immich_merge.workbench import State
 
-API_VERSION = 16
+API_VERSION = 17
 """The version of the supported API, raised by one whenever `openapi.json` changes in anything but its wording."""
 
 type Kind = Literal["person", "face"]
@@ -1090,6 +1090,13 @@ class ExportConfirmed(TypedDict):
     face_id: str
 
 
+class ExportUnassigned(TypedDict):
+    """A face the user returned to unassigned, and the person it was on."""
+
+    person_id: str
+    face_id: str
+
+
 class ExportDismissedTurn(TypedDict):
     """A photo dismissed from the Orientation tab's queue, from its last dismissal's record.
 
@@ -1152,6 +1159,7 @@ class Export(TypedDict):
     faces: list[ExportFace]
     not_same: list[StoredDismissal]
     confirmed: list[ExportConfirmed]
+    unassigned: list[ExportUnassigned]
     dismissed_turns: list[ExportDismissedTurn]
     accepted_turns: list[ExportAcceptedTurn]
     duplicates: list[ExportDuplicate]
