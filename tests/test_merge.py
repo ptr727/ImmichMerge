@@ -5,12 +5,13 @@ import json
 import sqlite3
 import threading
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import closing
 from pathlib import Path
 from typing import Any
 
 import httpx
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from stub_immich import KeyRecord, StubAsset, StubImmich
@@ -21,7 +22,7 @@ from immich_merge import state
 from immich_merge.api import Dependencies, create_app
 from immich_merge.candidates import CLOSE_MARGIN, Candidate
 from immich_merge.config import SettingsStore
-from immich_merge.immich_client import ImmichClient, ImmichError
+from immich_merge.immich_client import BulkIdResult, ImmichClient, ImmichError
 from immich_merge.immich_schema import DatabaseStatus
 from immich_merge.merge import (
     MERGE,
@@ -33,8 +34,8 @@ from immich_merge.merge import (
     RunKind,
     RunManager,
     RunRefused,
-    _initial_results,
-    _unmerged,
+    _initial_results,  # pyright: ignore[reportPrivateUsage]
+    _unmerged,  # pyright: ignore[reportPrivateUsage]
 )
 from immich_merge.state import (
     UserState,
@@ -45,7 +46,7 @@ from immich_merge.state import (
     save_merge_results,
     start_merge,
 )
-from immich_merge.workbench import MergeFace, MergePerson, Workbench
+from immich_merge.workbench import MergeFace, MergePerson, MergeView, Workbench
 
 Doc = dict[str, Any]
 
@@ -78,7 +79,7 @@ class Live:
         face_person = corpus.assignments.face_person
         self.loose = [face for face in corpus.faces.face_ids if face_person.get(face) is None]
 
-    def start(self, people: list[str] | None = None, faces: list[str] | None = None) -> httpx.Response:
+    def start(self, people: list[str] | None = None, faces: list[str] | None = None) -> httpx2.Response:
         body = {"anchor_id": self.anchor, "person_ids": people or [], "face_ids": faces or []}
         return self.client.post("/api/merge", json=body)
 
@@ -203,19 +204,21 @@ def vanish(live: Live) -> None:
         del live.stub.library.people[live.anchor]
 
 
-def test_the_anchor_vanishing_between_chunks_sends_nothing_more(tmp_path: Path, corpus: Corpus) -> None:
+def test_the_anchor_vanishing_between_chunks_sends_nothing_more(
+    tmp_path: Path, corpus: Corpus, monkeypatch: pytest.MonkeyPatch
+) -> None:
     live = Live(tmp_path, corpus, chunk=2)
     real = live.workbench.merge_view
     reads: list[int] = []
 
-    def watching(people: list[str], faces: list[str], every_face_of: Sequence[str] = ()):  # type: ignore[no-untyped-def]
+    def watching(people: list[str], faces: list[str], every_face_of: Sequence[str] = ()) -> MergeView:
         # The reads are: the request, before chunk 1, after chunk 1, and before chunk 2.
         reads.append(1)
         if len(reads) == 4:
             vanish(live)
         return real(people, faces, every_face_of=every_face_of)
 
-    live.workbench.merge_view = watching  # type: ignore[method-assign]
+    monkeypatch.setattr(live.workbench, "merge_view", watching)
     document = live.run(live.sources[:6])
     assert len(live.stub.merge_calls) == 1
     assert document["outcome"] == "failed"
@@ -273,7 +276,7 @@ def test_a_loose_face_failure_stops_the_run(live: Live) -> None:
     assert live.face_owners(faces[2:]) == {None}
 
 
-def test_loose_faces_verify_in_groups_of_fifty(tmp_path: Path, corpus: Corpus) -> None:
+def test_loose_faces_verify_in_groups_of_fifty(tmp_path: Path, corpus: Corpus, monkeypatch: pytest.MonkeyPatch) -> None:
     stub = library_stub(corpus)
     loose = loosen(stub, corpus, 60)
     client, workbench = make_app(tmp_path, stub)
@@ -282,11 +285,11 @@ def test_loose_faces_verify_in_groups_of_fifty(tmp_path: Path, corpus: Corpus) -
     reads: list[int] = []
     real = workbench.merge_view
 
-    def counting(people: list[str], faces: list[str], every_face_of: Sequence[str] = ()):  # type: ignore[no-untyped-def]
+    def counting(people: list[str], faces: list[str], every_face_of: Sequence[str] = ()) -> MergeView:
         reads.append(len(faces))
         return real(people, faces, every_face_of=every_face_of)
 
-    workbench.merge_view = counting  # type: ignore[method-assign]
+    monkeypatch.setattr(workbench, "merge_view", counting)
     response = client.post("/api/merge", json={"anchor_id": anchor, "face_ids": loose})
     document = wait_done(client, response.json()["run_id"])
     assert document["outcome"] == "completed"
@@ -318,17 +321,19 @@ def test_a_face_mismatch_after_a_group_stops_the_run(live: Live) -> None:
     assert all("verification failed" in item["error"] for item in document["failed"])
 
 
-def test_a_face_gone_after_its_call_is_failed_and_the_run_continues(live: Live) -> None:
+def test_a_face_gone_after_its_call_is_failed_and_the_run_continues(
+    live: Live, monkeypatch: pytest.MonkeyPatch
+) -> None:
     faces = live.loose[:3]
     real = live.workbench.merge_view
 
-    def without_second(people: list[str], wanted: list[str], every_face_of: Sequence[str] = ()):  # type: ignore[no-untyped-def]
+    def without_second(people: list[str], wanted: list[str], every_face_of: Sequence[str] = ()) -> MergeView:
         view = real(people, wanted, every_face_of=every_face_of)
         if live.writes():
             view = dataclasses.replace(view, faces={k: v for k, v in view.faces.items() if k != faces[1]})
         return view
 
-    live.workbench.merge_view = without_second  # type: ignore[method-assign]
+    monkeypatch.setattr(live.workbench, "merge_view", without_second)
     document = live.run(faces=faces)
     assert document["outcome"] == "partial"
     assert ids_of(document["merged"]) == [faces[0], faces[2]]
@@ -652,7 +657,7 @@ def test_a_finished_run_serves_each_persons_name_and_feature_face_from_the_journ
 ) -> None:
     config = tmp_path / "cfg"
     named, unnamed, faceless = "n" * 8, "u" * 8, "f" * 8
-    payload = {
+    payload: dict[str, Any] = {
         "people": [
             {"id": named, "name": "Ada Example", "feature_face_id": "face-1", "face_ids": []},
             {"id": unnamed, "name": "", "feature_face_id": "face-2", "face_ids": []},
@@ -713,7 +718,7 @@ def test_requests_are_validated(live: Live) -> None:
     people = live.sources[:3]
     upper = people[0].upper()
 
-    def post(body: dict[str, object]) -> httpx.Response:
+    def post(body: dict[str, object]) -> httpx2.Response:
         return live.client.post("/api/merge", json=body)
 
     assert post({"anchor_id": live.anchor}).status_code == 422
@@ -769,10 +774,15 @@ def test_merge_view_reports_what_exists_as_of_a_re_read(live: Live) -> None:
     assert after.assignment_generation > view.assignment_generation
 
 
+def answer_of(call: Callable[..., object], *args: object) -> object:
+    """What a call answers, for one declared to answer nothing."""
+    return call(*args)
+
+
 def test_executors() -> None:
     dry = DryRunExecutor()
     assert [(r.id, r.success) for r in dry.merge_people(["a", "b"])] == [("a", True), ("b", True)]
-    assert dry.reassign_face("a", "b") is None
+    assert answer_of(dry.reassign_face, "a", "b") is None
     dry.close()
 
 
@@ -791,18 +801,20 @@ def test_the_client_sends_both_writes_as_the_executor(corpus: Corpus) -> None:
     executor.close()
 
 
-def test_an_unexpected_failure_ends_the_run_with_the_chunk_unverified(tmp_path: Path, corpus: Corpus) -> None:
+def test_an_unexpected_failure_ends_the_run_with_the_chunk_unverified(
+    tmp_path: Path, corpus: Corpus, monkeypatch: pytest.MonkeyPatch
+) -> None:
     live = Live(tmp_path, corpus, chunk=2)
     real = live.workbench.merge_view
     reads: list[int] = []
 
-    def breaking(people: list[str], faces: list[str], every_face_of: Sequence[str] = ()):  # type: ignore[no-untyped-def]
+    def breaking(people: list[str], faces: list[str], every_face_of: Sequence[str] = ()) -> MergeView:
         reads.append(1)
         if len(reads) == 3:
             raise RuntimeError("the database went away")
         return real(people, faces, every_face_of=every_face_of)
 
-    live.workbench.merge_view = breaking  # type: ignore[method-assign]
+    monkeypatch.setattr(live.workbench, "merge_view", breaking)
     document = live.run(live.sources[:4])
     assert document["outcome"] == "failed"
     assert "RuntimeError: the database went away" in document["error"]
@@ -811,18 +823,18 @@ def test_an_unexpected_failure_ends_the_run_with_the_chunk_unverified(tmp_path: 
     assert ids_of(document["not_attempted"]) == live.sources[2:4]
 
 
-def test_the_anchor_vanishing_during_a_face_group_fails_the_group(live: Live) -> None:
+def test_the_anchor_vanishing_during_a_face_group_fails_the_group(live: Live, monkeypatch: pytest.MonkeyPatch) -> None:
     real = live.workbench.merge_view
     reads: list[int] = []
 
-    def watching(people: list[str], faces: list[str], every_face_of: Sequence[str] = ()):  # type: ignore[no-untyped-def]
+    def watching(people: list[str], faces: list[str], every_face_of: Sequence[str] = ()) -> MergeView:
         # The reads are: the request, before the group, and after the group.
         reads.append(1)
         if len(reads) == 3:
             vanish(live)
         return real(people, faces, every_face_of=every_face_of)
 
-    live.workbench.merge_view = watching  # type: ignore[method-assign]
+    monkeypatch.setattr(live.workbench, "merge_view", watching)
     faces = live.loose[:3]
     document = live.run(faces=faces)
     assert document["outcome"] == "failed"
@@ -850,7 +862,12 @@ def test_a_journal_write_failure_at_the_start_releases_the_executor(
     client, _ = make_app(live.tmp_path / "again", live.stub, created=created)
     client.put("/api/settings", json={"dry_run": False})
     real_close = ImmichClient.close
-    monkeypatch.setattr(ImmichClient, "close", lambda self: (closed.append(True), real_close(self))[1])
+
+    def counting_close(self: ImmichClient) -> None:
+        closed.append(True)
+        real_close(self)
+
+    monkeypatch.setattr(ImmichClient, "close", counting_close)
     with pytest.raises(sqlite3.OperationalError):
         client.post("/api/merge", json={"anchor_id": live.anchor, "person_ids": live.sources[:2]})
     # One client read the permissions, one read the version, and one was built for the executor, and all were closed.
@@ -860,7 +877,11 @@ def test_a_journal_write_failure_at_the_start_releases_the_executor(
 def drop_last_answer(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make the client's merge answer omit the last id, as a malformed answer would."""
     real = ImmichClient.merge_people
-    monkeypatch.setattr(ImmichClient, "merge_people", lambda self, ids: real(self, ids)[:-1])
+
+    def without_last(self: ImmichClient, ids: list[str]) -> list[BulkIdResult]:
+        return real(self, ids)[:-1]
+
+    monkeypatch.setattr(ImmichClient, "merge_people", without_last)
 
 
 def test_an_id_missing_from_immichs_answer_is_failed(
@@ -1014,19 +1035,20 @@ def test_a_face_call_answered_5xx_without_applying_is_failed_by_the_re_read(
     assert "HTTP 500" in document["error"]
 
 
-def test_a_face_assigned_after_the_request_is_skipped_not_moved(live: Live) -> None:
+def test_a_face_assigned_after_the_request_is_skipped_not_moved(live: Live, monkeypatch: pytest.MonkeyPatch) -> None:
     assert live.stub.library is not None
     faces = live.loose[:3]
     real = live.workbench.merge_view
     reads: list[int] = []
 
-    def watching(people: list[str], wanted: list[str], every_face_of: Sequence[str] = ()):  # type: ignore[no-untyped-def]
+    def watching(people: list[str], wanted: list[str], every_face_of: Sequence[str] = ()) -> MergeView:
         reads.append(1)
         if len(reads) == 2:
-            live.stub.library.face_person[faces[1]] = live.sources[5]  # type: ignore[union-attr]
+            assert live.stub.library is not None
+            live.stub.library.face_person[faces[1]] = live.sources[5]
         return real(people, wanted, every_face_of=every_face_of)
 
-    live.workbench.merge_view = watching  # type: ignore[method-assign]
+    monkeypatch.setattr(live.workbench, "merge_view", watching)
     document = live.run(faces=faces)
     assert document["outcome"] == "partial"
     assert ids_of(document["merged"]) == [faces[0], faces[2]]
@@ -1035,19 +1057,19 @@ def test_a_face_assigned_after_the_request_is_skipped_not_moved(live: Live) -> N
     assert live.face_owners([faces[1]]) == {live.sources[5]}
 
 
-def test_a_face_gone_before_its_group_is_not_attempted(live: Live) -> None:
+def test_a_face_gone_before_its_group_is_not_attempted(live: Live, monkeypatch: pytest.MonkeyPatch) -> None:
     faces = live.loose[:3]
     real = live.workbench.merge_view
     reads: list[int] = []
 
-    def watching(people: list[str], wanted: list[str], every_face_of: Sequence[str] = ()):  # type: ignore[no-untyped-def]
+    def watching(people: list[str], wanted: list[str], every_face_of: Sequence[str] = ()) -> MergeView:
         reads.append(1)
         view = real(people, wanted, every_face_of=every_face_of)
         if len(reads) == 2:
             view = dataclasses.replace(view, faces={k: v for k, v in view.faces.items() if k != faces[1]})
         return view
 
-    live.workbench.merge_view = watching  # type: ignore[method-assign]
+    monkeypatch.setattr(live.workbench, "merge_view", watching)
     document = live.run(faces=faces)
     assert document["outcome"] == "partial"
     assert ids_of(document["merged"]) == [faces[0], faces[2]]
@@ -1102,7 +1124,7 @@ def test_a_snapshot_is_done_only_with_an_outcome(live: Live, tmp_path: Path) -> 
         workbench=live.workbench,
         user=user_state(tmp_path),
     )
-    run._finished.set()
+    run._finished.set()  # pyright: ignore[reportPrivateUsage]
     document = run.snapshot()
     assert (document["state"], document["outcome"]) == ("running", None)
 
@@ -1311,7 +1333,7 @@ def test_a_run_of_another_owner_is_unknown_to_the_run_reads(tmp_path: Path, corp
 
 def test_the_startup_sweep_closes_open_rows_of_every_kind(tmp_path: Path, corpus: Corpus) -> None:
     config = tmp_path / "cfg"
-    person = {"id": "p1", "name": "", "feature_face_id": None, "face_ids": []}
+    person: dict[str, Any] = {"id": "p1", "name": "", "feature_face_id": None, "face_ids": []}
     merge_id, _ = start_merge(user_state(config), "a" * 8, {"people": [person]}, "live", {})
     probe_id, _ = start_merge(user_state(config), None, {}, "live", {"error": None}, kind="probe")
     unknown_id, _ = start_merge(user_state(config), None, {}, "live", {"done": 1}, kind="unknown")
@@ -1481,7 +1503,7 @@ class Recorder:
         self.person = next(each for each in found if each.kind == "person")
         self.face = next(each for each in found if each.kind == "face")
 
-    def post(self, people: list[str], faces: list[str], **extra: object) -> httpx.Response:
+    def post(self, people: list[str], faces: list[str], **extra: object) -> httpx2.Response:
         """The request the page sends."""
         body = {"anchor_id": self.anchor, "person_ids": people, "face_ids": faces, **extra}
         return self.client.post("/api/merge", json=body, headers=PAGE)

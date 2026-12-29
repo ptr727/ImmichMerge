@@ -6,8 +6,8 @@ from typing import Any
 
 import psycopg
 import pytest
-from conftest import Tier2
 from PIL import Image, ImageOps
+from tier2_support import Tier2
 
 from immich_merge.immich_client import SMART_SEARCH_MAX, ImmichClient, ImmichError, has_permission
 from immich_merge.orientation_schedule import watermark_text

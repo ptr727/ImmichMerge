@@ -1,6 +1,5 @@
 """The duplicate search, its candidates, its queue and answers, and the `/api/duplicates` routes."""
 
-import importlib
 import json
 import sqlite3
 import threading
@@ -9,6 +8,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any, Literal
 
+import duplicate_bench as bench
 import numpy as np
 import pytest
 import stub_server
@@ -317,7 +317,9 @@ def test_a_newer_engine_drops_the_old_pairs_and_judges_them_again(tmp_path: Path
 
 
 def stored_pair(n: int, outcomes: tuple[str, str]) -> DuplicatePair:
-    verdicts = {name: {"outcome": outcome, "measures": {}} for name, outcome in zip("ab", outcomes, strict=True)}
+    verdicts: dict[str, dict[str, Any]] = {
+        name: {"outcome": outcome, "measures": {}} for name, outcome in zip("ab", outcomes, strict=True)
+    }
     return DuplicatePair(*key(2 * n, 2 * n + 1), "clip", 0.9, (4, 3), (4, 3), json.dumps(verdicts), "key")
 
 
@@ -378,8 +380,6 @@ def test_the_export_holds_each_answer_but_a_skip_and_the_benchmark_reads_it(
     assert document["exportable"] == 2
     path = tmp_path / "pairs.jsonl"
     path.write_text(library.search.export(), encoding="utf-8")
-    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
-    bench = importlib.import_module("duplicate_bench")
     assert [(pair.first, pair.second, pair.category) for pair in bench.load_pairs(path)] == [
         (*key(1, 2), "unaligned"),
         (*key(5, 6), "control"),
@@ -538,7 +538,8 @@ def stub_with_a_copy() -> tuple[StubImmich, FakeReads]:
 def find_and_wait(client: TestClient) -> dict[str, Any]:
     assert client.post("/api/duplicates/find", json={}).status_code == 202
     wait_for(lambda: client.get("/api/duplicates").json()["state"] != "running", 60, "the search ending")
-    return client.get("/api/duplicates").json()
+    found: dict[str, Any] = client.get("/api/duplicates").json()
+    return found
 
 
 def test_the_routes_queue_a_pair_without_saying_what_the_engines_said(tmp_path: Path) -> None:

@@ -28,6 +28,7 @@ from numpy.typing import NDArray
 from tier2_corpus import replace_file
 
 from immich_merge import interrupt
+from immich_merge.background_scan import ScanEndedError
 from immich_merge.clip_detector import (
     TurnClassifier,
     choose_turn,
@@ -44,7 +45,6 @@ from immich_merge.clip_scan import (
     TRAINING_MINIMUM,
     TRAINING_SAMPLE,
     AssetSkippedError,
-    ScanEndedError,
     disabled_setting,
     encode_asset,
 )

@@ -142,7 +142,8 @@ class Harness:
 
 
 def only(document: dict[str, Any]) -> dict[str, Any]:
-    (item,) = document["items"]
+    items: list[dict[str, Any]] = document["items"]
+    (item,) = items
     return item
 
 
@@ -929,7 +930,7 @@ def test_each_answer_is_recorded_once_with_the_photo_and_what_was_proposed(tmp_p
         "original_width": 300,
         "original_height": 400,
     }
-    shown = {
+    shown: dict[str, Any] = {
         "edits": [],
         "edits_fingerprint": edits_fingerprint([]),
         "proposed": {
@@ -995,7 +996,11 @@ def test_a_refused_accept_or_an_unreadable_database_records_nothing(tmp_path: Pa
     with pytest.raises(SuspectError):
         harness.queue.accept(A, 90, "stale")
     stub.reads_fail = "the database is down"
-    for decide in (lambda: harness.queue.accept(A, 90, edits_fingerprint([])), lambda: harness.queue.dismiss([A])):
+    decisions: tuple[Callable[[], object], ...] = (
+        lambda: harness.queue.accept(A, 90, edits_fingerprint([])),
+        lambda: harness.queue.dismiss([A]),
+    )
+    for decide in decisions:
         with pytest.raises(ReadFailedError):
             decide()
     assert records(harness) == []

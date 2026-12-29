@@ -12,7 +12,7 @@ from fake_reads import FakeReads
 from fastapi.testclient import TestClient
 from numpy.typing import NDArray
 from stub_immich import KeyRecord, StubAsset, StubImmich
-from support import KEY, make_env, wait_for
+from support import KEY, answering, make_env, wait_for
 from test_clip_scan import asset_id, embedding_of, photo, png
 
 from immich_merge import clip_scan, user_context
@@ -205,7 +205,7 @@ def test_the_machine_learning_url_override_reaches_the_connector(
         return "http://chosen.example.invalid:3003"
 
     monkeypatch.setattr(clip_scan, "choose_ml_url", choose)
-    monkeypatch.setattr(clip_scan, "MachineLearningClient", lambda _url: service)
+    monkeypatch.setattr(clip_scan, "MachineLearningClient", answering(service))
     stub = make_stub()
     stub.config["machineLearning"]["urls"] = ["http://configured.example.invalid:3003"]
     client = make_client(

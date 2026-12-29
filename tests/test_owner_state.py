@@ -510,7 +510,7 @@ def down() -> str:
 def test_an_old_database_is_served_while_immich_is_down_and_claimed_at_the_first_lookup(tmp_path: Path) -> None:
     """Every owned table holds a claimed row, but the rotation mark's, which nothing in a version 14 file makes."""
     version_fourteen(tmp_path)
-    answers = [down, lambda: OWNER_A]
+    answers: list[Callable[[], str]] = [down, lambda: OWNER_A]
     owner = KeyOwner(tmp_path, KEY, lambda: answers.pop(0)())
     user = UserState(tmp_path, owner.known)
     held = user.fixed()

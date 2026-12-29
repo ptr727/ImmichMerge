@@ -6,7 +6,7 @@ import threading
 from contextlib import closing
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 from support import user_state
 from synthetic import Corpus
@@ -30,7 +30,7 @@ def unnamed(tmp_path: Any, corpus: Corpus) -> Undoer:
     return harness
 
 
-def start(harness: Undoer, people: int = 2, **extra: Any) -> httpx.Response:
+def start(harness: Undoer, people: int = 2, **extra: Any) -> httpx2.Response:
     body = {"anchor_id": harness.anchor, "person_ids": harness.sources[:people], **extra}
     return harness.client.post("/api/merge", json=body)
 
@@ -231,7 +231,7 @@ def test_a_5xx_answer_that_never_applied_is_unverified_not_failed(
 def test_a_stop_arriving_while_the_update_is_planned_still_prevents_it(
     unnamed: Undoer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    real = MergeRun._plan_update
+    real = MergeRun._plan_update  # pyright: ignore[reportPrivateUsage]
 
     def stopping(self: MergeRun, update: Any, current: Any) -> Any:
         answer = real(self, update, current)
@@ -727,7 +727,7 @@ def test_an_unhide_that_does_not_take_is_reported_failed(unnamed: Undoer, monkey
     assert document["outcome"] == "partial"
 
 
-def only(harness: Undoer, **extra: Any) -> httpx.Response:
+def only(harness: Undoer, **extra: Any) -> httpx2.Response:
     return harness.client.post("/api/merge", json={"anchor_id": harness.anchor, **extra})
 
 

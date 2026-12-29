@@ -51,7 +51,7 @@ def test_photos_hold_distinct_identities_and_valid_boxes() -> None:
 
 
 def test_min_faces_turns_small_fragments_into_loose_faces() -> None:
-    sizes = []
+    sizes: list[int] = []
     for min_faces in (1, 2, 10):
         corpus = synthetic.small(min_faces=min_faces)
         store = FaceStore(corpus.faces, corpus.assignments)

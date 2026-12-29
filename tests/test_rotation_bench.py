@@ -2,7 +2,6 @@
 
 import gzip
 import hashlib
-import importlib
 import io
 import json
 import os
@@ -11,13 +10,19 @@ import signal
 import subprocess
 import sys
 import time
+from functools import partial
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from numpy.typing import NDArray
+import rotation_bench as bench
+import turn_classifier as training
+from clip_spike import percent, score
+from numpy.typing import ArrayLike, NDArray
 from PIL import Image
+from tier2_corpus import replace_file
+from turn_classifier import Photo, StepError, embedding_path, save_array
 
 from immich_merge.clip_detector import TurnClassifier, split_assets
 from immich_merge.media import CLOCKWISE
@@ -63,14 +68,8 @@ class InferenceSession:
 '''
 
 
-@pytest.fixture
-def bench(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
-    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
-    return importlib.import_module("rotation_bench")
-
-
-def photo(bench: ModuleType, image_id: str, turn: int = 0, source: str = "https://photos.example/x"):
-    return bench.Photo(image_id, "test", turn, "https://license.example", "A Photographer", source)
+def photo(image_id: str, turn: int = 0, source: str = "https://photos.example/x") -> Photo:
+    return Photo(image_id, "test", turn, "https://license.example", "A Photographer", source)
 
 
 def scene(turn: int = 0, exif: int | None = None) -> bytes:
@@ -96,7 +95,7 @@ def sure(*turns: int) -> NDArray[np.float64]:
     return answers
 
 
-def store(bench: ModuleType, cache: Path, photos: list, contents: list[bytes]) -> Path:
+def store(cache: Path, photos: list[Photo], contents: list[bytes]) -> Path:
     """Write a photo list and put its photos in the cache, so no test reaches the photo host."""
     listed = cache.parent / "photos.jsonl"
     entries = "".join(json.dumps(vars(entry)) + "\n" for entry in photos)
@@ -126,7 +125,7 @@ def run_script(*arguments: str, env: dict[str, str] | None = None) -> subprocess
     )
 
 
-def test_a_letterbox_keeps_the_shape_and_pads_with_the_fill(bench: ModuleType) -> None:
+def test_a_letterbox_keeps_the_shape_and_pads_with_the_fill() -> None:
     kind = bench.ModelKind(40, "letterbox", "probabilities", True, fill=(255, 0, 0), mean=(0, 0, 0), std=(1, 1, 1))
     batch = bench.prepare(Image.new("RGB", (80, 40), (0, 0, 255)), kind)
     assert batch.shape == (1, 3, 40, 40)
@@ -137,7 +136,7 @@ def test_a_letterbox_keeps_the_shape_and_pads_with_the_fill(bench: ModuleType) -
     assert batch[0, :, 30, 20].tolist() == [1, 0, 0]
 
 
-def test_a_squash_shows_the_ends_that_a_short_edge_resize_cuts_off(bench: ModuleType) -> None:
+def test_a_squash_shows_the_ends_that_a_short_edge_resize_cuts_off() -> None:
     image = Image.new("RGB", (120, 40), (0, 0, 0))
     image.paste((255, 255, 255), (0, 0, 40, 40))
     kinds = [
@@ -150,7 +149,7 @@ def test_a_squash_shows_the_ends_that_a_short_edge_resize_cuts_off(bench: Module
     assert short.max() < 0.1
 
 
-def test_pixels_are_normalized_by_the_kind(bench: ModuleType) -> None:
+def test_pixels_are_normalized_by_the_kind() -> None:
     kind = bench.KINDS["rightwayup-fast"]
     batch = bench.prepare(Image.new("RGB", (10, 10), (255, 255, 255)), kind)
     assert batch[0, :, 0, 0] == pytest.approx((1 - np.array(kind.mean)) / np.array(kind.std), abs=1e-5)
@@ -167,7 +166,7 @@ def test_pixels_are_normalized_by_the_kind(bench: ModuleType) -> None:
         ("degrees", False, np.eye(360)[268], 3),
     ],
 )
-def test_an_answer_becomes_the_turn_needed(bench: ModuleType, answer: str, applied: bool, output, needed: int) -> None:
+def test_an_answer_becomes_the_turn_needed(answer: str, applied: bool, output: ArrayLike, needed: int) -> None:
     kind = bench.ModelKind(8, "letterbox", answer, applied)
     row = bench.needed_probabilities(np.array([output]), kind)
     assert row.argmax() == needed
@@ -178,35 +177,35 @@ def test_an_answer_becomes_the_turn_needed(bench: ModuleType, answer: str, appli
     "output",
     [[0.5, 0.5], [np.nan, 0, 0, 1], [0, 0, 0, 0], [-0.5, 0.5, 0.5, 0.5], [2, 1, 1, 1], [0.2, 0.1, 0.1, 0.1]],
 )
-def test_an_answer_that_is_not_four_probabilities_ends_the_run(bench: ModuleType, output: list[float]) -> None:
+def test_an_answer_that_is_not_four_probabilities_ends_the_run(output: list[float]) -> None:
     kind = bench.ModelKind(8, "letterbox", "probabilities", True)
-    with pytest.raises(bench.StepError, match="4 numbers"):
+    with pytest.raises(StepError, match="4 numbers"):
         bench.needed_probabilities(np.array([output]), kind)
 
 
 @pytest.mark.parametrize("degrees", [{0: 2.0, 90: 1.0}, {0: 0.3, 90: 0.2}])
-def test_an_answer_that_is_not_360_probabilities_ends_the_run(bench: ModuleType, degrees: dict[int, float]) -> None:
+def test_an_answer_that_is_not_360_probabilities_ends_the_run(degrees: dict[int, float]) -> None:
     kind = bench.ModelKind(8, "letterbox", "degrees", True)
     output = np.zeros(360)
     output[list(degrees)] = list(degrees.values())
-    with pytest.raises(bench.StepError, match="360 numbers"):
+    with pytest.raises(StepError, match="360 numbers"):
         bench.needed_probabilities(output, kind)
 
 
 @pytest.mark.parametrize("output", [[1.01, 0, 0, 0], [0.99, 0, 0, 0], [0.7, 0.1, 0.1, 0.11]])
-def test_an_answer_off_by_rounding_is_scaled_to_probabilities(bench: ModuleType, output: list[float]) -> None:
+def test_an_answer_off_by_rounding_is_scaled_to_probabilities(output: list[float]) -> None:
     kind = bench.ModelKind(8, "letterbox", "probabilities", True)
     assert bench.needed_probabilities(np.array([output]), kind).sum() == pytest.approx(1)
 
 
-def test_the_tested_photos_are_the_ones_training_holds_out_and_every_turned_one(bench: ModuleType) -> None:
+def test_the_tested_photos_are_the_ones_training_holds_out_and_every_turned_one() -> None:
     upright = [f"u{i:02}" for i in range(20)]
-    photos = [*(photo(bench, image_id) for image_id in upright), photo(bench, "t1", 90)]
+    photos = [*(photo(image_id) for image_id in upright), photo("t1", 90)]
     tested = [entry.image_id for entry in bench.tested_photos(photos, seed=0)]
     assert tested == [*split_assets(upright, 0)[1], "t1"]
 
 
-def test_a_thumbnail_has_a_short_edge_of_250_and_never_grows(bench: ModuleType) -> None:
+def test_a_thumbnail_has_a_short_edge_of_250_and_never_grows() -> None:
     def size(width: int, height: int) -> tuple[int, int]:
         buffer = io.BytesIO()
         Image.new("RGB", (width, height)).save(buffer, format="PNG")
@@ -218,7 +217,7 @@ def test_a_thumbnail_has_a_short_edge_of_250_and_never_grows(bench: ModuleType) 
     assert size(100, 200) == (100, 200)
 
 
-def test_a_turned_copy_is_the_same_answers_read_from_another_turn(bench: ModuleType) -> None:
+def test_a_turned_copy_is_the_same_answers_read_from_another_turn() -> None:
     level = sure(0, 0)
     for turn in range(4):
         copies = bench.views(level, turn)
@@ -226,19 +225,19 @@ def test_a_turned_copy_is_the_same_answers_read_from_another_turn(bench: ModuleT
         assert bench.four_looks(copies).tolist() == [(4 - turn) % 4] * 2
 
 
-def test_four_looks_outvote_one_wrong_look(bench: ModuleType) -> None:
+def test_four_looks_outvote_one_wrong_look() -> None:
     answers = sure(0)
     answers[0, 0] = [0.2, 0.6, 0.1, 0.1]
     assert bench.one_look(answers).tolist() == [1]
     assert bench.four_looks(answers).tolist() == [0]
 
 
-def test_the_first_pass_picks_the_photos_and_the_second_answers_them(bench: ModuleType) -> None:
+def test_the_first_pass_picks_the_photos_and_the_second_answers_them() -> None:
     then = np.array([2, 2])
     assert bench.first_pass(sure(1, 0), then, 0.25).tolist() == [2, 0]
 
 
-def test_two_methods_that_differ_send_the_photo_to_review(bench: ModuleType) -> None:
+def test_two_methods_that_differ_send_the_photo_to_review() -> None:
     decided = bench.agreement(np.array([0, 1, 2]), np.array([0, 1, 3]))
     assert decided.tolist() == [0, 1, bench.REVIEW]
 
@@ -249,8 +248,8 @@ def table_rows(report: str) -> dict[str, list[str]]:
     return {cells[0]: cells[1:] for cells in rows}
 
 
-def test_the_report_scores_each_method(bench: ModuleType) -> None:
-    sample = bench.Sample.of([photo(bench, "u1"), photo(bench, "u2"), photo(bench, "t1", 90), photo(bench, "t2", 180)])
+def test_the_report_scores_each_method() -> None:
+    sample = bench.Sample.of([photo("u1"), photo("u2"), photo("t1", 90), photo("t2", 180)])
     right = sure(0, 0, 1, 2)
     wrong = sure(0, 3, 1, 1)
     rows = table_rows(bench.render({"right": right, "wrong": wrong}, sample, "wrong", [("right", "wrong")]))
@@ -263,17 +262,16 @@ def test_the_report_scores_each_method(bench: ModuleType) -> None:
     assert behind[1:4] == ["0.0%", "0.0%", "83.3%"]
 
 
-def test_the_classifier_measures_match_the_ones_training_reports(bench: ModuleType) -> None:
+def test_the_classifier_measures_match_the_ones_training_reports() -> None:
     """The committed figures come from `turn_classifier.py`, so both scripts have to agree on one set of encodes."""
-    training = importlib.import_module("turn_classifier")
     rng = np.random.default_rng(3)
     classifier = TurnClassifier(rng.normal(size=(6, 4)) * 4, np.zeros(4))
     encodes = rng.normal(size=(40, 4, 6)).astype(np.float32)
     needed = [0] * 25 + [90] * 5 + [180] * 5 + [270] * 5
     answers = classifier.predict_proba(encodes.reshape(-1, 6)).reshape(40, 4, 4)
-    sample = bench.Sample.of([photo(bench, f"p{i}", turn) for i, turn in enumerate(needed)])
+    sample = bench.Sample.of([photo(f"p{i}", turn) for i, turn in enumerate(needed)])
 
-    scores = training.score(classifier, encodes[:25])
+    scores = score(classifier, encodes[:25])
     turned = training.score_turned(classifier, encodes[25:], needed[25:])
     expected = [
         scores.accuracy,
@@ -284,25 +282,25 @@ def test_the_classifier_measures_match_the_ones_training_reports(bench: ModuleTy
         np.mean([entry.right for entry in turned]),
     ]
     row = bench.classifier_row("clip", answers, sample, 0.25)
-    assert row.strip("| ").split(" | ")[1:] == [bench.percent(float(value)) for value in expected]
+    assert row.strip("| ").split(" | ")[1:] == [percent(float(value)) for value in expected]
 
 
-def test_the_matched_row_allows_no_more_upright_photos_than_asked(bench: ModuleType) -> None:
+def test_the_matched_row_allows_no_more_upright_photos_than_asked() -> None:
     answers = sure(*[0] * 100, 1)
     answers[:100, 0, 0] = np.linspace(0.5, 0.99, 100)
-    sample = bench.Sample.of([*(photo(bench, f"u{i}") for i in range(100)), photo(bench, "t1", 90)])
+    sample = bench.Sample.of([*(photo(f"u{i}") for i in range(100)), photo("t1", 90)])
     _, allowed, cut, copies, turned = bench.matched_row("run", answers, sample, 0.04).strip("| ").split(" | ")
     assert allowed == "4.0%"
     assert (answers[:100, 0, 0] < float(cut)).sum() <= 4
     assert (copies, turned) == ("100.0%", "100.0%")
 
 
-def test_the_confident_row_gives_a_turn_to_no_more_upright_photos_than_asked(bench: ModuleType) -> None:
+def test_the_confident_row_gives_a_turn_to_no_more_upright_photos_than_asked() -> None:
     answers = sure(*[0] * 97, 1, 1, 1, 1, 1)
     for row, chosen in ((97, 0.5), (98, 0.6), (99, 0.9), (100, 0.55), (101, 0.95)):
         answers[row, 0] = [0.9 - chosen, chosen, 0.05, 0.05]
-    needed = [photo(bench, "t1", 90), photo(bench, "t2", 90)]
-    sample = bench.Sample.of([*(photo(bench, f"u{i}") for i in range(100)), *needed])
+    needed = [photo("t1", 90), photo("t2", 90)]
+    sample = bench.Sample.of([*(photo(f"u{i}") for i in range(100)), *needed])
     cells = [bench.confident_row("run", answers, sample, allowed).strip("| ").split(" | ") for allowed in (0.03, 0.025)]
     assert cells[0] == ["run", "0.0000", "3.0%", "97.0%", "100.0%"]
     assert cells[1] == ["run", "0.1000", "2.0%", "97.0%", "100.0%"]
@@ -310,14 +308,14 @@ def test_the_confident_row_gives_a_turn_to_no_more_upright_photos_than_asked(ben
     assert strict == ["run", "0.3000", "1.0%", "97.0%", "50.0%"]
 
 
-def test_a_manifest_names_a_photo_by_either_id_or_as_replaced(bench: ModuleType) -> None:
+def test_a_manifest_names_a_photo_by_either_id_or_as_replaced() -> None:
     photos = [
-        photo(bench, "aa", source="https://www.flickr.com/photos/someone/111"),
-        photo(bench, "bb", source="https://www.flickr.com/photos/someone/222"),
-        photo(bench, "cc", source="https://www.flickr.com/photos/someone/333"),
-        photo(bench, "ee", source="https://www.flickr.com/photos/someone/444"),
-        photo(bench, "ff"),
-        photo(bench, "gg"),
+        photo("aa", source="https://www.flickr.com/photos/someone/111"),
+        photo("bb", source="https://www.flickr.com/photos/someone/222"),
+        photo("cc", source="https://www.flickr.com/photos/someone/333"),
+        photo("ee", source="https://www.flickr.com/photos/someone/444"),
+        photo("ff"),
+        photo("gg"),
     ]
     rows = [
         {"locator": {"openimages_id": "aa"}},
@@ -330,32 +328,34 @@ def test_a_manifest_names_a_photo_by_either_id_or_as_replaced(bench: ModuleType)
         {"replaces": None},
     ]
     assert bench.named_photos([json.dumps(row) for row in rows], photos) == {"aa", "bb", "ee", "ff", "gg"}
-    with pytest.raises(bench.StepError, match="not a row"):
+    with pytest.raises(StepError, match="not a row"):
         bench.named_photos(["[1]"], photos)
 
 
-def test_a_runtime_that_is_missing_says_how_to_add_it(
-    bench: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_a_runtime_that_is_missing_says_how_to_add_it(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     model = tmp_path / "model.onnx"
     model.write_bytes(b"x")
     monkeypatch.setitem(sys.modules, "openvino", None)
-    with pytest.raises(bench.StepError, match="uv run --with openvino"):
+    with pytest.raises(StepError, match="uv run --with openvino"):
         bench.load_model(model, "openvino", 1)
-    with pytest.raises(bench.StepError, match="opencv cannot load"):
+    with pytest.raises(StepError, match="opencv cannot load"):
         bench.load_model(model, "opencv", 1)
 
 
-def test_openvino_runs_the_model_at_the_thread_count_given(
-    bench: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_openvino_runs_the_model_at_the_thread_count_given(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     seen: list[tuple[str, str, dict[str, object]]] = []
 
     def compile_model(model: str, device: str, options: dict[str, object]) -> SimpleNamespace:
         seen.append((model, device, options))
-        return SimpleNamespace(create_infer_request=lambda: SimpleNamespace(infer=lambda inputs: [inputs[0] * 2]))
+        return SimpleNamespace(create_infer_request=lambda: SimpleNamespace(infer=infer_doubled))
 
-    core = SimpleNamespace(read_model=lambda path: path, compile_model=compile_model)
+    def infer_doubled(inputs: list[NDArray[np.float32]]) -> list[NDArray[np.float32]]:
+        return [inputs[0] * 2]
+
+    def read_model(path: str) -> str:
+        return path
+
+    core = SimpleNamespace(read_model=read_model, compile_model=compile_model)
     monkeypatch.setitem(sys.modules, "openvino", SimpleNamespace(Core=lambda: core))
     model = tmp_path / "model.onnx"
     infer = bench.load_model(model, "openvino", 3)
@@ -363,26 +363,26 @@ def test_openvino_runs_the_model_at_the_thread_count_given(
     assert seen == [(str(model), "CPU", {"INFERENCE_NUM_THREADS": 3})]
 
 
-def test_a_file_the_table_does_not_list_is_refused(bench: ModuleType, tmp_path: Path) -> None:
+def test_a_file_the_table_does_not_list_is_refused(tmp_path: Path) -> None:
     model, table = tmp_path / "model.onnx", tmp_path / "files.jsonl"
     model.write_bytes(b"one")
     write_table(table, model)
     assert bench.check_listed(model, table) == hashlib.sha256(b"one").hexdigest()
     model.write_bytes(b"two")
-    with pytest.raises(bench.StepError, match="does not list"):
+    with pytest.raises(StepError, match="does not list"):
         bench.check_listed(model, table)
-    with pytest.raises(bench.StepError, match="no file at"):
+    with pytest.raises(StepError, match="no file at"):
         bench.check_listed(tmp_path / "none.onnx", table)
     split = tmp_path / "model.xml"
     split.write_bytes(b"one")
-    with pytest.raises(bench.StepError, match="second file"):
+    with pytest.raises(StepError, match="second file"):
         bench.check_listed(split, table)
     table.write_text("[1]\n", encoding="utf-8")
-    with pytest.raises(bench.StepError, match="not a file entry"):
+    with pytest.raises(StepError, match="not a file entry"):
         bench.check_listed(model, table)
 
 
-def test_the_committed_table_says_where_each_file_came_from(bench: ModuleType) -> None:
+def test_the_committed_table_says_where_each_file_came_from() -> None:
     rows = [json.loads(line) for line in bench.FILES.read_text(encoding="utf-8").splitlines()]
     for row in rows:
         assert set(row) == {"source", "revision", "file", "sha256"}
@@ -392,12 +392,12 @@ def test_the_committed_table_says_where_each_file_came_from(bench: ModuleType) -
     assert len({row["sha256"] for row in rows}) == len(rows)
 
 
-def test_predict_then_report_from_the_command_line(bench: ModuleType, tmp_path: Path) -> None:
+def test_predict_then_report_from_the_command_line(tmp_path: Path) -> None:
     turns = [0] * 10 + [90, 180, 270, 90]
-    photos = [photo(bench, f"p{i:02}", turn) for i, turn in enumerate(turns)]
+    photos = [photo(f"p{i:02}", turn) for i, turn in enumerate(turns)]
     contents = [scene(turn) for turn in turns[:-1]] + [scene(90, exif=6)]
     cache = tmp_path / "cache"
-    listed = store(bench, cache, photos, contents)
+    listed = store(cache, photos, contents)
     model = tmp_path / "model.onnx"
     model.write_bytes(b"one")
     table = tmp_path / "files.jsonl"
@@ -437,9 +437,9 @@ def test_predict_then_report_from_the_command_line(bench: ModuleType, tmp_path: 
     assert "onnxruntime, 1 threads, one run:" in timed.stdout
 
 
-def test_openvino_is_what_runs_a_model_when_no_runtime_is_named(bench: ModuleType, tmp_path: Path) -> None:
+def test_openvino_is_what_runs_a_model_when_no_runtime_is_named(tmp_path: Path) -> None:
     cache = tmp_path / "cache"
-    listed = store(bench, cache, [photo(bench, "t1", 90)], [scene(90)])
+    listed = store(cache, [photo("t1", 90)], [scene(90)])
     model = tmp_path / "model.onnx"
     model.write_bytes(b"one")
     table = tmp_path / "files.jsonl"
@@ -453,16 +453,15 @@ def test_openvino_is_what_runs_a_model_when_no_runtime_is_named(bench: ModuleTyp
         assert "--runtime openvino needs a package. Run it as `uv run --with openvino " in ended.stderr
 
 
-def test_clip_encodes_become_a_run(bench: ModuleType, tmp_path: Path) -> None:
-    training = importlib.import_module("turn_classifier")
-    photos = [*(photo(bench, f"u{i}") for i in range(5)), photo(bench, "t1", 90)]
+def test_clip_encodes_become_a_run(tmp_path: Path) -> None:
+    photos = [*(photo(f"u{i}") for i in range(5)), photo("t1", 90)]
     cache = tmp_path / "cache"
-    listed = store(bench, cache, photos, [b""] * 6)
+    listed = store(cache, photos, [b""] * 6)
     encodes = np.eye(4, dtype=np.float32)
     for entry in photos:
         needed = [(entry.turn // 90 - applied) % 4 for applied in range(4)]
-        target = bench.embedding_path(tmp_path / "encodes" / "v2", "Clip", entry.image_id)
-        bench.replace_file(target, lambda path, needed=needed: bench.save_array(path, encodes[needed]))
+        target = embedding_path(tmp_path / "encodes" / "v2", "Clip", entry.image_id)
+        replace_file(target, partial(save_array, array=encodes[needed]))
     classifier = tmp_path / "classifier.npz"
     training.save_classifier(classifier, "Clip", "v2", TurnClassifier(np.eye(4) * 9, np.zeros(4)))
 
@@ -477,8 +476,8 @@ def test_clip_encodes_become_a_run(bench: ModuleType, tmp_path: Path) -> None:
     assert "no tested photo is encoded" in none.stderr
 
 
-def test_seen_reads_plain_and_compressed_manifests(bench: ModuleType, tmp_path: Path) -> None:
-    listed = store(bench, tmp_path / "cache", [photo(bench, "t1", 90), photo(bench, "t2", 90)], [b"", b""])
+def test_seen_reads_plain_and_compressed_manifests(tmp_path: Path) -> None:
+    listed = store(tmp_path / "cache", [photo("t1", 90), photo("t2", 90)], [b"", b""])
     plain, compressed = tmp_path / "a.jsonl", tmp_path / "b.jsonl.gz"
     plain.write_text(json.dumps({"locator": {"openimages_id": "t1"}}) + "\n", encoding="utf-8")
     with gzip.open(compressed, "wt", encoding="utf-8") as handle:
@@ -501,10 +500,8 @@ def test_seen_reads_plain_and_compressed_manifests(bench: ModuleType, tmp_path: 
         (["--run", "none"], "no photo is answered by every run"),
     ],
 )
-def test_a_report_with_nothing_to_score_is_refused(
-    bench: ModuleType, tmp_path: Path, arguments: list[str], message: str
-) -> None:
-    listed = store(bench, tmp_path / "cache", [photo(bench, "t1", 90)], [b""])
+def test_a_report_with_nothing_to_score_is_refused(tmp_path: Path, arguments: list[str], message: str) -> None:
+    listed = store(tmp_path / "cache", [photo("t1", 90)], [b""])
     done = run_script("report", "--photos", str(listed), "--cache-dir", str(tmp_path / "cache"), *arguments)
     assert done.returncode == 1
     assert message in done.stderr
@@ -525,10 +522,10 @@ def test_a_run_name_unfit_for_a_folder_is_refused(name: str) -> None:
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no SIGTERM to send")
-def test_a_signal_during_a_run_leaves_no_partial_file(bench: ModuleType, tmp_path: Path) -> None:
-    photos = [photo(bench, f"t{i}", 90) for i in range(60)]
+def test_a_signal_during_a_run_leaves_no_partial_file(tmp_path: Path) -> None:
+    photos = [photo(f"t{i}", 90) for i in range(60)]
     cache = tmp_path / "cache"
-    listed = store(bench, cache, photos, [scene(90)] * 60)
+    listed = store(cache, photos, [scene(90)] * 60)
     model = tmp_path / "model.onnx"
     model.write_bytes(b"one")
     started, table = tmp_path / "started", tmp_path / "files.jsonl"

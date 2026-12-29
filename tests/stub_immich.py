@@ -797,7 +797,7 @@ class StubImmich:
 
     def _put_edits(self, asset_id: str, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
-        raw = body.get("edits") if isinstance(body, dict) else None
+        raw = cast("dict[str, Any]", body).get("edits") if isinstance(body, dict) else None
         if not isinstance(raw, list) or not raw or not all(_valid_edit(item) for item in cast("list[object]", raw)):
             return _error(400, "Validation failed")
         edits = cast("list[dict[str, Any]]", raw)
@@ -895,7 +895,7 @@ class StubImmich:
             "nextPage": None,
             "nextCursor": None,
         }
-        albums = {"total": 0, "count": 0, "items": [], "facets": []}
+        albums: dict[str, Any] = {"total": 0, "count": 0, "items": [], "facets": []}
         return _ok({"albums": albums, "assets": assets})
 
     def _library_route(self, request: httpx.Request, record: KeyRecord) -> httpx.Response | None:
@@ -929,7 +929,7 @@ class StubImmich:
             self.merge_hook(call, "before")
         time.sleep(self.merge_delay)
         body = json.loads(request.content)
-        ids = body.get("ids") if isinstance(body, dict) else None
+        ids = cast("dict[str, Any]", body).get("ids") if isinstance(body, dict) else None
         if not isinstance(ids, list) or not all(isinstance(item, str) for item in cast("list[object]", ids)):
             return _error(400, "Validation failed")
         wanted = cast("list[str]", ids)
@@ -1070,7 +1070,7 @@ class StubImmich:
     def _reassign(self, person_id: str, request: httpx.Request) -> httpx.Response:
         assert self.library is not None
         body = json.loads(request.content)
-        face_id = body.get("id") if isinstance(body, dict) else None
+        face_id = cast("dict[str, Any]", body).get("id") if isinstance(body, dict) else None
         if not isinstance(face_id, str):
             return _error(400, "Validation failed")
         if face_id in self.reassign_fail_ids:

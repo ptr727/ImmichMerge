@@ -28,13 +28,14 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import httpx2
 import pytest
 from support import make_app
 from synthetic import Corpus
 from test_merge import wait_done
 from test_moves import Mover
 
-from immich_merge.undo import HOLDING_NAME
+from immich_merge.face_store import HOLDING_NAME
 
 pytestmark = pytest.mark.filterwarnings(
     "error::pytest.PytestUnhandledThreadExceptionWarning",
@@ -241,7 +242,7 @@ class Model:
         assert response.status_code == 202, (response.text, self.log)
         document = wait_done(self.mover.client, response.json()["run_id"])
         self.mover.stub.after = None
-        expected = {
+        expected: set[str] = {
             face
             for face in run.took - run.returned
             if self.owner[face] == run.target and not self.held(face, run, onto=run.target)
@@ -342,7 +343,7 @@ class Faulted:
     def on(self, person: str) -> list[str]:
         return [face for face in self.watched if self.mover.library.face_person.get(face) == person]
 
-    def run(self, post: Callable[[], httpx.Response], who: str, run: Seen | None, broken: bool) -> tuple[int, Doc]:
+    def run(self, post: Callable[[], httpx2.Response], who: str, run: Seen | None, broken: bool) -> tuple[int, Doc]:
         """Post a run, breaking it at one of its writes where `broken` says to, and record what each write moved."""
         stub = self.mover.stub
         kind = self.random.choices(FAULTS, WEIGHTS)[0] if broken else "none"
@@ -488,7 +489,7 @@ class Faulted:
         loose = free[: self.random.randint(0, 2)]
         self.launch("merge", anchor, lambda: self.mover.start(sources, loose), broken)
 
-    def launch(self, kind: str, source: str, post: Callable[[], httpx.Response], broken: bool) -> Doc | None:
+    def launch(self, kind: str, source: str, post: Callable[[], httpx2.Response], broken: bool) -> Doc | None:
         run = Seen(self.next_id(), kind, {}, source, False, set())
         status, run.document = self.run(post, "run", run, broken)
         self.log.append(f"{kind} {run.id} -> {status} {run.document.get('outcome')}")

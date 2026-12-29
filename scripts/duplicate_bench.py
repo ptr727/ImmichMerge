@@ -36,6 +36,8 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
+from types import ModuleType
+from typing import Any, cast
 
 import numpy as np
 from clip_spike import PROGRESS_EVERY, READ_CHUNK, RunEndedError, percent, write_report
@@ -141,6 +143,7 @@ def parse_pair(line: str) -> Pair:
         raise InputError("it is not JSON") from error
     if not isinstance(held, dict):
         raise InputError("it is not an object")
+    held = cast("dict[str, Any]", held)
     fields = {"first", "second", "category"}
     if missing := sorted(fields - set(held)):
         raise InputError(f"the field {missing[0]} is missing")
@@ -188,11 +191,13 @@ def perceptual_hash(signature: Array) -> NDArray[np.bool_]:
     basis = np.cos(np.pi * np.outer(np.arange(HASH_EDGE), 2 * index + 1) / (2 * SIDE))
     block = (basis @ signature.astype(np.float64) @ basis.T).ravel()[1:]
     block[np.abs(block) < DCT_NOISE] = 0.0
-    return block > np.median(block)
+    bits: NDArray[np.bool_] = block > np.median(block)
+    return bits
 
 
 def hash_similarity(first: NDArray[np.bool_], second: NDArray[np.bool_]) -> float:
-    return float(1.0 - np.mean(first != second))
+    differing: NDArray[np.bool_] = first != second
+    return float(1.0 - np.mean(differing))
 
 
 def turned(image: Image.Image) -> list[Image.Image]:
@@ -226,15 +231,16 @@ def make_encoder(name: str, infer: Infer) -> Encoder:
         output = np.asarray(infer(PREPROCESS[name](image)))
         if output.ndim != 2 or output.shape[0] != 1:
             raise RunEndedError(f"The first output of the {name} model is not one vector per image")
-        return normalize_rows(output)[0]
+        vector: Array = normalize_rows(output)[0]
+        return vector
 
     return encode
 
 
-def compile_openvino(openvino, path: Path, options: Mapping[str, object] | None = None) -> Infer:
+def compile_openvino(openvino: ModuleType, path: Path, options: Mapping[str, object] | None = None) -> Infer:
     """Compile a model for the CPU. Each call makes its own request, so threads can share the model."""
-    core = openvino.Core()
-    compiled = core.compile_model(core.read_model(str(path)), "CPU", dict(options or {}))
+    core: Any = openvino.Core()
+    compiled: Any = core.compile_model(core.read_model(str(path)), "CPU", dict(options or {}))
     return lambda batch: np.array(compiled.create_infer_request().infer([batch])[0])
 
 
@@ -465,7 +471,11 @@ def render(rows: Sequence[PairScores], models: Sequence[str] = (), engines: Sequ
     out += ["## At or Above Each CLIP Floor", "", "This is what candidate search can reach at all.", ""]
     reach: list[list[str]] = []
     for floor in FLOORS:
-        shares = shares_of(rows, lambda row, floor=floor: row.scores["clip"] >= floor)
+
+        def reaches(row: PairScores, floor: float = floor) -> bool:
+            return row.scores["clip"] >= floor
+
+        shares = shares_of(rows, reaches)
         reach.append([f"{floor:.2f}", *(_share(shares[category]) for category in CATEGORIES)])
     out += _table(["CLIP floor", *CATEGORIES], reach)
 

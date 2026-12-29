@@ -10,18 +10,19 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import httpx2
 import pytest
 from stub_immich import Library
-from support import ALL_PERMISSIONS, make_app, user_state
+from support import ALL_PERMISSIONS, answering, make_app, user_state
 from synthetic import Corpus
-from test_merge import Live, Pause, wait_done
+from test_merge import Live, Pause, answer_of, wait_done
 
 from immich_merge import state
+from immich_merge.face_store import HOLDING_NAME
 from immich_merge.immich_client import ImmichClient, ImmichError
 from immich_merge.merge import ANCHOR_GONE, EARLIER_FAILURE, MERGE, Halt, MergeRun, RunManager, RunRefused
 from immich_merge.state import UserState
 from immich_merge.undo import (
-    HOLDING_NAME,
     MAYBE_RETURNED,
     UNDO,
     DryRunUndoExecutor,
@@ -66,7 +67,7 @@ class Undoer(Live):
         assert len(found) == count
         return found
 
-    def post_undo(self, merge: Doc | str | int) -> httpx.Response:
+    def post_undo(self, merge: Doc | str | int) -> httpx2.Response:
         merge_id = merge if isinstance(merge, str | int) else merge["run_id"]
         return self.client.post(f"/api/merge/{merge_id}/undo", json={})
 
@@ -358,10 +359,14 @@ def test_the_name_and_birth_date_a_merge_copied_are_cleared(undoer: Undoer) -> N
     anchor.name = anchor.birth_date = None
     source = library.people[sources[0]]
     source.name, source.birth_date = "Copied Name", "1988-08-08"
+
+    def fields() -> tuple[str | None, str | None]:
+        return anchor.name, anchor.birth_date
+
     merge = undoer.run(sources)
-    assert (anchor.name, anchor.birth_date) == ("Copied Name", "1988-08-08")
+    assert fields() == ("Copied Name", "1988-08-08")
     document = undoer.undo(merge)
-    assert (anchor.name, anchor.birth_date) == (None, None)
+    assert fields() == (None, None)
     assert document["anchor"] == {
         "feature_face": "unchanged",
         "name": "restored",
@@ -1091,7 +1096,11 @@ def test_the_executor_is_released_when_the_journal_cannot_be_started(
 
     monkeypatch.setattr("immich_merge.state.start_merge", refuse)
     closed: list[bool] = []
-    monkeypatch.setattr(ImmichClient, "close", lambda self: closed.append(True))
+
+    def counting_close(self: ImmichClient) -> None:
+        closed.append(True)
+
+    monkeypatch.setattr(ImmichClient, "close", counting_close)
     with pytest.raises(sqlite3.OperationalError):
         undoer.client.post(f"/api/merge/{merge['run_id']}/undo", json={})
     assert closed
@@ -1121,10 +1130,10 @@ def test_the_dry_run_executor_answers_distinct_ids_and_calls_nothing() -> None:
     executor = DryRunUndoExecutor()
     first, second = executor.create_person({}), executor.create_person({})
     assert first != second
-    assert executor.update_person(first, {}) is None
-    assert executor.reassign_face(first, "f") is None
-    assert executor.delete_person(first) is None
-    assert executor.close() is None
+    assert answer_of(executor.update_person, first, {}) is None
+    assert answer_of(executor.reassign_face, first, "f") is None
+    assert answer_of(executor.delete_person, first) is None
+    assert answer_of(executor.close) is None
 
 
 class FakeBench:
@@ -1561,7 +1570,8 @@ def test_a_sweep_lists_what_an_interrupted_undo_never_sent() -> None:
         "in_flight": [{"id": "f2", "kind": "face"}],
         "holding": {"face_ids": ["l1"]},
     }
-    swept = sweep_undo(None, "", 1, payload, results)  # type: ignore[arg-type]
+    with closing(sqlite3.connect(":memory:")) as conn:
+        swept = sweep_undo(conn, "", 1, payload, results)
     assert swept["unsent"] == [
         {"id": "b", "kind": "person"},
         {"id": "f3", "kind": "face"},
@@ -1948,7 +1958,11 @@ def test_a_face_move_answered_5xx_is_decided_by_the_re_read(
 ) -> None:
     merge, sources = undoer.merged(1, 0)
     faces = undoer.faces[sources[0]]
-    answer_500(monkeypatch, "reassign_face", lambda _person, face: face == faces[0], apply=apply)
+
+    def first_face(_person: str, face: str) -> bool:
+        return face == faces[0]
+
+    answer_500(monkeypatch, "reassign_face", first_face, apply=apply)
     document = undoer.undo(merge)
     if apply:
         assert document["outcome"] == "completed"
@@ -1965,7 +1979,7 @@ def test_a_create_answered_5xx_says_the_person_may_exist(
     undoer: Undoer, monkeypatch: pytest.MonkeyPatch, apply: bool
 ) -> None:
     merge, sources = undoer.merged(1, 0)
-    answer_500(monkeypatch, "create_person", lambda _fields: True, apply=apply)
+    answer_500(monkeypatch, "create_person", answering(True), apply=apply)
     document = undoer.undo(merge)
     assert document["outcome"] == "failed"
     error = entry(document["failed"], "id", sources[0])["error"]
@@ -1979,7 +1993,11 @@ def test_a_holding_create_answered_5xx_says_it_may_exist(
     undoer: Undoer, monkeypatch: pytest.MonkeyPatch, apply: bool
 ) -> None:
     merge, _ = undoer.merged(1, 2)
-    answer_500(monkeypatch, "create_person", lambda fields: fields.get("name") == HOLDING_NAME, apply=apply)
+
+    def holding_fields(fields: dict[str, Any]) -> bool:
+        return fields.get("name") == HOLDING_NAME
+
+    answer_500(monkeypatch, "create_person", holding_fields, apply=apply)
     document = undoer.undo(merge)
     assert document["outcome"] == "failed"
     error = entry(document["failed"], "id", "holding")["error"]
@@ -2008,12 +2026,11 @@ def test_a_feature_face_write_answered_5xx_is_decided_by_the_re_read(
             undoer.library.people[request.url.path.rsplit("/", 1)[1]].feature_face_id = None
 
     undoer.stub.after = drop_cover
-    answer_500(
-        monkeypatch,
-        "update_person",
-        lambda person, fields: person != undoer.anchor and "featureFaceAssetId" in fields,
-        apply=apply,
-    )
+
+    def cover_write(person: str, fields: dict[str, Any]) -> bool:
+        return person != undoer.anchor and "featureFaceAssetId" in fields
+
+    answer_500(monkeypatch, "update_person", cover_write, apply=apply)
     document = undoer.undo(merge)
     restored = entry(document["restored"], "old_id", sources[0])
     if apply:
@@ -2042,7 +2059,7 @@ def test_an_empty_person_delete_answered_5xx_is_decided_by_the_re_read(
                 library.face_person[face] = other
 
     undoer.stub.after = shuffle
-    answer_500(monkeypatch, "delete_person", lambda _person: True, apply=apply)
+    answer_500(monkeypatch, "delete_person", answering(True), apply=apply)
     document = undoer.undo(merge)
     failed = [item for item in document["failed"] if item["kind"] == "person"]
     if apply:
@@ -2060,7 +2077,7 @@ def test_a_holding_delete_answered_5xx_is_decided_by_the_re_read(
     undoer: Undoer, monkeypatch: pytest.MonkeyPatch, apply: bool
 ) -> None:
     merge, _ = undoer.merged(1, 2)
-    answer_500(monkeypatch, "delete_person", lambda _person: True, apply=apply)
+    answer_500(monkeypatch, "delete_person", answering(True), apply=apply)
     document = undoer.undo(merge)
     holding = document["holding"]
     assert holding["deleted"] is apply
@@ -2152,7 +2169,7 @@ def killed(
         time.sleep(0.01)
     undoer.stub.before = undoer.stub.after = None
     undoer.client, undoer.workbench = make_app(undoer.tmp_path, undoer.stub)
-    document = undoer.client.get(f"/api/merge/{run_id}").json()
+    document: Doc = undoer.client.get(f"/api/merge/{run_id}").json()
     assert document["outcome"] == "interrupted"
     return document
 
@@ -2427,7 +2444,7 @@ def test_the_undos_of_later_merges_are_read_from_the_journal_once(
 
     monkeypatch.setattr(state, "open_state", counted)
     later = state.later_merges(user_state(undoer.tmp_path / "cfg"), merge["journal_id"], undoer.anchor)
-    assert [(item.undone, item.returned) for item in later] == [(True, {sources[1]}), (False, set())]
+    assert [(item.undone, item.returned) for item in later] == [(True, frozenset({sources[1]})), (False, frozenset())]
     assert len(opened) == 2
 
 
@@ -2807,7 +2824,8 @@ def test_an_undo_leaves_an_anchor_field_a_later_merge_set_after_the_user_cleared
     for source in (first, second):
         library.people[source].name = "Same Name" if copied else None
         library.people[source].birth_date = "1990-01-02" if copied else None
-    update: dict[str, Any] = {"hidden": {"hide": True}, "set_name": {"name": "Same Name"}, "copied": {}}[field]
+    updates: dict[str, dict[str, Any]] = {"hidden": {"hide": True}, "set_name": {"name": "Same Name"}, "copied": {}}
+    update = updates[field]
 
     def fields() -> tuple[str | None, str | None, bool]:
         return anchor.name, anchor.birth_date, anchor.is_hidden
@@ -2866,8 +2884,12 @@ def test_a_later_merge_into_another_person_settles_none_of_the_anchors_fields(un
     anchor.name, anchor.is_hidden = None, False
     library.people[first].name = "Copied Name"
     library.people[second].name, library.people[second].is_hidden = None, False
+
+    def fields() -> tuple[str | None, bool]:
+        return anchor.name, anchor.is_hidden
+
     merge = run_with(undoer, [first], hide=True)
-    assert (anchor.name, anchor.is_hidden) == ("Copied Name", True)
+    assert fields() == ("Copied Name", True)
     body = {"anchor_id": second, "person_ids": [other], "face_ids": [], "hide": True}
     response = undoer.client.post("/api/merge", json=body)
     assert wait_done(undoer.client, response.json()["run_id"])["outcome"] == "completed"
@@ -4095,7 +4117,11 @@ def test_an_empty_person_that_an_unanswered_write_may_reach_is_kept(
     library = undoer.library
     merge, sources = undoer.merged(1, 0)
     face, *rest = undoer.faces[sources[0]]
-    answer_500(monkeypatch, "reassign_face", lambda _person, sent: sent == face, apply=False)
+
+    def of_that_face(_person: str, sent: str) -> bool:
+        return sent == face
+
+    answer_500(monkeypatch, "reassign_face", of_that_face, apply=False)
     first = undoer.undo(merge)
     assert first["outcome"] == "failed"
     assert entry(first["failed"], "id", face)["error"].startswith("unverified")

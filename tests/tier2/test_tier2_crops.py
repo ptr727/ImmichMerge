@@ -9,10 +9,10 @@ from typing import Any
 
 import psycopg
 import pytest
-from conftest import Tier2, turn_errors
 from fastapi.testclient import TestClient
 from PIL import Image
 from support import make_env
+from tier2_support import Tier2, turn_errors
 
 from immich_merge.api import Dependencies, create_app
 from immich_merge.config import SettingsStore

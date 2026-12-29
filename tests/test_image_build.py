@@ -23,7 +23,7 @@ def read(relative: str) -> str:
 
 def only_match(pattern: str, text: str, where: str) -> str:
     """Return the single distinct value the pattern's group captures, failing on none or on two that disagree."""
-    values = set(re.findall(pattern, text, flags=re.MULTILINE))
+    values: set[str] = set(re.findall(pattern, text, flags=re.MULTILINE))
     assert len(values) == 1, f"{where}: expected one value for {pattern!r}, found {sorted(values)}"
     return values.pop()
 

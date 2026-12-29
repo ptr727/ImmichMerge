@@ -1129,6 +1129,7 @@ The third-party tools, libraries, and actions this project depends on.
 - [GitHub Dependabot][dependabot-link]: Dependency update bot.
 - [Hatchling][hatchling-link]: Python build backend.
 - [HTTPX][httpx-link]: HTTP client for the Immich API.
+- [HTTPX2][httpx2-link]: HTTP client under the test client of the backend tests.
 - [Immich][immich-link]: Self-hosted photo and video management platform.
 - [jsdom][jsdom-link]: Browser environment for the frontend unit tests.
 - [markdownlint-cli2][markdownlint-link]: Markdown linter.
@@ -1234,6 +1235,7 @@ Its `LICENSE` and `NOTICE` files sit beside it in `/app/models/rightwayup/`.
 [github-copilot-link]: https://github.com/features/copilot
 [hatchling-link]: https://hatch.pypa.io/
 [httpx-link]: https://www.python-httpx.org/
+[httpx2-link]: https://github.com/pydantic/httpx2
 [immich-link]: https://immich.app
 [jsdom-link]: https://github.com/jsdom/jsdom
 [markdownlint-link]: https://github.com/DavidAnson/markdownlint-cli2

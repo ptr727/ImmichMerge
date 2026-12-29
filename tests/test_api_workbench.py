@@ -12,8 +12,9 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
+from starlette.types import Message, Scope
 from stub_immich import STUB_USER_ID, HeldSource, StubImmich
-from support import KEY, URL, library_stub, make_app
+from support import KEY, URL, answering, library_stub, make_app
 from synthetic import Corpus
 from synthetic_images import identity_look
 
@@ -451,9 +452,11 @@ def test_face_crop_immich_failures_are_502(tmp_path: Path, corpus: Corpus) -> No
     assert client.get(f"/img/face/{face}").status_code == 502
 
 
-def test_face_crop_of_an_unreadable_image_is_502(tmp_path: Path, corpus: Corpus) -> None:
+def test_face_crop_of_an_unreadable_image_is_502(
+    tmp_path: Path, corpus: Corpus, monkeypatch: pytest.MonkeyPatch
+) -> None:
     stub = library_stub(corpus)
-    stub.handle = lambda _request: httpx.Response(200, content=b"not an image")  # type: ignore[method-assign]
+    monkeypatch.setattr(stub, "handle", answering(httpx.Response(200, content=b"not an image")))
     client, _ = make_app(tmp_path, stub)
     response = client.get(f"/img/face/{corpus.faces.face_ids[0]}")
     assert response.status_code == 502
@@ -622,13 +625,14 @@ def test_production_wiring_refuses_an_owner_id_that_is_not_a_uuid(
     tmp_path: Path, corpus: Corpus, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stub = library_stub(corpus)
-    monkeypatch.setattr(ImmichClient, "my_user", lambda _self: {"id": "user-1"})
+    monkeypatch.setattr(ImmichClient, "my_user", answering({"id": "user-1"}))
     status = production_deps(tmp_path, stub, database_url="postgresql://db.invalid/x").workbench.load()
     assert status.state == "error"
     assert status.error is not None
     assert "user.read" in status.error
     assert "owner id is not a UUID" in status.error
-    monkeypatch.setattr(ImmichClient, "my_user", lambda _self: {})
+    no_id: dict[str, str] = {}
+    monkeypatch.setattr(ImmichClient, "my_user", answering(no_id))
     status = production_deps(tmp_path, stub, database_url="postgresql://db.invalid/x").workbench.load()
     assert status.error is not None
     assert "user has no id" in status.error
@@ -643,7 +647,9 @@ def test_candidates_report_the_generation_their_search_used(
 
     def search_then_move_on(*args: Any) -> Searched:
         searched = original(*args)
-        bench._store.assignment_generation += 5  # pyright: ignore[reportPrivateUsage, reportOptionalMemberAccess]
+        store = bench._store  # pyright: ignore[reportPrivateUsage]
+        assert store is not None
+        store.assignment_generation += 5
         return searched
 
     monkeypatch.setattr(bench, "search", search_then_move_on)
@@ -656,14 +662,16 @@ class DroppedBody(httpx.SyncByteStream):
         yield b""
 
 
-def serve_answer(stub: StubImmich, response: httpx.Response) -> None:
-    stub.handle = lambda _request: response  # type: ignore[method-assign]
+def serve_answer(monkeypatch: pytest.MonkeyPatch, stub: StubImmich, response: httpx.Response) -> None:
+    monkeypatch.setattr(stub, "handle", answering(response))
 
 
 @pytest.mark.parametrize("route", ["/img/face/{face}", "/img/asset/{asset}"])
-def test_an_unreadable_error_body_is_502_and_closes_the_client(tmp_path: Path, corpus: Corpus, route: str) -> None:
+def test_an_unreadable_error_body_is_502_and_closes_the_client(
+    tmp_path: Path, corpus: Corpus, route: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     stub = library_stub(corpus)
-    serve_answer(stub, httpx.Response(500, stream=DroppedBody()))
+    serve_answer(monkeypatch, stub, httpx.Response(500, stream=DroppedBody()))
     created: list[ImmichClient] = []
     client, _ = make_app(tmp_path, stub, created=created)
     face = corpus.faces.face_ids[0]
@@ -679,15 +687,15 @@ def test_the_proxy_closes_the_client_when_the_browser_leaves_before_the_body(tmp
     created: list[ImmichClient] = []
     app = make_app(tmp_path, stub, created=created)[0].app
     asset = corpus.faces.assets[int(corpus.faces.face_asset[0])].id
-    sent: list[dict[str, object]] = []
+    sent: list[Message] = []
 
-    async def receive() -> dict[str, object]:
+    async def receive() -> Message:
         return {"type": "http.disconnect"}
 
-    async def send(message: dict[str, object]) -> None:
+    async def send(message: Message) -> None:
         sent.append(message)
 
-    scope = {
+    scope: Scope = {
         "type": "http",
         "asgi": {"version": "3.0", "spec_version": "2.3"},
         "http_version": "1.1",
@@ -701,7 +709,7 @@ def test_the_proxy_closes_the_client_when_the_browser_leaves_before_the_body(tmp
         "client": ("test", 1),
         "root_path": "",
     }
-    asyncio.run(app(scope, receive, send))  # type: ignore[arg-type]
+    asyncio.run(app(scope, receive, send))
     assert created
     assert all(client._http.is_closed for client in created)  # pyright: ignore[reportPrivateUsage]
 
@@ -718,9 +726,11 @@ def test_the_proxy_closes_the_client_when_the_stream_never_starts(tmp_path: Path
     assert client._http.is_closed  # pyright: ignore[reportPrivateUsage]
 
 
-def test_a_content_type_that_is_not_a_raster_image_is_refused(tmp_path: Path, corpus: Corpus) -> None:
+def test_a_content_type_that_is_not_a_raster_image_is_refused(
+    tmp_path: Path, corpus: Corpus, monkeypatch: pytest.MonkeyPatch
+) -> None:
     stub = library_stub(corpus)
-    serve_answer(stub, httpx.Response(200, content=b"<svg/>", headers={"content-type": "image/svg+xml"}))
+    serve_answer(monkeypatch, stub, httpx.Response(200, content=b"<svg/>", headers={"content-type": "image/svg+xml"}))
     created: list[ImmichClient] = []
     client, _ = make_app(tmp_path, stub, created=created)
     asset = corpus.faces.assets[int(corpus.faces.face_asset[0])].id
@@ -732,9 +742,9 @@ def test_a_content_type_that_is_not_a_raster_image_is_refused(tmp_path: Path, co
 
 
 @pytest.mark.parametrize("kind", ["image/png", "image/webp", "image/avif", "image/gif", "image/jpeg; charset=x"])
-def test_raster_types_pass_through(tmp_path: Path, corpus: Corpus, kind: str) -> None:
+def test_raster_types_pass_through(tmp_path: Path, corpus: Corpus, kind: str, monkeypatch: pytest.MonkeyPatch) -> None:
     stub = library_stub(corpus)
-    serve_answer(stub, httpx.Response(200, content=b"bytes", headers={"content-type": kind}))
+    serve_answer(monkeypatch, stub, httpx.Response(200, content=b"bytes", headers={"content-type": kind}))
     client, _ = make_app(tmp_path, stub)
     asset = corpus.faces.assets[int(corpus.faces.face_asset[0])].id
     response = client.get(f"/img/asset/{asset}")
@@ -773,13 +783,15 @@ def test_a_zero_stored_image_size_is_502_naming_the_face(tmp_path: Path, corpus:
     assert image_calls(stub) == 0
 
 
-def test_an_unexpected_error_opening_the_stream_still_closes_the_client(tmp_path: Path, corpus: Corpus) -> None:
+def test_an_unexpected_error_opening_the_stream_still_closes_the_client(
+    tmp_path: Path, corpus: Corpus, monkeypatch: pytest.MonkeyPatch
+) -> None:
     stub = library_stub(corpus)
 
     def explode(_request: httpx.Request) -> httpx.Response:
         raise RuntimeError("transport bug")
 
-    stub.handle = explode  # type: ignore[method-assign]
+    monkeypatch.setattr(stub, "handle", explode)
     created: list[ImmichClient] = []
     client, _ = make_app(tmp_path, stub, created=created)
     asset = corpus.faces.assets[int(corpus.faces.face_asset[0])].id
@@ -788,7 +800,7 @@ def test_an_unexpected_error_opening_the_stream_still_closes_the_client(tmp_path
     assert created[0]._http.is_closed  # pyright: ignore[reportPrivateUsage]
 
 
-def everyone(client: TestClient, **params: object) -> list[dict[str, Any]]:
+def everyone(client: TestClient, **params: str | int) -> list[dict[str, Any]]:
     """Every person of a filter, read in pages of 7 so paging is part of what the caller checks."""
     found: list[dict[str, Any]] = []
     while True:
@@ -808,7 +820,7 @@ def test_people_offset_pages_without_gaps_or_overlap(tmp_path: Path, corpus: Cor
 
 
 @pytest.mark.parametrize("offset", [-1, "x"])
-def test_people_offset_bounds(tmp_path: Path, corpus: Corpus, offset: object) -> None:
+def test_people_offset_bounds(tmp_path: Path, corpus: Corpus, offset: int | str) -> None:
     client, _ = make_app(tmp_path, library_stub(corpus))
     assert client.get("/api/people", params={"offset": offset}).status_code == 422
 

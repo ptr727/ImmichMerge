@@ -18,9 +18,8 @@ from typing import Any
 import httpx
 import psycopg
 import pytest
-from conftest import Tier2, settled
 from replay_proof import Face, edited, faces
-from test_tier2_writes_http import call, run, tool  # noqa: F401 - `tool` is the fixture used here
+from tier2_support import Tier2, call, run, settled
 
 from immich_merge.fingerprint import edits_fingerprint
 from immich_merge.postgres_source import PostgresSource
@@ -59,7 +58,7 @@ def put_together(
     if not held:
         return None
     target = min(held, key=lambda person: (-held[person], person))
-    others = set().union(*(found for other, found in mine.items() if other != label))
+    others = set[str]().union(*(found for other, found in mine.items() if other != label))
     foreign = sorted(each for each in others if owner[each] == target)
     if foreign:
         done(tool_client, "/api/face-moves", {"person_id": target, "face_ids": foreign, "new_person": {}})
@@ -78,7 +77,7 @@ def put_together(
 
 
 def test_answers_are_given_through_the_tool_and_exported(
-    tool: httpx.Client,  # noqa: F811
+    tool: httpx.Client,
     tier2: Tier2,
     db: psycopg.Connection[Any],
 ) -> None:
@@ -114,7 +113,7 @@ def test_answers_are_given_through_the_tool_and_exported(
     turned = {photos[first][0]: 90, photos[second][0]: 180}
     dismissed = photos[third][0]
     confirmed = photos[fourth][0]
-    chosen = {
+    chosen: dict[str, Any] = {
         "turned": turned,
         "dismissed": dismissed,
         "rewritten": [photos[first][0], confirmed, photos[fifth][0]],

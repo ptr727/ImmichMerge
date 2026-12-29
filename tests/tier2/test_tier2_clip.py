@@ -6,7 +6,7 @@ from typing import Any
 import numpy as np
 import psycopg
 import pytest
-from conftest import Tier2
+from tier2_support import Tier2
 
 from immich_merge.clip_detector import median_cosine
 from immich_merge.clip_scan import (

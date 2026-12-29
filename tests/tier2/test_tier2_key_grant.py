@@ -3,9 +3,9 @@
 from pathlib import Path
 
 import httpx
-from conftest import Tier2
 from fastapi.testclient import TestClient
 from support import make_env
+from tier2_support import Tier2
 
 from immich_merge.api import Dependencies, create_app
 from immich_merge.config import SettingsStore

@@ -3,7 +3,7 @@
 from typing import Any, LiteralString
 
 import psycopg
-from conftest import Tier2
+from tier2_support import Tier2
 
 from immich_merge import immich_schema
 

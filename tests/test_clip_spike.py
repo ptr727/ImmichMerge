@@ -1,18 +1,21 @@
 """The spike script's measurement and collection on synthetic arrays, and its command line."""
 
-import importlib
 import subprocess
 import sys
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
+from typing import Any
 
+import clip_spike as spike
 import numpy as np
 import pytest
 from numpy.typing import NDArray
+from support import answering
 
 from immich_merge import clip_scan
-from immich_merge.clip_detector import ImageDecodeError, TurnClassifier, train
+from immich_merge.clip_detector import ImageDecodeError, TurnClassifier, train, turn_labels
 from immich_merge.immich_client import (
     ImmichError,
     MachineLearningAssetError,
@@ -23,15 +26,11 @@ from immich_merge.immich_client import (
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "clip_spike.py"
 DIMENSION = 24
+StoredOf = Callable[[Sequence[str]], dict[str, NDArray[np.float32]]]
+Fetch = Callable[[str], bytes]
 
 
-@pytest.fixture
-def spike(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
-    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
-    return importlib.import_module("clip_spike")
-
-
-def synthetic_encodes(spike: ModuleType, count: int, noise: float = 0.02) -> object:
+def synthetic_encodes(count: int, noise: float = 0.02) -> spike.Encodes:
     rng = np.random.default_rng(5)
     q, _ = np.linalg.qr(rng.normal(size=(DIMENSION, DIMENSION)))
     common = rng.normal(size=DIMENSION)
@@ -49,12 +48,14 @@ def synthetic_encodes(spike: ModuleType, count: int, noise: float = 0.02) -> obj
     )
 
 
-def test_the_measurements_on_separable_synthetic_embeddings(spike: ModuleType) -> None:
-    result = spike.measure(synthetic_encodes(spike, 150), seed=1)
+def test_the_measurements_on_separable_synthetic_embeddings() -> None:
+    result = spike.measure(synthetic_encodes(150), seed=1)
     assert result.assets == 150
     assert result.held_out == 30
     assert result.supplied is None
     assert result.local.accuracy > 0.95
+    assert result.cosine is not None
+    assert result.below_floor is not None
     assert result.cosine["median"] > 0.95
     assert result.below_floor[0.90] < 0.2
     thresholds = [row[0] for row in result.local.stage1]
@@ -72,16 +73,18 @@ def test_the_measurements_on_separable_synthetic_embeddings(spike: ModuleType) -
     assert result.local.confidence_correct is not None
     assert result.local.confidence_correct.median > 0.5
     assert result.encode_first == 3.0
+    assert result.encode_rest is not None
     assert result.encode_rest["max"] == 0.6
 
 
-def test_a_supplied_classifier_is_held_to_the_match_bar(spike: ModuleType) -> None:
+def test_a_supplied_classifier_is_held_to_the_match_bar() -> None:
     """The blind classifier gives each turn 0.25, so nothing is below the threshold and no photo is turned."""
-    encodes = synthetic_encodes(spike, 150)
-    fit = encodes.turns.reshape(-1, DIMENSION)  # type: ignore[attr-defined]
-    good = train(fit, spike.turn_labels(150))
+    encodes = synthetic_encodes(150)
+    fit = encodes.turns.reshape(-1, DIMENSION)
+    good = train(fit, turn_labels(150))
     blind = TurnClassifier(np.zeros((DIMENSION, 4)), np.zeros(4))
     matched = spike.measure(encodes, 1, good)
+    assert matched.supplied is not None
     assert [row[4] for row in spike.match_bar(matched.local, matched.supplied)] == [True] * 4
     assert "Match bar met: yes" in spike.render(matched, "ViT-Test__synthetic", 150, {}, 5.0)
     for served, warned in (("v2", False), ("main", True)):
@@ -89,24 +92,24 @@ def test_a_supplied_classifier_is_held_to_the_match_bar(spike: ModuleType) -> No
         assert f"trained on the `v2` model files, and the service is stated to run `{served}`" in text
         assert ("The model files differ" in text) is warned
     missed = spike.measure(encodes, 1, blind)
+    assert missed.supplied is not None
     assert [row[4] for row in spike.match_bar(missed.local, missed.supplied)] == [False, False, True, False]
     assert "Match bar met: no" in spike.render(missed, "ViT-Test__synthetic", 150, {}, 5.0)
     flooded = spike.measure(encodes, 1, blind, supplied_threshold=0.3)
+    assert flooded.supplied is not None
     assert flooded.supplied.upright_candidates == 1.0
     assert flooded.local.threshold == 0.25
 
 
 @pytest.mark.parametrize(("loss", "met"), [(0.02, True), (0.021, False)])
-def test_the_match_bar_admits_a_loss_of_exactly_its_limit(spike: ModuleType, loss: float, met: bool) -> None:
-    encodes = synthetic_encodes(spike, 120)
+def test_the_match_bar_admits_a_loss_of_exactly_its_limit(loss: float, met: bool) -> None:
+    encodes = synthetic_encodes(120)
     local = replace(spike.measure(encodes, 1).local, angle_share=dict.fromkeys(range(4), 0.985))
     supplied = replace(local, angle_share=dict.fromkeys(range(4), 0.985 - loss))
     assert spike.match_bar(local, supplied)[0][4] is met
 
 
-def test_a_file_that_is_no_classifier_is_refused(
-    spike: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_a_file_that_is_no_classifier_is_refused(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     path = tmp_path / "classifier.npz"
     path.write_bytes(b"not a classifier")
     assert spike.run(spike.build_parser().parse_args(["--classifier", str(path)])) == 2
@@ -118,9 +121,9 @@ def test_a_file_that_is_no_classifier_is_refused(
         spike.load_classifier(path)
 
 
-def test_a_dimension_mismatch_skips_the_stored_comparison(spike: ModuleType) -> None:
-    encodes = synthetic_encodes(spike, 120)
-    encodes.stored = encodes.stored[:, :10]  # pyright: ignore[reportAttributeAccessIssue]
+def test_a_dimension_mismatch_skips_the_stored_comparison() -> None:
+    encodes = synthetic_encodes(120)
+    encodes.stored = encodes.stored[:, :10]
     result = spike.measure(encodes, seed=1)
     assert result.cosine is None
     assert result.below_floor is None
@@ -128,8 +131,8 @@ def test_a_dimension_mismatch_skips_the_stored_comparison(spike: ModuleType) -> 
     assert "model mismatch" in spike.render(result, "model", 130, {}, 5.0)
 
 
-def test_the_report_has_aggregates_only(spike: ModuleType) -> None:
-    encodes = synthetic_encodes(spike, 120)
+def test_the_report_has_aggregates_only() -> None:
+    encodes = synthetic_encodes(120)
     text = spike.render(spike.measure(encodes, seed=1), "ViT-Test__synthetic", 130, {"undecodable preview": 3}, 12.0)
     for heading in ("# CLIP spike report", "## Classifier", "## Stage 1", "## Stage 2", "## Timing"):
         assert heading in text
@@ -144,7 +147,6 @@ def test_the_report_has_aggregates_only(spike: ModuleType) -> None:
     [("immich-app/ViT-Test", "no service here"), ("ViT-Test", "no service here"), ("ViT-Other", "is for ViT-Test")],
 )
 def test_a_supplied_classifier_must_be_for_the_configured_model(
-    spike: ModuleType,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -159,9 +161,11 @@ def test_a_supplied_classifier_must_be_for_the_configured_model(
     monkeypatch.setenv("IMMICH_URL", "http://immich.example")
     monkeypatch.setenv("DATABASE_URL", "postgresql://db.example/immich")
     monkeypatch.delenv("IMMICHMERGE_ML_URL", raising=False)
-    config = {"machineLearning": {"enabled": True, "clip": {"enabled": True, "modelName": configured}, "urls": []}}
+    config: dict[str, Any] = {
+        "machineLearning": {"enabled": True, "clip": {"enabled": True, "modelName": configured}, "urls": []}
+    }
     client = SimpleNamespace(admin_config=lambda: config, my_user=lambda: {"id": "u1"}, close=lambda: None)
-    monkeypatch.setattr(spike, "ImmichClient", lambda _url, _key: client)
+    monkeypatch.setattr(spike, "ImmichClient", answering(client))
 
     def refuse(_urls: list[str], _override: str | None) -> str:
         raise MachineLearningError("no service here")
@@ -173,15 +177,17 @@ def test_a_supplied_classifier_must_be_for_the_configured_model(
     assert message in capsys.readouterr().err
 
 
-def test_the_machine_learning_variable_overrides_the_config(spike: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_machine_learning_variable_overrides_the_config(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("IMMICH_API_KEY", "IMMICH_ADMIN_API_KEY"):
         monkeypatch.setenv(name, "synthetic")
     monkeypatch.setenv("IMMICH_URL", "http://immich.example")
     monkeypatch.setenv("DATABASE_URL", "postgresql://db.example/immich")
     monkeypatch.setenv("IMMICHMERGE_ML_URL", "http://ml.example:3003")
-    config = {"machineLearning": {"enabled": True, "clip": {"enabled": True, "modelName": "ViT-Test"}, "urls": []}}
+    config: dict[str, Any] = {
+        "machineLearning": {"enabled": True, "clip": {"enabled": True, "modelName": "ViT-Test"}, "urls": []}
+    }
     client = SimpleNamespace(admin_config=lambda: config, my_user=lambda: {"id": "u1"}, close=lambda: None)
-    monkeypatch.setattr(spike, "ImmichClient", lambda _url, _key: client)
+    monkeypatch.setattr(spike, "ImmichClient", answering(client))
     overrides: list[str | None] = []
 
     def record(_urls: list[str], override: str | None) -> str:
@@ -193,9 +199,7 @@ def test_the_machine_learning_variable_overrides_the_config(spike: ModuleType, m
     assert overrides == ["http://ml.example:3003"]
 
 
-def fakes(
-    spike: ModuleType, failures: dict[str, Exception] | None = None, count: int = 4
-) -> tuple[list[str], object, object, object]:
+def fakes(failures: dict[str, Exception] | None = None, count: int = 4) -> tuple[list[str], StoredOf, Fetch]:
     ids = [f"a{i}" for i in range(count)]
     stored = {i: np.full(3, 1.0, dtype=np.float32) for i in ids}
     failing = failures or {}
@@ -205,23 +209,26 @@ def fakes(
             raise failing[asset_id]
         return asset_id.encode()
 
-    return ids, (lambda chunk: {i: stored[i] for i in chunk if i in stored}), fetch, spike
+    def stored_of(chunk: Sequence[str]) -> dict[str, NDArray[np.float32]]:
+        return {i: stored[i] for i in chunk if i in stored}
+
+    return ids, stored_of, fetch
 
 
-def png_stub(monkeypatch: pytest.MonkeyPatch, spike: ModuleType) -> None:
-    monkeypatch.setattr(clip_scan, "turned_pngs", lambda _image: [b"0", b"1", b"2", b"3"])
+def png_stub(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(clip_scan, "turned_pngs", answering([b"0", b"1", b"2", b"3"]))
 
 
 def encode_of(image: bytes) -> NDArray[np.float32]:
     return np.full(3, float(len(image)), dtype=np.float32)
 
 
-def test_collect_skips_an_asset_that_fails_on_its_own(spike: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
-    png_stub(monkeypatch, spike)
+def test_collect_skips_an_asset_that_fails_on_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    png_stub(monkeypatch)
     failures: dict[str, Exception] = {"a1": ImmichError("gone", 404), "a2": ImmichError("broken", 500)}
-    ids, stored_of, fetch, _ = fakes(spike, failures, count=5)
+    ids, stored_of, fetch = fakes(failures, count=5)
     reported: list[int] = []
-    result = spike.collect(ids, stored_of, fetch, encode_of, lambda done, _total: reported.append(done))  # pyright: ignore[reportArgumentType]
+    result = spike.collect(ids, stored_of, fetch, encode_of, lambda done, _total: reported.append(done))
     assert reported == [1, 2, 3, 4, 5]
     assert result.asset_ids == ["a0", "a3", "a4"]
     assert result.skipped == {"immich refused the preview": 2}
@@ -229,10 +236,8 @@ def test_collect_skips_an_asset_that_fails_on_its_own(spike: ModuleType, monkeyp
     assert len(result.seconds) == 15
 
 
-def test_collect_skips_an_undecodable_preview_and_a_service_refusal(
-    spike: ModuleType, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ids, stored_of, fetch, _ = fakes(spike, {"a1": ImmichError("gone", 404)}, count=4)
+def test_collect_skips_an_undecodable_preview_and_a_service_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
+    ids, stored_of, fetch = fakes({"a1": ImmichError("gone", 404)}, count=4)
 
     def turned(image: bytes) -> list[bytes]:
         if image == b"a2":
@@ -245,7 +250,7 @@ def test_collect_skips_an_undecodable_preview_and_a_service_refusal(
         return encode_of(image)
 
     monkeypatch.setattr(clip_scan, "turned_pngs", turned)
-    result = spike.collect(ids, stored_of, fetch, encode)  # pyright: ignore[reportArgumentType]
+    result = spike.collect(ids, stored_of, fetch, encode)
     assert result.asset_ids == ["a0"]
     assert result.skipped == {
         "immich refused the preview": 1,
@@ -258,10 +263,10 @@ def test_collect_skips_an_undecodable_preview_and_a_service_refusal(
     "error", [ImmichError("Immich is unreachable: ConnectError"), MachineLearningServiceError("down")]
 )
 def test_collect_ends_on_a_connection_failure_or_a_service_failure(
-    spike: ModuleType, monkeypatch: pytest.MonkeyPatch, error: Exception
+    monkeypatch: pytest.MonkeyPatch, error: Exception
 ) -> None:
-    png_stub(monkeypatch, spike)
-    ids, stored_of, _, _ = fakes(spike)
+    png_stub(monkeypatch)
+    ids, stored_of, _ = fakes()
 
     def fetch(asset_id: str) -> bytes:
         if isinstance(error, ImmichError) and asset_id == "a1":
@@ -274,16 +279,16 @@ def test_collect_ends_on_a_connection_failure_or_a_service_failure(
         return encode_of(image)
 
     with pytest.raises(spike.RunEndedError):
-        spike.collect(ids, stored_of, fetch, encode)  # pyright: ignore[reportArgumentType]
+        spike.collect(ids, stored_of, fetch, encode)
 
 
-def test_ten_skips_in_a_row_end_the_run_but_a_success_resets_the_count(
-    spike: ModuleType, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    png_stub(monkeypatch, spike)
+def test_ten_skips_in_a_row_end_the_run_but_a_success_resets_the_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    png_stub(monkeypatch)
     ids = [f"a{i}" for i in range(25)]
-    stored_of = lambda chunk: {i: np.ones(3, dtype=np.float32) for i in chunk}  # noqa: E731
     bad = {f"a{i}" for i in range(0, 9)} | {f"a{i}" for i in range(10, 19)}
+
+    def stored_of(chunk: Sequence[str]) -> dict[str, NDArray[np.float32]]:
+        return {i: np.ones(3, dtype=np.float32) for i in chunk}
 
     def fetch(asset_id: str) -> bytes:
         if asset_id in bad:
@@ -326,9 +331,7 @@ def test_an_unknown_argument_is_refused_before_any_work() -> None:
     assert "unrecognized arguments" in done.stderr
 
 
-def test_an_interrupted_report_write_leaves_the_old_report(
-    spike: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_an_interrupted_report_write_leaves_the_old_report(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     report = tmp_path / "reports" / "report.md"
     spike.write_report(report, "old report\n")
     written = Path.write_text
@@ -345,7 +348,8 @@ def test_an_interrupted_report_write_leaves_the_old_report(
 
 
 def test_missing_settings_are_named_and_the_run_stops(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], spike: ModuleType
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     for name in ("IMMICH_URL", "IMMICH_API_KEY", "IMMICH_ADMIN_API_KEY", "DATABASE_URL"):
         monkeypatch.delenv(name, raising=False)

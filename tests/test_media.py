@@ -23,7 +23,8 @@ def solid(width: int, height: int, color: tuple[int, int, int]) -> bytes:
     return out.getvalue()
 
 
-def near(actual: tuple[int, ...], expected: tuple[int, int, int], tolerance: int = 12) -> bool:
+def near(actual: float | tuple[int, ...] | None, expected: tuple[int, int, int], tolerance: int = 12) -> bool:
+    assert isinstance(actual, tuple)
     return all(abs(a - e) <= tolerance for a, e in zip(actual[:3], expected, strict=True))
 
 
@@ -32,7 +33,7 @@ def test_crop_is_square_jpeg_of_the_requested_size() -> None:
     image = Image.open(io.BytesIO(data))
     assert image.format == "JPEG"
     assert image.size == (160, 160)
-    assert near(image.convert("RGB").getpixel((80, 80)), (200, 30, 30), 8)  # type: ignore[arg-type]
+    assert near(image.convert("RGB").getpixel((80, 80)), (200, 30, 30), 8)
 
 
 def test_crop_scales_the_box_to_the_fetched_image() -> None:
@@ -43,21 +44,21 @@ def test_crop_scales_the_box_to_the_fetched_image() -> None:
     # The stored box is for a 200x100 original, so it covers the red block of the 100x50 fetch.
     data = crop_face(out.getvalue(), (80, 40, 120, 60), (200, 100), 160)
     pixel = Image.open(io.BytesIO(data)).convert("RGB").getpixel((80, 80))
-    assert near(pixel, (255, 0, 0), 20)  # type: ignore[arg-type]
+    assert near(pixel, (255, 0, 0), 20)
 
 
 def test_crop_outside_the_image_is_gray_and_is_not_shifted() -> None:
     data = crop_face(solid(100, 100, (255, 0, 0)), (0, 0, 20, 20), (100, 100), 160)
     image = Image.open(io.BytesIO(data)).convert("RGB")
     # The square is 28 wide around (10, 10), so its first 4 pixels are outside the image.
-    assert near(image.getpixel((2, 2)), (128, 128, 128))  # type: ignore[arg-type]
-    assert near(image.getpixel((150, 150)), (255, 0, 0), 20)  # type: ignore[arg-type]
-    assert near(image.getpixel((80, 80)), (255, 0, 0), 20)  # type: ignore[arg-type]
+    assert near(image.getpixel((2, 2)), (128, 128, 128))
+    assert near(image.getpixel((150, 150)), (255, 0, 0), 20)
+    assert near(image.getpixel((80, 80)), (255, 0, 0), 20)
 
 
 def test_crop_entirely_outside_is_all_gray() -> None:
     data = crop_face(solid(10, 10, (255, 0, 0)), (5000, 5000, 5010, 5010), (100, 100), 160)
-    assert near(Image.open(io.BytesIO(data)).convert("RGB").getpixel((80, 80)), (128, 128, 128))  # type: ignore[arg-type]
+    assert near(Image.open(io.BytesIO(data)).convert("RGB").getpixel((80, 80)), (128, 128, 128))
 
 
 def test_crop_of_a_degenerate_box_still_returns_an_image() -> None:

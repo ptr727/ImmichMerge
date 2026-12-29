@@ -43,30 +43,30 @@ def build_router() -> APIRouter:
             raise HTTPException(status_code=error.status, detail=error.detail) from error
 
     @router.get("")
-    def get_document(user: CurrentUser) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def get_document(user: CurrentUser) -> dict[str, Any]:
         return run(user.duplicates.document)
 
     @router.post("/find", status_code=202)
-    def find(user: CurrentUser, _body: _Body) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def find(user: CurrentUser, _body: _Body) -> dict[str, Any]:
         return run(user.duplicates.find)
 
     @router.post("/stop")
-    def stop(user: CurrentUser, _body: _Body) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def stop(user: CurrentUser, _body: _Body) -> dict[str, Any]:
         return run(user.duplicates.stop)
 
     @router.get("/queue")
-    def queue(  # pyright: ignore[reportUnusedFunction]
+    def queue(
         user: CurrentUser,
         limit: int = Query(QUEUE_LIMIT, ge=1, le=QUEUE_MAX),
     ) -> dict[str, Any]:
         return {"pairs": run(lambda: user.duplicates.queue(limit))}
 
     @router.post("/answers")
-    def answers(user: CurrentUser, body: AnswerBody, client: ClientHeader = "script") -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    def answers(user: CurrentUser, body: AnswerBody, client: ClientHeader = "script") -> dict[str, Any]:
         return run(lambda: user.duplicates.answer(body.first, body.second, body.answer, client))
 
     @router.get("/export")
-    def export(user: CurrentUser) -> Response:  # pyright: ignore[reportUnusedFunction]
+    def export(user: CurrentUser) -> Response:
         return Response(
             run(user.duplicates.export),
             media_type="application/jsonl",

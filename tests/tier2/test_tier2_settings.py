@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pytest
-from conftest import Tier2
+from tier2_support import Tier2
 
 from immich_merge import face_settings, state
 from immich_merge.immich_client import ImmichClient

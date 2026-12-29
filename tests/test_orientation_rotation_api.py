@@ -4,6 +4,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 from stub_immich import KeyRecord, StubAsset, StubImmich
@@ -14,6 +15,7 @@ from immich_merge.config import SettingsStore
 from immich_merge.immich_client import ImmichClient
 from immich_merge.immich_schema import DatabaseStatus
 from immich_merge.rotation_model import Judgment
+from immich_merge.user_context import UserContext
 from immich_merge.workbench import Workbench
 
 
@@ -118,7 +120,9 @@ def test_the_apps_shutdown_stops_a_running_scan(tmp_path: Path) -> None:
         client.post("/api/orientation/rotation", json={})
         assert model.reached.wait(10)
         app = client.app
+        assert isinstance(app, FastAPI)
         threading.Timer(0.2, model.release.set).start()
-    scan = app.state.user.rotation  # type: ignore[union-attr]  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType, reportUnknownVariableType]
+    user: UserContext = app.state.user
+    scan = user.rotation
     assert not scan.running
     assert scan.document()["state"] == "stopped"

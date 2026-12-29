@@ -335,12 +335,14 @@ def tick(schedule: ScanSchedule) -> dict[str, Any]:
     """Run one tick through the real Scan now path and return its document once it ended."""
     schedule.run_now()
     wait_for(lambda: not schedule.document()["running"])
-    last = schedule.document()["last"]
+    last: dict[str, Any] | None = schedule.document()["last"]
     assert last is not None
     return last
 
 
-def test_a_scheduled_tick_sets_the_next_run_before_it_releases_the_lock(tmp_path: Path) -> None:
+def test_a_scheduled_tick_sets_the_next_run_before_it_releases_the_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     harness = Harness(tmp_path, make_stub())
     moments = iter(datetime(2026, 1, 1, tzinfo=UTC) + timedelta(minutes=n) for n in range(1000))
     schedule = ScanSchedule(
@@ -355,7 +357,7 @@ def test_a_scheduled_tick_sets_the_next_run_before_it_releases_the_lock(tmp_path
     seen: list[str | None] = []
 
     class Spy:
-        def __init__(self, inner: Any) -> None:
+        def __init__(self, inner: threading.Lock) -> None:
             self.inner = inner
 
         def acquire(self, *, blocking: bool) -> bool:
@@ -368,7 +370,7 @@ def test_a_scheduled_tick_sets_the_next_run_before_it_releases_the_lock(tmp_path
             seen.append(schedule.document()["next_run_at"])
             self.inner.release()
 
-    schedule._tick_lock = Spy(schedule._tick_lock)  # type: ignore[assignment]  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(schedule, "_tick_lock", Spy(schedule._tick_lock))  # pyright: ignore[reportPrivateUsage]
     schedule.start()
     try:
         wait_for(lambda: bool(seen))
@@ -411,7 +413,8 @@ def schedule_client(tmp_path: Path, stub: StubImmich, **env: Any) -> TestClient:
 
 def finished(client: TestClient) -> dict[str, Any]:
     wait_for(lambda: not client.get("/api/orientation/schedule").json()["running"])
-    return client.get("/api/orientation/schedule").json()
+    document: dict[str, Any] = client.get("/api/orientation/schedule").json()
+    return document
 
 
 def test_the_schedule_route_answers_before_any_tick(tmp_path: Path) -> None:
