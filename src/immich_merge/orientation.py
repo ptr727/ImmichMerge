@@ -39,6 +39,7 @@ from immich_merge.immich_schema import (
     ORIENTATION_NEWEST_SQL,
     PHOTOS_BY_SHA1_SQL,
     PHOTOS_SQL,
+    PREVIEW_VERSIONS_SQL,
     connect_read_only,
 )
 from immich_merge.media import CLOCKWISE
@@ -167,6 +168,10 @@ class SuspectSession(Protocol):
         """The id of every image a source may queue."""
         ...
 
+    def preview_versions(self) -> dict[str, str]:
+        """Every image the photo analysis reads, each with the version of its preview."""
+        ...
+
     def duplicate_images(self) -> list[DuplicateImage]:
         """Every image a source may queue that sits in a duplicate group, by group."""
         ...
@@ -261,6 +266,10 @@ class _PostgresSession:
     def image_ids(self) -> list[str]:
         rows = self._conn.execute(ORIENTATION_IDS_SQL, (self._owner,)).fetchall()
         return [str(row[0]) for row in rows]
+
+    def preview_versions(self) -> dict[str, str]:
+        rows = self._conn.execute(PREVIEW_VERSIONS_SQL, (self._owner,)).fetchall()
+        return {str(row[0]): str(row[1]) for row in rows}
 
     def duplicate_images(self) -> list[DuplicateImage]:
         rows = self._conn.execute(DUPLICATE_IMAGES_SQL, (self._owner,)).fetchall()

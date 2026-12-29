@@ -50,6 +50,7 @@ REQUIRED: dict[str, list[str]] = {
         "createdAt",
         "checksum",
         "checksumAlgorithm",
+        "updatedAt",
     ],
     "asset_edit": ["assetId", "action", "parameters", "sequence"],
     "asset_exif": ["assetId", "exifImageWidth", "exifImageHeight", "orientation"],
@@ -142,13 +143,17 @@ Each row also carries the original image's EXIF size and orientation, which a cr
 A size Immich has not recorded is 0, and an asset with no EXIF row has a null orientation.
 """
 
+_TIMELINE_IMAGE: LiteralString = (
+    "asset.\"ownerId\" = %s AND asset.type = 'IMAGE' AND asset.visibility = 'timeline' "
+    'AND asset."deletedAt" IS NULL AND asset.width > 0 AND asset.height > 0'
+)
+
 # The owner's images the Orientation tab may queue, the owner being the first parameter.
 # Each is on the timeline, not trashed, and has recorded dimensions.
 # None is a live photo or has a GIF or SVG file name, since Immich refuses an edit to either.
 # The doubled percent sign is a literal one, since every query here runs with parameters.
 ORIENTATION_CONDITIONS: LiteralString = (
-    "asset.\"ownerId\" = %s AND asset.type = 'IMAGE' AND asset.visibility = 'timeline' "
-    'AND asset."deletedAt" IS NULL AND asset."livePhotoVideoId" IS NULL AND asset.width > 0 AND asset.height > 0 '
+    _TIMELINE_IMAGE + ' AND asset."livePhotoVideoId" IS NULL '
     "AND lower(asset.\"originalFileName\") NOT LIKE '%%.gif' AND lower(asset.\"originalFileName\") NOT LIKE '%%.svg'"
 )
 _ORIENTATION_IMAGES: LiteralString = "FROM asset WHERE " + ORIENTATION_CONDITIONS
@@ -164,6 +169,15 @@ ORIENTATION_NEWEST_SQL: LiteralString = 'SELECT max(asset."createdAt") ' + _ORIE
 
 ORIENTATION_IDS_SQL: LiteralString = "SELECT asset.id::text " + _ORIENTATION_IMAGES + " ORDER BY asset.id"
 """The id of every image the Orientation tab may queue. The owner is the only parameter."""
+
+PREVIEW_VERSIONS_SQL: LiteralString = (
+    'SELECT asset.id::text, asset."updatedAt"::text FROM asset WHERE ' + _TIMELINE_IMAGE
+)
+"""Every image the photo analysis reads, live photos and GIFs included, with the version of its preview.
+
+Immich sets `updatedAt` on every update of the row, so a changed preview always has a newer one.
+The owner is the only parameter.
+"""
 
 # Every image the Orientation tab may queue that sits in an Immich duplicate group, with its group, by group.
 # The owner is the only parameter.

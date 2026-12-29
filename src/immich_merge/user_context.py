@@ -41,6 +41,7 @@ from immich_merge.orientation import (
     detection_running,
 )
 from immich_merge.orientation_schedule import ScanSchedule
+from immich_merge.photo_analysis import AnalysisEnvironment, PhotoAnalysis
 from immich_merge.replay import replay_plan
 from immich_merge.rotation_model import RotationModel
 from immich_merge.rotation_scan import RotationEnvironment, RotationJudge, RotationScan
@@ -146,6 +147,13 @@ class UserContext:
             RotationEnvironment(env.rotation_model, self.immich_client, load_rotation_model),
             unconfigured_reason,
         )
+        self.analysis = PhotoAnalysis(
+            state,
+            None
+            if orientation_reads is None
+            else AnalysisEnvironment(orientation_reads, self.immich_client, queue_status),
+            unconfigured_reason,
+        )
         self.schedule = ScanSchedule(
             state,
             env.scan_interval_hours,
@@ -173,10 +181,12 @@ class UserContext:
         self.clip.begin_shutdown()
         self.rotation.begin_shutdown()
         self.duplicates.begin_shutdown()
+        self.analysis.begin_shutdown()
         await asyncio.to_thread(self.schedule.stop, STOP_JOIN_SECONDS)
         await asyncio.to_thread(self.clip.join, max(0.0, deadline - time.monotonic()))
         await asyncio.to_thread(self.rotation.join, max(0.0, deadline - time.monotonic()))
         await asyncio.to_thread(self.duplicates.join, max(0.0, deadline - time.monotonic()))
+        await asyncio.to_thread(self.analysis.join, max(0.0, deadline - time.monotonic()))
 
     def immich_client(self) -> ImmichApi:
         if self._env.immich_url is None or self._env.api_key is None:

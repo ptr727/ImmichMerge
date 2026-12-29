@@ -116,7 +116,15 @@ def test_a_changed_contract_needs_a_new_version_and_new_wording_does_not(documen
 def test_only_the_supported_routes_are_described(document: dict[str, Any]) -> None:
     paths = document["paths"].keys()
     assert {"/api/status", "/api/candidates", "/api/merge/{run_id}/undo", "/api/orientation/apply"} <= paths
-    internal = ("/healthz", "/img", "/api/duplicates", "/api/pipeline", "/api/face-settings", "/api/assets")
+    internal = (
+        "/healthz",
+        "/img",
+        "/api/analysis",
+        "/api/duplicates",
+        "/api/pipeline",
+        "/api/face-settings",
+        "/api/assets",
+    )
     assert [path for path in paths if path.startswith(internal)] == []
 
 

@@ -18,6 +18,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from immich_merge import api_models as models
 from immich_merge import face_settings, get_version, key_grant, pipeline
+from immich_merge.analysis_api import build_router as build_analysis_router
 from immich_merge.api_models import EmptyBody, answers
 from immich_merge.clip_scan import ClipReads, MachineLearningConnect, PostgresClipReads
 from immich_merge.config import MAX_DISTANCE_CAP, Environment, SettingsFileError, SettingsStore
@@ -678,6 +679,7 @@ def create_app(deps: Dependencies) -> FastAPI:
     app.include_router(sign_in.router(), include_in_schema=False)
     app.include_router(build_router())
     app.include_router(build_duplicates_router(), include_in_schema=False)
+    app.include_router(build_analysis_router(), include_in_schema=False)
 
     @app.exception_handler(NotReady)
     def not_ready(_request: Request, error: NotReady) -> JSONResponse:
