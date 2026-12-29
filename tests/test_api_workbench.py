@@ -641,8 +641,8 @@ def test_candidates_report_the_generation_their_search_used(
     original = bench.search
     anchor = corpus.largest_person[0]
 
-    def search_then_move_on(anchor_id: str, cap: float) -> Searched:
-        searched = original(anchor_id, cap)
+    def search_then_move_on(*args: Any) -> Searched:
+        searched = original(*args)
         bench._store.assignment_generation += 5  # pyright: ignore[reportPrivateUsage, reportOptionalMemberAccess]
         return searched
 

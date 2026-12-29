@@ -6,7 +6,7 @@ e = sqrt(2 d), which is a true metric and so obeys the triangle inequality.
 
 import time
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, cast
@@ -217,7 +217,10 @@ class Match:
 
 
 class CandidateEngine:
-    """Searches a `FaceStore` and caches results per (anchor, cap, assignment generation)."""
+    """Searches a `FaceStore` and caches results per (anchor, cap, assignment generation, people left out).
+
+    `unnamed` holds the person rows whose name does not count, so none is the other named person or a companion.
+    """
 
     def __init__(
         self,
@@ -237,28 +240,31 @@ class CandidateEngine:
         self._block_cells = block_cells
         self._anchor_block = anchor_block
         self._cache_size = cache_size
-        self._cache: OrderedDict[tuple[str, float, int], SearchResult] = OrderedDict()
+        self._cache: OrderedDict[tuple[str, float, int, tuple[int, ...], tuple[int, ...]], SearchResult] = OrderedDict()
 
-    def search(self, anchor_id: str, cap: float) -> SearchResult:
+    def search(
+        self, anchor_id: str, cap: float, *, hidden: Collection[int] = (), unnamed: Collection[int] = ()
+    ) -> SearchResult:
+        """Everyone and every loose face within the cap of the anchor, without the people of the `hidden` rows."""
         if not 0 < cap <= 2:
             raise ValueError(f"distance cap must be above 0 and at most 2, got {cap}")
         store = self._store
         anchor_row = store.person_index.get(anchor_id)
         if anchor_row is None:
             raise UnknownAnchorError(anchor_id)
-        key = (anchor_id, cap, store.assignment_generation)
+        key = (anchor_id, cap, store.assignment_generation, tuple(sorted(hidden)), tuple(sorted(unnamed)))
         cached = self._cache.get(key)
         if cached is not None:
             self._cache.move_to_end(key)
             return cached
-        result = self._compute(anchor_id, anchor_row, cap)
+        result = self._compute(anchor_id, anchor_row, cap, key[3], key[4])
         self._cache[key] = result
         while len(self._cache) > self._cache_size:
             self._cache.popitem(last=False)
         return result
 
     def match(
-        self, anchor_id: str, person_ids: Sequence[str], face_ids: Sequence[str]
+        self, anchor_id: str, person_ids: Sequence[str], face_ids: Sequence[str], *, unnamed: Collection[int] = ()
     ) -> dict[tuple[Literal["person", "face"], str], Match]:
         """The closest pair of faces for each given person and face, whatever its distance, by kind and id.
 
@@ -281,7 +287,7 @@ class CandidateEngine:
         people_count = len(store.people)
         groups = np.concatenate([store.face_person[owned], people_count + np.arange(loose.size)]).astype(np.intp)
         distance, matched = self._nearest(rows, anchor_rows)
-        others = self._other_named(anchor_row, rows, groups)
+        others = self._other_named([anchor_row, *unnamed], rows, groups)
         order = np.lexsort((rows, distance, groups))
         present, first = np.unique(groups[order], return_index=True)
         found: dict[tuple[Literal["person", "face"], str], Match] = {}
@@ -295,11 +301,13 @@ class CandidateEngine:
                 found["face", face_id] = match
         return found
 
-    def _compute(self, anchor_id: str, anchor_row: int, cap: float) -> SearchResult:
+    def _compute(
+        self, anchor_id: str, anchor_row: int, cap: float, hidden: Sequence[int], unnamed: Sequence[int]
+    ) -> SearchResult:
         started = time.perf_counter()
         store = self._store
         anchor_rows = np.flatnonzero(store.face_person == anchor_row)
-        candidate_rows = np.flatnonzero(store.face_person != anchor_row)
+        candidate_rows = np.flatnonzero(~np.isin(store.face_person, [anchor_row, *hidden]))
         method: Literal["exact", "exemplar"] = "exact"
         survivors = candidate_rows
         if anchor_rows.size and anchor_rows.size * candidate_rows.size > self._budget:
@@ -307,7 +315,7 @@ class CandidateEngine:
             survivors = self._prune(anchor_rows, candidate_rows, float(np.sqrt(2 * cap)))
         candidates: tuple[Candidate, ...] = ()
         if anchor_rows.size and survivors.size:
-            candidates = self._rank(anchor_row, anchor_rows, candidate_rows, survivors, cap)
+            candidates = self._rank([anchor_row, *unnamed], anchor_rows, candidate_rows, survivors, cap)
         return SearchResult(
             anchor_id=anchor_id,
             cap=cap,
@@ -365,8 +373,14 @@ class CandidateEngine:
         return distance.astype(np.float32), position
 
     def _rank(
-        self, anchor_row: int, anchor_rows: IndexArray, candidate_rows: IndexArray, survivors: IndexArray, cap: float
+        self,
+        excluded: Sequence[int],
+        anchor_rows: IndexArray,
+        candidate_rows: IndexArray,
+        survivors: IndexArray,
+        cap: float,
     ) -> tuple[Candidate, ...]:
+        """The candidates within the cap. No person of the `excluded` rows is another named person to them."""
         store = self._store
         distance, matched = self._nearest(survivors, anchor_rows)
         inside = distance <= cap
@@ -383,9 +397,9 @@ class CandidateEngine:
         present, first = np.unique(groups, return_index=True)
         in_cap = np.bincount(groups, minlength=group_count)[present]
         co_occurrence = self._co_occurrence(anchor_rows, candidate_rows, group_of_face, present, group_count)[present]
-        companions = self._known_companions(anchor_row, group_of_face, present, group_count)[present]
+        companions = self._known_companions(excluded, group_of_face, present, group_count)[present]
         faces = np.flatnonzero(np.isin(group_of_face, present))
-        others = self._other_named(anchor_row, faces, group_of_face[faces])
+        others = self._other_named(excluded, faces, group_of_face[faces])
         rounded = cast(list[float], np.round(distance.astype(np.float64), 4).tolist())
         ends = [*cast(list[int], first.tolist()[1:]), len(rounded)]
         people_count = len(store.people)
@@ -423,8 +437,8 @@ class CandidateEngine:
         found.sort(key=lambda candidate: (candidate.best_distance, candidate.id))
         return tuple(found)
 
-    def _other_named(self, anchor_row: int, rows: IndexArray, groups: IndexArray) -> dict[int, OtherNamed]:
-        """Per group, the nearest face of a named person but the anchor and the group's own.
+    def _other_named(self, excluded: Sequence[int], rows: IndexArray, groups: IndexArray) -> dict[int, OtherNamed]:
+        """Per group, the nearest face of a named person but those of the `excluded` rows and the group's own.
 
         `groups` runs parallel to `rows`. A group with no such face has no entry.
         A caller passes every face of a candidate, not only those in the cap, as a search from that person would.
@@ -433,7 +447,7 @@ class CandidateEngine:
         distance, faces = nearest_named_faces(
             store,
             rows,
-            [anchor_row],
+            excluded,
             skip_own=True,
             block_cells=self._block_cells,
             target_block=self._anchor_block,
@@ -475,20 +489,21 @@ class CandidateEngine:
         return np.bincount(np.unique(pairs) // len(store.assets), minlength=group_count)
 
     def _known_companions(
-        self, anchor_row: int, group_of_face: IndexArray, wanted: IndexArray, group_count: int
+        self, excluded: Sequence[int], group_of_face: IndexArray, wanted: IndexArray, group_count: int
     ) -> NDArray[np.intp]:
-        """Per wanted group, the distinct named people other than the anchor and the group itself on its photos.
+        """Per wanted group, the distinct named people but those of the `excluded` rows and itself on its photos.
 
         Every face of the group counts, not only those inside the cap, and hidden named people count.
         """
         store = self._store
         people_count = len(store.people)
         named = np.array([person.name is not None for person in store.people], dtype=np.bool_)
+        named[list(excluded)] = False
         face_person = store.face_person
         assigned = face_person != LOOSE
         is_named = np.zeros(face_person.size, dtype=np.bool_)
         is_named[assigned] = named[face_person[assigned]]
-        named_rows = np.flatnonzero(is_named & (face_person != anchor_row))
+        named_rows = np.flatnonzero(is_named)
         # One (asset, person) key per named person on an asset, sorted by asset so each asset's people are a slice.
         keys = np.unique(store.face_asset[named_rows].astype(np.int64) * people_count + face_person[named_rows])
         key_assets = keys // people_count

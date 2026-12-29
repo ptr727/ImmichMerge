@@ -10,6 +10,7 @@ import threading
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import cache
 from typing import Literal, Protocol, cast
 
 import numpy as np
@@ -687,15 +688,23 @@ class Workbench:
             faces_of = _store_faces(store, {person_id: store.person_index[person_id] for person_id in people})
             return ReplayView(_export_faces(store, rows), people, dict(faces_of))
 
-    def search(self, anchor_id: str, cap: float) -> Searched:
-        """Re-read assignments and search, as one step, so the answer matches Immich as of this call."""
+    def search(self, anchor_id: str, cap: float, holdings: Callable[[], Mapping[str, str]] = dict) -> Searched:
+        """Re-read assignments and search, as one step, so the answer matches Immich as of this call.
+
+        `holdings` answers the holding persons on record with the person each one's faces left. A leftover one is no
+        candidate of that person, and its name counts for nobody.
+        """
         with self._lock:
             store, engine = self._ready()
             if self._reread(store):
                 del store, engine
                 raise NotReady(self._state, self._error)
             try:
-                return Searched(engine.search(anchor_id, cap), store.assignment_generation)
+                recorded = cache(holdings)
+                leftover = _leftover_rows(store, recorded)
+                hidden = [row for row in leftover if recorded()[store.people[row].id] == anchor_id]
+                result = engine.search(anchor_id, cap, hidden=hidden, unnamed=leftover)
+                return Searched(result, store.assignment_generation)
             except KeyError as error:
                 raise UnknownIdError(anchor_id) from error
 
@@ -769,15 +778,21 @@ class Workbench:
             return ranking.k, shown
 
     def closest_faces(
-        self, anchor_id: str, person_ids: Sequence[str], face_ids: Sequence[str]
+        self,
+        anchor_id: str,
+        person_ids: Sequence[str],
+        face_ids: Sequence[str],
+        holdings: Callable[[], Collection[str]] = tuple,
     ) -> dict[tuple[Literal["person", "face"], str], ClosestFaces]:
         """The closest faces of each given person and loose face to the anchor's, by kind and id.
 
-        One the store cannot compare is left out.
+        One the store cannot compare is left out. A leftover holding person, by the ids `holdings` answers, is never
+        the other person.
         They are as of the last assignments read, which a search or a merge has just made.
         """
         with self._lock:
             store, engine = self._ready()
+            matches = engine.match(anchor_id, person_ids, face_ids, unnamed=_leftover_rows(store, holdings))
 
             def face(face_id: str) -> FaceRow:
                 return _face_row(store, face_id, store.face_index[face_id])
@@ -791,7 +806,7 @@ class Workbench:
                     if match.other is None
                     else ClosestOther(match.other.person_id, match.other.distance, face(match.other.face_id)),
                 )
-                for key, match in engine.match(anchor_id, person_ids, face_ids).items()
+                for key, match in matches.items()
             }
 
     def start_grouping(self, cap: float, method: Method) -> GroupingStatus:
