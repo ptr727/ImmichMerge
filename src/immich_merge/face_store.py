@@ -5,7 +5,7 @@ keeps the two apart: `FaceSnapshot` loads once, and `AssignmentSnapshot` is repl
 The face set itself changes slowly: a new face is appended into spare matrix rows and a vanished face is swap-removed.
 """
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Literal, Protocol
@@ -25,6 +25,26 @@ NORMALIZE_CELLS = 4 * 1024 * 1024
 CHECKPOINT_ROWS = 4096
 EDITS_KEY_LENGTH = 16
 """Hex digits of an edit list's fingerprint that name it in a URL and a cache key."""
+HOLDING_NAME = "ImmichMerge holding"
+"""The name of the hidden person that a run creates to take faces off every person, and deletes."""
+
+
+class _Named(Protocol):
+    @property
+    def id(self) -> str: ...
+
+    @property
+    def name(self) -> str | None: ...
+
+
+def leftover_holding(people: Iterable[_Named], recorded: Callable[[], Collection[str]]) -> set[str]:
+    """The ids of the holding persons among `people` that a run left behind, which is no real person.
+
+    It takes both the name and an id that `recorded` answers. A user may give the name to a person of theirs, and may
+    rename a leftover to a real one. `recorded` is called only where some person carries the name.
+    """
+    named = {person.id for person in people if person.name == HOLDING_NAME}
+    return named & set(recorded()) if named else named
 
 
 class CapacityExhausted(Exception):  # noqa: N818 - names the condition the workbench answers with a reload

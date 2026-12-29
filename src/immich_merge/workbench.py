@@ -24,6 +24,7 @@ from immich_merge.face_store import (
     FaceSource,
     FaceStore,
     PersonRecord,
+    leftover_holding,
 )
 from immich_merge.grouping import Grouper, GroupingInput, GroupingResult, GroupingStatus, Method
 from immich_merge.outliers import Order, OutlierEngine, Ranking
@@ -698,7 +699,7 @@ class Workbench:
             except KeyError as error:
                 raise UnknownIdError(anchor_id) from error
 
-    def _rank(self, person_id: str) -> tuple[FaceStore, Ranking]:
+    def _rank(self, person_id: str, recorded: Callable[[], Collection[str]]) -> tuple[FaceStore, Ranking]:
         """Re-read assignments, then rank the person's faces. Caller holds the lock."""
         store, _ = self._ready()
         if self._reread(store):
@@ -706,16 +707,26 @@ class Workbench:
             raise NotReady(self._state, self._error)
         assert self._outliers is not None
         try:
-            return store, self._outliers.rank(person_id)
+            return store, self._outliers.rank(person_id, _leftover_rows(store, recorded))
         except KeyError as error:
             raise UnknownIdError(person_id) from error
 
     def outliers(
-        self, person_id: str, order: Order, limit: int, confirmed: Collection[str], *, include_confirmed: bool
+        self,
+        person_id: str,
+        order: Order,
+        limit: int,
+        confirmed: Collection[str],
+        *,
+        include_confirmed: bool,
+        holdings: Callable[[], Collection[str]] = tuple,
     ) -> Outliers:
-        """The person's faces by `order`, at most `limit`, leaving out those of `confirmed` unless asked for."""
+        """The person's faces by `order`, at most `limit`, leaving out those of `confirmed` unless asked for.
+
+        A leftover holding person, by the ids `holdings` answers, is never the other person of a face.
+        """
         with self._lock:
-            store, ranking = self._rank(person_id)
+            store, ranking = self._rank(person_id, holdings)
             positions = cast("list[int]", ranking.positions(order).tolist())
             stored = set(confirmed)
             answered = {position for position in positions if store.face_ids[int(ranking.rows[position])] in stored}
@@ -730,7 +741,9 @@ class Workbench:
                 tuple(_outlier_face(store, ranking, each, each in answered) for each in page),
             )
 
-    def shown_faces(self, person_id: str, face_ids: Sequence[str]) -> tuple[int, dict[str, OutlierFace]]:
+    def shown_faces(
+        self, person_id: str, face_ids: Sequence[str], holdings: Callable[[], Collection[str]] = tuple
+    ) -> tuple[int, dict[str, OutlierFace]]:
         """The k and, by face id, what the ranking shows of each named face, all of which must be on the person."""
         with self._lock:
             store, _ = self._ready()
@@ -747,7 +760,7 @@ class Workbench:
             if missing:
                 raise NotOnPerson(missing)
             assert self._outliers is not None
-            ranking = self._outliers.of_faces(person_id, np.array(rows, dtype=np.intp))
+            ranking = self._outliers.of_faces(person_id, np.array(rows, dtype=np.intp), _leftover_rows(store, holdings))
             position = {row: index for index, row in enumerate(cast("list[int]", ranking.rows.tolist()))}
             shown = {
                 face_id: _outlier_face(store, ranking, position[cast("int", row)], False)
@@ -901,11 +914,13 @@ class Workbench:
         hidden: bool = True,
         min_faces: int = 1,
         sort: PeopleSort = "name",
+        without_holdings: Callable[[], Collection[str]] | None = None,
     ) -> PeoplePage:
         """People with at least one face, filtered, in one order, as a page of `limit` from `offset`.
 
         The `name` order puts named people first by name, then unnamed by face count. The `faces` order is face
-        count descending. `total` counts the whole filtered set, not the page.
+        count descending. `total` counts the whole filtered set, not the page. With `without_holdings`, the leftover
+        holding persons among the ids it answers are left out.
         """
         with self._lock:
             store, _ = self._ready()
@@ -928,6 +943,8 @@ class Workbench:
                     ],
                     dtype=np.intp,
                 )
+            if without_holdings is not None:
+                rows = rows[~np.isin(rows, _leftover_rows(store, without_holdings))]
             page = cast("list[int]", rows[offset : offset + limit].tolist())
             return PeoplePage(int(rows.size), tuple(self._person_row(store, row) for row in page))
 
@@ -1031,6 +1048,11 @@ class _FaceRows(Protocol):
     def assets(self) -> list[AssetRecord]: ...
     @property
     def asset_edits(self) -> Mapping[str, AssetEdit]: ...
+
+
+def _leftover_rows(store: FaceStore, recorded: Callable[[], Collection[str]]) -> list[int]:
+    """The person rows of the leftover holding persons, by the ids that `recorded` answers."""
+    return [store.person_index[each] for each in leftover_holding(store.people, recorded)]
 
 
 def _face_row(rows: _FaceRows, face_id: str, row: int) -> FaceRow:

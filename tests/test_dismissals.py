@@ -24,7 +24,7 @@ def test_migration_adds_the_dismissals_table(tmp_path: Path) -> None:
     with closing(open_state(tmp_path)) as conn:
         columns = [row[1] for row in conn.execute("PRAGMA table_info(dismissals)")]
         versions = [row[0] for row in conn.execute("SELECT version FROM schema_version")]
-    assert columns == ["owner_id", "id", "created_at", "anchor_person_id", "candidate_kind", "candidate_id"]
+    assert columns == ["owner_id", "id", "created_at", "anchor_person_id", "candidate_kind", "candidate_id", "run_id"]
     assert versions == list(range(1, len(MIGRATIONS) + 1))
 
 
@@ -37,6 +37,17 @@ def test_migration_upgrades_a_database_one_version_behind(tmp_path: Path) -> Non
     with closing(open_state(tmp_path)) as upgraded:
         assert upgraded.execute("SELECT COUNT(*) FROM dismissals").fetchone()[0] == 0
         assert upgraded.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == len(MIGRATIONS)
+
+
+def test_a_dismissal_from_before_runs_stored_them_is_the_users_own(tmp_path: Path) -> None:
+    with closing(sqlite3.connect(tmp_path / "state.db")) as conn:
+        conn.execute("CREATE TABLE schema_version (version INTEGER NOT NULL)")
+        for version, script in enumerate(MIGRATIONS[:17], start=1):
+            conn.executescript(f"BEGIN;{script}INSERT INTO schema_version (version) VALUES ({version});COMMIT;")
+        with conn:
+            conn.execute(INSERT_ROW, ("t", "a", "face", "x"))
+    with closing(open_state(tmp_path)) as upgraded:
+        assert upgraded.execute("SELECT candidate_id, run_id FROM dismissals").fetchall() == [("x", None)]
 
 
 INSERT_ROW = (

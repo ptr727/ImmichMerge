@@ -103,8 +103,13 @@ def seed(user: UserState, tag: str = "b") -> World:
         kind=state.MERGE_UNDO_KIND,
     )
     state.finish_merge(user, undo, "completed", {"restored": [{"old_id": PERSON_2, "new_id": PERSON_3}]})
-    move, _ = state.start_merge(user, PERSON_1, {}, "live", {}, kind=state.FACE_MOVE_KIND)
-    state.finish_merge(user, move, "completed", {"target_id": PERSON_3, "target_created": True, "moved": []})
+    move, _ = state.start_merge(user, PERSON_1, {}, "live", {}, kind=state.FACE_MOVE_KIND, dismissed=[FACE_1])
+    state.finish_merge(
+        user,
+        move,
+        "completed",
+        {"target_id": PERSON_3, "target_created": True, "moved": [], "holding": {"id": PERSON_2}},
+    )
     move_undo, _ = state.start_merge(
         user, PERSON_1, {"move_id": move, "person_id": PERSON_3}, "live", {}, kind=state.FACE_MOVE_UNDO_KIND
     )
@@ -174,6 +179,7 @@ CALLS: dict[str, list[Call]] = {
     "add_dismissal": [
         lambda u, w: state.add_dismissal(u, PERSON_1, "person", PERSON_2),
         lambda u, w: state.add_dismissal(u, PERSON_1, "person", PERSON_3),
+        lambda u, w: state.add_dismissal(u, PERSON_1, "face", FACE_1),
     ],
     "add_suspects": [
         lambda u, w: state.add_suspects(u, [Proposal(ASSET_4, "search")], set(), NO_MARK),
@@ -226,6 +232,7 @@ CALLS: dict[str, list[Call]] = {
     "last_detection_request": [lambda u, w: state.last_detection_request(u)],
     "later_merges": [lambda u, w: state.later_merges(u, 0, PERSON_1)],
     "later_moves": [lambda u, w: state.later_moves(u, 0)],
+    "holding_ids": [lambda u, w: state.holding_ids(u)],
     "latest_clip_classifier": [lambda u, w: state.latest_clip_classifier(u)],
     "list_changes": [
         lambda u, w: state.list_changes(u, None, 10),
@@ -275,6 +282,8 @@ CALLS: dict[str, list[Call]] = {
     ],
     "start_merge": [
         lambda u, w: quiet(state.start_merge(u, PERSON_1, {}, "live", {}, unconfirmed=[FACE_1])),
+        lambda u, w: quiet(state.start_merge(u, PERSON_1, {}, "live", {}, released_run=w.move)),
+        lambda u, w: quiet(state.start_merge(u, PERSON_1, {}, "live", {}, dismissed=[FACE_1])),
     ],
     "store_clip_classifier": [
         lambda u, w: quiet(state.store_clip_classifier(u, MODEL, VERSION, 4, b"x", "{}", 100, 0.8))
@@ -471,7 +480,7 @@ def test_the_owner_migration_keeps_every_row_unclaimed(tmp_path: Path) -> None:
         for insert in (
             "INSERT INTO orientation_suspects VALUES ('', 'z', 'flag', NULL, 45, NULL, 'pending', 't', 't', "
             "NULL, NULL)",
-            "INSERT INTO dismissals VALUES ('', 99, 't', 'p', 'asset', 'f')",
+            "INSERT INTO dismissals VALUES ('', 99, 't', 'p', 'asset', 'f', NULL)",
             "INSERT INTO duplicate_pairs VALUES ('', 'b', 'a', 'clip', 0.9, 1, 2, 3, 4, '{}', 'k', 't')",
             "INSERT INTO duplicate_answers VALUES ('', 'a', 'c', 'no', 't', 'clip', 0.9, 1, 2, 3, 4, '{}', 'k', 0)",
             "INSERT INTO accepted_turns VALUES ('', 99, 'z', 45, 'f', 0, 't', 1)",
@@ -481,7 +490,8 @@ def test_the_owner_migration_keeps_every_row_unclaimed(tmp_path: Path) -> None:
     after = rows_of(tmp_path)
     for table, rows in before.items():
         expected = [{name: value for name, value in row.items() if name != "id"} for row in rows]
-        kept = [{name: value for name, value in row.items() if name not in ("id", "owner_id")} for row in after[table]]
+        added = ("id", "owner_id", "run_id") if table == "dismissals" else ("id", "owner_id")
+        kept = [{name: value for name, value in row.items() if name not in added} for row in after[table]]
         assert kept == expected, table
         assert [row.get("owner_id", UNCLAIMED) for row in after[table]] == [UNCLAIMED] * len(rows), table
         if table not in ("orientation_schedule", "duplicate_seed"):

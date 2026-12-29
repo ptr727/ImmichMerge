@@ -1194,6 +1194,156 @@ def test_a_dry_unassigning_move_writes_nothing_and_keeps_confirmations(mover: Mo
     assert state.confirmed_faces(user_state(mover.tmp_path / "cfg"), source) == {faces[0]}
 
 
+def dismissed(mover: Mover, person: str) -> list[str]:
+    """The faces the candidate search of a person answers as dismissed."""
+    candidates = mover.client.get("/api/candidates", params={"anchor": person, "cap": 0.6}).json()
+    return [entry["id"] for entry in candidates["dismissed"] if entry["kind"] == "face"]
+
+
+def test_an_unassigning_move_dismisses_its_faces_until_it_is_undone(mover: Mover) -> None:
+    source = mover.people_of_size(1)[0]
+    faces = mover.faces[source][:2]
+    move = mover.unassign(source, faces)
+    assert dismissed(mover, source) == sorted(faces)
+    stored = state.all_dismissals(user_state(mover.tmp_path / "cfg"))
+    assert stored == sorted((source, "face", face) for face in faces)
+    mover.back(move)
+    assert dismissed(mover, source) == []
+    assert [item for item in mover.decisions() if item["action"] in ("not_same", "take_back")] == []
+
+
+def test_a_dry_move_or_undo_leaves_dismissals_as_they_are(mover: Mover) -> None:
+    source = mover.people_of_size(1)[0]
+    faces = mover.faces[source][:2]
+    mover.client.put("/api/settings", json={"dry_run": True})
+    mover.unassign(source, faces)
+    assert dismissed(mover, source) == []
+    mover.client.put("/api/settings", json={"dry_run": False})
+    move = mover.unassign(source, faces)
+    mover.client.put("/api/settings", json={"dry_run": True})
+    assert mover.back(move)["mode"] == "dry_run"
+    assert dismissed(mover, source) == sorted(faces)
+
+
+def test_a_move_to_a_person_dismisses_nothing(mover: Mover) -> None:
+    source, target = mover.people_of_size(2)[:2]
+    mover.move(source, mover.faces[source][:1], target)
+    assert dismissed(mover, source) == []
+
+
+def test_the_undo_of_a_move_keeps_a_dismissal_the_user_stored_before(mover: Mover) -> None:
+    source = mover.people_of_size(1)[0]
+    mine, other = mover.faces[source][:2]
+    mover.client.post("/api/dismissals", json={"anchor_id": source, "kind": "face", "id": mine})
+    mover.back(mover.unassign(source, [mine, other]))
+    assert dismissed(mover, source) == [mine]
+
+
+def test_the_undo_does_not_store_again_a_dismissal_the_user_restored(mover: Mover) -> None:
+    source = mover.people_of_size(1)[0]
+    face = mover.faces[source][0]
+    move = mover.unassign(source, [face])
+    pair = {"anchor_id": source, "kind": "face", "id": face}
+    assert mover.client.post("/api/dismissals/clear", json=pair).status_code == 200
+    assert [item["action"] for item in mover.decisions() if item["action"] in ("not_same", "take_back")] == [
+        "take_back"
+    ]
+    assert mover.back(move)["outcome"] == "completed"
+    assert dismissed(mover, source) == []
+
+
+def test_the_undo_of_a_move_keeps_a_dismissal_the_user_stored_again(mover: Mover) -> None:
+    source = mover.people_of_size(1)[0]
+    face = mover.faces[source][0]
+    move = mover.unassign(source, [face])
+    mover.client.post("/api/dismissals", json={"anchor_id": source, "kind": "face", "id": face})
+    assert [item["action"] for item in mover.decisions() if item["action"] == "not_same"] == ["not_same"]
+    mover.back(move)
+    assert dismissed(mover, source) == [face]
+
+
+def test_the_newest_move_of_a_face_owns_its_dismissal(mover: Mover) -> None:
+    source = mover.people_of_size(1)[0]
+    face = mover.faces[source][0]
+    first = mover.unassign(source, [face])
+    mover.library.face_person[face] = source
+    second = mover.unassign(source, [face])
+    mover.library.face_person[face] = source
+    third = mover.unassign(source, [face])
+    mover.back(third)
+    assert dismissed(mover, source) == []
+    mover.back(second)
+    mover.back(first)
+    assert dismissed(mover, source) == []
+
+
+def test_the_undo_of_an_older_move_leaves_the_newer_moves_dismissal(mover: Mover) -> None:
+    source = mover.people_of_size(1)[0]
+    face = mover.faces[source][0]
+    first = mover.unassign(source, [face])
+    mover.library.face_person[face] = source
+    mover.unassign(source, [face])
+    mover.back(first)
+    assert dismissed(mover, source) == [face]
+
+
+def found(mover: Mover, **query: Any) -> tuple[int, list[str]]:
+    """The total and the ids of a people search for the holding person's name."""
+    page = mover.client.get("/api/people", params={"q": HOLDING_NAME, **query}).json()
+    return page["total"], [each["id"] for each in page["people"]]
+
+
+def others(mover: Mover, person: str) -> set[str]:
+    """The other persons that the ranking of a person's faces says they are closest to."""
+    faces = mover.client.get(f"/api/people/{person}/outliers").json()["faces"]
+    return {face["other"]["person_id"] for face in faces if face["other"] is not None}
+
+
+def test_a_leftover_holding_person_is_neither_found_nor_suggested_nor_a_target(mover: Mover) -> None:
+    source, other = mover.people_of_size(2, 4)[:2]
+    holding = left_holding(mover, source, mover.faces[source][:2])["target_id"]
+    everyone = mover.client.get("/api/people").json()["total"]
+    assert found(mover) == (1, [holding])
+    assert found(mover, holding=False) == (0, [])
+    assert mover.client.get("/api/people", params={"holding": False}).json()["total"] == everyone - 1
+    assert holding not in others(mover, source)
+
+    journaled = len(mover.client.get("/api/merges", params={"kind": "face_move"}).json())
+    writes = len(mover.writes_of("PUT", "POST", "PATCH", "DELETE"))
+    response = mover.post_move(other, mover.faces[other][:1], holding)
+    assert response.status_code == 422
+    assert "temporary" in response.json()["detail"]
+    assert len(mover.client.get("/api/merges", params={"kind": "face_move"}).json()) == journaled
+    assert len(mover.writes_of("PUT", "POST", "PATCH", "DELETE")) == writes
+
+    mover.library.people[holding].name = "A Real Person"
+    mover.workbench.merge_view([], [])
+    assert holding in others(mover, source)
+    assert mover.client.get("/api/people", params={"holding": False}).json()["total"] == everyone
+    assert mover.move(other, mover.faces[other][:1], holding)["outcome"] == "completed"
+
+
+def test_a_holding_person_a_merge_undo_left_is_neither_found_nor_a_target(mover: Mover) -> None:
+    merge = mover.run([], mover.loose[:2])
+    mover.stub.person_fail_methods = {"DELETE"}
+    holding = mover.undo(merge)["holding"]["id"]
+    mover.stub.person_fail_methods = set()
+    assert found(mover) == (1, [holding])
+    assert found(mover, holding=False) == (0, [])
+    source = mover.people_of_size(1)[0]
+    response = mover.post_move(source, mover.faces[source][:1], holding)
+    assert response.status_code == 422
+    assert "temporary" in response.json()["detail"]
+
+
+def test_a_person_that_only_has_the_holding_name_is_still_offered(mover: Mover) -> None:
+    source, named = mover.people_of_size(2, 4)[:2]
+    mover.library.people[named].name = HOLDING_NAME
+    mover.workbench.merge_view([], [])
+    assert found(mover, holding=False) == (1, [named])
+    assert mover.move(source, mover.faces[source][:1], named)["outcome"] == "completed"
+
+
 @pytest.mark.parametrize("at", ["create", "face"])
 def test_a_stop_still_deletes_the_holding_person(mover: Mover, monkeypatch: pytest.MonkeyPatch, at: str) -> None:
     monkeypatch.setattr("immich_merge.moves.FACE_GROUP", 1)

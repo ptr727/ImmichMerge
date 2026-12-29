@@ -77,6 +77,7 @@ from immich_merge.state import (
     config_changes,
     confirmed_faces,
     dismissed_for,
+    holding_ids,
     list_decisions,
     record_settings_change,
 )
@@ -866,9 +867,17 @@ def create_app(deps: Dependencies) -> FastAPI:
         hidden: bool = True,
         min_faces: int = Query(1, ge=1),
         sort: PeopleSort = "name",
+        holding: bool = True,
     ) -> dict[str, Any]:
         page = user.workbench.people(
-            q, limit, offset=offset, named=named, hidden=hidden, min_faces=min_faces, sort=sort
+            q,
+            limit,
+            offset=offset,
+            named=named,
+            hidden=hidden,
+            min_faces=min_faces,
+            sort=sort,
+            without_holdings=None if holding else lambda: holding_ids(user.state),
         )
         return {"total": page.total, "people": [_person_json(person) for person in page.people]}
 
@@ -906,7 +915,14 @@ def create_app(deps: Dependencies) -> FastAPI:
     ) -> dict[str, Any]:
         stored = confirmed_faces(user.state, person_id)
         try:
-            result = user.workbench.outliers(person_id, order, limit, stored, include_confirmed=confirmed)
+            result = user.workbench.outliers(
+                person_id,
+                order,
+                limit,
+                stored,
+                include_confirmed=confirmed,
+                holdings=lambda: holding_ids(user.state),
+            )
         except UnknownIdError as error:
             raise _not_found(error) from error
         return {
@@ -923,7 +939,7 @@ def create_app(deps: Dependencies) -> FastAPI:
     def add_confirmation(user: CurrentUser, body: ConfirmationsBody, client: ClientHeader = "script") -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         face_ids = list(dict.fromkeys(body.face_ids))
         try:
-            k, shown = user.workbench.shown_faces(body.person_id, face_ids)
+            k, shown = user.workbench.shown_faces(body.person_id, face_ids, lambda: holding_ids(user.state))
         except NotOnPerson as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         add_confirmations(user.state, body.person_id, user.proposals.shown(k, shown), client)
