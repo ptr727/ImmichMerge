@@ -1177,7 +1177,7 @@ The UI shows load progress while the store is not ready.
   The exemplar path is therefore exact, not an approximation, and the response states which path ran.
   Its value is in skipping most of the product at small caps, because a large cap lets nearly every face survive.
 - **Targets:** under 5 s for a 2,000-face anchor and under 20 s for a 36,000-face anchor.
-  Results are cached per anchor, cap, and assignment generation until assignments change.
+  Results are cached per anchor, cap, assignment generation, and the leftover holding persons left out, until assignments change.
   The targets are for the synthetic corpus below with its 20 named people.
   The "Also close to" step below grows with the faces on named people.
   With every person named, the 2,000-face target is missed at cap 0.6, and the 36,000-face one can be.
@@ -1202,6 +1202,7 @@ The UI shows load progress while the store is not ready.
 - **Also close to** warns that a candidate is nearly as close to another named person as to the anchor, or closer ([#298][issue-298]).
   The other distance is the smallest from any of the candidate's faces, in the cap or not, to any face of another named person.
   That person is neither the anchor nor the candidate, and hidden named people count, so it is what a search from them would show.
+  A leftover holding person is never that person (Moving Faces below).
   A loose face gets the same warning, and an unnamed anchor works the same way.
   The candidate is warned when `other distance - best distance <= CLOSE_MARGIN`, 0.05 in cosine distance, and the server owns the rule.
   The maintainer set the margin on 2026-12-25 as provisional, one distance band of the grid, since no recorded decision held that distance.
@@ -1239,6 +1240,7 @@ The UI shows load progress while the store is not ready.
   The anchor and the candidate itself are not counted.
   All of the candidate's faces count, not only those in the cap.
   "Named" means a non-empty name, and hidden named people count.
+  A leftover holding person does not (Moving Faces below).
   A face in a crowd of people the reviewer knows is less likely to be a stranger.
   Both fields are computed in the engine beside the co-occurrence count, as joins over the photo table.
   On the large synthetic corpus the largest anchor (35,030 faces, cap 0.6) searched in the same 12 to 13 s as before.
@@ -1529,6 +1531,11 @@ It is one whose id a live unassigning move or merge undo of this owner recorded,
 Both are needed, since a user may give that name to a person of theirs, and may rename a leftover to a real one.
 `leftover_holding` in `face_store.py` holds the rule, and reads the journal only where some person has the name.
 The "Move to..." search leaves it out, it is never the other person of Outlier Faces, and a move to it is refused.
+The candidate search does not offer it for a person its faces left, since a merge there would put them back ([#581][issue-581]).
+That is the person the move took them from, or the person whose merge was undone.
+For everyone else it stays a candidate, because its faces may belong there and a merge places them all at once.
+The maintainer decided that on 2026-12-28.
+Its name counts for nobody in the search: it is never "also close to", in a decision record either, and never a known companion.
 The people browser lists it like any other, so it can be found and deleted.
 
 A live run dismisses each face it is to send for the person the face leaves.
@@ -1628,8 +1635,10 @@ That of an undo holds `move_id`, `unassign`, `person_id`, `target_id`, `totals`,
   It does so at its next run: nightly where a face was added since the last one, or "Missing".
 - After a cut-off undo of an unassigning move, a face that recognition put on the source reads as proof.
   It shows that the undo landed the faces sent before it.
-- The candidate search treats a leftover holding person as any named person.
-  It can list it as a candidate, and name it as also close to.
+- A leftover holding person and the person its faces left are both known by the ids they had at the run.
+  A merge that removes either one, and its undo, gives that one a new id.
+  The candidate search then offers the holding person to the person its faces left.
+  Where the holding person has the new id, it counts as any named person everywhere.
 - A face returned to unassigned is hidden from the candidates of the person it left, where Restore shows it.
   Recognition can still put it back on that person.
   The export carries the dismissal, and a replay asks for it where the face is loose in the other library.
@@ -4933,3 +4942,4 @@ The banner reads `GET /api/pipeline?work=false`, which leaves out the orientatio
 [issue-439]: https://github.com/ptr727/ImmichMerge/issues/439
 [issue-571]: https://github.com/ptr727/ImmichMerge/issues/571
 [issue-578]: https://github.com/ptr727/ImmichMerge/issues/578
+[issue-581]: https://github.com/ptr727/ImmichMerge/issues/581

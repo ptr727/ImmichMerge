@@ -44,7 +44,7 @@ from immich_merge.orientation_schedule import ScanSchedule
 from immich_merge.replay import replay_plan
 from immich_merge.rotation_model import RotationModel
 from immich_merge.rotation_scan import RotationEnvironment, RotationJudge, RotationScan
-from immich_merge.state import Photo, UserState
+from immich_merge.state import Photo, UserState, holding_ids
 from immich_merge.undo import UndoManager
 from immich_merge.workbench import NotReady, Workbench
 
@@ -97,7 +97,11 @@ class UserContext:
             env.allow_untested_version,
         )
         self.proposals = ProposalReader(
-            workbench, self._original_photos, self._face_model, lambda: settings.get().default_distance_cap
+            workbench,
+            self._original_photos,
+            self._face_model,
+            lambda: settings.get().default_distance_cap,
+            lambda: holding_ids(state),
         )
         self.merges = MergeManager(workbench, merge_environment, runs, self.proposals)
         self.undos = UndoManager(workbench, merge_environment, runs)

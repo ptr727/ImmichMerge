@@ -591,3 +591,33 @@ def test_small_blocks_give_the_same_other_person() -> None:
             if other is not None and wanted is not None:
                 assert other.distance == pytest.approx(wanted[0], abs=1e-5)
     assert warned
+
+
+@pytest.mark.parametrize("budget", [candidates_module.DEFAULT_BUDGET, 1])
+def test_a_hidden_person_is_no_candidate_and_an_unnamed_one_counts_for_nobody(budget: float) -> None:
+    corpus, store = build()
+    anchor_id = corpus.largest_person[0]
+    engine = CandidateEngine(store, budget=budget)
+    plain = engine.search(anchor_id, 2.0)
+    near = [each.also_close_to.person_id for each in plain.candidates if each.also_close_to is not None]
+    left_out = max(set(near), key=near.count)
+    row = store.person_index[left_out]
+    result = engine.search(anchor_id, 2.0, hidden=[row], unnamed=[row])
+    assert engine.search(anchor_id, 2.0) is plain
+    assert engine.search(anchor_id, 2.0, hidden=[row], unnamed=[row]) is result
+    assert result.candidate_faces == plain.candidate_faces - int(store.person_face_counts[row])
+
+    people = [replace(each, name=None) if each.id == left_out else each for each in corpus.assignments.people]
+    without = FaceStore(corpus.faces, replace(corpus.assignments, people=people))
+    expected = CandidateEngine(without, budget=budget).search(anchor_id, 2.0).candidates
+    assert_same_candidates(result.candidates, tuple(each for each in expected if each.id != left_out))
+    assert any(each.known_companions != other.known_companions for each, other in _pairs(plain, result))
+
+    match = engine.match(anchor_id, [], [store.face_ids[0]], unnamed=[row])
+    assert all(each.other is None or each.other.person_id != left_out for each in match.values())
+
+
+def _pairs(before: SearchResult, after: SearchResult) -> list[tuple[Candidate, Candidate]]:
+    """Each candidate that both searches found, as each showed it."""
+    found = {each.id: each for each in after.candidates}
+    return [(each, found[each.id]) for each in before.candidates if each.id in found]

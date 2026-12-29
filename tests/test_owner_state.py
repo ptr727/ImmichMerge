@@ -233,6 +233,7 @@ CALLS: dict[str, list[Call]] = {
     "later_merges": [lambda u, w: state.later_merges(u, 0, PERSON_1)],
     "later_moves": [lambda u, w: state.later_moves(u, 0)],
     "holding_ids": [lambda u, w: state.holding_ids(u)],
+    "holding_sources": [lambda u, w: state.holding_sources(u)],
     "latest_clip_classifier": [lambda u, w: state.latest_clip_classifier(u)],
     "list_changes": [
         lambda u, w: state.list_changes(u, None, 10),
