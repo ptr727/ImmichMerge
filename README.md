@@ -383,6 +383,7 @@ Select the faces that are wrong and press `M`, **Move to...**, then choose a sug
 Choose **No person** for a face of a stranger, or for something that is no face, which returns it to unassigned.
 Immich's face recognition can put such a face on a person again, the same one included, the next time it runs.
 Starting a live move to no person also hides each chosen face from its person's candidates, until you restore it there or undo the move.
+A face you had already dismissed there yourself stays dismissed after the undo.
 With dry run on, the move is only simulated.
 A live move needs `face.update`, and `person.create` for a new person.
 A live move to no person needs `face.update`, `person.create`, and `person.delete`.
