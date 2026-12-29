@@ -60,6 +60,14 @@ test("finds pairs, takes answers by key, goes back, and exports them", async ({ 
   await expect(page.getByTestId("duplicates-page")).not.toContainText(/engine|score|signature|alignment|unsure/i);
   await expect(page.getByRole("img", { name: "Photo A of the pair" })).toBeVisible();
   await stacksClearOfTheAnswers(page);
+  const progress = page.getByTestId("answer-progress");
+  await expect(progress).toContainText("0 of 4 answered, 4 left");
+  await page.getByRole("button", { name: "Next pair" }).click();
+  await expect(page.getByTestId("pair")).not.toHaveAttribute("data-pair", first);
+  await page.getByRole("button", { name: "Previous pair" }).click();
+  await expect(page.getByTestId("pair")).toHaveAttribute("data-pair", first);
+  await expect(strip(page)).toHaveText("This pair is not answered yet.");
+  await ready(page);
   await page.keyboard.press("z");
   for (const frame of await page.getByTestId("pair-frame").all()) await expect(frame).toHaveAttribute("data-scale", "3.00");
   for (const full of await page.getByTestId("full-picture").all()) {
@@ -67,8 +75,11 @@ test("finds pairs, takes answers by key, goes back, and exports them", async ({ 
     await expect(full).toHaveCSS("opacity", "1");
   }
 
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByTestId("pair")).toHaveAttribute("data-pair", first);
   await page.keyboard.press("s");
   await expect(strip(page)).toContainText("Last answer: Same");
+  await expect(progress).toContainText("1 of 4 answered, 3 left");
   await expect(strip(page)).toContainText("signature engine:");
   await expect(strip(page)).toContainText("alignment engine:");
   const second = await ready(page);

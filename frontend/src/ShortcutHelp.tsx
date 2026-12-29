@@ -53,9 +53,10 @@ const duplicatesKeys: [string, string][] = [
   ["S", "The two photos are the same photo"],
   ["D", "They are different photos"],
   ["K", "Skip the pair"],
-  ["B", "Back to the previous pair"],
+  ["B, Left", "Previous pair"],
+  ["Right", "Next pair, leaving an unanswered one waiting"],
   ["Z", "Toggle between the whole photos and zoomed"],
-  ["Arrows", "While zoomed, move both photos"],
+  ["Arrows", "While zoomed, move both photos instead"],
   ["?", "Show this help"],
 ];
 

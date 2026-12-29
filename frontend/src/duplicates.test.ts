@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   EMPTY_MEMORY,
+  PASS_MAX,
   answered,
+  canPass,
+  passedCount,
+  stepNext,
   currentPair,
   exportBlocked,
   nextPair,
@@ -57,6 +61,21 @@ describe("the page's place", () => {
     expect(currentPair(two)?.first).toBe("a1");
     expect(nextPair(two)?.first).toBe("a2");
     expect(stepForward(stepForward(stepForward(two))).back).toBe(0);
+  });
+
+  it("passes up to one pair short of the server's largest answer", () => {
+    const many = Array.from({ length: PASS_MAX + 1 }, (_, index) => pair(index + 1));
+    let memory = refilled(EMPTY_MEMORY, many);
+    for (let count = 0; count < PASS_MAX; count += 1) memory = stepNext(memory);
+    expect(passedCount(memory)).toBe(PASS_MAX);
+    expect(currentPair(memory)?.first).toBe(`a${PASS_MAX + 1}`);
+    expect(canPass(memory)).toBe(false);
+    expect(stepNext(memory)).toBe(memory);
+    const next = refilled(answered(memory, result(PASS_MAX + 1, "same")), many.slice(0, PASS_MAX));
+    expect(currentPair(next)?.first).toBe("a1");
+    expect(canPass(next)).toBe(true);
+    expect(currentPair(stepNext(next))).toBeNull();
+    expect(currentPair(refilled(stepNext(next), many.slice(0, PASS_MAX)))?.first).toBe("a2");
   });
 
   it("marks a changed same or different answer revised for good, and a changed skip not", () => {

@@ -574,6 +574,12 @@ for (const size of sizes) {
       await expect(page.getByRole("button", { name: /^Same/ })).toHaveAttribute("aria-disabled", "false");
       await settle(page, problems);
       await take("42-duplicates-pair");
+      await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("ArrowLeft");
+      await expect(page.getByTestId("last-answer")).toHaveText("This pair is not answered yet.");
+      await expect(page.getByRole("button", { name: /^Same/ })).toHaveAttribute("aria-disabled", "false");
+      await settle(page, problems);
+      await take("46-duplicates-reopened-passed");
       waiting = pairs.slice(1);
       held = { ...held, same: 1, exportable: 1, waiting: 1 };
       await page.keyboard.press("s");

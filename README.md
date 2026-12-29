@@ -616,6 +616,8 @@ The search runs in the background, and each pair can be answered as soon as it i
 
 The page shows the two photos side by side with their sizes.
 It does not show what the tool made of the pair until you have answered, so your answer is your own.
+Under the pair the page counts the pairs you have answered and those left, a skip being an answer.
+While a search runs, the total grows as pairs are found.
 [The Decision Record][decision-record] keeps each answer, a changed one beside the earlier one.
 
 | Key | Action |
@@ -623,14 +625,19 @@ It does not show what the tool made of the pair until you have answered, so your
 | S | The same photo |
 | D | Different photos |
 | K | Skip the pair |
-| B | Go back to the previous pair |
+| B or Left | Go to the previous pair |
+| Right | Go to the next pair without answering |
 | Z | Zoom both photos, or fit them again |
 
-The mouse wheel zooms and a drag moves both photos together, and so do the arrow keys while zoomed.
+The arrows at each side of the pair do the same as Left and Right.
+A pair you pass this way stays waiting, and comes up again once no other pair waits.
+The page lets you pass up to 199 pairs, and then asks for an answer or a skip.
+The mouse wheel zooms and a drag moves both photos together.
+While zoomed, the arrow keys move the photos instead.
 Same and Different wait until both pictures have loaded.
 
 After an answer the page shows the kind of pair and what each of the two comparison methods said.
-You can go back and change an answer.
+You can go to an earlier pair and change its answer.
 A changed Same or Different is kept, but the export leaves it out, since you had seen those results.
 
 Export downloads the answered pairs as JSON Lines, one line per pair with the two asset ids and the kind.

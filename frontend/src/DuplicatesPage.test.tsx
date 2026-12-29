@@ -14,6 +14,7 @@ interface Server {
   posts: { path: string; body: { first?: string; second?: string; answer?: DuplicateChoice } }[];
   refusal: string | null;
   unknown: Set<string>;
+  limits: number[];
   gate: Promise<void> | null;
 }
 
@@ -27,6 +28,7 @@ function serve(pairs: number, patch: Partial<DuplicatesDocument> = {}): Server {
     posts: [],
     refusal: null,
     unknown: new Set(),
+    limits: [],
     gate: null,
   };
   vi.stubGlobal(
@@ -62,7 +64,11 @@ function serve(pairs: number, patch: Partial<DuplicatesDocument> = {}): Server {
         return server.gate === null ? answer() : server.gate.then(answer);
       }
       if (path === "/api/analysis") return reply(200, ANALYSIS_IDLE);
-      if (path === "/api/duplicates/queue") return reply(200, { pairs: server.queue });
+      if (path === "/api/duplicates/queue") {
+        const limit = Number(new URL(url, "http://test.invalid").searchParams.get("limit"));
+        server.limits.push(limit);
+        return reply(200, { pairs: server.queue.slice(0, limit) });
+      }
       return reply(200, server.doc);
     }),
   );
@@ -75,6 +81,9 @@ const keyOf = (n: number) => `${pair(n).first}:${pair(n).second}`;
 const strip = () => screen.getByTestId("last-answer").textContent;
 const scales = () => screen.getAllByTestId("pair-frame").map((frame) => frame.getAttribute("data-scale"));
 const press = (key: string, extra: KeyboardEventInit = {}) => fireEvent.keyDown(document.body, { key, ...extra });
+const button = (name: string) => screen.getByRole("button", { name });
+const disabled = (name: string) => button(name).getAttribute("aria-disabled");
+const progress = () => screen.getByTestId("answer-progress").textContent;
 const load = () => screen.queryAllByRole("img").forEach((image) => fireEvent.load(image));
 
 async function shows(n: number): Promise<void> {
@@ -213,7 +222,7 @@ describe("Duplicates page", () => {
     expect(strip()).toBe("That pair is no longer proposed, so nothing was saved.");
     expect(screen.queryByTestId("answer-error")).toBeNull();
     await waitFor(() => expect(screen.getByTestId("count-waiting").textContent).toBe("1"));
-    expect(screen.getByRole("button", { name: /^Back/ }).getAttribute("aria-disabled")).toBe("true");
+    expect(button("Previous pair").getAttribute("aria-disabled")).toBe("true");
     press("s");
     await waitFor(() => expect(strip()).toContain("Last answer: Same"));
   });
@@ -336,6 +345,149 @@ describe("Duplicates page", () => {
     press("s");
     await shows(2);
     expect(answers(server)).toEqual(["same"]);
+  });
+
+  it("passes a pair without a save, and reopens it still blind", async () => {
+    const server = serve(3);
+    render(<DuplicatesPage externalUrl={null} />);
+    await shows(1);
+    fireEvent.click(button("Next pair"));
+    await shows(2);
+    expect(strip()).toBe("");
+    expect(screen.getAllByTestId("preload")[0].getAttribute("src")).toContain(pair(3).first);
+    press("ArrowLeft");
+    await shows(1);
+    expect(strip()).toBe("This pair is not answered yet.");
+    expect(screen.queryByTestId("revisit-note")).toBeNull();
+    expect(screen.getByRole("button", { name: /^Same/ }).getAttribute("aria-pressed")).toBeNull();
+    press("ArrowRight");
+    await shows(2);
+    expect(server.posts).toEqual([]);
+    press("b");
+    await shows(1);
+    press("s");
+    await shows(2);
+    expect(answers(server)).toEqual(["same"]);
+    expect(strip()).toContain("Last answer: Same");
+    press("b");
+    await shows(1);
+    expect(screen.getByTestId("revisit-note").textContent).toContain("leaves the pair out of the export");
+    expect(strip()).toContain("This pair's answer: Same");
+  });
+
+  it("brings passed pairs up again, oldest first, once no other waits", async () => {
+    const server = serve(3);
+    render(<DuplicatesPage externalUrl={null} />);
+    await shows(1);
+    press("ArrowRight");
+    await shows(2);
+    press("ArrowRight");
+    await shows(3);
+    press("ArrowRight");
+    await shows(1);
+    press("ArrowRight");
+    await shows(2);
+    expect(server.posts).toEqual([]);
+    press("d");
+    await shows(3);
+    press("d");
+    await shows(1);
+    expect(disabled("Next pair")).toBe("true");
+    expect(button("Next pair").getAttribute("title")).toBe("No other pair is waiting");
+    press("ArrowRight");
+    expect(shownPair()).toBe(keyOf(1));
+    press("b");
+    await shows(3);
+    press("b");
+    await shows(2);
+    expect(disabled("Previous pair")).toBe("true");
+  });
+
+  it("keeps the order of the trail when a passed pair is answered later", async () => {
+    serve(3);
+    render(<DuplicatesPage externalUrl={null} />);
+    await shows(1);
+    press("ArrowRight");
+    await shows(2);
+    press("s");
+    await shows(3);
+    press("b");
+    await shows(2);
+    press("b");
+    await shows(1);
+    press("d");
+    await shows(2);
+    expect(strip()).toContain("This pair's answer: Same");
+    press("b");
+    await shows(1);
+    expect(strip()).toContain("This pair's answer: Different");
+  });
+
+  it("reads past the passed pairs, neither showing one twice nor losing it", async () => {
+    const server = serve(30);
+    render(<DuplicatesPage externalUrl={null} />);
+    await shows(1);
+    for (let n = 2; n <= 30; n += 1) {
+      press("ArrowRight");
+      await shows(n);
+    }
+    expect(Math.max(...server.limits)).toBe(49);
+    press("ArrowRight");
+    await shows(1);
+    for (let n = 29; n >= 1; n -= 1) {
+      press("b");
+      await shows(n + 1);
+    }
+    expect(server.posts).toEqual([]);
+  });
+
+  it("drops a reopened passed pair the server no longer proposes", async () => {
+    const server = serve(3);
+    render(<DuplicatesPage externalUrl={null} />);
+    await shows(1);
+    press("ArrowRight");
+    await shows(2);
+    press("b");
+    await shows(1);
+    server.unknown = new Set([pair(1).first]);
+    press("s");
+    await shows(2);
+    expect(strip()).toBe("That pair is no longer proposed, so nothing was saved.");
+    expect(disabled("Previous pair")).toBe("true");
+  });
+
+  it("holds both arrows while a save is in flight", async () => {
+    const server = serve(3);
+    render(<DuplicatesPage externalUrl={null} />);
+    await shows(1);
+    press("ArrowRight");
+    await shows(2);
+    let release = () => {};
+    server.gate = new Promise((resolve) => (release = () => resolve()));
+    press("s");
+    expect(disabled("Previous pair")).toBe("true");
+    expect(disabled("Next pair")).toBe("true");
+    press("ArrowLeft");
+    press("ArrowRight");
+    fireEvent.click(button("Previous pair"));
+    fireEvent.click(button("Next pair"));
+    expect(shownPair()).toBe(keyOf(2));
+    await act(async () => release());
+    await shows(3);
+    expect(answers(server)).toEqual(["same"]);
+  });
+
+  it("counts every answer against what can still be answered, and says while more are being found", async () => {
+    const server = serve(3, { same: 38, skip: 2 });
+    render(<DuplicatesPage externalUrl={null} />);
+    await shows(1);
+    expect(progress()).toBe("40 of 43 answered, 3 left");
+    press("k");
+    await waitFor(() => expect(progress()).toBe("41 of 43 answered, 2 left"));
+    expect((screen.getByRole("progressbar", { name: "Pairs answered" }) as HTMLProgressElement).value).toBe(41);
+    server.doc = { ...server.doc, state: "running" };
+    fireEvent.click(button("Find pairs"));
+    await waitFor(() => expect(progress()).toBe("41 of 43 answered, 2 left, and more are being found"));
   });
 
   it("offers Stop again after a stop that failed, and holds it off after one that was taken", async () => {
