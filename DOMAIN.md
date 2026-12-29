@@ -316,7 +316,8 @@ Cost was timed on one amd64 server CPU, as the median over 40 photos, without re
   OpenCV is already in it for both platforms, and it runs RightWayUp Fast from the 24 MB file.
   On the thumbnail, its three scores were within 0.4 points of ONNX Runtime's.
 - ONNX Runtime would add about 75 MB to the image, and OpenVINO about 180 MB.
-- Both publish wheels for amd64 and arm64 on Python 3.14.
+- As of 2026-12-28, OpenVINO publishes wheels for amd64 and arm64 on Python 3.15, which the image uses.
+  ONNX Runtime publishes them for Python 3.14 at most.
 - At one thread, RightWayUp Fast takes roughly 1.8 hours of model time for 100,000 photos.
 
 **Recommendation:** prefer RightWayUp Fast to shipping a classifier trained on public photos.

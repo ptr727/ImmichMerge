@@ -48,7 +48,7 @@ jobs:
       pull-requests: read
     with:
       python-directories: '.'
-      python-versions: '["3.14"]'
+      python-versions: '["3.15"]'
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
@@ -89,7 +89,7 @@ jobs:
       enable_pypi: false
       expect_release_assets: false
       docker_image: ptr727/immichmerge
-      python-versions: '["3.14"]'
+      python-versions: '["3.15"]'
 
   # The hub task pushes only on main, so a develop run reaches it as a no-op.
   publish-docker-readme:
