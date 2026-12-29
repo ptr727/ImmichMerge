@@ -4,19 +4,15 @@ import ScanControls from "./ScanControls";
 import type { PhotoAnalysisState } from "./types";
 import { useScanRun } from "./useScanPoll";
 
-const WHAT = "Looks once at every photo's preview and stores small measurements of it. It changes nothing in Immich, and later runs do only new or changed photos. Nothing uses the result yet, and finding duplicates will.";
+const WHAT = "Looks once at every photo's preview and stores small measurements of it. It changes nothing in Immich, and later runs do only new or changed photos and those that failed. Nothing uses the result yet, and finding duplicates will.";
 
 export function analysisPhase(doc: PhotoAnalysisState): string {
-  if (doc.state !== "running" || doc.waiting_for.length === 0) return doc.state;
-  return `waiting for Immich: ${doc.waiting_for.map((name) => QUEUE_LABELS[name] ?? name).join(", ")}`;
-}
-
-export function analysisDone(doc: PhotoAnalysisState): string {
-  return doc.total > 0 ? `${doc.done} of ${doc.total}` : "";
+  if (doc.state !== "running" || doc.waiting_for.length === 0) return doc.state.charAt(0).toUpperCase() + doc.state.slice(1);
+  return `Waiting for Immich: ${doc.waiting_for.map((name) => QUEUE_LABELS[name] ?? name).join(", ")}`;
 }
 
 export function analysisCounts(doc: PhotoAnalysisState): string {
-  return `${doc.unchanged} already analyzed, ${doc.skipped} skipped`;
+  return doc.unchanged === null ? "" : `${doc.unchanged} already analyzed, ${doc.skipped} skipped`;
 }
 
 export default function PhotoAnalysis() {
@@ -39,7 +35,6 @@ export default function PhotoAnalysis() {
       scan={scan}
       onStart={() => scan.start(startAnalysis, "Starting the photo analysis")}
       phase={analysisPhase}
-      done={analysisDone}
       counts={analysisCounts}
     />
   );

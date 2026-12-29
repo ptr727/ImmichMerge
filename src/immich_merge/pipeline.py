@@ -427,10 +427,11 @@ def _page_step(
 def _analyze_step(checks: Sequence[Mapping[str, Any]], photos: int | None, running: bool) -> dict[str, Any]:
     work = None if photos is None else f"{_counted(photos, 'photo', 'photos')} to analyze"
     step = _page_step("analyze", "Analyze the library", checks, work, _link("Open Duplicates", "#/duplicates"))
+    unused = "Finding duplicates does not use the result yet."
     if not running:
-        return step
+        return {**step, "detail": f"{step['detail']} {unused}"}
     said = "" if step["detail"] == NOTHING_FAILED else f" {step['detail']}"
-    return {**step, "state": "busy", "detail": f"The photo analysis is running.{said}"}
+    return {**step, "state": "busy", "detail": f"The photo analysis is running.{said} {unused}"}
 
 
 def build_document(

@@ -2,7 +2,7 @@
 
 It runs in the background by the lifecycle of `background_scan`, beside any other scan and any run.
 It looks once at each photo's edited preview, stores small features of it in `state.db`, and writes nothing to Immich.
-A later run analyzes only the photos whose preview or whose features changed.
+A later run analyzes only the photos whose preview or whose features changed, and those that failed.
 """
 
 import threading
@@ -87,9 +87,12 @@ class AnalysisEnvironment:
 
 @dataclass
 class AnalysisProgress(Progress):
-    """What the analysis's document adds. `total` counts the photos this run has to do."""
+    """What the analysis's document adds. `total` counts the photos this run has to do.
 
-    unchanged: int = 0
+    `unchanged` is None until the run has read the library.
+    """
+
+    unchanged: int | None = None
     skipped: int = 0
     waiting_for: list[str] = field(default_factory=list[str])
 

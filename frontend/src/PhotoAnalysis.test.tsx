@@ -48,7 +48,7 @@ describe("PhotoAnalysis", () => {
     await says("Idle");
     server.document = running("one");
     fireEvent.click(button("Start photo analysis"));
-    await says("running");
+    await says("Running");
     expect(text("done")).toBe("3 of 9");
     expect(text("counts")).toBe("4 already analyzed, 1 skipped");
     expect(server.calls).toContain("POST /api/analysis");
@@ -56,18 +56,29 @@ describe("PhotoAnalysis", () => {
   });
 
   it("names the queues it waits for", async () => {
-    serve(running("one", { done: 0, total: 0, waiting_for: ["thumbnailGeneration", "smartSearch"] }));
+    serve(running("one", { done: 0, total: 0, unchanged: null, skipped: 0, waiting_for: ["thumbnailGeneration", "smartSearch"] }));
     render(<PhotoAnalysis />);
-    await says("waiting for Immich: Thumbnails, Smart search");
+    await says("Waiting for Immich: Thumbnails, Smart search");
     expect(text("done")).toBe("");
+    expect(text("counts")).toBe("");
     expect(button("Stop photo analysis").disabled).toBe(false);
+  });
+
+  it.each([
+    ["stopped", "Stopped"],
+    ["failed", "Failed"],
+  ] as const)("shows no counts for a run that %s before it read the library", async (state, shown) => {
+    serve({ ...ANALYSIS_IDLE, run: "one", state });
+    render(<PhotoAnalysis />);
+    await says(shown);
+    expect(text("counts")).toBe("");
   });
 
   it("follows a run that was going on when the page loaded, and then a second one that replaces it", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const server = serve(running("one"));
     render(<PhotoAnalysis />);
-    await says("running");
+    await says("Running");
     server.document = running("two", { done: 1, total: 2, unchanged: 12 });
     await vi.advanceTimersByTimeAsync(2000);
     await waitFor(() => expect(text("done")).toBe("1 of 2"));
@@ -77,14 +88,14 @@ describe("PhotoAnalysis", () => {
   it("stops a run and starts the next one", async () => {
     const server = serve(running("one"));
     render(<PhotoAnalysis />);
-    await says("running");
+    await says("Running");
     server.document = { ...running("one"), state: "stopped" };
     fireEvent.click(button("Stop photo analysis"));
-    await says("stopped");
+    await says("Stopped");
     expect(server.calls).toContain("POST /api/analysis/stop");
     server.document = running("two", { done: 0 });
     fireEvent.click(button("Start photo analysis"));
-    await says("running");
+    await says("Running");
     expect(button("Stop photo analysis").disabled).toBe(false);
     expect(text("done")).toBe("0 of 9");
   });
@@ -92,7 +103,7 @@ describe("PhotoAnalysis", () => {
   it("shows why a run failed", async () => {
     serve({ ...running("one"), state: "failed", error: "Immich failed: Connection refused" });
     render(<PhotoAnalysis />);
-    await says("failed");
+    await says("Failed");
     expect(screen.getByRole("alert").textContent).toBe("Immich failed: Connection refused");
   });
 

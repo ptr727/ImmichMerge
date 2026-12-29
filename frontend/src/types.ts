@@ -711,7 +711,7 @@ export interface PhotoAnalysisState {
   state: ClipState;
   done: number;
   total: number;
-  unchanged: number;
+  unchanged: number | null;
   skipped: number;
   waiting_for: string[];
   error: string | null;

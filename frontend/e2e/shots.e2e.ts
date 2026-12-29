@@ -553,7 +553,7 @@ for (const size of sizes) {
       const document = { run: null as string | null, state: "idle", done: 0, total: 0, skipped: {}, error: null, same: 0, different: 0, skip: 0, revised: 0, exportable: 0, waiting: 0 };
       let held = { ...document };
       let waiting: typeof pairs = [];
-      let analysis = { run: null as string | null, state: "idle", done: 0, total: 0, unchanged: 0, skipped: 0, waiting_for: [] as string[], error: null };
+      let analysis = { run: null as string | null, state: "idle", done: 0, total: 0, unchanged: null as number | null, skipped: 0, waiting_for: [] as string[], error: null };
       await page.route("**/api/analysis", (route) => route.fulfill({ json: analysis }));
       await page.route("**/api/duplicates", (route) => route.fulfill({ json: held }));
       await page.route("**/api/duplicates/queue?**", (route) => route.fulfill({ json: { pairs: waiting } }));

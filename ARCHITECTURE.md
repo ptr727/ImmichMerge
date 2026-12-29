@@ -1818,7 +1818,7 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `POST /api/confirmations` | Body `{person_id, face_ids}`, with 1 to 500 ids. Stores each face as being that person and answers the body, repeated ids once. 422, with nothing stored, where any face is not on that person at the time, which includes an unknown person. 502 where the evidence for the record cannot be read, and 503 until the store is ready. |
 | `POST /api/confirmations/clear` | The same body. Clears each stored confirmation and answers the body with `cleared`, the number cleared. It does not check where the faces are, and answers while the store loads. 422 for an invalid body. |
 | `POST /api/dismissals/clear-all` | Body `{anchor_id}`. Clears every pair that hides something under the anchor, which includes the person pairs stored the other way round, and answers `{cleared}`. |
-| `GET /api/pipeline` | The pipeline document: `{checks, queues, queues_error, queues_url, steps}` (section 16). It answers while the store loads, and reports every failed read in the document. It reads the admin config and queues with the admin key, and starts nothing. `work=false` leaves out the orientation count |
+| `GET /api/pipeline` | The pipeline document: `{checks, queues, queues_error, queues_url, steps}` (section 16). It answers while the store loads, and reports every failed read in the document. It reads the admin config and queues with the admin key, and starts nothing. `work=false` leaves out the orientation and analyze counts |
 | `GET /api/assets/{id}/faces` | `{asset_id, photo_date, edited, edits_key, faces}`. `edited` says the verify views show the edited preview, which they do for any asset with an edit. `edits_key` is a fingerprint of the asset's edit list, empty for none. Each face has its box, image size, person id, name, and hidden flag. It has `box_edited` too, true for a box in the edited preview's space. And it has `view_box`, the box on the shown preview. That box is clipped to it and null where nothing is left. `view_width` and `view_height` give that preview's size (Images) |
 | `POST /api/merge` | Starts a merge run (Merge Flow). The body is the JSON model `{anchor_id, person_ids, face_ids}`, with the optional `name` and `hide` that name or hide the anchor afterwards. With no id in either list, a `name` or `hide` is all the run does. It also takes the optional `found_by` of the decision record. The answer is 202 with the run's state document. 422 for an invalid request, a name that is empty once stripped included, and a request with no id, `name`, or `hide`. 422 too for a `name` when the anchor already has one or a person to be merged is named. 404 when the anchor is gone. 403 when a live request meets a key whose permissions Immich does not report, or an untested Immich version (Compatibility Rules item 6). 403 too when one with faces meets a key lacking `face.update`, and one with a `name` or `hide` a key lacking `person.update`. 409 while a run of any kind is active, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails. 502 too where the evidence for the decision record cannot be read. |
 | `POST /api/merge/{run_id}/undo` | Body `{}`. Starts an undo of the live merge with that journal id (Undo Flow), and answers 202 with the undo run's state document, of kind `merge_undo`. 404 for an id that is not a merge, and 422 for a dry-run merge. 403 when a live undo meets an untested Immich version or a key whose permissions Immich does not report. 403 too for a key lacking `person.create`, `person.update`, `face.update`, or `person.delete`. 409 for an anchor that no longer exists or a merge that is already undone. 409 too for a resume that cannot tell whether an earlier create landed, with the ids to look at. 409 too for an active run of any kind, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails, as for a merge. |
@@ -4713,7 +4713,7 @@ Immich's own CLIP vector stays stale after an edit until smart search is run aga
 These features do not depend on it.
 
 A run reads every photo's preview version once and drops the rows of photos that are no longer among them.
-It then analyzes those whose row is not current.
+It then analyzes those whose row is not current, and tries again those whose failure is stored.
 A photo that changes during the run is stored under its older version, so the next run analyzes it again.
 Photos with no row, or a row of other versions, come first, in id order.
 Photos whose failure is stored for the same two versions come last.
@@ -4884,7 +4884,8 @@ A missing setting, database, table, or grant is the run's error.
 The page lives at `#/duplicates`, and `DuplicatesPage.tsx` draws it.
 Its first line is Photo analysis, which `PhotoAnalysis.tsx` draws from the analysis routes with the scans' controls.
 It holds Start and Stop, the state, `done` of `total`, and the photos already analyzed and skipped.
-While `waiting_for` names a queue, the state reads as waiting for Immich and names the queues.
+The state starts with a capital, and while `waiting_for` names a queue it reads as waiting for Immich and names the queues.
+It shows no counts while `unchanged` is null, as during a run's first wait.
 The label's title says what the analysis does, and that nothing uses the result yet.
 Its top strip holds Find pairs, Stop, the progress, the counts, and Export.
 Export is disabled with its reason while `exportable` is 0.
@@ -4943,7 +4944,7 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only, and al
 | `GET /api/duplicates/queue?limit=` | `{pairs}`, each `{first, second, first_size, second_size}`, `limit` 1 to 200 with a default of 20 |
 | `POST /api/duplicates/answers` | `{first, second, answer}` stores the answer, records it (section 5, Decision Record), and answers `{first, second, answer, category, verdicts}`, `category` and `verdicts` `null` for a skip. It takes the `ImmichMerge-Client` header. 404 for a pair the tool did not propose. Storing nothing, 503 while the database, Immich, or the key is not set, and 502 where the photos cannot be read |
 | `GET /api/duplicates/export` | A JSON Lines attachment of `{first, second, category}` for every answered pair but a skipped or revised one |
-| `GET /api/analysis` | `{run, state, done, total, unchanged, skipped, waiting_for, error}`. `run` and `state` are as a search's. `total` counts the photos this run has to do, `unchanged` those already current, and `skipped` those that failed. `waiting_for` names the busy queues the run waits for, else it is empty. 503 while the database, Immich, or the key is not set |
+| `GET /api/analysis` | `{run, state, done, total, unchanged, skipped, waiting_for, error}`. `run` and `state` are as a search's. `total` counts the photos this run has to do, `unchanged` those already current, and `skipped` those that failed. `unchanged` is null until the run has read the library. `waiting_for` names the busy queues the run waits for, else it is empty. 503 while the database, Immich, or the key is not set |
 | `POST /api/analysis` | `{}` starts an analysis and answers 202 with that document. 409 while one runs, 503 while unconfigured |
 | `POST /api/analysis/stop` | `{}` asks the analysis to stop and answers the document. 409 where none runs |
 
@@ -4965,6 +4966,7 @@ The page starts no queue and writes nothing.
 The analyze step counts the photos the analysis has left to do, by the run's own rule (section 15, Analysis).
 It reads every photo's preview version and every stored row's versions, so it costs with the library.
 While a run goes on, the step's detail says so ahead of its setup sentences.
+The detail ends by saying that finding duplicates does not use the result yet.
 The orientation step counts the queued photos still to review, as the Orientation tab counts them.
 The people step counts the people with no name in the face store who are not hidden, once the store is ready.
 The route never loads or re-reads the store.

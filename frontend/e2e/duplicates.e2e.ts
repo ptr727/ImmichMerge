@@ -105,12 +105,12 @@ test("finds pairs, takes answers by key, goes back, and exports them", async ({ 
 test("analyzes the photos, keeps the result over a reload, and leaves the pipeline nothing to analyze", async ({ page }) => {
   await page.goto(`${SMALL}/#/duplicates`);
   const state = page.getByTestId("analysis-state");
-  await expect(state).toHaveText(/^(Idle|finished|stopped)$/);
+  await expect(state).toHaveText(/^(Idle|Finished|Stopped)$/);
   await page.getByRole("button", { name: "Start photo analysis" }).click();
-  await expect(state).toHaveText("finished", { timeout: 60_000 });
+  await expect(state).toHaveText("Finished", { timeout: 60_000 });
   await expect(page.getByTestId("analysis-counts")).toHaveText(/^\d+ already analyzed, 0 skipped$/);
   await page.reload();
-  await expect(state).toHaveText("finished");
+  await expect(state).toHaveText("Finished");
   await answersStayClearOfThePhotos(page);
   await page.getByRole("link", { name: "Pipeline", exact: true }).click();
   const step = page.locator('[data-step="analyze"]');

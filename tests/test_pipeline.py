@@ -629,6 +629,9 @@ def test_the_preferences_permissions_are_optional_and_named_while_missing(tmp_pa
     assert steps(document)["setup"]["state"] == "ready"
 
 
+UNUSED = "Finding duplicates does not use the result yet."
+
+
 def analyze_step(client: TestClient) -> dict[str, Any]:
     return steps(read(client))["analyze"]
 
@@ -670,11 +673,11 @@ def test_the_analyze_step_counts_nothing_where_the_database_cannot_be_read(tmp_p
 @pytest.mark.parametrize(
     ("lacked", "state", "detail"),
     [
-        (set[str](), "busy", "The photo analysis is running."),
+        (set[str](), "busy", f"The photo analysis is running. {UNUSED}"),
         (
             {"asset.view"},
             "busy",
-            "The photo analysis is running. Setup items need attention: Permissions to read photos.",
+            f"The photo analysis is running. Setup items need attention: Permissions to read photos. {UNUSED}",
         ),
     ],
 )
@@ -701,4 +704,4 @@ def test_the_analyze_step_needs_none_of_the_search_or_machine_learning_items(tmp
     document = read(make_client(tmp_path, stub, database))
     assert failing(document) == {"smart_search", "machine_learning"}
     step = steps(document)["analyze"]
-    assert (step["state"], step["detail"]) == ("ready", "No setup item it needs has failed.")
+    assert (step["state"], step["detail"]) == ("ready", f"No setup item it needs has failed. {UNUSED}")

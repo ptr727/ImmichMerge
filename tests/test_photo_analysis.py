@@ -285,6 +285,7 @@ def test_a_failed_database_read_ends_the_run(library: Library) -> None:
     library.stub.reads_fail = "Reading Immich's database failed: OperationalError"
     document = library.run()
     assert (document["state"], document["error"]) == ("failed", library.stub.reads_fail)
+    assert document["unchanged"] is None
 
 
 def test_the_run_waits_while_immich_is_busy(library: Library, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -295,6 +296,7 @@ def test_the_run_waits_while_immich_is_busy(library: Library, monkeypatch: pytes
     document = library.analysis.read()
     assert (document["state"], document["waiting_for"], document["total"]) == ("running", ["thumbnailGeneration"], 0)
     assert library.stub.read_calls == []
+    assert document["unchanged"] is None
     library.queues = [queue_row("thumbnailGeneration")]
     library.analysis.join(30)
     assert counts(library.analysis.read()) == ("finished", 5, 5, 0, 0)
@@ -331,7 +333,7 @@ def test_a_wait_ends_at_once(library: Library, ended_by: str) -> None:
     library.analysis.join(5)
     assert not library.analysis.running
     document = library.analysis.read()
-    assert (document["state"], document["waiting_for"]) == ("stopped", [])
+    assert (document["state"], document["waiting_for"], document["unchanged"]) == ("stopped", [], None)
 
 
 def test_one_run_at_a_time_and_none_after_shutdown(library: Library) -> None:
@@ -405,7 +407,7 @@ def test_the_routes_start_read_and_stop_a_run_while_the_store_is_not_loaded(tmp_
             "state": "idle",
             "done": 0,
             "total": 0,
-            "unchanged": 0,
+            "unchanged": None,
             "skipped": 0,
             "waiting_for": [],
             "error": None,

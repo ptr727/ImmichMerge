@@ -67,7 +67,7 @@ export const ANALYSIS_IDLE: PhotoAnalysisState = {
   state: "idle",
   done: 0,
   total: 0,
-  unchanged: 0,
+  unchanged: null,
   skipped: 0,
   waiting_for: [],
   error: null,

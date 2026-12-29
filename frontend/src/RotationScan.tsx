@@ -11,10 +11,6 @@ export function rotationPhase(doc: RotationScanState): string {
   return `${doc.state}, ${doc.phase === "queued" ? "queued photos" : "the library"}`;
 }
 
-export function rotationDone(doc: RotationScanState): string {
-  return doc.total > 0 ? `${doc.done} of ${doc.total}` : "";
-}
-
 export function rotationCounts(doc: RotationScanState): string {
   const unscored = doc.unscored > 0 ? `, ${doc.unscored} unscored` : "";
   return `${queueChange(doc)}${unscored}`;
@@ -48,7 +44,6 @@ export default function RotationScan({ onChanged }: Props) {
       onStart={() => start(startRotationScan, "Starting the rotation scan")}
       blocked={unavailable}
       phase={rotationPhase}
-      done={rotationDone}
       counts={rotationCounts}
     >
       {doc !== null && doc.waiting !== null && doc.waiting > 0 && (

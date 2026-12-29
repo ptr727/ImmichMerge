@@ -638,7 +638,7 @@ Skipped and changed answers are not in it.
 
 The Photo analysis line at the top of the page looks once at every photo's preview and stores small measurements of it.
 Press Start photo analysis to run it in the background.
-It changes nothing in Immich, and a later run does only new or changed photos.
+It changes nothing in Immich, and a later run does only new or changed photos, and tries again those that failed.
 Nothing uses the measurements yet, and finding duplicates will.
 It needs the database and the API key, and no admin key or machine-learning service.
 With an admin key that has `queue.read`, it waits while Immich works on thumbnails, metadata, smart search, face detection, or duplicate detection.
