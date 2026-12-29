@@ -190,8 +190,8 @@ Ideas worth borrowing are the audit log and backup discipline of Face Workbench,
 - **Generic and shareable.**
   The repository serves any Immich user.
   Deployment specifics belong to each deployer.
-- **Python 3.14.**
-- **Base image `python:3.14-slim` (Debian).**
+- **Python 3.15.**
+- **Base image `python:3.15-slim` (Debian).**
   The numpy, psycopg-binary, and Pillow manylinux wheels exist for both architectures, so arm64 compiles nothing under emulation.
   glibc's allocator suits a single process holding a 700 MB numpy matrix.
   Alpine was rejected because it is musl-based and its wheel coverage is riskier.
@@ -289,7 +289,7 @@ The order is guidance, so no step is locked until an earlier one is ready.
 
 One container, one process.
 
-- **Backend:** Python 3.14, FastAPI with uvicorn, psycopg 3, numpy, httpx, Pillow, and pydantic.
+- **Backend:** Python 3.15, FastAPI with uvicorn, psycopg 3, numpy, httpx, Pillow, and pydantic.
   The vector math is exact and trivial in numpy.
 - **Frontend:** Vite, React, TypeScript, and Tailwind.
   TanStack Virtual draws the grid, and a superseded request is cancelled with an `AbortController`.

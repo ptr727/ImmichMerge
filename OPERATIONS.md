@@ -216,6 +216,8 @@ Check those in Immich before merging them again.
   Download each model file by hand, as an ONNX file.
   `scripts/rotation_bench_files.jsonl` lists the known downloads by SHA-256, so add a row with its source for a new one.
   `--runtime` picks ONNX Runtime, OpenVINO, or OpenCV, and only the last is a dependency of the project.
+  As of 2026-12-28, ONNX Runtime has no wheel for the project's Python 3.15, so `uv run --with onnxruntime` fails.
+  Until it has one, pass `--runtime openvino` and run the script with `--with openvino` instead.
   OpenCV uses one network for every photo, so it answers one photo at a time.
   `clip` turns the encodes `scripts/turn_classifier.py encode` kept into the same answers, with no service.
   `report` scores the runs, `--pair` compares two of them, and `--first` names the one that picks the candidates.

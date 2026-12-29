@@ -12,6 +12,7 @@ Run it as `uv run --with onnxruntime python scripts/rotation_bench.py COMMAND`, 
 A run is a folder of answers under the cache, named by `--run`. A run holds one model file, one runtime, and one size.
 
 `--runtime onnxruntime` and `--runtime openvino` need that package, which the project does not depend on.
+Until ONNX Runtime publishes a wheel for Python 3.15, use `--with openvino` and `--runtime openvino`.
 `--runtime opencv` uses the OpenCV the project already holds, which cannot run every model.
 
 It reads no Immich library and calls no service but the photo host. Model files are downloaded by hand.
