@@ -714,6 +714,10 @@ An answer or a `person` record can name a face on a person nothing else names.
 That person is listed too, with all its faces.
 So every `person_id` in `faces` is in `people`.
 
+A leftover holding person (Moving Faces) is no person of the file, unless a merge made it `assembled`.
+Its name would otherwise count as an answer, and a replay would build that person in the other library.
+A face on it has a null `person_id`, and is listed only where something else in the file names it.
+
 `box` is as Immich stores it, in a picture of `image_width` by `image_height`.
 `box_edited` is true for a box in the edited preview's space, as `GET /api/assets/{id}/faces` answers it (Images).
 The ids are the source library's, and are only labels inside the file.
@@ -770,8 +774,8 @@ The file cannot tell these apart, so that count need not reach 0.
 It reads only, and writes nothing to Immich or to `state.db`.
 The body is `{export, export_keys?, import_keys?, matches?}`, with `export` the document of `GET /api/export`.
 `export.format` must be 1, and `decisions` is not read and may be left out.
-The export is the tool's own document, so it is checked for its format and no further, but for its `unassigned` list.
-An export made before that list existed is refused with 422, since it cannot say which faces were returned.
+The export is the tool's own document, so it is checked for its format and for the lists that a plan reads, and no further.
+A file that lacks one of those lists is refused with 422, which names it.
 No id of the file is looked up in this library.
 
 The caller sends the requests in order, to the existing routes, and waits for each run that a request with `run` true starts.
@@ -862,6 +866,7 @@ A face with such a dismissal is listed and never asked for, so recognition putti
 **Answers.** A pair marked not the same, and a confirmed face, are asked once the people they name need no request.
 A person that is not an answer stands for each person here that holds one of its faces and is no answer's target.
 Every other face there must also be its own, or one the file's `unassigned` says was returned from it.
+No answer names such a returned face while it is on that person.
 A face candidate stands for the face here while it is loose.
 Nothing is asked where the answer is already stored here, either way round for a pair of people.
 
@@ -1567,6 +1572,7 @@ For everyone else it stays a candidate, because its faces may belong there and a
 The maintainer decided that on 2026-12-28.
 Its name counts for nobody in the search: it is never "also close to", in a decision record either, and never a known companion.
 The people browser lists it like any other, so it can be found and deleted.
+The export leaves it out of `people` (Export).
 
 A live run dismisses each face it is to send for the person the face leaves.
 So the face is not offered back there as a candidate.

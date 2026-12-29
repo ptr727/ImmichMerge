@@ -36,6 +36,18 @@ from immich_merge.state import (
 from immich_merge.workbench import ReplayView, Workbench
 
 PLAN_FORMAT = 1
+EXPORT_LISTS = (
+    "photos",
+    "people",
+    "faces",
+    "not_same",
+    "confirmed",
+    "unassigned",
+    "dismissed_turns",
+    "accepted_turns",
+    "duplicates",
+)
+"""The lists of an export that a plan reads, each of which the file must hold."""
 MIN_OVERLAP = 0.5
 CONFIRMATIONS_MAX = 500
 _SHA1 = re.compile("[0-9a-f]{40}")
@@ -126,8 +138,8 @@ def replay_plan(
     """
     if export.get("format") != EXPORT_FORMAT:
         raise ReplayRefused(f"Not an export this version reads: `format` must be {EXPORT_FORMAT}")
-    if "unassigned" not in export:
-        raise ReplayRefused("Not an export this version reads: it has no `unassigned` list, so export it again")
+    if missing := [name for name in EXPORT_LISTS if not isinstance(export.get(name), list)]:
+        raise ReplayRefused(f"Not an export this version reads: no list `{'`, `'.join(missing)}`")
     file_table = _table(export_keys)
     here_table = _table(import_keys)
     plan = _Plan()

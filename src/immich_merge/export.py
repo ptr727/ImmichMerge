@@ -4,10 +4,11 @@ The stored answers are read before the decision record, and each is written with
 """
 
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from typing import Any
 
 from immich_merge import get_version
+from immich_merge.face_store import leftover_holding
 from immich_merge.media import plan_crop
 from immich_merge.orientation import SuspectReads
 from immich_merge.state import (
@@ -21,6 +22,7 @@ from immich_merge.state import (
     all_dismissals,
     all_opinions,
     duplicate_answers,
+    holding_ids,
     list_decisions,
     now,
     rotation_mark,
@@ -77,8 +79,14 @@ def export_json(user: UserState, workbench: Workbench, reads: SuspectReads) -> s
 
     view = workbench.export_view(person_ids, face_ids)
     assembled = _assembled(decisions, view.faces)
+    left = leftover_holding(view.people, lambda: holding_ids(user)) - assembled
+    faces = [
+        replace(face, person_id=None) if face.person_id in left else face
+        for face in view.faces
+        if face.person_id not in left or face.id in face_ids
+    ]
     asset_ids.update(view.edited_asset_ids)
-    asset_ids.update(face.asset_id for face in view.faces)
+    asset_ids.update(face.asset_id for face in faces)
     ordered = sorted(asset_ids)
     with reads.open() as session:
         photos = session.photos(ordered)
@@ -124,8 +132,9 @@ def export_json(user: UserState, workbench: Workbench, reads: SuspectReads) -> s
                 "assembled": person.id in assembled,
             }
             for person in view.people
+            if person.id not in left
         ],
-        "faces": view.faces,
+        "faces": faces,
         "not_same": [
             {"anchor_id": anchor_id, "kind": kind, "id": candidate_id} for anchor_id, kind, candidate_id in dismissals
         ],

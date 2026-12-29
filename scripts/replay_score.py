@@ -227,7 +227,10 @@ def cut(export: dict[str, Any], seeds: Sequence[str]) -> dict[str, Any]:
         "photos": [each for each in export["photos"] if each["asset_id"] in photos],
         "people": [{**each, "is_hidden": False} for each in export["people"] if each["person_id"] in people],
         "faces": faces,
-        **{name: [] for name in ("not_same", "confirmed", "dismissed_turns", "accepted_turns", "duplicates")},
+        **{
+            name: []
+            for name in ("not_same", "confirmed", "unassigned", "dismissed_turns", "accepted_turns", "duplicates")
+        },
     }
 
 

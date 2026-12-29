@@ -1047,6 +1047,39 @@ def test_an_unnamed_person_loses_a_returned_face_only_where_the_rest_of_its_face
     assert on(stub, "s") == (uid("here U") if stranger else None)
 
 
+def test_the_answers_about_a_person_never_name_a_returned_face_that_is_on_it_again(tmp_path: Path) -> None:
+    here = {"u1": ("u1", "U", 0), "s": ("s", "U", 0), "q": ("q", "Q", 0)}
+    client, stub = world(tmp_path, {"U": None, "Q": "Quin"}, here)
+    returned = {"person_id": "u", "face_id": "s"}
+    file_faces: Faces = {"u1": ("u1", "u", 0), "s": ("s", None, 0), "q": ("q", "quin", 0)}
+    people: dict[str, tuple[str | None, bool]] = {"u": (None, False), "quin": ("Quin", False)}
+    replay_all(client, document(people, file_faces, unassigned=[returned]))
+    assert on(stub, "s") is None
+    assert stub.library is not None
+    stub.library.face_person[uid("here s")] = uid("here U")
+    export = document(
+        people,
+        file_faces,
+        unassigned=[returned],
+        not_same=[
+            {"anchor_id": "quin", "kind": "person", "id": "u"},
+            {"anchor_id": "u", "kind": "face", "id": "s"},
+        ],
+        confirmed=[{"person_id": "u", "face_id": "u1"}],
+    )
+
+    plans = replay_all(client, export)
+
+    assert [[(each["path"], each["body"]) for each in plan["requests"]] for plan in plans] == [
+        [
+            ("/api/dismissals", {"anchor_id": uid("here Q"), "kind": "person", "id": uid("here U")}),
+            ("/api/confirmations", {"person_id": uid("here U"), "face_ids": [uid("here u1")]}),
+        ],
+        [],
+    ]
+    assert listed(plans[0]) == {("unassigned", "dismissed_here"): [["u", "s"]]}
+
+
 def test_a_returned_face_stays_on_the_person_that_the_file_has_it_on_now(tmp_path: Path) -> None:
     client, stub = world(tmp_path, {"U": None}, {"u1": ("u1", "U", 0), "s": ("s", "U", 0)})
     export = document(
@@ -1142,12 +1175,15 @@ def test_a_plan_of_another_format_or_a_body_that_is_not_one_is_refused(tmp_path:
         assert client.post("/api/replay/plan", json=body).status_code == 422, body
 
 
-def test_an_export_from_before_the_returned_faces_were_listed_is_refused(tmp_path: Path) -> None:
+def test_an_export_that_lacks_a_list_a_plan_reads_is_refused_by_that_lists_name(tmp_path: Path) -> None:
     client, _ = world(tmp_path, {}, {}, ["p"])
     export = document({}, {})
-    del export["unassigned"]
-    response = client.post("/api/replay/plan", json={"export": export})
-    assert (response.status_code, "export it again" in response.json()["detail"]) == (422, True)
+    names = [name for name in export if name != "format"]
+    assert len(names) == 9
+    for name in names:
+        for body in ({key: value for key, value in export.items() if key != name}, {**export, name: None}):
+            response = client.post("/api/replay/plan", json={"export": body})
+            assert (response.status_code, response.json()["detail"].endswith(f": no list `{name}`")) == (422, True)
 
 
 def test_a_plan_waits_for_the_store_and_a_failed_read_answers_502(tmp_path: Path, corpus: Corpus) -> None:

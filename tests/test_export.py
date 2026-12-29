@@ -12,12 +12,12 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from stub_immich import StubAsset, StubImmich
-from support import library_stub, make_app, run_end, user_state
+from support import KEY, library_stub, make_app, run_end, user_state
 from synthetic import Corpus
 from test_orientation_api import asset_id, make_client
 
 from immich_merge import get_version, state
-from immich_merge.face_store import AssetEdit
+from immich_merge.face_store import HOLDING_NAME, AssetEdit
 from immich_merge.state import Decision, DuplicatePair, Proposal, TurnItem, UserState
 from immich_merge.workbench import Workbench
 
@@ -606,6 +606,46 @@ def test_a_merge_that_immich_refused_does_not_make_its_target_assembled(library:
 
     assert [each["action"] for each in document["decisions"]] == ["merge", "ended"]
     assert by_id(document["people"], "person_id")[anchor]["assembled"] is False
+
+
+@pytest.mark.parametrize("since", ["nothing", "renamed", "merged into"])
+def test_a_leftover_holding_person_is_no_person_of_the_file_until_the_user_makes_it_one(
+    library: Library, since: str
+) -> None:
+    held = library.stub.library
+    assert held is not None
+    source, namesake = library.named[0], library.unnamed[0]
+    face, other = library.faces_of[source][0], library.faces_of[library.unnamed[1]][0]
+    held.people[namesake].name = HOLDING_NAME
+    library.stub.keys[KEY].permissions = ["all"]
+    library.stub.person_fail_methods = {"DELETE"}
+    assert library.client.put("/api/settings", json={"dry_run": False}).status_code == 200
+    body = {"person_id": source, "face_ids": [face], "unassign": True}
+    started = library.client.post("/api/face-moves", json=body)
+    assert started.is_success, started.text
+    done = run_end(lambda: library.client.get(f"/api/merge/{started.json()['run_id']}").json())
+    leftover = held.face_person[face]
+    assert (done["outcome"], leftover) == ("partial", done["holding"]["id"])
+    assert leftover is not None
+    held.face_person[other] = leftover
+    if since == "renamed":
+        held.people[leftover].name = "Ann"
+    elif since == "merged into":
+        merge = {"anchor_id": leftover, "person_ids": [], "face_ids": library.loose[:1]}
+        started = library.client.post("/api/merge", json=merge)
+        assert started.is_success, started.text
+        merged = run_end(lambda: library.client.get(f"/api/merge/{started.json()['run_id']}").json())
+        assert merged["outcome"] == "completed", merged
+
+    document = library.export()
+
+    kept = since != "nothing"
+    faces = by_id(document["faces"], "face_id")
+    assert namesake in people_ids(document)
+    assert (leftover in people_ids(document)) is kept
+    assert faces[face]["person_id"] == (leftover if kept else None)
+    assert (other in faces) is kept
+    assert document["unassigned"] == [{"person_id": source, "face_id": face}]
 
 
 def look(user: UserState, asset: str, position: float, above: bool, revision: str = "a-revision") -> None:
