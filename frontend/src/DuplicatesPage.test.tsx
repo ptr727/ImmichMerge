@@ -378,7 +378,7 @@ describe("Duplicates page", () => {
     render(<DuplicatesPage externalUrl={null} />);
     await waitFor(() => expect(screen.getByTestId("duplicates-empty").textContent).toContain("Press Find pairs"));
     fireEvent.click(screen.getByRole("button", { name: "Find pairs" }));
-    await waitFor(() => expect(screen.getByTestId("duplicates-empty").textContent).toContain("The first one appears here"));
+    await waitFor(() => expect(screen.getByTestId("duplicates-empty").textContent).toContain("The first one appears here as soon as it is queued."));
     expect(server.posts.map((post) => post.path)).toEqual(["/api/duplicates/find"]);
     expect((screen.getByRole("button", { name: "Stop" }) as HTMLButtonElement).disabled).toBe(false);
   });

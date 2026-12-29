@@ -543,27 +543,26 @@ class Duplicates:
         with closing(environment.client()) as client, closing(self._judged(client, candidates, checkpoint)) as judged:
             for candidate, verdicts in judged:
                 stored = False
-                if verdicts is not None:
-                    kind = capped_kind(verdicts, candidate.first_size, candidate.second_size)
-                    if kind is None or kept[kind] < QUEUE_CAPS[kind]:
-                        state.store_duplicate_pair(
-                            user,
-                            DuplicatePair(
-                                *candidate.key,
-                                candidate.source,
-                                candidate.clip_score,
-                                candidate.first_size,
-                                candidate.second_size,
-                                json.dumps(verdicts),
-                                key,
-                            ),
-                        )
-                        if kind is not None:
-                            kept[kind] += 1
-                        stored = True
+                kind = capped_kind(verdicts, candidate.first_size, candidate.second_size)
+                if kind is None or kept[kind] < QUEUE_CAPS[kind]:
+                    state.store_duplicate_pair(
+                        user,
+                        DuplicatePair(
+                            *candidate.key,
+                            candidate.source,
+                            candidate.clip_score,
+                            candidate.first_size,
+                            candidate.second_size,
+                            json.dumps(verdicts),
+                            key,
+                        ),
+                    )
+                    if kind is not None:
+                        kept[kind] += 1
+                    stored = True
                 queued += stored
                 with self._guard:
-                    self._progress.done += verdicts is not None
+                    self._progress.done += 1
                     self._progress.queued = queued
                 if queued >= RUN_PAIRS:
                     break
@@ -667,8 +666,8 @@ class Duplicates:
 
     def _judged(
         self, client: ImageClient, candidates: Sequence[Candidate], checkpoint: Checkpoint
-    ) -> Generator[tuple[Candidate, dict[str, dict[str, Any]] | None]]:
-        """Each candidate with its verdicts, or with None where it failed, which is counted by reason."""
+    ) -> Generator[tuple[Candidate, dict[str, dict[str, Any]]]]:
+        """Each candidate every engine could judge, with its verdicts. A pair that fails is counted by reason."""
 
         def fetch(asset_id: str) -> Image.Image:
             checkpoint()
@@ -698,4 +697,4 @@ class Duplicates:
                     raise _EndedError(f"{SKIP_RUN_LIMIT} pairs in a row failed, so the search ends")
             else:
                 in_a_row = 0
-            yield candidate, verdicts
+                yield candidate, verdicts

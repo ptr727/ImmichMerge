@@ -550,7 +550,7 @@ for (const size of sizes) {
       const found = (await (await fetch(`${SMALL}/api/candidates?anchor=${anchor.people[0].id}`)).json()) as { candidates: { best_face: { asset_id: string } }[] };
       const assets = [...new Set(found.candidates.map((candidate) => candidate.best_face.asset_id))];
       const pairs = [0, 2].map((at) => ({ first: assets[at], second: assets[at + 1], first_size: [4000, 3000], second_size: [2000, 1500] }));
-      const document = { run: null as string | null, state: "idle", done: 0, total: 0, skipped: {}, error: null, same: 0, different: 0, skip: 0, revised: 0, exportable: 0, waiting: 0 };
+      const document = { run: null as string | null, state: "idle", done: 0, total: 0, queued: 0, skipped: {}, error: null, same: 0, different: 0, skip: 0, revised: 0, exportable: 0, waiting: 0 };
       let held = { ...document };
       let waiting: typeof pairs = [];
       let analysis = { run: null as string | null, state: "idle", done: 0, total: 0, unchanged: null as number | null, skipped: 0, waiting_for: [] as string[], error: null };
@@ -567,7 +567,7 @@ for (const size of sizes) {
       await page.getByTestId("duplicates-empty").waitFor();
       await take("41-duplicates-empty");
 
-      held = { ...document, run: "shot", state: "finished", done: 2, total: 2, waiting: 2 };
+      held = { ...document, run: "shot", state: "finished", done: 2, total: 2, queued: 2, waiting: 2 };
       waiting = pairs;
       analysis = { ...analysis, run: "shot", state: "running", waiting_for: ["thumbnailGeneration", "smartSearch"] };
       await page.reload();
