@@ -54,7 +54,7 @@ jobs:
       pull-requests: read
     with:
       python-directories: '.'
-      python-versions: '["3.14"]'
+      python-versions: '["3.15"]'
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
@@ -82,7 +82,7 @@ jobs:
       enable_pypi: false
       expect_release_assets: false
       docker_image: ptr727/immichmerge
-      python-versions: '["3.14"]'
+      python-versions: '["3.15"]'
       # On a pull_request event github.ref_name is the PR ref (for example 123/merge), never the target branch.
       # The logical branch therefore reads base_ref first and falls back to ref_name only on a non-PR trigger.
       branch: ${{ github.base_ref || github.ref_name }}

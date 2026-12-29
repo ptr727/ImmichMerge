@@ -404,7 +404,7 @@ def test_predict_then_report_from_the_command_line(bench: ModuleType, tmp_path: 
     write_table(table, model)
     env = fake_environment(tmp_path / "fake")
     common = ["--photos", str(listed), "--cache-dir", str(cache)]
-    using = ["--kind", "tinylens", "--model", str(model), "--files", str(table)]
+    using = ["--runtime", "onnxruntime", "--kind", "tinylens", "--model", str(model), "--files", str(table)]
     predict = ["predict", *common, *using, "--run"]
 
     done = run_script(*predict, "whole", env=env)
@@ -519,7 +519,17 @@ def test_a_signal_during_a_run_leaves_no_partial_file(bench: ModuleType, tmp_pat
     write_table(table, model)
     arguments = ["predict", "--photos", str(listed), "--cache-dir", str(cache), "--run", "slow", "--files", str(table)]
     process = subprocess.Popen(
-        [sys.executable, str(SCRIPT), *arguments, "--kind", "tinylens", "--model", str(model)],
+        [
+            sys.executable,
+            str(SCRIPT),
+            *arguments,
+            "--runtime",
+            "onnxruntime",
+            "--kind",
+            "tinylens",
+            "--model",
+            str(model),
+        ],
         stderr=subprocess.PIPE,
         text=True,
         env=fake_environment(tmp_path / "fake", FAKE_STARTED=str(started)),

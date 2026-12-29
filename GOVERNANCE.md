@@ -305,7 +305,7 @@ An overlap with `WORKFLOW.md` resolves **by subject**, never by blanket preceden
 
 ## Devcontainer
 
-This repository ships no devcontainer. Development runs against a local Python 3.14 toolchain managed with `uv` and a local Node.js toolchain for the frontend. The clean-compile task chain is defined in [`.vscode/tasks.json`](./.vscode/tasks.json). Contributors commit with signed commits. The signing key and identity are host configuration rather than repo configuration. A missing key is fixed on the host and never patched per repo.
+This repository ships no devcontainer. Development runs against a local Python 3.15 toolchain managed with `uv` and a local Node.js toolchain for the frontend. The clean-compile task chain is defined in [`.vscode/tasks.json`](./.vscode/tasks.json). Contributors commit with signed commits. The signing key and identity are host configuration rather than repo configuration. A missing key is fixed on the host and never patched per repo.
 
 ## Editor and Tasks
 
