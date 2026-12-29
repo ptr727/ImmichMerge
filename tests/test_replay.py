@@ -400,7 +400,7 @@ def document(
     """An export of another library. A person is its name and whether it is assembled, and ids are the labels."""
     names = sorted({photo for photo, _, _ in faces.values()} | set(photos) | set(edits or {}))
     empty: dict[str, list[dict[str, Any]]] = {
-        key: [] for key in ("not_same", "confirmed", "dismissed_turns", "accepted_turns", "duplicates")
+        key: [] for key in ("not_same", "confirmed", "unassigned", "dismissed_turns", "accepted_turns", "duplicates")
     }
     return {
         "format": 1,
@@ -862,6 +862,284 @@ def test_an_answer_larger_than_one_request_leaves_a_claimed_person_over_several_
     assert {on(stub, f"b{n}") for n in range(8)} == {uid("here X")}
 
 
+def test_a_face_returned_to_unassigned_is_taken_off_its_person_in_another_library(tmp_path: Path) -> None:
+    faces: Faces = {f"a{n}": (f"p{n}", "A", 0) for n in range(3)}
+    source, _ = world(tmp_path / "first", {"A": "Ann"}, faces)
+    body = {"person_id": uid("here A"), "face_ids": [uid("here a2")], "unassign": True}
+    run = ok(source, "POST", "/api/face-moves", json=body)
+    end = run_end(partial(ok, source, "GET", f"/api/merge/{run['run_id']}"))
+    assert end["outcome"] == "completed", end
+    export = ok(source, "GET", "/api/export")
+    assert export["unassigned"] == [{"person_id": uid("here A"), "face_id": uid("here a2")}]
+    client, stub = world(tmp_path / "second", {"X": None}, {f"x{n}": (f"p{n}", "X", 0) for n in range(3)})
+
+    plans = replay_all(client, export)
+
+    assert [plan["requests"] for plan in plans] == [[merge("X", name="Ann")], [move("X", ["x2"], unassign=True)], []]
+    assert [plan["waiting"] for plan in plans] == [2, 1, 0]
+    assert plans[-1]["unmatched"] == []
+    assert [on(stub, f"x{n}") for n in range(3)] == [uid("here X"), uid("here X"), None]
+    assert stub.library is not None
+    stub.library.face_person[uid("here x2")] = uid("here X")
+    recognized = plan_of(client, export)
+    assert (recognized["requests"], recognized["waiting"]) == ([], 0)
+    assert listed(recognized) == {("unassigned", "dismissed_here"): [[uid("here A"), uid("here a2")]]}
+    undo = ok(source, "POST", f"/api/face-moves/{run['run_id']}/undo", json={})
+    assert run_end(partial(ok, source, "GET", f"/api/merge/{undo['run_id']}"))["outcome"] == "completed"
+    assert ok(source, "GET", "/api/export")["unassigned"] == []
+
+
+@pytest.mark.parametrize(
+    ("holder", "reason"),
+    [(None, None), ("Y", None), ("absent", "no_target"), ("twin", "conflicting_answers"), ("A", "ask")],
+    ids=["on_nobody", "on_another_person", "not_found_here", "a_copy_is_still_on_the_person", "on_the_person"],
+)
+def test_a_returned_face_is_asked_for_only_on_the_person_it_was_returned_from(
+    tmp_path: Path, holder: str | None, reason: str | None
+) -> None:
+    here: dict[str, tuple[str, str | None, float]] = {"a1": ("a1", "A", 0), "y1": ("y1", "Y", 0)}
+    if holder != "absent":
+        here["s"] = ("s", "A" if holder == "twin" else holder, 0)
+    client, stub = world(tmp_path, {"A": "Ann", "Y": None}, here, photos=["s"])
+    file = {"a1": ("a1", "ann", 0), "s": ("s", None, 0)}
+    if holder == "twin":
+        file["twin"] = ("copy", "ann", 0)
+    export = document({"ann": ("Ann", False)}, file, unassigned=[{"person_id": "ann", "face_id": "s"}])
+    for photo in export["photos"]:
+        if photo["asset_id"] == "copy":
+            photo["sha1"] = sha1("s")
+
+    plan = plan_of(client, export)
+
+    assert plan["requests"] == ([move("A", ["s"], unassign=True)] if reason == "ask" else [])
+    assert plan["waiting"] == 0
+    found = {key: ids for key, ids in listed(plan).items() if key[0] == "unassigned"}
+    assert found == ({} if reason in (None, "ask") else {("unassigned", reason): [["ann", "s"]]})
+    replay_all(client, export)
+    if holder != "absent":
+        assert on(stub, "s") == {None: None, "Y": uid("here Y"), "twin": uid("here A"), "A": None}[holder]
+
+
+@pytest.mark.parametrize(("name", "matched"), [("Ann", False), (None, False), (None, True)])
+def test_a_person_here_never_loses_its_last_face_to_a_returned_one(
+    tmp_path: Path, name: str | None, matched: bool
+) -> None:
+    here = {"s": ("s", "A", 0), "a1": ("a1", "B" if matched else None, 0)}
+    client, stub = world(tmp_path, {"A": None, "B": None}, here)
+    export = document(
+        {"ann": (name, False)},
+        {"s": ("s", None, 0), "a1": ("a1", "ann", 0)},
+        unassigned=[{"person_id": "ann", "face_id": "s"}],
+    )
+
+    plan = plan_of(client, export)
+
+    assert (plan["requests"], plan["waiting"]) == ([], 0)
+    assert listed(plan).get(("unassigned", "no_target")) == (None if matched else [["ann", "s"]])
+    assert on(stub, "s") == uid("here A")
+
+
+def test_a_returned_face_waits_while_its_person_or_its_holder_has_another_request(tmp_path: Path) -> None:
+    here = {"a1": ("a1", "A", 0), "a2": ("a2", "A", 0), "a3": ("a3", "A2", 0), "s": ("s", "A", 0)}
+    here |= {"b1": ("b1", "B", 0), "b2": ("b2", "B", 0), "b3": ("b3", "A", 0)}
+    here |= {"c1": ("c1", "C", 0), "c2": ("c2", "C", 0), "t": ("t", "C", 0), "b4": ("b4", "C", 0)}
+    here |= {"d": ("d", "D", 0)}
+    client, stub = world(tmp_path, {"A": "Ann", "A2": None, "B": "Bo", "C": "Cy", "D": None}, here)
+    of = {"a": "ann", "b": "bo", "c": "cy"}
+    export = document(
+        {"ann": ("Ann", False), "bo": ("Bo", False), "cy": ("Cy", False)},
+        {label: (photo, of.get(label[0]), 0) for label, (photo, _, _) in here.items()},
+        unassigned=[
+            {"person_id": person_id, "face_id": face_id}
+            for person_id, face_id in (("ann", "s"), ("ann", "d"), ("cy", "t"))
+        ],
+    )
+
+    plans = replay_all(client, export)
+
+    assert plans[0]["requests"] == [
+        *sorted(
+            [move("A", ["b3"], target_id=uid("here B")), move("C", ["b4"], target_id=uid("here B"))],
+            key=lambda each: str(each["body"]["person_id"]),
+        ),
+        merge("A", people=["A2"]),
+    ]
+    assert plans[0]["waiting"] == 3
+    assert [each["requests"] for each in plans[1:]] == [
+        sorted(
+            [move("A", ["s"], unassign=True), move("C", ["t"], unassign=True)],
+            key=lambda each: str(each["body"]["person_id"]),
+        ),
+        [],
+    ]
+    assert (on(stub, "s"), on(stub, "t"), on(stub, "d")) == (None, None, uid("here D"))
+
+
+def test_a_returned_face_that_another_answer_is_about_to_take_is_not_taken_off_first(tmp_path: Path) -> None:
+    here = {"a1": ("a1", "A", 0), "a2": ("a2", "A", 0), "q3": ("q3", "A", 0)}
+    here |= {f"r{n}": (f"r{n}", "R", 0) for n in range(3)} | {f"q{n}": (f"q{n}", "R", 0) for n in (1, 2)}
+    client, stub = world(tmp_path, {"A": "Ann", "R": "Rob"}, here)
+    of = {"a": "ann", "r": "rob", "q": "quin"}
+    export = document(
+        {"ann": ("Ann", False), "rob": ("Rob", False), "quin": ("Quin", False)},
+        {label: (photo, of[label[0]], 0) for label, (photo, _, _) in here.items()},
+        unassigned=[{"person_id": "ann", "face_id": "q3"}],
+    )
+
+    plans = replay_all(client, export)
+
+    assert plans[0]["requests"] == [move("R", ["q1", "q2"], new_person={"name": "Quin"})]
+    assert plans[1]["requests"] == [move("A", ["q3"], target_id=on(stub, "q1"))]
+    assert len(plans) == 3
+
+
+def test_a_returned_face_on_nobody_is_right_also_where_nobody_stands_for_its_person(tmp_path: Path) -> None:
+    client, _ = world(tmp_path, {}, {"s": ("s", None, 0)})
+    export = document({"ann": ("Ann", False)}, {"s": ("s", None, 0)}, unassigned=[{"person_id": "ann", "face_id": "s"}])
+    assert listed(plan_of(client, export)) == {("person", "no_matched_face"): [["ann"]]}
+
+
+def test_the_returned_faces_of_a_person_are_split_where_one_request_does_not_take_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(replay, "MAX_FACES", 2)
+    here = {"a1": ("a1", "A", 0)} | {f"s{n}": (f"s{n}", "A", 0) for n in range(5)}
+    client, stub = world(tmp_path, {"A": "Ann"}, here)
+    export = document(
+        {"ann": ("Ann", False)},
+        {label: (photo, "ann" if label == "a1" else None, 0) for label, (photo, _, _) in here.items()},
+        unassigned=[{"person_id": "ann", "face_id": f"s{n}"} for n in range(5)],
+    )
+
+    plans = replay_all(client, export)
+
+    assert [[len(each["body"]["face_ids"]) for each in plan["requests"]] for plan in plans] == [[2, 2, 1], []]
+    assert [on(stub, label) for label in here] == [uid("here A"), None, None, None, None, None]
+
+
+def test_a_face_returned_on_two_copies_of_a_photo_is_asked_for_once(tmp_path: Path) -> None:
+    client, _ = world(tmp_path, {"A": "Ann"}, {"a1": ("a1", "A", 0), "s": ("s", "A", 0)})
+    export = document(
+        {"ann": ("Ann", False)},
+        {"a1": ("a1", "ann", 0), "s": ("s", None, 0), "s copy": ("copy", None, 0)},
+        unassigned=[{"person_id": "ann", "face_id": "s"}, {"person_id": "ann", "face_id": "s copy"}],
+    )
+    next(each for each in export["photos"] if each["asset_id"] == "copy")["sha1"] = sha1("s")
+    assert [plan["requests"] for plan in replay_all(client, export)] == [[move("A", ["s"], unassign=True)], []]
+
+
+@pytest.mark.parametrize("stranger", [False, True])
+def test_an_unnamed_person_loses_a_returned_face_only_where_the_rest_of_its_faces_are_the_files(
+    tmp_path: Path, stranger: bool
+) -> None:
+    here = {"u1": ("u1", "U", 0), "s": ("s", "U", 0)} | ({"z": ("z", "U", 0)} if stranger else {})
+    client, stub = world(tmp_path, {"U": None}, here)
+    export = document(
+        {"u": (None, False)},
+        {"u1": ("u1", "u", 0), "s": ("s", None, 0)},
+        unassigned=[{"person_id": "u", "face_id": "s"}],
+    )
+
+    plans = replay_all(client, export)
+
+    assert plans[0]["requests"] == ([] if stranger else [move("U", ["s"], unassign=True)])
+    assert listed(plans[-1]) == ({("unassigned", "no_target"): [["u", "s"]]} if stranger else {})
+    assert on(stub, "s") == (uid("here U") if stranger else None)
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+@pytest.mark.parametrize("name", ["Bob", None])
+@pytest.mark.parametrize("wanted", [False, True])
+def test_a_person_here_with_a_name_of_its_own_keeps_a_face_returned_from_an_unnamed_one(
+    tmp_path: Path, wanted: bool, name: str | None, hidden: bool
+) -> None:
+    here = {"x": ("x", "B", 0), "p": ("p", "B", 0), "a": ("a", "A", 0)}
+    client, stub = world(tmp_path, {"B": name, "A": "Ann"}, here)
+    assert stub.library is not None
+    stub.library.people[uid("here B")].is_hidden = hidden
+    pair = {"person_id": "unnamed", "face_id": "p"}
+    export = document(
+        {"unnamed": (None, False), "ann": ("Ann", False)},
+        {"x": ("x", "unnamed", 0), "p": ("p", "ann" if wanted else None, 0), "a": ("a", "ann", 0)},
+        unassigned=[pair],
+    )
+
+    plans = replay_all(client, export)
+
+    if name is None:
+        request = move("B", ["p"], target_id=uid("here A")) if wanted else move("B", ["p"], unassign=True)
+        assert [plan["requests"] for plan in plans] == [[request], []]
+        assert plans[-1]["unmatched"] == []
+        assert on(stub, "p") == (uid("here A") if wanted else None)
+    else:
+        assert [plan["requests"] for plan in plans] == [[]]
+        listed_too = {("face", "named_otherwise"): [["p"]]} if wanted else {}
+        assert listed(plans[0]) == {("unassigned", "named_otherwise"): [["unnamed", "p"]], **listed_too}
+        assert on(stub, "p") == uid("here B")
+
+
+def test_the_answers_about_a_person_never_name_a_returned_face_that_is_on_it_again(tmp_path: Path) -> None:
+    here = {"u1": ("u1", "U", 0), "s": ("s", "U", 0), "q": ("q", "Q", 0)}
+    client, stub = world(tmp_path, {"U": None, "Q": "Quin"}, here)
+    returned = {"person_id": "u", "face_id": "s"}
+    file_faces: Faces = {"u1": ("u1", "u", 0), "s": ("s", None, 0), "q": ("q", "quin", 0)}
+    people: dict[str, tuple[str | None, bool]] = {"u": (None, False), "quin": ("Quin", False)}
+    replay_all(client, document(people, file_faces, unassigned=[returned]))
+    assert on(stub, "s") is None
+    assert stub.library is not None
+    stub.library.face_person[uid("here s")] = uid("here U")
+    export = document(
+        people,
+        file_faces,
+        unassigned=[returned],
+        not_same=[
+            {"anchor_id": "quin", "kind": "person", "id": "u"},
+            {"anchor_id": "u", "kind": "face", "id": "s"},
+        ],
+        confirmed=[{"person_id": "u", "face_id": "u1"}],
+    )
+
+    plans = replay_all(client, export)
+
+    assert [[(each["path"], each["body"]) for each in plan["requests"]] for plan in plans] == [
+        [
+            ("/api/dismissals", {"anchor_id": uid("here Q"), "kind": "person", "id": uid("here U")}),
+            ("/api/confirmations", {"person_id": uid("here U"), "face_ids": [uid("here u1")]}),
+        ],
+        [],
+    ]
+    assert listed(plans[0]) == {("unassigned", "dismissed_here"): [["u", "s"]]}
+
+
+def test_a_returned_face_stays_on_the_person_that_the_file_has_it_on_now(tmp_path: Path) -> None:
+    client, stub = world(tmp_path, {"U": None}, {"u1": ("u1", "U", 0), "s": ("s", "U", 0)})
+    export = document(
+        {"u": (None, False), "ann": ("Ann", False)},
+        {"u1": ("u1", "u", 0), "s": ("s", "ann", 0)},
+        unassigned=[{"person_id": "u", "face_id": "s"}],
+    )
+
+    plans = replay_all(client, export)
+
+    assert [plan["requests"] for plan in plans] == [[merge("U", name="Ann")], []]
+    assert listed(plans[-1]) == {("unassigned", "no_target"): [["u", "s"]]}
+    assert on(stub, "s") == uid("here U")
+
+
+def test_two_unnamed_people_that_each_lost_a_face_to_the_other_do_not_empty_a_person_here(tmp_path: Path) -> None:
+    client, stub = world(tmp_path, {"U": None}, {"u": ("u", "U", 0), "v": ("v", "U", 0)})
+    export = document(
+        {"first": (None, False), "second": (None, False)},
+        {"u": ("u", "first", 0), "v": ("v", "second", 0)},
+        unassigned=[{"person_id": "first", "face_id": "v"}, {"person_id": "second", "face_id": "u"}],
+    )
+
+    plans = replay_all(client, export)
+
+    assert [plan["requests"] for plan in plans] == [[move("U", ["v"], unassign=True)], []]
+    assert (on(stub, "u"), on(stub, "v")) == (uid("here U"), None)
+
+
 @pytest.mark.parametrize(("name", "stored"), [("Ann ", "Ann"), ("   ", None)])
 def test_a_name_is_taken_without_the_space_around_it(tmp_path: Path, name: str, stored: str | None) -> None:
     faces: dict[str, tuple[str, str | None, int]] = {f"a{n}": (f"a{n}", "A", 0) for n in range(3)}
@@ -926,6 +1204,17 @@ def test_a_plan_of_another_format_or_a_body_that_is_not_one_is_refused(tmp_path:
     bodies: tuple[dict[str, Any], ...] = ({"export": {"format": 2}}, {"export": {}}, {}, {"export": [], "extra": 1})
     for body in bodies:
         assert client.post("/api/replay/plan", json=body).status_code == 422, body
+
+
+def test_an_export_that_lacks_a_list_a_plan_reads_is_refused_by_that_lists_name(tmp_path: Path) -> None:
+    client, _ = world(tmp_path, {}, {}, ["p"])
+    export = document({}, {})
+    names = [name for name in export if name != "format"]
+    assert len(names) == 9
+    for name in names:
+        for body in ({key: value for key, value in export.items() if key != name}, {**export, name: None}):
+            response = client.post("/api/replay/plan", json={"export": body})
+            assert (response.status_code, response.json()["detail"].endswith(f": no list `{name}`")) == (422, True)
 
 
 def test_a_plan_waits_for_the_store_and_a_failed_read_answers_502(tmp_path: Path, corpus: Corpus) -> None:

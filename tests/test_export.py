@@ -12,12 +12,12 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from stub_immich import StubAsset, StubImmich
-from support import library_stub, make_app, run_end, user_state
+from support import KEY, library_stub, make_app, run_end, user_state
 from synthetic import Corpus
 from test_orientation_api import asset_id, make_client
 
 from immich_merge import get_version, state
-from immich_merge.face_store import AssetEdit
+from immich_merge.face_store import HOLDING_NAME, AssetEdit
 from immich_merge.state import Decision, DuplicatePair, Proposal, TurnItem, UserState
 from immich_merge.workbench import Workbench
 
@@ -134,7 +134,8 @@ def test_an_empty_record_exports_the_named_people_and_their_faces(library: Libra
         "original_height": 3000,
         "edits": [],
     }
-    for empty in ("not_same", "confirmed", "dismissed_turns", "accepted_turns", "duplicates", "decisions"):
+    lists = ("not_same", "confirmed", "unassigned", "dismissed_turns", "accepted_turns", "duplicates", "decisions")
+    for empty in lists:
         assert document[empty] == []
 
 
@@ -360,7 +361,8 @@ def test_another_users_rows_are_not_exported(library: Library) -> None:
     document = library.export()
 
     assert people_ids(document) == set(library.named)
-    for empty in ("not_same", "confirmed", "dismissed_turns", "accepted_turns", "duplicates", "decisions"):
+    lists = ("not_same", "confirmed", "unassigned", "dismissed_turns", "accepted_turns", "duplicates", "decisions")
+    for empty in lists:
         assert document[empty] == []
 
 
@@ -498,6 +500,68 @@ def test_an_unassign_keeps_the_word_of_earlier_moves_only_where_the_face_stayed(
 
 
 @pytest.mark.parametrize(
+    ("steps", "on_source", "listed"),
+    [
+        (["unassign"], False, True),
+        (["unassign"], True, False),
+        (["dry_run unassign"], False, False),
+        (["unassign", "undo"], False, False),
+        (["unassign", "dry_run undo"], False, True),
+        (["unassign", "move"], False, False),
+        (["unassign", "dry_run move"], False, True),
+        (["unassign", "move", "undo"], False, True),
+        (["move", "unassign"], False, True),
+        (["unassign", "merge"], False, False),
+        (["unassign", "merge", "undo_merge"], False, True),
+        (["unassign", "restore"], False, False),
+        (["unassign", "confirm"], False, False),
+        (["unassign", "unassign_other"], False, True),
+        ([], False, False),
+    ],
+)
+def test_a_returned_face_is_listed_while_that_is_the_last_answer_and_it_is_off_the_person(
+    library: Library, steps: list[str], on_source: bool, listed: bool
+) -> None:
+    source, other = library.unnamed[:2]
+    face = library.faces_of[source][0] if on_source else library.loose[0]
+    pair = state.pair_detail(source, "face", face)
+    state.add_dismissal(library.user, source, "face", face)
+    records: list[Decision] = []
+    for number, step in enumerate(steps, 1):
+        mode, _, action = step.rpartition(" ")
+        run: tuple[state.DecisionAction, dict[str, Any]] = "unassign", pair
+        if step == "restore":
+            state.clear_dismissal(library.user, source, "face", face)
+            continue
+        if step == "confirm":
+            state.add_confirmations(library.user, source, {face: {}})
+            continue
+        if action == "undo":
+            run = "undo_move", {"anchor_id": source, "move_id": number - 1}
+        elif action == "undo_merge":
+            run = "undo_merge", {"anchor_id": other, "merge_id": number - 1}
+        elif action == "merge":
+            run = "merge", state.pair_detail(other, "face", face)
+        elif action == "move":
+            run = "move", {**pair, "target_id": other}
+        elif step == "unassign_other":
+            state.add_dismissal(library.user, other, "face", face)
+            run = "unassign", state.pair_detail(other, "face", face)
+        name, detail = run
+        records.append(Decision("person", name, detail, mode=mode or "live", run_id=number))
+    with closing(state.open_state(library.user.config_dir)) as conn, conn:
+        state.record_decisions(conn, library.user.owner_id, records)
+
+    document = library.export()
+
+    also = [{"person_id": other, "face_id": face}] if "unassign_other" in steps else []
+    expected = [*([{"person_id": source, "face_id": face}] if listed else []), *also]
+    assert document["unassigned"] == sorted(expected, key=lambda each: each["person_id"])
+    if listed:
+        assert face in by_id(document["faces"], "face_id") and source in people_ids(document)
+
+
+@pytest.mark.parametrize(
     ("not_landed", "assembled"),
     [
         ([], True),
@@ -542,6 +606,77 @@ def test_a_merge_that_immich_refused_does_not_make_its_target_assembled(library:
 
     assert [each["action"] for each in document["decisions"]] == ["merge", "ended"]
     assert by_id(document["people"], "person_id")[anchor]["assembled"] is False
+
+
+@pytest.mark.parametrize("since", ["nothing", "renamed", "merged into"])
+def test_a_leftover_holding_person_is_no_person_of_the_file_until_the_user_makes_it_one(
+    library: Library, since: str
+) -> None:
+    held = library.stub.library
+    assert held is not None
+    source, namesake = library.named[0], library.unnamed[0]
+    face, other = library.faces_of[source][0], library.faces_of[library.unnamed[1]][0]
+    held.people[namesake].name = HOLDING_NAME
+    library.stub.keys[KEY].permissions = ["all"]
+    library.stub.person_fail_methods = {"DELETE"}
+    assert library.client.put("/api/settings", json={"dry_run": False}).status_code == 200
+    body = {"person_id": source, "face_ids": [face], "unassign": True}
+    started = library.client.post("/api/face-moves", json=body)
+    assert started.is_success, started.text
+    done = run_end(lambda: library.client.get(f"/api/merge/{started.json()['run_id']}").json())
+    leftover = held.face_person[face]
+    assert (done["outcome"], leftover) == ("partial", done["holding"]["id"])
+    assert leftover is not None
+    held.face_person[other] = leftover
+    if since == "renamed":
+        held.people[leftover].name = "Ann"
+    elif since == "merged into":
+        merge = {"anchor_id": leftover, "person_ids": [], "face_ids": library.loose[:1]}
+        started = library.client.post("/api/merge", json=merge)
+        assert started.is_success, started.text
+        merged = run_end(lambda: library.client.get(f"/api/merge/{started.json()['run_id']}").json())
+        assert merged["outcome"] == "completed", merged
+
+    document = library.export()
+
+    kept = since != "nothing"
+    faces = by_id(document["faces"], "face_id")
+    assert namesake in people_ids(document)
+    assert (leftover in people_ids(document)) is kept
+    assert faces[face]["person_id"] == (leftover if kept else None)
+    assert (other in faces) is kept
+    assert document["unassigned"] == [{"person_id": source, "face_id": face}]
+
+
+def test_a_leftover_holding_person_that_only_a_move_vouches_for_is_no_person_of_the_file(library: Library) -> None:
+    held = library.stub.library
+    assert held is not None
+    source, emptied, anchor = library.named[0], library.unnamed[0], library.unnamed[1]
+    face = library.faces_of[source][0]
+    library.stub.keys[KEY].permissions = ["all"]
+    assert library.client.put("/api/settings", json={"dry_run": False}).status_code == 200
+
+    def run(path: str, body: dict[str, Any]) -> dict[str, Any]:
+        started = library.client.post(path, json=body)
+        assert started.is_success, started.text
+        return run_end(lambda: library.client.get(f"/api/merge/{started.json()['run_id']}").json())
+
+    assert run("/api/face-moves", {"person_id": source, "face_ids": [face], "target_id": emptied})["moved"]
+    for each in [each for each, person in held.face_person.items() if person == emptied]:
+        held.face_person[each] = None
+    del held.people[emptied]
+    assert library.client.post("/api/refresh", json={}).is_success
+    merged = run("/api/merge", {"anchor_id": anchor, "person_ids": [], "face_ids": [face]})
+    assert merged["outcome"] == "completed", merged
+    library.stub.person_fail_methods = {"DELETE"}
+    undone = run(f"/api/merge/{merged['run_id']}/undo", {})
+    leftover = held.face_person[face]
+    assert (undone["holding"]["deleted"], leftover) == (False, undone["holding"]["id"])
+
+    document = library.export()
+
+    assert leftover not in people_ids(document)
+    assert by_id(document["faces"], "face_id")[face]["person_id"] is None
 
 
 def look(user: UserState, asset: str, position: float, above: bool, revision: str = "a-revision") -> None:

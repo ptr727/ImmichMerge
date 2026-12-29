@@ -373,6 +373,27 @@ def test_a_seed_never_moves_a_face_that_the_full_export_gives_to_another(tmp_pat
         assert on(stub, "x") == uid("here A")
 
 
+def test_placing_the_seeds_takes_no_returned_face_off_a_person(tmp_path: Path) -> None:
+    faces = {"a1": ("a1", "A", 0), "a2": ("a2", "A", 0), "s": ("s", "A", 0)}
+    client, stub = world(tmp_path, {"A": None}, faces, far=[])
+    pair = {"person_id": "ann", "face_id": "s"}
+    export = document(
+        {"ann": ("Ann", False)},
+        {"a1": ("a1", "ann", 0), "a2": ("a2", "ann", 0), "s": ("s", None, 0)},
+        unassigned=[pair],
+        not_same=[{"anchor_id": "ann", "kind": "face", "id": "s"}],
+    )
+    sent: list[httpx2.Request] = []
+    client.event_hooks = {"request": [sent.append]}
+
+    assert run(client, tmp_path, export, "--live", "--seeds", seeds_file(tmp_path, "a1", "s")) == 0
+
+    not_placed = [{"face_id": "s", "reason": "loose_in_file"}]
+    assert report_of(tmp_path)["seeds"] == {"placed": ["a1"], "not_placed": not_placed}
+    assert "/api/face-moves" not in [r.url.path for r in sent]
+    assert on(stub, "s") == uid("here A")
+
+
 def test_a_face_matched_twice_is_proposed_where_a_candidate_showed_either(tmp_path: Path) -> None:
     faces = {"a0": ("a0", "A", 0), "a1": ("a1", "A", 0), "h1": ("two", "R", 0), "h2": ("copy", None, 0)}
     client, stub = world(tmp_path, {"A": None, "R": None}, faces, far=["h2"])
