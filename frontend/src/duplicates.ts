@@ -19,11 +19,12 @@ export interface Seen {
 export interface DuplicatesMemory {
   queue: DuplicatePair[];
   trail: Seen[];
+  latest: DuplicateResult | null;
   back: number;
   gone: boolean;
 }
 
-export const EMPTY_MEMORY: DuplicatesMemory = { queue: [], trail: [], back: 0, gone: false };
+export const EMPTY_MEMORY: DuplicatesMemory = { queue: [], trail: [], latest: null, back: 0, gone: false };
 
 export const pairKey = (pair: { first: string; second: string }): string => `${pair.first}:${pair.second}`;
 
@@ -75,11 +76,11 @@ export function answered(memory: DuplicatesMemory, result: DuplicateResult): Dup
   if (at >= 0) {
     const before = memory.trail[at];
     const revised = before.revised || (before.result !== null && before.result.answer !== "skip" && before.result.answer !== result.answer);
-    return stepForward({ ...memory, trail: memory.trail.map((entry, index) => (index === at ? { ...entry, result, revised } : entry)) });
+    return stepForward({ ...memory, latest: result, trail: memory.trail.map((entry, index) => (index === at ? { ...entry, result, revised } : entry)) });
   }
   const pair = memory.queue.find((waiting) => pairKey(waiting) === key);
   if (pair === undefined) return memory;
-  return { ...memory, queue: memory.queue.filter((waiting) => waiting !== pair), trail: [...memory.trail, { pair, result, revised: false }], gone: false };
+  return { ...memory, queue: memory.queue.filter((waiting) => waiting !== pair), trail: [...memory.trail, { pair, result, revised: false }], latest: result, gone: false };
 }
 
 // A reopened passed pair leaves the trail too, or the page would stay on it.
@@ -87,6 +88,7 @@ export function dropped(memory: DuplicatesMemory, key: string): DuplicatesMemory
   const shown = revisited(memory);
   const reopened = shown !== null && shown.result === null && pairKey(shown.pair) === key;
   return {
+    ...memory,
     queue: [],
     trail: memory.trail.filter((entry) => entry.result !== null || pairKey(entry.pair) !== key),
     back: reopened ? memory.back - 1 : memory.back,

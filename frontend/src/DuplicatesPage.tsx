@@ -251,7 +251,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
   const pair = currentPair(memory);
   const key = pair === null ? "" : pairKey(pair);
   const entry = revisited(memory);
-  const last = entry === null ? (memory.trail.findLast((item) => item.result !== null)?.result ?? null) : entry.result;
+  const last = entry === null ? memory.latest : entry.result;
   const passed = passedCount(memory);
   const upcoming = nextPair(memory);
 
@@ -391,7 +391,9 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
   const nextTitle = saving
     ? "An answer is being saved"
     : memory.back > 0
-      ? "Go to the newer pair, changing nothing (Right)"
+      ? memory.back === 1 && memory.queue.length === 0
+        ? "Leave this pair, changing nothing (Right)"
+        : "Go to the newer pair, changing nothing (Right)"
       : !nothingAhead
         ? "Go to the next pair and leave this one waiting (Right)"
         : passed >= PASS_MAX

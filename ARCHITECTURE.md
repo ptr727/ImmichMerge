@@ -4928,7 +4928,7 @@ A passed pair reopened shows no verdicts, and answering it is a first answer.
 Passed pairs come up again, oldest first, once a read of the queue lists no other waiting pair.
 A read asks for 20 pairs more than are passed over, up to the server's 200, so it reaches past them.
 At 199 passed pairs Next is disabled on an unanswered one, so a read of 200 still reaches any other waiting pair.
-Next is also disabled where no other pair waits.
+Next is also disabled on an unanswered pair that was not reopened, where no other pair waits.
 The app holds the queue and the trail, so the place outlives a visit to another page, and a reload drops it.
 The pair on screen stays first when the queue is read again.
 

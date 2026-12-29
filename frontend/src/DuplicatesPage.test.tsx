@@ -423,6 +423,51 @@ describe("Duplicates page", () => {
     expect(strip()).toContain("This pair's answer: Different");
   });
 
+  it("shows the latest saved answer, wherever its pair stands in the trail", async () => {
+    serve(3);
+    render(<DuplicatesPage externalUrl={null} />);
+    await shows(1);
+    press("ArrowRight");
+    await shows(2);
+    press("s");
+    await shows(3);
+    press("b");
+    await shows(2);
+    press("b");
+    await shows(1);
+    expect(strip()).toBe("This pair is not answered yet.");
+    expect(screen.getByTestId("duplicates-page").textContent).not.toMatch(/engine|score|kind:/i);
+    expect(screen.queryByTestId("revisit-note")).toBeNull();
+    press("d");
+    await shows(2);
+    press("ArrowRight");
+    await shows(3);
+    expect(strip()).toContain("Last answer: DifferentKind: control");
+    press("b");
+    await shows(2);
+    press("d");
+    await shows(3);
+    expect(strip()).toContain("Last answer: DifferentKind: control");
+    press("b");
+    await shows(2);
+    press("k");
+    await shows(3);
+    expect(strip()).toBe("Last answer: Skipped");
+  });
+
+  it("names no newer pair on Next where none is held", async () => {
+    serve(1);
+    render(<DuplicatesPage externalUrl={null} />);
+    await shows(1);
+    press("s");
+    await waitFor(() => expect(screen.getByTestId("duplicates-empty").textContent).toContain("Every proposed pair is answered"));
+    press("b");
+    await shows(1);
+    expect(button("Next pair").getAttribute("title")).toBe("Leave this pair, changing nothing (Right)");
+    press("ArrowRight");
+    expect(screen.getByTestId("duplicates-empty")).toBeTruthy();
+  });
+
   it("reads past the passed pairs, neither showing one twice nor losing it", async () => {
     const server = serve(30);
     render(<DuplicatesPage externalUrl={null} />);
