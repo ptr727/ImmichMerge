@@ -1047,6 +1047,37 @@ def test_an_unnamed_person_loses_a_returned_face_only_where_the_rest_of_its_face
     assert on(stub, "s") == (uid("here U") if stranger else None)
 
 
+@pytest.mark.parametrize("hidden", [False, True])
+@pytest.mark.parametrize("name", ["Bob", None])
+@pytest.mark.parametrize("wanted", [False, True])
+def test_a_person_here_with_a_name_of_its_own_keeps_a_face_returned_from_an_unnamed_one(
+    tmp_path: Path, wanted: bool, name: str | None, hidden: bool
+) -> None:
+    here = {"x": ("x", "B", 0), "p": ("p", "B", 0), "a": ("a", "A", 0)}
+    client, stub = world(tmp_path, {"B": name, "A": "Ann"}, here)
+    assert stub.library is not None
+    stub.library.people[uid("here B")].is_hidden = hidden
+    pair = {"person_id": "unnamed", "face_id": "p"}
+    export = document(
+        {"unnamed": (None, False), "ann": ("Ann", False)},
+        {"x": ("x", "unnamed", 0), "p": ("p", "ann" if wanted else None, 0), "a": ("a", "ann", 0)},
+        unassigned=[pair],
+    )
+
+    plans = replay_all(client, export)
+
+    if name is None:
+        request = move("B", ["p"], target_id=uid("here A")) if wanted else move("B", ["p"], unassign=True)
+        assert [plan["requests"] for plan in plans] == [[request], []]
+        assert plans[-1]["unmatched"] == []
+        assert on(stub, "p") == (uid("here A") if wanted else None)
+    else:
+        assert [plan["requests"] for plan in plans] == [[]]
+        listed_too = {("face", "named_otherwise"): [["p"]]} if wanted else {}
+        assert listed(plans[0]) == {("unassigned", "named_otherwise"): [["unnamed", "p"]], **listed_too}
+        assert on(stub, "p") == uid("here B")
+
+
 def test_the_answers_about_a_person_never_name_a_returned_face_that_is_on_it_again(tmp_path: Path) -> None:
     here = {"u1": ("u1", "U", 0), "s": ("s", "U", 0), "q": ("q", "Q", 0)}
     client, stub = world(tmp_path, {"U": None, "Q": "Quin"}, here)

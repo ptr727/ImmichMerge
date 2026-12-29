@@ -648,6 +648,37 @@ def test_a_leftover_holding_person_is_no_person_of_the_file_until_the_user_makes
     assert document["unassigned"] == [{"person_id": source, "face_id": face}]
 
 
+def test_a_leftover_holding_person_that_only_a_move_vouches_for_is_no_person_of_the_file(library: Library) -> None:
+    held = library.stub.library
+    assert held is not None
+    source, emptied, anchor = library.named[0], library.unnamed[0], library.unnamed[1]
+    face = library.faces_of[source][0]
+    library.stub.keys[KEY].permissions = ["all"]
+    assert library.client.put("/api/settings", json={"dry_run": False}).status_code == 200
+
+    def run(path: str, body: dict[str, Any]) -> dict[str, Any]:
+        started = library.client.post(path, json=body)
+        assert started.is_success, started.text
+        return run_end(lambda: library.client.get(f"/api/merge/{started.json()['run_id']}").json())
+
+    assert run("/api/face-moves", {"person_id": source, "face_ids": [face], "target_id": emptied})["moved"]
+    for each in [each for each, person in held.face_person.items() if person == emptied]:
+        held.face_person[each] = None
+    del held.people[emptied]
+    assert library.client.post("/api/refresh", json={}).is_success
+    merged = run("/api/merge", {"anchor_id": anchor, "person_ids": [], "face_ids": [face]})
+    assert merged["outcome"] == "completed", merged
+    library.stub.person_fail_methods = {"DELETE"}
+    undone = run(f"/api/merge/{merged['run_id']}/undo", {})
+    leftover = held.face_person[face]
+    assert (undone["holding"]["deleted"], leftover) == (False, undone["holding"]["id"])
+
+    document = library.export()
+
+    assert leftover not in people_ids(document)
+    assert by_id(document["faces"], "face_id")[face]["person_id"] is None
+
+
 def look(user: UserState, asset: str, position: float, above: bool, revision: str = "a-revision") -> None:
     detail = {"name": "rotation", "revision": revision, "position": position, "above_threshold": above}
     opinion = state.Opinion(asset, "rotation", 90, 0.9, "print", detail)

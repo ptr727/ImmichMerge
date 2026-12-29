@@ -79,7 +79,7 @@ def export_json(user: UserState, workbench: Workbench, reads: SuspectReads) -> s
 
     view = workbench.export_view(person_ids, face_ids)
     assembled = _assembled(decisions, view.faces)
-    left = leftover_holding(view.people, lambda: holding_ids(user)) - assembled
+    left = leftover_holding(view.people, lambda: holding_ids(user)) - _merged_into(decisions)
     faces = [
         replace(face, person_id=None) if face.person_id in left else face
         for face in view.faces
@@ -191,33 +191,45 @@ def _standing(decisions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [each for each in live if each["action"] in ("merge", "move", "unassign") and each["run_id"] not in undone]
 
 
-def _assembled(decisions: list[dict[str, Any]], faces: list[ExportFace]) -> set[str]:
-    """The people the user put faces on: a standing merge's target, and whoever holds a face a standing move sent.
-
-    A merge counts once its end is recorded and at least one item of it landed.
-    A face still on the person a move took it from never left, so it says nothing about that person.
-    A later standing unassign of a face drops what the moves before it said of that face.
-    It keeps their word only where its end lists the face as not landed and the face is still on the person it was on.
-    """
-    not_landed = {
+def _not_landed(decisions: list[dict[str, Any]]) -> dict[int, set[tuple[str, str]]]:
+    """The items that each ended live merge or face move did not land, by its run."""
+    return {
         each["run_id"]: {(item["kind"], item["id"]) for item in each["detail"]["not_landed"]}
         for each in decisions
         if each["mode"] == "live"
         and each["action"] == "ended"
         and each["detail"]["run_kind"] in (MERGE_KIND, FACE_MOVE_KIND)
     }
+
+
+def _merged_into(decisions: list[dict[str, Any]]) -> set[str]:
+    """The target of each standing merge, once its end is recorded and at least one item of it landed."""
+    not_landed = _not_landed(decisions)
+    return {
+        detail["anchor_id"]
+        for record in _standing(decisions)
+        if record["action"] == "merge"
+        and record["run_id"] in not_landed
+        and ((detail := record["detail"])["candidate_kind"], detail["candidate_id"]) not in not_landed[record["run_id"]]
+    }
+
+
+def _assembled(decisions: list[dict[str, Any]], faces: list[ExportFace]) -> set[str]:
+    """The people the user put faces on: a standing merge's target, and whoever holds a face a standing move sent.
+
+    A face still on the person a move took it from never left, so it says nothing about that person.
+    A later standing unassign of a face drops what the moves before it said of that face.
+    It keeps their word only where its end lists the face as not landed and the face is still on the person it was on.
+    """
+    not_landed = _not_landed(decisions)
     holders = {face.id: face.person_id for face in faces}
-    found: set[str] = set()
+    found = _merged_into(decisions)
     sources: dict[str, set[str]] = {}
     for record in _standing(decisions):
         detail = record["detail"]
-        if record["action"] == "merge":
-            missed = not_landed.get(record["run_id"])
-            if missed is not None and (detail["candidate_kind"], detail["candidate_id"]) not in missed:
-                found.add(detail["anchor_id"])
-        elif record["action"] == "move":
+        if record["action"] == "move":
             sources.setdefault(detail["candidate_id"], set()).add(detail["anchor_id"])
-        else:
+        elif record["action"] == "unassign":
             face_id = detail["candidate_id"]
             stayed = ("face", face_id) in not_landed.get(record["run_id"], set())
             if not (stayed and holders.get(face_id) == detail["anchor_id"]):

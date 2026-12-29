@@ -714,7 +714,7 @@ An answer or a `person` record can name a face on a person nothing else names.
 That person is listed too, with all its faces.
 So every `person_id` in `faces` is in `people`.
 
-A leftover holding person (Moving Faces) is no person of the file, unless a merge made it `assembled`.
+A leftover holding person (Moving Faces) is no person of the file, unless it is `assembled` by a merge.
 Its name would otherwise count as an answer, and a replay would build that person in the other library.
 A face on it has a null `person_id`, and is listed only where something else in the file names it.
 
@@ -858,6 +858,7 @@ One plan moves at most 500 faces off one of those people to the new person, and 
 The request is `POST /api/face-moves` with `unassign` true, for at most 500 faces, and more take several requests.
 It waits while the person of the file or the one here needs another request, or another request is to move the face.
 Nothing is asked of a face that is on nobody here, or on a person that does not stand for that one.
+A person here with another name than that one keeps the face, as under People, and the entry is listed.
 A person here stands for one only by a face that the file has on it, so the request never leaves it with no face.
 Where one here stands for two of the file, only one of them asks in each plan.
 The request stores a dismissal of the face for the person here, as any live unassign does.
@@ -887,7 +888,7 @@ Nothing is asked where the answer is already stored here, either way round for a
 | `face` | `unplaceable_box` | Its box cannot be placed in the unedited picture |
 | `face` | `no_face` | No face here overlaps it |
 | `face` | `conflicting_people` | The face here is claimed for two people of the file |
-| `face`, `person` | `named_otherwise` | The person here has another name |
+| `face`, `person`, `unassigned` | `named_otherwise` | The person here has another name |
 | `person` | `no_matched_face` | None of its faces was found here |
 | `person` | `all_loose` | Every face found for it is loose, so there is no person to build on |
 | `not_same`, `confirmed` | `no_target` | No person or face here can carry the answer |

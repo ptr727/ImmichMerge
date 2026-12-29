@@ -733,6 +733,8 @@ class _PeoplePlan:
                         reason = "no_target"
                     elif holder not in sides:
                         continue
+                    elif self.named_otherwise(person_id, holder):
+                        reason = "named_otherwise"
                     elif (holder, "face", face) in dismissals:
                         reason = "dismissed_here"
                     elif asked.setdefault(holder, (person_id, set()))[0] == person_id:
