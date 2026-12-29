@@ -46,7 +46,7 @@ MODEL, VERSION, ENGINE = "model-a", "4.0.0", "engine-a"
 OWNED = state._OWNED_TABLES  # pyright: ignore[reportPrivateUsage]
 VOLATILE = frozenset(
     {"id", "run_id", "created_at", "updated_at", "decided_at", "finished_at", "answered_at", "scored_at"}
-    | {"trained_at", "accepted_at", "judged_at"}
+    | {"trained_at", "accepted_at", "judged_at", "analyzed_at"}
 )
 
 
@@ -146,6 +146,7 @@ def seed(user: UserState, tag: str = "b") -> World:
     state.answer_duplicate_pair(user, ASSET_1, ASSET_2, "same")
     state.take_duplicate_seed(user)
     state.advance_rotation_mark(user, "revision", 0.25)
+    state.store_features(user, [_features(ASSET_1), _features(ASSET_2, "broken")])
     return World(merge, move, open_run, change, ready, request, classifier, turn, state.accepted_turns(user), pair)
 
 
@@ -164,6 +165,10 @@ def _opinion(asset_id: str, turn: int) -> state.Opinion:
 
 def _rotation_opinion(asset_id: str, turn: int) -> state.Opinion:
     return state.Opinion(asset_id, "rotation", turn, None, "print", {"name": "rotation", "revision": "revision"})
+
+
+def _features(asset_id: str, failure: str | None = None) -> state.PhotoFeatures:
+    return state.PhotoFeatures(asset_id, "version", 1, failure, b"color", b"gray")
 
 
 def quiet(_result: object) -> None:
@@ -298,6 +303,9 @@ CALLS: dict[str, list[Call]] = {
     "undo_state": [lambda u, w: state.undo_state(u, w.merge)],
     "undos_of_older_runs": [lambda u, w: state.undos_of_older_runs(u, w.merge)],
     "unpair": [lambda u, w: state.unpair(u, [ASSET_1])],
+    "held_features": [lambda u, w: state.held_features(u)],
+    "store_features": [lambda u, w: state.store_features(u, [_features(ASSET_1, "again"), _features(ASSET_4)])],
+    "drop_missing_features": [lambda u, w: state.drop_missing_features(u, [ASSET_2])],
 }
 
 
@@ -473,7 +481,7 @@ def test_the_owner_migration_keeps_every_row_unclaimed(tmp_path: Path) -> None:
     with closing(sqlite3.connect(tmp_path / "state.db")) as conn:
         earlier = indexes(conn)
     with closing(open_state(tmp_path)) as conn:
-        assert indexes(conn) == earlier | {"decisions_owner"}
+        assert indexes(conn) == earlier | {"decisions_owner", "photo_features_versions"}
         assert conn.execute("SELECT seq FROM sqlite_sequence WHERE name = 'accepted_turns'").fetchone()[0] == 40
         for unique in conn.execute("SELECT name FROM pragma_index_list('accepted_turns') WHERE \"unique\""):
             columns = [row[2] for row in conn.execute(f"PRAGMA index_info({unique[0]})")]
@@ -508,7 +516,7 @@ def down() -> str:
 
 
 def test_an_old_database_is_served_while_immich_is_down_and_claimed_at_the_first_lookup(tmp_path: Path) -> None:
-    """Every owned table holds a claimed row, but the rotation mark's, which nothing in a version 14 file makes."""
+    """Every owned table holds a claimed row, but those of tables that nothing in a version 14 file fills."""
     version_fourteen(tmp_path)
     answers: list[Callable[[], str]] = [down, lambda: OWNER_A]
     owner = KeyOwner(tmp_path, KEY, lambda: answers.pop(0)())
@@ -521,7 +529,7 @@ def test_an_old_database_is_served_while_immich_is_down_and_claimed_at_the_first
     assert (user.owner_id, held.owner_id) == (OWNER_A, OWNER_A)
     assert state.confirmed_faces(held, "p") == {"f"}
     claimed = dump(tmp_path, OWNER_A)
-    assert [table for table, rows in claimed.items() if not rows] == ["rotation_marks"]
+    assert [table for table, rows in claimed.items() if not rows] == ["rotation_marks", "photo_features"]
     assert not any(dump(tmp_path, UNCLAIMED).values())
     with closing(open_state(tmp_path)) as conn:
         stored = conn.execute("SELECT key_sha256, owner_id FROM key_owners").fetchall()

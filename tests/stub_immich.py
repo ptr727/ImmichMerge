@@ -165,6 +165,7 @@ class StubAsset:
     Where it holds any face, it also gives the face count in place of `faces`.
     `named_faces` holds those of its faces that sit on a person with a name.
     `created_at` is when Immich recorded it, which the newest-asset read and a smart search's `createdAt` filter use.
+    `updated_at` is the row's `updatedAt`, which versions its preview.
     An asset with a `picture` has its thumbnail route served from it, its edits applied where the request asks.
     `sha1`, `exif_orientation`, and `original_size` identify its original file, the last being `size` where None.
     """
@@ -186,6 +187,7 @@ class StubAsset:
     picture: Image.Image | None = None
     drawn: list[dict[str, Any]] | None = None
     created_at: datetime = datetime(2024, 1, 1, tzinfo=UTC)
+    updated_at: str = "2024-01-01 00:00:00+00"
     sha1: str | None = None
     exif_orientation: str | None = None
     original_size: tuple[int, int] | None = None
@@ -344,6 +346,21 @@ class _StubSuspectSession:
             return sorted(
                 asset_id for asset_id, asset in self._stub.assets.items() if asset.admitted and asset.size is not None
             )
+
+    def preview_versions(self) -> dict[str, str]:
+        self._stub.read_calls.append(("preview_versions", []))
+        with self._stub.lock:
+            return {
+                asset_id: asset.updated_at
+                for asset_id, asset in self._stub.assets.items()
+                if asset.owned
+                and asset.kind == "IMAGE"
+                and asset.visibility == "timeline"
+                and not asset.trashed
+                and asset.size is not None
+                and asset.size[0] > 0
+                and asset.size[1] > 0
+            }
 
     def duplicate_images(self) -> list[DuplicateImage]:
         self._stub.read_calls.append(("duplicate_images", []))

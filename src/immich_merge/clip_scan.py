@@ -31,7 +31,7 @@ from immich_merge.background_scan import STOPPED as STOPPED
 from immich_merge.background_scan import (
     BackgroundScan,
     EndedError,
-    Progress,
+    ProposalProgress,
     ScanEndedError,
     StoppedError,
 )
@@ -314,7 +314,7 @@ class _Active:
 
 
 @dataclass
-class _Progress(Progress):
+class _Progress(ProposalProgress):
     """The CLIP scan's document adds the classifier it used and what its model check found."""
 
     classifier: dict[str, Any] | None = None

@@ -579,6 +579,21 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE dismissals ADD COLUMN run_id INTEGER;
     """,
+    """
+    CREATE TABLE photo_features (
+        owner_id TEXT NOT NULL,
+        asset_id TEXT NOT NULL,
+        preview_version TEXT NOT NULL,
+        features_version INTEGER NOT NULL,
+        failure TEXT,
+        analyzed_at TEXT NOT NULL,
+        color BLOB,
+        gray BLOB,
+        PRIMARY KEY (owner_id, asset_id)
+    );
+    CREATE INDEX photo_features_versions
+        ON photo_features (owner_id, asset_id, preview_version, features_version, failure);
+    """,
 ]
 
 _OWNED_TABLES = (
@@ -597,6 +612,7 @@ _OWNED_TABLES = (
     "duplicate_seed",
     "turn_opinions",
     "rotation_marks",
+    "photo_features",
 )
 """Every table whose rows belong to a user. `clip_checks` follows its classifier's owner."""
 
@@ -3162,3 +3178,71 @@ def take_duplicate_seed(user: UserState) -> int:
         ).fetchone()
         conn.commit()
     return int(row[0])
+
+
+@dataclass(frozen=True)
+class PhotoFeatures:
+    """What one analysis of a photo's preview found, or why it failed, which leaves the features None."""
+
+    asset_id: str
+    preview_version: str
+    features_version: int
+    failure: str | None = None
+    color: bytes | None = None
+    gray: bytes | None = None
+
+
+@dataclass(frozen=True)
+class HeldFeatures:
+    """The versions a photo's stored features or failure are of."""
+
+    preview_version: str
+    features_version: int
+    failed: bool
+
+
+def held_features(user: UserState) -> dict[str, HeldFeatures]:
+    """What is stored of each photo, without its features."""
+    owner = user.owner_id
+    with closing(open_state(user.config_dir)) as conn:
+        rows = conn.execute(
+            "SELECT asset_id, preview_version, features_version, failure IS NOT NULL FROM photo_features "
+            "WHERE owner_id = ?",
+            (owner,),
+        ).fetchall()
+    return {str(row[0]): HeldFeatures(str(row[1]), int(row[2]), bool(row[3])) for row in rows}
+
+
+def store_features(user: UserState, photos: Sequence[PhotoFeatures]) -> None:
+    """Store the analyses of a batch in one transaction, each replacing its photo's earlier row."""
+    owner = user.owner_id
+    stamp = now()
+    with _writing(user.config_dir) as conn:
+        conn.executemany(
+            "INSERT OR REPLACE INTO photo_features (owner_id, asset_id, preview_version, features_version, failure, "
+            "analyzed_at, color, gray) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    owner,
+                    each.asset_id,
+                    each.preview_version,
+                    each.features_version,
+                    each.failure,
+                    stamp,
+                    each.color,
+                    each.gray,
+                )
+                for each in photos
+            ],
+        )
+
+
+def drop_missing_features(user: UserState, present: Collection[str]) -> None:
+    """Drop the rows of the photos that are not in `present`."""
+    owner = user.owner_id
+    with _writing(user.config_dir) as conn:
+        rows = conn.execute("SELECT asset_id FROM photo_features WHERE owner_id = ?", (owner,)).fetchall()
+        conn.executemany(
+            "DELETE FROM photo_features WHERE owner_id = ? AND asset_id = ?",
+            [(owner, str(row[0])) for row in rows if str(row[0]) not in present],
+        )
