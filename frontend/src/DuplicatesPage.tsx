@@ -39,6 +39,7 @@ import { useSize, useZoomGestures } from "./hooks";
 import { CheckIcon } from "./icons";
 import { fitRect } from "./logic";
 import { buttonClass } from "./Modal";
+import PhotoAnalysis from "./PhotoAnalysis";
 import ShortcutHelp from "./ShortcutHelp";
 import type { DuplicateChoice, DuplicatesDocument } from "./types";
 import { useScanRun } from "./useScanPoll";
@@ -348,6 +349,9 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-y-auto" data-testid="duplicates-page">
+      <div className="border-b border-line bg-panel px-3 py-2 text-sm">
+        <PhotoAnalysis />
+      </div>
       <div className="space-y-1 border-b border-line bg-panel px-3 py-2 text-sm">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <h2 className="sr-only">Duplicates</h2>
@@ -452,7 +456,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
           )}
         </div>
       ) : (
-        <div className="grid flex-1 grid-cols-1 gap-3 p-3 md:min-h-0 md:auto-rows-fr md:grid-cols-2" data-testid="pair" data-pair={key}>
+        <div className="grid flex-1 grid-cols-1 gap-3 p-3 md:auto-rows-fr md:grid-cols-2" data-testid="pair" data-pair={key}>
           <Pane key={`${key}:first`} label="Photo A" assetId={pair.first} size={pair.first_size} view={view} onView={setView} onLoaded={onLoaded} externalUrl={externalUrl} advice={advice} />
           <Pane key={`${key}:second`} label="Photo B" assetId={pair.second} size={pair.second_size} view={view} onView={setView} onLoaded={onLoaded} externalUrl={externalUrl} advice={advice} />
         </div>

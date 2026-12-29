@@ -1,4 +1,4 @@
-import type { ActiveRun, AssetFaces, ClipScanState, DetectionState, DuplicateChoice, DuplicatePair, DuplicateResult, DuplicatesDocument, FixedAsset, FixedPage, FoundBy, GroupingResult, GroupingStatus, JobRequest, RotationScanState, Session, StoredTurn, StoreState, Suspect, SuspectQuery, Turn } from "./types";
+import type { ActiveRun, AssetFaces, ClipScanState, DetectionState, DuplicateChoice, DuplicatePair, DuplicateResult, DuplicatesDocument, FixedAsset, FixedPage, FoundBy, GroupingResult, GroupingStatus, JobRequest, PhotoAnalysisState, RotationScanState, Session, StoredTurn, StoreState, Suspect, SuspectQuery, Turn } from "./types";
 
 // Gets past the face crops 0.1 served as immutable, and is never raised again.
 // A later crop-rule change raises the server's CROP_RULES_VERSION instead.
@@ -217,6 +217,14 @@ export const readRotationScan = (signal?: AbortSignal): Promise<RotationScanStat
 export const startRotationScan = (signal?: AbortSignal): Promise<RotationScanState> => postJson<RotationScanState>(ROTATION_URL, {}, signal);
 
 export const stopRotationScan = (signal?: AbortSignal): Promise<RotationScanState> => postJson<RotationScanState>(`${ROTATION_URL}/stop`, {}, signal);
+
+const ANALYSIS_URL = "/api/analysis";
+
+export const readAnalysis = (signal?: AbortSignal): Promise<PhotoAnalysisState> => getJson<PhotoAnalysisState>(ANALYSIS_URL, signal);
+
+export const startAnalysis = (signal?: AbortSignal): Promise<PhotoAnalysisState> => postJson<PhotoAnalysisState>(ANALYSIS_URL, {}, signal);
+
+export const stopAnalysis = (signal?: AbortSignal): Promise<PhotoAnalysisState> => postJson<PhotoAnalysisState>(`${ANALYSIS_URL}/stop`, {}, signal);
 
 const DUPLICATES_URL = "/api/duplicates";
 export const DUPLICATES_EXPORT_URL = `${DUPLICATES_URL}/export`;

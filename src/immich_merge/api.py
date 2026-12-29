@@ -18,6 +18,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from immich_merge import api_models as models
 from immich_merge import face_settings, get_version, key_grant, pipeline
+from immich_merge.analysis_api import build_router as build_analysis_router
 from immich_merge.api_models import EmptyBody, answers
 from immich_merge.clip_scan import ClipReads, MachineLearningConnect, PostgresClipReads
 from immich_merge.config import MAX_DISTANCE_CAP, Environment, SettingsFileError, SettingsStore
@@ -219,7 +220,11 @@ def build_status(deps: Dependencies) -> dict[str, Any]:
 
 
 def build_pipeline(
-    deps: Dependencies, suspects_waiting: Callable[[], int | None], store: Callable[[], StoreStatus]
+    deps: Dependencies,
+    suspects_waiting: Callable[[], int | None],
+    store: Callable[[], StoreStatus],
+    photos_to_analyze: Callable[[], int | None],
+    analyzing: bool,
 ) -> dict[str, Any]:
     """The pipeline document; every failure is reported in it, never raised."""
     status = build_status(deps)
@@ -247,14 +252,17 @@ def build_pipeline(
         except ImmichError as error:
             queues_error = f"Reading Immich's job queues failed: {error}"
     loaded = store()
+    readable = database["reachable"] and database["schema_ok"]
     return pipeline.build_document(
         status,
         config,
         config_error,
         queues,
         queues_error,
-        suspects_waiting() if database["reachable"] and database["schema_ok"] else None,
+        suspects_waiting() if readable else None,
         loaded.unnamed_people if loaded.state == "ready" else None,
+        photos_to_analyze() if readable else None,
+        analyzing,
     )
 
 
@@ -678,6 +686,7 @@ def create_app(deps: Dependencies) -> FastAPI:
     app.include_router(sign_in.router(), include_in_schema=False)
     app.include_router(build_router())
     app.include_router(build_duplicates_router(), include_in_schema=False)
+    app.include_router(build_analysis_router(), include_in_schema=False)
 
     @app.exception_handler(NotReady)
     def not_ready(_request: Request, error: NotReady) -> JSONResponse:
@@ -722,8 +731,14 @@ def create_app(deps: Dependencies) -> FastAPI:
 
     @app.get("/api/pipeline", include_in_schema=False)
     def get_pipeline(user: CurrentUser, work: bool = True) -> dict[str, Any]:
-        """`work=false` leaves out the orientation count, whose cost grows with the queue, for the banner's poll."""
-        return build_pipeline(deps, user.suspects_waiting if work else lambda: None, user.workbench.status)
+        """`work=false` leaves out the counts whose cost grows with the library, for the banner's poll."""
+        return build_pipeline(
+            deps,
+            user.suspects_waiting if work else lambda: None,
+            user.workbench.status,
+            user.photos_to_analyze if work else lambda: None,
+            user.analysis_running(),
+        )
 
     @app.get("/api/face-settings", include_in_schema=False)
     def get_face_settings() -> dict[str, Any]:

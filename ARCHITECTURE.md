@@ -309,7 +309,7 @@ One container, one process.
 | `immich_schema` | exists | The only module containing SQL. Names every table and column read, checks on request that each exists, and reports counts. It also holds the face, count, assignment, people, and person-faces queries that `postgres_source` runs, all scoped to one owner. The Orientation tab's image, edit, and face count reads live there too, scoped the same way. The CLIP detector's `smart_search` count, training sample, model-check sample, and stage-1 reads live there as well (section 14). The schema check and `postgres_source` both read through the read-only session it opens. |
 | `immich_client` | exists | REST client: server version, current user, signing a user in and out, key permissions, admin config, user preferences, and queues. It also makes the writes of a merge and an undo, `merge_people`, `reassign_face`, `create_person`, `update_person`, and `delete_person`, and reads `asset_image` with a streaming variant. It also holds the Orientation tab's calls: an asset's edits read, replaced, and cleared, the face detection request, and smart search. A second client there calls Immich's machine-learning service for the CLIP detector, with no key (section 14, CLIP Detector). Each id it puts in a path is checked where it enters. `merge` checks a merge's ids as UUIDs. An asset route serves only an asset of the face store, the orientation queue, or a duplicate pair. |
 | `api` | exists | FastAPI routes: `/healthz`, `/api/status`, `/api/pipeline`, `/api/settings`, the `/api/face-settings` routes, the workbench routes, the merge routes, and the `/img` routes (HTTP API below). It installs the sign-in gate where sign-in is on. It serves the built frontend after them. It builds what belongs to the server and the one `UserContext`. The server's part is the environment, the tool settings, the `RunManager`, the face crop cache, and the admin key's reads |
-| `user_context` | exists | `UserContext`, everything the app holds for one user. That is the `UserState`, the workbench, the proposals reader, and the merge, undo, and move managers. It is also the Orientation queue, the CLIP scan, the duplicate search, and the scan schedule. It also holds what these do with the user's key or reads, and starts and stops their threads as the app's lifespan. A route reaches it through the `CurrentUser` dependency. The status, the tool settings, the face settings, the active run, the key grant, and the session routes do not. `tests/test_api_contract.py` lists each such route under `/api` and `/img`. The status and the face settings read the configured key themselves, the latter for its user's own People preferences |
+| `user_context` | exists | `UserContext`, everything the app holds for one user. That is the `UserState`, the workbench, the proposals reader, and the merge, undo, and move managers. It is also the Orientation queue, the CLIP scan, the duplicate search, the photo analysis, and the scan schedule. It also holds what these do with the user's key or reads, and starts and stops their threads as the app's lifespan. A route reaches it through the `CurrentUser` dependency. The status, the tool settings, the face settings, the active run, the key grant, and the session routes do not. `tests/test_api_contract.py` lists each such route under `/api` and `/img`. The status and the face settings read the configured key themselves, the latter for its user's own People preferences |
 | `sign_in` | exists | The optional sign-in (Security below): the sessions and accepted API keys held in memory, the `/api/session` routes, and the middleware. That refuses every other `/api` and `/img` request without a credential |
 | `key_grant` | exists | Adds missing permissions to the configured API key through a sign-in of the account that owns it (Security below) |
 | `immich_api` | exists | `ImmichApi`, the client surface the app uses, and one read with a client that is closed after it |
@@ -329,12 +329,14 @@ One container, one process.
 | `keeper_rules` | exists | Pure code that chooses which copy of a duplicate group to keep, by ordered criteria, with the reason for the choice (section 15) |
 | `duplicates` | exists | The search for likely duplicate pairs with its background thread, and the queue, answers, and export (section 15) |
 | `duplicates_api` | exists | The `/api/duplicates` router, which `api` includes (section 15) |
+| `photo_analysis` | exists | The background run that stores small features of each photo's preview (section 15, Analysis) |
+| `analysis_api` | exists | The `/api/analysis` router, which `api` includes (section 15) |
 | `orientation` | exists | The Orientation tab's suspect queue, its sources, its listing with the status reads, and its owner-scoped database reads. Also the apply and undo runs over asset edits, as run kinds of `merge`'s machinery and journal, and readiness (section 14) |
 | `orientation_runs` | planned | The face phase's detection request (section 14) |
 | `clip_detector` | exists | The CLIP detector's numpy core (section 14): the classifier and its training, the angle choice, and the image turning |
 | `rotation_model` | exists | The ready-made rotation model: its input, its answer, and the confidence a turn is proposed above (section 14, Rotation Model) |
 | `rotation_scan` | exists | The rotation model's scan (section 14, Rotation Model): its order, its pause, and what it stores |
-| `background_scan` | exists | The lifecycle the CLIP scan and the rotation scan share. It holds one background thread at a time, its stop flag, its run mark, and its state document. It also says how a failure ends the scan |
+| `background_scan` | exists | The lifecycle the CLIP scan, the rotation scan, and the photo analysis share. It holds one background thread at a time, its stop flag, its run mark, and its state document. It also says how a failure ends the scan |
 | `clip_scan` | exists | The CLIP scan (section 14): the model and reference checks, training, and the two stages |
 | `orientation_schedule` | exists | The scheduled suspect scans: the background thread, the busy check, each tick's steps, and the search watermark (section 14) |
 | `orientation_api` | exists | The `/api/orientation` router, which `api` includes. It holds the suspect, unpair, apply, undo, change, schedule, CLIP, and rotation scan routes (section 14) |
@@ -416,6 +418,7 @@ Migration 16 adds the Orientation tab's `turn_opinions` table (section 14, State
 Migration 17 adds `rotation_marks`, the rotation scan's mark (section 14, Rotation Model).
 Migration 18 adds `run_id` to `dismissals`, which names the face move that stored the pair and is null for one the user stored.
 It fills in nothing for moves made before it.
+Migration 19 adds `photo_features`, what the photo analysis found in each photo (section 15, Analysis).
 
 | Table | Columns |
 | --- | --- |
@@ -454,7 +457,7 @@ That lookup needs the database URL, the Immich URL, and a key that holds `user.r
 With no key configured the owner is empty.
 The key and its hash are never logged or answered.
 
-A run, a CLIP scan, a duplicate search, and a scheduled tick each keep the owner they started with.
+A run, a CLIP scan, a duplicate search, a photo analysis, and a scheduled tick each keep the owner they started with.
 Work that started with an empty owner follows its rows to the user when they are claimed.
 
 #### Stored Pairs
@@ -1114,7 +1117,7 @@ The schema check opens its session through the same read-only helper as the face
 - `face_search("faceId", embedding)`
 - `asset_face(id, "assetId", "personGroupId", "boundingBoxX1/Y1/X2/Y2", "imageWidth", "imageHeight", "deletedAt", "isVisible", "ownerId")`
 - `person("ownerId", "personGroupId", name, "faceAssetId", "isHidden", "birthDate", "isFavorite", color, "createdAt")`
-- `asset(id, "ownerId", "localDateTime", "deletedAt", visibility, width, height)`, and for the Orientation tab also `type`, `"livePhotoVideoId"`, `"originalFileName"`, and `"duplicateId"`, and for the decision record and the replay plan `checksum` and `"checksumAlgorithm"`
+- `asset(id, "ownerId", "localDateTime", "deletedAt", visibility, width, height)`, and for the Orientation tab also `type`, `"livePhotoVideoId"`, `"originalFileName"`, and `"duplicateId"`, and for the decision record and the replay plan `checksum` and `"checksumAlgorithm"`. The photo analysis also reads `"updatedAt"`
 - `asset_edit("assetId", action, parameters, sequence)`
 - `asset_exif("assetId", "exifImageWidth", "exifImageHeight", orientation)`, for the original size a crop is measured in and for the decision record
 - `smart_search("assetId", embedding)`, for the Orientation tab's CLIP detector and the duplicate search, reported apart from the tables the workbench needs.
@@ -1124,6 +1127,7 @@ Every table above except `smart_search` and `asset_exif` was compared column by 
 `smart_search` was compared at `v4.0.0-rc.1` and `asset_exif` at `v4.0.0-rc.3`, on 2026-12-17.
 `asset_edit` was compared on 2026-12-10, `smart_search` on 2026-12-13, and the rest but `asset_exif` on 2026-12-06.
 `checksum` and `"checksumAlgorithm"` were read at `v4.0.0`, on 2026-12-23.
+`"updatedAt"` was read at `v4.0.0`, on 2026-12-29 (section 15, Analysis).
 The person columns `"birthDate"`, `"isFavorite"`, and `color` are the journal's undo fields, named from the `v4.0.0` server source in #294.
 The Orientation tab's added columns were compared at `v4.0.0-rc.1`, the 4.0 tag the tab was read at, on 2026-12-11.
 The recognition distance shown as a marker on the slider comes from `GET /admin/config` through `/api/face-settings`, not from the database.
@@ -1814,7 +1818,7 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `POST /api/confirmations` | Body `{person_id, face_ids}`, with 1 to 500 ids. Stores each face as being that person and answers the body, repeated ids once. 422, with nothing stored, where any face is not on that person at the time, which includes an unknown person. 502 where the evidence for the record cannot be read, and 503 until the store is ready. |
 | `POST /api/confirmations/clear` | The same body. Clears each stored confirmation and answers the body with `cleared`, the number cleared. It does not check where the faces are, and answers while the store loads. 422 for an invalid body. |
 | `POST /api/dismissals/clear-all` | Body `{anchor_id}`. Clears every pair that hides something under the anchor, which includes the person pairs stored the other way round, and answers `{cleared}`. |
-| `GET /api/pipeline` | The pipeline document: `{checks, queues, queues_error, queues_url, steps}` (section 16). It answers while the store loads, and reports every failed read in the document. It reads the admin config and queues with the admin key, and starts nothing. `work=false` leaves out the orientation count |
+| `GET /api/pipeline` | The pipeline document: `{checks, queues, queues_error, queues_url, steps}` (section 16). It answers while the store loads, and reports every failed read in the document. It reads the admin config and queues with the admin key, and starts nothing. `work=false` leaves out the orientation and analyze counts |
 | `GET /api/assets/{id}/faces` | `{asset_id, photo_date, edited, edits_key, faces}`. `edited` says the verify views show the edited preview, which they do for any asset with an edit. `edits_key` is a fingerprint of the asset's edit list, empty for none. Each face has its box, image size, person id, name, and hidden flag. It has `box_edited` too, true for a box in the edited preview's space. And it has `view_box`, the box on the shown preview. That box is clipped to it and null where nothing is left. `view_width` and `view_height` give that preview's size (Images) |
 | `POST /api/merge` | Starts a merge run (Merge Flow). The body is the JSON model `{anchor_id, person_ids, face_ids}`, with the optional `name` and `hide` that name or hide the anchor afterwards. With no id in either list, a `name` or `hide` is all the run does. It also takes the optional `found_by` of the decision record. The answer is 202 with the run's state document. 422 for an invalid request, a name that is empty once stripped included, and a request with no id, `name`, or `hide`. 422 too for a `name` when the anchor already has one or a person to be merged is named. 404 when the anchor is gone. 403 when a live request meets a key whose permissions Immich does not report, or an untested Immich version (Compatibility Rules item 6). 403 too when one with faces meets a key lacking `face.update`, and one with a `name` or `hide` a key lacking `person.update`. 409 while a run of any kind is active, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails. 502 too where the evidence for the decision record cannot be read. |
 | `POST /api/merge/{run_id}/undo` | Body `{}`. Starts an undo of the live merge with that journal id (Undo Flow), and answers 202 with the undo run's state document, of kind `merge_undo`. 404 for an id that is not a merge, and 422 for a dry-run merge. 403 when a live undo meets an untested Immich version or a key whose permissions Immich does not report. 403 too for a key lacking `person.create`, `person.update`, `face.update`, or `person.delete`. 409 for an anchor that no longer exists or a merge that is already undone. 409 too for a resume that cannot tell whether an earlier create landed, with the ids to look at. 409 too for an active run of any kind, and 503 until the store is ready. 502 when a live request finds the key or `IMMICH_URL` unset, or reading the key's permissions fails, as for a merge. |
@@ -1828,6 +1832,7 @@ A failed read of Immich's database answers 502 with its reason on every route th
 | `GET /img/asset/{assetId}?size=&edited=` | The asset proxy. `size` is `preview` or `fullsize`, and `edited` is a bool that defaults to false. |
 | `/api/orientation/...` | The Orientation tab's routes (section 14, State and Routes) |
 | `/api/duplicates...` | The duplicate pair routes (section 15, State and Routes) |
+| `/api/analysis...` | The photo analysis routes (section 15, State and Routes) |
 
 The merge body and the empty bodies of cancel, refresh, and stop are pydantic models.
 A request whose content type is not JSON is refused with 422 before anything runs.
@@ -4058,7 +4063,7 @@ It sampled 2,000 assets, held out 400, and skipped none.
 #### Shipped Classifiers
 
 **This plan was dropped on 2026-12-23**, and this part is kept as its record.
-The reason is in [DOMAIN.md](./DOMAIN.md#ready-made-rotation-models), and #227 holds the plan that replaced it.
+The reason is in [DOMAIN.md][domain-ready-made-models], and #227 holds the plan that replaced it.
 
 Training on each user's own library is slow, and it fails on a library that is small or mostly sideways (#227).
 A classifier fits one CLIP model, and nothing ties it to one library's photos.
@@ -4167,7 +4172,7 @@ The `rotation_model` module runs it, and the `rotation_scan` module is its one c
   The model gives one probability per degree the picture was turned, and each quarter turn takes the 90 degrees around it.
   The turn needed is the one that undoes it.
   The confidence is the probability of the turn minus that of upright, and a turn of 0 has none.
-- **A proposal** is a turn whose confidence is above 0.357, which was chosen on public photos ([DOMAIN.md](./DOMAIN.md#a-test-before-replacing-local-training)).
+- **A proposal** is a turn whose confidence is above 0.357, which was chosen on public photos ([DOMAIN.md][domain-replacement-test]).
 - **The detector's name** is what `detector()` returns: `rotation`, the model `rightwayup-fast-int8`, the revision, and the threshold.
 - **One caller at a time** uses the network, behind a lock.
   OpenCV runs on one thread in the app, which `duplicate_engines` sets for the process.
@@ -4677,8 +4682,59 @@ The routes live in their own router module, so `api` only includes it.
 ## 15. Duplicates
 
 The tool proposes pairs of photos that may be copies of one another, and records what the user says of each.
+It also stores small features of every photo, for duplicate detection to come (Analysis below).
 It deletes and merges nothing, and it writes nothing to Immich, so it takes no merge gate and no dry run.
 The answers label pairs for the benchmark in `scripts/duplicate_bench.py`.
+
+### Analysis
+
+The analysis looks once at each photo's edited preview and stores small features of it in `state.db`.
+The Duplicates page starts and stops it, and the pipeline's Analyze step counts what it has left to do.
+Nothing reads the features yet, and duplicate detection (#331) will.
+It reads every image of the key's owner that is on the timeline, is not trashed, and has recorded dimensions.
+Live photos and GIFs are included, since the analysis edits nothing.
+
+Each photo's row holds two features, taken from the decoded preview.
+
+- `gray` is the 32 pixel gray square that the signature engine compares, as 1,024 bytes.
+- `color` is the mean of each channel of the 32 pixel color square in OpenCV's 8 bit Lab, then the standard deviation of each.
+  They are 6 little-endian float32.
+  Turning the picture moves them by rounding at most.
+
+A row also holds the version of the features and the version of the preview they were taken from.
+A change to the features raises their version, and the next run analyzes every photo again.
+The preview version is the asset's `updatedAt`.
+At Immich `v4.0.0`, read on 2026-12-29, a trigger (`updated_at` in `server/src/schema/functions.ts`) sets it before every update of the row.
+`handleAssetEditThumbnailGeneration` updates the row after it writes an edited preview, and `handleGenerateThumbnails` updates it where the thumbhash changes.
+So the edit job always gives a newer value, and any other redraw does where the picture's thumbhash changes.
+A redraw that keeps the value keeps the features, which is fine, since the picture is the same.
+Any other change to the row, such as a favorite, gives one too, which costs one extra analysis of that photo.
+Immich's own CLIP vector stays stale after an edit until smart search is run again on all assets.
+These features do not depend on it.
+
+A run reads every photo's preview version once and drops the rows of photos that are no longer among them.
+It then analyzes those whose row is not current, and tries again those whose failure is stored.
+A photo that changes during the run is stored under its older version, so the next run analyzes it again.
+Photos with no row, or a row of other versions, come first, in id order.
+Photos whose failure is stored for the same two versions come last.
+`not_current` in `photo_analysis.py` sorts the two groups, and the pipeline counts the first alone with it.
+So a stored failure for the current versions is not left to do.
+
+A preview Immich refuses, or one that cannot be decoded, is stored as a row with the reason and no features, and counted as skipped.
+10 in a row end the run as failed.
+A photo that failed before does not count among them, so a few broken photos never end every later run.
+A failure of Immich with no HTTP status ends the run at once.
+The rows are stored in one transaction for each batch of 100, and what a batch holds is stored however the run ends.
+
+Before it reads the versions, and before each batch, the run looks at Immich's queue status.
+It waits while thumbnail generation, metadata extraction, smart search, face detection, or duplicate detection has work, and looks again every 30 s.
+Work is active, waiting, or held by a pause, so a paused queue with no jobs does not hold the run.
+It does not wait where the admin key cannot read queues.
+
+A run is in the background, one at a time.
+A stop lands between requests or ends a wait, and a shutdown joins the run.
+It takes no run slot, so merges and the other scans go on beside it.
+`state.db` holds the features, since they are costly to take again and are the tool's own, and they take about 1.6 KB a photo.
 
 ### Candidates
 
@@ -4827,6 +4883,11 @@ A missing setting, database, table, or grant is the run's error.
 ### Page
 
 The page lives at `#/duplicates`, and `DuplicatesPage.tsx` draws it.
+Its first line is Photo analysis, which `PhotoAnalysis.tsx` draws from the analysis routes with the scans' controls.
+It holds Start and Stop, the state, `done` of `total`, and the photos already analyzed and skipped.
+The state starts with a capital, and while `waiting_for` names a queue it reads as waiting for Immich and names the queues.
+It shows no counts while `unchanged` is null, as during a run's first wait.
+The label's title says what the analysis does, and that nothing uses the result yet.
 Its top strip holds Find pairs, Stop, the progress, the counts, and Export.
 Export is disabled with its reason while `exportable` is 0.
 
@@ -4836,6 +4897,7 @@ A zoom past a preview's own pixels draws the full-size picture over it, also une
 So a pair keeps the pictures it was judged on where one photo is edited later.
 The answers wait for the previews only.
 Stacked frames keep their height and the page scrolls, so they never cover the answers.
+Side by side, the frames shrink with the window down to their least height, and below that the page scrolls too.
 Each frame shows the recorded size and, where an external URL is set, a link to the photo in Immich.
 Nothing on the page tells an engine's opinion, a score, a source, or a stratum before the answer.
 
@@ -4869,6 +4931,9 @@ Migration 15 puts `owner_id` into each table's primary key (section 5, Owners).
 | `duplicate_pairs` | `owner_id`, `first`, and `second` (primary key), `source` (`immich` or `clip`), `clip_score`, both recorded sizes, `verdicts_json`, `engine_key`, `scored_at` |
 | `duplicate_answers` | `owner_id`, `first`, and `second` (primary key), `answer` (`same`, `different`, or `skip`), `answered_at`, a copy of the pair's columns, and `revised` |
 | `duplicate_seed` | `owner_id` (primary key), `next_seed` |
+| `photo_features` | `owner_id` and `asset_id` (primary key), `preview_version`, `features_version`, `failure`, `analyzed_at`, `color`, `gray` |
+
+Migration 19 adds `photo_features`, with an index over its key, its versions, and `failure`, so reading what is current reads no blob.
 
 The routes follow the HTTP API rules in section 5, with JSON bodies only, and all answer while the face store loads.
 
@@ -4880,6 +4945,9 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only, and al
 | `GET /api/duplicates/queue?limit=` | `{pairs}`, each `{first, second, first_size, second_size}`, `limit` 1 to 200 with a default of 20 |
 | `POST /api/duplicates/answers` | `{first, second, answer}` stores the answer, records it (section 5, Decision Record), and answers `{first, second, answer, category, verdicts}`, `category` and `verdicts` `null` for a skip. It takes the `ImmichMerge-Client` header. 404 for a pair the tool did not propose. Storing nothing, 503 while the database, Immich, or the key is not set, and 502 where the photos cannot be read |
 | `GET /api/duplicates/export` | A JSON Lines attachment of `{first, second, category}` for every answered pair but a skipped or revised one |
+| `GET /api/analysis` | `{run, state, done, total, unchanged, skipped, waiting_for, error}`. `run` and `state` are as a search's. `total` counts the photos this run has to do, `unchanged` those already current, and `skipped` those that failed. `unchanged` is null until the run has read the library. `waiting_for` names the busy queues the run waits for, else it is empty. 503 while the database, Immich, or the key is not set |
+| `POST /api/analysis` | `{}` starts an analysis and answers 202 with that document. 409 while one runs, 503 while unconfigured |
+| `POST /api/analysis/stop` | `{}` asks the analysis to stop and answers the document. 409 where none runs |
 
 ## 16. Pipeline
 
@@ -4891,11 +4959,15 @@ The page starts no queue and writes nothing.
 | --- | --- | --- |
 | 1. Check setup | Needs attention while a required item fails | The Status page |
 | 2. Wait for Immich's jobs | Busy while a queue has work, unknown where the queues cannot be read | Immich's job queues page, none without `IMMICH_EXTERNAL_URL` |
-| 3. Analyze the library | Not built yet ([#330][issue-330]) | None |
+| 3. Analyze the library | Busy while a photo analysis runs, else needs attention while a failed item is required by it | The Duplicates page, which starts it |
 | 4. Fix orientation | Needs attention while a failed item is required by it | The Orientation tab |
 | 5. Merge duplicate photos | Not built yet ([#334][issue-334]) | The Duplicates page, which records answers only |
 | 6. Merge people | Needs attention while a failed item is required by it | The workbench |
 
+The analyze step counts the photos the analysis has left to do, by the run's own rule (section 15, Analysis).
+It reads every photo's preview version and every stored row's versions, so it costs with the library.
+While a run goes on, the step's detail says so ahead of its setup sentences.
+The detail ends by saying that finding duplicates does not use the result yet.
 The orientation step counts the queued photos still to review, as the Orientation tab counts them.
 The people step counts the people with no name in the face store who are not hidden, once the store is ready.
 The route never loads or re-reads the store.
@@ -4906,7 +4978,7 @@ Each item has a state of `pass`, `fail`, `unknown` (it could not be read), or `l
 `needed_by` names the steps that use it, and `required_by` the steps among them whose page cannot do its job without it.
 A failed item that some step requires is a required one, and any other failed item is optional.
 The setup step counts the two apart.
-The orientation and people steps need attention only while a failed item names them in `required_by`.
+The analyze, orientation, and people steps need attention only while a failed item names them in `required_by`.
 A failed item such a step only uses leaves the step ready, and its sentence names it after `Limited without:`.
 The Status page's Setup card lists every item, and the setup step lists only the failed and unread ones.
 One component, `SetupList.tsx`, draws both from this document, and marks an optional item Optional rather than Fail.
@@ -4930,10 +5002,10 @@ The items are built from the `/api/status` reads plus the admin config.
 
 | Item | Needed by | Required by |
 | --- | --- | --- |
-| Immich is reachable | Jobs, orientation, duplicates, people | Orientation, duplicates, people |
+| Immich is reachable | Jobs, analyze, orientation, duplicates, people | Analyze, orientation, duplicates, people |
 | Immich version in the tested range, or the override set | Orientation, people | Orientation, people |
-| API key present, with its permissions reported | Orientation, duplicates, people | Orientation, duplicates, people |
-| `user.read`, `asset.view` | Orientation, duplicates, people | Orientation, duplicates, people |
+| API key present, with its permissions reported | Analyze, orientation, duplicates, people | Analyze, orientation, duplicates, people |
+| `user.read`, `asset.view` | Analyze, orientation, duplicates, people | Analyze, orientation, duplicates, people |
 | `asset.download` (full resolution on zoom) | Duplicates, people | None |
 | `asset.read` (smart search) | Orientation | None |
 | `person.merge` | People | People |
@@ -4942,9 +5014,9 @@ The items are built from the `/api/status` reads plus the admin config.
 | `asset.edit.get`, `asset.edit.create`, `asset.edit.delete` | Orientation | Orientation |
 | `job.create` | Orientation | None |
 | `userPreference.read`, `userPreference.update` (People preferences) | None | None |
-| Database reachable and the schema check passing | Orientation, duplicates, people | Orientation, duplicates, people |
-| `smart_search` readable | Analyze, orientation, duplicates | Duplicates |
-| Machine learning, CLIP, and face recognition enabled | Analyze, orientation | None |
+| Database reachable and the schema check passing | Analyze, orientation, duplicates, people | Analyze, orientation, duplicates, people |
+| `smart_search` readable | Orientation, duplicates | Duplicates |
+| Machine learning, CLIP, and face recognition enabled | Orientation | None |
 
 The last row reads the admin config with the admin key, and is unknown without it.
 The photo permissions (`duplicate.read`, `duplicate.delete`, `asset.delete`, `albumAsset.create`, `tag.asset`, and `asset.share`) are `later` whether held or not.
@@ -4964,17 +5036,18 @@ The workbench, Groups, Orientation, and Duplicates pages show one line when an e
 Only two things raise it: a failed setup item required by that page's step, and then a busy queue.
 An unread item, a `later` item, a step not built yet, and outstanding work never raise it.
 No banner shows while the document has not loaded or its read failed.
-The banner reads `GET /api/pipeline?work=false`, which leaves out the orientation count, since counting it reads every queued photo.
+The banner reads `GET /api/pipeline?work=false`, which leaves out the orientation and analyze counts, since their cost grows with the queue and the library.
 
 <!-- Repo -->
 
+[domain-ready-made-models]: ./DOMAIN.md#ready-made-rotation-models
+[domain-replacement-test]: ./DOMAIN.md#a-test-before-replacing-local-training
 [issue-294]: https://github.com/ptr727/ImmichMerge/issues/294
 [issue-295]: https://github.com/ptr727/ImmichMerge/issues/295
 [issue-296]: https://github.com/ptr727/ImmichMerge/issues/296
 [issue-297]: https://github.com/ptr727/ImmichMerge/issues/297
 [issue-298]: https://github.com/ptr727/ImmichMerge/issues/298
 [issue-299]: https://github.com/ptr727/ImmichMerge/issues/299
-[issue-330]: https://github.com/ptr727/ImmichMerge/issues/330
 [issue-331]: https://github.com/ptr727/ImmichMerge/issues/331
 [issue-333]: https://github.com/ptr727/ImmichMerge/issues/333
 [issue-334]: https://github.com/ptr727/ImmichMerge/issues/334

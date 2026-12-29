@@ -241,6 +241,7 @@ docker compose -f docker-compose.yml -f immich-merge.yml up -d
 Open `http://127.0.0.1:8080`, or the address your reverse proxy gives it.
 The Pipeline page opens first.
 It checks the setup, shows Immich's job queues, and lists each step with its outstanding work.
+Its Analyze the library step says how many photos the photo analysis has left to do, and links to [the Duplicates page][duplicates-page], which runs it.
 The workbench is at `#/workbench`.
 The Status page lists every setup item, with a fix where one is known.
 It shows whether the tool reached Immich and the database, which permissions the key carries and lacks, and whether merges are live.
@@ -635,6 +636,13 @@ A changed Same or Different is kept, but the export leaves it out, since you had
 Export downloads the answered pairs as JSON Lines, one line per pair with the two asset ids and the kind.
 Skipped and changed answers are not in it.
 
+The Photo analysis line at the top of the page looks once at every photo's preview and stores small measurements of it.
+Press Start photo analysis to run it in the background.
+It changes nothing in Immich, and a later run does only new or changed photos, and tries again those that failed.
+Nothing uses the measurements yet, and finding duplicates will.
+It needs the database and the API key, and no admin key or machine-learning service.
+With an admin key that has `queue.read`, it waits while Immich works on thumbnails, metadata, smart search, face detection, or duplicate detection.
+
 ## The Decision Record
 
 The tool keeps a record of each decision about turning a photo, merging people, moving faces, or a duplicate pair.
@@ -687,7 +695,7 @@ curl -fsS -o immichmerge-export.json http://127.0.0.1:8080/api/export
 
 With [sign-in][sign-in] on, add `-H "x-api-key: $(cat admin_script_key)"`, where the file holds an admin's API key with `user.read`.
 **The file holds the names of people and where their faces are, so keep it private.**
-[Move Your Answers to Another Library](#move-your-answers-to-another-library) repeats them there.
+[Move Your Answers to Another Library][move-answers] repeats them there.
 
 ## Using It From a Script
 
@@ -930,7 +938,7 @@ merge_people && people="[]"
 
 Each run ends with the mode `live`.
 A new scan or another choice is a new pass, and begins with a rehearsal.
-Begin every new pass at the block in [Set Up the Script](#set-up-the-script) that turns dry run on, even where it is on already.
+Begin every new pass at the block in [Set Up the Script][set-up-script] that turns dry run on, even where it is on already.
 That block also clears the run ids, so an undo in the new pass never takes back a run of this one.
 
 ### Undo a Run
@@ -970,7 +978,7 @@ send PUT /api/settings '{"dry_run": true}' | jq '.dry_run // .detail'
 It needs [uv][uv-link] and a checkout of this repository at the release that the other library's tool runs.
 Run it where it can reach that tool.
 
-[Export your answers](#export-your-answers) from the first library.
+[Export your answers][export-answers] from the first library.
 **The file holds the names of people and where their faces are, so keep it private.**
 Then run a dry run against the tool of the other library.
 It changes nothing, and prints the requests it would send and what has no match there.
@@ -979,7 +987,7 @@ It changes nothing, and prints the requests it would send and what has no match 
 uv run python scripts/replay.py --url http://127.0.0.1:8080 --export immichmerge-export.json
 ```
 
-[Turn dry run off](#5-turn-off-dry-run) in that tool, and add `--live` to send the requests.
+[Turn dry run off][turn-off-dry-run] in that tool, and add `--live` to send the requests.
 It sends them through the same routes as the pages, so the merge reports and their undo work as for your own.
 It goes on until nothing is left to send, and a second start picks up where the library is.
 Stopping it does not stop a run that the tool has started.
@@ -1017,7 +1025,7 @@ Some answers are not replayed, and `--report` lists them with the reason.
 ### Score the Tool Against Your Answers
 
 `scripts/replay_score.py` grades what the tool proposes in one library against the answers you exported from another.
-Run it as [Move Your Answers to Another Library](#move-your-answers-to-another-library) runs `scripts/replay.py`.
+Run it as [Move Your Answers to Another Library][move-answers] runs `scripts/replay.py`.
 
 ```shell
 uv run python scripts/replay_score.py --url http://127.0.0.1:8080 --export immichmerge-export.json --report score.json
@@ -1052,7 +1060,7 @@ Do these steps in order.
    A large library can take several scans, and stopping early leaves CLIP's later finds and false alarms out of the totals.
 3. Answer the cards.
    Start the rotation scan again for more, and repeat from step 2.
-4. [Export your answers](#export-your-answers).
+4. [Export your answers][export-answers].
 5. Run the script on that file.
 
 The command needs [uv][uv-link] and a checkout of this repository, at the release of the tool that wrote the file.
@@ -1184,9 +1192,14 @@ Its `LICENSE` and `NOTICE` files sit beside it in `/app/models/rightwayup/`.
 
 [automatic-scans]: #automatic-scans
 [decision-record]: #the-decision-record
+[duplicates-page]: #the-duplicates-page
+[export-answers]: #export-your-answers
 [go-live]: #go-live
+[move-answers]: #move-your-answers-to-another-library
+[set-up-script]: #set-up-the-script
 [setup]: #setup
 [sign-in]: #sign-in
+[turn-off-dry-run]: #5-turn-off-dry-run
 [upgrading]: #upgrading-from-immichpeoplemerge
 [upgrading-steps]: #upgrading
 

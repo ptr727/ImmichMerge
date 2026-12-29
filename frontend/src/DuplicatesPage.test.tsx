@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DuplicatesPage, { useDuplicatesSession } from "./DuplicatesPage";
-import { sizeImage, sizedObserver } from "./testStubs";
+import { ANALYSIS_IDLE, sizeImage, sizedObserver } from "./testStubs";
 import type { DuplicateChoice, DuplicatePair, DuplicatesDocument } from "./types";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -61,6 +61,7 @@ function serve(pairs: number, patch: Partial<DuplicatesDocument> = {}): Server {
         };
         return server.gate === null ? answer() : server.gate.then(answer);
       }
+      if (path === "/api/analysis") return reply(200, ANALYSIS_IDLE);
       if (path === "/api/duplicates/queue") return reply(200, { pairs: server.queue });
       return reply(200, server.doc);
     }),

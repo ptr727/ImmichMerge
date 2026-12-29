@@ -7,8 +7,10 @@ Each undoes its edit through the app before it ends.
 import hashlib
 import io
 import json
+import sqlite3
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -24,6 +26,7 @@ from immich_merge.fingerprint import edits_fingerprint
 from immich_merge.immich_client import ImmichClient
 from immich_merge.merge import RunManager
 from immich_merge.orientation import APPLY, TURNS, UNDO, Orientation, PostgresSuspectReads, RunEnvironment
+from immich_merge.photo_analysis import AnalysisEnvironment, PhotoAnalysis
 from immich_merge.rotation_model import Judgment
 from immich_merge.rotation_scan import RotationEnvironment, RotationScan, position
 
@@ -236,4 +239,71 @@ def test_the_rotation_scan_judges_each_admitted_image_from_its_unedited_thumbnai
 
         verified(runs, tmp_path, orientation.undo([turned]))
         assert client.asset_edits(turned) == []
+        settled("the redraw of the restored photo", redrawn)
+
+
+def test_a_drawn_turn_gives_the_photo_a_newer_preview_version_and_the_analysis_takes_it_again(
+    orientation: Orientation,
+    runs: RunManager,
+    client: ImmichClient,
+    db: psycopg.Connection[Any],
+    tier2: Tier2,
+    tmp_path: Path,
+) -> None:
+    reads = PostgresSuspectReads(tier2.database_url, lambda: tier2.owner_id)
+    user = user_state(tmp_path)
+    analysis = PhotoAnalysis(
+        user,
+        AnalysisEnvironment(reads, lambda: ImmichClient(tier2.url, tier2.api_key), lambda: None),
+        "not configured",
+    )
+
+    def analyzed() -> dict[str, Any]:
+        analysis.start()
+        analysis.join(WAIT_SECONDS)
+        document = analysis.read()
+        assert (document["state"], document["skipped"]) == ("finished", 0), document
+        return document
+
+    def row(asset_id: str) -> tuple[str, bytes]:
+        with closing(sqlite3.connect(tmp_path / "state.db")) as conn:
+            found = conn.execute(
+                "SELECT preview_version, gray FROM photo_features WHERE asset_id = ?", (asset_id,)
+            ).fetchone()
+        return str(found[0]), bytes(found[1])
+
+    def version(asset_id: str) -> datetime:
+        with reads.open() as session:
+            return datetime.fromisoformat(session.preview_versions()[asset_id])
+
+    def redrawn() -> bool:
+        ready_at, expired = orientation.ready(state.list_changes(user, turned, 1)[0], client)
+        assert not expired
+        return ready_at is not None
+
+    with db.cursor() as cur:
+        cur.execute(
+            "SELECT id::text, width <> height FROM asset WHERE \"ownerId\" = %s::uuid AND type = 'IMAGE' "
+            "AND visibility = 'timeline' AND \"deletedAt\" IS NULL AND width > 0 AND height > 0",
+            (tier2.owner_id,),
+        )
+        oblong = {str(each[0]): bool(each[1]) for each in cur.fetchall()}
+    turned = sorted(each for each in set(oblong) & set(tier2.assets.values()) if oblong[each])[0]
+
+    first = analyzed()
+    assert (first["done"], first["total"]) == (len(oblong), len(oblong))
+    stored, gray = row(turned)
+    before = version(turned)
+    assert datetime.fromisoformat(stored) == before
+    with no_edits_left(client, turned):
+        orientation.flag(turned)
+        verified(runs, tmp_path, orientation.apply([(turned, 90, edits_fingerprint([]))]))
+        settled("the redraw of the turned photo", redrawn)
+        assert version(turned) > before
+        analyzed()
+        stored, turned_gray = row(turned)
+        assert datetime.fromisoformat(stored) > before
+        assert turned_gray != gray
+
+        verified(runs, tmp_path, orientation.undo([turned]))
         settled("the redraw of the restored photo", redrawn)

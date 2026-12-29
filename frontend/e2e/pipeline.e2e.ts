@@ -24,7 +24,8 @@ test("lands on the pipeline, with six steps and the setup items", async ({ page 
     "5. Merge duplicate photos",
     "6. Merge people",
   ]);
-  await expect(step(page, "analyze")).toContainText("Not built yet");
+  await expect(step(page, "analyze")).toContainText("Ready");
+  await expect(step(page, "analyze").getByTestId("step-work")).toContainText("to analyze");
   await expect(step(page, "jobs")).toContainText("Ready");
   await expect(step(page, "setup")).toContainText("Ready");
   await expect(step(page, "setup")).toContainText("1 optional item is off.");

@@ -5,6 +5,8 @@ import type { useScanRun } from "./useScanPoll";
 interface ScanDocument {
   run: string | null;
   state: string;
+  done: number;
+  total: number;
   error: string | null;
 }
 
@@ -23,12 +25,11 @@ interface Props<T extends ScanDocument> {
   onStart: () => void;
   blocked?: string | null;
   phase: (doc: T) => string;
-  done: (doc: T) => string;
   counts: (doc: T) => string;
   children?: ReactNode;
 }
 
-export default function ScanControls<T extends ScanDocument>({ id, label, name, labelTitle, titles, scan, onStart, blocked = null, phase, done, counts, children }: Props<T>) {
+export default function ScanControls<T extends ScanDocument>({ id, label, name, labelTitle, titles, scan, onStart, blocked = null, phase, counts, children }: Props<T>) {
   const { data: doc, error: pollError, actionError, running, starting, stopping, stop } = scan;
   const error = doc?.error ?? "";
   const failed = doc?.state === "failed";
@@ -60,7 +61,7 @@ export default function ScanControls<T extends ScanDocument>({ id, label, name, 
       </span>
       {!starting && doc !== null && doc.state !== "idle" && (
         <span className="text-sm text-muted" data-testid={`${id}-progress`}>
-          <span data-testid={`${id}-done`}>{done(doc)}</span>
+          <span data-testid={`${id}-done`}>{doc.total > 0 ? `${doc.done} of ${doc.total}` : ""}</span>
           <span className="ml-2" data-testid={`${id}-counts`}>
             {counts(doc)}
           </span>

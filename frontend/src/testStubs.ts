@@ -1,6 +1,6 @@
 import { fireEvent } from "@testing-library/react";
 import { vi } from "vitest";
-import type { GroupingResult, GroupingStatus, PersonGroup, Pipeline, RotationScanState, Status, StoredTurn, StoreStatus, Suspect, Turn } from "./types";
+import type { GroupingResult, GroupingStatus, PersonGroup, PhotoAnalysisState, Pipeline, RotationScanState, Status, StoredTurn, StoreStatus, Suspect, Turn } from "./types";
 
 export class IdleObserver {
   observe(): void {}
@@ -61,6 +61,17 @@ export function serveFlag(asset: unknown, answer: { status: number; body: unknow
   );
   return { posts, release: (count) => held.splice(0, count ?? held.length).forEach((resolve) => resolve()) };
 }
+
+export const ANALYSIS_IDLE: PhotoAnalysisState = {
+  run: null,
+  state: "idle",
+  done: 0,
+  total: 0,
+  unchanged: null,
+  skipped: 0,
+  waiting_for: [],
+  error: null,
+};
 
 export const ROTATION_IDLE: RotationScanState = {
   run: null,

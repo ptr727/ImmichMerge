@@ -23,7 +23,7 @@ from immich_merge.background_scan import (
     RUNNING,
     BackgroundScan,
     EndedError,
-    Progress,
+    ProposalProgress,
     ScanEndedError,
 )
 from immich_merge.clip_detector import ImageDecodeError
@@ -75,7 +75,7 @@ class _Plan:
     stop: threading.Event = field(default_factory=threading.Event)
 
 
-class RotationScan(BackgroundScan[_Plan, Progress]):
+class RotationScan(BackgroundScan[_Plan, ProposalProgress]):
     """The rotation scan: one at a time, in the background, with a state document the routes read.
 
     `queue` is None while the tab is unconfigured, and `unconfigured` then says why.
@@ -87,7 +87,7 @@ class RotationScan(BackgroundScan[_Plan, Progress]):
     def __init__(
         self, user: UserState, queue: Orientation | None, environment: RotationEnvironment, unconfigured: str
     ) -> None:
-        super().__init__(Progress(), unconfigured)
+        super().__init__(ProposalProgress(), unconfigured)
         self._user = user
         self._queue = queue
         self._environment = environment
@@ -132,8 +132,8 @@ class RotationScan(BackgroundScan[_Plan, Progress]):
     def _configured(self) -> bool:
         return self._queue is not None
 
-    def _started(self, run: str) -> Progress:
-        return Progress(run=run, state=RUNNING)
+    def _started(self, run: str) -> ProposalProgress:
+        return ProposalProgress(run=run, state=RUNNING)
 
     def _prepare(self) -> _Plan:
         path = self._environment.model_path

@@ -195,6 +195,7 @@ def test_the_queries_are_collected() -> None:
         "ASSET_EDITS_SQL",
         "ASSET_FACE_COUNTS_SQL",
         "ASSET_FACES_SQL",
+        "PREVIEW_VERSIONS_SQL",
     } <= set(queries())
 
 
@@ -227,6 +228,7 @@ def test_the_orientation_tabs_columns_are_required_and_named_when_missing() -> N
         "ASSET_FACES_SQL",
         "PHOTOS_SQL",
         "PHOTOS_BY_SHA1_SQL",
+        "PREVIEW_VERSIONS_SQL",
         "SMART_SEARCH_COUNT_SQL",
         "SMART_SEARCH_SAMPLE_SQL",
         "SMART_SEARCH_COPY_SQL",
@@ -264,6 +266,18 @@ def test_an_orientation_image_query_admits_only_an_editable_image_on_the_timelin
         """lower(asset."originalFileName") NOT LIKE '%%.svg'""",
     ):
         assert condition in query
+
+
+def test_the_photo_analysis_reads_every_timeline_image_live_photos_and_gifs_included() -> None:
+    query = immich_schema.PREVIEW_VERSIONS_SQL
+    assert query.split(" WHERE ")[1].split(" AND ") == [
+        'asset."ownerId" = %s',
+        "asset.type = 'IMAGE'",
+        "asset.visibility = 'timeline'",
+        'asset."deletedAt" IS NULL',
+        "asset.width > 0",
+        "asset.height > 0",
+    ]
 
 
 def test_required_is_exactly_what_the_queries_read() -> None:

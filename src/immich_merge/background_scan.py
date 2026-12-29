@@ -1,4 +1,4 @@
-"""The lifecycle a picture detector's scan runs in: one at a time, in the background, with a state document.
+"""The lifecycle a background run over the pictures has: one at a time, in the background, with a state document.
 
 `begin` takes the scan's lock and starts a thread, `stop` asks it to end, and the document says how it went.
 A subclass says what the scan needs, what it does, and what it releases.
@@ -66,14 +66,20 @@ class Progress:
 
     run: str | None = None
     state: str = IDLE
-    phase: str | None = None
     done: int = 0
     total: int = 0
+    error: str | None = None
+
+
+@dataclass
+class ProposalProgress(Progress):
+    """What a detector's document adds: its phase, and what became of its proposals."""
+
+    phase: str | None = None
     added: int = 0
     updated: int = 0
     kept: int = 0
     unscored: int = 0
-    error: str | None = None
 
 
 class BackgroundScan[P: Plan, S: Progress]:
