@@ -4727,7 +4727,8 @@ A failure of Immich with no HTTP status ends the run at once.
 The rows are stored in one transaction for each batch of 100, and what a batch holds is stored however the run ends.
 
 Before it reads the versions, and before each batch, the run looks at Immich's queue status.
-It waits while thumbnail generation, metadata extraction, smart search, face detection, or duplicate detection has work or is paused, and looks again every 30 s.
+It waits while thumbnail generation, metadata extraction, smart search, face detection, or duplicate detection has work, and looks again every 30 s.
+Work is active, waiting, or held by a pause, so a paused queue with no jobs does not hold the run.
 It does not wait where the admin key cannot read queues.
 
 A run is in the background, one at a time.
