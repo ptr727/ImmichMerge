@@ -29,8 +29,8 @@ PERMISSION_GROUPS: tuple[tuple[str, str, tuple[str, ...], tuple[StepId, ...], tu
         "permissions_photos",
         "Permissions to read photos",
         ("user.read", "asset.view"),
-        ("orientation", "duplicates", "people"),
-        ("orientation", "duplicates", "people"),
+        ("analyze", "orientation", "duplicates", "people"),
+        ("analyze", "orientation", "duplicates", "people"),
         "Finds your account and shows photos.",
     ),
     (
@@ -120,6 +120,8 @@ ADMIN_KEY_HINT = (
 )
 """Added to a config read error only where the admin key is missing or Immich refused it."""
 
+NOTHING_FAILED = "No setup item it needs has failed."
+
 
 def _link(label: str, href: str) -> dict[str, str]:
     return {"label": label, "href": href}
@@ -175,8 +177,8 @@ def _immich_check(immich: Mapping[str, Any]) -> dict[str, Any]:
         "Immich is reachable",
         state,
         detail,
-        ("jobs", "orientation", "duplicates", "people"),
-        ("orientation", "duplicates", "people"),
+        ("jobs", "analyze", "orientation", "duplicates", "people"),
+        ("analyze", "orientation", "duplicates", "people"),
         _status_link(),
     )
 
@@ -216,7 +218,7 @@ def _key_check(key: Mapping[str, Any], reachable: bool, external_url: str | None
             detail = _with_hint(detail, "Set a current key in IMMICH_API_KEY or IMMICH_API_KEY_FILE.")
         elif "(HTTP 403)" in detail and external_url is None:
             detail = _with_hint(detail, EDIT_KEY_HINT)
-    steps: tuple[StepId, ...] = ("orientation", "duplicates", "people")
+    steps: tuple[StepId, ...] = ("analyze", "orientation", "duplicates", "people")
     return _check("api_key", "API key", state, detail, steps, steps, _key_link(external_url))
 
 
@@ -263,7 +265,7 @@ def _database_check(database: Mapping[str, Any]) -> dict[str, Any]:
     if state == "fail":
         hint = "Check DATABASE_URL and the role's grants, as the README's Setup section says."
         detail = _with_hint(detail, hint)
-    steps: tuple[StepId, ...] = ("orientation", "duplicates", "people")
+    steps: tuple[StepId, ...] = ("analyze", "orientation", "duplicates", "people")
     return _check("database", "Database", state, detail, steps, steps, _status_link())
 
 
@@ -284,7 +286,7 @@ def _smart_search_check(database: Mapping[str, Any]) -> dict[str, Any]:
         "Access to search embeddings",
         state,
         detail,
-        ("analyze", "orientation", "duplicates"),
+        ("orientation", "duplicates"),
         ("duplicates",),
         _status_link(),
     )
@@ -316,7 +318,7 @@ def _config_checks(
                 detail += " Turn it on in Immich, under Administration, System Settings, Machine Learning Settings."
             else:
                 fix = _link("Open Immich's machine learning settings", links["settings"])
-        checks.append(_check(key, title, state, detail, ("analyze", "orientation"), fix=fix))
+        checks.append(_check(key, title, state, detail, ("orientation",), fix=fix))
     return checks
 
 
@@ -418,8 +420,17 @@ def _page_step(
         parts.append(f"Setup items need attention: {', '.join(required)}.")
     if optional:
         parts.append(f"Limited without: {', '.join(optional)}.")
-    detail = " ".join(parts) or "No setup item it needs has failed."
+    detail = " ".join(parts) or NOTHING_FAILED
     return _step(step, title, "attention" if required else "ready", detail, work, link)
+
+
+def _analyze_step(checks: Sequence[Mapping[str, Any]], photos: int | None, running: bool) -> dict[str, Any]:
+    work = None if photos is None else f"{_counted(photos, 'photo', 'photos')} to analyze"
+    step = _page_step("analyze", "Analyze the library", checks, work, _link("Open Duplicates", "#/duplicates"))
+    if not running:
+        return step
+    said = "" if step["detail"] == NOTHING_FAILED else f" {step['detail']}"
+    return {**step, "state": "busy", "detail": f"The photo analysis is running.{said}"}
 
 
 def build_document(
@@ -430,6 +441,8 @@ def build_document(
     queues_error: str | None,
     suspects_waiting: int | None,
     unnamed_people: int | None,
+    photos_to_analyze: int | None,
+    analyzing: bool,
 ) -> dict[str, Any]:
     """The pipeline document. A count that could not be read cheaply is None, and its step shows none."""
     links = immich_admin_links(status["immich"]["external_url"])
@@ -450,7 +463,7 @@ def build_document(
         "steps": [
             _setup_step(checks),
             _jobs_step(rows, queues_error, queues_url),
-            _step("analyze", "Analyze the library", "not_built", "Not built yet."),
+            _analyze_step(checks, photos_to_analyze, analyzing),
             _page_step(
                 "orientation",
                 "Fix orientation",

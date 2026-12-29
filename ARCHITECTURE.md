@@ -4689,6 +4689,7 @@ The answers label pairs for the benchmark in `scripts/duplicate_bench.py`.
 ### Analysis
 
 The analysis looks once at each photo's edited preview and stores small features of it in `state.db`.
+The Duplicates page starts and stops it, and the pipeline's Analyze step counts what it has left to do.
 Nothing reads the features yet, and duplicate detection (#331) will.
 It reads every image of the key's owner that is on the timeline, is not trashed, and has recorded dimensions.
 Live photos and GIFs are included, since the analysis edits nothing.
@@ -4716,6 +4717,8 @@ It then analyzes those whose row is not current.
 A photo that changes during the run is stored under its older version, so the next run analyzes it again.
 Photos with no row, or a row of other versions, come first, in id order.
 Photos whose failure is stored for the same two versions come last.
+`not_current` in `photo_analysis.py` sorts the two groups, and the pipeline counts the first alone with it.
+So a stored failure for the current versions is not left to do.
 
 A preview Immich refuses, or one that cannot be decoded, is stored as a row with the reason and no features, and counted as skipped.
 10 in a row end the run as failed.
@@ -4879,6 +4882,10 @@ A missing setting, database, table, or grant is the run's error.
 ### Page
 
 The page lives at `#/duplicates`, and `DuplicatesPage.tsx` draws it.
+Its first line is Photo analysis, which `PhotoAnalysis.tsx` draws from the analysis routes with the scans' controls.
+It holds Start and Stop, the state, `done` of `total`, and the photos already analyzed and skipped.
+While `waiting_for` names a queue, the state reads as waiting for Immich and names the queues.
+The label's title says what the analysis does, and that nothing uses the result yet.
 Its top strip holds Find pairs, Stop, the progress, the counts, and Export.
 Export is disabled with its reason while `exportable` is 0.
 
@@ -4888,6 +4895,7 @@ A zoom past a preview's own pixels draws the full-size picture over it, also une
 So a pair keeps the pictures it was judged on where one photo is edited later.
 The answers wait for the previews only.
 Stacked frames keep their height and the page scrolls, so they never cover the answers.
+Side by side, the frames shrink with the window down to their least height, and below that the page scrolls too.
 Each frame shows the recorded size and, where an external URL is set, a link to the photo in Immich.
 Nothing on the page tells an engine's opinion, a score, a source, or a stratum before the answer.
 
@@ -4949,11 +4957,14 @@ The page starts no queue and writes nothing.
 | --- | --- | --- |
 | 1. Check setup | Needs attention while a required item fails | The Status page |
 | 2. Wait for Immich's jobs | Busy while a queue has work, unknown where the queues cannot be read | Immich's job queues page, none without `IMMICH_EXTERNAL_URL` |
-| 3. Analyze the library | Not built yet ([#330][issue-330]) | None |
+| 3. Analyze the library | Busy while a photo analysis runs, else needs attention while a failed item is required by it | The Duplicates page, which starts it |
 | 4. Fix orientation | Needs attention while a failed item is required by it | The Orientation tab |
 | 5. Merge duplicate photos | Not built yet ([#334][issue-334]) | The Duplicates page, which records answers only |
 | 6. Merge people | Needs attention while a failed item is required by it | The workbench |
 
+The analyze step counts the photos the analysis has left to do, by the run's own rule (section 15, Analysis).
+It reads every photo's preview version and every stored row's versions, so it costs with the library.
+While a run goes on, the step's detail says so ahead of its setup sentences.
 The orientation step counts the queued photos still to review, as the Orientation tab counts them.
 The people step counts the people with no name in the face store who are not hidden, once the store is ready.
 The route never loads or re-reads the store.
@@ -4964,7 +4975,7 @@ Each item has a state of `pass`, `fail`, `unknown` (it could not be read), or `l
 `needed_by` names the steps that use it, and `required_by` the steps among them whose page cannot do its job without it.
 A failed item that some step requires is a required one, and any other failed item is optional.
 The setup step counts the two apart.
-The orientation and people steps need attention only while a failed item names them in `required_by`.
+The analyze, orientation, and people steps need attention only while a failed item names them in `required_by`.
 A failed item such a step only uses leaves the step ready, and its sentence names it after `Limited without:`.
 The Status page's Setup card lists every item, and the setup step lists only the failed and unread ones.
 One component, `SetupList.tsx`, draws both from this document, and marks an optional item Optional rather than Fail.
@@ -4988,10 +4999,10 @@ The items are built from the `/api/status` reads plus the admin config.
 
 | Item | Needed by | Required by |
 | --- | --- | --- |
-| Immich is reachable | Jobs, orientation, duplicates, people | Orientation, duplicates, people |
+| Immich is reachable | Jobs, analyze, orientation, duplicates, people | Analyze, orientation, duplicates, people |
 | Immich version in the tested range, or the override set | Orientation, people | Orientation, people |
-| API key present, with its permissions reported | Orientation, duplicates, people | Orientation, duplicates, people |
-| `user.read`, `asset.view` | Orientation, duplicates, people | Orientation, duplicates, people |
+| API key present, with its permissions reported | Analyze, orientation, duplicates, people | Analyze, orientation, duplicates, people |
+| `user.read`, `asset.view` | Analyze, orientation, duplicates, people | Analyze, orientation, duplicates, people |
 | `asset.download` (full resolution on zoom) | Duplicates, people | None |
 | `asset.read` (smart search) | Orientation | None |
 | `person.merge` | People | People |
@@ -5000,9 +5011,9 @@ The items are built from the `/api/status` reads plus the admin config.
 | `asset.edit.get`, `asset.edit.create`, `asset.edit.delete` | Orientation | Orientation |
 | `job.create` | Orientation | None |
 | `userPreference.read`, `userPreference.update` (People preferences) | None | None |
-| Database reachable and the schema check passing | Orientation, duplicates, people | Orientation, duplicates, people |
-| `smart_search` readable | Analyze, orientation, duplicates | Duplicates |
-| Machine learning, CLIP, and face recognition enabled | Analyze, orientation | None |
+| Database reachable and the schema check passing | Analyze, orientation, duplicates, people | Analyze, orientation, duplicates, people |
+| `smart_search` readable | Orientation, duplicates | Duplicates |
+| Machine learning, CLIP, and face recognition enabled | Orientation | None |
 
 The last row reads the admin config with the admin key, and is unknown without it.
 The photo permissions (`duplicate.read`, `duplicate.delete`, `asset.delete`, `albumAsset.create`, `tag.asset`, and `asset.share`) are `later` whether held or not.
@@ -5022,7 +5033,7 @@ The workbench, Groups, Orientation, and Duplicates pages show one line when an e
 Only two things raise it: a failed setup item required by that page's step, and then a busy queue.
 An unread item, a `later` item, a step not built yet, and outstanding work never raise it.
 No banner shows while the document has not loaded or its read failed.
-The banner reads `GET /api/pipeline?work=false`, which leaves out the orientation count, since counting it reads every queued photo.
+The banner reads `GET /api/pipeline?work=false`, which leaves out the orientation and analyze counts, since their cost grows with the queue and the library.
 
 <!-- Repo -->
 
@@ -5032,7 +5043,6 @@ The banner reads `GET /api/pipeline?work=false`, which leaves out the orientatio
 [issue-297]: https://github.com/ptr727/ImmichMerge/issues/297
 [issue-298]: https://github.com/ptr727/ImmichMerge/issues/298
 [issue-299]: https://github.com/ptr727/ImmichMerge/issues/299
-[issue-330]: https://github.com/ptr727/ImmichMerge/issues/330
 [issue-331]: https://github.com/ptr727/ImmichMerge/issues/331
 [issue-333]: https://github.com/ptr727/ImmichMerge/issues/333
 [issue-334]: https://github.com/ptr727/ImmichMerge/issues/334

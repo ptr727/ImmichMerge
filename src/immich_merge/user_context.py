@@ -11,6 +11,7 @@ import psycopg
 from fastapi import Depends, HTTPException, Request
 
 from immich_merge import face_settings
+from immich_merge.background_scan import RUNNING
 from immich_merge.clip_scan import (
     STOP_JOIN_SECONDS,
     ClipEnvironment,
@@ -41,7 +42,7 @@ from immich_merge.orientation import (
     detection_running,
 )
 from immich_merge.orientation_schedule import ScanSchedule
-from immich_merge.photo_analysis import AnalysisEnvironment, PhotoAnalysis
+from immich_merge.photo_analysis import AnalysisEnvironment, PhotoAnalysis, photos_to_analyze
 from immich_merge.replay import replay_plan
 from immich_merge.rotation_model import RotationModel
 from immich_merge.rotation_scan import RotationEnvironment, RotationJudge, RotationScan
@@ -250,6 +251,18 @@ class UserContext:
             return int(self._queue.page(None, "pending", "any", 0, 0)["total"])
         except ReadFailedError, psycopg.Error, sqlite3.Error:
             return None
+
+    def photos_to_analyze(self) -> int | None:
+        """The photos the analysis has left to do, None where they cannot be counted."""
+        if self._orientation_reads is None:
+            return None
+        try:
+            return photos_to_analyze(self.state.fixed(), self._orientation_reads)
+        except ReadFailedError, psycopg.Error, sqlite3.Error:
+            return None
+
+    def analysis_running(self) -> bool:
+        return str(self.analysis.document()["state"]) == RUNNING
 
     def _tool_settings(self) -> tuple[bool, int]:
         current = self._settings.get()

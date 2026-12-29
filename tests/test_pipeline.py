@@ -11,10 +11,10 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from stub_immich import KeyRecord, StepSource, StubAsset, StubImmich, queue_row
-from support import KEY, make_env
+from support import KEY, make_env, wait_for
 from synthetic_images import render_scene
 
-from immich_merge import pipeline
+from immich_merge import photo_analysis, pipeline
 from immich_merge.api import Dependencies, create_app
 from immich_merge.config import SettingsStore
 from immich_merge.face_store import AssignmentSnapshot, FaceSnapshot, FixtureSource, PersonRecord
@@ -109,7 +109,7 @@ def test_every_item_passes_on_a_complete_setup(tmp_path: Path) -> None:
     assert {step["id"]: step["state"] for step in document["steps"]} == {
         "setup": "ready",
         "jobs": "ready",
-        "analyze": "not_built",
+        "analyze": "ready",
         "orientation": "ready",
         "duplicates": "not_built",
         "people": "ready",
@@ -434,7 +434,7 @@ def test_the_route_answers_while_the_store_loads_and_never_starts_a_load(tmp_pat
 
 
 def test_each_item_names_the_steps_that_cannot_work_without_it(tmp_path: Path) -> None:
-    everywhere = ["orientation", "duplicates", "people"]
+    everywhere = ["analyze", "orientation", "duplicates", "people"]
     found = checks(read(make_client(tmp_path, make_stub())))
     assert {key: check["required_by"] for key, check in found.items()} == {
         "immich": everywhere,
@@ -492,11 +492,17 @@ def test_the_people_with_no_name_are_counted_without_the_hidden_ones(tmp_path: P
     assert steps(read(client))["people"]["work"] == "0 people with no name"
 
 
-def test_the_banner_read_leaves_the_orientation_count_out(tmp_path: Path) -> None:
-    client = make_client(tmp_path, make_stub(["all"]))
-    assert steps(read(client))["orientation"]["work"] == "0 queued photos to review"
+def test_the_banner_read_leaves_the_counts_of_the_library_out(tmp_path: Path) -> None:
+    stub = make_stub(["all"])
+    client = make_client(tmp_path, stub)
+    document = read(client)
+    assert steps(document)["orientation"]["work"] == "0 queued photos to review"
+    assert steps(document)["analyze"]["work"] == "0 photos to analyze"
+    stub.read_calls.clear()
     brief = client.get("/api/pipeline", params={"work": "false"}).json()
     assert steps(brief)["orientation"]["work"] is None
+    assert steps(brief)["analyze"]["work"] is None
+    assert stub.read_calls == []
 
 
 def test_a_key_without_person_merge_names_it_and_links_its_fix(tmp_path: Path) -> None:
@@ -621,3 +627,78 @@ def test_the_preferences_permissions_are_optional_and_named_while_missing(tmp_pa
     assert (item["state"], item["needed_by"], item["required_by"]) == ("fail", [], [])
     assert item["missing"] == ["userPreference.read", "userPreference.update"]
     assert steps(document)["setup"]["state"] == "ready"
+
+
+def analyze_step(client: TestClient) -> dict[str, Any]:
+    return steps(read(client))["analyze"]
+
+
+def run_analysis(client: TestClient) -> None:
+    assert client.post("/api/analysis", json={}).status_code == 202
+    wait_for(lambda: client.get("/api/analysis").json()["state"] == "finished", what="the analysis")
+
+
+def test_the_analyze_step_counts_what_a_run_has_left_to_do(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    stub = make_stub()
+    picture = render_scene(1, 96, 64)
+    first, broken, third = (f"00000000-0000-4000-8000-00000000000{n}" for n in (1, 2, 3))
+    stub.assets = {each: StubAsset(picture=picture) for each in (first, broken)}
+    stub.before = lambda request: httpx.Response(404) if f"{broken}/thumbnail" in request.url.path else None
+    client = make_client(tmp_path, stub)
+    step = analyze_step(client)
+    assert (step["state"], step["work"]) == ("ready", "2 photos to analyze")
+    assert step["link"] == {"label": "Open Duplicates", "href": "#/duplicates"}
+    run_analysis(client)
+    assert client.get("/api/analysis").json()["skipped"] == 1
+    assert analyze_step(client)["work"] == "0 photos to analyze"
+    stub.assets[first].updated_at = "2025-05-05 05:05:05+00"
+    assert analyze_step(client)["work"] == "1 photo to analyze"
+    stub.assets[third] = StubAsset(picture=picture)
+    assert analyze_step(client)["work"] == "2 photos to analyze"
+    monkeypatch.setattr(photo_analysis, "FEATURES_VERSION", photo_analysis.FEATURES_VERSION + 1)
+    assert analyze_step(client)["work"] == "3 photos to analyze"
+    stub.reads_fail = "the database is away"
+    assert analyze_step(client)["work"] is None
+
+
+def test_the_analyze_step_counts_nothing_where_the_database_cannot_be_read(tmp_path: Path) -> None:
+    database = DatabaseStatus(reachable=False, schema_ok=False, error="refused")
+    step = analyze_step(make_client(tmp_path, make_stub(), database))
+    assert (step["state"], step["work"]) == ("attention", None)
+
+
+@pytest.mark.parametrize(
+    ("lacked", "state", "detail"),
+    [
+        (set[str](), "busy", "The photo analysis is running."),
+        (
+            {"asset.view"},
+            "busy",
+            "The photo analysis is running. Setup items need attention: Permissions to read photos.",
+        ),
+    ],
+)
+def test_the_analyze_step_is_busy_while_a_run_goes_on(
+    tmp_path: Path, lacked: set[str], state: str, detail: str
+) -> None:
+    stub = make_stub([name for name in EVERY_PERMISSION if name not in lacked])
+    stub.queues = [queue_row("thumbnailGeneration", active=1)]
+    with make_client(tmp_path, stub) as client:
+        assert client.post("/api/analysis", json={}).status_code == 202
+        step = analyze_step(client)
+        assert (step["state"], step["detail"]) == (state, detail)
+        brief = client.get("/api/pipeline", params={"work": "false"}).json()
+        assert steps(brief)["analyze"]["state"] == "busy"
+        assert client.post("/api/analysis/stop", json={}).status_code == 200
+        wait_for(lambda: client.get("/api/analysis").json()["state"] == "stopped", what="the stop")
+        assert analyze_step(client)["detail"] != detail
+
+
+def test_the_analyze_step_needs_none_of_the_search_or_machine_learning_items(tmp_path: Path) -> None:
+    stub = make_stub()
+    stub.config["machineLearning"]["enabled"] = False
+    database = DatabaseStatus(reachable=True, schema_ok=True, smart_search="not_granted")
+    document = read(make_client(tmp_path, stub, database))
+    assert failing(document) == {"smart_search", "machine_learning"}
+    step = steps(document)["analyze"]
+    assert (step["state"], step["detail"]) == ("ready", "No setup item it needs has failed.")

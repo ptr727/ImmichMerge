@@ -241,6 +241,7 @@ docker compose -f docker-compose.yml -f immich-merge.yml up -d
 Open `http://127.0.0.1:8080`, or the address your reverse proxy gives it.
 The Pipeline page opens first.
 It checks the setup, shows Immich's job queues, and lists each step with its outstanding work.
+Its Analyze the library step says how many photos the photo analysis has left to do, and links to [the Duplicates page](#the-duplicates-page), which runs it.
 The workbench is at `#/workbench`.
 The Status page lists every setup item, with a fix where one is known.
 It shows whether the tool reached Immich and the database, which permissions the key carries and lacks, and whether merges are live.
@@ -634,6 +635,13 @@ A changed Same or Different is kept, but the export leaves it out, since you had
 
 Export downloads the answered pairs as JSON Lines, one line per pair with the two asset ids and the kind.
 Skipped and changed answers are not in it.
+
+The Photo analysis line at the top of the page looks once at every photo's preview and stores small measurements of it.
+Press Start photo analysis to run it in the background.
+It changes nothing in Immich, and a later run does only new or changed photos.
+Nothing uses the measurements yet, and finding duplicates will.
+It needs the database and the API key, and no admin key or machine-learning service.
+With an admin key that has `queue.read`, it waits while Immich works on thumbnails, metadata, smart search, face detection, or duplicate detection.
 
 ## The Decision Record
 

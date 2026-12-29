@@ -553,6 +553,8 @@ for (const size of sizes) {
       const document = { run: null as string | null, state: "idle", done: 0, total: 0, skipped: {}, error: null, same: 0, different: 0, skip: 0, revised: 0, exportable: 0, waiting: 0 };
       let held = { ...document };
       let waiting: typeof pairs = [];
+      let analysis = { run: null as string | null, state: "idle", done: 0, total: 0, unchanged: 0, skipped: 0, waiting_for: [] as string[], error: null };
+      await page.route("**/api/analysis", (route) => route.fulfill({ json: analysis }));
       await page.route("**/api/duplicates", (route) => route.fulfill({ json: held }));
       await page.route("**/api/duplicates/queue?**", (route) => route.fulfill({ json: { pairs: waiting } }));
       await page.route("**/api/duplicates/answers", (route) =>
@@ -567,6 +569,7 @@ for (const size of sizes) {
 
       held = { ...document, run: "shot", state: "finished", done: 2, total: 2, waiting: 2 };
       waiting = pairs;
+      analysis = { ...analysis, run: "shot", state: "running", waiting_for: ["thumbnailGeneration", "smartSearch"] };
       await page.reload();
       await expect(page.getByRole("button", { name: /^Same/ })).toHaveAttribute("aria-disabled", "false");
       await settle(page, problems);
@@ -584,6 +587,12 @@ for (const size of sizes) {
       await page.keyboard.press("?");
       await page.getByRole("dialog", { name: "Keyboard shortcuts" }).waitFor();
       await take("45-duplicates-shortcut-help");
+      analysis = { ...analysis, waiting_for: [], done: 1240, total: 9800, unchanged: 31200, skipped: 3 };
+      await page.reload();
+      await expect(page.getByTestId("analysis-done")).toHaveText("1240 of 9800");
+      await expect(page.getByRole("button", { name: /^Same/ })).toHaveAttribute("aria-disabled", "false");
+      await settle(page, problems);
+      await take("49-duplicates-analysis");
       expect(problems, "image problems during the run").toEqual([]);
     });
   }

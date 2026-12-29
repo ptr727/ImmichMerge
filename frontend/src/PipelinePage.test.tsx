@@ -27,7 +27,7 @@ const pipeline: Pipeline = {
   steps: [
     { id: "setup", title: "Check setup", state: "attention", detail: "1 item needs attention.", work: null, link: { label: "Open Status for all setup items", href: "#/status" } },
     { id: "jobs", title: "Wait for Immich's jobs", state: "busy", detail: "1 queue has work left.", work: null, link: null },
-    { id: "analyze", title: "Analyze the library", state: "not_built", detail: "Not built yet.", work: null, link: null },
+    { id: "analyze", title: "Analyze the library", state: "busy", detail: "The photo analysis is running.", work: "12 photos to analyze", link: { label: "Open Duplicates", href: "#/duplicates" } },
     { id: "orientation", title: "Fix orientation", state: "attention", detail: "Setup items need attention.", work: "3 queued photos to review", link: { label: "Open Orientation", href: "#/orientation" } },
     { id: "duplicates", title: "Merge duplicate photos", state: "not_built", detail: "Not built yet.", work: null, link: null },
     { id: "people", title: "Merge people", state: "unknown", detail: "Unread.", work: null, link: { label: "Open the workbench", href: "#/workbench" } },
@@ -102,7 +102,10 @@ describe("Pipeline page", () => {
     const step = (id: string) => within(document.querySelector<HTMLElement>(`[data-step="${id}"]`) as HTMLElement);
     expect(step("setup").getByText("Needs attention")).toBeTruthy();
     expect(step("jobs").getByText("Busy")).toBeTruthy();
-    expect(step("analyze").getByText("Not built yet")).toBeTruthy();
+    expect(step("analyze").getByText("Busy")).toBeTruthy();
+    expect(step("analyze").getByTestId("step-work").textContent).toBe("12 photos to analyze");
+    expect(step("analyze").getByRole("link", { name: "Open Duplicates" }).getAttribute("href")).toBe("#/duplicates");
+    expect(step("duplicates").getByText("Not built yet")).toBeTruthy();
     expect(step("people").getByText("Unknown")).toBeTruthy();
     expect(step("orientation").getByTestId("step-work").textContent).toBe("3 queued photos to review");
     expect(step("people").getByRole("link", { name: "Open the workbench" }).getAttribute("href")).toBe("#/workbench");

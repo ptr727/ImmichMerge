@@ -706,6 +706,17 @@ export interface ClipScanState {
   model_check: ClipModelCheck | null;
 }
 
+export interface PhotoAnalysisState {
+  run: string | null;
+  state: ClipState;
+  done: number;
+  total: number;
+  unchanged: number;
+  skipped: number;
+  waiting_for: string[];
+  error: string | null;
+}
+
 export interface RotationScanState {
   run: string | null;
   state: ClipState;
