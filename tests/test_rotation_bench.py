@@ -437,6 +437,22 @@ def test_predict_then_report_from_the_command_line(bench: ModuleType, tmp_path: 
     assert "onnxruntime, 1 threads, one run:" in timed.stdout
 
 
+def test_openvino_is_what_runs_a_model_when_no_runtime_is_named(bench: ModuleType, tmp_path: Path) -> None:
+    cache = tmp_path / "cache"
+    listed = store(bench, cache, [photo(bench, "t1", 90)], [scene(90)])
+    model = tmp_path / "model.onnx"
+    model.write_bytes(b"one")
+    table = tmp_path / "files.jsonl"
+    write_table(table, model)
+    env = fake_environment(tmp_path / "fake")
+    (tmp_path / "fake" / "openvino.py").write_text("raise ImportError\n", encoding="utf-8")
+    using = ["--photos", str(listed), "--cache-dir", str(cache), "--kind", "tinylens", "--model", str(model)]
+    for command in (["predict", "--run", "default"], ["time"]):
+        ended = run_script(*command, *using, "--files", str(table), env=env)
+        assert ended.returncode == 1
+        assert "--runtime openvino needs a package. Run it as `uv run --with openvino " in ended.stderr
+
+
 def test_clip_encodes_become_a_run(bench: ModuleType, tmp_path: Path) -> None:
     training = importlib.import_module("turn_classifier")
     photos = [*(photo(bench, f"u{i}") for i in range(5)), photo(bench, "t1", 90)]
