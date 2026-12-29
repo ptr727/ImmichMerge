@@ -4063,7 +4063,7 @@ It sampled 2,000 assets, held out 400, and skipped none.
 #### Shipped Classifiers
 
 **This plan was dropped on 2026-12-23**, and this part is kept as its record.
-The reason is in [DOMAIN.md](./DOMAIN.md#ready-made-rotation-models), and #227 holds the plan that replaced it.
+The reason is in [DOMAIN.md][domain-ready-made-models], and #227 holds the plan that replaced it.
 
 Training on each user's own library is slow, and it fails on a library that is small or mostly sideways (#227).
 A classifier fits one CLIP model, and nothing ties it to one library's photos.
@@ -4172,7 +4172,7 @@ The `rotation_model` module runs it, and the `rotation_scan` module is its one c
   The model gives one probability per degree the picture was turned, and each quarter turn takes the 90 degrees around it.
   The turn needed is the one that undoes it.
   The confidence is the probability of the turn minus that of upright, and a turn of 0 has none.
-- **A proposal** is a turn whose confidence is above 0.357, which was chosen on public photos ([DOMAIN.md](./DOMAIN.md#a-test-before-replacing-local-training)).
+- **A proposal** is a turn whose confidence is above 0.357, which was chosen on public photos ([DOMAIN.md][domain-replacement-test]).
 - **The detector's name** is what `detector()` returns: `rotation`, the model `rightwayup-fast-int8`, the revision, and the threshold.
 - **One caller at a time** uses the network, behind a lock.
   OpenCV runs on one thread in the app, which `duplicate_engines` sets for the process.
@@ -4727,7 +4727,8 @@ A failure of Immich with no HTTP status ends the run at once.
 The rows are stored in one transaction for each batch of 100, and what a batch holds is stored however the run ends.
 
 Before it reads the versions, and before each batch, the run looks at Immich's queue status.
-It waits while thumbnail generation, metadata extraction, smart search, face detection, or duplicate detection has work or is paused, and looks again every 30 s.
+It waits while thumbnail generation, metadata extraction, smart search, face detection, or duplicate detection has work, and looks again every 30 s.
+Work is active, waiting, or held by a pause, so a paused queue with no jobs does not hold the run.
 It does not wait where the admin key cannot read queues.
 
 A run is in the background, one at a time.
@@ -5039,6 +5040,8 @@ The banner reads `GET /api/pipeline?work=false`, which leaves out the orientatio
 
 <!-- Repo -->
 
+[domain-ready-made-models]: ./DOMAIN.md#ready-made-rotation-models
+[domain-replacement-test]: ./DOMAIN.md#a-test-before-replacing-local-training
 [issue-294]: https://github.com/ptr727/ImmichMerge/issues/294
 [issue-295]: https://github.com/ptr727/ImmichMerge/issues/295
 [issue-296]: https://github.com/ptr727/ImmichMerge/issues/296

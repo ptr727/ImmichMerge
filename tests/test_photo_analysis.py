@@ -4,7 +4,7 @@ import io
 import sqlite3
 import threading
 from collections.abc import Callable
-from contextlib import closing
+from contextlib import AbstractContextManager, closing
 from pathlib import Path
 from typing import Any, cast
 
@@ -24,9 +24,10 @@ from immich_merge.config import SettingsStore
 from immich_merge.duplicate_engines import correlation
 from immich_merge.immich_client import ImageBytes, ImmichClient, ImmichError
 from immich_merge.immich_schema import DatabaseStatus
-from immich_merge.orientation import SuspectError, gray_square
+from immich_merge.key_owner import KeyOwner
+from immich_merge.orientation import SuspectError, SuspectSession, gray_square
 from immich_merge.photo_analysis import AnalysisEnvironment, PhotoAnalysis, color_statistics, gray_signature
-from immich_merge.state import UserState, open_state
+from immich_merge.state import UNCLAIMED, UserState, open_state
 from immich_merge.user_context import UserContext
 
 OWNER_A = "a1111111-1111-4111-8111-111111111111"
@@ -350,6 +351,29 @@ def test_one_run_at_a_time_and_none_after_shutdown(library: Library) -> None:
     with pytest.raises(SuspectError) as after:
         library.analysis.start()
     assert after.value.status == 503
+
+
+def test_a_first_run_stores_its_rows_for_the_user_it_learns_on_the_way(tmp_path: Path) -> None:
+    library = Library(tmp_path, count=2)
+    owner = KeyOwner(tmp_path, KEY, lambda: OWNER_A)
+    library.user = UserState(tmp_path, owner.known)
+    reads = library.stub.suspect_reads()
+
+    class ResolvingReads:
+        """Reads that look the key's user up as they open, as the database reads do."""
+
+        def open(self) -> AbstractContextManager[SuspectSession]:
+            owner.resolve()
+            return reads.open()
+
+    environment = AnalysisEnvironment(ResolvingReads(), lambda: library.images, library.queue_status)
+    library.analysis = PhotoAnalysis(library.user, environment, "not configured")
+    assert library.user.owner_id == UNCLAIMED
+    assert counts(library.run()) == ("finished", 2, 2, 0, 0)
+    assert library.user.owner_id == OWNER_A
+    assert sorted(library.rows()) == library.ids
+    assert state.held_features(UserState(tmp_path, UNCLAIMED)) == {}
+    assert counts(library.run()) == ("finished", 0, 0, 2, 0)
 
 
 def test_two_users_rows_stay_apart(tmp_path: Path) -> None:
