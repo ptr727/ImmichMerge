@@ -1101,6 +1101,7 @@ class ProposalReader:
 
     A merge destroys this, so it is read before the first write to Immich.
     `photos` identifies the original file of each asset, and `model` names the face model, None where it is unknown.
+    `holdings` answers the ids of the holding persons on record.
     A read that fails raises, so that the decision is refused rather than recorded without its evidence.
     """
 
@@ -1108,6 +1109,7 @@ class ProposalReader:
     photos: Callable[[Sequence[str]], Mapping[str, state.Photo]]
     model: Callable[[], str | None]
     default_cap: Callable[[], float]
+    holdings: Callable[[], Collection[str]]
 
     def shown(self, k: int, faces: Mapping[str, OutlierFace]) -> dict[str, dict[str, Any]]:
         """What the outlier ranking showed of each face, by face id, as the record of a confirmation holds it."""
@@ -1142,7 +1144,7 @@ class ProposalReader:
         self, anchor_id: str, person_ids: Sequence[str], face_ids: Sequence[str], found_by: FoundBy | None
     ) -> dict[tuple[str, str], dict[str, Any]]:
         """The proposal of each person and face, by kind and id, without those the face store cannot compare."""
-        closest = self.workbench.closest_faces(anchor_id, person_ids, face_ids)
+        closest = self.workbench.closest_faces(anchor_id, person_ids, face_ids, self.holdings)
         if not closest:
             return {}
         assets = {

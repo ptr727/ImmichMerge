@@ -78,6 +78,7 @@ from immich_merge.state import (
     confirmed_faces,
     dismissed_for,
     holding_ids,
+    holding_sources,
     list_decisions,
     record_settings_change,
 )
@@ -963,7 +964,7 @@ def create_app(deps: Dependencies) -> FastAPI:
     def get_candidates(user: CurrentUser, anchor: str, cap: float | None = None) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         used = _cap(cap, MAX_DISTANCE_CAP, deps.settings.get().default_distance_cap)
         try:
-            searched = user.workbench.search(anchor, used)
+            searched = user.workbench.search(anchor, used, lambda: holding_sources(user.state))
         except UnknownIdError as error:
             raise _not_found(error) from error
         result = searched.result

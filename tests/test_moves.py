@@ -1336,6 +1336,61 @@ def test_a_holding_person_a_merge_undo_left_is_neither_found_nor_a_target(mover:
     assert "temporary" in response.json()["detail"]
 
 
+def candidates(mover: Mover, anchor: str) -> dict[str, Doc]:
+    """Every candidate of the anchor at the widest cap, by id."""
+    answer = mover.client.get("/api/candidates", params={"anchor": anchor, "cap": 1.0})
+    assert answer.status_code == 200, answer.text
+    return {each["id"]: each for each in answer.json()["candidates"]}
+
+
+def also_close(found: dict[str, Doc]) -> set[str]:
+    return {each["also_close_to"]["person_id"] for each in found.values() if each["also_close_to"] is not None}
+
+
+def recorded_other(mover: Mover, anchor: str, face: str) -> str:
+    """The other person that the record of dismissing the face for the anchor names."""
+    body = {"anchor_id": anchor, "kind": "face", "id": face}
+    assert mover.client.post("/api/dismissals", json=body).status_code == 200
+    assert mover.client.post("/api/dismissals/clear", json=body).status_code == 200
+    records = [each["detail"] for each in mover.decisions() if each["detail"].get("proposed")]
+    proposed = [each["proposed"] for each in records if each["candidate_id"] == face]
+    return proposed[-1]["other"]["person_id"]
+
+
+def test_a_leftover_holding_person_is_a_candidate_only_of_people_its_faces_did_not_leave(mover: Mover) -> None:
+    source, other = mover.people_of_size(2, 4)[:2]
+    holding = left_holding(mover, source, mover.faces[source][:2])["target_id"]
+    of_source, of_other = candidates(mover, source), candidates(mover, other)
+    assert holding not in of_source
+    assert holding in of_other
+    assert holding not in also_close(of_source) | also_close(of_other)
+    beside = mover.faces[source][2]
+    assert recorded_other(mover, other, beside) != holding
+
+    mover.library.people[holding].name = "A Real Person"
+    of_source, of_other = candidates(mover, source), candidates(mover, other)
+    assert holding in of_source
+    assert holding in also_close(of_other)
+    assert recorded_other(mover, other, beside) == holding
+
+
+def test_a_holding_person_a_merge_undo_left_is_no_candidate_of_the_merged_person(mover: Mover) -> None:
+    merge = mover.run([], mover.loose[:2])
+    mover.stub.person_fail_methods = {"DELETE"}
+    holding = mover.undo(merge)["holding"]["id"]
+    mover.stub.person_fail_methods = set()
+    other = next(person for person in mover.people_of_size(2) if person != mover.anchor)
+    assert holding not in candidates(mover, mover.anchor)
+    assert holding in candidates(mover, other)
+
+
+def test_a_person_that_only_has_the_holding_name_is_still_a_candidate(mover: Mover) -> None:
+    source, named = mover.people_of_size(2, 4)[:2]
+    mover.unassign(source, mover.faces[source][:1])
+    mover.library.people[named].name = HOLDING_NAME
+    assert named in candidates(mover, source)
+
+
 def test_a_person_that_only_has_the_holding_name_is_still_offered(mover: Mover) -> None:
     source, named = mover.people_of_size(2, 4)[:2]
     mover.library.people[named].name = HOLDING_NAME
