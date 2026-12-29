@@ -23,7 +23,7 @@ function serve(pairs: number, patch: Partial<DuplicatesDocument> = {}): Server {
   const queue = Array.from({ length: pairs }, (_, index) => pair(index + 1));
   const server: Server = {
     queue,
-    doc: { run: "r1", state: "finished", done: pairs, total: pairs, skipped: {}, error: null, same: 0, different: 0, skip: 0, revised: 0, exportable: 0, waiting: pairs, ...patch },
+    doc: { run: "r1", state: "finished", done: pairs, total: pairs, queued: pairs, skipped: {}, error: null, same: 0, different: 0, skip: 0, revised: 0, exportable: 0, waiting: pairs, ...patch },
     posts: [],
     refusal: null,
     unknown: new Set(),
@@ -356,6 +356,7 @@ describe("Duplicates page", () => {
   it.each([
     { done: 0, total: 0, skipped: {} as Record<string, number> },
     { done: 2, total: 2, skipped: { "undecodable preview": 2 } as Record<string, number> },
+    { done: 5, total: 5, skipped: {} as Record<string, number> },
   ])("says a search that ended with nothing new found no new pair: $done of $total", async (ended) => {
     serve(0, { ...ended, same: 1 });
     render(<DuplicatesPage externalUrl={null} />);

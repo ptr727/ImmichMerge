@@ -53,7 +53,7 @@ test("finds pairs, takes answers by key, goes back, and exports them", async ({ 
   await expect(page.getByRole("button", { name: "Export" })).toBeDisabled();
 
   await page.getByRole("button", { name: "Find pairs", exact: true }).click();
-  await expect(page.getByTestId("duplicates-state")).toHaveText("Finished, 4 of 4 pairs compared", { timeout: 60_000 });
+  await expect(page.getByTestId("duplicates-state")).toHaveText("Finished, 4 pairs compared, 4 queued", { timeout: 60_000 });
   await expect(page.getByTestId("count-waiting")).toHaveText("4");
 
   const first = await ready(page);

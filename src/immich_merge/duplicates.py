@@ -12,9 +12,11 @@ import itertools
 import json
 import threading
 import uuid
+from collections import Counter
 from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any
 
 import cv2
@@ -59,9 +61,15 @@ ANSWERS = (ANSWER_SAME, ANSWER_DIFFERENT, ANSWER_SKIP)
 FROM_IMMICH = "immich"
 FROM_CLIP = "clip"
 
-RUN_PAIRS = 600
-"""How many new pairs one search judges at most."""
-GROUP_PAIRS = RUN_PAIRS // 2
+COMPARE_PAIRS = 2000
+"""How many new pairs one search compares at most."""
+RUN_PAIRS = 300
+"""How many of the compared pairs one search queues at most."""
+GROUP_PAIRS = COMPARE_PAIRS // 2
+LIKELY_IDENTICAL_COSINE = 0.999
+"""At or above it, a group pair of equal recorded sizes is likely an identical one."""
+LIKELY_IDENTICAL_PAIRS = 30
+"""How many likely identical group pairs one search compares."""
 GROUP_PAIR_CAP = 6
 """The pairs one Immich duplicate group can give a search, so a large group cannot fill it."""
 GROUP_BATCH = 200
@@ -71,6 +79,16 @@ STREAM_CHUNK = 1000
 """A chunk's similarities to every query are held at once, so it is what bounds the memory of the search."""
 CLIP_BANDS = (0.85, 0.90, 0.93, 0.96)
 """The lower edge of each band of CLIP cosine. A neighbor under the first is not a candidate."""
+LOWER_BAND_PAIRS = 50
+"""How many pairs each band under the top one gives a search, the top band taking the rest."""
+CAPPED_IDENTICAL = "identical"
+CAPPED_DIFFERENT = "different"
+CAPPED_UNALIGNED = "unaligned"
+QUEUE_CAPS: Mapping[str, int] = MappingProxyType({CAPPED_IDENTICAL: 30, CAPPED_DIFFERENT: 70, CAPPED_UNALIGNED: 30})
+"""How many pairs of each kind that every engine agrees on one search queues. `capped_kind` names the kind.
+
+They add up to less than `RUN_PAIRS`, so these kinds cannot fill the queue alone.
+"""
 STRATUM_SEED = -1
 ROUND_SEED = -2
 """The queue's own shuffles. A search's seed is never negative, so neither repeats the order that chose its pairs."""
@@ -173,17 +191,41 @@ def spread(available: Sequence[int], total: int) -> list[int]:
     return taken
 
 
+def band_counts(available: Sequence[int], total: int) -> list[int]:
+    """How many of `total` to take from each band, the lowest first.
+
+    Each band under the top one gives up to `LOWER_BAND_PAIRS`, and the top one the rest.
+    Where the top band runs short, its unused room goes to the others.
+    """
+    *lower, top = available
+    first = spread([min(count, LOWER_BAND_PAIRS) for count in lower], total)
+    taken_top = min(top, total - sum(first))
+    left = [count - taken for count, taken in zip(lower, first, strict=True)]
+    extra = spread(left, total - sum(first) - taken_top)
+    return [*(taken + more for taken, more in zip(first, extra, strict=True)), taken_top]
+
+
 def band_pairs(scored: Mapping[PairKey, float], total: int, seed: int) -> list[PairKey]:
-    """Up to `total` of the scored pairs, spread over the CLIP bands."""
+    """Up to `total` of the scored pairs, shared over the CLIP bands by `band_counts` and shuffled across them.
+
+    The shuffle takes another hash than the choice does, which would put a band that gave few of many first.
+    """
     bands: list[list[PairKey]] = [[] for _ in CLIP_BANDS]
     for key, score in scored.items():
         bands[max(band for band, edge in enumerate(CLIP_BANDS) if score >= edge)].append(key)
-    taken = spread([len(band) for band in bands], total)
-    return [
+    taken = band_counts([len(band) for band in bands], total)
+    chosen = [
         key
         for band, count in zip(bands, taken, strict=True)
         for key in sorted(band, key=lambda key: hash_order(*key, seed=seed))[:count]
     ]
+    return sorted(chosen, key=lambda key: hash_order("mix", *key, seed=seed))
+
+
+def alternated(first: Sequence[Candidate], second: Sequence[Candidate]) -> list[Candidate]:
+    """One of each in turn, then the rest of the longer, so a search that ends early has compared both sources."""
+    turns = itertools.zip_longest(first, second)
+    return [candidate for candidate in itertools.chain.from_iterable(turns) if candidate is not None]
 
 
 def engine_key(engines: Mapping[str, PairEngine]) -> str:
@@ -206,11 +248,28 @@ def judge(engines: Mapping[str, PairEngine], first: Image.Image, second: Image.I
     return found
 
 
+def _measured_category(
+    answer: str, verdicts: Mapping[str, Any], first_size: tuple[int, int], second_size: tuple[int, int]
+) -> str:
+    measured = verdicts.get(CATEGORY_ENGINE)
+    return pair_category(answer, None if measured is None else measured["measures"], first_size, second_size)
+
+
+def capped_kind(verdicts: Mapping[str, Any], first_size: tuple[int, int], second_size: tuple[int, int]) -> str | None:
+    """Which of `QUEUE_CAPS` a compared pair counts against, or None where it is queued whatever the counts are."""
+    outcomes = {verdict["outcome"] for verdict in verdicts.values()}
+    if outcomes != {SAME} and outcomes != {DIFFERENT}:
+        return None
+    measured = _measured_category(ANSWER_SAME, verdicts, first_size, second_size)
+    if outcomes == {SAME}:
+        return CAPPED_IDENTICAL if measured == "identical" else None
+    return CAPPED_UNALIGNED if measured == "unaligned" else CAPPED_DIFFERENT
+
+
 def _category(answer: str, pair: DuplicatePair) -> str | None:
     if answer == ANSWER_SKIP:
         return None
-    measured = json.loads(pair.verdicts_json).get(CATEGORY_ENGINE)
-    return pair_category(answer, None if measured is None else measured["measures"], pair.first_size, pair.second_size)
+    return _measured_category(answer, json.loads(pair.verdicts_json), pair.first_size, pair.second_size)
 
 
 def _exported(held: DuplicateAnswer) -> bool:
@@ -266,6 +325,7 @@ class _Progress:
     state: str = IDLE
     done: int = 0
     total: int = 0
+    queued: int = 0
     skipped: dict[str, int] = field(default_factory=dict[str, int])
     error: str | None = None
 
@@ -299,8 +359,11 @@ class Duplicates:
         self._closed = False
 
     def document(self) -> dict[str, Any]:
-        """`{run, state, done, total, skipped, error, same, different, skip, revised, exportable, waiting}`.
+        """`{run, state, done, total, queued, skipped, error, same, different, skip, revised, exportable, waiting}`.
 
+        `done` and `total` count comparisons, `total` being the pairs the search chose to compare.
+        `queued` counts the pairs it added to the queue.
+        A search also ends once it has queued `RUN_PAIRS`, so a finished one can have `done` under `total`.
         `exportable` counts the answers the export would hold, which the other counts cannot give.
         """
         with self._guard:
@@ -310,6 +373,7 @@ class Duplicates:
                 "state": progress.state,
                 "done": progress.done,
                 "total": progress.total,
+                "queued": progress.queued,
                 "skipped": dict(progress.skipped),
                 "error": progress.error,
             }
@@ -459,35 +523,57 @@ class Duplicates:
         state.drop_stale_duplicate_pairs(user, key)
         known = state.known_duplicate_pairs(user)
         seed = state.take_duplicate_seed(user)
-        candidates = self._group_candidates(environment, known, seed, checkpoint)
-        known |= {candidate.key for candidate in candidates}
-        candidates += self._clip_candidates(environment, known, seed, RUN_PAIRS - len(candidates), checkpoint)
+        group, left_out = self._group_candidates(environment, known, seed, checkpoint)
+        known |= left_out | {candidate.key for candidate in group}
+        clip = self._clip_candidates(environment, known, seed, COMPARE_PAIRS - len(group), checkpoint)
+        candidates = alternated(group, clip)
         with self._guard:
             self._progress.total = len(candidates)
+        kept: Counter[str] = Counter()
+        queued = 0
         with closing(environment.client()) as client, closing(self._judged(client, candidates, checkpoint)) as judged:
             for candidate, verdicts in judged:
-                state.store_duplicate_pair(
-                    user,
-                    DuplicatePair(
-                        *candidate.key,
-                        candidate.source,
-                        candidate.clip_score,
-                        candidate.first_size,
-                        candidate.second_size,
-                        json.dumps(verdicts),
-                        key,
-                    ),
-                )
+                stored = False
+                if verdicts is not None:
+                    kind = capped_kind(verdicts, candidate.first_size, candidate.second_size)
+                    if kind is None or kept[kind] < QUEUE_CAPS[kind]:
+                        state.store_duplicate_pair(
+                            user,
+                            DuplicatePair(
+                                *candidate.key,
+                                candidate.source,
+                                candidate.clip_score,
+                                candidate.first_size,
+                                candidate.second_size,
+                                json.dumps(verdicts),
+                                key,
+                            ),
+                        )
+                        if kind is not None:
+                            kept[kind] += 1
+                        stored = True
+                queued += stored
+                with self._guard:
+                    self._progress.done += 1
+                    self._progress.queued = queued
+                if queued >= RUN_PAIRS:
+                    break
 
     def _group_candidates(
         self, environment: DuplicateEnvironment, known: Collection[PairKey], seed: int, checkpoint: Checkpoint
-    ) -> list[Candidate]:
-        """Up to `GROUP_PAIRS` pairs from Immich's duplicate groups whose two assets have a stored embedding."""
+    ) -> tuple[list[Candidate], set[PairKey]]:
+        """Up to `GROUP_PAIRS` pairs from Immich's duplicate groups whose two assets have a stored embedding.
+
+        At most `LIKELY_IDENTICAL_PAIRS` of them are likely identical ones.
+        Also answers the likely identical pairs passed over, which this search takes from no other source.
+        """
         checkpoint()
         with environment.suspects.open() as session:
             images = session.duplicate_images()
         sizes = {image.asset_id: (image.width, image.height) for image in images}
         found: list[Candidate] = []
+        left_out: set[PairKey] = set()
+        likely_identical = 0
         for batch in itertools.batched(group_pairs(images, known, seed), GROUP_BATCH, strict=False):
             checkpoint()
             chunk = environment.reads.read(list(dict.fromkeys(itertools.chain.from_iterable(batch))))
@@ -497,10 +583,15 @@ class Duplicates:
             for one, other in batch:
                 if one in units and other in units:
                     score = min(float(units[one] @ units[other]), 1.0)
+                    if score >= LIKELY_IDENTICAL_COSINE and sizes[one] == sizes[other]:
+                        if likely_identical >= LIKELY_IDENTICAL_PAIRS:
+                            left_out.add((one, other))
+                            continue
+                        likely_identical += 1
                     found.append(Candidate((one, other), FROM_IMMICH, score, sizes[one], sizes[other]))
                     if len(found) >= GROUP_PAIRS:
-                        return found
-        return found
+                        return found, left_out
+        return found, left_out
 
     def _clip_candidates(
         self,
@@ -536,8 +627,8 @@ class Duplicates:
 
     def _judged(
         self, client: ImageClient, candidates: Sequence[Candidate], checkpoint: Checkpoint
-    ) -> Generator[tuple[Candidate, dict[str, dict[str, Any]]]]:
-        """Each candidate every engine could judge, with its verdicts. A pair that fails is counted by reason."""
+    ) -> Generator[tuple[Candidate, dict[str, dict[str, Any]] | None]]:
+        """Each candidate with its verdicts, or with None where it failed, which is counted by reason."""
 
         def fetch(asset_id: str) -> Image.Image:
             checkpoint()
@@ -566,6 +657,4 @@ class Duplicates:
                     raise _EndedError(f"{SKIP_RUN_LIMIT} pairs in a row failed, so the search ends")
             else:
                 in_a_row = 0
-                yield candidate, verdicts
-            with self._guard:
-                self._progress.done += 1
+            yield candidate, verdicts
