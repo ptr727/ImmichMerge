@@ -2949,16 +2949,17 @@ describe("what a read or a late reply may change", () => {
     const server = await grid([suspect(1), suspect(2)]);
     status(/^All/);
     await waitFor(() => expect(card(2)).toBeTruthy());
-    server.refuse = true;
-    server.queue = [suspect(1, { status: "fixed" }), suspect(2)];
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url.endsWith("/dismiss") ? Promise.reject(new Error("Lost")) : real(url, init)));
     press(1, "d");
-    await waitFor(() => expect(failureText()).toBe("Photo 000001: Not changed: it shows fixed now."));
+    await waitFor(() => expect(failures()).toHaveLength(1));
+    server.queue = [suspect(1, { status: "fixed" }), suspect(2)];
+    refreshNow();
     await waitFor(() => expect(card(1).dataset.status).toBe("fixed"));
     status(name);
     refreshNow();
     await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
-    expect(failures()).toHaveLength(1);
-    expect(failureText()).toBe("Photo 000001: Not changed: it shows fixed now.");
+    expect(failureText()).toBe("Photo 000001: Dismiss failed: Lost. It shows fixed now.");
   });
 
   it("adds what a failed photo shows now to its message", async () => {
@@ -2971,7 +2972,9 @@ describe("what a read or a late reply may change", () => {
     await waitFor(() => expect(failures()).toHaveLength(1));
     server.queue = [suspect(1, { status: "partner fixed" }), suspect(2)];
     refreshNow();
-    await waitFor(() => expect(failureText()).toBe("Photo 000001: Dismiss failed: Lost. It shows partner fixed now."));
+    await waitFor(() => expect(card(1).dataset.status).toBe("partner fixed"));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(failureText()).toBe("Photo 000001: Dismiss failed: Lost. It shows partner fixed now.");
   });
 
   it("keeps a failed answer in place while it is tried again, and says so without a second alert", async () => {
@@ -3083,8 +3086,10 @@ describe("what a read or a late reply may change", () => {
     await waitFor(() => expect(screen.getByTestId("turn-dropped")).toBeTruthy());
     server.turns.held = held;
     refreshNow();
-    await waitFor(() => expect(screen.queryByTestId("turn-dropped")).toBeNull());
-    expect(screen.getByTestId("accepted-count").textContent).toBe("1 turn accepted");
+    await waitFor(() => expect(screen.getByTestId("accepted-count").textContent).toBe("1 turn accepted"));
+    // The message is held back while the listing is read, so it is looked for once that read has landed.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(screen.queryByTestId("turn-dropped")).toBeNull();
   });
 
   it("holds back the dropped message of a photo the run that is going applies", async () => {
@@ -3204,7 +3209,9 @@ describe("what a read or a late reply may change", () => {
     server.queue = [...server.queue, suspect(3, { source: "clip" })];
     refreshNow();
     await waitFor(() => expect(card(3)).toBeTruthy());
-    drop = [id(1), id(3)];
+    // A card the user has picked is left alone, so the second failure is the new photo's only.
+    press(1, "1");
+    drop = [id(3)];
     await bulk();
     await waitFor(() => expect(failureText()).toContain("turn of Photo 000001, Photo 000003,"));
     for (const n of [1, 3]) {
@@ -3213,6 +3220,25 @@ describe("what a read or a late reply may change", () => {
     }
     await waitFor(() => expect(failures()).toHaveLength(0));
     expect(server.turns.held).toHaveLength(3);
+  });
+
+  it("keeps Next on after a saved retry of the last photo seen, while an earlier one waits", async () => {
+    const server = await single(many(2));
+    key("ArrowRight");
+    await waitFor(() => expect(shown()).toBe(id(2)));
+    server.refuse = true;
+    key("d");
+    await waitFor(() => expect(screen.getByTestId("unsaved")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Show that photo" }));
+    server.refuse = false;
+    await waitFor(() => {
+      key("d");
+      expect(screen.getByTestId("saved-status")).toBeTruthy();
+    });
+    await count("1 suspect");
+    expect(shown()).toBe(id(2));
+    key("ArrowRight");
+    await waitFor(() => expect(shown()).toBe(id(1)));
   });
 
   it("takes back no answer on D pressed twice where the view stays on the photo", async () => {

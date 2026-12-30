@@ -386,7 +386,7 @@ The workbench flag runs only when you use it.
 
 The tab reads from top to bottom: **Find photos**, the review row, the photos, and the apply bar.
 **Find photos** holds every way of finding photos, one row each.
-It opens by itself while no photo waits for an answer, until you press it.
+When you arrive on the tab, it is open if no photo waits for an answer, and after that only your press changes it.
 Closed, it still shows what runs, with its progress, and any scan that failed.
 The review row chooses what is shown, and **Filters** holds the source, the faces, and the detectors.
 In the grid, **S**, **M**, and **L** set the card size, and the browser keeps the choice.
@@ -496,13 +496,15 @@ An answer waits for the photo to load, and one that fails to load is passed with
 - Z zooms, and so does the wheel. A drag or the arrow keys then move all the turns together.
 - Left or B goes to the photo before, and Right goes on and records nothing.
 
-A photo you dismissed is still reached with Previous, and Enter restores it.
+A photo you dismissed is still reached with Previous, and Enter or the **Restore** button restores it.
+D and X restore nothing here, and Enter pressed twice on the same photo takes no answer back.
+With the focus in **Find photos** or in a menu, no key answers the photo.
 Where an answer cannot be saved, the view stays on its photo and names the failed one, with **Show that photo**.
 The failed photo is also the first one offered after your next answer.
 A later try that saves it stays on screen instead of going on, and Right then goes to the first photo still unanswered.
-Where the photo was dismissed already with another answer, the page says which, and Enter or D restores it first.
+Where the photo was dismissed already with another answer, the page says which, and the **Restore** button restores it first.
 When an apply or undo run changes the photo on screen, it stays there with its answers off until you press Right or Left.
-A photo you saw is offered again when its accepted turn is dropped.
+A photo you saw is offered again when its accepted turn is dropped and it still waits for an answer.
 Cards cannot be selected in this layout, and **Apply N accepted** stands in the answer bar.
 
 ### Turning Photos

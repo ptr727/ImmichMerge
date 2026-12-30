@@ -108,6 +108,8 @@ export interface Unsaved {
   from: SuspectStatus | null;
   asked: Asked;
   retrying?: boolean;
+  // The status a listing last showed the photo with, which the message keeps saying under a filter that leaves it out.
+  shows?: SuspectStatus;
   // The photos a bulk accept could not store, on its own message alone.
   ids?: readonly string[];
 }
@@ -980,6 +982,18 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     [setUnsaved, setWalk],
   );
 
+  // A read that lands after a failure says what its photo shows now, and takes no message away.
+  useEffect(() => {
+    const listedNow = [...pages.values()].flat();
+    setUnsaved((previous) => {
+      const moved = listedNow.filter((item) => previous.has(item.asset_id) && previous.get(item.asset_id)!.shows !== item.status);
+      if (moved.length === 0) return previous;
+      const next = new Map(previous);
+      for (const item of moved) next.set(item.asset_id, { ...next.get(item.asset_id)!, shows: item.status });
+      return next;
+    });
+  }, [pages, setUnsaved]);
+
   // A card whose dismiss, restore, or unpair is still settling takes no turn, accept, or dismiss key, and the note says why.
   const refusedWhileBusy = useCallback((suspect: Suspect) => {
     if (!busyRef.current.has(suspect.asset_id)) return false;
@@ -1452,7 +1466,6 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     return found.edits_fingerprint !== fingerprint ? "the photo's edits changed" : "the turn was taken back in another browser";
   };
   // The one-at-a-time view alerts a failed answer on its own photo, and this list takes it over once that is left.
-  const listedStatus = new Map(listed.map((item) => [item.asset_id, item.status]));
   const shownDrops = [...dropped].filter(([id]) => running?.has(id) !== true && readVersion === version);
   const droppedIds = shownDrops.map(([id]) => id);
   const droppedText =
@@ -1469,7 +1482,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         text:
           failure.ids !== undefined
             ? `The bulk accept did not store the turn of ${namesOf(failure.ids)}, since each changed while it was sent.`
-            : `${photoLabel({ asset_id: id })}: ${failureNow(failure, listedStatus.get(id))}`,
+            : `${photoLabel({ asset_id: id })}: ${failureNow(failure, failure.shows)}`,
         name: id === BULK ? "the bulk accept" : photoLabel({ asset_id: id }),
         close: () => {
           closeUnsaved(id);

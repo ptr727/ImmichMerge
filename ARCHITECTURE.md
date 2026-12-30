@@ -4302,8 +4302,9 @@ Bulk accept does not take its turns.
 
 The tab is `#/orientation`, a top-level page beside the workbench.
 From top to bottom it holds the **Find photos** panel, the review row, the photos, and the apply bar.
-The panel opens by itself while no pending suspect waits under any filter, and a press on it holds for the visit.
-A press inside it holds it open.
+The panel chooses open or closed once, on arrival at the tab, when the first counts are read.
+It opens while no pending suspect waits under any filter, and after that only a press on **Find photos** changes it.
+So no read moves the cards under the pointer.
 The address `#/orientation?find` opens it, and the Pipeline page links there while no source has queued a photo.
 The review row holds the view, the layout, the status, **Filters**, the card size in the grid, the count, and Refresh.
 **Filters** is a dialog with the source, the face count, the `compared` filter, and "Select visible".
@@ -4313,15 +4314,28 @@ Turning `compared` on sets the status to pending, and choosing another status tu
 Under it the pending progress counts an accepted turn only where the card is listed, or was seen while pages are unread.
 So until every page is read, the count left may be too high, and is never too low.
 The grid's card size is small, medium, or large, kept in local storage, and a change keeps the focused card in view.
-The apply bar lies over the bottom of the grid, whose end is padded by its height, so no card moves.
+The apply bar lies over the bottom of the grid, whose end is padded by the tallest the bar and its messages have stood.
+So no card moves, and the last card's buttons can be scrolled clear of them.
 It shows once a card is selected or a turn is accepted.
 In the one-at-a-time view the accepted turns stand in the answer bar, whose room is kept while there are none.
 The question "Which way up should the photo be?" ends the panel's closed line, with a **Keys** button for the help.
-The help holds the rules, and the scans on that line are cut to make room, a failure last.
-The grid's note lies over the bottom of the grid, clear to clicks, so it moves no card.
-An answer that was not stored is listed as a message until it is saved or closed.
-An accepted turn that a read drops, or that a bulk accept could not store, is listed until closed or accepted again.
-The one-at-a-time view offers a dropped photo it has seen again.
+The help holds the rules.
+A failed scan stands first on that line, and the running scans and the notes are cut to make room for it.
+The grid's note is a small box in its bottom corner, which takes its own presses, so none reaches a card under it.
+It has a Close button, and goes by itself after six seconds, but not while the pointer or the focus is on it.
+No error is told there alone.
+An answer that was not stored is listed as a message until that photo's answer is saved, or the user closes it.
+A read that lists the photo with another status adds that status to the message.
+A retry leaves the message where it is, and it says that it is trying again.
+A restore or an unpair that succeeds ends only its own failure.
+The photos a bulk accept could not store share one message, which names them until each is saved or it is closed.
+Dropped turns share one message, with their count and the first names.
+It goes when closed, or once a read brings the turns back.
+The one-at-a-time view offers a dropped photo again only while a read lists it as pending.
+Where no loaded page holds it and part of the list is unread, the view reads the pending queue to tell.
+A whole listing without it settles it.
+When the bar or a message goes, the focus goes to the focused card where it is in sight, and otherwise to the grid.
+Neither scrolls.
 It shows the suspects as a virtualized grid, filtered by source, face count, and status.
 Each card shows the asset's edited preview in the four quarter turns, drawn client-side with CSS transforms of one image, with the proposed turn marked.
 Where a card has a proposed turn and a current opinion (Opinions above) names another turn, that turn is marked too.
@@ -4341,7 +4355,8 @@ D is a shortcut for keeping the photo as is, which dismisses the suspect whateve
 Both say that the photo is already the right way up, and the dismissal is recorded as `upright`.
 **Can't tell**, or X, dismisses a photo with no clear way up, and is recorded as `unclear`.
 A queued card drops that button to make room for Apply, and X still works there.
-On a dismissed suspect D or X restores it, as X does in the workbench.
+In the grid, D or X on a dismissed suspect restores it, as X does in the workbench.
+One at a time, D and X restore nothing, and say that the photo is already answered.
 A dismissed card offers Restore in place of Accept, and Enter restores it too.
 A status line beside Accept says what it will do for the current pick, and the button's label follows the pick.
 A queued card reads, for example, "Turn 180° queued".
@@ -4355,6 +4370,7 @@ A reload of the page drops it.
 An accepted turn is stored in `state.db`, so it survives a reload, and every browser sees it (Accepted Turns below).
 Each holds the asset, the turn, and the edit fingerprint its card showed.
 Enter on an accepted card un-accepts it.
+One at a time, Enter pressed again before another photo shows takes nothing back, and says so.
 Picking another angle, the current picture included, drops the card's acceptance, so an accepted turn is always the one its card shows.
 Dismissing a card drops its pick and its accepted turn.
 So does a fresh read of the queue that shows the suspect no longer pending, or with another edit fingerprint.
@@ -4387,6 +4403,8 @@ The photo on screen changes only at the user's press, and an answer means what t
 A live apply or undo that changes the photo on screen leaves it there, in its new state, taking no answer.
 It leaves the view at the next press of Next or Previous.
 A pointer's press on the page's controls above the view hands the focus back to it, unless the control opens a dialog.
+The rows of **Find photos** are the exception, and keep the focus.
+While the focus is outside the view and its answer bar, or a control there has gone, no key answers the photo.
 A dialog that closes hands the focus to the view rather than back to its button.
 An accept that queues a turn, a dismiss, and Can't tell go on without waiting for the read.
 Under the pending filter they go to the next photo with no answer, and under another to the next listed one.
@@ -4397,10 +4415,10 @@ A dismissal refused because the photo is dismissed already counts as stored only
 Otherwise the page says which answer is stored, and that the photo is restored first.
 A photo answered again after a failure stays on screen, since it may hold another answer.
 Once the answer is saved the facts row says so, and only the user's press leaves the photo.
-D, X, and Enter would restore it by then, so for a moment after the reply each is refused with the reason.
+Enter would restore it by then, so for a moment after the reply each answer key is refused with the reason.
 With one turn alone on screen, D is taken only while it shows the unturned picture.
 One turn alone shows the answer given on an answered photo, and the pick or the proposal otherwise.
-A save's error goes when a newer save starts, or a read shows the turn stored.
+A save's error goes once a later save of that card lands, or a read shows the turn stored.
 A page read that failed is tried again only at the user's press.
 No pick or answer is taken until the photo has loaded, since the answers serve as ground truth.
 A restore judges nothing, so it does not wait.
@@ -4426,7 +4444,8 @@ The selection is held in the browser with the picks, so a reload drops it.
 A dismiss or a restore drops the card from it.
 A fresh read that drops a card's pick drops its selection too.
 A live apply drops the cards it spent from it.
-The bar counts selected cards the filter hides apart from the shown ones, once the filtered listing is fully read.
+The bar always counts apart the selected cards that the loaded list does not hold.
+Once the whole listing is read, it says that the filter hides them.
 
 **Bulk accept** accepts the CLIP scan's proposed turns at or above a confidence the user sets, since a detector can propose thousands.
 Its control reads "Accept all proposed turns at or above...", sits in the review area.
