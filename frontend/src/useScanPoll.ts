@@ -41,6 +41,8 @@ export interface ScanPollOptions<T> {
   observed?: (data: T) => void;
   // A row's one button must never stick, so each request is bounded and a 409 is noted, which Groups turns off.
   rowActions?: boolean;
+  // Reads at the running pace while idle too, where something else may start a run.
+  eager?: boolean;
 }
 
 interface Action<T> {
@@ -95,7 +97,7 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
     observed?.(next);
   }, []);
 
-  const delay = useCallback(() => (runningSeen.current ? SCAN_POLL_MS : SCAN_IDLE_POLL_MS), []);
+  const delay = useCallback(() => (runningSeen.current || latest.current.eager === true ? SCAN_POLL_MS : SCAN_IDLE_POLL_MS), []);
 
   const read = useCallback((_key: string, signal: AbortSignal) => {
     const { read, rowActions } = latest.current;
@@ -110,7 +112,8 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
     [observe, delay],
   );
 
-  const error = usePollLoop(pending > 0 ? null : `scan-${round}`, { read, onAnswer, onMissing: null, firstMs: 0, retryMs: delay });
+  // The pace is part of the key, so a change of it reads at once instead of after the wait already set.
+  const error = usePollLoop(pending > 0 ? null : `scan-${round}-${options.eager === true}`, { read, onAnswer, onMissing: null, firstMs: 0, retryMs: delay });
 
   const act = useCallback(
     (call: Call<T>, label: string, starts: boolean, { conflict, limitMs = ACTION_TIMEOUT_MS, stands }: Action<T> = {}): Promise<unknown> => {
@@ -161,6 +164,7 @@ export interface ScanRunOptions<T> {
   onChanged?: (kind: ScanRefresh) => void;
   reading?: (data: T) => Reading;
   rowActions?: boolean;
+  eager?: boolean;
 }
 
 export interface ScanRun<T> extends Omit<ScanPoll<T>, "act" | "acting"> {
@@ -174,7 +178,7 @@ export interface ScanRun<T> extends Omit<ScanPoll<T>, "act" | "acting"> {
 
 const ignoreChange = () => undefined;
 
-export function useScanRun<T extends { state: string; run: string | null }>({ read, stop: request, stopLabel, onChanged = ignoreChange, reading, rowActions }: ScanRunOptions<T>): ScanRun<T> {
+export function useScanRun<T extends { state: string; run: string | null }>({ read, stop: request, stopLabel, onChanged = ignoreChange, reading, rowActions, eager }: ScanRunOptions<T>): ScanRun<T> {
   const [stopSent, setStopSent] = useState(false);
   const [stoppedRun, setStoppedRun] = useState<string | null>(null);
   const [samples, setSamples] = useState<Samples | null>(null);
@@ -188,6 +192,7 @@ export function useScanRun<T extends { state: string; run: string | null }>({ re
     read,
     observed,
     rowActions,
+    eager,
     isRunning: (next) => next.state === "running",
     ended: (before, next) => next.state !== "running" && (before.state === "running" || next.run !== before.run),
     onChanged,

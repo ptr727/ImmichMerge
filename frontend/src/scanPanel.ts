@@ -16,6 +16,8 @@ export interface RowSummary {
 export interface ScanPanel {
   report: (id: string, summary: RowSummary) => void;
   changed: (id: string) => void;
+  // While the schedule runs, it may start the CLIP scan at any moment.
+  scheduled: boolean;
   round: { count: number; from: string };
 }
 

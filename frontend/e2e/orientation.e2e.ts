@@ -50,14 +50,6 @@ const storedTurns = async (page: Page, base: string): Promise<string[]> => {
   return turns.map((turn) => turn.suspect.asset_id);
 };
 
-// The source and the faces are chosen in the Filters menu.
-async function filterBy(page: Page, group: "Source" | "Faces", option: RegExp): Promise<void> {
-  await page.getByRole("button", { name: /^Filters/ }).click();
-  await orientationFilter(page, group, option);
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog", { name: "Filters" })).toHaveCount(0);
-}
-
 async function openFindPhotos(page: Page): Promise<void> {
   const button = page.getByRole("button", { name: "Find photos" });
   if ((await button.getAttribute("aria-expanded")) === "false") await button.click();
@@ -165,21 +157,21 @@ test.describe("Orientation tab", () => {
         }),
       )
       .toBeGreaterThan(0);
-    await filterBy(page, "Source", /^Search/);
+    await orientationFilter(page, "Source", /^Search/);
     await expect.poll(() => grid.evaluate((element) => element.scrollTop)).toBe(0);
     const search = await suspectsOf(SMALL, { source: "search", status: "pending" });
     await expect(page.getByTestId("suspect-count")).toHaveText(`${search.total} ${search.total === 1 ? "suspect" : "suspects"}`);
     expect(await shownIds(page)).toEqual(search.suspects.map((suspect) => suspect.asset_id));
 
-    await filterBy(page, "Source", /^All/);
-    await filterBy(page, "Faces", /^None$/);
+    await orientationFilter(page, "Source", /^All/);
+    await orientationFilter(page, "Faces", /^None$/);
     const none = await suspectsOf(SMALL, { status: "pending", faces: "none" });
     await expect.poll(() => shownIds(page)).toEqual(none.suspects.map((suspect) => suspect.asset_id));
     expect(none.suspects.every((suspect) => suspect.face_count === 0)).toBe(true);
-    await filterBy(page, "Faces", /^At most one$/);
+    await orientationFilter(page, "Faces", /^At most one$/);
     const atMostOne = await suspectsOf(SMALL, { status: "pending", faces: "at-most-one" });
     await expect.poll(() => shownIds(page)).toEqual(atMostOne.suspects.map((suspect) => suspect.asset_id));
-    await filterBy(page, "Faces", /^Any$/);
+    await orientationFilter(page, "Faces", /^Any$/);
 
     await orientationFilter(page, "Status", /^Dismissed/);
     await expect(suspectCard(page, 7)).toBeVisible();
@@ -382,7 +374,7 @@ test.describe("Orientation tab", () => {
 
   test("accepts CLIP proposals in bulk down to a threshold without opening the confirmation, and narrows with a higher one", async ({ page }) => {
     await openOrientation(page, SMALL);
-    await filterBy(page, "Source", /^CLIP/);
+    await orientationFilter(page, "Source", /^CLIP/);
     await page.getByRole("button", { name: /^Accept all proposed turns at or above/ }).click();
     const bulk = page.getByRole("dialog", { name: "Accept all proposed turns at or above a confidence" });
     const accept = bulk.getByRole("button", { name: /^Accept all proposed turns at or above/ });
@@ -555,7 +547,7 @@ test.describe("Orientation tab", () => {
     await openFindPhotos(page);
     await page.getByRole("button", { name: "Scan duplicates" }).click();
     await expect(page.getByTestId("source-note")).toHaveText(/^Duplicate scan: 1 pair, /);
-    await filterBy(page, "Source", /^Duplicates/);
+    await orientationFilter(page, "Source", /^Duplicates/);
     // Photo 11 is the sideways copy, and photo 10 is accepted too, so the run meets both copies.
     await acceptTurn(page, 11, "2");
     await acceptTurn(page, 10, "4");
@@ -814,7 +806,7 @@ test.describe("Orientation tab", () => {
     await openFindPhotos(page);
     await page.getByRole("button", { name: "Scan duplicates" }).click();
     await expect(page.getByTestId("source-note")).toHaveText(/^Duplicate scan: 1 pair, /);
-    await filterBy(page, "Source", /^Duplicates/);
+    await orientationFilter(page, "Source", /^Duplicates/);
     // The scan links both copies of the pair and proposes a turn for each.
     await expect(suspectCard(page, 10).getByTestId("proposed-mark")).toHaveCount(1);
     await expect(suspectCard(page, 11).getByTestId("proposed-mark")).toHaveCount(1);
@@ -829,7 +821,7 @@ test.describe("Orientation tab", () => {
     await expect(search).toHaveCount(0);
     // The stub ranks four results, one of them a video the tab cannot turn.
     await expect(page.getByTestId("source-note")).toHaveText(/^Smart search: 4 results, .*, 1 is not an image the tab can turn\.$/);
-    await filterBy(page, "Source", /^Search/);
+    await orientationFilter(page, "Source", /^Search/);
     await expect(suspectCard(page, 12)).toBeVisible();
     await expect(suspectCard(page, 13)).toBeVisible();
     await expect(suspectCard(page, 15)).toHaveCount(0);
@@ -905,11 +897,22 @@ test.describe("Orientation tab", () => {
   });
 
   test("keeps the photos high on a small desktop: one line for the scans and one row of filters", async ({ page }) => {
-    await openOrientation(page, SMALL);
     await page.setViewportSize({ width: 1280, height: 720 });
+    await openOrientation(page, SMALL);
     const box = async (testId: string) => (await page.getByTestId(testId).boundingBox())!;
-    expect((await box("find-line")).height).toBeLessThanOrEqual(40);
+    const line = await box("find-line");
+    expect(line.height).toBeLessThanOrEqual(40);
     expect((await box("review-row")).height).toBeLessThanOrEqual(40);
-    expect((await box("suspect-grid")).y).toBeLessThanOrEqual(160);
+    expect((await box("suspect-grid")).y).toBeLessThanOrEqual(130);
+    // The question ends the scans' line, so it takes no line of its own.
+    const question = (await page.getByText("Which way up should the photo be?").boundingBox())!;
+    expect(question.y).toBeGreaterThanOrEqual(line.y);
+    expect(question.y + question.height).toBeLessThanOrEqual(line.y + line.height);
+    // A note lies over the grid, so it moves no card.
+    const before = await suspectCard(page, 1).boundingBox();
+    await suspectCard(page, 1).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("orientation-note")).toBeVisible();
+    expect(await suspectCard(page, 1).boundingBox()).toEqual(before);
   });
 });

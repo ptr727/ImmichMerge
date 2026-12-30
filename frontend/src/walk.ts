@@ -328,8 +328,10 @@ function matches(suspect: Suspect, query: SuspectQuery): boolean {
 // An accepted turn is an answer, and so is a dismissal made in this visit.
 export function walkProgress(walk: Walk, query: SuspectQuery, total: number, pages: Pages, accepted: readonly AcceptedEntry[]): { answered: number; left: number } {
   const whole = [...pages.values()].reduce((sum, page) => sum + page.length, 0) === total;
-  // Which cards are compared only the listing says, so a part of it is filled in from the opinions.
-  const compared = (suspect: Suspect) => listedIndex(pages, suspect.asset_id) !== null || (!whole && ["clip", "rotation"].every((name) => suspect.opinions.some((opinion) => opinion.detector === name)));
+  // Which cards are compared only the listing says.
+  // While part of it is unread, a card seen in it counts too.
+  // So the count left may be too high until then, and is never too low.
+  const compared = (suspect: Suspect) => listedIndex(pages, suspect.asset_id) !== null || (!whole && walk.trail.some((entry) => entry.suspect.asset_id === suspect.asset_id));
   const queued = accepted.filter((entry) => matches(entry.suspect, query) && (query.compared !== true || compared(entry.suspect))).length;
   // A dismissal is shown before the read that drops its card lands.
   const settled = [...pages.values()].flat().filter((suspect) => suspect.status !== "pending").length;

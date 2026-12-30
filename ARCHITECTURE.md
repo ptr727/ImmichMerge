@@ -2205,6 +2205,7 @@ On the Orientation tab the rows stand in the **Find photos** panel, and stay mou
 Each row tells the panel what runs, its figures, its failures, and its notes (`scanPanel.ts`).
 The closed line shows those, and a screen reader is told only the names of what runs.
 A scan that a row starts or ends makes the other rows read at once, so none waits for its idle poll.
+While the schedule runs, the CLIP row reads at the running pace, since the schedule may start a CLIP scan at any moment.
 
 A row holds its name, one button, a spinner, the state, the progress, the counts, and its own messages.
 The spinner is the one `Busy.tsx` draws, a still icon under reduced motion.
@@ -4309,12 +4310,15 @@ The review row holds the view, the layout, the status, **Filters**, the card siz
 A choice with no photo is disabled, unless it is the one in force.
 The route counts only the chosen face count, so the dialog reads the other totals while it is open.
 Turning `compared` on sets the status to pending, and choosing another status turns it off.
-Under it the pending progress counts an accepted turn only where the listing or the card's opinions show it compared.
+Under it the pending progress counts an accepted turn only where the card is listed, or was seen while pages are unread.
+So until every page is read, the count left may be too high, and is never too low.
 The grid's card size is small, medium, or large, kept in local storage, and a change keeps the focused card in view.
 The apply bar lies over the bottom of the grid, whose end is padded by its height, so no card moves.
 It shows once a card is selected or a turn is accepted.
 In the one-at-a-time view the accepted turns stand in the answer bar, whose room is kept while there are none.
-Beside the question "Which way up should the photo be?" a **Keys** button opens the help, which holds the rules.
+The question "Which way up should the photo be?" ends the panel's closed line, with a **Keys** button for the help.
+The help holds the rules, and the scans on that line are cut to make room, a failure last.
+The grid's note lies over the bottom of the grid, clear to clicks, so it moves no card.
 An answer that was not stored is listed as a message until it is saved or closed.
 An accepted turn that a read drops, or that a bulk accept could not store, is listed until closed or accepted again.
 The one-at-a-time view offers a dropped photo it has seen again.

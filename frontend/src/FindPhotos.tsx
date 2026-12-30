@@ -8,7 +8,7 @@ interface Props {
   open: boolean;
   // The user's own press, which decides from then on whether the panel is open.
   onPress: (open: boolean) => void;
-  // Stands on the closed line on a narrow screen, where a line of its own would cost the photo its height.
+  // Stands at the end of the line, where a line of its own would cost the photo its height.
   aside?: ReactNode;
   children: ReactNode;
 }
@@ -18,7 +18,8 @@ export default function FindPhotos({ open, onPress, aside, children }: Props) {
   const [round, setRound] = useState({ count: 0, from: "" });
   const report = useCallback((id: string, summary: RowSummary) => setRows((previous) => new Map(previous).set(id, summary)), []);
   const changed = useCallback((from: string) => setRound((previous) => ({ count: previous.count + 1, from })), []);
-  const panel = useMemo<ScanPanel>(() => ({ report, changed, round }), [report, changed, round]);
+  const scheduled = rows.get("automatic")?.running === true;
+  const panel = useMemo<ScanPanel>(() => ({ report, changed, scheduled, round }), [report, changed, scheduled, round]);
 
   const running = [...rows].filter(([, row]) => row.running === true);
   const notes = [...rows].flatMap(([id, row]) => row.notes.map((note) => ({ key: `${id}-${note}`, text: note })));
@@ -44,29 +45,32 @@ export default function FindPhotos({ open, onPress, aside, children }: Props) {
             Find photos
             <ChevronIcon className={open ? "rotate-180" : ""} />
           </button>
-          {aside}
-          {!open &&
-            running.map(([id, row]) => (
-              <span key={id} className="flex min-w-0 items-center gap-2 text-sm" data-testid="find-running">
-                {row.progress !== null && <progress aria-label={`${row.name}, progress`} value={row.progress.done} max={row.progress.total} className="w-24 shrink-0" />}
-                <span className="truncate" title={`${row.name}: ${row.detail}`}>
-                  <span className="font-medium">{row.name}</span>
-                  <span className="text-muted tabular-nums">: {row.detail}</span>
+          {/* Takes the room the question leaves, and its own line on a narrow screen. */}
+          {!open && (running.length > 0 || notes.length > 0 || failures.length > 0) && (
+            <div className="order-last flex min-w-0 basis-full flex-wrap items-center gap-x-4 gap-y-1 sm:order-none sm:flex-1 sm:basis-0 sm:flex-nowrap sm:overflow-hidden" data-testid="find-scans">
+              {running.map(([id, row]) => (
+                <span key={id} className="flex min-w-0 shrink-[100] items-center gap-2 overflow-hidden text-sm sm:min-w-52" title={`${row.name}: ${row.detail}`} data-testid="find-running">
+                  {row.progress !== null && <progress aria-label={`${row.name}, progress`} value={row.progress.done} max={row.progress.total} className="w-24 shrink-0" />}
+                  <span className="truncate">
+                    <span className="font-medium">{row.name}</span>
+                    <span className="text-muted tabular-nums">: {row.detail}</span>
+                  </span>
                 </span>
-              </span>
-            ))}
-          {!open &&
-            notes.map((note) => (
-              <span key={note.key} className="min-w-0 truncate text-sm" title={note.text} data-testid="find-note">
-                {note.text}
-              </span>
-            ))}
-          {!open &&
-            failures.map((failure) => (
-              <span key={failure.key} role="alert" className="min-w-0 truncate text-sm text-bad-fg" title={failure.text} data-testid="find-failure">
-                {failure.text}
-              </span>
-            ))}
+              ))}
+              {notes.map((note) => (
+                <span key={note.key} className="min-w-0 shrink-[10] truncate text-sm sm:min-w-32" title={note.text} data-testid="find-note">
+                  {note.text}
+                </span>
+              ))}
+              {/* Shrinks last, and never under a width that still says what failed. */}
+              {failures.map((failure) => (
+                <span key={failure.key} role="alert" className="min-w-40 truncate text-sm text-bad-fg" title={failure.text} data-testid="find-failure">
+                  {failure.text}
+                </span>
+              ))}
+            </div>
+          )}
+          {aside !== undefined && <div className="flex min-w-0 flex-1 justify-end sm:ml-auto sm:flex-none">{aside}</div>}
           {/* The names alone, so a screen reader hears a scan start and end and not every count. */}
           <span role="status" className="sr-only" data-testid="find-status">
             {open ? "" : status}

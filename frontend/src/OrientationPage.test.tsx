@@ -2737,6 +2737,21 @@ describe("the Find photos panel", () => {
     }
   });
 
+  it("reads the CLIP scan at the running pace while the schedule runs, since it may start it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const server = serve([suspect(1)]);
+      server.schedule = { ...IDLE_SCHEDULE, running: true };
+      render(<Harness />);
+      await waitFor(() => expect(screen.getByTestId("find-running").textContent).toContain("Automatic scans"));
+      server.clip = running;
+      await wait(SCAN_POLL_MS * 2);
+      await waitFor(() => expect(screen.getByTestId("find-status").textContent).toContain("CLIP scan"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("makes the other rows read at once when one of them starts a scan", async () => {
     const server = serve([suspect(1)]);
     const real = globalThis.fetch;
