@@ -2730,6 +2730,7 @@ describe("the Find photos panel", () => {
       await wait(SCAN_POLL_MS);
       await waitFor(() => expect(screen.getByTestId("find-failure").textContent).toContain("Machine learning is away"));
       expect(screen.queryByTestId("find-running")).toBeNull();
+      expect(screen.getByTestId("find-status").textContent).toBe("Ended: CLIP scan");
       expect(server.gets).toHaveLength(reads + 1);
     } finally {
       vi.useRealTimers();

@@ -24,6 +24,11 @@ export default function FindPhotos({ open, onPress, aside, children }: Props) {
   const notes = [...rows].flatMap(([id, row]) => row.notes.map((note) => ({ key: `${id}-${note}`, text: note })));
   const failures = [...rows].flatMap(([id, row]) => row.failures.map((failure) => ({ key: `${id}-${failure}`, text: failure })));
 
+  const names = running.map(([, row]) => row.name);
+  const [heard, setHeard] = useState<{ running: string[]; ended: string[] }>({ running: [], ended: [] });
+  if (names.join() !== heard.running.join()) setHeard({ running: names, ended: heard.running.filter((name) => !names.includes(name)) });
+  const status = [names.length > 0 ? `Running: ${names.join(", ")}` : "", heard.ended.length > 0 ? `Ended: ${heard.ended.join(", ")}` : ""].filter(Boolean).join(". ");
+
   return (
     <ScanPanelContext.Provider value={panel}>
       <section aria-label="Find photos" className="shrink-0 border-b border-line bg-panel px-3 py-0.5 sm:py-1" data-testid="find-photos">
@@ -64,7 +69,7 @@ export default function FindPhotos({ open, onPress, aside, children }: Props) {
             ))}
           {/* The names alone, so a screen reader hears a scan start and end and not every count. */}
           <span role="status" className="sr-only" data-testid="find-status">
-            {open || running.length === 0 ? "" : `Running: ${running.map(([, row]) => row.name).join(", ")}`}
+            {open ? "" : status}
           </span>
         </div>
         {/* Hidden rather than left out, since each row follows its scan and reads the queue again for it. */}
