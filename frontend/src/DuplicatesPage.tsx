@@ -1,20 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { ARROWS, Arrow, Kbd, LayoutSwitch, Progress, answerButton, refuseRepeat, useStoredLayout, type Layout } from "./answerParts";
-import {
-  DUPLICATES_EXPORT_URL,
-  ApiError,
-  answerDuplicate,
-  assetUrl,
-  findDuplicates,
-  fullAssetUrl,
-  immichLink,
-  isAbort,
-  isNotFound,
-  messageOf,
-  readDuplicateQueue,
-  readDuplicates,
-  stopDuplicates,
-} from "./api";
+import { DUPLICATES_EXPORT_URL, ApiError, detailText, answerDuplicate, assetUrl, findDuplicates, fullAssetUrl, immichLink, isAbort, isNotFound, messageOf, readDuplicateQueue, readDuplicates, stopDuplicates } from "./api";
 import {
   EMPTY_MEMORY,
   PASS_MAX,
@@ -75,6 +61,13 @@ const HINT_MS = 4000;
 const LATE_MS = 60_000;
 const NOT_KNOWN = "Not known to be saved: the server did not answer. Press an answer again.";
 
+const STILL_SAVING = "This answer is still being saved.";
+const NOT_TAKEN_SAVING = "Not taken: this pair's answer is still being saved.";
+const NOT_TAKEN_PICTURES = "Not taken: wait for both pictures to load.";
+
+// Whether a failed request says nothing of what was stored: no reply, or a gateway's answer in the app's place.
+const unheard = (error: unknown) => !(error instanceof ApiError) || ([502, 503, 504].includes(error.status) && error.detail === detailText(null, error.status));
+
 // A press of an answer on its way to the server.
 export interface Press {
   pair: DuplicatePair;
@@ -123,8 +116,11 @@ interface Flight {
   order: number;
   // The answers of older requests whose replies came after it was sent, so either may have been stored last.
   overtaken: DuplicateChoice[];
+  // No longer waited for, with what it stored unknown.
   givenUp: boolean;
   replied: boolean;
+  // No reply can come any more.
+  lost: boolean;
 }
 
 // Every verdict waits until no card waits for an answer, since the queue's order would tell the last one.
@@ -207,7 +203,7 @@ export function useDuplicatesSession(): DuplicatesSession {
       const key = pairKey(sent.pair);
       const known = flights.current.get(key) ?? [];
       const outstanding = () => (flights.current.get(key) ?? []).filter((other) => other.givenUp && !other.replied).map((other) => other.press.choice);
-      const flight: Flight = { press: sent, order: ++sends.current, overtaken: [], givenUp: false, replied: false };
+      const flight: Flight = { press: sent, order: ++sends.current, overtaken: [], givenUp: false, replied: false, lost: false };
       flights.current.set(key, [...known, flight]);
 
       const settledBy = (previous: Saves): Pick<Saves, "unconfirmed"> => {
@@ -215,6 +211,11 @@ export function useDuplicatesSession(): DuplicatesSession {
         return { unconfirmed: left.length === 0 ? without(previous.unconfirmed, [key]) : new Map(previous.unconfirmed).set(key, left) };
       };
       const doubt = () => setSaves((previous) => ({ ...previous, doubtful: new Set(previous.doubtful).add(key) }));
+      // A lost save may have been handled on either side of another, which the server then marks as changed.
+      const doubtLost = () => {
+        const all = flights.current.get(key) ?? [];
+        if (held.current.has(key) && all.some((gone) => gone.lost && all.some((other) => other.press.choice !== gone.press.choice))) doubt();
+      };
       // Sends the confirmed answer again where an older request may have been stored over it.
       const repair = () => {
         const newest = held.current.get(key);
@@ -255,6 +256,7 @@ export function useDuplicatesSession(): DuplicatesSession {
         const newest = held.current.get(key);
         const newer = newest !== undefined && newest.order > flight.order;
         if (!newer) held.current.set(key, flight);
+        doubtLost();
         const latest = !sent.again && flight.order > lastTold.current;
         if (latest) lastTold.current = flight.order;
         if (!flight.givenUp) {
@@ -284,9 +286,21 @@ export function useDuplicatesSession(): DuplicatesSession {
           settled();
           if (flight.givenUp) {
             // A refusal says nothing was stored, where a lost connection says nothing at all.
-            if (!(error instanceof ApiError)) return;
+            if (unheard(error)) {
+              flight.lost = true;
+              doubtLost();
+              return;
+            }
             flight.replied = true;
             setSaves((previous) => ({ ...previous, ...settledBy(previous), finished: previous.finished + 1 }));
+            repair();
+            return;
+          }
+          if (unheard(error)) {
+            flight.givenUp = true;
+            flight.lost = true;
+            ended({ pair: sent.pair, gone: false, dismissed: false, text: NOT_KNOWN });
+            doubtLost();
             repair();
             return;
           }
@@ -525,6 +539,15 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
   const onCardPicture = useCallback((cardKey: string, assetId: string) => setCardPictures((previous) => new Set(previous).add(`${cardKey}:${assetId}`)), []);
   const cardSeen = (card: DuplicatePair) => cardPictures.has(`${pairKey(card)}:${card.first}`) && cardPictures.has(`${pairKey(card)}:${card.second}`);
 
+  // A card's notice goes when what it says stops being true.
+  const stale = cards.filter((card) => {
+    const cardKey = pairKey(card);
+    const notice = notices.get(cardKey);
+    if (notice === NOT_TAKEN_PICTURES) return cardSeen(card);
+    return (notice === STILL_SAVING || notice === NOT_TAKEN_SAVING) && !pending.some((press) => pairKey(press.pair) === cardKey);
+  });
+  if (stale.length > 0) setNotices((previous) => without(previous, stale.map(pairKey)));
+
   // The time of the last move between the views, for the second click of a double click.
   const switched = useRef(0);
   // The card to take the focus once it is on screen, or the one Tab reaches where `key` is null.
@@ -595,7 +618,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
     if (failures.get(cardKey)?.gone) return;
     const sending = queued().find((press) => pairKey(press.pair) === cardKey);
     if (sending !== undefined) {
-      note(sending.choice === choice ? "This answer is still being saved." : "Not taken: this pair's answer is still being saved.");
+      note(sending.choice === choice ? STILL_SAVING : NOT_TAKEN_SAVING);
       return;
     }
     if (entries.get(cardKey)?.result?.answer === choice && !unconfirmed.has(cardKey) && !failures.get(cardKey)?.resent) {
@@ -604,8 +627,9 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
       goOn();
       return;
     }
-    if (choice !== "skip" && !cardSeen(card)) {
-      note("Not taken: wait for both pictures to load.");
+    // A repeat of the stored answer was given with the pictures on screen.
+    if (choice !== "skip" && entries.get(cardKey)?.result?.answer !== choice && !cardSeen(card)) {
+      note(NOT_TAKEN_PICTURES);
       return;
     }
     setHint(null);
@@ -701,7 +725,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
       change(stepForward);
       return;
     }
-    if (choice !== "skip" && !seen) return;
+    if (choice !== "skip" && entry?.result?.answer !== choice && !seen) return;
     send({ pair, choice, advance: true, hold: opened !== null && (entry?.result?.answer ?? "skip") === "skip" });
   };
   const move = (step: (previous: DuplicatesMemory) => DuplicatesMemory) => {

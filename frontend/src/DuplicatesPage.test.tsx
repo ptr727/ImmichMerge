@@ -777,6 +777,15 @@ describe("Duplicates grid", () => {
     expect(cardText(3)).toBe("Answer: Skipped");
   });
 
+  it("drops the notice about the pictures once both have loaded", async () => {
+    await grid(2, {}, false);
+    type("s");
+    fireEvent.load(within(card(1)).getByRole("img", { name: "Photo A of the pair" }));
+    expect(cardText(1)).toContain("Not taken");
+    fireEvent.load(within(card(1)).getByRole("img", { name: "Photo B of the pair" }));
+    expect(cardText(1)).not.toContain("Not taken");
+  });
+
   it("waits for both pictures, says so, and takes a skip without them", async () => {
     const server = await grid(2, {}, false);
     fireEvent.load(within(card(1)).getByRole("img", { name: "Photo A of the pair" }));
@@ -1173,6 +1182,7 @@ describe("two saves of one pair, answered in any order", () => {
     reply: () => Promise<void>;
     refuse: () => Promise<void>;
     drop: () => Promise<void>;
+    respond: (status: number, body: unknown) => Promise<void>;
   }
   const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
@@ -1205,6 +1215,7 @@ describe("two saves of one pair, answered in any order", () => {
           },
           reply: () => send(200, { first, second, answer, category: answer === "skip" ? null : "control", verdicts: answer === "skip" ? null : { signature: { outcome: "same", score: 0.9 } } }),
           refuse: () => send(500, { detail: "the disk is full" }),
+          respond: send,
           drop: async () => {
             await act(async () => reject(new TypeError("Failed to fetch")));
           },
@@ -1303,9 +1314,25 @@ describe("two saves of one pair, answered in any order", () => {
   const failed = (order: string, name: string) => (name === "-" ? order : order.replace(new RegExp(`H${name} `, "g"), "").replace(new RegExp(` H${name}$`), "").replace(`R${name}`, `F${name}`));
   const threes = CHOSEN.flatMap((a) => CHOSEN.flatMap((b) => CHOSEN.flatMap((c) => THREE.flatMap((order) => ["-", "A", "B", "C"].map((name) => [a, b, c, failed(order, name)] as const)))));
 
-  it("ends with the card showing what is stored, over three presses with a failure at any place", { timeout: 120_000 }, async () => {
+  // `D` is a lost connection: after the server stored the save, or without the server getting it.
+  const stored = (order: string, name: string) => order.replace(`R${name}`, `D${name}`);
+  const never = (order: string, name: string) => failed(order, name).replace(`F${name}`, `D${name}`);
+  const LOSSES = [
+    ["stored before the reply to the first", "A", stored, true],
+    ["never received, of the first", "A", never, true],
+    ["stored before the reply to a first given up on", "A", stored, false],
+    ["never received, of a first given up on", "A", never, false],
+    ["stored before the reply to the second", "B", stored, false],
+    ["never received, of the second", "B", never, false],
+    ["stored before the reply to the third", "C", stored, false],
+    ["never received, of the third", "C", never, false],
+  ] as const;
+  const presses = CHOSEN.flatMap((a) => CHOSEN.flatMap((b) => CHOSEN.flatMap((c) => THREE.map((order) => [a, b, c, order] as const))));
+
+  // The card says so wherever it differs from the server, and one press of the answer it shows brings them together.
+  async function threePresses(runs: (readonly [DuplicateChoice, DuplicateChoice, DuplicateChoice, string])[], early: boolean, strict: boolean) {
     const wrong: string[] = [];
-    for (const [a, b, c, order] of threes) {
+    for (const [a, b, c, order] of runs) {
       const { server, requests } = await model();
       const named = new Map<string, Request>();
       const resends = new Set<Request>();
@@ -1323,33 +1350,128 @@ describe("two saves of one pair, answered in any order", () => {
         fireEvent.click(button(choice));
         if (requests.length > before) named.set(name, requests[before]);
       };
+      const act = async (step: string) => {
+        const request = named.get(step.slice(1));
+        if (request === undefined) return;
+        if (step.startsWith("H")) request.handle();
+        else if (step.startsWith("F")) await request.refuse();
+        else if (step.startsWith("D")) await request.drop();
+        else await request.reply();
+      };
       tap("A", a);
+      // A loss within the 15 seconds comes before the first is given up on.
+      const steps = order.split(" ");
+      if (early) {
+        for (const step of steps.filter((item) => item === "HA" || item === "DA")) await act(step);
+      }
       await wait(15_500);
-      for (const step of order.split(" ")) {
+      for (const step of early ? steps.filter((item) => item !== "HA" && item !== "DA") : steps) {
         if (step.startsWith("|")) {
           if (step === "|C") await flush();
           tap(step.slice(1), step === "|B" ? b : c);
           continue;
         }
-        const request = named.get(step.slice(1));
-        if (request === undefined) continue;
-        if (step.startsWith("H")) request.handle();
-        else if (step.startsWith("F")) await request.refuse();
-        else await request.reply();
+        await act(step);
       }
       await flush();
       await wait(10);
-      const stored = server.stored?.answer ?? null;
-      const exported = server.stored !== null && !server.stored.revised && server.stored.answer !== "skip";
-      const text = cardText(1) ?? "";
-      const told = text.includes("failed") || warning() !== "none";
-      if (stored !== shownAnswer() || warning() === "not known" || (server.stored?.revised === true && stored !== "skip" && !told)) wrong.push(`${a} ${b} ${c} ${order}: ${stored} ${exported} | ${text}`);
+      const silent = () => {
+        const text = cardText(1) ?? "";
+        const told = text.includes("failed") || text.includes("Not known") || warning() !== "none";
+        const differs = (server.stored?.answer ?? null) !== shownAnswer() || (server.stored?.revised === true && server.stored.answer !== "skip");
+        return differs && !told;
+      };
+      const row = () => `${a} ${b} ${c} ${order}: ${server.stored?.answer} ${server.stored?.revised} | ${cardText(1)}`;
+      if (silent() || (strict && ((server.stored?.answer ?? null) !== shownAnswer() || warning() === "not known"))) wrong.push(row());
+      const shown = shownAnswer();
+      if (shown !== null) {
+        fireEvent.click(button(shown));
+        await flush();
+        await wait(10);
+        if (server.stored?.answer !== shown || shownAnswer() !== shown || silent()) wrong.push(`pressed again: ${row()}`);
+      }
       cleanup();
       vi.unstubAllGlobals();
       vi.stubGlobal("ResizeObserver", sizedObserver(() => ({ width: 400, height: 300 })));
       window.localStorage.clear();
     }
     expect(wrong).toEqual([]);
+  }
+
+  it("ends with the card showing what is stored, over three presses with a refusal at any place", { timeout: 120_000 }, async () => {
+    await threePresses(threes, false, true);
+  });
+
+  it.each(LOSSES)("tells what may differ, over three presses with a save %s", { timeout: 120_000 }, async (_how, name, lose, early) => {
+    await threePresses(
+      presses.map(([a, b, c, order]) => [a, b, c, lose(order, name)] as const),
+      early,
+      false,
+    );
+  });
+
+  it.each(["grid", "single"] as const)("takes a lost connection as a save with no reply, in %s", async (layout) => {
+    const { server, requests } = await model(layout);
+    const same = () => (layout === "grid" ? fireEvent.click(button("same")) : type("s"));
+    same();
+    requests[0].handle();
+    await requests[0].drop();
+    const page = () => screen.getByTestId("duplicates-page").textContent;
+    expect(page()).toContain("Not known to be saved");
+    expect(page()).not.toContain("failed");
+    expect(asks()).toBe(false);
+    same();
+    expect(requests).toHaveLength(2);
+    await answered(requests[1]);
+    expect(server.stored).toEqual({ answer: "same", revised: false });
+    expect(page()).not.toContain("Not known to be saved");
+  });
+
+  it.each([502, 503, 504])("takes a gateway's %d as no reply, and the app's own as a refusal", async (status) => {
+    const { requests } = await model();
+    fireEvent.click(button("same"));
+    await requests[0].respond(status, "Bad gateway");
+    expect(cardText(1)).toContain("Not known to be saved");
+    fireEvent.click(button("same"));
+    await requests[1].respond(status, { detail: "no key is configured" });
+    expect(cardText(1)).toContain("Saving the answer failed: no key is configured");
+    fireEvent.click(button("same"));
+    await requests[2].respond(status, { detail: { state: "failed", error: "the store failed" } });
+    expect(cardText(1)).toContain("Saving the answer failed: the store failed");
+  });
+
+  it("sends a repeat of the stored answer without waiting for the pictures, on a card and in One at a time", async () => {
+    const { requests } = await model();
+    fireEvent.click(button("same"));
+    await answered(requests[0]);
+    fireEvent.click(button("different"));
+    await requests[1].drop();
+    layout("One at a time");
+    layout("Grid");
+    // A click by pointer keeps the focus on its card, which One at a time then opens.
+    fireEvent.click(button("same"), { detail: 1 });
+    expect(requests).toHaveLength(3);
+    await requests[2].drop();
+    layout("One at a time");
+    await shows(1);
+    type("d");
+    await requests[3].drop();
+    // A change of layout and back leaves the pictures unloaded.
+    layout("Grid");
+    layout("One at a time");
+    expect(shownPair()).toBe(keyOf(1));
+    expect(requests).toHaveLength(4);
+    type("s");
+    expect(requests).toHaveLength(5);
+  });
+
+  it.each([["same"], ["different"]] as const)("drops the notice of a second press of %s when the save ends", async (second) => {
+    const { requests } = await model();
+    fireEvent.click(button("same"));
+    fireEvent.click(button(second));
+    expect(cardText(1)).toContain("still being saved");
+    await answered(requests[0]);
+    expect(cardText(1)).not.toContain("still being saved");
   });
 
   it("sends the confirmed answer again where the press in its way is given up on too", async () => {
@@ -1453,8 +1575,9 @@ describe("two saves of one pair, answered in any order", () => {
     expect(server.stored?.answer).toBe("different");
     expect(screen.queryByTestId("unsaved")).toBeNull();
     expect(cardText(1)).not.toContain("failed");
+    // A lost resend never replies, so the shown answer is still sent.
     fireEvent.click(button("different"));
-    expect(requests).toHaveLength(5);
+    expect(requests).toHaveLength(how === "lost" ? 6 : 5);
   });
 
   it("sends the same answer again in One at a time after the page's own resend was refused", async () => {

@@ -5043,6 +5043,10 @@ Answers are saved one at a time, in the order of the presses.
 A save with no answer in 15 seconds is named as not known to be saved, and the next one goes.
 The server may still have stored it, so the same answer is then sent even where the pair already shows it.
 The page listens for its reply for 60 seconds more.
+A save whose connection is lost, or that a gateway answers with 502, 503 or 504, is treated the same.
+No reply can come for it, so it does not hold the reload prompt.
+A refusal is an error the app itself answers with its reason.
+Where a lost save and another save of the pair held different answers, the pair says that it may be left out.
 An answer that comes late completes its pair, unless a newer answer of that pair is already confirmed.
 The server can handle such a request after a newer one, and it stores whichever it handles last.
 So a late reply to an older request has the newest confirmed answer sent again, also after a newer press failed.
@@ -5054,8 +5058,8 @@ Sending the stored answer again never marks a pair revised (`answer_duplicate_pa
 One at a time takes no press while an answer is being saved.
 The browser asks before a reload while an answer is waiting, or a request given up on is still open.
 Same and different wait until both pictures have loaded, so no pair is answered unseen, while skip does not.
-On a revisited pair the stored answer does not wait, since it sends nothing and only moves on.
-A failed save keeps the pair on screen with the error, except a 404, which says the pair is no longer proposed.
+A press that repeats the stored answer does not wait, in either layout.
+A refused save keeps the pair on screen with the error, except a 404, which says the pair is no longer proposed.
 Then the page drops the pair, says that nothing was saved, and reads the queue afresh.
 A failure the screen does not show is told by a notice that names the pair's two photos, until it is retried or dismissed.
 A save's outcome is held with the page's place, so a page returned to during a save refreshes and shows a failure on its pair.
