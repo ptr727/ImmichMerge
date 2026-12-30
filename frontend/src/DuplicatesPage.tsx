@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
-import { ARROWS, Arrow, Kbd, Progress, answerButton, refuseRepeat } from "./answerParts";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { ARROWS, Arrow, Kbd, LayoutSwitch, Progress, answerButton, refuseRepeat, useStoredLayout, type Layout } from "./answerParts";
 import {
   DUPLICATES_EXPORT_URL,
   answerDuplicate,
@@ -22,15 +22,20 @@ import {
   REFILL_AT,
   answered,
   canPass,
+  carded,
   currentPair,
   dropped,
   exportBlocked,
+  filled,
   foundNothingNew,
+  nextOpen,
   nextPair,
   pairKey,
   panStep,
   passedCount,
+  placed,
   refilled,
+  revisitNote,
   revisited,
   searchCompared,
   searchPhase,
@@ -40,26 +45,60 @@ import {
   stepForward,
   stepNext,
   toggleZoom,
+  uncarded,
   type DuplicatesMemory,
-  type Seen,
 } from "./duplicates";
+import type { Density } from "./CandidateGrid";
+import DuplicateCard, { AnswerLine, CARD_WIDTHS, CHOICES, HOW_TO_ASK, useStoredSize } from "./DuplicateCard";
+import { CardSizeControl } from "./gridControls";
 import { useSize, useZoomGestures } from "./hooks";
 import { CheckIcon, ChevronLeftIcon, ChevronRightIcon } from "./icons";
-import { fitRect } from "./logic";
+import { cardRows, columnsFor, fitRect, moveFocus, type MoveKey } from "./logic";
+import { shortId } from "./merge";
 import { buttonClass } from "./Modal";
 import PhotoAnalysis from "./PhotoAnalysis";
 import ShortcutHelp from "./ShortcutHelp";
-import type { DuplicateChoice, DuplicateResult, DuplicatesDocument } from "./types";
+import type { DuplicateChoice, DuplicatePair, DuplicatesDocument } from "./types";
 import ScanControls from "./ScanControls";
 import { useScanRun } from "./useScanPoll";
 import { FIT, panBy, placement, zoomAt, type Point, type View } from "./zoom";
 import ZoomPicture from "./ZoomPicture";
 
+const CARD_GAP = 8;
+// Within this long of a move between the views, a second click is the tail of the press that made it.
+const DOUBLE_CLICK_MS = 600;
+
+// A press of an answer on its way to the server.
+export interface Press {
+  pair: DuplicatePair;
+  choice: DuplicateChoice;
+  // Pressed in One at a time, which then goes on from the pair.
+  advance: boolean;
+}
+
+// An answer that was not stored.
+export interface Unsaved {
+  pair: DuplicatePair;
+  text: string;
+  // The server no longer proposes the pair.
+  gone: boolean;
+  // Its notice was dismissed. Its card stays marked.
+  dismissed: boolean;
+}
+
 // What the saves have come to, which a page mounted while one was under way has to hear of too.
 export interface Saves {
-  saving: boolean;
+  pending: readonly Press[];
   finished: number;
-  failure: { key: string; text: string } | null;
+  failures: ReadonlyMap<string, Unsaved>;
+}
+
+const NO_SAVES: Saves = { pending: [], finished: 0, failures: new Map() };
+
+function without<T>(map: ReadonlyMap<string, T>, keys: Iterable<string>): ReadonlyMap<string, T> {
+  const left = new Map(map);
+  for (const key of keys) left.delete(key);
+  return left;
 }
 
 export interface DuplicatesSession {
@@ -67,24 +106,84 @@ export interface DuplicatesSession {
   change: (update: (previous: DuplicatesMemory) => DuplicatesMemory) => void;
   saves: Saves;
   setSaves: (update: (previous: Saves) => Saves) => void;
-  busyRef: MutableRefObject<boolean>;
+  // Saves go one at a time, in the order of the presses.
+  send: (press: Press) => void;
+  // The presses not yet answered by the server, read at the moment of a new one.
+  queued: () => readonly Press[];
+  layout: Layout;
+  setLayout: (layout: Layout) => void;
+  size: Density;
+  setSize: (size: Density) => void;
+  // The grid's card in focus, by pair.
+  focus: string | null;
+  setFocus: (key: string | null) => void;
+  // The card whose pair is open in One at a time, to return to.
+  opened: string | null;
+  setOpened: (key: string | null) => void;
 }
 
 // The app holds this above the page, so it outlives a visit to another page.
 export function useDuplicatesSession(): DuplicatesSession {
   const [memory, change] = useState<DuplicatesMemory>(EMPTY_MEMORY);
-  const [saves, setSaves] = useState<Saves>({ saving: false, finished: 0, failure: null });
-  const busyRef = useRef(false);
-  return { memory, change, saves, setSaves, busyRef };
+  const [saves, setSaves] = useState<Saves>(NO_SAVES);
+  const [layout, setLayout] = useStoredLayout("immichmerge.duplicatesLayout", "single");
+  const [size, setSize] = useStoredSize("immichmerge.duplicatesCardSize");
+  const [focus, setFocus] = useState<string | null>(null);
+  const [opened, setOpened] = useState<string | null>(null);
+
+  const showsSingle = useRef(true);
+  useLayoutEffect(() => {
+    showsSingle.current = layout === "single" || opened !== null;
+  });
+
+  const queue = useRef<readonly Press[]>([]);
+  const queued = useCallback(() => queue.current, []);
+  const send = useCallback((press: Press) => {
+    const key = pairKey(press.pair);
+    if (queue.current.some((held) => pairKey(held.pair) === key)) return;
+    queue.current = [...queue.current, press];
+    const pending = queue.current;
+    setSaves((previous) => ({ ...previous, pending, failures: without(previous.failures, [key]) }));
+    if (pending.length === 1) next();
+
+    function next() {
+      const sent = queue.current[0];
+      const sentKey = pairKey(sent.pair);
+      const ended = (failure: Unsaved | null) => {
+        queue.current = queue.current.slice(1);
+        const left = queue.current;
+        setSaves((previous) => ({ pending: left, finished: previous.finished + 1, failures: failure === null ? previous.failures : new Map(previous.failures).set(sentKey, failure) }));
+        if (left.length > 0) next();
+      };
+      answerDuplicate(sent.pair, sent.choice).then(
+        (result) => {
+          const advance = sent.advance && showsSingle.current;
+          change((previous) => answered(previous, result, sent.pair, advance));
+          ended(null);
+        },
+        (error: unknown) => {
+          // A newer engine or search dropped the pair, so keeping it on screen would hold the user there.
+          const gone = isNotFound(error);
+          const showing = showsSingle.current;
+          const advance = sent.advance && showing;
+          if (gone) change((previous) => dropped(previous, sentKey, advance, showing));
+          ended({ pair: sent.pair, gone, dismissed: false, text: gone ? "That pair is no longer proposed, so nothing was saved." : `Saving the answer failed: ${messageOf(error)}` });
+        },
+      );
+    }
+  }, []);
+
+  // A reload would lose an answer still on its way, so the browser asks first.
+  const unsent = saves.pending.length > 0;
+  useEffect(() => {
+    if (!unsent) return;
+    const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [unsent]);
+
+  return { memory, change, saves, setSaves, send, queued, layout, setLayout, size, setSize, focus, setFocus, opened, setOpened };
 }
-
-const CHOICES: { choice: DuplicateChoice; label: string; key: string; title: string }[] = [
-  { choice: "same", label: "Same", key: "S", title: "The two photos are the same photo (S)" },
-  { choice: "different", label: "Different", key: "D", title: "The two photos are different photos (D)" },
-  { choice: "skip", label: "Skip", key: "K", title: "Leave this pair out, without saying which it is (K)" },
-];
-
-const ANSWER_LABELS: Record<DuplicateChoice, string> = { same: "Same", different: "Different", skip: "Skipped" };
 
 interface PaneProps {
   label: string;
@@ -96,6 +195,18 @@ interface PaneProps {
   externalUrl: string | null;
   // What the user can do where the picture cannot be loaded.
   advice: string;
+}
+
+const cardElement = (key: string) => document.querySelector<HTMLElement>(`[data-card="${key}"]`);
+
+// Whether less than half of a card's photos shows, after a scroll took them away.
+function outOfView(card: HTMLElement | null, grid: HTMLElement | null): boolean {
+  const photo = card?.querySelector("figure button");
+  if (!photo || grid === null) return false;
+  const box = photo.getBoundingClientRect();
+  const frame = grid.getBoundingClientRect();
+  const shown = Math.min(box.bottom, frame.bottom, window.innerHeight) - Math.max(box.top, frame.top, 0);
+  return box.height > 0 && shown < Math.min(box.height, frame.height) / 2;
 }
 
 function Pane({ label, assetId, size, view, onView, onLoaded, externalUrl, advice }: PaneProps) {
@@ -159,22 +270,6 @@ function Pane({ label, assetId, size, view, onView, onLoaded, externalUrl, advic
   );
 }
 
-function AnswerLine({ result, label, testId, className = "" }: { result: DuplicateResult; label: string; testId: string; className?: string }) {
-  return (
-    <div className={`flex flex-wrap gap-x-3 ${className}`} data-testid={testId}>
-      <span className="font-semibold">
-        {label}: {ANSWER_LABELS[result.answer]}
-      </span>
-      {result.category !== null && <span>Kind: {result.category}</span>}
-      {Object.entries(result.verdicts ?? {}).map(([engine, verdict]) => (
-        <span key={engine} className="tabular-nums">
-          {engine} engine: {verdict.outcome}, score {verdict.score.toFixed(2)}
-        </span>
-      ))}
-    </div>
-  );
-}
-
 // Not atomic, and each line is keyed by what it says, so a line that stays is not read out again.
 function AnswerStrip({ memory }: { memory: DuplicatesMemory }) {
   const entry = revisited(memory);
@@ -209,12 +304,6 @@ function AnswerStrip({ memory }: { memory: DuplicatesMemory }) {
   );
 }
 
-function revisitNote(entry: Seen): string | null {
-  if (entry.revised) return "This answer was changed, so the pair is left out of the export.";
-  if (entry.result === null || entry.result.answer === "skip") return null;
-  return "Changing this answer keeps the new one, but leaves the pair out of the export, since the engines' verdicts have been shown.";
-}
-
 interface Props {
   externalUrl: string | null;
   session?: DuplicatesSession;
@@ -222,8 +311,10 @@ interface Props {
 
 export default function DuplicatesPage({ externalUrl, session }: Props) {
   const own = useDuplicatesSession();
-  const { memory, change, saves, setSaves, busyRef } = session ?? own;
-  const { saving, finished, failure } = saves;
+  const { memory, change, saves, setSaves, send, queued, layout, setLayout, size, setSize, focus, setFocus, opened, setOpened } = session ?? own;
+  const { pending, finished, failures } = saves;
+  const saving = pending.length > 0;
+  const grid = layout === "grid" && opened === null;
   const [help, setHelp] = useState(false);
   const scan = useScanRun<DuplicatesDocument>({
     read: readDuplicates,
@@ -239,26 +330,175 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
   const passed = passedCount(memory);
   const upcoming = nextPair(memory);
 
-  const [shownKey, setShownKey] = useState(key);
+  const onScreen = grid ? "grid" : key;
+  const [shownKey, setShownKey] = useState(onScreen);
   const [view, setView] = useState<View>(FIT);
   const [loaded, setLoaded] = useState<readonly string[]>([]);
-  if (shownKey !== key) {
-    setShownKey(key);
+  if (shownKey !== onScreen) {
+    setShownKey(onScreen);
     setView(FIT);
     setLoaded([]);
   }
-  const saveError = failure !== null && failure.key === key ? failure.text : null;
+  const held = failures.get(key);
+  const saveError = held !== undefined && !held.dismissed ? held.text : null;
   useEffect(() => {
     if (finished > 0) refresh();
   }, [finished, refresh]);
   const onLoaded = useCallback((assetId: string) => setLoaded((previous) => [...previous, assetId]), []);
   const seen = pair !== null && loaded.includes(pair.first) && loaded.includes(pair.second);
 
+  const cards = memory.batch;
+  const cardKeys = cards.map(pairKey);
+  const tabKey = focus !== null && cardKeys.includes(focus) ? focus : (cardKeys[0] ?? null);
+  const entries = new Map(memory.trail.map((item) => [pairKey(item.pair), item]));
+  const [cardPictures, setCardPictures] = useState<ReadonlySet<string>>(new Set());
+  const [notices, setNotices] = useState<ReadonlyMap<string, string>>(new Map());
+  const [hint, setHint] = useState<string | null>(null);
+  const [more, setMore] = useState(0);
+  const [gridElement, setGridElement] = useState<HTMLDivElement | null>(null);
+  const { width } = useSize(gridElement);
+  const columns = width > 0 ? columnsFor(width, CARD_WIDTHS[size], CARD_GAP) : 1;
+  const onCardPicture = useCallback((cardKey: string, assetId: string) => setCardPictures((previous) => new Set(previous).add(`${cardKey}:${assetId}`)), []);
+  const cardSeen = (card: DuplicatePair) => cardPictures.has(`${pairKey(card)}:${card.first}`) && cardPictures.has(`${pairKey(card)}:${card.second}`);
+
+  // The time of the last move between the views, for the second click of a double click.
+  const switched = useRef(0);
+  // The card to take the focus once it is on screen, or the one Tab reaches where `key` is null.
+  const wantedFocus = useRef<{ key: string | null; scroll: boolean } | null>({ key: null, scroll: true });
+  const tabRef = useRef(tabKey);
+  useLayoutEffect(() => {
+    tabRef.current = tabKey;
+  });
+  const focusCard = (cardKey: string, scroll: boolean) => {
+    setFocus(cardKey);
+    const element = cardElement(cardKey);
+    if (element === null) {
+      wantedFocus.current = { key: cardKey, scroll };
+      return;
+    }
+    element.focus({ preventScroll: true });
+    if (scroll) element.scrollIntoView?.({ block: "nearest" });
+  };
+  useEffect(() => {
+    const wanted = wantedFocus.current;
+    const cardKey = wanted?.key ?? tabKey;
+    if (!grid || wanted === null || cardKey === null) return;
+    const element = cardElement(cardKey);
+    if (element === null || document.querySelector('[aria-modal="true"]') || document.activeElement?.closest("input, textarea, select")) return;
+    element.focus({ preventScroll: true });
+    if (wanted.scroll) element.scrollIntoView?.({ block: "nearest" });
+    wantedFocus.current = null;
+  });
+  // A press of the user's own says where the focus goes, so nothing still waiting moves it.
+  useEffect(() => {
+    const let_be = () => {
+      wantedFocus.current = null;
+    };
+    window.addEventListener("keydown", let_be, true);
+    window.addEventListener("pointerdown", let_be, true);
+    return () => {
+      window.removeEventListener("keydown", let_be, true);
+      window.removeEventListener("pointerdown", let_be, true);
+    };
+  }, []);
+
+  const clearNotice = (cardKey: string) => setNotices((previous) => without(previous, [cardKey]));
+  const forget = (dropKeys: Iterable<string>) => setSaves((previous) => ({ ...previous, failures: without(previous.failures, dropKeys) }));
+  const isOpen = (card: DuplicatePair) => {
+    const cardKey = pairKey(card);
+    return (entries.get(cardKey)?.result ?? null) === null && !failures.get(cardKey)?.gone && !queued().some((press) => pairKey(press.pair) === cardKey);
+  };
+  const open = (card: DuplicatePair) => {
+    const cardKey = pairKey(card);
+    if (failures.get(cardKey)?.gone) return;
+    switched.current = Date.now();
+    change((previous) => placed(previous, card));
+    setFocus(cardKey);
+    setOpened(cardKey);
+  };
+
+  const answerCard = (card: DuplicatePair, choice: DuplicateChoice, pointer: boolean) => {
+    const cardKey = pairKey(card);
+    // A press by pointer leaves the focus on its card, and a key moves it on to the next unanswered one.
+    if (pointer) focusCard(cardKey, false);
+    const note = (text: string) => setNotices((previous) => new Map(previous).set(cardKey, text));
+    const goOn = () => {
+      clearNotice(cardKey);
+      if (pointer) return;
+      const next = nextOpen(cards.length, cardKeys.indexOf(cardKey), (index) => isOpen(cards[index]));
+      focusCard(next < 0 ? cardKey : cardKeys[next], true);
+    };
+    if (failures.get(cardKey)?.gone) return;
+    const sending = queued().find((press) => pairKey(press.pair) === cardKey);
+    if (sending !== undefined) {
+      note(sending.choice === choice ? "This answer is still being saved." : "Not taken: this pair's answer is still being saved.");
+      return;
+    }
+    if (entries.get(cardKey)?.result?.answer === choice) {
+      forget([cardKey]);
+      goOn();
+      return;
+    }
+    if (choice !== "skip" && !cardSeen(card)) {
+      note("Not taken: wait for both pictures to load.");
+      return;
+    }
+    send({ pair: card, choice, advance: false });
+    goOn();
+  };
+
+  const backToGrid = () => {
+    switched.current = Date.now();
+    wantedFocus.current = { key: opened, scroll: true };
+    setFocus(opened);
+    setOpened(null);
+    setCardPictures(new Set());
+  };
+  const changeLayout = (next: Layout) => {
+    if (opened !== null) {
+      if (next === "grid") backToGrid();
+      else {
+        setOpened(null);
+        setLayout("single");
+      }
+      return;
+    }
+    if (next === layout) return;
+    if (next === "grid") {
+      if (pair !== null) {
+        change((previous) => carded(previous, pair));
+        setFocus(key);
+      }
+      setCardPictures(new Set());
+      wantedFocus.current = { key: pair === null ? null : key, scroll: true };
+    } else {
+      const focused = cards.find((card) => pairKey(card) === tabKey);
+      if (focused !== undefined && !failures.get(pairKey(focused))?.gone) change((previous) => placed(previous, focused));
+    }
+    setLayout(next);
+  };
+
+  // A card that is finished with leaves at "Show more pairs", and one whose answer was not stored stays.
+  const finishedCards = new Set(
+    cardKeys.filter((cardKey) => failures.get(cardKey)?.gone || ((entries.get(cardKey)?.result ?? null) !== null && !failures.has(cardKey) && !pending.some((press) => pairKey(press.pair) === cardKey))),
+  );
+  const showMore = () => {
+    if (finishedCards.size === 0) return;
+    const first = cards.find((card) => !finishedCards.has(pairKey(card)) && isOpen(card));
+    const firstKey = first === undefined ? null : pairKey(first);
+    wantedFocus.current = { key: firstKey, scroll: true };
+    setFocus(firstKey);
+    change((previous) => uncarded(previous, finishedCards));
+    forget(finishedCards);
+    setNotices((previous) => without(previous, finishedCards));
+    setMore((previous) => previous + 1);
+  };
+
   const [retry, setRetry] = useState(0);
   const [queueRead, setQueueRead] = useState<{ wanted: string; error: string | null } | null>(null);
   const low = memory.queue.length <= REFILL_AT;
   // A change of any of these can mean there are pairs the held queue lacks.
-  const wanted = doc === null ? null : [doc.run, doc.done, doc.state, low, memory.queue.length === 0 ? [doc.waiting, memory.back === 0] : "", passed, finished, retry].join("|");
+  const wanted = doc === null ? null : [doc.run, doc.done, doc.state, low, memory.queue.length === 0 ? [doc.waiting, memory.back === 0] : "", passed, finished, retry, grid, more].join("|");
   // The server lists the passed pairs among the waiting ones, so the read reaches past them.
   const limit = Math.min(QUEUE_MAX, QUEUE_LIMIT + passed);
   useEffect(() => {
@@ -266,7 +506,10 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
     const controller = new AbortController();
     readDuplicateQueue(limit, controller.signal).then(
       ({ pairs }) => {
-        change((previous) => refilled(previous, pairs));
+        change((previous) => {
+          const next = refilled(previous, pairs);
+          return grid ? filled(next, pairs) : next;
+        });
         setQueueRead({ wanted, error: null });
       },
       (failure: unknown) => {
@@ -274,39 +517,21 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
       },
     );
     return () => controller.abort();
-  }, [wanted, limit, change]);
+  }, [wanted, limit, grid, change]);
 
   const answer = (choice: DuplicateChoice) => {
-    if (pair === null || busyRef.current) return;
+    if (pair === null || queued().length > 0) return;
     // The stored answer again sends nothing, so it moves on even past a picture that cannot be loaded.
     if (entry?.result?.answer === choice) {
+      forget([key]);
       change(stepForward);
       return;
     }
     if (choice !== "skip" && !seen) return;
-    busyRef.current = true;
-    setSaves((previous) => ({ ...previous, saving: true, failure: null }));
-    const ended = (failed: Saves["failure"]) => {
-      busyRef.current = false;
-      setSaves((previous) => ({ saving: false, finished: previous.finished + 1, failure: failed }));
-    };
-    answerDuplicate(pair, choice).then(
-      (result) => {
-        change((previous) => answered(previous, result));
-        ended(null);
-      },
-      (error: unknown) => {
-        // A newer engine or search dropped the pair, so keeping it on screen would hold the user there.
-        const gone = isNotFound(error);
-        if (gone) change((previous) => dropped(previous, key));
-        ended(gone ? null : { key, text: `Saving the answer failed: ${messageOf(error)}` });
-      },
-    );
+    send({ pair, choice, advance: true });
   };
   const move = (step: (previous: DuplicatesMemory) => DuplicatesMemory) => {
-    if (busyRef.current) return;
-    setSaves((previous) => ({ ...previous, failure: null }));
-    change(step);
+    if (queued().length === 0) change(step);
   };
   // A press on a disabled arrow goes nowhere, so it must leave a save's error on screen.
   const earliest = memory.back >= memory.trail.length;
@@ -318,6 +543,39 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
     if (!nothingAhead) move(stepNext);
   };
 
+  const closeHelp = () => {
+    setHelp(false);
+    if (grid) wantedFocus.current = { key: null, scroll: false };
+  };
+  const gridKey = (event: KeyboardEvent, target: HTMLElement) => {
+    if (event.shiftKey) return;
+    const inside = target.closest<HTMLElement>("[data-card]")?.dataset.card ?? null;
+    if (ARROWS[event.key] !== undefined) {
+      if (tabKey === null) return;
+      event.preventDefault();
+      if (inside === null) {
+        focusCard(tabKey, true);
+        return;
+      }
+      const next = moveFocus(cardRows(cards.length, columns), cards.length, cardKeys.indexOf(inside), event.key as MoveKey);
+      focusCard(cardKeys[next], true);
+      return;
+    }
+    if (event.repeat) return;
+    const pressed = event.key.toLowerCase();
+    const choice = CHOICES.find((item) => item.key.toLowerCase() === pressed);
+    if (choice === undefined && pressed !== "z") return;
+    event.preventDefault();
+    // The answer is for the card the focus is in, never for one the focus does not show.
+    const card = cards.find((item) => pairKey(item) === inside);
+    if (card === undefined) {
+      if (tabKey !== null) setHint("No card has the focus, so nothing was done. Press an arrow key or a card first.");
+    } else if (outOfView(cardElement(pairKey(card)), gridElement)) {
+      cardElement(pairKey(card))?.scrollIntoView?.({ block: "nearest" });
+      setHint("Nothing was done, since the focused card was out of view. Press the key again.");
+    } else if (choice === undefined) open(card);
+    else answerCard(card, choice.choice, false);
+  };
   const keys = useRef<(event: KeyboardEvent) => void>(() => undefined);
   useLayoutEffect(() => {
     keys.current = (event) => {
@@ -325,7 +583,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
       if (help) {
         if (event.key === "Escape" || event.key === "?") {
           event.preventDefault();
-          setHelp(false);
+          closeHelp();
         }
         return;
       }
@@ -335,6 +593,15 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
       if (event.key === "?") {
         event.preventDefault();
         setHelp(true);
+        return;
+      }
+      if (grid) {
+        gridKey(event, target);
+        return;
+      }
+      if (event.key === "Escape" && opened !== null) {
+        event.preventDefault();
+        backToGrid();
         return;
       }
       if (event.shiftKey || pair === null) {
@@ -406,10 +673,95 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
                 ? "The search failed, so there are no pairs to answer."
                 : "The search found no pair to answer.";
 
+  const untold = [...failures].filter(([failedKey, failure]) => !failure.dismissed && (grid || failedKey !== key));
+  const unsaved = untold.length > 0 && (
+    <ul className="max-h-24 space-y-1 overflow-y-auto" data-testid="unsaved">
+      {untold.map(([failedKey, failure]) => (
+        <li key={failedKey} className="flex flex-wrap items-center gap-2">
+          <span role="alert" className="text-bad-fg">
+            Photos {shortId(failure.pair.first)} and {shortId(failure.pair.second)}: {failure.text}
+          </span>
+          {(grid || !failure.gone) && (
+            <button
+              type="button"
+              className={`${buttonClass} aria-disabled:opacity-60`}
+              aria-disabled={!grid && saving}
+              title={!grid && saving ? "An answer is being saved" : "Go to this pair"}
+              onClick={() => {
+                if (grid) {
+                  change((previous) => carded(previous, failure.pair));
+                  focusCard(failedKey, true);
+                } else move((previous) => placed(previous, failure.pair));
+              }}
+            >
+              Show that pair
+            </button>
+          )}
+          <button type="button" className={buttonClass} title="Hide this message" onClick={() => setSaves((previous) => ({ ...previous, failures: new Map(previous.failures).set(failedKey, { ...failure, dismissed: true }) }))}>
+            Dismiss
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+  const skippedLine = skipped !== "" && (
+    <p className="text-muted" data-testid="duplicates-skipped">
+      {skipped}
+    </p>
+  );
+  const readFailed = queueRead?.error != null && (
+    <div className="flex flex-wrap items-center gap-3">
+      <p role="alert" className="text-bad-fg">
+        {queueRead.error}
+      </p>
+      <button type="button" className={buttonClass} title="Read the waiting pairs again" onClick={() => setRetry((previous) => previous + 1)}>
+        Retry
+      </button>
+    </div>
+  );
+  const nothing = (
+    <>
+      <p className="text-sm text-muted" data-testid="duplicates-empty">
+        {emptyText}
+      </p>
+      {!running && answeredSome && doc.waiting === 0 && (
+        <button type="button" className={buttonClass} disabled={starting} title="Run another search, which proposes pairs not yet asked about" onClick={find}>
+          Find more pairs
+        </button>
+      )}
+    </>
+  );
+  const progress = doc !== null && <Progress noun="Pairs" done={doc.same + doc.different + doc.skip} left={doc.waiting} note={running ? ", and more are being found" : ""} />;
+
+  // A pointer's press on a control outside the cards hands the focus back to one, so the keys keep working.
+  const focusBack = (event: ReactMouseEvent) => {
+    const pressed = event.target instanceof Element ? event.target.closest("button, a") : null;
+    if (!grid || event.detail === 0 || pressed === null || pressed.closest("[data-card]") !== null) return;
+    setTimeout(() => {
+      if (tabRef.current !== null && !document.querySelector('[aria-modal="true"]')) cardElement(tabRef.current)?.focus({ preventScroll: true });
+    });
+  };
+  // The second click of a double click that changed the view lands on whatever now stands there.
+  const ignoreDoubleClick = (event: ReactMouseEvent) => {
+    if (event.detail > 1 && Date.now() - switched.current < DOUBLE_CLICK_MS) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-y-auto" data-testid="duplicates-page">
+    <div className="flex h-full min-h-0 flex-col overflow-y-auto" data-testid="duplicates-page" onClickCapture={ignoreDoubleClick} onClick={focusBack}>
       <div className="border-b border-line bg-panel px-3 py-2 text-sm">
-        <PhotoAnalysis />
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <LayoutSwitch value={grid ? "grid" : "single"} onChange={changeLayout} />
+          {opened !== null && (
+            <button type="button" className={buttonClass} title="Return to the card this pair was opened from (Esc)" onClick={backToGrid}>
+              Back to the grid
+            </button>
+          )}
+          {grid && <CardSizeControl value={size} onChange={setSize} noun="pair" />}
+          <PhotoAnalysis className="min-w-0 flex-1 basis-96" />
+        </div>
       </div>
       <div className="space-y-1 border-b border-line bg-panel px-3 py-2 text-sm">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -462,98 +814,139 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
             </button>
           </div>
         </div>
-        {skipped !== "" && (
-          <p className="text-muted" data-testid="duplicates-skipped">
-            {skipped}
-          </p>
-        )}
-        {queueRead?.error != null && (
-          <div className="flex flex-wrap items-center gap-3">
-            <p role="alert" className="text-bad-fg">
-              {queueRead.error}
-            </p>
-            <button type="button" className={buttonClass} title="Read the waiting pairs again" onClick={() => setRetry((previous) => previous + 1)}>
-              Retry
-            </button>
-          </div>
-        )}
+        {!grid && skippedLine}
+        {!grid && readFailed}
       </div>
 
-      <div className="flex flex-1 gap-2 p-2">
-        <Arrow label="Previous pair" shortcuts="B ArrowLeft" title={saving ? "An answer is being saved" : earliest ? "There is no earlier pair" : "Reopen the previous pair (B, Left)"} disabled={saving || earliest} onPress={back}>
-          <ChevronLeftIcon className="h-7 w-7" />
-        </Arrow>
-        {pair === null ? (
-          <div className="min-w-0 flex-1 space-y-3 p-2">
-            <p className="text-sm text-muted" data-testid="duplicates-empty">
-              {emptyText}
-            </p>
-            {!running && answeredSome && doc.waiting === 0 && (
-              <button type="button" className={buttonClass} disabled={starting} title="Run another search, which proposes pairs not yet asked about" onClick={find}>
-                Find more pairs
-              </button>
+      {grid ? (
+        <>
+          <div ref={setGridElement} className="min-h-72 flex-1 overflow-y-auto p-3" data-testid="duplicate-grid">
+            {cards.length === 0 ? (
+              <div className="space-y-3">{nothing}</div>
+            ) : (
+              <div className="grid items-start gap-2" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+                {cards.map((card, index) => {
+                  const cardKey = pairKey(card);
+                  const failure = failures.get(cardKey);
+                  return (
+                    <DuplicateCard
+                      key={cardKey}
+                      pair={card}
+                      number={index + 1}
+                      tabStop={cardKey === tabKey}
+                      entry={entries.get(cardKey) ?? null}
+                      pending={pending.find((press) => pairKey(press.pair) === cardKey)?.choice ?? null}
+                      failure={failure?.text ?? null}
+                      gone={failure?.gone ?? false}
+                      notice={notices.get(cardKey) ?? null}
+                      seen={cardSeen(card)}
+                      onLoaded={onCardPicture}
+                      onFocus={(focused) => {
+                        setFocus(focused);
+                        setHint(null);
+                      }}
+                      onAnswer={answerCard}
+                      onOpen={open}
+                    />
+                  );
+                })}
+              </div>
             )}
           </div>
-        ) : (
-          <div className="grid min-w-0 flex-1 grid-cols-1 gap-3 py-1 md:auto-rows-fr md:grid-cols-2" data-testid="pair" data-pair={key}>
-            <Pane key={`${key}:first`} label="Photo A" assetId={pair.first} size={pair.first_size} view={view} onView={setView} onLoaded={onLoaded} externalUrl={externalUrl} advice={advice} />
-            <Pane key={`${key}:second`} label="Photo B" assetId={pair.second} size={pair.second_size} view={view} onView={setView} onLoaded={onLoaded} externalUrl={externalUrl} advice={advice} />
-          </div>
-        )}
-        <Arrow label="Next pair" shortcuts="ArrowRight" title={nextTitle} disabled={saving || nothingAhead} onPress={forward}>
-          <ChevronRightIcon className="h-7 w-7" />
-        </Arrow>
-      </div>
-      {upcoming !== null &&
-        [upcoming.first, upcoming.second].map((assetId) => <img key={assetId} src={assetUrl(assetId)} alt="" aria-hidden="true" data-testid="preload" className="hidden" />)}
-
-      <div className="space-y-2 border-t border-line bg-panel px-3 py-2 text-sm" data-testid="answer-bar">
-        {note !== null && <p data-testid="revisit-note">{note}</p>}
-        {saveError !== null && (
-          <p role="alert" className="text-bad-fg" data-testid="answer-error">
-            {saveError}
-          </p>
-        )}
-        <div className="flex flex-wrap items-center gap-2">
-          {CHOICES.map(({ choice, label, key: letter, title }) => {
-            const marked = entry?.result?.answer === choice;
-            const waiting = choice !== "skip" && !seen && !marked;
-            return (
+          <div className="space-y-2 border-t border-line bg-panel px-3 py-2 text-sm" data-testid="grid-bar">
+            {unsaved}
+            {skippedLine}
+            {readFailed}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="mr-1 font-semibold">{HOW_TO_ASK}</span>
               <button
-                key={choice}
                 type="button"
                 className={answerButton}
-                aria-disabled={pair === null || saving || waiting}
-                aria-pressed={entry?.result == null ? undefined : marked}
-                aria-keyshortcuts={letter}
-                title={saving ? "An answer is being saved" : pair !== null && waiting ? "Wait for both pictures to load" : title}
+                aria-disabled={finishedCards.size === 0}
+                title={finishedCards.size === 0 ? "No card here is answered yet" : "Take the answered cards away and show the next waiting pairs"}
                 onKeyDown={refuseRepeat}
-                onClick={() => answer(choice)}
+                onClick={showMore}
               >
-                {marked && <CheckIcon />}
-                {label}
-                <Kbd>{letter}</Kbd>
+                Show more pairs
               </button>
-            );
-          })}
-          <button
-            type="button"
-            className={answerButton}
-            aria-disabled={pair === null}
-            aria-keyshortcuts="Z"
-            title="Toggle between the whole photos and zoomed (Z). The wheel zooms and a drag moves both photos."
-            onClick={() => pair !== null && setView(toggleZoom)}
-          >
-            Zoom
-            <Kbd>Z</Kbd>
-          </button>
-          <AnswerStrip memory={memory} />
-          {doc !== null && (
-            <Progress noun="Pairs" done={doc.same + doc.different + doc.skip} left={doc.waiting} note={running ? ", and more are being found" : ""} />
-          )}
-        </div>
-      </div>
-      {help && <ShortcutHelp duplicates onClose={() => setHelp(false)} />}
+              <p role="status" className="min-w-0" data-testid="grid-hint">
+                {hint}
+              </p>
+              {progress}
+            </div>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="flex flex-1 gap-2 p-2">
+            <Arrow label="Previous pair" shortcuts="B ArrowLeft" title={saving ? "An answer is being saved" : earliest ? "There is no earlier pair" : "Reopen the previous pair (B, Left)"} disabled={saving || earliest} onPress={back}>
+              <ChevronLeftIcon className="h-7 w-7" />
+            </Arrow>
+            {pair === null ? (
+              <div className="min-w-0 flex-1 space-y-3 p-2">{nothing}</div>
+            ) : (
+              <div className="grid min-w-0 flex-1 grid-cols-1 gap-3 py-1 md:auto-rows-fr md:grid-cols-2" data-testid="pair" data-pair={key}>
+                <Pane key={`${key}:first`} label="Photo A" assetId={pair.first} size={pair.first_size} view={view} onView={setView} onLoaded={onLoaded} externalUrl={externalUrl} advice={advice} />
+                <Pane key={`${key}:second`} label="Photo B" assetId={pair.second} size={pair.second_size} view={view} onView={setView} onLoaded={onLoaded} externalUrl={externalUrl} advice={advice} />
+              </div>
+            )}
+            <Arrow label="Next pair" shortcuts="ArrowRight" title={nextTitle} disabled={saving || nothingAhead} onPress={forward}>
+              <ChevronRightIcon className="h-7 w-7" />
+            </Arrow>
+          </div>
+          {upcoming !== null &&
+            [upcoming.first, upcoming.second].map((assetId) => <img key={assetId} src={assetUrl(assetId)} alt="" aria-hidden="true" data-testid="preload" className="hidden" />)}
+
+          <div className="space-y-2 border-t border-line bg-panel px-3 py-2 text-sm" data-testid="answer-bar">
+            {note !== null && <p data-testid="revisit-note">{note}</p>}
+            {unsaved}
+            {pending.some((press) => !press.advance) && <p data-testid="grid-saving">The grid&apos;s answers are still being saved, so no press is taken here until they are.</p>}
+            {saveError !== null && (
+              <p role="alert" className="text-bad-fg" data-testid="answer-error">
+                {saveError}
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="mr-1 font-semibold">{HOW_TO_ASK}</span>
+              {CHOICES.map(({ choice, label, key: letter, title }) => {
+                const marked = entry?.result?.answer === choice;
+                const waiting = choice !== "skip" && !seen && !marked;
+                return (
+                  <button
+                    key={choice}
+                    type="button"
+                    className={answerButton}
+                    aria-disabled={pair === null || saving || waiting}
+                    aria-pressed={entry?.result == null ? undefined : marked}
+                    aria-keyshortcuts={letter}
+                    title={saving ? "An answer is being saved" : pair !== null && waiting ? "Wait for both pictures to load" : title}
+                    onKeyDown={refuseRepeat}
+                    onClick={() => answer(choice)}
+                  >
+                    {marked && <CheckIcon />}
+                    {label}
+                    <Kbd>{letter}</Kbd>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                className={answerButton}
+                aria-disabled={pair === null}
+                aria-keyshortcuts="Z"
+                title="Toggle between the whole photos and zoomed (Z). The wheel zooms and a drag moves both photos."
+                onClick={() => pair !== null && setView(toggleZoom)}
+              >
+                Zoom
+                <Kbd>Z</Kbd>
+              </button>
+              <AnswerStrip memory={memory} />
+              {progress}
+            </div>
+          </div>
+        </>
+      )}
+      {help && <ShortcutHelp duplicates grid={grid} onClose={closeHelp} />}
     </div>
   );
 }

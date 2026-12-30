@@ -21,7 +21,7 @@ export function analysisReading(doc: PhotoAnalysisState): Reading {
   return { key: `${doc.run}|${doc.waiting_for.length > 0}`, done: doc.done, total: doc.total, cap: null };
 }
 
-export default function PhotoAnalysis() {
+export default function PhotoAnalysis({ className }: { className?: string }) {
   const scan = useScanRun<PhotoAnalysisState>({
     read: readAnalysis,
     stop: stopAnalysis,
@@ -40,6 +40,7 @@ export default function PhotoAnalysis() {
         stop: "Stop the running photo analysis. The photos it looked at stay analyzed.",
       }}
       scan={scan}
+      className={className}
       onStart={() => scan.start(startAnalysis, "Starting the photo analysis")}
       phase={analysisPhase}
       counts={analysisCounts}

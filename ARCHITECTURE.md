@@ -5005,6 +5005,8 @@ A missing setting, database, table, or grant is the run's error.
 The page lives at `#/duplicates`, and `DuplicatesPage.tsx` draws it.
 Its first line is Photo analysis, which `PhotoAnalysis.tsx` draws from the analysis routes as a scan row (section 7).
 Its counts are the photos already analyzed and skipped.
+The **Layout** switch stands before it, and the page shows one pair at a time, the default, or a grid (Grid below).
+The browser keeps the choice, and the grid's card size, in its local storage.
 The state starts with a capital, and while `waiting_for` names a queue it reads as waiting for Immich and names the queues.
 It shows no counts while `unchanged` is null, as during a run's first wait.
 The label's title says what the analysis does, and that nothing uses the result yet.
@@ -5013,7 +5015,7 @@ The answer bar under the pair counts the answers, a skip included, of the answer
 While a search runs it also says that more are being found, since the total grows.
 Export is disabled with its reason while `exportable` is 0.
 
-The two photos sit in two frames of equal size, stacked on a narrow window.
+One at a time, the two photos sit in two frames of equal size, stacked on a narrow window.
 They are the unedited previews, which are what the engines judged, since a proposed pair has no edits.
 A zoom past a preview's own pixels draws the full-size picture over it, also unedited.
 So a pair keeps the pictures it was judged on where one photo is edited later.
@@ -5028,15 +5030,21 @@ The wheel zooms at the pointer up to 12 times, and `Z` toggles between fit and 3
 A drag pans, and so do the arrow keys while zoomed.
 The next pair starts fitted, and its pictures are loaded ahead.
 
+Both layouts show the line "Same shot, even if edited?", and the keys help says how to answer.
+
 `S` answers same, `D` different, `K` skips, and `B` goes back.
 An arrow button at each side of the pair steps to the previous or the next pair.
 Left and Right do the same while the photos are fitted.
 A key is ignored with a modifier, on auto-repeat, in an input, and under a dialog.
-One answer is saved at a time, and a second press during it does nothing.
+The grid takes a held arrow, and no other held key.
+Answers are saved one at a time, in the order of the presses.
+One at a time takes no press while an answer is being saved.
+The browser asks before a reload that would lose one.
 Same and different wait until both pictures have loaded, so no pair is answered unseen, while skip does not.
 On a revisited pair the stored answer does not wait, since it sends nothing and only moves on.
 A failed save keeps the pair on screen with the error, except a 404, which says the pair is no longer proposed.
 Then the page drops the pair, says that nothing was saved, and reads the queue afresh.
+A failure the screen does not show is told by a notice that names the pair's two photos, until it is retried or dismissed.
 A save's outcome is held with the page's place, so a page returned to during a save refreshes and shows a failure on its pair.
 After a save the strip under the pair shows the answer, the category, and each engine's outcome and score, in a live region.
 On a reopened pair that pair's own line comes first, its answer or that it has none.
@@ -5053,6 +5061,30 @@ At 199 passed pairs Next is disabled on an unanswered one, so a read of 200 stil
 Next is also disabled on an unanswered pair that was not reopened, where no other pair waits.
 The app holds the queue and the trail, so the place outlives a visit to another page, and a reload drops it.
 The pair on screen stays first when the queue is read again.
+
+#### Grid
+
+`DuplicateCard.tsx` draws one card for each waiting pair, its photos fitted whole in boxes of a fixed shape.
+A card holds nothing of an engine's opinion before its answer, and every card has the same parts before and after.
+The area under its buttons has a fixed height, so an answer moves no card.
+The grid holds up to 20 cards, in the order they were added.
+A read of the queue adds pairs at the end, and never moves or removes a card.
+An answered card stays with its answer and verdicts, can be changed, and leaves at **Show more pairs** or a reload.
+There is no selection and no bulk answer.
+
+`S`, `D`, and `K` answer the card the focus is in, and the focus goes to the next unanswered card.
+A press by pointer leaves the focus on its card.
+A key does nothing where no card has the focus, or where a scroll took the focused card's photos out of view.
+The page says so then.
+Same and different wait for the card's two pictures, as one at a time does.
+A failed save marks its card, leaves the answer unset, and keeps the card.
+
+`Z` or a press on a photo opens that pair one at a time without changing the stored layout.
+**Back to the grid**, `Esc`, or the Grid option returns to the same card.
+A change of layout keeps the pair in focus, and both layouts read the same answers and passed pairs.
+A pair answered one at a time before the grid showed it waits no longer, so it has no card.
+An answer that lands for a press made elsewhere leaves the pair on screen.
+A second click within 600 ms of a move between the views is ignored, so a double click answers nothing.
 
 ### State and Routes
 

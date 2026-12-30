@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { SMALL } from "./env";
+import { chooseLayout } from "./helpers";
 
 const same = (page: Page) => page.getByRole("button", { name: /^Same/ });
 const different = (page: Page) => page.getByRole("button", { name: /^Different/ });
@@ -42,6 +43,28 @@ async function answersStayClearOfThePhotos(page: Page): Promise<void> {
   if (full !== null) await page.setViewportSize(full);
 }
 
+// Visits the grid and comes back without an answer, with `first` on screen before and after.
+async function looksThroughTheGrid(page: Page, first: string): Promise<void> {
+  await chooseLayout(page, "Grid");
+  const cards = page.locator("[data-card]");
+  await expect(cards).toHaveCount(4);
+  await expect(cards.first()).toBeFocused();
+  await expect(cards.first()).toHaveAttribute("data-card", first);
+  const [left, right] = await Promise.all((await cards.first().locator("figure").all()).map((photo) => photo.boundingBox()));
+  expect(left!.x + left!.width).toBeLessThanOrEqual(right!.x);
+  await expect(page.getByTestId("duplicate-grid")).not.toContainText(/engine|score|signature|alignment|unsure/i);
+  await page.keyboard.press("ArrowRight");
+  await expect(cards.nth(1)).toBeFocused();
+  const second = await cards.nth(1).getAttribute("data-card");
+  await page.keyboard.press("z");
+  await expect(page.getByTestId("pair")).toHaveAttribute("data-pair", second!);
+  await page.getByRole("button", { name: "Back to the grid" }).click();
+  await expect(cards.nth(1)).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await chooseLayout(page, "One at a time");
+  await expect(page.getByTestId("pair")).toHaveAttribute("data-pair", first);
+}
+
 test.afterAll(async ({ request }) => {
   const document = (await (await request.get(`${SMALL}/api/duplicates`)).json()) as { state: string };
   if (document.state === "running") expect((await request.post(`${SMALL}/api/duplicates/stop`, { data: {} })).ok()).toBe(true);
@@ -60,6 +83,7 @@ test("finds pairs, takes answers by key, goes back, and exports them", async ({ 
 
   const first = await ready(page);
   await expect(page.getByTestId("duplicates-page")).not.toContainText(/engine|score|signature|alignment|unsure/i);
+  await looksThroughTheGrid(page, first);
   await expect(page.getByRole("img", { name: "Photo A of the pair" })).toBeVisible();
   await stacksClearOfTheAnswers(page);
   const progress = page.getByTestId("answer-progress");
@@ -130,4 +154,26 @@ test("analyzes the photos, keeps the result over a reload, and leaves the pipeli
   await expect(step.getByTestId("step-work")).toHaveText("0 photos to analyze");
   await step.getByRole("link", { name: "Open Duplicates" }).click();
   await expect(page.getByTestId("duplicates-page")).toBeVisible();
+});
+
+// The save is served here, since later specs need the last pair to stay waiting.
+test("answers a card in the grid by pointer, and keeps the focus on it", async ({ page }) => {
+  await page.route("**/api/duplicates/answers", (route) => {
+    const sent = route.request().postDataJSON() as { first: string; second: string; answer: string };
+    return route.fulfill({ json: { ...sent, category: "control", verdicts: { alignment: { outcome: "different", score: 0.1 } } } });
+  });
+  await page.goto(`${SMALL}/#/duplicates`);
+  await chooseLayout(page, "Grid");
+  const card = page.locator("[data-card]");
+  await expect(card).toHaveCount(1);
+  await expect(card.getByRole("button", { name: /^Different/ })).toHaveAttribute("aria-disabled", "false");
+  const before = await card.boundingBox();
+  await card.getByRole("button", { name: /^Different/ }).click();
+  await expect(card.getByTestId("card-answer")).toContainText("Answer: Different");
+  await expect(card.getByTestId("card-answer")).toContainText("alignment engine:");
+  await expect(card).toBeFocused();
+  expect(await card.boundingBox()).toEqual(before);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
+  await expect.poll(() => page.getByTestId("duplicate-grid").evaluate((grid) => grid.scrollWidth - grid.clientWidth)).toBe(0);
 });
