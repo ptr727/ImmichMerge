@@ -67,7 +67,7 @@ from immich_merge.postgres_source import PostgresSource
 from immich_merge.replay import ReplayRefused
 from immich_merge.rotation_model import RotationModel
 from immich_merge.rotation_scan import RotationJudge
-from immich_merge.sign_in import SignIn, SignInGate
+from immich_merge.sign_in import PROTECTED_PREFIXES, SignIn, SignInGate
 from immich_merge.state import (
     UserState,
     add_confirmations,
@@ -1166,7 +1166,7 @@ def create_app(deps: Dependencies) -> FastAPI:
 
         @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
         def spa(request: Request, path: str) -> Response:
-            if request.method == "HEAD" and path.startswith(("api/", "img/", "healthz")):
+            if request.method == "HEAD" and (f"/{path}".startswith(PROTECTED_PREFIXES) or path == "healthz"):
                 raise HTTPException(status_code=405, detail="Method Not Allowed", headers={"Allow": "GET"})
             candidate = (static_dir / path).resolve()
             if path and candidate.is_file() and candidate.is_relative_to(root):

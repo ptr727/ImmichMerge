@@ -229,6 +229,7 @@ def test_a_missing_asset_is_not_answered_with_the_page(tmp_path: Path, path: str
         ("/", 200, "no-cache"),
         ("/assets/index-d7tCEUNX.js", 200, "public, max-age=31536000, immutable"),
         ("/assets/index-00000000.js", 404, None),
+        ("/healthz-x", 200, "no-cache"),
     ],
 )
 def test_head_answers_as_get_without_the_body(
