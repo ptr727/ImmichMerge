@@ -5044,7 +5044,8 @@ A save with no answer in 15 seconds is named as not known to be saved, and the n
 The server may still have stored it, so the same answer is then sent even where the pair already shows it.
 An answer that comes late completes its pair, unless a newer answer of that pair is already confirmed.
 The server can handle such a request after a newer one, and it stores whichever it handles last.
-So a late reply to an older request has the newest confirmed answer sent again.
+So a late reply to an older request has the newest confirmed answer sent again, also after a newer press failed.
+**Last answer** follows the order of the presses, so a late reply or a resend for an older pair does not replace it.
 Until the older request replies, a different answer says that the stored one is not known.
 After it, the pair says that it may be left out of the export.
 Sending the stored answer again never marks a pair revised (`answer_duplicate_pair`).
@@ -5081,6 +5082,8 @@ No card shows a verdict or a kind while any card of the grid waits for an answer
 An answered card then says its answer, and that the result shows once all the pairs there are answered.
 A skipped pair counts as answered, and so does one no longer proposed.
 A result once shown stays, and a pair that joins later holds back only answers not yet shown.
+Results show only after the grid has read the queue, since until then its cards may be only some of those waiting.
+A skip showed no result, so what it is changed to is held like a new answer.
 A pair answered on a card, or opened from one, holds its result back one at a time too.
 A pair answered in One at a time itself shows its result there as before, and the grid holds it like any other.
 A round can end past the grid's last card, so shown verdicts can narrow a pair the grid has not loaded.
@@ -5095,7 +5098,9 @@ The grid holds up to 20 cards, in the order they were added.
 A read of the queue adds pairs at the end, and never moves or removes a card.
 An answered card stays with its answer, can be changed, and leaves at **Show more pairs** or a reload.
 The bar under the grid has one height, so nothing in it moves a card.
-Its one line holds the newest message, and counts the answers not saved, which **Show that pair** goes through.
+Its one line holds a message, and counts the answers not saved, which **Show that pair** goes through.
+A message from a refused press lasts four seconds, or until a press is taken.
+Where the bar is narrow, the progress meter is left out and its count stays.
 There is no selection and no bulk answer.
 
 `S`, `D`, and `K` answer the card the focus is in, and the focus goes to the next unanswered card.

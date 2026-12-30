@@ -79,7 +79,8 @@ function keeping(memory: DuplicatesMemory, shown: DuplicatePair | null): Duplica
 }
 
 // `advance` says the press was made in One at a time, which goes on only while it still shows that pair.
-export function answered(memory: DuplicatesMemory, result: DuplicateResult, sent?: DuplicatePair, advance = true): DuplicatesMemory {
+// `latest` is false for a reply about an older press, which the last answer does not go back to.
+export function answered(memory: DuplicatesMemory, result: DuplicateResult, sent?: DuplicatePair, advance = true, latest = true): DuplicatesMemory {
   const key = pairKey(result);
   const at = memory.trail.findIndex((entry) => pairKey(entry.pair) === key);
   const pair = at >= 0 ? memory.trail[at].pair : (memory.queue.find((waiting) => pairKey(waiting) === key) ?? sent);
@@ -91,7 +92,7 @@ export function answered(memory: DuplicatesMemory, result: DuplicateResult, sent
     ...memory,
     queue: memory.queue.filter((waiting) => pairKey(waiting) !== key),
     trail: at >= 0 ? memory.trail.map((held, index) => (index === at ? entry : held)) : [...memory.trail, entry],
-    latest: result,
+    latest: latest || (memory.latest !== null && pairKey(memory.latest) === key) ? result : memory.latest,
   };
   const shown = currentPair(memory);
   if (advance && shown !== null && pairKey(shown) === key) return at >= 0 ? stepForward(next) : { ...next, gone: false };

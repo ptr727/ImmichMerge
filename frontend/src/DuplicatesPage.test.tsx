@@ -1283,6 +1283,98 @@ describe("two saves of one pair, answered in any order", () => {
     expect(screen.getByTestId("unsaved").textContent).toContain("An earlier answer may have been stored.");
   });
 
+  // Three presses of one pair, with A given up on. `F` is a refusal, which stores nothing.
+  const THREE = [
+    "|B HB RB |C HA RA HC RC",
+    "|B HB RB |C HC HA RA RC",
+    "|B HB RB |C HA HC RC RA",
+    "|B HB RB |C HC RC HA RA",
+    "|B HA HB RB |C RA HC RC",
+    "|B HB HA RB |C RA HC RC",
+    "|B HA RA HB RB |C HC RC",
+    "|B HB HA RA RB |C HC RC",
+  ];
+  const failed = (order: string, name: string) => (name === "-" ? order : order.replace(new RegExp(`H${name} `, "g"), "").replace(new RegExp(` H${name}$`), "").replace(`R${name}`, `F${name}`));
+  const threes = CHOSEN.flatMap((a) => CHOSEN.flatMap((b) => CHOSEN.flatMap((c) => THREE.flatMap((order) => ["-", "A", "B", "C"].map((name) => [a, b, c, failed(order, name)] as const)))));
+
+  it("ends with the card showing what is stored, over three presses with a failure at any place", { timeout: 120_000 }, async () => {
+    const wrong: string[] = [];
+    for (const [a, b, c, order] of threes) {
+      const { server, requests } = await model();
+      const named = new Map<string, Request>();
+      const resends = new Set<Request>();
+      const flush = async () => {
+        for (let at = 0; at < requests.length; at += 1) {
+          const request = requests[at];
+          if ([...named.values()].includes(request) || resends.has(request)) continue;
+          resends.add(request);
+          request.handle();
+          await request.reply();
+        }
+      };
+      const tap = (name: string, choice: DuplicateChoice) => {
+        const before = requests.length;
+        fireEvent.click(button(choice));
+        if (requests.length > before) named.set(name, requests[before]);
+      };
+      tap("A", a);
+      await wait(15_500);
+      for (const step of order.split(" ")) {
+        if (step.startsWith("|")) {
+          if (step === "|C") await flush();
+          tap(step.slice(1), step === "|B" ? b : c);
+          continue;
+        }
+        const request = named.get(step.slice(1));
+        if (request === undefined) continue;
+        if (step.startsWith("H")) request.handle();
+        else if (step.startsWith("F")) await request.refuse();
+        else await request.reply();
+      }
+      await flush();
+      await wait(10);
+      const stored = server.stored?.answer ?? null;
+      const exported = server.stored !== null && !server.stored.revised && server.stored.answer !== "skip";
+      const text = cardText(1) ?? "";
+      const told = text.includes("failed") || warning() !== "none";
+      if (stored !== shownAnswer() || warning() === "not known" || (server.stored?.revised === true && stored !== "skip" && !told)) wrong.push(`${a} ${b} ${c} ${order}: ${stored} ${exported} | ${text}`);
+      cleanup();
+      vi.unstubAllGlobals();
+      vi.stubGlobal("ResizeObserver", sizedObserver(() => ({ width: 400, height: 300 })));
+      window.localStorage.clear();
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it("sends the confirmed answer again where the press in its way is given up on too", async () => {
+    const { server, requests } = await model();
+    fireEvent.click(button("same"));
+    await wait(15_500);
+    fireEvent.click(button("skip"));
+    requests[1].handle();
+    await requests[1].reply();
+    fireEvent.click(button("different"));
+    requests[0].handle();
+    await requests[0].reply();
+    await wait(15_500);
+    expect(requests.map((request) => request.answer)).toEqual(["same", "skip", "different", "skip"]);
+    requests[3].handle();
+    await requests[3].reply();
+    expect(server.stored).toEqual({ answer: "skip", revised: true });
+  });
+
+  it("warns of nothing once the older save is refused", async () => {
+    const { requests } = await model();
+    fireEvent.click(button("same"));
+    await wait(15_500);
+    fireEvent.click(button("different"));
+    requests[1].handle();
+    await requests[1].reply();
+    await requests[0].refuse();
+    expect(cardText(1)).not.toContain("may be left out");
+    expect(cardText(1)).not.toContain("not known");
+  });
+
   it("shows a late stored answer beside the newer save that failed", async () => {
     const { server, requests } = await model();
     fireEvent.click(button("same"));
@@ -1458,5 +1550,179 @@ describe("Duplicates grid results", () => {
     await waitFor(() => expect(cardText(2)).toContain("Answer: Same"));
     fireEvent.click(screen.getByRole("button", { name: "Show more pairs" }));
     expect(cardKeys()).toEqual([1, 3].map(keyOf));
+  });
+});
+
+describe("Duplicates results until the grid has read the queue", () => {
+  const RESULT = /signature|alignment|kind|score/i;
+  const grids = () => screen.getByTestId("duplicate-grid").innerHTML;
+
+  async function two(first: string, second: string) {
+    const server = serve(4);
+    render(<DuplicatesPage externalUrl={null} />);
+    await shows(1);
+    press(first);
+    await shows(2);
+    press(second);
+    await shows(3);
+    return server;
+  }
+
+  it("shows none for the pair on screen, which is the only card until the queue is read", async () => {
+    await two("s", "d");
+    press("b");
+    layout("Grid");
+    await waitFor(() => expect(cardKeys()).toHaveLength(3));
+    expect(cardText(2)).toContain("Answer: Different");
+    expect(grids()).not.toMatch(RESULT);
+  });
+
+  it("holds what a skipped pair is changed to", async () => {
+    await two("s", "k");
+    press("b");
+    layout("Grid");
+    await waitFor(() => expect(cardKeys()).toHaveLength(3));
+    load();
+    fireEvent.click(inCard(2, /^Same/));
+    await waitFor(() => expect(cardText(2)).toContain("Answer: Same"));
+    expect(grids()).not.toMatch(RESULT);
+    fireEvent.click(within(card(3)).getByRole("button", { name: "Open Photo A in One at a time" }));
+    await shows(3);
+    expect(screen.getByTestId("duplicates-page").innerHTML).not.toMatch(RESULT);
+  });
+
+  it("holds a skipped card's change in the strip too", async () => {
+    await grid(3);
+    type("k");
+    await waitFor(() => expect(cardText(1)).toContain("Answer: Skipped"));
+    fireEvent.click(within(card(1)).getByRole("button", { name: "Open Photo A in One at a time" }));
+    await shows(1);
+    press("s");
+    await waitFor(() => expect(screen.getByTestId("duplicates-page").textContent).toContain("The result shows once all the pairs in the grid are answered."));
+    expect(screen.getByTestId("duplicates-page").innerHTML).not.toMatch(RESULT);
+  });
+
+  it("holds what a skip is changed to once a new pair waits, after the results were shown", async () => {
+    const server = await grid(1);
+    type("k");
+    await waitFor(() => expect(cardText(1)).toBe("Answer: Skipped"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Show more pairs" }).getAttribute("aria-disabled")).toBe("false"));
+    server.queue.push(pair(2));
+    server.doc = { ...server.doc, waiting: 1, done: 2 };
+    layout("One at a time");
+    layout("Grid");
+    await waitFor(() => expect(cardKeys()).toEqual([keyOf(1), keyOf(2)]));
+    load();
+    fireEvent.click(within(card(1)).getByRole("button", { name: "Open Photo A in One at a time" }));
+    await shows(1);
+    press("s");
+    await waitFor(() => expect(screen.getByTestId("duplicates-page").textContent).toContain("The result shows once all the pairs in the grid are answered."));
+    expect(screen.getByTestId("duplicates-page").innerHTML).not.toMatch(RESULT);
+  });
+
+  it("shows none where the queue cannot be read", async () => {
+    serve(3);
+    render(<DuplicatesPage externalUrl={null} />);
+    await shows(1);
+    press("s");
+    await shows(2);
+    press("b");
+    const rest = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url.startsWith("/api/duplicates/queue") ? reply(500, { detail: "the disk is full" }) : rest(url, init)));
+    layout("Grid");
+    await screen.findAllByText(/Reading the pairs failed/);
+    expect(cardKeys()).toEqual([keyOf(1)]);
+    expect(grids()).not.toMatch(RESULT);
+  });
+
+  it("shows none while a read is under way, over changes of layout", async () => {
+    const server = await grid(1);
+    const rest = globalThis.fetch;
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    type("s");
+    await waitFor(() => expect(cardText(1)).toContain("alignment"));
+    server.queue.push(pair(2), pair(3));
+    server.doc = { ...server.doc, waiting: 2, done: 3 };
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url.startsWith("/api/duplicates/queue") ? gate.then(() => rest(url, init)) : rest(url, init)));
+    layout("One at a time");
+    layout("Grid");
+    expect(cardText(1)).toContain("alignment");
+    await act(async () => release());
+    await waitFor(() => expect(cardKeys()).toHaveLength(3));
+  });
+
+  it("shows none when a dropped pair leaves only answered cards before the queue is read again", async () => {
+    const server = await grid(2);
+    server.queue.push(pair(3));
+    server.unknown = new Set([pair(2).first]);
+    type("s");
+    type("d");
+    await waitFor(() => expect(cardKeys()).toHaveLength(3));
+    expect(cardText(1)).toContain("Answer: Same");
+    expect(grids()).not.toMatch(RESULT);
+  });
+
+  it("leaves the last answer alone for an older pair's late reply", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const server = await grid(3);
+      const release = hold(server);
+      type("s");
+      server.gate = null;
+      await act(() => vi.advanceTimersByTimeAsync(15_500));
+      fireEvent.click(inCard(2, /^Skip/));
+      await waitFor(() => expect(cardText(2)).toContain("Answer: Skipped"));
+      await release();
+      await waitFor(() => expect(cardText(1)).toContain("Answer: Same"));
+      fireEvent.click(within(card(3)).getByRole("button", { name: "Open Photo A in One at a time" }));
+      await waitFor(() => expect(line("latest-answer")).toContain("Last answer: Skipped"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears a hint at a press that is taken, and after a moment", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const server = await grid(1);
+      const box = (top: number) => ({ top, bottom: top + 100, height: 100 }) as DOMRect;
+      const hint = () => screen.getByTestId("grid-hint").textContent;
+      const away = () => {
+        const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+          return this.dataset.testid === "duplicate-grid" ? box(0) : box(-90);
+        });
+        type("s");
+        expect(hint()).toContain("out of view");
+        spy.mockRestore();
+      };
+      away();
+      await act(() => vi.advanceTimersByTimeAsync(4100));
+      expect(hint()).toBe("");
+      away();
+      // The last waiting card, so the focus stays and no focus event clears the hint.
+      type("s");
+      expect(hint()).toBe("");
+      await waitFor(() => expect(posted(server)).toHaveLength(1));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says nothing of an earlier answer for a pair that is gone", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const server = await grid(2);
+      const release = hold(server);
+      type("s");
+      server.gate = null;
+      await act(() => vi.advanceTimersByTimeAsync(15_500));
+      server.unknown = new Set([pair(1).first]);
+      fireEvent.click(inCard(1, /^Same/));
+      await waitFor(() => expect(cardText(1)).toBe("That pair is no longer proposed, so nothing was saved."));
+      await release();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

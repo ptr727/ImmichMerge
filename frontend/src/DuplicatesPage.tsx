@@ -70,6 +70,7 @@ const CARD_GAP = 8;
 const DOUBLE_CLICK_MS = 600;
 // Within this long of a move of the cards that no scroll made up for, a pointer's press on one is not taken.
 const SHIFT_MS = 600;
+const HINT_MS = 4000;
 // How long after a save is given up on its answer is still listened for.
 const LATE_MS = 60_000;
 const NOT_KNOWN = "Not known to be saved: the server did not answer. Press an answer again.";
@@ -116,8 +117,6 @@ const NO_SAVES: Saves = { pending: [], finished: 0, failures: new Map(), unconfi
 interface Flight {
   press: Press;
   order: number;
-  // The answers of this pair that had no reply when it was sent.
-  before: readonly DuplicateChoice[];
   // The answers of older requests whose replies came after it was sent, so either may have been stored last.
   overtaken: DuplicateChoice[];
   givenUp: boolean;
@@ -126,11 +125,12 @@ interface Flight {
 
 // Every verdict waits until no card waits for an answer, since the queue's order would tell the last one.
 function revealed(memory: DuplicatesMemory, saves: Saves): Saves | null {
-  const answeredKeys = memory.trail.filter((entry) => entry.result !== null).map((entry) => pairKey(entry.pair));
-  const answeredSet = new Set(answeredKeys);
+  const answeredSet = new Set(memory.trail.filter((entry) => entry.result !== null).map((entry) => pairKey(entry.pair)));
+  // A skip had no result to show, so what it is changed to waits like any new answer.
+  const resulted = memory.trail.filter((entry) => entry.result !== null && entry.result.answer !== "skip").map((entry) => pairKey(entry.pair));
   if (memory.batch.length === 0 || !memory.batch.every((card) => answeredSet.has(pairKey(card)) || saves.failures.get(pairKey(card))?.gone)) return null;
-  if (saves.withheld.size === 0 && answeredKeys.every((key) => saves.shown.has(key))) return null;
-  return { ...saves, shown: new Set([...saves.shown, ...answeredKeys]), withheld: new Set() };
+  if (saves.withheld.size === 0 && resulted.every((key) => saves.shown.has(key))) return null;
+  return { ...saves, shown: new Set([...saves.shown, ...resulted]), withheld: new Set() };
 }
 
 function without<T>(map: ReadonlyMap<string, T>, keys: Iterable<string>): ReadonlyMap<string, T> {
@@ -164,8 +164,6 @@ export interface DuplicatesSession {
 export function useDuplicatesSession(): DuplicatesSession {
   const [memory, change] = useState<DuplicatesMemory>(EMPTY_MEMORY);
   const [saves, setSaves] = useState<Saves>(NO_SAVES);
-  const reveal = revealed(memory, saves);
-  if (reveal !== null) setSaves(() => reveal);
   const [layout, setLayout] = useStoredLayout("immichmerge.duplicatesLayout", "single");
   const [size, setSize] = useStoredSize("immichmerge.duplicatesCardSize");
   const [focus, setFocus] = useState<string | null>(null);
@@ -181,6 +179,8 @@ export function useDuplicatesSession(): DuplicatesSession {
   const flights = useRef(new Map<string, Flight[]>());
   const held = useRef(new Map<string, Flight>());
   const sends = useRef(0);
+  // The newest press whose answer stands as the last one.
+  const lastTold = useRef(0);
   const queued = useCallback(() => queue.current, []);
   const send = useCallback((press: Press) => {
     function enqueue(wanted: Press): boolean {
@@ -203,7 +203,7 @@ export function useDuplicatesSession(): DuplicatesSession {
       const key = pairKey(sent.pair);
       const known = flights.current.get(key) ?? [];
       const outstanding = () => (flights.current.get(key) ?? []).filter((other) => other.givenUp && !other.replied).map((other) => other.press.choice);
-      const flight: Flight = { press: sent, order: ++sends.current, before: outstanding(), overtaken: [], givenUp: false, replied: false };
+      const flight: Flight = { press: sent, order: ++sends.current, overtaken: [], givenUp: false, replied: false };
       flights.current.set(key, [...known, flight]);
 
       const settledBy = (previous: Saves): Pick<Saves, "unconfirmed"> => {
@@ -235,6 +235,7 @@ export function useDuplicatesSession(): DuplicatesSession {
       const patience = setTimeout(() => {
         flight.givenUp = true;
         ended({ pair: sent.pair, gone: false, dismissed: false, text: NOT_KNOWN });
+        repair();
       }, ACTION_TIMEOUT_MS);
       const last = setTimeout(() => cancel.abort(), LATE_MS);
       const settled = () => {
@@ -246,16 +247,17 @@ export function useDuplicatesSession(): DuplicatesSession {
         const newest = held.current.get(key);
         const newer = newest !== undefined && newest.order > flight.order;
         if (!newer) held.current.set(key, flight);
-        if (flight.before.some((choice) => choice !== flight.press.choice)) doubt();
+        const latest = !sent.again && flight.order > lastTold.current;
+        if (latest) lastTold.current = flight.order;
         if (!flight.givenUp) {
           const advance = sent.advance && showsSingle.current;
-          change((previous) => answered(previous, result, sent.pair, advance));
+          change((previous) => answered(previous, result, sent.pair, advance, latest));
           ended(null);
         } else {
           const sentSince = (flights.current.get(key) ?? []).filter((other) => other.order > flight.order);
           for (const other of sentSince) other.overtaken.push(flight.press.choice);
           // It was stored after all. A newer press that failed keeps its message beside it.
-          if (!newer) change((previous) => answered(previous, result, sent.pair, false));
+          if (!newer) change((previous) => answered(previous, result, sent.pair, false, latest));
           setSaves((previous) => ({
             ...previous,
             ...settledBy(previous),
@@ -277,6 +279,7 @@ export function useDuplicatesSession(): DuplicatesSession {
             if (!(error instanceof ApiError)) return;
             flight.replied = true;
             setSaves((previous) => ({ ...previous, ...settledBy(previous), finished: previous.finished + 1 }));
+            repair();
             return;
           }
           flight.replied = true;
@@ -287,6 +290,7 @@ export function useDuplicatesSession(): DuplicatesSession {
           if (gone) change((previous) => dropped(previous, key, advance, showing));
           // The strip under the pair says it where One at a time drops the pair itself.
           ended({ pair: sent.pair, gone, dismissed: gone && advance, text: gone ? "That pair is no longer proposed, so nothing was saved." : `Saving the answer failed: ${messageOf(error)}` });
+          if (!gone) repair();
         },
       );
     }
@@ -481,7 +485,15 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
   const entries = new Map(memory.trail.map((item) => [pairKey(item.pair), item]));
   const [cardPictures, setCardPictures] = useState<ReadonlySet<string>>(new Set());
   const [notices, setNotices] = useState<ReadonlyMap<string, string>>(new Map());
-  const [hint, setHint] = useState<string | null>(null);
+  // An object, so the same words said again last as long again.
+  const [hinted, setHinted] = useState<{ text: string } | null>(null);
+  const hint = hinted?.text ?? null;
+  const setHint = useCallback((text: string | null) => setHinted(text === null ? null : { text }), []);
+  useEffect(() => {
+    if (hinted === null) return;
+    const timer = setTimeout(() => setHinted(null), HINT_MS);
+    return () => clearTimeout(timer);
+  }, [hinted]);
   const [more, setMore] = useState(0);
   const [gridElement, setGridElement] = useState<HTMLDivElement | null>(null);
   const { width } = useSize(gridElement);
@@ -579,6 +591,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
       return;
     }
     if (entries.get(cardKey)?.result?.answer === choice && !unconfirmed.has(cardKey)) {
+      setHint(null);
       forget([cardKey]);
       goOn();
       return;
@@ -587,16 +600,19 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
       note("Not taken: wait for both pictures to load.");
       return;
     }
-    send({ pair: card, choice, advance: false, hold: (entries.get(cardKey)?.result ?? null) === null });
+    setHint(null);
+    send({ pair: card, choice, advance: false, hold: (entries.get(cardKey)?.result?.answer ?? "skip") === "skip" });
     goOn();
   };
 
+  const [queueRead, setQueueRead] = useState<{ wanted: string; error: string | null } | null>(null);
   const backToGrid = () => {
     switched.current = Date.now();
     wantedFocus.current = { key: opened, scroll: true };
     setFocus(opened);
     setOpened(null);
     setCardPictures(new Set());
+    setQueueRead(null);
   };
   const changeLayout = (next: Layout) => {
     if (opened !== null) {
@@ -608,6 +624,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
       return;
     }
     if (next === layout) return;
+    setQueueRead(null);
     if (next === "grid") {
       if (pair !== null) {
         change((previous) => carded(previous, pair));
@@ -639,7 +656,6 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
   };
 
   const [retry, setRetry] = useState(0);
-  const [queueRead, setQueueRead] = useState<{ wanted: string; error: string | null } | null>(null);
   const low = memory.queue.length <= REFILL_AT;
   // A change of any of these can mean there are pairs the held queue lacks.
   const wanted = doc === null ? null : [doc.run, doc.done, doc.state, low, memory.queue.length === 0 ? [doc.waiting, memory.back === 0] : "", passed, finished, retry, grid, more].join("|");
@@ -663,6 +679,12 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
     return () => controller.abort();
   }, [wanted, limit, grid, change]);
 
+  // Until the grid's read of the queue lands, its cards may be only some of those waiting.
+  const readThrough = grid && wanted !== null && queueRead?.wanted === wanted && queueRead.error === null;
+  useLayoutEffect(() => {
+    if (readThrough) setSaves((previous) => revealed(memory, previous) ?? previous);
+  }, [readThrough, memory, saves, setSaves]);
+
   const answer = (choice: DuplicateChoice) => {
     if (pair === null || queued().length > 0) return;
     // The stored answer again sends nothing, so it moves on even past a picture that cannot be loaded.
@@ -672,7 +694,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
       return;
     }
     if (choice !== "skip" && !seen) return;
-    send({ pair, choice, advance: true, hold: opened !== null && (entry?.result ?? null) === null });
+    send({ pair, choice, advance: true, hold: opened !== null && (entry?.result?.answer ?? "skip") === "skip" });
   };
   const move = (step: (previous: DuplicatesMemory) => DuplicatesMemory) => {
     if (queued().length === 0) change(step);
@@ -789,7 +811,7 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
   // Whether an answer given up on, and not yet replied to, differs from the one shown.
   const unsettled = (cardKey: string, choice: DuplicateChoice | undefined) => choice !== undefined && (unconfirmed.get(cardKey)?.some((other) => other !== choice) ?? false);
   // A later save's failure says nothing of an older one, which the server may still have stored.
-  const told = (cardKey: string, failure: Unsaved) => (unconfirmed.has(cardKey) && failure.text !== NOT_KNOWN ? `${failure.text}. An earlier answer may have been stored.` : failure.text);
+  const told = (cardKey: string, failure: Unsaved) => (unconfirmed.has(cardKey) && !failure.gone && failure.text !== NOT_KNOWN ? `${failure.text.replace(/\.$/, "")}. An earlier answer may have been stored.` : failure.text);
   const note = entry === null ? null : unsettled(key, entry.result?.answer) ? NOT_SETTLED : doubtful.has(key) && !entry.revised ? MAYBE_REVISED : revisitNote(entry, withheld.has(key));
   const advice = entry?.result == null || entry.result.answer === "skip" ? "Skip the pair." : "Press the same answer again to move on.";
   const nextTitle = saving
@@ -1045,11 +1067,11 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
               </p>
               {hint === null && gridLine}
             </div>
-            <div className="mt-1 flex flex-wrap items-center gap-2">
-              <span className="mr-1 font-semibold">{HOW_TO_ASK}</span>
+            <div className="mt-1 flex flex-wrap items-center gap-2 sm:flex-nowrap">
+              <span className="min-w-0 flex-1 text-xs leading-4 font-semibold sm:flex-none sm:text-sm">{HOW_TO_ASK}</span>
               <button
                 type="button"
-                className={answerButton}
+                className={`${answerButton} shrink-0`}
                 aria-disabled={finishedCards.size === 0}
                 title={finishedCards.size === 0 ? "No card here is answered yet" : "Take the answered cards away and show the next waiting pairs"}
                 onKeyDown={refuseRepeat}
@@ -1058,11 +1080,11 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
                 Show more pairs
               </button>
               {queueRead?.error != null && (
-                <button type="button" className={buttonClass} title={queueRead.error} onClick={() => setRetry((previous) => previous + 1)}>
+                <button type="button" className={`${buttonClass} shrink-0`} title={queueRead.error} onClick={() => setRetry((previous) => previous + 1)}>
                   Retry
                 </button>
               )}
-              {progress}
+              <div className="flex w-full min-w-0 justify-end text-right text-xs leading-4 sm:w-auto sm:flex-1 xl:text-sm [&_progress]:hidden xl:[&_progress]:inline-block">{progress}</div>
             </div>
           </div>
         </>
