@@ -224,6 +224,23 @@ describe("useSuspects reading again", () => {
     expect([...result.current.pages.keys()].sort()).toEqual([0, 1]);
   });
 
+  it("counts no page added after a failed read as a good read, and keeps the failure", async () => {
+    serve(Array.from({ length: 250 }, (_, n) => suspect(n + 1)));
+    const { result, rerender } = renderHook(({ version }) => useSuspects(DEFAULT_SUSPECT_QUERY, version), { initialProps: { version: 0 } });
+    await waitFor(() => expect(result.current.total).toBe(250));
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"Away"}') })));
+    rerender({ version: 1 });
+    await waitFor(() => expect(result.current.error).toBe("Away"));
+    vi.stubGlobal("fetch", real);
+    act(() => result.current.ensure(200, 200));
+    await waitFor(() => expect(result.current.pages.has(2)).toBe(true));
+    expect([result.current.readVersion, result.current.goodVersion, result.current.error]).toEqual([1, 0, "Away"]);
+    rerender({ version: 2 });
+    await waitFor(() => expect(result.current.goodVersion).toBe(2));
+    expect(result.current.error).toBeNull();
+  });
+
   it("drops a far page on a read again even when no page near the view but the first is loaded", async () => {
     const server = serve(Array.from({ length: 350 }, (_, n) => suspect(n + 1)));
     const { result, rerender } = renderHook(({ version }) => useSuspects(DEFAULT_SUSPECT_QUERY, version), { initialProps: { version: 0 } });
@@ -341,7 +358,7 @@ describe("OrientationPage", () => {
     expect(accept().disabled).toBe(true);
     expect(within(card(1)).getByTestId("accept-status").textContent).toBe("Pick the upright option");
     press(1, "Enter");
-    expect(screen.getByTestId("orientation-note").textContent).toBe("Pick the upright option first, with 1, 2, 3, or 4.");
+    expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000001: Pick the upright option first, with 1, 2, 3, or 4.");
     expect(card(1).dataset.accepted).toBe("false");
     expect(server.posts).toEqual([]);
 
@@ -517,7 +534,7 @@ describe("OrientationPage", () => {
     press(1, "2");
     expect(server.posts).toHaveLength(1);
     expect(card(1).dataset.shownTurn).toBe("0");
-    expect(screen.getByTestId("orientation-note").textContent).toBe("Wait until the dismiss, restore, or unpair is answered and the queue is read again.");
+    expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000001: Wait until the dismiss, restore, or unpair is answered and the queue is read again.");
     expect((within(card(1)).getByRole("button", { name: "Turn 90° clockwise (key 2)" }) as HTMLButtonElement).disabled).toBe(true);
     server.gate = null;
     await act(async () => {
@@ -575,7 +592,7 @@ describe("OrientationPage", () => {
     press(1, "d");
     await waitFor(() =>
       expect(screen.getByTestId("orientation-note").textContent).toBe(
-        "Not changed: the photo or its pair partner changed while the request was out. Try again once the queue is read again.",
+        "Photo 000001: Not changed: the photo or its pair partner changed while the request was out. Try again once the queue is read again.",
       ),
     );
     await waitFor(() => expect(card(1).dataset.status).toBe("pending"));
@@ -589,7 +606,7 @@ describe("OrientationPage", () => {
     server.queue = server.queue.map((item) => (item.asset_id === suspect(1).asset_id ? { ...item, status: "fixed" } : item));
     server.refuse = true;
     press(1, "d");
-    await waitFor(() => expect(screen.getByTestId("orientation-note").textContent).toBe("Not changed: it shows fixed now."));
+    await waitFor(() => expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000001: Not changed: it shows fixed now."));
     await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("1 suspect"));
     await waitFor(() => expect(document.activeElement).toBe(card(2)));
   });
@@ -628,7 +645,7 @@ describe("OrientationPage", () => {
     server.refuse = true;
     act(() => card(1).focus());
     press(1, "d");
-    await waitFor(() => expect(screen.getByTestId("orientation-note").textContent).toMatch(/^Not changed/));
+    await waitFor(() => expect(screen.getByTestId("orientation-note").textContent).toMatch(/^Photo 000001: Not changed/));
     server.refuse = false;
     act(() => card(2).focus());
     press(2, "d");
@@ -716,11 +733,11 @@ describe("OrientationPage", () => {
     ] as const) {
       press(n, "2");
       expect(card(n).dataset.shownTurn).toBe("0");
-      expect(screen.getByTestId("orientation-note").textContent).toBe(`A suspect showing ${shown} cannot be turned.`);
+      expect(screen.getByTestId("orientation-note").textContent).toBe(`Photo 00000${n}: A suspect showing ${shown} cannot be turned.`);
       press(n, "d");
     }
     expect(server.posts).toEqual([]);
-    expect(screen.getByTestId("orientation-note").textContent).toBe("A suspect showing partner fixed cannot be dismissed.");
+    expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000002: A suspect showing partner fixed cannot be dismissed.");
     expect(within(card(1)).getByTestId("suspect-status").textContent).toBe("Fixed");
   });
 
@@ -735,7 +752,7 @@ describe("OrientationPage", () => {
       [3, "partner fixed", ""],
     ] as const) {
       press(n, "1");
-      expect(screen.getByTestId("orientation-note").textContent).toBe(`A suspect showing ${shown} cannot be picked.${extra}`);
+      expect(screen.getByTestId("orientation-note").textContent).toBe(`Photo 00000${n}: A suspect showing ${shown} cannot be picked.${extra}`);
       expect((within(card(n)).getByRole("button", { name: "Current picture (key 1)" }) as HTMLButtonElement).disabled).toBe(true);
       expect(card(n).dataset.accepted).toBe("false");
       // The current picture stays at full strength, so the photo as it is stays visible, while the turns are dimmed.
@@ -1912,7 +1929,7 @@ describe("one photo at a time", () => {
     fireEvent.click(button(/^Can't tell/));
     fireEvent.click(tile());
     expect(tile().getAttribute("aria-pressed")).toBe("false");
-    expect(screen.queryByTestId("orientation-note")).toBeNull();
+    expect(screen.getByTestId("orientation-note").textContent).toBe("Wait for the picture to load");
     expect(off(/^Already upright/)).toBe(true);
     expect(button(/^Already upright/).disabled).toBe(false);
     expect(button(/^Already upright/).title).toBe("Wait for the picture to load");
@@ -2104,25 +2121,25 @@ describe("one photo at a time", () => {
   });
 
   describe("after a live run", () => {
-    const applied = (n: number): OrientationRun =>
+    const applied = (n: number, outcome: string, kind: "apply" | "undo"): OrientationRun =>
       ({
         run_id: "run-1",
         journal_id: 1,
-        kind: "apply",
+        kind,
         state: "done",
         mode: "live",
         started_at: "2026-01-01T00:00:00+00:00",
         finished_at: "2026-01-01T00:00:01+00:00",
         totals: { assets: 1 },
-        items: [{ asset_id: id(n), turn: 90, outcome: "verified", detail: null }],
+        items: [{ asset_id: id(n), turn: 90, outcome, detail: null }],
       }) as unknown as OrientationRun;
 
-    function Runs({ n }: { n: number }) {
+    function Runs({ n, outcome, kind }: { n: number; outcome: string; kind: "apply" | "undo" }) {
       const session = useOrientationSession();
       const [here, setHere] = useState(true);
       return (
         <>
-          <button type="button" onClick={() => session.setRun(applied(n))}>
+          <button type="button" onClick={() => session.setRun(applied(n, outcome, kind))}>
             end run
           </button>
           <button type="button" onClick={() => setHere((previous) => !previous)}>
@@ -2133,10 +2150,10 @@ describe("one photo at a time", () => {
       );
     }
 
-    async function start(n: number) {
+    async function start(n: number, outcome = "verified", kind: "apply" | "undo" = "apply") {
       window.localStorage.setItem("immichmerge.orientationLayout", "single");
       const server = serve(queue(4));
-      render(<Runs n={n} />);
+      render(<Runs n={n} outcome={outcome} kind={kind} />);
       await waitFor(() => expect(shown()).toBe(id(1)));
       return server;
     }
@@ -2187,6 +2204,25 @@ describe("one photo at a time", () => {
       load();
       for (const pressed of ["1", "Enter", "d", "x"]) key(pressed);
       expect(server.posts).toEqual([]);
+    });
+
+    it("takes no answer on a photo the run included and did not fix, and says what happened", async () => {
+      const server = await start(1, "mismatch");
+      fireEvent.click(screen.getByRole("button", { name: "end run" }));
+      await waitFor(() => expect(screen.getByTestId("ran-status").textContent).toBe("The run that just ended, for this photo: Immich holds other edits"));
+      load();
+      for (const pressed of ["1", "2", "Enter", "d", "x"]) key(pressed);
+      expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted");
+      expect(server.posts).toEqual([]);
+    });
+
+    it.each([
+      ["not attempted", "The run that just ended, for this photo: Not attempted"],
+      ["verified", "The run that just ended undid this photo's fix"],
+    ])("says what an undo did to the photo it ended on, where the outcome is %s", async (outcome, text) => {
+      await start(1, outcome, "undo");
+      fireEvent.click(screen.getByRole("button", { name: "end run" }));
+      await waitFor(() => expect(screen.getByTestId("ran-status").textContent).toBe(text));
     });
 
     it("waits for a read that succeeded after the run, however many fail", async () => {
@@ -2261,8 +2297,112 @@ describe("one photo at a time", () => {
     fireEvent.click(screen.getByRole("radio", { name: /^All \d/, checked: false }));
     await waitFor(() => expect(shown()).toBe(id(1)));
     await act(async () => fail());
+    await waitFor(() => expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000001: Dismiss failed: Immich is away"));
     expect(screen.queryByTestId("answer-error")).toBeNull();
     expect(screen.queryByTestId("unsaved")).toBeNull();
+  });
+
+  it("still tells a grid dismiss that failed after another tab was visited", async () => {
+    serve(queue(2));
+    const real = globalThis.fetch;
+    let fail = () => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) =>
+        url.endsWith("/dismiss")
+          ? new Promise((resolve) => {
+              fail = () => resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich is away"}') });
+            })
+          : real(url, init),
+      ),
+    );
+    function Tabs() {
+      const session = useOrientationSession();
+      const [here, setHere] = useState(true);
+      return (
+        <>
+          <button type="button" onClick={() => setHere((previous) => !previous)}>
+            other tab
+          </button>
+          {here && <OrientationPage session={session} externalUrl={null} status={null} onApply={() => {}} onUndo={() => {}} confirming={false} />}
+        </>
+      );
+    }
+    render(<Tabs />);
+    await waitFor(() => expect(card(1)).toBeTruthy());
+    fireEvent.keyDown(card(1), { key: "d" });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+    fireEvent.click(screen.getByRole("button", { name: "other tab" }));
+    await act(async () => fail());
+    fireEvent.click(screen.getByRole("button", { name: "other tab" }));
+    expect((await screen.findByTestId("orientation-note")).textContent).toBe("Photo 000001: Dismiss failed: Immich is away");
+  });
+
+  // The server stores a dismissal as upright and its answer is lost, so the view still shows the photo pending.
+  async function lostUpright() {
+    const server = await open(queue(3));
+    const real = globalThis.fetch;
+    const stored = suspect(1, { status: "dismissed", dismiss_answer: "upright" });
+    let sent = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        const reply = (status: number, body: unknown) => Promise.resolve({ ok: status < 300, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+        if (url.endsWith("/dismiss")) {
+          sent += 1;
+          return sent === 1 ? reply(502, { detail: "Lost" }) : reply(200, { changed: [], skipped: [{ asset_id: id(1), status: "dismissed" }] });
+        }
+        if (url.includes("/suspects?") && url.includes("status=dismissed")) return reply(200, { total: 1, suspects: [stored], counts: { source: {}, status: {} } });
+        return real(url, init);
+      }),
+    );
+    key("d");
+    await waitFor(() => expect(screen.getByTestId("unsaved")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Show that photo" }));
+    load();
+    expect(shown()).toBe(id(1));
+    return server;
+  }
+
+  it("stays on a photo dismissed already with another answer, and says which", async () => {
+    await lostUpright();
+    key("x");
+    expect(shown()).toBe(id(1));
+    await waitFor(() => expect(screen.getByTestId("answer-error").textContent).toBe("Not changed: it was already dismissed as already upright. Enter or D restores it first."));
+    expect(shown()).toBe(id(1));
+    expect(screen.getByTestId("suspect-status")).toBeTruthy();
+    expect(button(/^Restore/)).toBeTruthy();
+  });
+
+  it("goes on without a word of failure where the stored answer is the one given", async () => {
+    await lostUpright();
+    key("d");
+    expect(shown()).toBe(id(1));
+    await waitFor(() => expect(shown()).toBe(id(2)));
+    expect(screen.queryByTestId("answer-error")).toBeNull();
+    expect(screen.queryByTestId("unsaved")).toBeNull();
+    expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000001: Dismissed. The dismissed filter can restore it.");
+  });
+
+  it("gives the focus to the view when a dialog closes, and leaves it in an open one", async () => {
+    await open(queue(2));
+    const view = screen.getByTestId("single-view");
+    const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+    fireEvent.click(screen.getByRole("button", { name: "Scans and filters" }));
+    const opener = screen.getByRole("button", { name: /smart search/i });
+    act(() => opener.focus());
+    press1(opener);
+    await settle();
+    const dialog = screen.getByRole("dialog");
+    const preset = within(dialog).getAllByRole("button")[0];
+    act(() => preset.focus());
+    press1(preset);
+    await settle();
+    expect(document.activeElement).toBe(preset);
+    press1(within(dialog).getByRole("button", { name: "Cancel" }));
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(view);
   });
 
   it("takes back a failed dismiss once a read shows the photo answered", async () => {

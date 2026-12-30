@@ -30,7 +30,7 @@ const ids = (walk: Walk) => walk.trail.map((entry) => entry.suspect.asset_id);
 
 const no: Failure = { text: "no", from: "pending", save: false };
 const next = (walk: Walk, mode: "open" | "any" = "open") => stepNext(walk, open, mode);
-const fixed = () => ({ patch: { status: "fixed" as const }, turn: 90 as const });
+const fixed = () => ({ patch: { status: "fixed" as const }, turn: 90 as const, text: "ran" });
 
 const walked = (pages: Pages, ...places: number[]): Walk => places.reduce((walk, place) => visitListed(walk, pages, pages.get(0)![place], place), emptyWalk("k"));
 
@@ -114,7 +114,7 @@ describe("the walk", () => {
     const removed = removeSeen(walk, ["a1"], "open", fixed);
     expect([ids(removed), removed.at, [...removed.errors.keys()], ranShown(removed)]).toEqual([["a3"], 0, ["a3"], false]);
     const kept = removeSeen(walk, ["a3"], "open", fixed);
-    expect([ids(kept), kept.at, kept.ran, [...kept.errors.keys()]]).toEqual([["a3", "a1"], 0, { id: "a3", turn: 90, edits: "fp-3" }, ["a1"]]);
+    expect([ids(kept), kept.at, kept.ran, [...kept.errors.keys()]]).toEqual([["a3", "a1"], 0, { id: "a3", turn: 90, text: "ran", edits: "fp-3" }, ["a1"]]);
     expect(kept.trail[0].suspect.status).toBe("fixed");
   });
 

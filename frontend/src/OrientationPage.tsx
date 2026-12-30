@@ -15,7 +15,7 @@ import AutomaticScans from "./AutomaticScans";
 import ClipScan from "./ClipScan";
 import RotationScan from "./RotationScan";
 import { RUNNING_REFRESH_MS, type ScanRefresh } from "./useScanPoll";
-import { RunPanel, isOrientationRun, runningRun, spentTurns } from "./OrientationDialog";
+import { RunPanel, isOrientationRun, outcomeLabel, runningRun, spentTurns } from "./OrientationDialog";
 import OneAtATime from "./OneAtATime";
 import OtherRunNote from "./OtherRunNote";
 import { readNow, useRunWatch } from "./runWatch";
@@ -61,7 +61,7 @@ import type {
   Turn,
   UnpairResult,
 } from "./types";
-import { clearError, currentSeen, emptyWalk, failAnswer, listedIndex, noteDismissed, noteQueued, patchSeen, removeSeen, suspectAt, visitListed, type Walk } from "./walk";
+import { answered, clearError, currentSeen, emptyWalk, failAnswer, listedIndex, noteDismissed, noteQueued, patchSeen, removeSeen, suspectAt, visitListed, type RunResult, type Walk } from "./walk";
 
 const AHEAD = 40;
 export const SEARCH_PRESETS = ["a photo rotated sideways", "an upside-down photo"] as const;
@@ -79,6 +79,8 @@ export const selectedEntries = (accepted: readonly AcceptedEntry[], selected: Re
 // What the tab keeps across a visit to another tab lives in the app: its filters, its place in the grid, and its turns.
 // A reload of the page drops all of it but the accepted turns, which the server stores.
 export interface OrientationSession {
+  note: string | null;
+  setNote: (note: string | null) => void;
   query: SuspectQuery;
   setQuery: (patch: Partial<SuspectQuery>) => void;
   turns: AcceptedTurns;
@@ -128,7 +130,9 @@ export function useOrientationSession(): OrientationSession {
     setWalk(emptyWalk(queryKey(next)));
     setQueryState(next);
   }, []);
-  return { query, setQuery, turns, focusIndex, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected, layout, setLayout, walk, setWalk };
+  // What the page last said of an answer, held here so a failure is still told after another tab was visited.
+  const [note, setNote] = useState<string | null>(null);
+  return { note, setNote, query, setQuery, turns, focusIndex, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected, layout, setLayout, walk, setWalk };
 }
 
 interface Listing {
@@ -461,8 +465,26 @@ interface Props {
   confirming: boolean;
 }
 
+// Up to three photos by name, with a count of the rest.
+const namesOf = (ids: readonly string[]): string => `${ids.slice(0, 3).map((id) => photoLabel({ asset_id: id })).join(", ")}${ids.length > 3 ? ` and ${ids.length - 3} more` : ""}`;
+
+// The dismissed suspect as the queue holds it, or null where it cannot be read.
+async function storedDismissal(suspect: Suspect): Promise<Suspect | null> {
+  const query: SuspectQuery = { source: suspect.source, status: "dismissed", faces: "any" };
+  try {
+    for (let offset = 0; ; offset += SUSPECTS_PAGE) {
+      const page = await getJson<SuspectsPage>(suspectsUrl(query, offset, SUSPECTS_PAGE));
+      const found = page.suspects.find((item) => item.asset_id === suspect.asset_id);
+      if (found !== undefined) return found;
+      if (offset + SUSPECTS_PAGE >= page.total) return null;
+    }
+  } catch {
+    return null;
+  }
+}
+
 export default function OrientationPage({ session, externalUrl, status, onApply, onUndo, confirming }: Props) {
-  const { query, setQuery, turns, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected, layout, setLayout, walk, setWalk } = session;
+  const { note, setNote, query, setQuery, turns, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected, layout, setLayout, walk, setWalk } = session;
   const single = layout === "single";
   const filterKey = queryKey(query);
   const { review, current: currentReview, edit, match, forget, storeBulk, read: readStored, settled, failed, bulkFailed, dismissFailed } = turns;
@@ -497,7 +519,6 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   const [unfolded, setUnfolded] = useState(false);
   const folded = single && !unfolded;
   const [bulk, setBulk] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
   // Read by the handlers, so a key pressed again before the answer is refused rather than sent twice.
   const busyRef = useRef(busyIds);
@@ -571,10 +592,15 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       if (changed.length > 0) {
         setHold(versionRef.current + 1);
         const mode = pendingRef.current ? "open" : "any";
-        const after = (assetId: string): { patch: Partial<Suspect>; turn: 0 | Turn } => {
+        const after = (assetId: string): RunResult => {
           const item = ended.items.find((found) => found.asset_id === assetId);
-          if (item?.outcome !== "verified") return { patch: { undo: null }, turn: 0 };
-          return ended.kind === "apply" ? { patch: { status: "fixed", undo: null }, turn: item.turn ?? 0 } : { patch: { status: "pending", undo: null }, turn: 0 };
+          if (item?.outcome !== "verified") {
+            const what = item === undefined ? "The run that just ended included this photo" : `The run that just ended, for this photo: ${outcomeLabel(item, ended.kind)}`;
+            return { patch: { undo: null }, turn: 0, text: what };
+          }
+          return ended.kind === "apply"
+            ? { patch: { status: "fixed", undo: null }, turn: item.turn ?? 0, text: "The run that just ended fixed this photo" }
+            : { patch: { status: "pending", undo: null }, turn: 0, text: "The run that just ended undid this photo's fix" };
         };
         setWalk((previous) => removeSeen(previous, changed, mode, after));
       }
@@ -605,6 +631,24 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     const card = scrollEl?.querySelector<HTMLElement>(`[data-index="${focusIndex}"]`);
     (card ?? scrollEl ?? document.querySelector<HTMLElement>('[data-testid="single-view"]'))?.focus({ preventScroll: true });
   }, [runId, confirming, scrollEl, focusIndex]);
+
+  // A closed dialog hands the focus back to its button, where Enter would open it again rather than answer.
+  useEffect(() => {
+    if (!single) return;
+    const modal = () => document.querySelector('[aria-modal="true"]') !== null;
+    let open = modal();
+    const watch = new MutationObserver(() => {
+      const now = modal();
+      if (open && !now) {
+        setTimeout(() => {
+          if (!modal()) document.querySelector<HTMLElement>('[data-testid="single-view"]')?.focus({ preventScroll: true });
+        });
+      }
+      open = now;
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+    return () => watch.disconnect();
+  }, [single]);
 
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
@@ -731,37 +775,39 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     walkRef.current = walk;
   });
   // A note about one photo names it in the one-at-a-time view, which may have gone on by the time it lands.
-  const say = useCallback((suspect: Pick<Suspect, "asset_id">, text: string) => setNote(single ? `${photoLabel(suspect)}: ${text}` : text), [single]);
+  const say = useCallback((suspect: Pick<Suspect, "asset_id">, text: string) => setNote(single ? `${photoLabel(suspect)}: ${text}` : text), [single, setNote]);
 
-  // The one-at-a-time view shows a failure on the photo's own alert, which goes when its cause does.
+  // Why an answer was not taken, or not stored, always names its photo.
+  const refuse = useCallback((suspect: Pick<Suspect, "asset_id">, text: string) => setNote(`${photoLabel(suspect)}: ${text}`), [setNote]);
+  // The one-at-a-time view shows a failure on the photo's own alert, where its walk takes it, and the note says it elsewhere.
   const sayFailed = useCallback(
-    (id: string, text: string) => {
-      const alerted = singleRef.current && walkRef.current.trail.some((entry) => entry.suspect.asset_id === id);
-      if (!alerted) say({ asset_id: id }, text);
+    (id: string, sentUnder: string, text: string) => {
+      const alerted = singleRef.current && walkRef.current.key === sentUnder && walkRef.current.trail.some((entry) => entry.suspect.asset_id === id);
+      if (!alerted) refuse({ asset_id: id }, text);
     },
-    [say],
+    [refuse],
   );
 
   // A card whose dismiss, restore, or unpair is still settling takes no turn, accept, or dismiss key, and the note says why.
   const refusedWhileBusy = useCallback((suspect: Suspect) => {
     if (!busyRef.current.has(suspect.asset_id)) return false;
-    say(suspect, "Wait until the dismiss, restore, or unpair is answered and the queue is read again.");
+    refuse(suspect, "Wait until the dismiss, restore, or unpair is answered and the queue is read again.");
     return true;
-  }, [say]);
+  }, [refuse]);
 
   const onPick = useCallback(
     (suspect: Suspect, angle: 0 | Turn) => {
       if (refusedWhileBusy(suspect)) return;
       if (!canTurn(suspect)) {
         const shown = statusLabel(suspect.status).toLowerCase();
-        if (angle !== 0) say(suspect, `A suspect showing ${shown} cannot be turned.`);
-        else say(suspect, `A suspect showing ${shown} cannot be picked.${suspect.status === "dismissed" ? " Enter restores it." : ""}`);
+        if (angle !== 0) refuse(suspect, `A suspect showing ${shown} cannot be turned.`);
+        else refuse(suspect, `A suspect showing ${shown} cannot be picked.${suspect.status === "dismissed" ? " Enter restores it." : ""}`);
         return;
       }
       setNote(null);
       edit([suspect.asset_id], (previous) => pick(previous, suspect, angle));
     },
-    [edit, refusedWhileBusy, say],
+    [edit, refusedWhileBusy, refuse, setNote],
   );
 
   const keyRef = useRef(filterKey);
@@ -775,7 +821,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   // Sends one card's dismiss, restore, or unpair. The card stays busy until the read that shows the answer lands, and
   // a focused card the answer takes out of the grid hands the focus to the card that takes its place.
   const sendForCard = useCallback(
-    <T,>(id: string, statusFrom: SuspectStatus, url: string, action: string, onAnswer: (result: T) => void, extra?: { answer: DismissAnswer }) => {
+    <T,>(id: string, statusFrom: SuspectStatus, url: string, action: string, onAnswer: (result: T) => void | Promise<void>, extra?: { answer: DismissAnswer }) => {
       busyRef.current = new Set(busyRef.current).add(id);
       setBusyIds((previous) => new Set(previous).add(id));
       setNote(null);
@@ -786,7 +832,8 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       settled()
         .then(() => postJson<T>(url, { asset_ids: [id], ...extra }))
         .then(
-          (result) => {
+          async (result) => {
+            await onAnswer(result);
             // The read that refresh() below starts, the first one to show the answered status.
             const until = versionRef.current + 1;
             // The card is found by its asset, since a read that landed while the request was out can have moved it.
@@ -797,13 +844,12 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
               cards.set(id, Number(drawn.dataset.index));
               refocusAt.current = { cards, last: id, until };
             }
-            onAnswer(result);
             holds.current.set(id, until);
             refresh();
           },
           (error: unknown) => {
             const text = `${action} failed: ${messageOf(error)}`;
-            sayFailed(id, text);
+            sayFailed(id, sentUnder, text);
             onWalk((previous) => failAnswer(previous, id, { text, from, save: false }), sentUnder);
           },
         )
@@ -811,7 +857,12 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
           if (!holds.current.has(id)) release(id);
         });
     },
-    [refresh, release, scrollEl, settled, onWalk, sayFailed],
+    [refresh, release, scrollEl, settled, onWalk, sayFailed, setNote],
+  );
+
+  const isOpen = useCallback(
+    (suspect: Suspect) => suspect.status === "pending" && !busyRef.current.has(suspect.asset_id) && currentReview().get(suspect.asset_id)?.accepted !== true,
+    [currentReview],
   );
 
   // Dismisses a pending card with what the user says of the photo, or restores a dismissed one.
@@ -820,38 +871,56 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       if (refusedWhileBusy(suspect)) return false;
       const restoring = suspect.status === "dismissed";
       if (!restoring && suspect.status !== "pending") {
-        say(suspect, `A suspect showing ${statusLabel(suspect.status).toLowerCase()} cannot be dismissed.`);
+        refuse(suspect, `A suspect showing ${statusLabel(suspect.status).toLowerCase()} cannot be dismissed.`);
         return false;
       }
       const id = suspect.asset_id;
       const sentUnder = keyRef.current;
       sendForCard<StatusChange>(id, suspect.status, `/api/orientation/${restoring ? "restore" : "dismiss"}`, restoring ? "Restore" : "Dismiss", (result) => {
-        if (result.changed.includes(id)) {
+        const taken = () => {
           patch(id, restoring ? "pending" : "dismissed", restoring ? null : answer);
-          onWalk((previous) => noteDismissed(patchSeen(previous, id, { status: restoring ? "pending" : "dismissed", dismiss_answer: restoring ? null : answer }), id, !restoring), sentUnder);
+          const mode = pendingRef.current ? "open" : "any";
+          onWalk((previous) => {
+            const patched = noteDismissed(patchSeen(previous, id, { status: restoring ? "pending" : "dismissed", dismiss_answer: restoring ? null : answer }), id, !restoring);
+            return answered(patched, id, isOpen, mode);
+          }, sentUnder);
           forget([id]);
           say(suspect, restoring ? "Restored to pending." : "Dismissed. The dismissed filter can restore it.");
-          return;
-        }
+        };
+        const notTaken = (text: string, change: Partial<Suspect>) => {
+          sayFailed(id, sentUnder, text);
+          onWalk((previous) => failAnswer(patchSeen(previous, id, change), id, { text, from: change.status ?? suspect.status, save: false }), sentUnder);
+        };
+        if (result.changed.includes(id)) return taken();
         const shown = result.skipped.find((item) => item.asset_id === id)?.status ?? null;
+        // A photo dismissed already may hold another answer, so only the same one, read back, counts as stored.
+        if (!restoring && shown === "dismissed") {
+          return storedDismissal(suspect).then((stored) => {
+            const held = stored?.dismiss_answer ?? null;
+            if (held === answer) return taken();
+            const as = held === "upright" ? " as already upright" : held === "unclear" ? " as Can't tell" : "";
+            notTaken(`Not changed: it was already dismissed${as}. Enter or D restores it first.`, { status: "dismissed", dismiss_answer: held });
+          });
+        }
         const text =
           shown === null
             ? "Not changed: the photo is no longer in the queue."
             : shown === suspect.status
               ? "Not changed: the photo or its pair partner changed while the request was out. Try again once the queue is read again."
               : `Not changed: it shows ${statusLabel(shown).toLowerCase()} now.`;
-        sayFailed(id, text);
-        // A photo already in the wanted state needs no answer, so it is not one that was left unsaved.
-        const done = shown === (restoring ? "pending" : "dismissed");
-        onWalk((previous) => {
-          const patched = shown === null ? previous : patchSeen(previous, id, { status: shown });
-          return done ? patched : failAnswer(patched, id, { text, from: suspect.status, save: false });
-        }, sentUnder);
+        // A restore of a photo that shows pending already needs no answer.
+        if (restoring && shown === "pending") {
+          refuse(suspect, text);
+          onWalk((previous) => patchSeen(previous, id, { status: shown }), sentUnder);
+          return;
+        }
+        sayFailed(id, sentUnder, text);
+        onWalk((previous) => failAnswer(shown === null ? previous : patchSeen(previous, id, { status: shown }), id, { text, from: suspect.status, save: false }), sentUnder);
       }, !restoring && answer === "unclear" ? { answer } : undefined);
       // A restore leaves the photo to be answered.
       return !restoring;
     },
-    [forget, patch, refusedWhileBusy, sendForCard, onWalk, say, sayFailed],
+    [forget, patch, refusedWhileBusy, sendForCard, onWalk, say, sayFailed, refuse, isOpen],
   );
 
   // Accept does what the card's pick calls for.
@@ -863,12 +932,12 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       if (refusedWhileBusy(suspect)) return false;
       if (suspect.status === "dismissed") return onDismiss(suspect);
       if (!canTurn(suspect)) {
-        say(suspect, `A suspect showing ${statusLabel(suspect.status).toLowerCase()} cannot be accepted.`);
+        refuse(suspect, `A suspect showing ${statusLabel(suspect.status).toLowerCase()} cannot be accepted.`);
         return false;
       }
       const entry = currentReview().get(suspect.asset_id);
       if (entry === undefined) {
-        say(suspect, "Pick the upright option first, with 1, 2, 3, or 4.");
+        refuse(suspect, "Pick the upright option first, with 1, 2, 3, or 4.");
         return false;
       }
       if (entry.turn === 0) return onDismiss(suspect);
@@ -877,7 +946,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       onWalk((previous) => noteQueued(clearError(previous, suspect.asset_id), suspect.asset_id, !entry.accepted));
       return !entry.accepted;
     },
-    [edit, currentReview, refusedWhileBusy, onDismiss, onWalk, say],
+    [edit, currentReview, refusedWhileBusy, onDismiss, onWalk, refuse, setNote],
   );
 
   useEffect(() => {
@@ -898,10 +967,6 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   const onCannotTell = useCallback((suspect: Suspect) => onDismiss(suspect, "unclear"), [onDismiss]);
 
   const onUpright = useCallback((suspect: Suspect) => onDismiss(suspect), [onDismiss]);
-  const isOpen = useCallback(
-    (suspect: Suspect) => suspect.status === "pending" && !busyRef.current.has(suspect.asset_id) && currentReview().get(suspect.asset_id)?.accepted !== true,
-    [currentReview],
-  );
 
   const onUnpair = useCallback(
     (suspect: Suspect) => {
@@ -909,10 +974,11 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       const id = suspect.asset_id;
       sendForCard<UnpairResult>(id, suspect.status, "/api/orientation/unpair", "Unpair", (result) => {
         if (result.changed.includes(id)) onWalk((previous) => patchSeen(previous, id, { status: "pending", paired: false, pair_asset_id: null }));
-        say(suspect, result.changed.includes(id) ? "Unpaired. Both copies show pending unless one has a fix, so this one can be turned." : "Not changed: it has no pair link now.");
+        if (result.changed.includes(id)) say(suspect, "Unpaired. Both copies show pending unless one has a fix, so this one can be turned.");
+        else refuse(suspect, "Not changed: it has no pair link now.");
       });
     },
-    [refusedWhileBusy, sendForCard, onWalk, say],
+    [refusedWhileBusy, sendForCard, onWalk, say, refuse],
   );
 
   const moveTo = useCallback(
@@ -1265,7 +1331,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
           <div role="alert" data-testid="turns-failed" className="flex flex-wrap items-center gap-2 text-sm text-bad-fg">
             {failed.size > 0 && (
               <span>
-                {failed.size === 1 ? `The turn of ${photoLabel({ asset_id: [...failed.keys()][0] })}` : `The turns of ${failed.size} photos`} could not be saved, so what shows is the server&apos;s last
+                {failed.size === 1 ? `The turn of ${photoLabel({ asset_id: [...failed.keys()][0] })}` : `The turns of ${namesOf([...failed.keys()])}`} could not be saved, so what shows is the server&apos;s last
                 answer: {[...failed.values()].pop()}
               </span>
             )}

@@ -4319,9 +4319,15 @@ The photo on screen changes only at the user's press, and an answer means what t
 A live apply or undo that changes the photo on screen leaves it there, in its new state, taking no answer.
 It leaves the view at the next press of Next or Previous.
 A pointer's press on the page's controls above the view hands the focus back to it, unless the control opens a dialog.
+A dialog that closes hands the focus to the view rather than back to its button.
 An accept that queues a turn, a dismiss, and Can't tell go on without waiting for the read.
 Under the pending filter they go to the next photo with no answer, and under another to the next listed one.
 A save that fails leaves the view where it is, names the failed photo, and offers it first after the next answer.
+A failure that lands where no alert can take it is said in the page's note, with its photo's name.
+That is so after a filter change, and in the grid.
+A dismissal refused because the photo is dismissed already counts as stored only where the queue holds the same answer.
+Otherwise the page says which answer is stored, and that the photo is restored first.
+A photo answered again after a failure stays on screen until the server answers, since it may hold another answer.
 With one turn alone on screen, D is taken only while it shows the unturned picture.
 One turn alone shows the answer given on an answered photo, and the pick or the proposal otherwise.
 A save's error goes when a newer save starts, or a read shows the turn stored.

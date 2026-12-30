@@ -30,6 +30,8 @@ export interface Ran {
   id: string;
   turn: 0 | Turn;
   edits: string;
+  // What the run did to it, as the facts row says it.
+  text: string;
 }
 
 export interface Walk {
@@ -46,6 +48,8 @@ export interface Walk {
   errors: ReadonlyMap<string, Failure>;
   // Set until the user leaves that photo, which takes no answer meanwhile.
   ran: Ran | null;
+  // A photo answered again after a failure, which the view stays on until the server answers.
+  awaiting: string | null;
   dismissed: ReadonlySet<string>;
   queued: ReadonlySet<string>;
   // The accepted turn a new pick dropped, by asset.
@@ -63,6 +67,7 @@ export const emptyWalk = (key: string): Walk => ({
   from: null,
   errors: new Map(),
   ran: null,
+  awaiting: null,
   dismissed: new Set(),
   queued: new Set(),
   dropped: new Map(),
@@ -189,7 +194,14 @@ export function advance(walk: Walk, open: (suspect: Suspect) => boolean, mode: S
 
 export function failAnswer(walk: Walk, assetId: string, failure: Failure): Walk {
   if (placeIn(walk, assetId) < 0) return walk;
-  return { ...walk, errors: new Map(walk.errors).set(assetId, failure) };
+  return { ...walk, errors: new Map(walk.errors).set(assetId, failure), awaiting: walk.awaiting === assetId ? null : walk.awaiting };
+}
+
+// The server has the answer the view stayed for, so it goes on, unless another photo is shown by now.
+export function answered(walk: Walk, assetId: string, open: (suspect: Suspect) => boolean, mode: SeekMode): Walk {
+  if (walk.awaiting !== assetId) return walk;
+  const rest = { ...walk, awaiting: null };
+  return currentSeen(rest)?.suspect.asset_id === assetId ? advance(rest, open, mode) : rest;
 }
 
 export function showSeen(walk: Walk, assetId: string): Walk {
@@ -216,6 +228,8 @@ export function noteQueued(walk: Walk, assetId: string, queued: boolean): Walk {
   else next.delete(assetId);
   return { ...walk, queued: next, dropped: without(walk.dropped, assetId) };
 }
+
+export const noteAwaiting = (walk: Walk, assetId: string): Walk => ({ ...walk, awaiting: assetId });
 
 export function patchSeen(walk: Walk, assetId: string, patch: Partial<Suspect>): Walk {
   if (placeIn(walk, assetId) < 0) return walk;
@@ -251,8 +265,14 @@ export function refreshSeen(walk: Walk, pages: Pages): Walk {
   return { ...walk, trail, errors: new Map([...walk.errors].filter(([id]) => !answered.some(([other]) => other === id))) };
 }
 
+export interface RunResult {
+  patch: Partial<Suspect>;
+  turn: 0 | Turn;
+  text: string;
+}
+
 // Drops the photos a run changed, but for the one on screen, which stays in its new state until the user leaves it.
-export function removeSeen(walk: Walk, assetIds: readonly string[], mode: SeekMode, after: (assetId: string) => { patch: Partial<Suspect>; turn: 0 | Turn }): Walk {
+export function removeSeen(walk: Walk, assetIds: readonly string[], mode: SeekMode, after: (assetId: string) => RunResult): Walk {
   const changed = new Set(assetIds);
   const onScreen = currentSeen(walk)?.suspect ?? null;
   const stays = onScreen !== null && changed.has(onScreen.asset_id) ? onScreen : null;
@@ -265,8 +285,8 @@ export function removeSeen(walk: Walk, assetIds: readonly string[], mode: SeekMo
   const rest = { ...walk, trail, errors, at: Math.max(0, before - 1) };
   if (anchor === undefined) return rest;
   if (stays !== null) {
-    const { patch, turn } = after(stays.asset_id);
-    return patchSeen({ ...rest, at: before, ran: { id: stays.asset_id, turn, edits: stays.edits_fingerprint } }, stays.asset_id, patch);
+    const { patch, turn, text } = after(stays.asset_id);
+    return patchSeen({ ...rest, at: before, ran: { id: stays.asset_id, turn, text, edits: stays.edits_fingerprint } }, stays.asset_id, patch);
   }
   if (kept(anchor)) return { ...rest, at: before };
   return { ...rest, from: mode === "open" ? 0 : anchor.index };
