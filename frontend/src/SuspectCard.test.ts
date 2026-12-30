@@ -74,7 +74,7 @@ describe("the review", () => {
     const plain = (entry: ReturnType<typeof pick>) => acceptPlan(a, entry.get("a"), 2);
     expect(acceptPlan(a, undefined, 2)).toEqual({ label: "Accept", status: "Pick the upright option", kind: "none" });
     expect(plain(pick(EMPTY_REVIEW, a, 0))).toEqual({ label: "Keep as is", status: "Keep as is: dismisses this suspect", kind: "keep" });
-    expect(plain(pick(EMPTY_REVIEW, a, 90))).toEqual({ label: "Turn 90°", status: "Turn 90° clockwise: queued for apply (3 queued)", kind: "queue" });
+    expect(plain(pick(EMPTY_REVIEW, a, 90))).toEqual({ label: "Turn 90°", status: "Turn 90° clockwise: Enter accepts it", kind: "queue" });
     expect(plain(toggleAccept(pick(EMPTY_REVIEW, a, 180), a))).toEqual({ label: "Turn 180° queued", status: "Turn 180° clockwise: queued for apply (2 queued)", kind: "queued" });
     for (const [dismiss_answer, status] of [["upright", "Kept as is"], ["unclear", "Can't tell"], [null, "Dismissed"]] as const) {
       expect(acceptPlan(suspect("a", { status: "dismissed", dismiss_answer }), undefined, 0)).toEqual({ label: "Restore", status, kind: "restore" });

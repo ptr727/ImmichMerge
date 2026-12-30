@@ -57,6 +57,7 @@ const DRAG_SLACK = 4;
 const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
 type Size = { width: number; height: number };
+type Held = { key: string; view: View; natural: Size | null; loaded: boolean; failed: boolean };
 
 interface TileProps {
   suspect: Suspect;
@@ -67,14 +68,18 @@ interface TileProps {
   onNatural: (size: Size) => void;
   picked: boolean;
   turnable: boolean;
+  // Why the photo cannot be answered yet, or null once it can.
+  waiting: string | null;
   busy: boolean;
   other: string | undefined;
   onPick: () => void;
+  onLoaded: () => void;
+  onFailed: () => void;
+  failed: boolean;
 }
 
-function Tile({ suspect, angle, natural, view, onView, onNatural, picked, turnable, busy, other, onPick }: TileProps) {
+function Tile({ suspect, angle, natural, view, onView, onNatural, picked, turnable, waiting, busy, other, onPick, onLoaded, onFailed, failed }: TileProps) {
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
-  const [failed, setFailed] = useState(false);
   const pressed = useRef<Point | null>(null);
   const box = useSize(frame);
   const sideways = angle === 90 || angle === 270;
@@ -99,9 +104,9 @@ function Tile({ suspect, angle, natural, view, onView, onNatural, picked, turnab
       role="button"
       tabIndex={-1}
       aria-pressed={picked}
-      aria-disabled={!turnable}
+      aria-disabled={!turnable || waiting !== null}
       aria-label={angle === 0 ? "Current picture (key 1)" : `Turn ${angle}° clockwise (key ${keyForAngle(angle)})`}
-      title={busy ? SETTLING_TITLE : !turnable ? "Only a pending suspect can be turned" : angle === 0 ? "1: the current picture" : `${keyForAngle(angle)}: turn ${angle}° clockwise`}
+      title={turnable && waiting !== null ? waiting : busy ? SETTLING_TITLE : !turnable ? "Only a pending suspect can be turned" : angle === 0 ? "1: the current picture" : `${keyForAngle(angle)}: turn ${angle}° clockwise`}
       data-testid="turn-tile"
       data-angle={angle}
       data-scale={view.scale.toFixed(2)}
@@ -127,8 +132,9 @@ function Tile({ suspect, angle, natural, view, onView, onNatural, picked, turnab
         onLoad={(event) => {
           const { naturalWidth, naturalHeight } = event.currentTarget;
           if (naturalWidth > 0 && naturalHeight > 0) onNatural({ width: naturalWidth, height: naturalHeight });
+          onLoaded();
         }}
-        onError={() => setFailed(true)}
+        onError={onFailed}
         className={`absolute max-w-none object-contain select-none ${angle !== 0 && !turnable ? "opacity-50" : ""}`}
         style={style}
       />
@@ -150,7 +156,7 @@ function Tile({ suspect, angle, natural, view, onView, onNatural, picked, turnab
       )}
       {failed && (
         <p role="alert" className="absolute inset-x-0 top-7 bg-bad-bg px-2 py-1 text-xs text-bad-fg">
-          This picture could not be loaded.
+          This picture could not be loaded, so it cannot be answered here.
         </p>
       )}
     </div>
@@ -225,8 +231,14 @@ export default function OneAtATime(props: OneAtATimeProps) {
 
   const [alone, setAlone] = useState(false);
   const shownKey = suspect === null ? "" : `${suspect.asset_id}:${suspect.edits_fingerprint}`;
-  const [held, setHeld] = useState<{ key: string; view: View; natural: Size | null }>({ key: shownKey, view: FIT, natural: null });
-  if (held.key !== shownKey) setHeld({ key: shownKey, view: FIT, natural: null });
+  const fresh = (key: string): Held => ({ key, view: FIT, natural: null, loaded: false, failed: false });
+  const [held, setHeld] = useState<Held>(() => fresh(shownKey));
+  if (held.key !== shownKey) setHeld(fresh(shownKey));
+  const settle = (patch: Partial<Held>) => setHeld((previous) => (previous.key === shownKey ? { ...previous, ...patch } : previous));
+  const loaded = held.key === shownKey && held.loaded;
+  const failed = held.key === shownKey && held.failed;
+  // An answer is ground truth, so none is taken on a photo nobody has seen. A restore judges nothing, so it does not wait.
+  const waiting = suspect === null || suspect.status !== "pending" || loaded ? null : failed ? "This picture could not be loaded, so it cannot be answered here" : "Wait for the picture to load";
   const view = held.key === shownKey ? held.view : FIT;
   const setView = (update: (previous: View) => View) => setHeld((previous) => (previous.key === shownKey ? { ...previous, view: update(previous.view) } : previous));
   const onNatural = (size: Size) =>
@@ -251,8 +263,17 @@ export default function OneAtATime(props: OneAtATimeProps) {
           onUndo: props.onUndo,
           onUnpair: props.onUnpair,
         });
+  const pick = (angle: 0 | Turn) => {
+    if (suspect !== null && waiting === null) props.onPick(suspect, angle);
+  };
+  const accept = () => {
+    if (suspect !== null && waiting === null) goOn(props.onAccept(suspect));
+  };
   const upright = () => {
-    if (suspect !== null) goOn(props.onDismiss(suspect));
+    if (suspect !== null && waiting === null) goOn(props.onDismiss(suspect));
+  };
+  const cannotTell = () => {
+    if (suspect !== null && waiting === null) goOn(props.onCannotTell(suspect));
   };
 
   const earliest = !canStepBack(walk);
@@ -299,10 +320,10 @@ export default function OneAtATime(props: OneAtATimeProps) {
       const angle = angleForKey(event.key);
       if (pressed === "b") back();
       else if (suspect === null) return;
-      else if (angle !== null) props.onPick(suspect, angle);
-      else if (event.key === "Enter") goOn(props.onAccept(suspect));
+      else if (angle !== null) pick(angle);
+      else if (event.key === "Enter") accept();
       else if (pressed === "d") upright();
-      else if (pressed === "x") goOn(props.onCannotTell(suspect));
+      else if (pressed === "x") cannotTell();
       else if (pressed === "f") setAlone((previous) => !previous);
       else if (pressed === "z") zoom();
       else return;
@@ -374,9 +395,13 @@ export default function OneAtATime(props: OneAtATimeProps) {
                 onNatural={onNatural}
                 picked={entry !== undefined && angle === shownAngle(entry)}
                 turnable={canTurn(suspect) && !busy}
+                waiting={waiting}
                 busy={busy}
                 other={angle === 0 ? undefined : others?.get(angle)}
-                onPick={() => props.onPick(suspect, angle)}
+                onPick={() => pick(angle)}
+                onLoaded={() => settle({ loaded: true, failed: false })}
+                onFailed={() => settle({ failed: true })}
+                failed={failed}
               />
             ))}
           </div>
@@ -426,12 +451,15 @@ export default function OneAtATime(props: OneAtATimeProps) {
           <button
             type="button"
             className={`${answerButton} min-w-48 justify-center`}
-            disabled={actions === null || actions.primary.disabled}
+            aria-disabled={actions === null || actions.primary.disabled || (actions.primary.kind === "accept" && waiting !== null)}
             aria-pressed={actions?.primary.pressed}
             aria-keyshortcuts={actions !== null && actions.primary.kind !== "accept" ? undefined : "Enter"}
-            title={actions?.primary.title}
+            title={actions?.primary.kind === "accept" && waiting !== null ? waiting : actions?.primary.title}
             onKeyDown={refuseRepeat}
-            onClick={once(() => actions?.primary.run())}
+            onClick={once(() => {
+              if (actions === null || actions.primary.disabled) return;
+              if (actions.primary.kind !== "accept" || waiting === null) actions.primary.run();
+            })}
           >
             {actions?.primary.pressed === true && <CheckIcon />}
             {actions?.primary.label ?? "Accept"}
@@ -440,11 +468,13 @@ export default function OneAtATime(props: OneAtATimeProps) {
           <button
             type="button"
             className={`${answerButton} ${slot(suspect === null || suspect.status === "pending")}`}
-            disabled={suspect === null || busy}
+            aria-disabled={suspect === null || busy || waiting !== null}
             aria-keyshortcuts="D"
-            title={busy ? SETTLING_TITLE : "The photo is already upright, so keep it as is (D)"}
+            title={waiting ?? (busy ? SETTLING_TITLE : "The photo is already upright, so keep it as is (D)")}
             onKeyDown={refuseRepeat}
-            onClick={once(upright)}
+            onClick={once(() => {
+              if (!busy) upright();
+            })}
           >
             Upright
             <Kbd>D</Kbd>
@@ -452,11 +482,13 @@ export default function OneAtATime(props: OneAtATimeProps) {
           <button
             type="button"
             className={`${answerButton} ${slot(actions === null || actions.cannotTell !== null)}`}
-            disabled={actions?.cannotTell?.disabled !== false}
+            aria-disabled={actions?.cannotTell?.disabled !== false || waiting !== null}
             aria-keyshortcuts="X"
-            title={actions?.cannotTell?.title}
+            title={waiting ?? actions?.cannotTell?.title}
             onKeyDown={refuseRepeat}
-            onClick={once(() => actions?.cannotTell?.run())}
+            onClick={once(() => {
+              if (actions?.cannotTell?.disabled === false) cannotTell();
+            })}
           >
             Can&apos;t tell
             <Kbd>X</Kbd>
@@ -464,11 +496,13 @@ export default function OneAtATime(props: OneAtATimeProps) {
           <button
             type="button"
             className={`${answerButton} ${slot(actions !== null && actions.apply !== null)}`}
-            disabled={actions?.apply?.disabled !== false}
+            aria-disabled={actions?.apply?.disabled !== false}
             aria-label="Apply this turn"
             title={actions?.apply?.title}
             onKeyDown={refuseRepeat}
-            onClick={once(() => actions?.apply?.run())}
+            onClick={once(() => {
+              if (actions?.apply?.disabled === false) actions.apply.run();
+            })}
           >
             Apply
           </button>

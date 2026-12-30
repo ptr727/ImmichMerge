@@ -478,6 +478,7 @@ The scans, and on a narrow screen the filters, are behind **Scans and filters** 
 - 1 to 4 pick, as on a card, and a press on a turn picks it too.
 - Enter accepts the pick, D says the photo is upright, and X says **Can't tell**.
 - Each of those answers goes on to the next photo with no answer.
+An answer waits for the photo to load, and one that fails to load is passed with Right.
 - F shows one turn alone at full size, and 1 to 4 then change it in place.
 - Z zooms, and so does the wheel. A drag or the arrow keys then move all the turns together.
 - Left or B goes to the photo before, and Right goes on and records nothing.

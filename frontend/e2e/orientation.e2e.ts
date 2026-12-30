@@ -762,12 +762,24 @@ test.describe("Orientation tab", () => {
     await chooseLayout(page, "One at a time");
     const shown = singlePhoto(page);
     await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(1));
+    // The answers wait for the picture, also for one preloaded and so taken from the browser's cache.
+    const answerable = page.getByTestId("answer-bar").getByRole("button", { name: /^Upright/ });
+    await expect(answerable).toHaveAttribute("aria-disabled", "false");
+    await expect.poll(() => page.getByTestId("preload").evaluate((image) => (image as HTMLImageElement).complete)).toBe(true);
+    await page.keyboard.press("ArrowRight");
+    await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(2));
+    await expect(answerable).toHaveAttribute("aria-disabled", "false");
+    await page.keyboard.press("ArrowLeft");
+    await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(1));
+    await expect(answerable).toHaveAttribute("aria-disabled", "false");
     await page.keyboard.press("d");
     await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(2));
+    await expect(answerable).toHaveAttribute("aria-disabled", "false");
     await page.getByRole("button", { name: "Previous photo" }).click();
     await expect(shown).toHaveAttribute("data-status", "dismissed");
     await page.getByTestId("answer-bar").getByRole("button", { name: /^Restore/ }).click();
     await expect(shown).toHaveAttribute("data-status", "pending");
+    await expect(answerable).toHaveAttribute("aria-disabled", "false");
     await page.keyboard.press("3");
     await page.keyboard.press("Enter");
     await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(2));

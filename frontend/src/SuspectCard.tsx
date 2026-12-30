@@ -179,7 +179,7 @@ export function acceptPlan(suspect: Suspect, entry: ReviewEntry | undefined, que
   if (entry === undefined) return { label: "Accept", status: "Pick the upright option", kind: "none" };
   if (entry.turn === 0) return { label: "Keep as is", status: "Keep as is: dismisses this suspect", kind: "keep" };
   if (entry.accepted) return { label: `Turn ${entry.turn}° queued`, status: `Turn ${entry.turn}° clockwise: queued for apply (${queued} queued)`, kind: "queued" };
-  return { label: `Turn ${entry.turn}°`, status: `Turn ${entry.turn}° clockwise: queued for apply (${queued + 1} queued)`, kind: "queue" };
+  return { label: `Turn ${entry.turn}°`, status: `Turn ${entry.turn}° clockwise: Enter accepts it`, kind: "queue" };
 }
 
 // How a photo is named in text, by the tail of its id as the run's rows show it.

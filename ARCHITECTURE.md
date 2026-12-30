@@ -4309,6 +4309,8 @@ The view holds its photo by asset id, never by its place in the listing, since a
 An accept that queues a turn, a dismiss, and Can't tell go on to the next photo with no answer.
 They do not wait for the read.
 A save that fails brings the view back to its photo with the error.
+No pick or answer is taken until the photo has loaded, since the answers serve as ground truth.
+A restore judges nothing, so it does not wait.
 Previous walks the photos seen, which the view keeps as last read where the filter no longer lists them.
 A live apply or undo drops the photos it changed from those.
 Under the pending filter the progress counts accepted turns, and dismissals made in this visit, against those left.

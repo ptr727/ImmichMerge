@@ -348,7 +348,7 @@ describe("OrientationPage", () => {
     expect(accept().disabled).toBe(false);
     expect(accept().textContent).toBe("Turn 90°");
     expect(accept().title).not.toBe("");
-    expect(within(card(1)).getByTestId("accept-status").textContent).toBe("Turn 90° clockwise: queued for apply (1 queued)");
+    expect(within(card(1)).getByTestId("accept-status").textContent).toBe("Turn 90° clockwise: Enter accepts it");
     press(1, "1");
     expect(card(1).dataset.shownTurn).toBe("0");
     expect(card(1).dataset.accepted).toBe("false");
@@ -1633,8 +1633,15 @@ describe("one photo at a time", () => {
   const id = (n: number) => suspect(n).asset_id;
   const photo = () => screen.queryByTestId("single-photo");
   const shown = () => photo()?.dataset.assetId ?? null;
-  const key = (name: string, init: KeyboardEventInit = {}) => fireEvent.keyDown(document.body, { key: name, ...init });
+  const press = (name: string, init: KeyboardEventInit = {}) => fireEvent.keyDown(document.body, { key: name, ...init });
+  // The answers wait for the picture, which jsdom never loads by itself.
+  const load = () => act(() => screen.queryAllByTestId("turn-tile").forEach((tile) => void fireEvent.load(tile.querySelector("img")!)));
+  const key = (name: string, init: KeyboardEventInit = {}) => {
+    load();
+    press(name, init);
+  };
   const button = (name: RegExp) => within(screen.getByTestId("answer-bar")).getByRole("button", { name }) as HTMLButtonElement;
+  const off = (name: RegExp) => button(name).getAttribute("aria-disabled") === "true";
   const arrow = (name: "Previous photo" | "Next photo") => screen.getByRole("button", { name });
   const progress = () => screen.getByTestId("answer-progress").textContent;
   const queue = (count: number, patch: Partial<Suspect> = {}) => Array.from({ length: count }, (_, n) => suspect(n + 1, patch));
@@ -1686,7 +1693,7 @@ describe("one photo at a time", () => {
     await waitFor(() => expect(screen.getByTestId("single-empty").textContent).toContain("No suspect matches"));
     expect(arrow("Previous photo").getAttribute("aria-disabled")).toBe("true");
     expect(arrow("Next photo").getAttribute("aria-disabled")).toBe("true");
-    expect(button(/^Upright/).disabled).toBe(true);
+    expect(off(/^Upright/)).toBe(true);
     key("d");
     key("Enter");
   });
@@ -1791,7 +1798,7 @@ describe("one photo at a time", () => {
     fireEvent.click(arrow("Previous photo"));
     expect(shown()).toBe(id(1));
     expect(photo()!.dataset.status).toBe("dismissed");
-    expect(button(/^Restore/).disabled).toBe(false);
+    expect(off(/^Restore/)).toBe(false);
     key("Enter");
     await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("3 suspects"));
     await waitFor(() => expect(button(/^Accept/)).toBeTruthy());
@@ -1890,6 +1897,53 @@ describe("one photo at a time", () => {
     expect(width).toBeCloseTo(height * 2);
     // Turned a quarter, the long side lies along the tile's height.
     expect(width).toBeCloseTo(900);
+  });
+
+  it("answers nothing until the picture has loaded, by key or by click, and then answers once", async () => {
+    const server = await open(queue(2));
+    const tile = () => screen.getByRole("button", { name: "Turn 90° clockwise (key 2)" });
+    for (const name of ["2", "Enter", "d", "x"]) press(name);
+    fireEvent.click(button(/^Upright/));
+    fireEvent.click(button(/^Can't tell/));
+    fireEvent.click(tile());
+    expect(tile().getAttribute("aria-pressed")).toBe("false");
+    expect(screen.queryByTestId("orientation-note")).toBeNull();
+    expect(off(/^Upright/)).toBe(true);
+    expect(button(/^Upright/).disabled).toBe(false);
+    expect(button(/^Upright/).title).toBe("Wait for the picture to load");
+    expect(server.posts).toEqual([]);
+    expect(shown()).toBe(id(1));
+    load();
+    expect(off(/^Upright/)).toBe(false);
+    fireEvent.click(button(/^Upright/));
+    await waitFor(() => expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { asset_ids: [id(1)] } }]));
+    expect(shown()).toBe(id(2));
+    expect(off(/^Upright/)).toBe(true);
+    press("d");
+    expect(shown()).toBe(id(2));
+  });
+
+  it("takes no answer for a picture that failed to load, and lets Next pass it", async () => {
+    const server = await open(queue(2));
+    fireEvent.error(screen.getAllByTestId("turn-tile")[0].querySelector("img")!);
+    expect(screen.getAllByRole("alert")[0].textContent).toBe("This picture could not be loaded, so it cannot be answered here.");
+    press("2");
+    press("d");
+    press("x");
+    expect(off(/^Upright/)).toBe(true);
+    expect(server.posts).toEqual([]);
+    press("ArrowRight");
+    expect(shown()).toBe(id(2));
+  });
+
+  it("restores a dismissed photo without waiting for its picture", async () => {
+    const server = await open(queue(2));
+    key("d");
+    await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("1 suspect"));
+    press("b");
+    expect(shown()).toBe(id(1));
+    press("Enter");
+    await waitFor(() => expect(server.posts.map((post) => post.url)).toEqual(["/api/orientation/dismiss", "/api/orientation/restore"]));
   });
 
   it("opens the help for this layout's keys", async () => {
