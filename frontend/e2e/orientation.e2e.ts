@@ -770,7 +770,8 @@ test.describe("Orientation tab", () => {
     expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(720);
   });
 
-  test("answers one at a time, reaches the dismissed photo with Previous, restores it, and keeps the photo in the grid", async ({ page }) => {
+  test("answers one at a time, reaches the dismissed photo with Previous, removes its answer, and keeps the photo in the grid", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
     await openOrientation(page, SMALL);
     await chooseLayout(page, "One at a time");
     const shown = singlePhoto(page);
@@ -788,9 +789,14 @@ test.describe("Orientation tab", () => {
     await page.keyboard.press("d");
     await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(2));
     await expect(answerable).toHaveAttribute("aria-disabled", "false");
+    const zoom = page.getByTestId("answer-bar").getByRole("button", { name: /^Zoom/ });
+    const unanswered = await zoom.boundingBox();
     await page.getByRole("button", { name: "Previous photo" }).click();
     await expect(shown).toHaveAttribute("data-status", "dismissed");
-    await page.getByTestId("answer-bar").getByRole("button", { name: /^Restore/ }).click();
+    const remove = page.getByTestId("answer-bar").getByRole("button", { name: "Remove answer" });
+    await expect(remove).toBeVisible();
+    expect(await zoom.boundingBox()).toEqual(unanswered);
+    await remove.click();
     await expect(shown).toHaveAttribute("data-status", "pending");
     await expect(answerable).toHaveAttribute("aria-disabled", "false");
     await page.keyboard.press("3");

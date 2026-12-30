@@ -126,6 +126,7 @@ export interface Unsaved {
 const NO_UNSAVED: ReadonlyMap<string, Unsaved> = new Map();
 // The key of the message a bulk accept leaves, which is about no one photo.
 const BULK = "bulk";
+const UNANSWERED = "Its answer is removed, and it is unanswered again.";
 
 // What a saved answer takes away: its photo's message, and its photo from the bulk accept's.
 // A restore or an unpair takes only its own failure.
@@ -1049,8 +1050,8 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   // The walk's own key tells, since this page may be gone by then.
   const onWalk = useCallback((change: (previous: Walk) => Walk, sentUnder?: string) => setWalk((previous) => (sentUnder === undefined || previous.key === sentUnder ? change(previous) : previous)), [setWalk]);
 
-  // Where the one-at-a-time view shows the refusal's photo, Restore takes its button alone.
-  const restoreHow = single ? "The Restore button" : "Enter or D";
+  // The one-at-a-time view corrects a dismissed photo in place, where a card restores it first.
+  const nextStep = single ? "Pick a picture to change the answer." : "Enter or D restores it first.";
 
   // Sends one card's dismiss, restore, correction, or unpair. The card stays busy until the read that shows the answer lands, and
   // a focused card the answer takes out of the grid hands the focus to the card that takes its place.
@@ -1122,7 +1123,8 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         }, sentUnder);
         forget([id]);
         saved(id, asked);
-        say(suspect, restoring ? "Restored to pending." : "Dismissed. The dismissed filter can restore it.");
+        if (restoring) say(suspect, single ? UNANSWERED : "Restored to pending.");
+        else say(suspect, single ? "Dismissed. Previous goes back to it." : "Dismissed. The dismissed filter can restore it.");
       };
       const notTaken = (text: string, change: Partial<Suspect>) => {
         const from = change.status ?? suspect.status;
@@ -1137,7 +1139,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
           const held = stored?.dismiss_answer ?? null;
           if (held === answer) return taken();
           const as = held === "upright" ? " as already upright" : held === "unclear" ? " as Can't tell" : "";
-          notTaken(`Not changed: it was already dismissed${as}. ${restoreHow} restores it first.`, { status: "dismissed", dismiss_answer: held });
+          notTaken(`Not changed: it was already dismissed${as}. ${nextStep}`, { status: "dismissed", dismiss_answer: held });
         });
       }
       const text =
@@ -1155,7 +1157,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       }
       notTaken(text, shown === null ? {} : { status: shown });
     },
-    [forget, patch, onWalk, say, sayFailed, saved, restoreHow],
+    [forget, patch, onWalk, say, sayFailed, saved, nextStep, single],
   );
 
   // Dismisses a pending card with what the user says of the photo, or restores a dismissed one.
@@ -1259,7 +1261,8 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       edit([suspect.asset_id], (previous) => toggleAccept(previous, suspect));
       onWalk((previous) => noteQueued(previous, suspect.asset_id, !entry.accepted));
       // The view goes on at once, so it says what it recorded. A card in the grid shows that itself.
-      if (single && !entry.accepted) say(suspect, `Turn ${entry.turn}° accepted.`, { id: suspect.asset_id, turn: entry.turn });
+      if (single && entry.accepted) say(suspect, UNANSWERED);
+      else if (single) say(suspect, `Turn ${entry.turn}° accepted.`, { id: suspect.asset_id, turn: entry.turn });
       return !entry.accepted;
     },
     [single, edit, currentReview, refusedWhileBusy, onDismiss, onWalk, setRetrying, say, setNote],

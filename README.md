@@ -483,7 +483,7 @@ Afterwards it says how the run ended and how long ago, until the tool restarts.
 The page's address holds the filters and the status, so a reload keeps them, and a link can open them.
 Each filter that is on is named by the count, and a press on its name clears it.
 A sideways photo often has no detected faces, so the face count filter helps find them.
-Keeping a photo as is, or dismissing it as **Can't tell**, hides its suspect, and Restore brings it back.
+Keeping a photo as is, or dismissing it as **Can't tell**, hides its suspect. Restore brings it back, or **Remove answer** one at a time.
 
 ### One Photo at a Time
 
@@ -512,8 +512,9 @@ To correct that answer, pick a picture, then press Right, **Next photo**, or Ent
 D and X replace it at once, and where it already matches they say so and change nothing.
 A pick that matches the stored answer changes nothing either, and going on keeps the answer.
 A pick you leave without recording is dropped.
-With no pick, Enter or the **Restore** button restores the photo, and Right goes on and changes nothing.
-Enter pressed twice on the same photo takes no answer back.
+With no pick, Enter changes nothing and says to pick a picture, and Right goes on.
+**Remove answer**, after **Zoom**, leaves the photo unanswered. It takes back a queued turn too, and has no key.
+On a queued photo, Enter goes on and keeps the turn.
 With the focus in **Find photos** or in a menu, no key answers the photo.
 Right then stays on a photo with a pick you have not accepted, and says to click the picked picture first.
 Where an answer cannot be saved, the view stays on its photo and names the failed one, with **Show that photo**.
