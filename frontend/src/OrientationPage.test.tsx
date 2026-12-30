@@ -1824,7 +1824,7 @@ describe("one photo at a time", () => {
     expect(button(/queued/).textContent).toContain("Turn 90° queued");
     key("Enter");
     expect(shown()).toBe(id(1));
-    expect(button(/^Turn 90°/).getAttribute("aria-pressed")).toBe("false");
+    expect(button(/^Accept/).getAttribute("aria-disabled")).toBe("true");
   });
 
   it("stays on its photo when a dismiss fails, names the failed one, and offers it first after the next answer", async () => {
@@ -2852,6 +2852,9 @@ describe("one photo at a time", () => {
     fireEvent.keyDown(refresh, { key: "ArrowRight" });
     expect(shown()).toBe(id(1));
     expect(server.turns.writes).toEqual([]);
+    expect(note()).toBe("Click the photo first, so Right can record the pick.");
+    act(() => screen.getByTestId("single-view").focus());
+    expect(note()).toBeUndefined();
   });
 
   it("does not record a grid pick before its picture has loaded", async () => {
@@ -2927,6 +2930,86 @@ describe("one photo at a time", () => {
     key("ArrowRight");
     expect(shown()).toBe(id(2));
     expect(server.turns.writes).toHaveLength(1);
+  });
+
+  it("records a pick made after a failed save, and passes the failed one with the failure still told", async () => {
+    const server = await open(queue(3));
+    server.turns.refuse = "The store is busy";
+    key("2");
+    key("Enter");
+    await waitFor(() => expect(screen.getByTestId("unsaved")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Show that photo" }));
+    server.turns.refuse = null;
+    key("4");
+    expect(next().title).toBe("Accept the 270° turn and go to the next photo (Right)");
+    key("ArrowRight");
+    await waitFor(() => expect(held(server)).toEqual([[id(1), 270]]));
+    expect(shown()).toBe(id(2));
+  });
+
+  it("says a failed pick was not saved once Right passes it", async () => {
+    const server = await open(queue(3));
+    server.turns.refuse = "The store is busy";
+    key("2");
+    key("Enter");
+    await waitFor(() => expect(screen.getByTestId("unsaved")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Show that photo" }));
+    key("ArrowRight");
+    expect(shown()).toBe(id(2));
+    expect(screen.getByTestId("turns-failed").textContent).toContain("The turn of Photo 000001 could not be saved");
+  });
+
+  it("counts a taken-back turn as no pick, so Enter accepts nothing until it is picked again", async () => {
+    const server = await open(queue(2));
+    key("2");
+    key("Enter");
+    key("b");
+    key("Enter");
+    await waitFor(() => expect(server.turns.writes).toHaveLength(2));
+    const accept = () => button(/^Accept/);
+    expect(accept().textContent).toBe("AcceptEnter");
+    expect(accept().getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByTestId("accept-status").textContent).toBe("Pick the upright option");
+    key("Enter");
+    click(accept());
+    expect(shown()).toBe(id(1));
+    expect(server.turns.writes).toHaveLength(2);
+    click(tile("Turn 90° clockwise (key 2)"));
+    key("Enter");
+    await waitFor(() => expect(held(server)).toEqual([[id(1), 90]]));
+  });
+
+  it.each([
+    ["Clear", async () => fireEvent.click(screen.getByRole("button", { name: "Clear" }))],
+    [
+      "a read that drops it",
+      async (server: ReturnType<typeof serve>) => {
+        await waitFor(() => expect(held(server)).toHaveLength(1));
+        server.turns.held = [];
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+      },
+    ],
+  ])("withdraws the accepted note after %s", async (_, undo) => {
+    const server = await open(queue(2));
+    key("3");
+    key("ArrowRight");
+    expect(note()).toBe("Photo 000001: Turn 180° accepted.");
+    await undo(server);
+    await waitFor(() => expect(note()).toBeUndefined());
+  });
+
+  it("withdraws the accepted note where the save fails after a filter change", async () => {
+    const server = await open(queue(2));
+    server.turns.refuse = "away";
+    let release = () => {};
+    server.turns.gate = new Promise((resolve) => (release = resolve));
+    key("2");
+    key("ArrowRight");
+    expect(note()).toBe("Photo 000001: Turn 90° accepted.");
+    fireEvent.click(screen.getByRole("radio", { name: /^All/ }));
+    release();
+    await waitFor(() => expect(screen.getByTestId("turns-failed")).toBeTruthy());
+    expect(note()).toBeUndefined();
   });
 });
 

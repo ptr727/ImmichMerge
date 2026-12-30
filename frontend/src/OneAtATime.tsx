@@ -260,7 +260,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const stuck = listing.error !== null && (total === null || (!ready && readVersion >= hold) || wantedIndex !== null);
   const upcoming = current !== null && walk.at < walk.trail.length - 1 ? walk.trail[walk.at + 1].suspect : ahead?.kind === "found" ? ahead.seen.suspect : null;
 
-  const entry = id === null ? undefined : review.get(id);
+  const entry = shownPick(id === null ? undefined : review.get(id));
   const ran = ranShown(walk) ? walk.ran : null;
   const busy = id !== null && busyIds.has(id);
   // The turn the photo was answered with, where it was, and else the one picked or proposed.
@@ -343,8 +343,12 @@ export default function OneAtATime(props: OneAtATimeProps) {
           ? "This photo's turn is already accepted. Its button takes it back."
           : null;
   const turned = suspect === null || ran !== null || busy ? null : heldTurn(suspect, entry);
-  // A pick not yet accepted, which going on records. A photo showing a failed answer is passed as it is.
-  const unsent = suspect !== null && suspect.status === "pending" && ran === null && !busy && !failed && !walk.errors.has(suspect.asset_id) && entry?.accepted !== true ? shownPick(entry) : undefined;
+  // A pick not yet accepted, which going on records. One whose save failed is passed as it is, until picked again.
+  const stale = id !== null && walk.errors.has(id) && walk.errors.get(id)?.repicked !== true;
+  const unsent = suspect !== null && suspect.status === "pending" && ran === null && !busy && !failed && !stale && entry?.accepted !== true ? entry : undefined;
+  // The photo Right was refused on, since the focus was outside the view.
+  const [stranded, setStranded] = useState<string | null>(null);
+  if (stranded !== null && !(stranded === shownKey && unsent !== undefined)) setStranded(null);
   if (hinted !== null && !(hinted === shownKey && (turned !== null || unturnedHidden || ran !== null || waiting !== null || settling))) setHinted(null);
   const [told, setTold] = useState<string | null>(null);
   if (told !== null && !(told === shownKey && answered !== null)) setTold(null);
@@ -433,7 +437,8 @@ export default function OneAtATime(props: OneAtATimeProps) {
         event.preventDefault();
         if (event.repeat) return;
         if (arrow[0] < 0) back();
-        else forward(!(target === document.body ? outside.current : !root.current?.contains(target)));
+        else if (unsent !== undefined && (target === document.body ? outside.current : !root.current?.contains(target))) setStranded(shownKey);
+        else forward(true);
         return;
       }
       if (event.repeat) {
@@ -507,7 +512,9 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const unsaved = [...walk.errors].filter(([other]) => other !== id);
   const droppedTurn = id !== null && entry?.accepted !== true && suspect?.status === "pending" ? walk.dropped.get(id) : undefined;
   const hint =
-    told === shownKey
+    stranded === shownKey
+      ? "Click the photo first, so Right can record the pick."
+      : told === shownKey
       ? answered
       : hinted !== shownKey
         ? null
@@ -537,7 +544,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const slot = (shown: boolean) => (shown ? "" : "invisible");
 
   return (
-    <div ref={root} tabIndex={-1} className="flex min-h-[32rem] flex-1 flex-col outline-none sm:min-h-72" data-testid="single-view">
+    <div ref={root} tabIndex={-1} onFocus={() => setStranded(null)} className="flex min-h-[32rem] flex-1 flex-col outline-none sm:min-h-72" data-testid="single-view">
       <div className="flex min-h-0 flex-1 gap-2 p-2">
         <Arrow label="Previous photo" shortcuts="B ArrowLeft" title={earliest ? "There is no earlier photo" : "Go to the photo before (B, Left)"} disabled={earliest} onPress={pressed(back)}>
           <ChevronLeftIcon className="h-7 w-7" />
@@ -665,7 +672,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
         <div className="flex flex-wrap items-center gap-2 sm:col-start-1 sm:row-start-[var(--answers)]">
           <button
             type="button"
-            className={`${answerButton} min-w-48 justify-center`}
+            className={`${answerButton} min-w-56 justify-center`}
             aria-disabled={actions === null || actions.primary.disabled || settling || (actions.primary.kind === "accept" && waiting !== null)}
             aria-pressed={actions?.primary.pressed}
             aria-keyshortcuts={actions !== null && actions.primary.kind !== "accept" ? undefined : "Enter"}

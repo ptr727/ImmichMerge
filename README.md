@@ -499,11 +499,13 @@ An answer waits for the photo to load, and one that fails to load is passed with
 - Z zooms, and so does the wheel. A drag or the arrow keys then move all the turns together.
 - Right or **Next photo** records a pick you have not accepted yet, as Enter does, and goes on.
 - With no such pick, Right goes on and records nothing.
+- A pick that failed to save is passed the same way. A pick you make after the failure is recorded.
 - Left or B goes to the photo before, and records nothing.
 
 A photo you dismissed is still reached with Previous, and Enter or the **Restore** button restores it.
 D and X restore nothing here, and Enter pressed twice on the same photo takes no answer back.
 With the focus in **Find photos** or in a menu, no key answers the photo.
+Right then stays on a photo with a pick you have not accepted, and says to click the photo first.
 Where an answer cannot be saved, the view stays on its photo and names the failed one, with **Show that photo**.
 The failed photo is also the first one offered after your next answer.
 A later try that saves it stays on screen instead of going on, and Right then goes to the first photo still unanswered.
@@ -522,8 +524,8 @@ A second mark, "CLIP says" or "Model says", shows another turn than the proposed
 It is the turn that the CLIP detector or the rotation model would make.
 Accept then acts on the pick.
 With the current picture picked, Keep as is dismisses the suspect at once, and D does the same.
-With a turn picked or accepted, D records nothing.
 Both say that the photo is already the right way up, and [The Decision Record][decision-record] keeps that answer.
+With a turn picked or accepted, D records nothing.
 **Can't tell**, or X, is for a photo with no clear way up, such as a floor or the sky.
 The record keeps it as unclear, so it counts neither for nor against a detector.
 X also works on a card with a queued turn, which shows no button for it, and takes the turn out of the queue.

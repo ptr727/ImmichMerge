@@ -42,6 +42,7 @@ import SuspectCard, {
   canTurn,
   heldTurn,
   heldTurnHint,
+  shownPick,
   clearAccepted,
   listingUrl,
   photoLabel,
@@ -69,7 +70,7 @@ import type {
   Turn,
   UnpairResult,
 } from "./types";
-import { answered, clearError, currentSeen, emptyWalk, failAnswer, listedIndex, noteDismissed, noteGone, noteQueued, noteSending, ranShown, patchSeen, removeSeen, reopenSeen, suspectAt, visitListed, type RunResult, type Walk, failureNow, retryAnswer } from "./walk";
+import { answered, clearError, currentSeen, emptyWalk, failAnswer, listedIndex, noteDismissed, noteGone, noteQueued, noteRepicked, noteSending, ranShown, patchSeen, removeSeen, reopenSeen, suspectAt, visitListed, type RunResult, type Walk, failureNow, retryAnswer } from "./walk";
 
 const AHEAD = 40;
 // The room under the grid's last row for the apply bar, which a wrapped bar or a message can raise up to the second figure.
@@ -98,7 +99,10 @@ export type OrientationView = "suspects" | "fixed";
 
 const NO_SELECTION: ReadonlySet<string> = new Set();
 
-const turnAccepted = (turn: 0 | Turn): string => `Turn ${turn}° accepted.`;
+interface AcceptedNote {
+  id: string;
+  turn: 0 | Turn;
+}
 
 // The accepted turns on the selected cards, in the order they were accepted.
 export const selectedEntries = (accepted: readonly AcceptedEntry[], selected: ReadonlySet<string>): AcceptedEntry[] => accepted.filter((entry) => selected.has(entry.suspect.asset_id));
@@ -158,10 +162,10 @@ export interface OrientationSession {
   density: Density;
   setDensity: (density: Density) => void;
   note: string | null;
-  withdrawNote: (start: string) => void;
   // New with every note, the same words included.
   noteSaid: object | null;
-  setNote: (note: string | null) => void;
+  // A note saying a turn is accepted goes once that turn stops being accepted.
+  setNote: (note: string | null, accepted?: AcceptedNote) => void;
   // Ends what a saved answer of this photo ends, on the page and in the walk.
   saved: (assetId: string, asked: Asked) => void;
   setRetrying: (assetId: string, retrying: boolean, asked?: Asked) => void;
@@ -238,12 +242,12 @@ export function useOrientationSession(): OrientationSession {
     setQueryState(next);
   }, []);
   // What the page last said of an answer, held here so a failure is still told after another tab was visited.
-  const [said, setSaid] = useState<{ text: string } | null>(null);
-  const setNote = useCallback((text: string | null) => setSaid(text === null ? null : { text }), []);
-  const note = said?.text ?? null;
-  // Takes back a note that says something of a photo that turned out untrue.
-  const withdrawNote = useCallback((start: string) => setSaid((previous) => (previous?.text.startsWith(start) ? null : previous)), []);
-  return { unsaved, setUnsaved, saved, setRetrying, noteSaid: said, withdrawNote, panel, setPanel, density, setDensity, note, setNote, query, setQuery, turns, focusIndex, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected, layout, setLayout, walk, setWalk };
+  const [said, setSaid] = useState<{ text: string; accepted?: AcceptedNote } | null>(null);
+  const setNote = useCallback((text: string | null, accepted?: AcceptedNote) => setSaid(text === null ? null : { text, accepted }), []);
+  const claimed = said?.accepted === undefined ? undefined : turns.review.get(said.accepted.id);
+  const untrue = said?.accepted !== undefined && !(claimed?.accepted === true && claimed.turn === said.accepted.turn);
+  const note = said === null || untrue ? null : said.text;
+  return { unsaved, setUnsaved, saved, setRetrying, noteSaid: said, panel, setPanel, density, setDensity, note, setNote, query, setQuery, turns, focusIndex, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected, layout, setLayout, walk, setWalk };
 }
 
 interface Listing {
@@ -651,7 +655,7 @@ async function pendingAmong(assetIds: readonly string[], query: SuspectQuery, si
 const NONE_FOUND: { version: number; ids: ReadonlySet<string> } = { version: -1, ids: new Set() };
 
 export default function OrientationPage({ session, externalUrl, status, onApply, onUndo, confirming }: Props) {
-  const { unsaved, setUnsaved, saved, setRetrying, withdrawNote, panel, setPanel, density, setDensity, note, noteSaid, setNote, query, setQuery, turns, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected, layout, setLayout, walk, setWalk } = session;
+  const { unsaved, setUnsaved, saved, setRetrying, panel, setPanel, density, setDensity, note, noteSaid, setNote, query, setQuery, turns, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected, layout, setLayout, walk, setWalk } = session;
   const single = layout === "single";
   const narrow = useNarrow();
   const filterKey = queryKey(query);
@@ -977,7 +981,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   }, [help, view, single, setSelected]);
 
   // A note about one photo names it, since the view may have gone on by the time it lands.
-  const say = useCallback((suspect: Pick<Suspect, "asset_id">, text: string) => setNote(`${photoLabel(suspect)}: ${text}`), [setNote]);
+  const say = useCallback((suspect: Pick<Suspect, "asset_id">, text: string, accepted?: AcceptedNote) => setNote(`${photoLabel(suspect)}: ${text}`, accepted), [setNote]);
   const sayFailed = useCallback(
     (id: string, text: string, from: SuspectStatus, asked: Asked) => setUnsaved((previous) => new Map(previous).set(id, { text, from, asked })),
     [setUnsaved],
@@ -1020,8 +1024,10 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       }
       setNote(null);
       edit([suspect.asset_id], (previous) => pick(previous, suspect, angle));
+      // Not through onWalk, which is made below this.
+      setWalk((previous) => noteRepicked(previous, suspect.asset_id));
     },
-    [edit, refusedWhileBusy, say, setNote],
+    [edit, refusedWhileBusy, say, setNote, setWalk],
   );
 
   const keyRef = useRef(filterKey);
@@ -1156,7 +1162,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
         say(suspect, `A suspect showing ${statusLabel(suspect.status).toLowerCase()} cannot be accepted.`);
         return false;
       }
-      const entry = currentReview().get(suspect.asset_id);
+      const entry = shownPick(currentReview().get(suspect.asset_id));
       if (entry === undefined) {
         say(suspect, "Pick the upright option first, with 1, 2, 3, or 4.");
         return false;
@@ -1168,7 +1174,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       edit([suspect.asset_id], (previous) => toggleAccept(previous, suspect));
       onWalk((previous) => noteQueued(previous, suspect.asset_id, !entry.accepted));
       // The view goes on at once, so it says what it recorded. A card in the grid shows that itself.
-      if (single && !entry.accepted) say(suspect, turnAccepted(entry.turn));
+      if (single && !entry.accepted) say(suspect, `Turn ${entry.turn}° accepted.`, { id: suspect.asset_id, turn: entry.turn });
       return !entry.accepted;
     },
     [single, edit, currentReview, refusedWhileBusy, onDismiss, onWalk, setRetrying, say, setNote],
@@ -1178,10 +1184,9 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     for (const id of walk.queued) {
       const why = failed.get(id);
       if (why === undefined || review.get(id)?.accepted === true) continue;
-      withdrawNote(`${photoLabel({ asset_id: id })}: Turn `);
       onWalk((previous) => noteQueued(failAnswer(previous, id, { text: `Saving the turn failed: ${why}`, from: "pending", save: true }), id, false));
     }
-  }, [walk.queued, failed, review, onWalk, withdrawNote]);
+  }, [walk.queued, failed, review, onWalk]);
 
   // A save's error goes once the turns say it failed no longer: a save that landed, or a read that shows it stored.
   useEffect(() => {

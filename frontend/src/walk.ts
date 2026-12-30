@@ -1,5 +1,5 @@
 // A photo is held by its asset id, never by its place, since a read moves the cards.
-import { withoutKeys } from "./logic";
+import { withIds, withoutIds, withoutKeys } from "./logic";
 import { statusLabel, SUSPECTS_PAGE, type AcceptedEntry } from "./SuspectCard";
 import type { Suspect, SuspectQuery, SuspectStatus, Turn } from "./types";
 import type { View } from "./zoom";
@@ -23,6 +23,8 @@ export interface Failure {
   text: string;
   from: SuspectStatus;
   retrying?: boolean;
+  // Set once the user picks a picture of the photo again, which going on then records.
+  repicked?: boolean;
   // A turn's save, which the accepted turns keep track of too.
   save: boolean;
 }
@@ -31,6 +33,12 @@ export interface Failure {
 export function failureNow({ text, from }: { text: string; from: SuspectStatus | null }, now: SuspectStatus | undefined): string {
   if (from === null || now === undefined || now === from) return text;
   return `${text}${/[.!?]$/.test(text) ? "" : "."} It shows ${statusLabel(now).toLowerCase()} now.`;
+}
+
+export function noteRepicked(walk: Walk, assetId: string): Walk {
+  const held = walk.errors.get(assetId);
+  if (held === undefined || held.repicked === true) return walk;
+  return { ...walk, errors: new Map(walk.errors).set(assetId, { ...held, repicked: true }) };
 }
 
 export function retryAnswer(walk: Walk, assetId: string, retrying: boolean): Walk {
@@ -301,10 +309,7 @@ export function noteDismissed(walk: Walk, assetId: string, dismissed: boolean): 
 
 export function noteSending(walk: Walk, assetId: string, sending: boolean): Walk {
   if (walk.sending.has(assetId) === sending) return walk;
-  const next = new Set(walk.sending);
-  if (sending) next.add(assetId);
-  else next.delete(assetId);
-  return { ...walk, sending: next };
+  return { ...walk, sending: (sending ? withIds : withoutIds)(walk.sending, [assetId]) };
 }
 
 const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id, index) => b[index] === id);
