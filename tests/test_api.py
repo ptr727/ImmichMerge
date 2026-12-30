@@ -161,6 +161,29 @@ def test_static_serving_refuses_traversal_outside_static_dir(tmp_path: Path) -> 
 
 
 @pytest.mark.parametrize(
+    "path",
+    [
+        "/assets/%2e%2e/%2e%2e/secret.txt",
+        "/assets/..%2f..%2fsecret.txt",
+        "/assets/%2F{secret}",
+        "/assets/link.txt",
+        "/%2F{secret}",
+        "/link.txt",
+    ],
+)
+def test_no_path_leaves_the_static_dir(tmp_path: Path, path: str) -> None:
+    static = tmp_path / "static"
+    (static / "assets").mkdir(parents=True)
+    (static / "index.html").write_text("<html>index</html>", encoding="utf-8")
+    secret = tmp_path / "secret.txt"
+    secret.write_text("secret", encoding="utf-8")
+    (static / "link.txt").symlink_to(secret)
+    (static / "assets" / "link.txt").symlink_to(secret)
+    response = make_client(tmp_path, []).get(path.format(secret=str(secret).lstrip("/")))
+    assert "secret" not in response.text
+
+
+@pytest.mark.parametrize(
     ("path", "cache_control"),
     [
         ("/", "no-cache"),

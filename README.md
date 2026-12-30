@@ -313,6 +313,8 @@ A run that is already going keeps the dry run and chunk size it started with.
 
 A new version can change the layout of `state.db`, and does so by itself when it first starts.
 An older version cannot use the changed file, so copy `state.db` before each upgrade.
+A page left open through an upgrade says in its header that ImmichMerge was updated.
+Select **Reload** there to use the new version.
 Run this in the directory that holds `immich-merge.yml`.
 The first command prints the version you run now, which you need to go back to it.
 

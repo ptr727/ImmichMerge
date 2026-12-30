@@ -297,6 +297,8 @@ One container, one process.
   A file under `/assets` with a hash in its name is cached for a year, as `immutable`.
   The page and every other static file carry `Cache-Control: no-cache`.
   A missing asset answers 404, never the page.
+  The page keeps the first `tool.version` that its `GET /api/status` poll answers.
+  While a later answer names another version, the header offers a reload, and the page never reloads itself.
 - **State:** a SQLite database and a settings file in `/config`, plus a bounded image cache in `/cache`.
 
 ### Modules
