@@ -141,6 +141,8 @@ describe("the scan row's button", () => {
     expect(fireEvent.keyDown(button(), { key: "Enter", repeat: true })).toBe(false);
     expect(fireEvent.keyDown(button(), { key: " ", repeat: true })).toBe(false);
     expect(fireEvent.keyDown(button(), { key: "Enter" })).toBe(true);
+    expect(fireEvent.keyDown(button(), { key: "Tab", repeat: true })).toBe(true);
+    expect(fireEvent.keyDown(button(), { key: "PageDown", repeat: true })).toBe(true);
   });
 
   it("takes no second click of a double click on Stop, where the run ends at once", async () => {

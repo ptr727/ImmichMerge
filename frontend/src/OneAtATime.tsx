@@ -7,6 +7,7 @@ import { CheckIcon, ChevronLeftIcon, ChevronRightIcon } from "./icons";
 import { fitRect } from "./logic";
 import { plural } from "./merge";
 import { buttonClass } from "./Modal";
+import { SETTLE_MS } from "./ScanControls";
 import {
   ANGLES,
   SETTLING_TITLE,
@@ -32,7 +33,7 @@ import type { Suspect, SuspectQuery, Turn } from "./types";
 import {
   advance,
   arrive,
-  noteAwaiting,
+  noteAgain,
   canStepBack,
   clearError,
   currentSeen,
@@ -198,6 +199,8 @@ export interface OneAtATimeProps extends Omit<SuspectHandlers, "onAccept" | "onC
   onCannotTell: (suspect: Suspect) => boolean;
 }
 
+const SAVED_WAIT = "The answer was only just saved, so it waits a moment";
+
 export default function OneAtATime(props: OneAtATimeProps) {
   const { walk, setWalk, listing, query, start, hold, review, accepted, isOpen, busyIds, runBlock, externalUrl, note } = props;
   const { total, pages, readVersion, goodVersion, ensure } = listing;
@@ -268,18 +271,33 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => root.current?.focus({ preventScroll: true }), []);
 
-  // A photo answered again after a failure may hold another answer, so the view waits to hear before going on.
+  // When the reply to a photo answered again landed.
+  // Its answer keys would restore it, so they wait a moment.
+  const savedAt = walk.again !== null && walk.again.id === id && suspect?.status === "dismissed" ? walk.again.saved : null;
+  const [settledAt, setSettledAt] = useState<number | null>(null);
+  useEffect(() => {
+    if (savedAt === null) return;
+    const timer = setTimeout(() => setSettledAt(savedAt), Math.max(0, savedAt + SETTLE_MS - Date.now()));
+    return () => clearTimeout(timer);
+  }, [savedAt]);
+  const settling = savedAt !== null && settledAt !== savedAt;
+  // The photo an answer key was refused on, for as long as the reason holds.
+  const [hinted, setHinted] = useState<string | null>(null);
+
+  // A photo answered again after a failure may hold another answer, so the view stays on it.
   const goOn = (send: () => boolean, dismisses: boolean) => {
+    if (settling) {
+      setHinted(shownKey);
+      return;
+    }
     const again = dismisses && id !== null && walk.errors.has(id);
     if (!send()) return;
-    setWalk((previous) => (again && id !== null ? noteAwaiting(previous, id) : advance(previous, isOpen, mode)));
+    setWalk((previous) => (again && id !== null ? noteAgain(previous, id) : advance(previous, isOpen, mode)));
   };
   const keeps = entry === undefined || entry.turn === 0;
   // Upright says so of the unturned picture, so it is taken only while that one is on screen.
   const unturnedHidden = alone && ran === null && suspect?.status === "pending" && shownAlone !== 0;
-  // The photo an answer key was refused on, for as long as the reason holds.
-  const [hinted, setHinted] = useState<string | null>(null);
-  if (hinted !== null && !(hinted === shownKey && (unturnedHidden || ran !== null || waiting !== null))) setHinted(null);
+  if (hinted !== null && !(hinted === shownKey && (unturnedHidden || ran !== null || waiting !== null || settling))) setHinted(null);
   const refused = () => {
     if (ran === null && waiting === null) return false;
     setHinted(shownKey);
@@ -320,7 +338,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const nothingAhead =
     walk.seek !== null ? !walk.ended || ahead === null || ahead.kind === "none" : total === null || (ran === null && walk.at >= walk.trail.length - 1 && ahead?.kind === "none");
   // Stepping off a photo says its error was seen, so an answer no longer comes back to it.
-  const leave = (previous: Walk) => (id === null ? previous : { ...clearError(previous, id), awaiting: null });
+  const leave = (previous: Walk) => (id === null ? previous : { ...clearError(previous, id), again: null });
   const back = () => {
     if (!earliest) setWalk((previous) => stepBack(leave(previous)));
   };
@@ -410,7 +428,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const unsaved = [...walk.errors].filter(([other]) => other !== id);
   const droppedTurn = id !== null && entry?.accepted !== true && suspect?.status === "pending" ? walk.dropped.get(id) : undefined;
   const hint =
-    hinted !== shownKey ? null : ran !== null ? "It takes no answer now. Press Right for another photo." : waiting !== null ? waiting : unturnedHidden ? "Press 1 to see the photo as it is first" : null;
+    hinted !== shownKey ? null : ran !== null ? "It takes no answer now. Press Right for another photo." : waiting !== null ? waiting : settling ? SAVED_WAIT : unturnedHidden ? "Press 1 to see the photo as it is first" : null;
   const said = hint ?? note;
   const link = suspect === null ? null : immichLink(externalUrl, `/photos/${suspect.asset_id}`);
   const plan = suspect === null ? null : acceptPlan(suspect, entry, accepted.length);
@@ -510,6 +528,11 @@ export default function OneAtATime(props: OneAtATimeProps) {
                   {ran.text}
                 </span>
               )}
+              {ran === null && savedAt !== null && (
+                <span data-testid="saved-status" className="font-medium text-warn-fg">
+                  {nothingAhead ? "Saved" : "Saved. Right goes on."}
+                </span>
+              )}
               {ran === null && suspect.undo === null && (suspect.status === "pending" || suspect.status === "dismissed") && plan !== null && (
                 <span data-testid="accept-status" className="truncate">
                   {plan.status}
@@ -533,10 +556,10 @@ export default function OneAtATime(props: OneAtATimeProps) {
           <button
             type="button"
             className={`${answerButton} min-w-48 justify-center`}
-            aria-disabled={actions === null || actions.primary.disabled || (actions.primary.kind === "accept" && waiting !== null)}
+            aria-disabled={actions === null || actions.primary.disabled || settling || (actions.primary.kind === "accept" && waiting !== null)}
             aria-pressed={actions?.primary.pressed}
             aria-keyshortcuts={actions !== null && actions.primary.kind !== "accept" ? undefined : "Enter"}
-            title={actions?.primary.kind === "accept" && waiting !== null ? waiting : actions?.primary.title}
+            title={actions?.primary.kind === "accept" && waiting !== null ? waiting : settling ? SAVED_WAIT : actions?.primary.title}
             onKeyDown={refuseRepeat}
             onClick={once(() => {
               if (actions === null || actions.primary.disabled) return;

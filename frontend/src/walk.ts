@@ -48,8 +48,8 @@ export interface Walk {
   errors: ReadonlyMap<string, Failure>;
   // Set until the user leaves that photo, which takes no answer meanwhile.
   ran: Ran | null;
-  // A photo answered again after a failure, which the view stays on until the server answers.
-  awaiting: string | null;
+  // A photo answered again after a failure, which the view stays on, and when the server's reply landed.
+  again: { id: string; saved: number | null } | null;
   dismissed: ReadonlySet<string>;
   queued: ReadonlySet<string>;
   // The accepted turn a new pick dropped, by asset.
@@ -67,7 +67,7 @@ export const emptyWalk = (key: string): Walk => ({
   from: null,
   errors: new Map(),
   ran: null,
-  awaiting: null,
+  again: null,
   dismissed: new Set(),
   queued: new Set(),
   dropped: new Map(),
@@ -194,19 +194,18 @@ export function advance(walk: Walk, open: (suspect: Suspect) => boolean, mode: S
 
 export function failAnswer(walk: Walk, assetId: string, failure: Failure): Walk {
   if (placeIn(walk, assetId) < 0) return walk;
-  return { ...walk, errors: new Map(walk.errors).set(assetId, failure), awaiting: walk.awaiting === assetId ? null : walk.awaiting };
+  return { ...walk, errors: new Map(walk.errors).set(assetId, failure), again: walk.again?.id === assetId ? null : walk.again };
 }
 
-// The server has the answer the view stayed for, so it goes on, unless another photo is shown by now.
-export function answered(walk: Walk, assetId: string, open: (suspect: Suspect) => boolean, mode: SeekMode): Walk {
-  if (walk.awaiting !== assetId) return walk;
-  const rest = { ...walk, awaiting: null };
-  return currentSeen(rest)?.suspect.asset_id === assetId ? advance(rest, open, mode) : rest;
+// The server has the answer the view stayed for.
+// The view does not go on by itself, since a press may be on its way.
+export function answered(walk: Walk, assetId: string, at: number): Walk {
+  return walk.again?.id === assetId ? { ...walk, again: { id: assetId, saved: at } } : walk;
 }
 
 export function showSeen(walk: Walk, assetId: string): Walk {
   const at = placeIn(walk, assetId);
-  return at < 0 ? walk : left({ ...walk, at, seek: null, ended: false, from: null });
+  return at < 0 ? walk : left({ ...walk, at, seek: null, ended: false, from: null, again: null });
 }
 
 function without<T>(held: ReadonlyMap<string, T>, assetId: string): ReadonlyMap<string, T> {
@@ -229,7 +228,7 @@ export function noteQueued(walk: Walk, assetId: string, queued: boolean): Walk {
   return { ...walk, queued: next, dropped: without(walk.dropped, assetId) };
 }
 
-export const noteAwaiting = (walk: Walk, assetId: string): Walk => ({ ...walk, awaiting: assetId });
+export const noteAgain = (walk: Walk, assetId: string): Walk => ({ ...walk, again: { id: assetId, saved: null } });
 
 export function patchSeen(walk: Walk, assetId: string, patch: Partial<Suspect>): Walk {
   if (placeIn(walk, assetId) < 0) return walk;

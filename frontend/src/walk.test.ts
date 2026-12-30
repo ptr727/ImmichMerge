@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Suspect } from "./types";
-import { advance, arrive, emptyWalk, failAnswer, fromTurned, noteDismissed, removeSeen, search, searchFailed, ranShown, showSeen, stepBack, stepNext, toTurned, visitListed, walkProgress, type Failure, type Pages, type Walk } from "./walk";
+import { advance, answered, arrive, emptyWalk, failAnswer, fromTurned, noteAgain, noteDismissed, removeSeen, search, searchFailed, ranShown, showSeen, stepBack, stepNext, toTurned, visitListed, walkProgress, type Failure, type Pages, type Walk } from "./walk";
 
 const suspect = (n: number, patch: Partial<Suspect> = {}): Suspect => ({
   asset_id: `a${n}`,
@@ -93,6 +93,18 @@ describe("the walk", () => {
     expect(advance(failed, () => false, "open").at).toBe(0);
     expect(showSeen(failed, "a1").at).toBe(0);
     expect(failAnswer(failed, "a9", no)).toBe(failed);
+  });
+
+  it("marks a photo answered again as saved, without going on, until the wait ends", () => {
+    const start = walked(pages, 0, 1);
+    const sent = noteAgain(start, "a2");
+    expect(answered(sent, "a2", 5)).toEqual({ ...start, again: { id: "a2", saved: 5 } });
+    expect(answered(sent, "a1", 5)).toBe(sent);
+    const failed = failAnswer(sent, "a2", no);
+    expect(failed.again).toBeNull();
+    expect(answered(failed, "a2", 5)).toBe(failed);
+    expect(showSeen(sent, "a1").again).toBeNull();
+    expect(failAnswer(sent, "a1", no).again).toEqual(sent.again);
   });
 
   it("keeps a search that found nothing from looking again, and keeps a listed photo on screen under another filter", () => {

@@ -2337,8 +2337,64 @@ describe("one photo at a time", () => {
     expect((await screen.findByTestId("orientation-note")).textContent).toBe("Photo 000001: Dismiss failed: Immich is away");
   });
 
+  it.each([
+    ["the filter is changed after a visit to another tab", () => fireEvent.click(within(screen.getByRole("radiogroup", { name: "Status" })).getByRole("radio", { name: /^All/ }))],
+    ["the layout is changed after a visit to another tab", () => fireEvent.click(screen.getByRole("radio", { name: "Grid" }))],
+  ])("tells a dismiss that fails after %s", async (_, change) => {
+    const fail = await heldDismiss();
+    fireEvent.click(screen.getByRole("button", { name: "toggle" }));
+    fireEvent.click(screen.getByRole("button", { name: "toggle" }));
+    await waitFor(() => expect(shown()).toBe(id(2)));
+    change();
+    await act(async () => fail());
+    await waitFor(() => expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000001: Dismiss failed: Immich is away"));
+    expect(screen.queryByTestId("unsaved")).toBeNull();
+  });
+
+  it("names a dismiss that fails while another tab is open, on return", async () => {
+    const fail = await heldDismiss();
+    fireEvent.click(screen.getByRole("button", { name: "toggle" }));
+    await act(async () => fail());
+    fireEvent.click(screen.getByRole("button", { name: "toggle" }));
+    expect((await screen.findByTestId("orientation-note")).textContent).toBe("Photo 000001: Dismiss failed: Immich is away");
+    expect(await screen.findByTestId("unsaved")).toBeTruthy();
+  });
+
+  it("leaves a dismiss that fails after the return to the photo's own alert", async () => {
+    const fail = await heldDismiss();
+    fireEvent.click(screen.getByRole("button", { name: "toggle" }));
+    fireEvent.click(screen.getByRole("button", { name: "toggle" }));
+    await waitFor(() => expect(shown()).toBe(id(2)));
+    await act(async () => fail());
+    await waitFor(() => expect(screen.getByTestId("unsaved").textContent).toContain("Dismiss failed: Immich is away"));
+    expect(screen.queryByTestId("orientation-note")).toBeNull();
+  });
+
+  // Answers photo 1 in the one-at-a-time view with a dismiss that fails only once told to.
+  async function heldDismiss() {
+    window.localStorage.setItem("immichmerge.orientationLayout", "single");
+    serve(queue(3));
+    const real = globalThis.fetch;
+    let fail = () => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) =>
+        url.endsWith("/dismiss")
+          ? new Promise((resolve) => {
+              fail = () => resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich is away"}') });
+            })
+          : real(url, init),
+      ),
+    );
+    render(<Toggle />);
+    await waitFor(() => expect(photo()).toBeTruthy());
+    key("d");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+    return () => fail();
+  }
+
   // The server stores a dismissal as upright and its answer is lost, so the view still shows the photo pending.
-  async function lostUpright() {
+  async function lostUpright({ behind = 0, reply: gate = Promise.resolve() }: { behind?: number; reply?: Promise<void> } = {}) {
     const server = await open(queue(3));
     const real = globalThis.fetch;
     const stored = suspect(1, { status: "dismissed", dismiss_answer: "upright" });
@@ -2349,9 +2405,14 @@ describe("one photo at a time", () => {
         const reply = (status: number, body: unknown) => Promise.resolve({ ok: status < 300, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
         if (url.endsWith("/dismiss")) {
           sent += 1;
-          return sent === 1 ? reply(502, { detail: "Lost" }) : reply(200, { changed: [], skipped: [{ asset_id: id(1), status: "dismissed" }] });
+          return sent === 1 ? reply(502, { detail: "Lost" }) : gate.then(() => reply(200, { changed: [], skipped: [{ asset_id: id(1), status: "dismissed" }] }));
         }
-        if (url.includes("/suspects?") && url.includes("status=dismissed")) return reply(200, { total: 1, suspects: [stored], counts: { source: {}, status: {} } });
+        if (url.includes("/suspects?") && url.includes("status=dismissed")) {
+          // `behind` others are listed before the stored one.
+          const listed = [...Array.from({ length: behind }, (_, n) => suspect(n + 10, { status: "dismissed" })), stored];
+          const offset = Number(new URL(url, "http://app.example.invalid").searchParams.get("offset"));
+          return reply(200, { total: listed.length, suspects: listed.slice(offset, offset + 100), counts: { source: {}, status: {} } });
+        }
         return real(url, init);
       }),
     );
@@ -2373,11 +2434,51 @@ describe("one photo at a time", () => {
     expect(button(/^Restore/)).toBeTruthy();
   });
 
-  it("goes on without a word of failure where the stored answer is the one given", async () => {
-    await lostUpright();
+  it("stays on a photo answered again once it is saved, and takes no restore for a moment", async () => {
+    const server = await lostUpright();
+    // The pending listing no longer holds it once the server has the dismissal.
+    server.queue = server.queue.slice(1);
     key("d");
+    expect(screen.queryByTestId("saved-status")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("saved-status").textContent).toBe("Saved. Right goes on."));
     expect(shown()).toBe(id(1));
-    await waitFor(() => expect(shown()).toBe(id(2)));
+    for (const name of ["x", "Enter", "d"]) {
+      key(name);
+      expect(screen.getByTestId("orientation-note").textContent).toBe("The answer was only just saved, so it waits a moment");
+    }
+    expect(off(/^Restore/)).toBe(true);
+    press1(button(/^Restore/));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(server.posts).toEqual([]);
+    expect(shown()).toBe(id(1));
+    await waitFor(() => expect(off(/^Restore/)).toBe(false), { timeout: 2000 });
+    expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000001: Dismissed. The dismissed filter can restore it.");
+    key("Enter");
+    await waitFor(() => expect(server.posts).toEqual([{ url: "/api/orientation/restore", body: { asset_ids: [id(1)] } }]));
+    await waitFor(() => expect(screen.queryByTestId("saved-status")).toBeNull());
+    expect(shown()).toBe(id(1));
+  });
+
+  it("forgets the wait once the user leaves a photo answered again", async () => {
+    let release = () => {};
+    const server = await lostUpright({ reply: new Promise<void>((resolve) => (release = resolve)) });
+    server.queue = server.queue.slice(1);
+    key("d");
+    key("ArrowRight");
+    expect(shown()).toBe(id(2));
+    await act(async () => release());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(shown()).toBe(id(2));
+    fireEvent.click(arrow("Previous photo"));
+    expect(shown()).toBe(id(1));
+    expect(photo()!.dataset.status).toBe("dismissed");
+    expect(screen.queryByTestId("saved-status")).toBeNull();
+  });
+
+  it("finds the same stored answer on a later page of the dismissed photos", async () => {
+    await lostUpright({ behind: 100 });
+    key("d");
+    await waitFor(() => expect(screen.getByTestId("saved-status")).toBeTruthy());
     expect(screen.queryByTestId("answer-error")).toBeNull();
     expect(screen.queryByTestId("unsaved")).toBeNull();
     expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000001: Dismissed. The dismissed filter can restore it.");

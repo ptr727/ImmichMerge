@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type MouseEvent as ReactMouseEvent, type SetStateAction } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type RefObject, type MouseEvent as ReactMouseEvent, type SetStateAction } from "react";
 import { LayoutSwitch, useStoredLayout, type Layout } from "./answerParts";
 import { getJson, isAbort, messageOf, postJson, suspectsUrl } from "./api";
 import BulkAccept, { BULK_SOURCE, skipNote } from "./BulkAccept";
@@ -103,6 +103,8 @@ export interface OrientationSession {
   setLayout: (layout: Layout) => void;
   walk: Walk;
   setWalk: Dispatch<SetStateAction<Walk>>;
+  // The walk the one-at-a-time view shows now, for a failure that lands after its page is gone. Null while none shows.
+  shownWalk: RefObject<Walk | null>;
 }
 
 export function useOrientationSession(): OrientationSession {
@@ -119,6 +121,7 @@ export function useOrientationSession(): OrientationSession {
   const queryRef = useRef(query);
   const [layout, setLayout] = useStoredLayout("immichmerge.orientationLayout", "grid");
   const [walk, setWalk] = useState<Walk>(() => emptyWalk(queryKey(DEFAULT_SUSPECT_QUERY)));
+  const shownWalk = useRef<Walk | null>(null);
   const setQuery = useCallback((patch: Partial<SuspectQuery>) => {
     const next = { ...queryRef.current, ...patch };
     // A click on the option already checked changes nothing, so the place in the grid is kept.
@@ -132,7 +135,7 @@ export function useOrientationSession(): OrientationSession {
   }, []);
   // What the page last said of an answer, held here so a failure is still told after another tab was visited.
   const [note, setNote] = useState<string | null>(null);
-  return { note, setNote, query, setQuery, turns, focusIndex, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected, layout, setLayout, walk, setWalk };
+  return { note, setNote, query, setQuery, turns, focusIndex, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected, layout, setLayout, walk, setWalk, shownWalk };
 }
 
 interface Listing {
@@ -484,7 +487,7 @@ async function storedDismissal(suspect: Suspect): Promise<Suspect | null> {
 }
 
 export default function OrientationPage({ session, externalUrl, status, onApply, onUndo, confirming }: Props) {
-  const { note, setNote, query, setQuery, turns, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected, layout, setLayout, walk, setWalk } = session;
+  const { shownWalk, note, setNote, query, setQuery, turns, focusIndex: wantedFocus, setFocusIndex, scroll, run, setRun, view, setView, threshold, setThreshold, selected, setSelected, layout, setLayout, walk, setWalk } = session;
   const single = layout === "single";
   const filterKey = queryKey(query);
   const { review, current: currentReview, edit, match, forget, storeBulk, read: readStored, settled, failed, bulkFailed, dismissFailed } = turns;
@@ -768,11 +771,11 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     return () => window.removeEventListener("keydown", onKey);
   }, [help, view, single, setSelected]);
 
-  const singleRef = useRef(single);
-  const walkRef = useRef(walk);
   useLayoutEffect(() => {
-    singleRef.current = single;
-    walkRef.current = walk;
+    shownWalk.current = single && view === "suspects" ? walk : null;
+    return () => {
+      shownWalk.current = null;
+    };
   });
   // A note about one photo names it in the one-at-a-time view, which may have gone on by the time it lands.
   const say = useCallback((suspect: Pick<Suspect, "asset_id">, text: string) => setNote(single ? `${photoLabel(suspect)}: ${text}` : text), [single, setNote]);
@@ -782,10 +785,11 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   // The one-at-a-time view shows a failure on the photo's own alert, where its walk takes it, and the note says it elsewhere.
   const sayFailed = useCallback(
     (id: string, sentUnder: string, text: string) => {
-      const alerted = singleRef.current && walkRef.current.key === sentUnder && walkRef.current.trail.some((entry) => entry.suspect.asset_id === id);
+      const shown = shownWalk.current;
+      const alerted = shown !== null && shown.key === sentUnder && shown.trail.some((entry) => entry.suspect.asset_id === id);
       if (!alerted) refuse({ asset_id: id }, text);
     },
-    [refuse],
+    [refuse, shownWalk],
   );
 
   // A card whose dismiss, restore, or unpair is still settling takes no turn, accept, or dismiss key, and the note says why.
@@ -879,10 +883,10 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       sendForCard<StatusChange>(id, suspect.status, `/api/orientation/${restoring ? "restore" : "dismiss"}`, restoring ? "Restore" : "Dismiss", (result) => {
         const taken = () => {
           patch(id, restoring ? "pending" : "dismissed", restoring ? null : answer);
-          const mode = pendingRef.current ? "open" : "any";
+          const at = Date.now();
           onWalk((previous) => {
             const patched = noteDismissed(patchSeen(previous, id, { status: restoring ? "pending" : "dismissed", dismiss_answer: restoring ? null : answer }), id, !restoring);
-            return answered(patched, id, isOpen, mode);
+            return answered(patched, id, at);
           }, sentUnder);
           forget([id]);
           say(suspect, restoring ? "Restored to pending." : "Dismissed. The dismissed filter can restore it.");
@@ -920,7 +924,7 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
       // A restore leaves the photo to be answered.
       return !restoring;
     },
-    [forget, patch, refusedWhileBusy, sendForCard, onWalk, say, sayFailed, refuse, isOpen],
+    [forget, patch, refusedWhileBusy, sendForCard, onWalk, say, sayFailed, refuse],
   );
 
   // Accept does what the card's pick calls for.

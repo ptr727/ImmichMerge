@@ -14,7 +14,7 @@ export function Kbd({ children }: { children: string }) {
 
 // A held Enter or Space would press the focused button over and over.
 export const refuseRepeat = (event: ReactKeyboardEvent) => {
-  if (event.repeat) event.preventDefault();
+  if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
 };
 
 interface ArrowProps {
