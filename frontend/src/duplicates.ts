@@ -23,9 +23,11 @@ export interface DuplicatesMemory {
   latest: DuplicateResult | null;
   back: number;
   gone: boolean;
+  // The grid's cards, where an answered one stays until the user asks for more.
+  batch: DuplicatePair[];
 }
 
-export const EMPTY_MEMORY: DuplicatesMemory = { queue: [], trail: [], latest: null, back: 0, gone: false };
+export const EMPTY_MEMORY: DuplicatesMemory = { queue: [], trail: [], latest: null, back: 0, gone: false, batch: [] };
 
 export const pairKey = (pair: { first: string; second: string }): string => `${pair.first}:${pair.second}`;
 
@@ -71,30 +73,79 @@ export function stepNext(memory: DuplicatesMemory): DuplicatesMemory {
   return { ...memory, queue, trail: [...memory.trail, { pair, result: null, revised: false }], gone: false };
 }
 
-export function answered(memory: DuplicatesMemory, result: DuplicateResult): DuplicatesMemory {
+function keeping(memory: DuplicatesMemory, shown: DuplicatePair | null): DuplicatesMemory {
+  const at = shown === null ? -1 : memory.trail.findIndex((entry) => pairKey(entry.pair) === pairKey(shown));
+  return { ...memory, back: at < 0 ? 0 : memory.trail.length - at };
+}
+
+// `advance` says the press was made in One at a time, which goes on only while it still shows that pair.
+// `latest` is false for a reply about an older press, which the last answer does not go back to.
+export function answered(memory: DuplicatesMemory, result: DuplicateResult, sent?: DuplicatePair, advance = true, latest = true): DuplicatesMemory {
   const key = pairKey(result);
   const at = memory.trail.findIndex((entry) => pairKey(entry.pair) === key);
-  if (at >= 0) {
-    const before = memory.trail[at];
-    const revised = before.revised || (before.result !== null && before.result.answer !== "skip" && before.result.answer !== result.answer);
-    return stepForward({ ...memory, latest: result, trail: memory.trail.map((entry, index) => (index === at ? { ...entry, result, revised } : entry)) });
-  }
-  const pair = memory.queue.find((waiting) => pairKey(waiting) === key);
+  const pair = at >= 0 ? memory.trail[at].pair : (memory.queue.find((waiting) => pairKey(waiting) === key) ?? sent);
   if (pair === undefined) return memory;
-  return { ...memory, queue: memory.queue.filter((waiting) => waiting !== pair), trail: [...memory.trail, { pair, result, revised: false }], latest: result, gone: false };
+  const before = at >= 0 ? memory.trail[at] : null;
+  const revised = before !== null && (before.revised || (before.result !== null && before.result.answer !== "skip" && before.result.answer !== result.answer));
+  const entry: Seen = { pair, result, revised };
+  const next: DuplicatesMemory = {
+    ...memory,
+    queue: memory.queue.filter((waiting) => pairKey(waiting) !== key),
+    trail: at >= 0 ? memory.trail.map((held, index) => (index === at ? entry : held)) : [...memory.trail, entry],
+    latest: latest || (memory.latest !== null && pairKey(memory.latest) === key) ? result : memory.latest,
+  };
+  const shown = currentPair(memory);
+  if (advance && shown !== null && pairKey(shown) === key) return at >= 0 ? stepForward(next) : { ...next, gone: false };
+  return keeping(next, shown);
 }
 
 // A reopened passed pair leaves the trail too, or the page would stay on it.
-export function dropped(memory: DuplicatesMemory, key: string): DuplicatesMemory {
-  const shown = revisited(memory);
-  const reopened = shown !== null && shown.result === null && pairKey(shown.pair) === key;
-  return {
-    ...memory,
-    queue: [],
-    trail: memory.trail.filter((entry) => entry.result !== null || pairKey(entry.pair) !== key),
-    back: reopened ? memory.back - 1 : memory.back,
-    gone: true,
-  };
+// `showing` says One at a time is on screen, and `advance` that the press was made there.
+export function dropped(memory: DuplicatesMemory, key: string, advance = true, showing = true): DuplicatesMemory {
+  const shown = currentPair(memory);
+  const unanswered = (entry: Seen) => entry.result === null && pairKey(entry.pair) === key;
+  const onScreen = shown !== null && pairKey(shown) === key;
+  if (onScreen && showing) {
+    // A press made elsewhere takes nothing from the screen.
+    if (!advance) return memory;
+    const reopened = revisited(memory)?.result === null;
+    return { ...memory, queue: [], trail: memory.trail.filter((entry) => !unanswered(entry)), back: reopened ? memory.back - 1 : memory.back, gone: true };
+  }
+  const next = { ...memory, queue: memory.queue.filter((pair) => pairKey(pair) !== key), trail: memory.trail.filter((entry) => !unanswered(entry)) };
+  return keeping(next, onScreen ? null : shown);
+}
+
+export function placed(memory: DuplicatesMemory, pair: DuplicatePair): DuplicatesMemory {
+  const key = pairKey(pair);
+  if (memory.trail.some((entry) => pairKey(entry.pair) === key)) return { ...keeping(memory, pair), gone: false };
+  return { ...memory, queue: [pair, ...memory.queue.filter((waiting) => pairKey(waiting) !== key)], back: 0, gone: false };
+}
+
+// Adds waiting pairs at the end of the grid, never in between, up to its size.
+export function filled(memory: DuplicatesMemory, pairs: readonly DuplicatePair[]): DuplicatesMemory {
+  const known = new Set([...memory.batch, ...memory.trail.filter((entry) => entry.result !== null).map((entry) => entry.pair)].map(pairKey));
+  const added = pairs.filter((pair) => !known.has(pairKey(pair))).slice(0, Math.max(0, QUEUE_LIMIT - memory.batch.length));
+  return added.length === 0 ? memory : { ...memory, batch: [...memory.batch, ...added] };
+}
+
+export const carded = (memory: DuplicatesMemory, pair: DuplicatePair): DuplicatesMemory =>
+  memory.batch.some((held) => pairKey(held) === pairKey(pair)) ? memory : { ...memory, batch: [...memory.batch, pair] };
+
+export const uncarded = (memory: DuplicatesMemory, keys: ReadonlySet<string>): DuplicatesMemory => ({ ...memory, batch: memory.batch.filter((pair) => !keys.has(pairKey(pair))) });
+
+export function nextOpen(count: number, from: number, open: (index: number) => boolean): number {
+  for (let step = 1; step < count; step += 1) {
+    const index = (from + step) % count;
+    if (open(index)) return index;
+  }
+  return -1;
+}
+
+export function revisitNote(entry: Seen, held = false): string | null {
+  if (entry.revised) return "This answer was changed, so the pair is left out of the export.";
+  if (entry.result === null || entry.result.answer === "skip") return null;
+  const since = held ? "" : ", since the engines' verdicts have been shown";
+  return `Changing this answer keeps the new one, but leaves the pair out of the export${since}.`;
 }
 
 export const foundNothingNew = (doc: DuplicatesDocument): boolean => doc.state === "finished" && doc.queued === 0;

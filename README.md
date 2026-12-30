@@ -624,11 +624,26 @@ It needs the database, with the `smart_search` grant from step 1, and it needs n
 The search runs in the background, and each pair can be answered as soon as it is queued.
 A full search can take about half an hour, and Stop search keeps what it has found.
 
-The page shows the two photos side by side with their sizes.
+The **Layout** switch shows **One at a time**, which is the default, or a **Grid** of cards, and the browser keeps the choice.
+One at a time shows the two photos side by side with their sizes.
 It does not show what the tool made of the pair until you have answered, so your answer is your own.
 Under the pair the page counts the pairs you have answered and those left, a skip being an answer.
 While a search runs, the total grows as pairs are queued.
 [The Decision Record][decision-record] keeps each answer, a changed one beside the earlier one.
+
+### How to Answer
+
+- **Same** is one press of the shutter, whatever was done to the file later.
+  That covers a change of color, brightness, or contrast, a filter, black and white, a crop, a resize, and a turn.
+- **Different** is two presses of the shutter, however alike the photos look.
+  Burst shots and exposure brackets are the usual cases.
+- To tell them apart, zoom and compare small details, such as hands, eyes, hair, leaves, water, and people in the background.
+  If all of them line up, it is the same shot.
+  If one moved, or the angle shifted, it is not.
+- **Skip** when you cannot tell.
+  A still scene may show no movement between two shots, and a wrong answer does more harm than a skip.
+
+### One Pair at a Time
 
 | Key | Action |
 | --- | --- |
@@ -647,8 +662,32 @@ While zoomed, the arrow keys move the photos instead.
 Same and Different wait until both pictures have loaded.
 
 After an answer the page shows the kind of pair and what each of the two comparison methods said.
+A pair answered on a grid card shows them only once the grid's pairs are all answered.
 You can go to an earlier pair and change its answer.
 A changed Same or Different is kept, but the export leaves it out, since you had seen those results.
+
+### The Grid
+
+The grid is for the easy pairs, several on a screen.
+Each card holds the two photos of a waiting pair, with **Same**, **Different**, and **Skip** under them.
+**Card size** sets small, medium, or large cards, and large ones show one pair across on a 1280-pixel window.
+No answer covers more than one pair.
+
+| Key | Action |
+| --- | --- |
+| Arrows | Move to another card |
+| S, D, K | Answer the focused card, then go to the next unanswered one |
+| Z | Open the focused pair in One at a time |
+
+A press on a photo opens its pair too, and **Back to the grid** or Esc returns to the card.
+An answered card stays in its place with your answer.
+What the two methods said shows once all the pairs in the grid are answered, so that no result hints at another pair.
+The same holds for a pair you open from a card.
+You can change its answer there, with the same effect on the export.
+**Show more pairs** takes the answered cards away and shows the next ones.
+An answer that could not be saved is named, and its card stays unanswered.
+A save that gets no reply in 15 seconds is named as not known to be saved, and the next answers go on.
+Press an answer again then, and note that a different one, a skip included, may leave the pair out of the export.
 
 Export downloads the answered pairs as JSON Lines, one line per pair with the two asset ids and the kind.
 Skipped and changed answers are not in it.

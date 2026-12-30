@@ -4959,7 +4959,9 @@ The queue mixes four strata: the engines disagree, any is unsure, all say same, 
 Each round takes one pair from each stratum that still has one.
 The order within a stratum follows a hash of the pair, and the order within a round a hash with another seed.
 No search uses either seed, since a search picks its pairs by the same hash and would leave its pattern in the queue.
-So a pair's place in a round does not tell its stratum, though a round's earlier answers narrow what is left in it.
+So a pair's place in a round does not tell its stratum, though the verdicts shown for a round narrow what is left in it.
+One at a time shows a pair's verdicts after its answer, so a round's last pair can be told from the three before it.
+The grid shows several pairs of a round at once, so it holds their verdicts back, as under Page.
 The queue answers ids and recorded sizes only.
 An engine's verdict, score, source, and stratum reach the browser only after the answer, so the answer is the user's own.
 An answer keeps its own copy of the pair's sizes and verdicts, so it outlives an engine change.
@@ -5005,6 +5007,8 @@ A missing setting, database, table, or grant is the run's error.
 The page lives at `#/duplicates`, and `DuplicatesPage.tsx` draws it.
 Its first line is Photo analysis, which `PhotoAnalysis.tsx` draws from the analysis routes as a scan row (section 7).
 Its counts are the photos already analyzed and skipped.
+The **Layout** switch stands before it, and the page shows one pair at a time, the default, or a grid (Grid below).
+The browser keeps the choice, and the grid's card size, in its local storage.
 The state starts with a capital, and while `waiting_for` names a queue it reads as waiting for Immich and names the queues.
 It shows no counts while `unchanged` is null, as during a run's first wait.
 The label's title says what the analysis does, and that nothing uses the result yet.
@@ -5013,7 +5017,7 @@ The answer bar under the pair counts the answers, a skip included, of the answer
 While a search runs it also says that more are being found, since the total grows.
 Export is disabled with its reason while `exportable` is 0.
 
-The two photos sit in two frames of equal size, stacked on a narrow window.
+One at a time, the two photos sit in two frames of equal size, stacked on a narrow window.
 They are the unedited previews, which are what the engines judged, since a proposed pair has no edits.
 A zoom past a preview's own pixels draws the full-size picture over it, also unedited.
 So a pair keeps the pictures it was judged on where one photo is edited later.
@@ -5028,22 +5032,44 @@ The wheel zooms at the pointer up to 12 times, and `Z` toggles between fit and 3
 A drag pans, and so do the arrow keys while zoomed.
 The next pair starts fitted, and its pictures are loaded ahead.
 
+Both layouts show the line "Same shot, even if edited?", and the keys help says how to answer.
+
 `S` answers same, `D` different, `K` skips, and `B` goes back.
 An arrow button at each side of the pair steps to the previous or the next pair.
 Left and Right do the same while the photos are fitted.
 A key is ignored with a modifier, on auto-repeat, in an input, and under a dialog.
-One answer is saved at a time, and a second press during it does nothing.
+The grid takes a held arrow, and no other held key.
+Answers are saved one at a time, in the order of the presses.
+A save with no answer in 15 seconds is named as not known to be saved, and the next one goes.
+The server may still have stored it, so the same answer is then sent even where the pair already shows it.
+The page listens for its reply for 60 seconds more.
+A save whose connection is lost, or that a gateway answers with 502, 503 or 504, is treated the same.
+No reply can come for it, so it does not hold the reload prompt.
+A refusal is an error the app itself answers with its reason.
+Where a lost save and another save of the pair held different answers, the pair says that it may be left out.
+An answer that comes late completes its pair, unless a newer answer of that pair is already confirmed.
+The server can handle such a request after a newer one, and it stores whichever it handles last.
+So a late reply to an older request has the newest confirmed answer sent again, also after a newer press failed.
+Where that resend fails, a press of the same answer is sent, and the failure stays until one is confirmed.
+**Last answer** follows the order of the presses, so a late reply or a resend for an older pair does not replace it.
+Until the older request replies, a different answer says that the stored one is not known.
+After it, the pair says that it may be left out of the export.
+Sending the stored answer again never marks a pair revised (`answer_duplicate_pair`).
+One at a time takes no press while an answer is being saved.
+The browser asks before a reload while an answer is waiting, or a request given up on is still open.
 Same and different wait until both pictures have loaded, so no pair is answered unseen, while skip does not.
-On a revisited pair the stored answer does not wait, since it sends nothing and only moves on.
-A failed save keeps the pair on screen with the error, except a 404, which says the pair is no longer proposed.
+A press that repeats the stored answer does not wait, in either layout.
+A refused save keeps the pair on screen with the error, except a 404, which says the pair is no longer proposed.
 Then the page drops the pair, says that nothing was saved, and reads the queue afresh.
+A failure the screen does not show is told by a notice that names the pair's two photos, until it is retried or dismissed.
 A save's outcome is held with the page's place, so a page returned to during a save refreshes and shows a failure on its pair.
 After a save the strip under the pair shows the answer, the category, and each engine's outcome and score, in a live region.
+A result the grid holds back is left out of that strip too.
 On a reopened pair that pair's own line comes first, its answer or that it has none.
 The latest answer stands on a line under it, where it is another pair's.
 
 Previous reopens an earlier pair with its answer marked, and says first what a change does to the export.
-Answering it the same way again sends nothing.
+Answering it the same way again sends nothing, unless the stored answer is in question as above.
 Next on a reopened pair steps toward the newest, and keeps the stored answer.
 Next on an unanswered pair passes it, sending nothing, so it stays waiting on the server and joins the trail unanswered.
 A passed pair reopened shows no verdicts of its own, and answering it is a first answer.
@@ -5053,6 +5079,49 @@ At 199 passed pairs Next is disabled on an unanswered one, so a read of 200 stil
 Next is also disabled on an unanswered pair that was not reopened, where no other pair waits.
 The app holds the queue and the trail, so the place outlives a visit to another page, and a reload drops it.
 The pair on screen stays first when the queue is read again.
+
+#### Grid
+
+`DuplicateCard.tsx` draws one card for each waiting pair, its photos fitted whole in boxes of a fixed shape.
+A card holds nothing of an engine's opinion before its answer, and every card has the same parts before and after.
+No card shows a verdict or a kind while any card of the grid waits for an answer.
+An answered card then says its answer, and that the result shows once all the pairs there are answered.
+A skipped pair counts as answered, and so does one no longer proposed.
+A result once shown stays, and a pair that joins later holds back only answers not yet shown.
+Results show only after the grid has read the queue, since until then its cards may be only some of those waiting.
+A skip showed no result, so what it is changed to is held like a new answer.
+A pair answered on a card, or opened from one, holds its result back one at a time too.
+A pair answered in One at a time itself shows its result there as before, and the grid holds it like any other.
+A round can end past the grid's last card, so shown verdicts can narrow a pair the grid has not loaded.
+The area under its buttons is three small lines of a fixed height, so an answer moves no card.
+Those lines are the answer and kind, the two verdicts, and a warning, and an error may take all three.
+A shortened line keeps its full text for a hover and a screen reader.
+The least card width is 400, 600, or 760 pixels, so large cards stand one across at 1280 and two at 1920.
+A photo's height is also limited by the window's, so a large card's answers stay on screen.
+Where the rows above the grid change height, the grid scrolls by the change, so no card moves.
+Where no scroll can make up for it, a pointer's press on a card is ignored for 600 ms.
+The grid holds up to 20 cards, in the order they were added.
+A read of the queue adds pairs at the end, and never moves or removes a card.
+An answered card stays with its answer, can be changed, and leaves at **Show more pairs** or a reload.
+The bar under the grid has one height, so nothing in it moves a card.
+Its one line holds a message, and counts the answers not saved, which **Show that pair** goes through.
+A message from a refused press lasts four seconds, or until a press is taken.
+Where the bar is narrow, the progress meter is left out and its count stays.
+There is no selection and no bulk answer.
+
+`S`, `D`, and `K` answer the card the focus is in, and the focus goes to the next unanswered card.
+A press by pointer leaves the focus on its card.
+A key does nothing where no card has the focus, or where a scroll took the focused card's photos out of view.
+The page says so then.
+Same and different wait for the card's two pictures, as one at a time does.
+A failed save marks its card, leaves the answer unset, and keeps the card.
+
+`Z` or a press on a photo opens that pair one at a time without changing the stored layout.
+**Back to the grid**, `Esc`, or the Grid option returns to the same card.
+A change of layout keeps the pair in focus, and both layouts read the same answers and passed pairs.
+A pair answered one at a time before the grid showed it waits no longer, so it has no card.
+An answer that lands for a press made elsewhere leaves the pair on screen.
+A second click within 600 ms of a move between the views is ignored, so a double click answers nothing.
 
 ### State and Routes
 
