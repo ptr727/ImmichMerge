@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Suspect } from "./types";
-import { advance, emptyWalk, failAnswer, fromTurned, noteDismissed, removeSeen, search, stepBack, stepNext, toTurned, visitListed, walkFor, walkProgress, type Pages, type Walk } from "./walk";
+import { advance, arrive, emptyWalk, failAnswer, fromTurned, noteDismissed, removeSeen, search, searchFailed, showSeen, stepBack, stepNext, toTurned, visitListed, walkProgress, type Pages, type Walk } from "./walk";
 
 const suspect = (n: number, patch: Partial<Suspect> = {}): Suspect => ({
   asset_id: `a${n}`,
@@ -76,32 +76,44 @@ describe("the walk", () => {
     expect(stepBack(stepNext(walk, "open"))).toEqual(walk);
   });
 
-  it("goes on from an earlier photo to the next one seen with no answer", () => {
+  it("goes on from an earlier photo to the next one seen with no answer, or any under another filter", () => {
     const walk = stepBack(stepBack(walked(pages, 0, 1, 2)));
-    expect(advance(walk, (item) => item.asset_id === "a3").at).toBe(2);
-    expect(advance(walk, () => false).seek).toBe("open");
+    expect(advance(walk, (item) => item.asset_id === "a3", "open").at).toBe(2);
+    expect(advance(walk, () => false, "open").seek).toBe("open");
+    expect(advance(walk, () => false, "any").at).toBe(1);
   });
 
-  it("goes back to a photo whose answer was not saved, before any new one", () => {
+  it("stays on its photo when a save fails, and offers that one first after the next answer", () => {
     const failed = failAnswer(walked(pages, 0, 1, 2), "a1", "no");
-    expect([failed.at, failed.errors.get("a1")]).toEqual([0, "no"]);
-    expect(advance(stepNext(stepNext(failed, "open"), "open"), () => false).at).toBe(0);
+    expect([failed.at, failed.errors.get("a1")]).toEqual([2, "no"]);
+    expect(advance(failed, () => false, "open").at).toBe(0);
+    expect(showSeen(failed, "a1").at).toBe(0);
     expect(failAnswer(failed, "a9", "no")).toBe(failed);
   });
 
-  it("drops the photos a run changed, and looks for another where the one shown went", () => {
-    const walk = walked(pages, 0, 1);
-    const removed = removeSeen(walk, ["a2"], 7);
-    expect(ids(removed)).toEqual(["a1"]);
-    expect([removed.seek, removed.hold, removed.from]).toEqual(["open", 7, 1]);
-    const kept = removeSeen(walk, ["a1"], 7);
-    expect([ids(kept), kept.at, kept.seek]).toEqual([["a2"], 0, null]);
+  it("keeps a search that found nothing from looking again, and keeps a listed photo on screen under another filter", () => {
+    const pending = searchFailed(stepNext(walked(pages, 2), "open"), pages);
+    expect([pending.ended, pending.seek]).toEqual([true, "open"]);
+    expect(stepNext(pending, "open").ended).toBe(false);
+    expect(searchFailed(stepNext(walked(pages, 2), "any"), pages).seek).toBeNull();
   });
 
-  it("starts over under another filter", () => {
-    const walk = walked(pages, 0);
-    expect(walkFor(walk, "k")).toBe(walk);
-    expect(walkFor(walk, "other").trail).toEqual([]);
+  it("takes a seen photo again under another filter, once no other is left", () => {
+    const walk = stepNext(walked(pages, 0, 1, 2), "any");
+    const found = search(walk, pages, 3, open, "any");
+    expect(found.kind === "found" && found.seen.suspect.asset_id).toBe("a1");
+    if (found.kind === "found") expect(ids(arrive(walk, found.seen))).toEqual(["a2", "a3", "a1"]);
+  });
+
+  it("drops the photos a run changed, going to the first still unanswered and else looking from the top", () => {
+    const walk = stepBack(walked(pages, 2, 0));
+    expect([walk.at, ids(walk)]).toEqual([0, ["a3", "a1"]]);
+    const removed = removeSeen(walk, ["a3"], open, "open");
+    expect([ids(removed), removed.at, removed.seek]).toEqual([["a1"], 0, null]);
+    const none = removeSeen(walked(pages, 1), ["a2"], open, "open");
+    expect([ids(none), none.seek, none.from]).toEqual([[], "open", 0]);
+    const kept = removeSeen(walked(pages, 0, 1), ["a1"], open, "open");
+    expect([ids(kept), kept.at, kept.seek]).toEqual([["a2"], 0, null]);
   });
 });
 

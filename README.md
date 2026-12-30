@@ -476,15 +476,17 @@ One at a time shows one photo large, in its four turns, with its answers under i
 The scans, and on a narrow screen the filters, are behind **Scans and filters** there.
 
 - 1 to 4 pick, as on a card, and a press on a turn picks it too.
-- Enter accepts the pick, D says the photo is upright, and X says **Can't tell**.
-- Each of those answers goes on to the next photo with no answer.
+- Enter accepts the pick, D says the photo is **Already upright**, and X says **Can't tell**.
+- Each of those answers goes on. Under **Pending** it goes to the next photo with no answer, and otherwise to the next listed one.
 An answer waits for the photo to load, and one that fails to load is passed with Right.
 - F shows one turn alone at full size, and 1 to 4 then change it in place.
+- With a turned picture alone on screen, D does nothing until 1 shows the photo as it is.
 - Z zooms, and so does the wheel. A drag or the arrow keys then move all the turns together.
 - Left or B goes to the photo before, and Right goes on and records nothing.
 
 A photo you dismissed is still reached with Previous, and Enter restores it.
-Where an answer cannot be saved, the view goes back to that photo and shows why.
+Where an answer cannot be saved, the view stays on its photo and names the failed one, with **Show that photo**.
+The failed photo is also the first one offered after your next answer.
 Cards cannot be selected in this layout, and **Apply N accepted** stays.
 
 ### Turning Photos

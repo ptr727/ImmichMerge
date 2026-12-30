@@ -763,7 +763,7 @@ test.describe("Orientation tab", () => {
     const shown = singlePhoto(page);
     await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(1));
     // The answers wait for the picture, also for one preloaded and so taken from the browser's cache.
-    const answerable = page.getByTestId("answer-bar").getByRole("button", { name: /^Upright/ });
+    const answerable = page.getByTestId("answer-bar").getByRole("button", { name: /^Already upright/ });
     await expect(answerable).toHaveAttribute("aria-disabled", "false");
     await expect.poll(() => page.getByTestId("preload").evaluate((image) => (image as HTMLImageElement).complete)).toBe(true);
     await page.keyboard.press("ArrowRight");

@@ -1,10 +1,12 @@
 // What the pages that ask for one answer at a time share: the arrows, the progress, the keys on buttons, and the layout choice.
-import { useCallback, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useCallback, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Segmented } from "./controls";
 import { buttonClass } from "./Modal";
 
 export const answerButton =
   `${buttonClass} inline-flex items-center gap-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-60 aria-pressed:ring-2 aria-pressed:ring-accent`;
+
+export const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
 export function Kbd({ children }: { children: string }) {
   return <kbd className="rounded border border-line bg-surface px-1 font-mono text-xs">{children}</kbd>;
@@ -20,7 +22,7 @@ interface ArrowProps {
   shortcuts: string;
   title: string;
   disabled: boolean;
-  onPress: () => void;
+  onPress: (event: ReactMouseEvent) => void;
   children: ReactNode;
 }
 

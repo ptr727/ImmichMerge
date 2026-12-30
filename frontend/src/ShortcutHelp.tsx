@@ -53,7 +53,7 @@ const orientationSingleKeys: [string, string][] = [
   ["2, 3, 4", "Pick a turn of 90°, 180°, or 270° clockwise"],
   ["1", "Pick the current picture, which says the photo is upright, dropping any acceptance"],
   ["Enter", "Accept the pick and go on: keep the photo as is, or queue the picked turn. Un-accept a queued one, or restore a dismissed suspect"],
-  ["D", "Upright: keep as is, dismissing the suspect, or restore a dismissed one"],
+  ["D", "Already upright: keep as is, dismissing the suspect, or restore a dismissed one. In one turn alone, only while it shows 1"],
   ["X", "Can't tell, dismissing a photo with no clear way up, or restore a dismissed one"],
   ["F", "Switch between the four turns and one turn alone"],
   ["Z", "Toggle between the whole photo and zoomed"],

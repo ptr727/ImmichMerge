@@ -1,4 +1,3 @@
-// Which photo the one-at-a-time view shows and which comes next, its progress, and the zoom its four turns share.
 // A photo is held by its asset id, never by its place, since a read moves the cards.
 import { SUSPECTS_PAGE, type AcceptedEntry } from "./SuspectCard";
 import type { Suspect, SuspectQuery, Turn } from "./types";
@@ -20,27 +19,41 @@ export interface Seen {
 
 export interface Walk {
   key: string;
+  // Oldest first.
   trail: readonly Seen[];
   at: number;
-  // Set while a photo not yet seen is wanted, when none is shown. `trail[at]` stays the one the search starts after.
+  // Set while another photo is wanted, when none is shown. `trail[at]` stays the one the search starts after.
   seek: SeekMode | null;
-  from: number;
-  // No new photo is taken before the read of this version lands.
-  hold: number;
+  // The search found nothing, so only the user's press looks again.
+  ended: boolean;
+  // Where the search starts, in place of after `trail[at]`.
+  from: number | null;
   errors: ReadonlyMap<string, string>;
-  // The photos dismissed under this filter in this visit.
   dismissed: ReadonlySet<string>;
+  queued: ReadonlySet<string>;
+  // The accepted turn a new pick dropped, by asset.
+  dropped: ReadonlyMap<string, Turn>;
   // The card the grid was given when the layout changed, so going back with the focus unmoved keeps the photo.
   parked: string | null;
 }
 
-export const emptyWalk = (key: string): Walk => ({ key, trail: [], at: 0, seek: null, from: 0, hold: 0, errors: new Map(), dismissed: new Set(), parked: null });
-
-export const walkFor = (walk: Walk, key: string): Walk => (walk.key === key ? walk : emptyWalk(key));
+export const emptyWalk = (key: string): Walk => ({
+  key,
+  trail: [],
+  at: 0,
+  seek: null,
+  ended: false,
+  from: null,
+  errors: new Map(),
+  dismissed: new Set(),
+  queued: new Set(),
+  dropped: new Map(),
+  parked: null,
+});
 
 export const currentSeen = (walk: Walk): Seen | null => (walk.seek === null ? (walk.trail[walk.at] ?? null) : null);
 
-const listedAt = (pages: Pages, index: number): Suspect | null => pages.get(Math.floor(index / SUSPECTS_PAGE))?.[index % SUSPECTS_PAGE] ?? null;
+export const suspectAt = (pages: Pages, index: number): Suspect | null => pages.get(Math.floor(index / SUSPECTS_PAGE))?.[index % SUSPECTS_PAGE] ?? null;
 
 export function listedIndex(pages: Pages, assetId: string): number | null {
   for (const [page, suspects] of pages) {
@@ -53,7 +66,7 @@ export function listedIndex(pages: Pages, assetId: string): number | null {
 function seenAt(pages: Pages, suspect: Suspect, index: number): Seen {
   const after: string[] = [];
   for (let next = index + 1; next <= index + AFTER; next += 1) {
-    const found = listedAt(pages, next);
+    const found = suspectAt(pages, next);
     if (found !== null) after.push(found.asset_id);
   }
   return { suspect, index, after };
@@ -62,70 +75,111 @@ function seenAt(pages: Pages, suspect: Suspect, index: number): Seen {
 export type Found = { kind: "found"; seen: Seen } | { kind: "load"; index: number } | { kind: "none" };
 
 // The next photo not seen: after the one the walk is at, then from the top of the listing.
+// With "any", a seen one is taken where no other is left, so only a listing of nothing else finds none.
 export function search(walk: Walk, pages: Pages, total: number, open: (suspect: Suspect) => boolean, mode: SeekMode): Found {
   if (total === 0) return { kind: "none" };
   const seen = new Set(walk.trail.map((entry) => entry.suspect.asset_id));
   const anchor = walk.trail[walk.at];
-  let start = walk.from;
-  if (anchor !== undefined) {
+  let start = walk.from ?? 0;
+  if (walk.from === null && anchor !== undefined) {
     const listed = listedIndex(pages, anchor.suspect.asset_id);
     const next = anchor.after.map((id) => listedIndex(pages, id)).find((index) => index !== null);
     start = listed !== null ? listed + 1 : (next ?? anchor.index);
   }
   start = Math.min(Math.max(0, start), total);
-  for (let step = 0; step < total; step += 1) {
-    const index = (start + step) % total;
-    const suspect = listedAt(pages, index);
-    if (suspect === null) return { kind: "load", index };
-    if (!seen.has(suspect.asset_id) && (mode === "any" || open(suspect))) return { kind: "found", seen: seenAt(pages, suspect, index) };
-  }
-  return { kind: "none" };
+  const scan = (takes: (suspect: Suspect) => boolean): Found => {
+    for (let step = 0; step < total; step += 1) {
+      const index = (start + step) % total;
+      const suspect = suspectAt(pages, index);
+      if (suspect === null) return { kind: "load", index };
+      if (takes(suspect)) return { kind: "found", seen: seenAt(pages, suspect, index) };
+    }
+    return { kind: "none" };
+  };
+  const unseen = scan((suspect) => !seen.has(suspect.asset_id) && (mode === "any" || open(suspect)));
+  if (unseen.kind !== "none" || mode === "open") return unseen;
+  return scan((suspect) => suspect.asset_id !== anchor?.suspect.asset_id);
 }
 
+const placeIn = (walk: Walk, assetId: string): number => walk.trail.findIndex((entry) => entry.suspect.asset_id === assetId);
+
 export function visit(walk: Walk, seen: Seen): Walk {
-  const held = walk.trail.findIndex((entry) => entry.suspect.asset_id === seen.suspect.asset_id);
-  if (held >= 0) return { ...walk, at: held, seek: null };
-  return { ...walk, trail: [...walk.trail, seen], at: walk.trail.length, seek: null };
+  const held = placeIn(walk, seen.suspect.asset_id);
+  const shown = { ...walk, seek: null, ended: false, from: null };
+  if (held >= 0) return { ...shown, at: held };
+  return { ...shown, trail: [...walk.trail, seen], at: walk.trail.length };
 }
 
 export const visitListed = (walk: Walk, pages: Pages, suspect: Suspect, index: number): Walk => visit(walk, seenAt(pages, suspect, index));
 
+export function arrive(walk: Walk, seen: Seen): Walk {
+  if (walk.seek === null) return walk;
+  const trail = [...walk.trail.filter((entry) => entry.suspect.asset_id !== seen.suspect.asset_id), seen];
+  return { ...walk, trail, at: trail.length - 1, seek: null, ended: false, from: null };
+}
+
+// A search that found nothing ends here.
+// A listed photo stays on screen under "any", where there is no other to go to.
+export function searchFailed(walk: Walk, pages: Pages): Walk {
+  if (walk.seek === null || walk.ended) return walk;
+  const anchor = walk.trail[walk.at];
+  if (walk.seek === "any" && anchor !== undefined && listedIndex(pages, anchor.suspect.asset_id) !== null) return { ...walk, seek: null };
+  return { ...walk, ended: true };
+}
+
 export function stepBack(walk: Walk): Walk {
-  if (walk.seek !== null) return walk.trail.length === 0 ? walk : { ...walk, seek: null };
+  if (walk.seek !== null) return walk.trail.length === 0 ? walk : { ...walk, seek: null, ended: false, from: null };
   return walk.at > 0 ? { ...walk, at: walk.at - 1 } : walk;
 }
 
 export const canStepBack = (walk: Walk): boolean => (walk.seek !== null ? walk.trail.length > 0 : walk.at > 0);
 
 export function stepNext(walk: Walk, mode: SeekMode): Walk {
-  if (walk.seek !== null) return walk;
+  if (walk.seek !== null) return walk.ended ? { ...walk, seek: mode, ended: false } : walk;
   return walk.at < walk.trail.length - 1 ? { ...walk, at: walk.at + 1 } : { ...walk, seek: mode };
 }
 
-// After an answer a failed photo comes first, then a seen one with no answer, then a new one.
-export function advance(walk: Walk, open: (suspect: Suspect) => boolean): Walk {
+// After an answer a photo whose answer was not saved comes first.
+export function advance(walk: Walk, open: (suspect: Suspect) => boolean, mode: SeekMode): Walk {
   if (walk.seek !== null) return walk;
   const failed = walk.trail.findIndex((entry, index) => index !== walk.at && walk.errors.has(entry.suspect.asset_id));
   if (failed >= 0) return { ...walk, at: failed };
-  const later = walk.trail.findIndex((entry, index) => index > walk.at && open(entry.suspect));
-  return later >= 0 ? { ...walk, at: later } : { ...walk, seek: "open" };
+  const later = walk.trail.findIndex((entry, index) => index > walk.at && (mode === "any" || open(entry.suspect)));
+  return later >= 0 ? { ...walk, at: later } : { ...walk, seek: mode };
 }
 
 export function failAnswer(walk: Walk, assetId: string, text: string): Walk {
-  const at = walk.trail.findIndex((entry) => entry.suspect.asset_id === assetId);
-  if (at < 0) return walk;
-  return { ...walk, at, seek: null, errors: new Map(walk.errors).set(assetId, text) };
+  if (placeIn(walk, assetId) < 0) return walk;
+  return { ...walk, errors: new Map(walk.errors).set(assetId, text) };
+}
+
+export function showSeen(walk: Walk, assetId: string): Walk {
+  const at = placeIn(walk, assetId);
+  return at < 0 ? walk : { ...walk, at, seek: null, ended: false, from: null };
+}
+
+function without<T>(held: ReadonlyMap<string, T>, assetId: string): ReadonlyMap<string, T> {
+  if (!held.has(assetId)) return held;
+  const next = new Map(held);
+  next.delete(assetId);
+  return next;
 }
 
 export function clearError(walk: Walk, assetId: string): Walk {
-  if (!walk.errors.has(assetId)) return walk;
-  const errors = new Map(walk.errors);
-  errors.delete(assetId);
-  return { ...walk, errors };
+  return walk.errors.has(assetId) ? { ...walk, errors: without(walk.errors, assetId) } : walk;
+}
+
+export const noteDropped = (walk: Walk, assetId: string, turn: Turn): Walk => ({ ...walk, dropped: new Map(walk.dropped).set(assetId, turn) });
+
+export function noteQueued(walk: Walk, assetId: string, queued: boolean): Walk {
+  const next = new Set(walk.queued);
+  if (queued) next.add(assetId);
+  else next.delete(assetId);
+  return { ...walk, queued: next, dropped: without(walk.dropped, assetId) };
 }
 
 export function patchSeen(walk: Walk, assetId: string, patch: Partial<Suspect>): Walk {
-  if (!walk.trail.some((entry) => entry.suspect.asset_id === assetId)) return walk;
+  if (placeIn(walk, assetId) < 0) return walk;
   return { ...walk, trail: walk.trail.map((entry) => (entry.suspect.asset_id === assetId ? { ...entry, suspect: { ...entry.suspect, ...patch } } : entry)) };
 }
 
@@ -139,13 +193,12 @@ export function noteDismissed(walk: Walk, assetId: string, dismissed: boolean): 
 
 const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id, index) => b[index] === id);
 
-// A photo the read does not list is kept as it was.
 export function refreshSeen(walk: Walk, pages: Pages): Walk {
   let changed = false;
   const trail = walk.trail.map((entry) => {
     const index = listedIndex(pages, entry.suspect.asset_id);
     if (index === null) return entry;
-    const next = seenAt(pages, listedAt(pages, index)!, index);
+    const next = seenAt(pages, suspectAt(pages, index)!, index);
     if (next.suspect === entry.suspect && next.index === entry.index && sameList(next.after, entry.after)) return entry;
     changed = true;
     return next;
@@ -153,15 +206,21 @@ export function refreshSeen(walk: Walk, pages: Pages): Walk {
   return changed ? { ...walk, trail } : walk;
 }
 
-// Drops the photos a run changed, which the listing may still show as they were until the read of `hold` lands.
-export function removeSeen(walk: Walk, assetIds: readonly string[], hold: number): Walk {
+// Drops the photos a run changed.
+// Where the one shown is among them, no photo still unanswered is passed over.
+export function removeSeen(walk: Walk, assetIds: readonly string[], open: (suspect: Suspect) => boolean, mode: SeekMode): Walk {
   const gone = new Set(assetIds);
   if (!walk.trail.some((entry) => gone.has(entry.suspect.asset_id))) return walk;
+  const kept = (entry: Seen) => !gone.has(entry.suspect.asset_id);
   const shown = walk.trail[walk.at];
-  const trail = walk.trail.filter((entry) => !gone.has(entry.suspect.asset_id));
-  const before = walk.trail.slice(0, walk.at).filter((entry) => !gone.has(entry.suspect.asset_id)).length;
-  if (shown !== undefined && !gone.has(shown.suspect.asset_id)) return { ...walk, trail, at: before };
-  return { ...walk, trail, at: Math.max(0, before - 1), seek: walk.seek ?? "open", from: shown?.index ?? 0, hold };
+  const trail = walk.trail.filter(kept);
+  const before = walk.trail.slice(0, walk.at).filter(kept).length;
+  const errors = new Map([...walk.errors].filter(([id]) => !gone.has(id)));
+  const rest = { ...walk, trail, errors, at: Math.max(0, before - 1) };
+  if (shown !== undefined && kept(shown)) return { ...rest, at: before };
+  const unanswered = mode === "open" ? trail.findIndex((entry) => open(entry.suspect)) : -1;
+  if (walk.seek === null && unanswered >= 0) return { ...rest, at: unanswered };
+  return { ...rest, seek: walk.seek ?? mode, from: mode === "open" ? 0 : (shown?.index ?? 0) };
 }
 
 function matches(suspect: Suspect, query: SuspectQuery): boolean {

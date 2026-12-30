@@ -4315,9 +4315,13 @@ Each turn is the preview turned with CSS, its box's sides swapped for a quarter 
 The four turns share one zoom, held in the photo's own frame, so each shows the same place.
 A zoomed turn loads the full-size picture of the same edits as its preview.
 The view holds its photo by asset id, never by its place in the listing, since a read moves the cards.
-An accept that queues a turn, a dismiss, and Can't tell go on to the next photo with no answer.
-They do not wait for the read.
-A save that fails brings the view back to its photo with the error.
+The photo on screen changes only at the user's press, and an answer means what the screen shows.
+A live apply or undo is the one other change, since it drops the photos it changed.
+An accept that queues a turn, a dismiss, and Can't tell go on without waiting for the read.
+Under the pending filter they go to the next photo with no answer, and under another to the next listed one.
+A save that fails leaves the view where it is, names the failed photo, and offers it first after the next answer.
+With one turn alone on screen, D is taken only while it shows the unturned picture.
+A page read that failed is tried again only at the user's press.
 No pick or answer is taken until the photo has loaded, since the answers serve as ground truth.
 A restore judges nothing, so it does not wait.
 Previous walks the photos seen, which the view keeps as last read where the filter no longer lists them.
@@ -4325,7 +4329,7 @@ A live apply or undo drops the photos it changed from those.
 Under the pending filter the progress counts accepted turns, and dismissals made in this visit, against those left.
 Under another filter it shows the photo's place in the listing.
 The layout leaves out the selection controls, and folds the scans away to leave room for the photo.
-Its answers stand under the photo, and the D key has an **Upright** button there.
+Its answers stand under the photo, and the D key has an **Already upright** button there.
 The grid sorts by confidence within a source, and a suspect with no confidence sorts last.
 
 The selection follows the workbench's.

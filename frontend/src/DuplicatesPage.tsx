@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
-import { Arrow, Kbd, Progress, answerButton, refuseRepeat } from "./answerParts";
+import { ARROWS, Arrow, Kbd, Progress, answerButton, refuseRepeat } from "./answerParts";
 import {
   DUPLICATES_EXPORT_URL,
   answerDuplicate,
@@ -82,8 +82,6 @@ const CHOICES: { choice: DuplicateChoice; label: string; key: string; title: str
 ];
 
 const ANSWER_LABELS: Record<DuplicateChoice, string> = { same: "Same", different: "Different", skip: "Skipped" };
-
-const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
 interface PaneProps {
   label: string;

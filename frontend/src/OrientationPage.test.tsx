@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SUSPECT_QUERY, type ReviewEntry } from "./SuspectCard";
-import OrientationPage, { suspectAt, useOrientationSession, useSuspects } from "./OrientationPage";
+import OrientationPage, { useOrientationSession, useSuspects } from "./OrientationPage";
+import { suspectAt } from "./walk";
 import { ROTATION_IDLE, TurnsServer, sizeImage, sizedObserver } from "./testStubs";
 import type { ActiveRun, OrientationRun, Suspect, SuspectSource, SuspectStatus } from "./types";
 
@@ -1693,7 +1694,7 @@ describe("one photo at a time", () => {
     await waitFor(() => expect(screen.getByTestId("single-empty").textContent).toContain("No suspect matches"));
     expect(arrow("Previous photo").getAttribute("aria-disabled")).toBe("true");
     expect(arrow("Next photo").getAttribute("aria-disabled")).toBe("true");
-    expect(off(/^Upright/)).toBe(true);
+    expect(off(/^Already upright/)).toBe(true);
     key("d");
     key("Enter");
   });
@@ -1735,7 +1736,7 @@ describe("one photo at a time", () => {
     await open(queue(2));
     key("Enter");
     expect(shown()).toBe(id(1));
-    expect(screen.getByTestId("orientation-note").textContent).toBe("Pick the upright option first, with 1, 2, 3, or 4.");
+    expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000001: Pick the upright option first, with 1, 2, 3, or 4.");
     key("2");
     key("Enter");
     expect(shown()).toBe(id(2));
@@ -1747,7 +1748,7 @@ describe("one photo at a time", () => {
     expect(button(/^Turn 90°/).getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("brings the photo back with the error when a dismiss fails", async () => {
+  it("stays on its photo when a dismiss fails, names the failed one, and offers it first after the next answer", async () => {
     const server = await open(queue(3));
     const real = globalThis.fetch;
     vi.stubGlobal(
@@ -1758,21 +1759,22 @@ describe("one photo at a time", () => {
     );
     key("d");
     expect(shown()).toBe(id(2));
-    await waitFor(() => expect(shown()).toBe(id(1)));
+    await waitFor(() => expect(screen.getByTestId("unsaved").textContent).toContain("Photo 000001 was not saved. Dismiss failed: Immich is away"));
+    expect(shown()).toBe(id(2));
+    expect(screen.queryByTestId("orientation-note")).toBeNull();
+    vi.stubGlobal("fetch", real);
+    key("2");
+    key("Enter");
+    expect(shown()).toBe(id(1));
     expect(screen.getByTestId("answer-error").textContent).toBe("Dismiss failed: Immich is away");
     expect(server.posts).toEqual([]);
-    vi.stubGlobal("fetch", real);
-    // Stepping off the photo says the error was seen, so no later answer comes back to it.
+    // Stepping off the photo says the error was seen.
     key("ArrowRight");
     expect(shown()).toBe(id(2));
-    key("d");
-    expect(shown()).toBe(id(3));
-    key("b");
-    key("b");
-    expect(screen.queryByTestId("answer-error")).toBeNull();
+    expect(screen.queryByTestId("unsaved")).toBeNull();
   });
 
-  it("brings the photo back with the error when an accept fails", async () => {
+  it("stays on its photo when an accept fails, and shows the failed one at a press", async () => {
     await open(queue(3));
     const real = globalThis.fetch;
     vi.stubGlobal(
@@ -1784,7 +1786,10 @@ describe("one photo at a time", () => {
     key("2");
     key("Enter");
     expect(shown()).toBe(id(2));
-    await waitFor(() => expect(shown()).toBe(id(1)));
+    await waitFor(() => expect(screen.getByTestId("unsaved").textContent).toContain("Photo 000001 was not saved. Saving the turn failed: The store is busy"));
+    expect(shown()).toBe(id(2));
+    fireEvent.click(screen.getByRole("button", { name: "Show that photo" }));
+    expect(shown()).toBe(id(1));
     expect(screen.getByTestId("answer-error").textContent).toBe("Saving the turn failed: The store is busy");
     expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted");
   });
@@ -1903,22 +1908,22 @@ describe("one photo at a time", () => {
     const server = await open(queue(2));
     const tile = () => screen.getByRole("button", { name: "Turn 90° clockwise (key 2)" });
     for (const name of ["2", "Enter", "d", "x"]) press(name);
-    fireEvent.click(button(/^Upright/));
+    fireEvent.click(button(/^Already upright/));
     fireEvent.click(button(/^Can't tell/));
     fireEvent.click(tile());
     expect(tile().getAttribute("aria-pressed")).toBe("false");
     expect(screen.queryByTestId("orientation-note")).toBeNull();
-    expect(off(/^Upright/)).toBe(true);
-    expect(button(/^Upright/).disabled).toBe(false);
-    expect(button(/^Upright/).title).toBe("Wait for the picture to load");
+    expect(off(/^Already upright/)).toBe(true);
+    expect(button(/^Already upright/).disabled).toBe(false);
+    expect(button(/^Already upright/).title).toBe("Wait for the picture to load");
     expect(server.posts).toEqual([]);
     expect(shown()).toBe(id(1));
     load();
-    expect(off(/^Upright/)).toBe(false);
-    fireEvent.click(button(/^Upright/));
+    expect(off(/^Already upright/)).toBe(false);
+    fireEvent.click(button(/^Already upright/));
     await waitFor(() => expect(server.posts).toEqual([{ url: "/api/orientation/dismiss", body: { asset_ids: [id(1)] } }]));
     expect(shown()).toBe(id(2));
-    expect(off(/^Upright/)).toBe(true);
+    expect(off(/^Already upright/)).toBe(true);
     press("d");
     expect(shown()).toBe(id(2));
   });
@@ -1930,7 +1935,7 @@ describe("one photo at a time", () => {
     press("2");
     press("d");
     press("x");
-    expect(off(/^Upright/)).toBe(true);
+    expect(off(/^Already upright/)).toBe(true);
     expect(server.posts).toEqual([]);
     press("ArrowRight");
     expect(shown()).toBe(id(2));
@@ -1944,6 +1949,224 @@ describe("one photo at a time", () => {
     expect(shown()).toBe(id(1));
     press("Enter");
     await waitFor(() => expect(server.posts.map((post) => post.url)).toEqual(["/api/orientation/dismiss", "/api/orientation/restore"]));
+  });
+
+  const press1 = (element: Element) => fireEvent.click(element, { detail: 1 });
+  const tiles = () => screen.getAllByTestId("turn-tile");
+  const off2 = () => off(/^Already upright/);
+
+  it("takes D in one turn alone only while the unturned picture is shown", async () => {
+    const server = await open(queue(2, { proposed_turn: 180 }));
+    key("f");
+    expect(tiles()[0].dataset.angle).toBe("180");
+    key("d");
+    expect(off2()).toBe(true);
+    expect(button(/^Already upright/).title).toBe("Press 1 to see the photo as it is first");
+    expect(screen.getByTestId("orientation-note").textContent).toBe("Press 1 to see the photo as it is first");
+    press1(button(/^Already upright/));
+    // Enter takes no turn that is only proposed.
+    key("Enter");
+    expect(server.posts).toEqual([]);
+    expect(screen.getByTestId("accepted-count").textContent).toBe("0 turns accepted");
+    expect(shown()).toBe(id(1));
+    key("1");
+    expect(off2()).toBe(false);
+    key("d");
+    await waitFor(() => expect(server.posts).toHaveLength(1));
+  });
+
+  it("gives the focus back to the view after a pointer's press, and leaves it after a keyboard's", async () => {
+    await open(queue(3));
+    const view = screen.getByTestId("single-view");
+    for (const press of [() => arrow("Next photo"), () => button(/^One turn/), () => button(/^Zoom/), () => screen.getByRole("link", { name: "Open in Immich" })]) {
+      act(() => press().focus());
+      press1(press());
+      expect(document.activeElement).toBe(view);
+    }
+    act(() => arrow("Previous photo").focus());
+    fireEvent.click(arrow("Previous photo"), { detail: 0 });
+    expect(document.activeElement).toBe(arrow("Previous photo"));
+  });
+
+  it("says that another turn drops an accepted one until it is accepted again", async () => {
+    await open(queue(2));
+    key("2");
+    key("Enter");
+    key("b");
+    expect(screen.queryByTestId("dropped-turn")).toBeNull();
+    key("3");
+    expect(screen.getByTestId("dropped-turn").textContent).toBe("The accepted 90° turn is dropped until you accept again");
+    key("Enter");
+    expect(screen.queryByTestId("dropped-turn")).toBeNull();
+  });
+
+  it("tries a failed page read again only at the user's press, and lets Previous work", async () => {
+    await open(queue(101));
+    const real = globalThis.fetch;
+    let reads = 0;
+    let away = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        if (!url.includes("offset=100")) return real(url, init);
+        reads += 1;
+        return away ? Promise.resolve({ ok: false, status: 502, text: () => Promise.resolve('{"detail":"Immich is away"}') }) : real(url, init);
+      }),
+    );
+    for (let step = 0; step < 99; step += 1) key("ArrowRight");
+    await waitFor(() => expect(shown()).toBe(id(100)));
+    await waitFor(() => expect(reads).toBeGreaterThan(0));
+    key("ArrowRight");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy());
+    const before = reads;
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(reads).toBe(before);
+    expect(arrow("Previous photo").getAttribute("aria-disabled")).toBe("false");
+    key("b");
+    expect(shown()).toBe(id(100));
+    key("ArrowRight");
+    away = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(shown()).toBe(id(101)));
+  });
+
+  it("goes to the next listed photo after an answer under another filter, and stays on a restored one", async () => {
+    await open(queue(1));
+    const server = serve(queue(4, { status: "dismissed" }));
+    fireEvent.click(screen.getByRole("radio", { name: /^Dismissed/ }));
+    await waitFor(() => expect(shown()).toBe(id(1)));
+    key("Enter");
+    await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("3 suspects"));
+    expect(shown()).toBe(id(1));
+    await waitFor(() => expect(button(/^Accept/)).toBeTruthy());
+    key("2");
+    key("Enter");
+    await waitFor(() => expect(shown()).toBe(id(2)));
+    expect(server.posts.map((post) => post.url)).toEqual(["/api/orientation/restore"]);
+  });
+
+  it("waits again for the picture of a photo whose edits changed", async () => {
+    const server = await open(queue(1));
+    load();
+    expect(off(/^Already upright/)).toBe(false);
+    server.queue = [suspect(1, { edits: [{ action: "rotate", parameters: { angle: 90 } }], edits_fingerprint: "changed" })];
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(tiles()[0].querySelector("img")!.getAttribute("src")).toContain("f=changed"));
+    expect(off(/^Already upright/)).toBe(true);
+  });
+
+  it("answers one photo for a double click", async () => {
+    const server = await open(queue(3));
+    load();
+    fireEvent.click(button(/^Already upright/), { detail: 1 });
+    load();
+    fireEvent.click(button(/^Already upright/), { detail: 2 });
+    expect(shown()).toBe(id(2));
+    await waitFor(() => expect(server.posts).toHaveLength(1));
+  });
+
+  it("picks the turn a press lands on, and none where the press dragged the photo", async () => {
+    await open(queue(1));
+    load();
+    const turn = (name: string) => screen.getByRole("button", { name });
+    const half = () => turn("Turn 180° clockwise (key 3)");
+    fireEvent.pointerDown(half(), { button: 0, clientX: 10, clientY: 10 });
+    fireEvent.pointerUp(half(), { clientX: 60, clientY: 10 });
+    fireEvent.click(half(), { detail: 1, clientX: 60, clientY: 10 });
+    expect(half().getAttribute("aria-pressed")).toBe("false");
+    fireEvent.pointerDown(half(), { button: 0, clientX: 10, clientY: 10 });
+    fireEvent.click(half(), { detail: 1, clientX: 11, clientY: 10 });
+    expect(half().getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("keeps its photo through the grid where the focus there is not moved", async () => {
+    await open(queue(3));
+    key("d");
+    await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("2 suspects"));
+    key("b");
+    expect(shown()).toBe(id(1));
+    fireEvent.click(screen.getByRole("radio", { name: "Grid" }));
+    await waitFor(() => expect(card(2)).toBeTruthy());
+    fireEvent.click(screen.getByRole("radio", { name: "One at a time" }));
+    expect(shown()).toBe(id(1));
+  });
+
+  it("shows an unpair on the photo it holds", async () => {
+    window.localStorage.setItem("immichmerge.orientationLayout", "single");
+    serve([suspect(1, { status: "partner fixed", pair_asset_id: id(2), paired: true })]);
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("radio", { name: /^Partner fixed/ }));
+    await waitFor(() => expect(photo()?.dataset.status).toBe("partner fixed"));
+    fireEvent.click(button(/^Unpair/));
+    await waitFor(() => expect(photo()?.dataset.status).toBe("pending"));
+  });
+
+  describe("after a live run", () => {
+    const applied = (n: number): OrientationRun =>
+      ({
+        run_id: "run-1",
+        journal_id: 1,
+        kind: "apply",
+        state: "done",
+        mode: "live",
+        started_at: "2026-01-01T00:00:00+00:00",
+        finished_at: "2026-01-01T00:00:01+00:00",
+        totals: { assets: 1 },
+        items: [{ asset_id: id(n), outcome: "verified", detail: null }],
+      }) as unknown as OrientationRun;
+
+    function Runs({ n }: { n: number }) {
+      const session = useOrientationSession();
+      const [here, setHere] = useState(true);
+      return (
+        <>
+          <button type="button" onClick={() => session.setRun(applied(n))}>
+            end run
+          </button>
+          <button type="button" onClick={() => setHere((previous) => !previous)}>
+            other tab
+          </button>
+          {here && <OrientationPage session={session} externalUrl={null} status={null} onApply={() => {}} onUndo={() => {}} confirming={false} />}
+        </>
+      );
+    }
+
+    async function start(n: number) {
+      window.localStorage.setItem("immichmerge.orientationLayout", "single");
+      const server = serve(queue(4));
+      render(<Runs n={n} />);
+      await waitFor(() => expect(shown()).toBe(id(1)));
+      return server;
+    }
+
+    it("goes on to the first photo with no answer where the run took the one shown", async () => {
+      const server = await start(2);
+      key("2");
+      key("Enter");
+      expect(shown()).toBe(id(2));
+      key("ArrowRight");
+      expect(shown()).toBe(id(3));
+      key("b");
+      expect(shown()).toBe(id(2));
+      server.queue = server.queue.filter((item) => item.asset_id !== id(2));
+      fireEvent.click(screen.getByRole("button", { name: "end run" }));
+      await waitFor(() => expect(shown()).toBe(id(3)));
+      expect(arrow("Previous photo").getAttribute("aria-disabled")).toBe("false");
+      key("b");
+      expect(shown()).toBe(id(1));
+    });
+
+    it("still shows photos after a visit to another tab", async () => {
+      const server = await start(1);
+      server.queue = server.queue.slice(1);
+      fireEvent.click(screen.getByRole("button", { name: "end run" }));
+      await waitFor(() => expect(shown()).toBe(id(2)));
+      fireEvent.click(screen.getByRole("button", { name: "other tab" }));
+      fireEvent.click(screen.getByRole("button", { name: "other tab" }));
+      await waitFor(() => expect(shown()).toBe(id(2)));
+      key("ArrowRight");
+      await waitFor(() => expect(shown()).toBe(id(3)));
+    });
   });
 
   it("opens the help for this layout's keys", async () => {
