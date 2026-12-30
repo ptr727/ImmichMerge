@@ -4959,7 +4959,9 @@ The queue mixes four strata: the engines disagree, any is unsure, all say same, 
 Each round takes one pair from each stratum that still has one.
 The order within a stratum follows a hash of the pair, and the order within a round a hash with another seed.
 No search uses either seed, since a search picks its pairs by the same hash and would leave its pattern in the queue.
-So a pair's place in a round does not tell its stratum, though a round's earlier answers narrow what is left in it.
+So a pair's place in a round does not tell its stratum, though the verdicts shown for a round narrow what is left in it.
+One at a time shows a pair's verdicts after its answer, so a round's last pair can be told from the three before it.
+The grid shows several pairs of a round at once, so it holds their verdicts back, as under Page.
 The queue answers ids and recorded sizes only.
 An engine's verdict, score, source, and stratum reach the browser only after the answer, so the answer is the user's own.
 An answer keeps its own copy of the pair's sizes and verdicts, so it outlives an engine change.
@@ -5040,8 +5042,12 @@ The grid takes a held arrow, and no other held key.
 Answers are saved one at a time, in the order of the presses.
 A save with no answer in 15 seconds is named as not known to be saved, and the next one goes.
 The server may still have stored it, so the same answer is then sent even where the pair already shows it.
-A later answer that differs from such a same or different is marked as perhaps left out of the export.
-An answer that comes late completes its pair, unless that pair was pressed again since.
+An answer that comes late completes its pair, unless a newer answer of that pair is already confirmed.
+The server can handle such a request after a newer one, and it stores whichever it handles last.
+So a late reply to an older request has the newest confirmed answer sent again.
+Until the older request replies, a different answer says that the stored one is not known.
+After it, the pair says that it may be left out of the export.
+Sending the stored answer again never marks a pair revised (`answer_duplicate_pair`).
 One at a time takes no press while an answer is being saved.
 The browser asks before a reload that would lose one.
 Same and different wait until both pictures have loaded, so no pair is answered unseen, while skip does not.
@@ -5051,6 +5057,7 @@ Then the page drops the pair, says that nothing was saved, and reads the queue a
 A failure the screen does not show is told by a notice that names the pair's two photos, until it is retried or dismissed.
 A save's outcome is held with the page's place, so a page returned to during a save refreshes and shows a failure on its pair.
 After a save the strip under the pair shows the answer, the category, and each engine's outcome and score, in a live region.
+A result the grid holds back is left out of that strip too.
 On a reopened pair that pair's own line comes first, its answer or that it has none.
 The latest answer stands on a line under it, where it is another pair's.
 
@@ -5070,6 +5077,13 @@ The pair on screen stays first when the queue is read again.
 
 `DuplicateCard.tsx` draws one card for each waiting pair, its photos fitted whole in boxes of a fixed shape.
 A card holds nothing of an engine's opinion before its answer, and every card has the same parts before and after.
+No card shows a verdict or a kind while any card of the grid waits for an answer.
+An answered card then says its answer, and that the result shows once all the pairs there are answered.
+A skipped pair counts as answered, and so does one no longer proposed.
+A result once shown stays, and a pair that joins later holds back only answers not yet shown.
+A pair answered on a card, or opened from one, holds its result back one at a time too.
+A pair answered in One at a time itself shows its result there as before, and the grid holds it like any other.
+A round can end past the grid's last card, so shown verdicts can narrow a pair the grid has not loaded.
 The area under its buttons is three small lines of a fixed height, so an answer moves no card.
 Those lines are the answer and kind, the two verdicts, and a warning, and an error may take all three.
 A shortened line keeps its full text for a hover and a screen reader.
@@ -5079,7 +5093,9 @@ Where the rows above the grid change height, the grid scrolls by the change, so 
 Where no scroll can make up for it, a pointer's press on a card is ignored for 600 ms.
 The grid holds up to 20 cards, in the order they were added.
 A read of the queue adds pairs at the end, and never moves or removes a card.
-An answered card stays with its answer and verdicts, can be changed, and leaves at **Show more pairs** or a reload.
+An answered card stays with its answer, can be changed, and leaves at **Show more pairs** or a reload.
+The bar under the grid has one height, so nothing in it moves a card.
+Its one line holds the newest message, and counts the answers not saved, which **Show that pair** goes through.
 There is no selection and no bulk answer.
 
 `S`, `D`, and `K` answer the card the focus is in, and the focus goes to the next unanswered card.

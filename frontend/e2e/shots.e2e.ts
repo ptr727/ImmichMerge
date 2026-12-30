@@ -638,7 +638,8 @@ for (const size of gridSizes) {
         const sent = route.request().postDataJSON() as { first: string; second: string; answer: string };
         if (sent.answer === "different") return route.fulfill({ status: 500, json: { detail: "the disk is full" } });
         const verdicts = { signature: { outcome: "same", score: 0.99 }, alignment: { outcome: "unsure", score: 0.91 } };
-        return route.fulfill({ json: { ...sent, category: "resized", verdicts } });
+        const skipped = sent.answer === "skip";
+        return route.fulfill({ json: { ...sent, category: skipped ? null : "resized", verdicts: skipped ? null : verdicts } });
       });
 
       await page.goto(`${SMALL}/#/duplicates`);
@@ -657,6 +658,12 @@ for (const size of gridSizes) {
       await expect(cards.first().getByTestId("card-answer")).toBeVisible();
       await settle(page, problems);
       await take("62-duplicates-grid-answered");
+      await expect(cards.first()).not.toContainText(/signature|alignment/);
+      for (const card of (await cards.all()).slice(1)) await card.getByRole("button", { name: /^Skip/ }).click();
+      await expect(cards.first().getByTestId("card-answer")).toContainText("alignment");
+      await cards.first().scrollIntoViewIfNeeded();
+      await settle(page, problems);
+      await take("67-duplicates-grid-shown");
       await page.getByRole("radio", { name: "Small cards" }).click();
       await settle(page, problems);
       await take("63-duplicates-grid-small");

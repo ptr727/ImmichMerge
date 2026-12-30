@@ -662,6 +662,7 @@ While zoomed, the arrow keys move the photos instead.
 Same and Different wait until both pictures have loaded.
 
 After an answer the page shows the kind of pair and what each of the two comparison methods said.
+A pair answered on a grid card shows them only once the grid's pairs are all answered.
 You can go to an earlier pair and change its answer.
 A changed Same or Different is kept, but the export leaves it out, since you had seen those results.
 
@@ -679,12 +680,14 @@ No answer covers more than one pair.
 | Z | Open the focused pair in One at a time |
 
 A press on a photo opens its pair too, and **Back to the grid** or Esc returns to the card.
-An answered card stays in its place and shows what the two methods said.
+An answered card stays in its place with your answer.
+What the two methods said shows once all the pairs in the grid are answered, so that no result hints at another pair.
+The same holds for a pair you open from a card.
 You can change its answer there, with the same effect on the export.
 **Show more pairs** takes the answered cards away and shows the next ones.
 An answer that could not be saved is named, and its card stays unanswered.
 A save that gets no reply in 15 seconds is named as not known to be saved, and the next answers go on.
-Press an answer again then, and note that a different one may leave the pair out of the export.
+Press an answer again then, and note that a different one, a skip included, may leave the pair out of the export.
 
 Export downloads the answered pairs as JSON Lines, one line per pair with the two asset ids and the kind.
 Skipped and changed answers are not in it.

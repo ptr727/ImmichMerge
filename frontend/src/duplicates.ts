@@ -140,10 +140,11 @@ export function nextOpen(count: number, from: number, open: (index: number) => b
   return -1;
 }
 
-export function revisitNote(entry: Seen): string | null {
+export function revisitNote(entry: Seen, held = false): string | null {
   if (entry.revised) return "This answer was changed, so the pair is left out of the export.";
   if (entry.result === null || entry.result.answer === "skip") return null;
-  return "Changing this answer keeps the new one, but leaves the pair out of the export, since the engines' verdicts have been shown.";
+  const since = held ? "" : ", since the engines' verdicts have been shown";
+  return `Changing this answer keeps the new one, but leaves the pair out of the export${since}.`;
 }
 
 export const foundNothingNew = (doc: DuplicatesDocument): boolean => doc.state === "finished" && doc.queued === 0;

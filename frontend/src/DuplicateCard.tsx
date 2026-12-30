@@ -18,6 +18,8 @@ export const ANSWER_LABELS: Record<DuplicateChoice, string> = { same: "Same", di
 export const HOW_TO_ASK = "Same shot, even if edited?";
 
 export const MAYBE_REVISED = "An earlier answer may have been stored, so the pair may be left out of the export.";
+export const NOT_SETTLED = "The stored answer is not known until an earlier save replies, and the pair may be left out of the export.";
+export const RESULTS_HELD = "The result shows once all the pairs in the grid are answered.";
 
 // The least width of a card at each size, which sets how many stand in a row.
 export const CARD_WIDTHS: Record<Density, number> = { small: 400, medium: 600, large: 760 };
@@ -46,18 +48,20 @@ export function useStoredSize(key: string): [Density, (size: Density) => void] {
   return [size, keep];
 }
 
-export function AnswerLine({ result, label, testId, className = "" }: { result: DuplicateResult; label: string; testId: string; className?: string }) {
+export function AnswerLine({ result, held, label, testId, className = "" }: { result: DuplicateResult; held: boolean; label: string; testId: string; className?: string }) {
   return (
     <div className={`flex flex-wrap gap-x-3 ${className}`} data-testid={testId}>
       <span className="font-semibold">
         {label}: {ANSWER_LABELS[result.answer]}
       </span>
-      {result.category !== null && <span>Kind: {result.category}</span>}
-      {Object.entries(result.verdicts ?? {}).map(([engine, verdict]) => (
-        <span key={engine} className="tabular-nums">
-          {engine} engine: {verdict.outcome}, score {verdict.score.toFixed(2)}
-        </span>
-      ))}
+      {held && result.answer !== "skip" && <span className="text-muted">{RESULTS_HELD}</span>}
+      {!held && result.category !== null && <span>Kind: {result.category}</span>}
+      {!held &&
+        Object.entries(result.verdicts ?? {}).map(([engine, verdict]) => (
+          <span key={engine} className="tabular-nums">
+            {engine} engine: {verdict.outcome}, score {verdict.score.toFixed(2)}
+          </span>
+        ))}
     </div>
   );
 }
@@ -77,6 +81,10 @@ interface Props {
   notice: string | null;
   // A save before this answer was never confirmed, and it held another one.
   doubtful: boolean;
+  // An answer given up on, and not yet replied to, differs from this one.
+  unsettled: boolean;
+  // The verdicts and the kind are not shown yet.
+  held: boolean;
   // Whether both pictures have loaded.
   seen: boolean;
   onLoaded: (key: string, assetId: string) => void;
@@ -137,14 +145,16 @@ function Line({ short, full = short, className = "" }: { short: string; full?: s
   );
 }
 
-function Result({ pending, result }: { pending: DuplicateChoice | null; result: DuplicateResult | null }) {
+function Result({ pending, result, held }: { pending: DuplicateChoice | null; result: DuplicateResult | null; held: boolean }) {
   const saving = pending === null ? null : <Line short={`Saving ${ANSWER_LABELS[pending]}...`} full={`Saving the answer ${ANSWER_LABELS[pending]}...`} />;
   if (result === null) return saving;
   const answer = `Answer: ${ANSWER_LABELS[result.answer]}`;
-  const verdicts = Object.entries(result.verdicts ?? {});
+  const category = held ? null : result.category;
+  const verdicts = held ? [] : Object.entries(result.verdicts ?? {});
   return (
     <div data-testid="card-answer">
-      {saving ?? <Line className="font-semibold" short={result.category === null ? answer : `${answer}, kind ${result.category}`} full={result.category === null ? answer : `${answer}. Kind: ${result.category}.`} />}
+      {saving ?? <Line className="font-semibold" short={category === null ? answer : `${answer}, kind ${category}`} full={category === null ? answer : `${answer}. Kind: ${category}.`} />}
+      {held && result.answer !== "skip" && <Line className="text-muted" short="Result shows after all pairs here." full={RESULTS_HELD} />}
       {verdicts.length > 0 && (
         <Line
           className="tabular-nums"
@@ -156,15 +166,18 @@ function Result({ pending, result }: { pending: DuplicateChoice | null; result: 
   );
 }
 
-function Warning({ result, revised, doubtful }: { result: DuplicateResult | null; revised: boolean; doubtful: boolean }) {
+function Warning({ result, revised, doubtful, unsettled }: { result: DuplicateResult | null; revised: boolean; doubtful: boolean; unsettled: boolean }) {
   if (result === null) return null;
+  if (unsettled) return <Line className="text-muted" short="Stored answer not known until a save replies." full={NOT_SETTLED} />;
   if (revised) return <Line className="text-muted" short="Changed: left out of the export." full="This answer was changed, so the pair is left out of the export." />;
   if (doubtful) return <Line className="text-muted" short="May be left out of the export." full={MAYBE_REVISED} />;
   if (result.answer === "skip") return null;
   return <Line className="text-muted" short="A change leaves it out of the export." full="Changing this answer leaves the pair out of the export." />;
 }
 
-export default function DuplicateCard({ pair, number, tabStop, entry, pending, failure, gone, notice, doubtful, seen, onLoaded, onFocus, onAnswer, onOpen }: Props) {
+const CLAMP = ["line-clamp-1", "line-clamp-1", "line-clamp-2", "line-clamp-3"];
+
+export default function DuplicateCard({ pair, number, tabStop, entry, pending, failure, gone, notice, doubtful, unsettled, held, seen, onLoaded, onFocus, onAnswer, onOpen }: Props) {
   const key = pairKey(pair);
   const tabIndex = tabStop ? 0 : -1;
   const advice = entry === null || entry.result?.answer === "skip" ? " Skip the pair." : "";
@@ -209,15 +222,21 @@ export default function DuplicateCard({ pair, number, tabStop, entry, pending, f
       <div aria-live="polite" className="h-12 overflow-hidden text-xs leading-4" data-testid="card-status">
         {failure !== null ? (
           <>
-            <p role="alert" className={`text-bad-fg ${notice === null ? "line-clamp-3" : "line-clamp-2"}`} title={failure}>
+            {/* A failed change leaves the stored answer on the card. */}
+            {entry?.result != null && (
+              <div data-testid="card-answer">
+                <Line className="font-semibold" short={`Answer: ${ANSWER_LABELS[entry.result.answer]}`} />
+              </div>
+            )}
+            <p role="alert" className={`text-bad-fg ${CLAMP[3 - (entry?.result != null ? 1 : 0) - (notice !== null ? 1 : 0)]}`} title={failure}>
               {failure}
             </p>
             {notice !== null && <Line short={notice} />}
           </>
         ) : (
           <>
-            <Result pending={pending} result={entry?.result ?? null} />
-            {notice !== null ? <Line short={notice} /> : <Warning result={entry?.result ?? null} revised={entry?.revised ?? false} doubtful={doubtful} />}
+            <Result pending={pending} result={entry?.result ?? null} held={held} />
+            {notice !== null ? <Line short={notice} /> : <Warning result={entry?.result ?? null} revised={entry?.revised ?? false} doubtful={doubtful} unsettled={unsettled} />}
           </>
         )}
       </div>
