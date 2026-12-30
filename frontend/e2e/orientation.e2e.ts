@@ -835,6 +835,69 @@ test.describe("Orientation tab", () => {
     }
   });
 
+  test("picks and goes on with a double click or a double tap, and does no more with a third click", async ({ page, browser }) => {
+    await openOrientation(page, SMALL);
+    await chooseLayout(page, "One at a time");
+    const shown = singlePhoto(page);
+    const upright = page.getByTestId("answer-bar").getByRole("button", { name: /^1 is already upright/ });
+    const tile = (on: Page, key: number) => on.getByRole("button", { name: new RegExp(`key ${key}\\)$`) });
+    await expect(upright).toHaveAttribute("aria-disabled", "false");
+    await tile(page, 2).click({ clickCount: 3 });
+    await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(2));
+    await expect.poll(() => storedTurns(page, SMALL)).toEqual([orientationAsset(1)]);
+    await expect(upright).toHaveAttribute("aria-disabled", "false");
+    await expect(page.locator('[data-testid="turn-tile"][aria-pressed="true"]')).toHaveCount(0);
+    await tile(page, 3).dblclick();
+    await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(3));
+    await expect.poll(() => storedTurns(page, SMALL)).toEqual([orientationAsset(1), orientationAsset(2)]);
+
+    await page.request.post(`${SMALL}/api/orientation/turns/remove`, { data: { asset_ids: [1, 2].map(orientationAsset) } });
+    const phone = await browser.newPage({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+    try {
+      await openOrientation(phone, SMALL);
+      await chooseLayout(phone, "One at a time");
+      await expect(singlePhoto(phone)).toHaveAttribute("data-asset-id", orientationAsset(1));
+      await expect(phone.getByTestId("answer-bar").getByRole("button", { name: /^1 is already upright/ })).toHaveAttribute("aria-disabled", "false");
+      await tile(phone, 4).tap();
+      await tile(phone, 4).tap();
+      await expect(singlePhoto(phone)).toHaveAttribute("data-asset-id", orientationAsset(2));
+      await expect.poll(() => storedTurns(page, SMALL)).toEqual([orientationAsset(1)]);
+      expect(await phone.evaluate(() => window.visualViewport?.scale)).toBe(1);
+    } finally {
+      await phone.close();
+    }
+  });
+
+  test("names the filters that are on without moving a picture or an answer button, one at a time", async ({ page }) => {
+    await openOrientation(page, SMALL);
+    await chooseLayout(page, "One at a time");
+    for (const size of [
+      { width: 1280, height: 720 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(size);
+      await page.goto(`${SMALL}/#/orientation`);
+      const places = () =>
+        page.locator('[data-testid="turn-tile"], [data-testid="answer-bar"] button[aria-keyshortcuts]').evaluateAll((elements) =>
+          elements.map((element) => {
+            const box = element.getBoundingClientRect();
+            return [box.x, box.y, box.width, box.height].map(Math.round).join(",");
+          }),
+        );
+      await expect(page.getByTestId("turn-tile")).toHaveCount(4);
+      await expect(page.getByTestId("filter-chips")).toHaveCount(0);
+      const before = await places();
+      await page.goto(`${SMALL}/#/orientation?faces=at-most-one`);
+      await expect(page.getByRole("button", { name: "Clear the filter: At most one face" })).toBeVisible();
+      await expect(page.getByTestId("turn-tile")).toHaveCount(4);
+      expect(await places()).toEqual(before);
+      await page.reload();
+      await page.getByRole("button", { name: "Clear the filter: At most one face" }).click();
+      await expect(page.getByTestId("filter-chips")).toHaveCount(0);
+      await expect(page).toHaveURL(`${SMALL}/#/orientation`);
+    }
+  });
+
   test("keeps the answer row and the photo where they are with ten accepted turns, one at a time", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
     let ten = false;

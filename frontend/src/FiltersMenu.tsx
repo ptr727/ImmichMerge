@@ -19,12 +19,6 @@ function filtersOn(query: SuspectQuery): { name: string; off: Partial<SuspectQue
   ].filter((filter) => filter !== null);
 }
 
-export const filtersSet = (query: SuspectQuery): string[] => filtersOn(query).map((filter) => filter.name);
-
-export function filtersLabel(query: SuspectQuery): string {
-  const set = filtersSet(query);
-  return set.length === 0 ? "Filters" : `Filters: ${set.length === 1 ? set[0] : `${set.length} set`}`;
-}
 
 export function FilterChips({ query, onClear }: { query: SuspectQuery; onClear: (patch: Partial<SuspectQuery>) => void }) {
   const on = filtersOn(query);
@@ -64,13 +58,13 @@ export default function FiltersMenu(props: Props) {
     <div className="relative">
       <button
         type="button"
-        className={`${buttonClass} inline-flex items-center gap-1.5 ${filtersSet(query).length > 0 ? "ring-2 ring-accent" : ""}`}
+        className={`${buttonClass} inline-flex items-center gap-1.5 ${filtersOn(query).length > 0 ? "ring-2 ring-accent" : ""}`}
         aria-haspopup="dialog"
         aria-expanded={open}
         title="Show only some suspects: by source, by faces, or those both detectors judged"
         onClick={() => setOpen(true)}
       >
-        {filtersLabel(query)}
+        Filters
         <ChevronIcon />
       </button>
       {open && <Menu {...props} onClose={() => setOpen(false)} />}
@@ -140,7 +134,7 @@ function Menu({ query, setQuery, counts, select, onClose }: Props & { onClose: (
   const other = query.status !== null && query.status !== "pending";
   const compared = other ? (more.compared ?? undefined) : counts?.compared;
   const comparedOff = !query.compared && compared === 0;
-  const set = filtersSet(query).length;
+  const set = filtersOn(query).length;
 
   const radio = (name: string, checked: boolean, label: string, count: number | undefined, title: string, choose: () => void) => (
     <label key={label} className={`flex items-center gap-2 rounded px-1 py-0.5 ${count === 0 && !checked ? "text-muted opacity-60" : "hover:bg-raised"}`} title={title}>

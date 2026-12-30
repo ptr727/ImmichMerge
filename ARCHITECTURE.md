@@ -4432,6 +4432,12 @@ Otherwise the page says which answer is stored.
 A photo answered again after a failure stays on screen, since it may hold another answer.
 Once the answer is saved the facts row says so, and only the user's press leaves the photo.
 Enter would restore it by then, so for a moment after the reply each answer key is refused with the reason.
+A double click or a double tap on a picture picks it and goes on, as Next does.
+A single click picks with no wait.
+The event's click count tells them apart, so both clicks land on one picture of one photo.
+A third click does nothing on the next photo.
+It records nothing where the first click picked nothing, after a drag, or while zoomed.
+The grid's cards take no double click.
 With one turn alone on screen, D is taken only while it shows the unturned picture.
 One turn alone shows the answer given on an answered photo, and the pick or the proposal otherwise.
 A save's error goes once a later save of that card lands, or a read shows the turn stored.

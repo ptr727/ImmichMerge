@@ -491,6 +491,7 @@ The grid is for the easy cards, where many fit on a screen.
 One at a time shows one photo large, in its four turns, with its answers under it.
 
 - 1 to 4 pick, as on a card, and a press on a turn picks it too.
+- A double click or a double tap on a turn picks it and goes on, as **Next photo** does. It records nothing while zoomed.
 - Picture 1 is the photo as it is, and is marked **Current**.
 - Enter accepts the pick, D says **1 is already upright**, and X says **Can't tell**.
 - With a turn picked or accepted, D records nothing, and says how to answer.

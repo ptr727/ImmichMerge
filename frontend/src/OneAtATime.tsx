@@ -87,12 +87,14 @@ interface TileProps {
   busy: boolean;
   other: string | undefined;
   onPick: (event: ReactMouseEvent) => void;
+  // A drag ended on the picture, which is no click on it.
+  onDrag: () => void;
   onLoaded: () => void;
   onFailed: () => void;
   failed: boolean;
 }
 
-function Tile({ suspect, angle, natural, view, onView, onNatural, picked, named, turnable, waiting, busy, other, onPick, onLoaded, onFailed, failed }: TileProps) {
+function Tile({ suspect, angle, natural, view, onView, onNatural, picked, named, turnable, waiting, busy, other, onPick, onDrag, onLoaded, onFailed, failed }: TileProps) {
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
   const pressed = useRef<Point | null>(null);
   const box = useSize(frame);
@@ -132,10 +134,10 @@ function Tile({ suspect, angle, natural, view, onView, onNatural, picked, named,
       onClick={(event) => {
         const from = pressed.current;
         pressed.current = null;
-        if (from !== null && Math.hypot(event.clientX - from.x, event.clientY - from.y) > DRAG_SLACK) return;
-        onPick(event);
+        if (from !== null && Math.hypot(event.clientX - from.x, event.clientY - from.y) > DRAG_SLACK) onDrag();
+        else onPick(event);
       }}
-      className={`relative min-h-0 min-w-0 touch-none overflow-hidden rounded bg-raised outline-none ${view.scale > 1 ? "cursor-grab" : ""}`}
+      className={`relative min-h-0 min-w-0 touch-none select-none overflow-hidden rounded bg-raised outline-none ${view.scale > 1 ? "cursor-grab" : ""}`}
     >
       <ZoomPicture
         src={suspectImageUrl(suspect)}
@@ -420,14 +422,15 @@ export default function OneAtATime(props: OneAtATimeProps) {
         };
   // Restore judges nothing, so it takes the main button and Enter before the picture has loaded.
   const restoring = correctable && correction === undefined;
-  const pick = (angle: 0 | Turn) => {
-    if (suspect === null || refused()) return;
+  // Says whether the picture took the pick.
+  const pick = (angle: 0 | Turn): boolean => {
+    if (suspect === null || refused()) return false;
     if (correctable && !busy) {
       // Picking again after Enter is a new answer, which Enter then records.
       setEntered(null);
       setTold(null);
       setWalk((previous) => noteCorrecting(previous, suspect.asset_id, angle));
-      return;
+      return true;
     }
     const before = entry;
     if (before?.accepted === true && before.turn !== 0 && before.turn !== angle) {
@@ -435,6 +438,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
       setWalk((previous) => noteDropped(previous, suspect.asset_id, turn));
     }
     props.onPick(suspect, angle);
+    return canTurn(suspect) && !busy;
   };
   const accept = () => {
     if (suspect === null || (!restoring && refused())) return;
@@ -483,6 +487,22 @@ export default function OneAtATime(props: OneAtATimeProps) {
   };
   const zoom = () => {
     if (suspect !== null) setView(toggleZoom);
+  };
+
+  // The first click of the latest burst on a picture. A second one on the same picture goes on, as Next photo does.
+  // A burst that began on another photo does nothing on this one, so a fast third click picks nothing there.
+  const burst = useRef<{ key: string; angle: 0 | Turn; picked: boolean } | null>(null);
+  const clickPicture = (angle: 0 | Turn, count: number) => {
+    if (count <= 1) {
+      burst.current = { key: shownKey, angle, picked: pick(angle) };
+      return;
+    }
+    const first = burst.current;
+    if (first?.key !== shownKey) return;
+    if (count === 2 && first.picked && first.angle === angle && view.scale === 1) {
+      burst.current = null;
+      forward(true);
+    } else pick(angle);
   };
 
   const keys = useRef<(event: KeyboardEvent) => void>(() => undefined);
@@ -599,7 +619,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const link = suspect === null ? null : immichLink(externalUrl, `/photos/${suspect.asset_id}`);
   const plan = suspect === null ? null : acceptPlan(suspect, entry, accepted.length);
   const answer = stored === 0 ? "1 is upright" : stored === "unclear" ? "Can't tell" : "dismissed";
-  const facts = correctable ? `Answered: ${answer}${correction === undefined ? "" : `. Going on records ${correction === 0 ? "1 is upright" : `turn ${correction}°`}`}` : plan?.status;
+  const facts = correctable ? `Answered: ${answer}${correction === undefined ? "" : `. New: ${correction === 0 ? "1 is upright" : `turn ${correction}°`}`}` : plan?.status;
   const confidence = suspect === null ? null : formatConfidence(suspect.confidence);
   const angles: readonly (0 | Turn)[] = alone ? [shownAlone] : ANGLES;
   // A photo dismissed again after a failure is stayed on, to show what was stored.
@@ -654,7 +674,10 @@ export default function OneAtATime(props: OneAtATimeProps) {
                 waiting={waiting}
                 busy={busy}
                 other={angle === 0 ? undefined : others?.get(angle)}
-                onPick={(event) => pressed(() => pick(angle))(event)}
+                onPick={(event) => pressed(() => clickPicture(angle, event.detail))(event)}
+                onDrag={() => {
+                  burst.current = { key: shownKey, angle, picked: false };
+                }}
                 onLoaded={() => settle({ loaded: true, failed: false })}
                 onFailed={() => settle({ failed: true })}
                 failed={failed}
@@ -721,7 +744,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
                 </span>
               )}
               {ran === null && suspect.undo === null && (suspect.status === "pending" || suspect.status === "dismissed") && plan !== null && (
-                <span data-testid="accept-status" className="truncate">
+                <span data-testid="accept-status" className={correctable ? "shrink-0" : "truncate"}>
                   {facts}
                 </span>
               )}
@@ -840,7 +863,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
             {narrow && chips}
           </div>
           {/* Beside the buttons on a wider screen, and reserved while empty, so nothing moves when the first turn is accepted. */}
-          <div className={`flex shrink-0 items-center justify-end gap-2 max-sm:order-first sm:col-start-2 sm:row-start-[var(--answers)] ${accepted.length === 0 ? "invisible" : ""}`} data-testid="accepted-bar">
+          <div className={`flex shrink-0 items-center justify-end gap-2 max-sm:order-first sm:col-start-2 sm:row-start-[var(--answers)] ${accepted.length === 0 ? "invisible max-sm:w-0 max-sm:overflow-hidden max-sm:whitespace-nowrap" : ""}`} data-testid="accepted-bar">
             <span data-testid="accepted-count" className="font-semibold tabular-nums max-sm:sr-only">
               {plural(accepted.length, "turn", "turns")} accepted
             </span>

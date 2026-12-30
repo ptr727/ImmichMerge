@@ -60,6 +60,7 @@ const orientationSingleKeys: [string, string][] = [
   ["Arrows", "While zoomed, move the photo"],
   ["B, Left", "Previous photo"],
   ["Right", "Next photo. A picked picture not yet accepted is recorded first, as Enter does"],
+  ["Double click", "On a picture, pick it and go on, as Next photo does. A double tap does the same"],
   ["Esc", "Close this help or a dialog"],
   ["?", "Show this help"],
 ];
