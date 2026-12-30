@@ -57,9 +57,11 @@ class TickContext:
         search_filter: dict[str, Any] | None,
         newest: str | None,
         clip: ClipScan | None = None,
+        scheduled: bool = True,
     ) -> None:
         self.queue = queue
         self.clip = clip
+        self.scheduled = scheduled
         self.search_filter = search_filter
         self.newest = newest
         self.partial: dict[str, Any] = {}
@@ -96,7 +98,7 @@ def clip_step(context: TickContext) -> tuple[str, Any]:
     if scan is None:
         return "clip", {"skipped": CLIP_NOT_CONFIGURED}
     try:
-        handle = scan.begin()
+        handle = scan.begin(started_by="schedule" if context.scheduled else "person")
     except Exception as error:
         return "clip", {"skipped": _reason(error)}
     handle.join()
@@ -203,13 +205,13 @@ class ScanSchedule:
         """Start one tick in the background, which is refused with 409 while another runs."""
         if not self._tick_lock.acquire(blocking=False):
             raise SuspectError(409, "A scheduled scan is already running")
-        thread = threading.Thread(target=self._tick_held, name="orientation-scan-now", daemon=True)
+        thread = threading.Thread(target=self._tick_held, args=(False,), name="orientation-scan-now", daemon=True)
         with self._guard:
             self._manual = thread
         thread.start()
         return self.document()
 
-    def _tick_held(self) -> dict[str, Any]:
+    def _tick_held(self, scheduled: bool = True) -> dict[str, Any]:
         """Run one tick while holding the tick lock, which this releases, and record its document.
 
         Any tick, scheduled or Scan now, sets the next run to one interval after it finished and wakes the loop.
@@ -219,7 +221,7 @@ class ScanSchedule:
         started = self._clock()
         busy_check: list[bool | None] = [None]
         try:
-            outcome, reason, steps = self._tick(busy_check)
+            outcome, reason, steps = self._tick(busy_check, scheduled)
         except Exception as error:
             outcome, reason, steps = "failed", _reason(error), {}
         finished = self._clock()
@@ -239,7 +241,7 @@ class ScanSchedule:
         self._tick_lock.release()
         return last
 
-    def _tick(self, busy_check: list[bool | None]) -> tuple[str, str | None, dict[str, Any]]:
+    def _tick(self, busy_check: list[bool | None], scheduled: bool) -> tuple[str, str | None, dict[str, Any]]:
         """Run the busy check and then each step; the outcome, its reason, and the steps' answers.
 
         The busy check's result goes into `busy_check`, so it survives a later failure.
@@ -262,6 +264,7 @@ class ScanSchedule:
             None if stored is None else {"createdAt": {"gte": stored}},
             None if newest is None else watermark_text(newest),
             self._clip,
+            scheduled,
         )
         steps: dict[str, Any] = {}
         try:

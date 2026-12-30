@@ -4,6 +4,7 @@ import signal
 import socket
 import time
 from collections.abc import Callable, Mapping
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -137,3 +138,10 @@ def answering[T](value: T) -> Callable[..., T]:
         return value
 
     return answer
+
+
+def assert_timed(document: dict[str, Any]) -> None:
+    """A run that ended holds when it started and when it ended, in that order."""
+    started, ended = (datetime.fromisoformat(document[name]) for name in ("started_at", "ended_at"))
+    assert started <= ended
+    assert started.utcoffset() == ended.utcoffset() == timedelta(0)

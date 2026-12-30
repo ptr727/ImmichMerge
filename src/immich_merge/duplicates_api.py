@@ -10,6 +10,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict
 
+from immich_merge.api_models import StopBody
 from immich_merge.orientation import SuspectError
 from immich_merge.orientation_api import ClientHeader
 from immich_merge.state import DuplicateChoice
@@ -51,8 +52,8 @@ def build_router() -> APIRouter:
         return run(user.duplicates.find)
 
     @router.post("/stop")
-    def stop(user: CurrentUser, _body: _Body) -> dict[str, Any]:
-        return run(user.duplicates.stop)
+    def stop(user: CurrentUser, body: StopBody) -> dict[str, Any]:
+        return run(lambda: user.duplicates.stop(body.run))
 
     @router.get("/queue")
     def queue(

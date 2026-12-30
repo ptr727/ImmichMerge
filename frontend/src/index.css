@@ -136,7 +136,7 @@ body {
   }
 }
 
-/* The spinner only ever appears inside Busy, beside a Cancel button. */
+/* The spinner appears inside Busy, and on a running scan's row. */
 /* Reduced motion swaps it for a still icon. */
 .busy-spinner {
   animation: spin 0.8s linear infinite;

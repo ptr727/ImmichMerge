@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 from stub_immich import StubAsset, StubImmich
-from support import user_state
+from support import assert_timed, user_state
 
 from immich_merge import rotation_model, rotation_scan, state
 from immich_merge.clip_detector import ImageDecodeError
@@ -380,6 +380,8 @@ def test_an_immich_that_answers_nothing_ends_the_scan(library: Library) -> None:
     document = library.run()
     assert document["state"] == "failed"
     assert document["error"] == "Immich failed: refused"
+    assert document["note"] is None
+    assert_timed(document)
     assert library.mark() == position(library.order[0])
 
 
@@ -390,7 +392,9 @@ def test_the_scan_pauses_while_the_limit_of_its_proposals_waits(
     library.model.answers = {each: SIDEWAYS for each in library.ids}
     document = library.run()
     assert document["state"] == "finished"
-    assert document["error"].startswith("3 of its proposals wait for an answer")
+    assert document["error"] is None
+    assert document["note"].startswith("Paused: 3 of its proposals wait for an answer")
+    assert_timed(document)
     assert (document["added"], document["waiting"], document["done"]) == (3, 3, 3)
     assert library.mark() == position(library.order[2])
 
@@ -398,7 +402,7 @@ def test_the_scan_pauses_while_the_limit_of_its_proposals_waits(
     library.images.fetched.clear()
     document = library.run()
     assert library.images.fetched == [library.order[5]]
-    assert document["error"].startswith("4 of its proposals wait")
+    assert document["note"].startswith("Paused: 4 of its proposals wait")
 
     library.queue.dismiss(library.order[:2])
     library.images.fetched.clear()
@@ -534,6 +538,7 @@ def test_a_stop_ends_the_scan_and_the_next_start_goes_on(library: Library) -> No
     handle.join(10)
     assert not library.scan.running
     assert library.scan.document()["state"] == "stopped"
+    assert_timed(library.scan.document())
     assert library.mark() == position(library.order[2])
     library.model.hook = lambda _asset: None
     document = library.run()

@@ -550,10 +550,10 @@ for (const size of sizes) {
       const found = (await (await fetch(`${SMALL}/api/candidates?anchor=${anchor.people[0].id}`)).json()) as { candidates: { best_face: { asset_id: string } }[] };
       const assets = [...new Set(found.candidates.map((candidate) => candidate.best_face.asset_id))];
       const pairs = [0, 2].map((at) => ({ first: assets[at], second: assets[at + 1], first_size: [4000, 3000], second_size: [2000, 1500] }));
-      const document = { run: null as string | null, state: "idle", done: 0, total: 0, queued: 0, skipped: {}, error: null, same: 0, different: 0, skip: 0, revised: 0, exportable: 0, waiting: 0 };
+      const document = { run: null as string | null, state: "idle", done: 0, total: 0, queued: 0, skipped: {}, error: null, started_at: null, ended_at: null, limit: 300, same: 0, different: 0, skip: 0, revised: 0, exportable: 0, waiting: 0 };
       let held = { ...document };
       let waiting: typeof pairs = [];
-      let analysis = { run: null as string | null, state: "idle", done: 0, total: 0, unchanged: null as number | null, skipped: 0, waiting_for: [] as string[], error: null };
+      let analysis = { run: null as string | null, state: "idle", done: 0, total: 0, unchanged: null as number | null, skipped: 0, waiting_for: [] as string[], error: null, started_at: null, ended_at: null };
       await page.route("**/api/analysis", (route) => route.fulfill({ json: analysis }));
       await page.route("**/api/duplicates", (route) => route.fulfill({ json: held }));
       await page.route("**/api/duplicates/queue?**", (route) => route.fulfill({ json: { pairs: waiting } }));

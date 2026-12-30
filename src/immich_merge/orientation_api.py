@@ -13,7 +13,7 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from immich_merge import api_models as models
-from immich_merge.api_models import EmptyBody, answers
+from immich_merge.api_models import EmptyBody, StopBody, answers
 from immich_merge.immich_client import SMART_SEARCH_MAX
 from immich_merge.merge import RunRefused
 from immich_merge.orientation import (
@@ -139,8 +139,8 @@ def build_router() -> APIRouter:
         return run(user, lambda _queue: user.clip.document())
 
     @router.post("/clip/stop", **answers(models.ClipAnswer, 409, 422, 503))
-    def stop_clip(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:
-        return run(user, lambda _queue: user.clip.stop())
+    def stop_clip(user: CurrentUser, body: StopBody) -> dict[str, Any]:
+        return run(user, lambda _queue: user.clip.stop(body.run))
 
     @router.post("/rotation", status_code=202, **answers(models.RotationAnswer, 409, 422, 503))
     def start_rotation(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:
@@ -151,8 +151,8 @@ def build_router() -> APIRouter:
         return run(user, lambda _queue: user.rotation.document())
 
     @router.post("/rotation/stop", **answers(models.RotationAnswer, 409, 422, 503))
-    def stop_rotation(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:
-        return run(user, lambda _queue: user.rotation.stop())
+    def stop_rotation(user: CurrentUser, body: StopBody) -> dict[str, Any]:
+        return run(user, lambda _queue: user.rotation.stop(body.run))
 
     @router.post("/search", **answers(models.SearchAnswer, 422, 502, 503))
     def search(user: CurrentUser, body: SearchBody) -> dict[str, Any]:

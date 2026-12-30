@@ -11,6 +11,7 @@ import {
   foundNothingNew,
   nextPair,
   refilled,
+  searchCompared,
   searchPhase,
   skippedNote,
   stepBack,
@@ -30,6 +31,9 @@ const doc = (patch: Partial<DuplicatesDocument> = {}): DuplicatesDocument => ({
   queued: 0,
   skipped: {},
   error: null,
+  started_at: null,
+  ended_at: null,
+  limit: 300,
   same: 0,
   different: 0,
   skip: 0,
@@ -128,16 +132,18 @@ describe("the synced view", () => {
 
 describe("the strip's words", () => {
   it("words the progress and the failed pairs", () => {
+    const failed = { done: 5, total: 5, queued: 3, skipped: { "undecodable preview": 2 } };
     expect(searchPhase(doc())).toBe("");
     expect(searchPhase(doc({ state: "running" }))).toBe("Choosing pairs");
-    expect(searchPhase(doc({ state: "running", done: 2, total: 6, queued: 1 }))).toBe("2 of 6 pairs compared, 1 queued");
-    expect(searchPhase(doc({ state: "stopped", done: 2, total: 6, queued: 1 }))).toBe("Stopped, 2 of 6 pairs compared, 1 queued");
-    expect(searchPhase(doc({ state: "failed", done: 2, total: 6 }))).toBe("Failed, 2 of 6 pairs compared, 0 queued");
-    expect(searchPhase(doc({ state: "finished", done: 850, total: 2000, queued: 300 }))).toBe("Finished, 850 pairs compared, 300 queued");
+    expect(searchPhase(doc({ state: "running", done: 2, total: 6 }))).toBe("Comparing pairs");
+    expect(searchPhase(doc({ state: "stopped", done: 2, total: 6 }))).toBe("Stopped");
+    expect(searchPhase(doc({ state: "failed" }))).toBe("Failed");
     expect(searchPhase(doc({ state: "finished" }))).toBe("Finished");
-    const failed = { done: 5, total: 5, queued: 3, skipped: { "undecodable preview": 2 } };
-    expect(searchPhase(doc({ state: "running", ...failed }))).toBe("3 of 5 pairs compared, 3 queued");
-    expect(searchPhase(doc({ state: "finished", ...failed }))).toBe("Finished, 3 pairs compared, 3 queued");
+    expect(searchCompared(doc({ state: "running" }))).toBe("");
+    expect(searchCompared(doc({ state: "running", done: 2, total: 6 }))).toBe("2 of 6 pairs compared");
+    expect(searchCompared(doc({ state: "finished", done: 850, total: 2000 }))).toBe("850 pairs compared");
+    expect(searchCompared(doc({ state: "running", ...failed }))).toBe("3 of 5 pairs compared");
+    expect(searchCompared(doc({ state: "finished", ...failed }))).toBe("3 pairs compared");
     expect(skippedNote({})).toBe("");
     expect(skippedNote({ "undecodable preview": 2 })).toBe("Pairs not compared: 2 (undecodable preview)");
   });

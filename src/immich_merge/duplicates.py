@@ -333,6 +333,8 @@ class _Progress:
     queued: int = 0
     skipped: dict[str, int] = field(default_factory=dict[str, int])
     error: str | None = None
+    started_at: str | None = None
+    ended_at: str | None = None
 
 
 class Duplicates:
@@ -364,12 +366,12 @@ class Duplicates:
         self._closed = False
 
     def document(self) -> dict[str, Any]:
-        """`{run, state, done, total, queued, skipped, error, same, different, skip, revised, exportable, waiting}`.
+        """The search's progress and the counts of the answers (ARCHITECTURE.md section 15, State and Routes).
 
         `total` counts the pairs the search chose to compare.
         `done` counts those it has finished with, failed ones included, and not one that the run's end cut short.
         `queued` counts the pairs it added to the queue.
-        A search also ends once it has queued `RUN_PAIRS`, so a finished one can have `done` under `total`.
+        A search also ends once it has queued `limit` pairs, so a finished one can have `done` under `total`.
         `exportable` counts the answers the export would hold, which the other counts cannot give.
         """
         with self._guard:
@@ -382,6 +384,9 @@ class Duplicates:
                 "queued": progress.queued,
                 "skipped": dict(progress.skipped),
                 "error": progress.error,
+                "started_at": progress.started_at,
+                "ended_at": progress.ended_at,
+                "limit": RUN_PAIRS,
             }
         answered = state.duplicate_answers(self._user)
         answers = [held.answer for held in answered]
@@ -404,10 +409,11 @@ class Duplicates:
             with self._guard:
                 if self._closed:
                     raise SuspectError(503, "The app is shutting down, so no duplicate search starts")
-                self._progress = _Progress(run=uuid.uuid4().hex, state=RUNNING)
+                self._progress = _Progress(run=uuid.uuid4().hex, state=RUNNING, started_at=state.now())
                 if self._environment is None:
                     self._progress.state = FAILED
                     self._progress.error = self._unconfigured
+                    self._progress.ended_at = self._progress.started_at
                 else:
                     self._stop = threading.Event()
                     self._thread = threading.Thread(
@@ -423,11 +429,16 @@ class Duplicates:
                 self._lock.release()
         return self.document()
 
-    def stop(self) -> dict[str, Any]:
-        """Ask the search to stop after its current request. It raises `SuspectError` with 409 where none runs."""
+    def stop(self, run: str | None = None) -> dict[str, Any]:
+        """Ask the search to stop after its current request. It raises `SuspectError` with 409 where none runs.
+
+        A `run` that is given names the search to stop, and another one that runs meanwhile is refused with 409 too.
+        """
         with self._guard:
             if self._progress.state != RUNNING:
                 raise SuspectError(409, "No duplicate search is running")
+            if run is not None and run != self._progress.run:
+                raise SuspectError(409, "Another duplicate search is running")
             self._stop.set()
         return self.document()
 
@@ -517,6 +528,7 @@ class Duplicates:
             with self._guard:
                 self._progress.state = outcome
                 self._progress.error = message
+                self._progress.ended_at = state.now()
             self._lock.release()
 
     def _search(self, environment: DuplicateEnvironment, user: UserState, checkpoint: Checkpoint) -> None:

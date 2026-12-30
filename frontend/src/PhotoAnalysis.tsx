@@ -1,6 +1,7 @@
 import { readAnalysis, startAnalysis, stopAnalysis } from "./api";
 import { QUEUE_LABELS } from "./pipeline";
 import ScanControls from "./ScanControls";
+import type { Reading } from "./timeLeft";
 import type { PhotoAnalysisState } from "./types";
 import { useScanRun } from "./useScanPoll";
 
@@ -15,11 +16,17 @@ export function analysisCounts(doc: PhotoAnalysisState): string {
   return doc.unchanged === null ? "" : `${doc.unchanged} already analyzed, ${doc.skipped} skipped`;
 }
 
+// A wait for Immich starts the samples over, so that it does not count against the rate.
+export function analysisReading(doc: PhotoAnalysisState): Reading {
+  return { key: `${doc.run}|${doc.waiting_for.length > 0}`, done: doc.done, total: doc.total, cap: null };
+}
+
 export default function PhotoAnalysis() {
   const scan = useScanRun<PhotoAnalysisState>({
     read: readAnalysis,
     stop: stopAnalysis,
     stopLabel: "Stopping the photo analysis",
+    reading: analysisReading,
   });
 
   return (
