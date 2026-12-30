@@ -18,6 +18,7 @@ Find and merge similar people in Immich using face-embedding distance.
   - Adds small, medium, and large cards to the Orientation grid.
   - Says on the Orientation tab when an accepted turn is dropped, and keeps a failed answer's message until it is saved or closed.
   - Stops D and X from restoring a dismissed photo in One at a time.
+  - Marks the current picture on the Orientation tab. In One at a time, going on records a picked picture.
   - Adds a Duplicates page that records which proposed photo pairs are copies, and exports the answers. It changes nothing in Immich, and needs the `smart_search` grant.
   - A search on that page favors likely edited copies, and queues up to 300 pairs. The page counts the pairs answered and left, and arrows go to the previous and next pair.
   - Adds a grid layout to the Duplicates page, with several pairs on a screen, and says how to answer in its keys help.

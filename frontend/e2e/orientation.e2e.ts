@@ -215,7 +215,9 @@ test.describe("Orientation tab", () => {
     await expect(page.getByTestId("accepted-count")).toHaveText("0 turns accepted");
 
     // A new pick drops the acceptance, so an accepted turn is always the one the card shows.
+    await page.keyboard.press("3");
     await page.keyboard.press("Enter");
+    await expect(card).toHaveAttribute("data-accepted", "true");
     await page.keyboard.press("4");
     await expect(card).toHaveAttribute("data-shown-turn", "270");
     await expect(card).toHaveAttribute("data-accepted", "false");
@@ -259,6 +261,9 @@ test.describe("Orientation tab", () => {
       await card.focus();
       await page.keyboard.press("3");
       await page.keyboard.press("Enter");
+      await page.keyboard.press("d");
+      await expect(page.getByTestId("orientation-note")).toContainText("Turn 180° is accepted.");
+      await page.keyboard.press("1");
       await page.keyboard.press("d");
       await expect(page.getByTestId("orientation-note")).toContainText("Dismissed. The dismissed filter can restore it.");
       await expect(card).toHaveCount(0);
@@ -771,7 +776,7 @@ test.describe("Orientation tab", () => {
     const shown = singlePhoto(page);
     await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(1));
     // The answers wait for the picture, also for one preloaded and so taken from the browser's cache.
-    const answerable = page.getByTestId("answer-bar").getByRole("button", { name: /^Already upright/ });
+    const answerable = page.getByTestId("answer-bar").getByRole("button", { name: /^1 is already upright/ });
     await expect(answerable).toHaveAttribute("aria-disabled", "false");
     await expect.poll(() => page.getByTestId("preload").evaluate((image) => (image as HTMLImageElement).complete)).toBe(true);
     await page.keyboard.press("ArrowRight");
@@ -798,6 +803,63 @@ test.describe("Orientation tab", () => {
     await expect(suspectCard(page, 2)).toBeFocused();
     await expect(suspectCard(page, 1)).toHaveAttribute("data-accepted", "true");
     await restoreSuspect(page, 1);
+  });
+
+  test("records the picture picked on going on, by a press or the Right key, one at a time", async ({ page }) => {
+    await openOrientation(page, SMALL);
+    await chooseLayout(page, "One at a time");
+    const shown = singlePhoto(page);
+    const upright = page.getByTestId("answer-bar").getByRole("button", { name: /^1 is already upright/ });
+    const next = page.getByRole("button", { name: "Next photo" });
+    const half = page.getByRole("button", { name: "Turn 180° clockwise (key 3)" });
+    try {
+      await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(1));
+      await expect(upright).toHaveAttribute("aria-disabled", "false");
+      await expect(page.getByTestId("current-mark")).toHaveCount(1);
+      await upright.hover();
+      await expect(page.getByTestId("named-outline")).toHaveCount(1);
+      await half.click();
+      await expect(upright).toHaveAttribute("aria-disabled", "true");
+      await next.click();
+      await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(2));
+      await expect(page.getByTestId("orientation-note")).toContainText("Turn 180° accepted.");
+      await expect(page.getByTestId("accepted-count")).toHaveText("1 turn accepted");
+      await expect(upright).toHaveAttribute("aria-disabled", "false");
+      await page.keyboard.press("2");
+      await page.keyboard.press("ArrowRight");
+      await expect(shown).toHaveAttribute("data-asset-id", orientationAsset(3));
+      await expect.poll(() => storedTurns(page, SMALL)).toEqual([orientationAsset(1), orientationAsset(2)]);
+    } finally {
+      const left = await storedTurns(page, SMALL);
+      if (left.length > 0) await page.request.post(`${SMALL}/api/orientation/turns/remove`, { data: { asset_ids: left } });
+    }
+  });
+
+  test("keeps the answer row and the photo where they are with ten accepted turns, one at a time", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    let ten = false;
+    await page.route("**/api/orientation/turns", async (route) => {
+      if (!ten || route.request().method() !== "GET") return route.continue();
+      const listed = await (await page.request.get(`${SMALL}/api/orientation/suspects?status=pending&offset=0&limit=100`)).json();
+      const turns = Array.from({ length: 10 }, (_, n) => ({ turn: 90, bulk: false, suspect: { ...listed.suspects[1], asset_id: `not-listed-${n}` } }));
+      await route.fulfill({ json: { turns } });
+    });
+    const places = () =>
+      page.locator('[data-testid="turn-tile"], [data-testid="answer-bar"] button[aria-keyshortcuts]').evaluateAll((elements) =>
+        elements.map((element) => {
+          const box = element.getBoundingClientRect();
+          return [box.x, box.y, box.width, box.height].map(Math.round).join(",");
+        }),
+      );
+    await openOrientation(page, SMALL);
+    await chooseLayout(page, "One at a time");
+    await expect(page.getByTestId("turn-tile")).toHaveCount(4);
+    await expect(page.getByTestId("accepted-count")).toBeHidden();
+    const before = await places();
+    ten = true;
+    await page.getByRole("button", { name: "Refresh" }).click();
+    await expect(page.getByTestId("accepted-count")).toHaveText("10 turns accepted");
+    expect(await places()).toEqual(before);
   });
 
   test("the source actions queue what the scan and the smart search find", async ({ page }) => {

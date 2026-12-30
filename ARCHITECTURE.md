@@ -4354,8 +4354,10 @@ That dismisses the suspect at once through the dismiss route, drops the pick, an
 With a turn picked it queues that turn for an apply.
 With nothing picked, the button is disabled, and Enter says to pick the upright option first.
 A card has no separate Dismiss button.
-D is a shortcut for keeping the photo as is, which dismisses the suspect whatever the pick.
+D is a shortcut for keeping the photo as is, which dismisses the suspect.
 Both say that the photo is already the right way up, and the dismissal is recorded as `upright`.
+With a turn picked or accepted, D records nothing, and says how to answer.
+Picture 1 carries a **Current** mark.
 **Can't tell**, or X, dismisses a photo with no clear way up, and is recorded as `unclear`.
 A queued card drops that button to make room for Apply, and X still works there.
 In the grid, D or X on a dismissed suspect restores it, as X does in the workbench.
@@ -4373,6 +4375,7 @@ A reload of the page drops it.
 An accepted turn is stored in `state.db`, so it survives a reload, and every browser sees it (Accepted Turns below).
 Each holds the asset, the turn, and the edit fingerprint its card showed.
 Enter on an accepted card un-accepts it.
+A turn taken back counts as no pick, until the user picks one again.
 One at a time, Enter pressed again before another photo shows takes nothing back, and says so.
 Picking another angle, the current picture included, drops the card's acceptance, so an accepted turn is always the one its card shows.
 Dismissing a card drops its pick and its accepted turn.
@@ -4408,6 +4411,7 @@ It leaves the view at the next press of Next or Previous.
 A pointer's press on the page's controls above the view hands the focus back to it, unless the control opens a dialog.
 The rows of **Find photos** are the exception, and keep the focus.
 While the focus is outside the view and its answer bar, or a control there has gone, no key answers the photo.
+Right then stays on a photo with a pick not yet accepted, and says to click the picked picture first.
 A dialog that closes hands the focus to the view rather than back to its button.
 An accept that queues a turn, a dismiss, and Can't tell go on without waiting for the read.
 Under the pending filter they go to the next photo with no answer, and under another to the next listed one.
@@ -4429,10 +4433,15 @@ Previous walks the photos seen, which the view keeps as last read where the filt
 A live apply or undo drops the other photos it changed from those.
 No new photo is taken after it until a read of the queue succeeds.
 Under the pending filter the progress counts accepted turns, and dismissals made in this visit, against those left.
+A dismissal counts from the moment it is sent.
 Under another filter it shows the photo's place in the listing.
 The layout leaves out the selection controls.
 Once a later try saves a failed answer, Right goes to the first photo still unanswered.
-Its answers stand under the photo, and the D key has an **Already upright** button there.
+Its answers stand under the photo, and the D key has a **1 is already upright** button there.
+The pointer or the focus on that button outlines picture 1.
+Next, or Right, first records a pick that is not accepted, as Enter does.
+A turn that was taken back is no such pick.
+While the photo shows the error, Right passes a pick whose save failed, unless the user picks on it again.
 The grid sorts by confidence within a source, and a suspect with no confidence sorts last.
 
 The selection follows the workbench's.
@@ -4487,7 +4496,7 @@ Its confirm button names the typed threshold, for example "Accept all proposed t
   It first drops the turns an earlier bulk accept took, so a higher threshold narrows what is accepted.
   The stored turn records that a bulk accept took it, so this holds after a reload and in another browser.
   A card the user accepted, un-accepted, or picked again since counts as the user's own, and stays.
-  An un-accepted card holds only a pick, so after a reload a bulk accept can take it again.
+  An un-accepted card is remembered only in the browser, so after a reload a bulk accept can take it again.
   A card on which the user picked the current picture with 1 holds that pick.
   So the next bulk accept leaves it, as it leaves a picked turn.
   Keeping the photo as is dismisses the suspect, which keeps it out for good.

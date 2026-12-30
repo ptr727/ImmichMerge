@@ -489,17 +489,23 @@ The grid is for the easy cards, where many fit on a screen.
 One at a time shows one photo large, in its four turns, with its answers under it.
 
 - 1 to 4 pick, as on a card, and a press on a turn picks it too.
-- Enter accepts the pick, D says the photo is **Already upright**, and X says **Can't tell**.
+- Picture 1 is the photo as it is, and is marked **Current**.
+- Enter accepts the pick, D says **1 is already upright**, and X says **Can't tell**.
+- With a turn picked or accepted, D records nothing, and says how to answer.
 - Each of those answers goes on. Under **Pending** it goes to the next photo with no answer, and otherwise to the next listed one.
 An answer waits for the photo to load, and one that fails to load is passed with Right.
 - F shows one turn alone at full size, and 1 to 4 then change it in place.
 - With a turned picture alone on screen, D does nothing until 1 shows the photo as it is.
 - Z zooms, and so does the wheel. A drag or the arrow keys then move all the turns together.
-- Left or B goes to the photo before, and Right goes on and records nothing.
+- Right or **Next photo** records a pick you have not accepted yet, as Enter does, and goes on.
+- With no such pick, Right goes on and records nothing.
+- While a photo shows that a pick failed to save, Right passes it the same way. A pick you make then is recorded.
+- Left or B goes to the photo before, and records nothing.
 
 A photo you dismissed is still reached with Previous, and Enter or the **Restore** button restores it.
 D and X restore nothing here, and Enter pressed twice on the same photo takes no answer back.
 With the focus in **Find photos** or in a menu, no key answers the photo.
+Right then stays on a photo with a pick you have not accepted, and says to click the picked picture first.
 Where an answer cannot be saved, the view stays on its photo and names the failed one, with **Show that photo**.
 The failed photo is also the first one offered after your next answer.
 A later try that saves it stays on screen instead of going on, and Right then goes to the first photo still unanswered.
@@ -519,6 +525,7 @@ It is the turn that the CLIP detector or the rotation model would make.
 Accept then acts on the pick.
 With the current picture picked, Keep as is dismisses the suspect at once, and D does the same.
 Both say that the photo is already the right way up, and [The Decision Record][decision-record] keeps that answer.
+With a turn picked or accepted, D records nothing.
 **Can't tell**, or X, is for a photo with no clear way up, such as a floor or the sky.
 The record keeps it as unclear, so it counts neither for nor against a detector.
 X also works on a card with a queued turn, which shows no button for it, and takes the turn out of the queue.

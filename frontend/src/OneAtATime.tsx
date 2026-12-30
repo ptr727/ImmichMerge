@@ -17,11 +17,15 @@ import {
   describeEdits,
   describeSuspect,
   formatConfidence,
+  heldTurn,
+  heldTurnHint,
   keyForAngle,
   otherTurns,
   photoLabel,
   rotation,
   shownAngle,
+  shownPick,
+  CurrentMark,
   sourceLabel,
   statusLabel,
   suspectActions,
@@ -74,6 +78,8 @@ interface TileProps {
   onView: (update: (previous: View) => View) => void;
   onNatural: (size: Size) => void;
   picked: boolean;
+  // Outlined while the button that answers about this picture is under the pointer or the focus.
+  named: boolean;
   turnable: boolean;
   waiting: string | null;
   busy: boolean;
@@ -84,7 +90,7 @@ interface TileProps {
   failed: boolean;
 }
 
-function Tile({ suspect, angle, natural, view, onView, onNatural, picked, turnable, waiting, busy, other, onPick, onLoaded, onFailed, failed }: TileProps) {
+function Tile({ suspect, angle, natural, view, onView, onNatural, picked, named, turnable, waiting, busy, other, onPick, onLoaded, onFailed, failed }: TileProps) {
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
   const pressed = useRef<Point | null>(null);
   const box = useSize(frame);
@@ -146,10 +152,17 @@ function Tile({ suspect, angle, natural, view, onView, onNatural, picked, turnab
       />
       {/* Drawn over the pictures, whose full one would cover a ring on the frame. */}
       {picked && <span aria-hidden="true" className="pointer-events-none absolute inset-0 rounded ring-4 ring-accent ring-inset" />}
+      {named && (
+        // Black dashes on solid white, which shows on a photo of any shade.
+        <span aria-hidden="true" data-testid="named-outline" className="pointer-events-none absolute inset-1 border-4 border-white">
+          <span className="absolute -inset-1 border-4 border-dashed border-black" />
+        </span>
+      )}
       <span className="absolute top-1 left-1 rounded bg-black/75 px-1.5 py-px text-xs leading-4 font-semibold text-white tabular-nums">
         {keyForAngle(angle)}
         <span className="font-normal"> {angle === 0 ? "as is" : `${angle}°`}</span>
       </span>
+      {angle === 0 && <CurrentMark />}
       {proposed && (
         <span data-testid="proposed-mark" className="absolute right-1 bottom-1 rounded bg-accent px-1.5 py-px text-xs leading-4 font-semibold text-on-accent">
           Proposed
@@ -247,7 +260,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const stuck = listing.error !== null && (total === null || (!ready && readVersion >= hold) || wantedIndex !== null);
   const upcoming = current !== null && walk.at < walk.trail.length - 1 ? walk.trail[walk.at + 1].suspect : ahead?.kind === "found" ? ahead.seen.suspect : null;
 
-  const entry = id === null ? undefined : review.get(id);
+  const entry = shownPick(id === null ? undefined : review.get(id));
   const ran = ranShown(walk) ? walk.ran : null;
   const busy = id !== null && busyIds.has(id);
   // The turn the photo was answered with, where it was, and else the one picked or proposed.
@@ -257,6 +270,9 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const shownAlone: 0 | Turn = given ?? suspect?.proposed_turn ?? 0;
 
   const [alone, setAlone] = useState(false);
+  // Whether the pointer or the focus is on the button that names picture 1.
+  const [over, setOver] = useState(false);
+  const [onButton, setOnButton] = useState(false);
   const lead: 0 | Turn = alone ? shownAlone : (entry?.turn ?? suspect?.proposed_turn ?? 0);
   const shownKey = suspect === null ? "" : `${suspect.asset_id}:${suspect.edits_fingerprint}`;
   const fresh = (key: string): Held => ({ key, view: FIT, natural: null, loaded: false, failed: false });
@@ -326,7 +342,14 @@ export default function OneAtATime(props: OneAtATimeProps) {
         : suspect.status === "pending" && entry?.accepted === true
           ? "This photo's turn is already accepted. Its button takes it back."
           : null;
-  if (hinted !== null && !(hinted === shownKey && (unturnedHidden || ran !== null || waiting !== null || settling))) setHinted(null);
+  const turned = suspect === null || ran !== null || busy ? null : heldTurn(suspect, entry);
+  // A pick not yet accepted, which going on records. One whose save failed is passed as it is while its error shows, unless picked again.
+  const stale = id !== null && walk.errors.has(id) && walk.errors.get(id)?.repicked !== true;
+  const unsent = suspect !== null && suspect.status === "pending" && ran === null && !busy && !failed && !stale && entry?.accepted !== true ? entry : undefined;
+  // The photo Right was refused on, since the focus was outside the view.
+  const [stranded, setStranded] = useState<string | null>(null);
+  if (stranded !== null && !(stranded === shownKey && unsent !== undefined)) setStranded(null);
+  if (hinted !== null && !(hinted === shownKey && (turned !== null || unturnedHidden || ran !== null || waiting !== null || settling))) setHinted(null);
   const [told, setTold] = useState<string | null>(null);
   if (told !== null && !(told === shownKey && answered !== null)) setTold(null);
   const refused = () => {
@@ -358,7 +381,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
   };
   const upright = () => {
     if (suspect === null || refused()) return;
-    if (unturnedHidden) setHinted(shownKey);
+    if (turned !== null || unturnedHidden) setHinted(shownKey);
     else goOn(() => props.onDismiss(suspect), true);
   };
   const cannotTell = () => {
@@ -380,7 +403,14 @@ export default function OneAtATime(props: OneAtATimeProps) {
     setEntered(null);
     setWalk((previous) => stepBack(leave(previous)));
   };
-  const forward = () => {
+  // `record` is false where the press may not answer, and the view then stays with its pick.
+  const forward = (record: boolean) => {
+    if (unsent !== undefined) {
+      if (!record || suspect === null || refused()) return;
+      setEntered(id);
+      goOn(() => props.onAccept(suspect), keeps);
+      return;
+    }
     if (nothingAhead) return;
     setWalk((previous) => (retried && mode === "open" ? stepToOpen(leave(previous), isOpen) : stepNext(leave(previous), isOpen, mode)));
   };
@@ -407,7 +437,8 @@ export default function OneAtATime(props: OneAtATimeProps) {
         event.preventDefault();
         if (event.repeat) return;
         if (arrow[0] < 0) back();
-        else forward();
+        else if (unsent !== undefined && (target === document.body ? outside.current : !root.current?.contains(target))) setStranded(shownKey);
+        else forward(true);
         return;
       }
       if (event.repeat) {
@@ -481,7 +512,9 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const unsaved = [...walk.errors].filter(([other]) => other !== id);
   const droppedTurn = id !== null && entry?.accepted !== true && suspect?.status === "pending" ? walk.dropped.get(id) : undefined;
   const hint =
-    told === shownKey
+    stranded === shownKey
+      ? "Click the picked picture first, then press Right."
+      : told === shownKey
       ? answered
       : hinted !== shownKey
         ? null
@@ -491,19 +524,29 @@ export default function OneAtATime(props: OneAtATimeProps) {
             ? waiting
             : settling
               ? SAVED_WAIT
-              : unturnedHidden
-                ? "Press 1 to see the photo as it is first"
-                : null;
+              : turned !== null
+                ? heldTurnHint(turned)
+                : unturnedHidden
+                  ? "Press 1 to see the photo as it is first"
+                  : null;
   const said = hint ?? note;
   const link = suspect === null ? null : immichLink(externalUrl, `/photos/${suspect.asset_id}`);
   const plan = suspect === null ? null : acceptPlan(suspect, entry, accepted.length);
   const confidence = suspect === null ? null : formatConfidence(suspect.confidence);
   const angles: readonly (0 | Turn)[] = alone ? [shownAlone] : ANGLES;
+  // A photo dismissed again after a failure is stayed on, to show what was stored.
+  const stays = unsent?.turn === 0 && id !== null && walk.errors.has(id);
+  const nextTitle =
+    unsent === undefined
+      ? nothingAhead
+        ? "No other photo is waiting"
+        : "Go to the next photo, recording nothing (Right)"
+      : (waiting ?? `${unsent.turn === 0 ? "Keep the photo as is" : `Accept the ${unsent.turn}° turn`}${nothingAhead || stays ? "" : " and go to the next photo"} (Right)`);
   // A slot with no button for this status keeps its place, so no button moves under the pointer.
   const slot = (shown: boolean) => (shown ? "" : "invisible");
 
   return (
-    <div ref={root} tabIndex={-1} className="flex min-h-[32rem] flex-1 flex-col outline-none sm:min-h-72" data-testid="single-view">
+    <div ref={root} tabIndex={-1} onFocus={() => setStranded(null)} className="flex min-h-[32rem] flex-1 flex-col outline-none sm:min-h-72" data-testid="single-view">
       <div className="flex min-h-0 flex-1 gap-2 p-2">
         <Arrow label="Previous photo" shortcuts="B ArrowLeft" title={earliest ? "There is no earlier photo" : "Go to the photo before (B, Left)"} disabled={earliest} onPress={pressed(back)}>
           <ChevronLeftIcon className="h-7 w-7" />
@@ -537,7 +580,8 @@ export default function OneAtATime(props: OneAtATimeProps) {
                 view={view}
                 onView={setView}
                 onNatural={onNatural}
-                picked={ran !== null || entry !== undefined ? angle === given : false}
+                picked={ran !== null || shownPick(entry) !== undefined ? angle === given : false}
+                named={angle === 0 && (over || onButton)}
                 turnable={canTurn(suspect) && !busy && ran === null}
                 waiting={waiting}
                 busy={busy}
@@ -550,7 +594,14 @@ export default function OneAtATime(props: OneAtATimeProps) {
             ))}
           </div>
         )}
-        <Arrow label="Next photo" shortcuts="ArrowRight" title={nothingAhead ? "No other photo is waiting" : "Go to the next photo, recording nothing (Right)"} disabled={nothingAhead} onPress={pressed(forward)}>
+        <Arrow
+          label="Next photo"
+          shortcuts="ArrowRight"
+          title={nextTitle}
+          disabled={nothingAhead && unsent === undefined}
+          // The second click of a double click records nothing, since the photo it lands on was not seen.
+          onPress={(event) => pressed(() => forward(event.detail <= 1))(event)}
+        >
           <ChevronRightIcon className="h-7 w-7" />
         </Arrow>
       </div>
@@ -627,6 +678,7 @@ export default function OneAtATime(props: OneAtATimeProps) {
             aria-disabled={actions === null || actions.primary.disabled || settling || (actions.primary.kind === "accept" && waiting !== null)}
             aria-pressed={actions?.primary.pressed}
             aria-keyshortcuts={actions !== null && actions.primary.kind !== "accept" ? undefined : "Enter"}
+            aria-label={actions?.primary.pressed === true ? actions.primary.label : undefined}
             title={actions?.primary.kind === "accept" && waiting !== null ? waiting : settling ? SAVED_WAIT : actions?.primary.title}
             onKeyDown={refuseRepeat}
             onClick={once(() => {
@@ -635,21 +687,25 @@ export default function OneAtATime(props: OneAtATimeProps) {
             })}
           >
             {actions?.primary.pressed === true && <CheckIcon />}
-            {actions?.primary.label ?? "Accept"}
+            {actions?.primary.pressed === true ? actions.primary.label.replace("Turn ", "") : (actions?.primary.label ?? "Accept")}
             {(actions === null || actions.primary.kind === "accept") && <Kbd>Enter</Kbd>}
           </button>
           <button
             type="button"
             className={`${answerButton} ${slot(suspect === null || suspect.status === "pending" || ran !== null)}`}
-            aria-disabled={suspect === null || ran !== null || busy || waiting !== null || unturnedHidden}
+            aria-disabled={suspect === null || ran !== null || busy || waiting !== null || turned !== null || unturnedHidden}
             aria-keyshortcuts="D"
-            title={waiting ?? (unturnedHidden ? "Press 1 to see the photo as it is first" : busy ? SETTLING_TITLE : "The photo is already upright, so keep it as is (D)")}
+            title={waiting ?? (turned !== null ? heldTurnHint(turned) : unturnedHidden ? "Press 1 to see the photo as it is first" : busy ? SETTLING_TITLE : "Picture 1 is already upright, so keep it as is (D)")}
+            onPointerEnter={() => setOver(true)}
+            onPointerLeave={() => setOver(false)}
+            onFocus={() => setOnButton(true)}
+            onBlur={() => setOnButton(false)}
             onKeyDown={refuseRepeat}
             onClick={once(() => {
               if (!busy) upright();
             })}
           >
-            Already upright
+            1 is already upright
             <Kbd>D</Kbd>
           </button>
           <button

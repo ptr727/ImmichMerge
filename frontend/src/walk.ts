@@ -1,5 +1,5 @@
 // A photo is held by its asset id, never by its place, since a read moves the cards.
-import { withoutKeys } from "./logic";
+import { withIds, withoutIds, withoutKeys } from "./logic";
 import { statusLabel, SUSPECTS_PAGE, type AcceptedEntry } from "./SuspectCard";
 import type { Suspect, SuspectQuery, SuspectStatus, Turn } from "./types";
 import type { View } from "./zoom";
@@ -23,6 +23,8 @@ export interface Failure {
   text: string;
   from: SuspectStatus;
   retrying?: boolean;
+  // Set once the user picks a picture of the photo again, which going on then records.
+  repicked?: boolean;
   // A turn's save, which the accepted turns keep track of too.
   save: boolean;
 }
@@ -31,6 +33,12 @@ export interface Failure {
 export function failureNow({ text, from }: { text: string; from: SuspectStatus | null }, now: SuspectStatus | undefined): string {
   if (from === null || now === undefined || now === from) return text;
   return `${text}${/[.!?]$/.test(text) ? "" : "."} It shows ${statusLabel(now).toLowerCase()} now.`;
+}
+
+export function noteRepicked(walk: Walk, assetId: string): Walk {
+  const held = walk.errors.get(assetId);
+  if (held === undefined || held.repicked === true) return walk;
+  return { ...walk, errors: new Map(walk.errors).set(assetId, { ...held, repicked: true }) };
 }
 
 export function retryAnswer(walk: Walk, assetId: string, retrying: boolean): Walk {
@@ -65,6 +73,8 @@ export interface Walk {
   // A photo answered again after a failure, which the view stays on, and when the server's reply landed.
   again: { id: string; saved: number | null } | null;
   dismissed: ReadonlySet<string>;
+  // The dismissals sent and not yet answered, which the progress counts already.
+  sending: ReadonlySet<string>;
   queued: ReadonlySet<string>;
   // The accepted turn a new pick dropped, by asset.
   dropped: ReadonlyMap<string, Turn>;
@@ -88,6 +98,7 @@ export const emptyWalk = (key: string): Walk => ({
   ran: null,
   again: null,
   dismissed: new Set(),
+  sending: new Set(),
   queued: new Set(),
   dropped: new Map(),
   reopen: new Set(),
@@ -296,6 +307,11 @@ export function noteDismissed(walk: Walk, assetId: string, dismissed: boolean): 
   return { ...(dismissed ? closeReopen(walk, assetId) : walk), dismissed: next };
 }
 
+export function noteSending(walk: Walk, assetId: string, sending: boolean): Walk {
+  if (walk.sending.has(assetId) === sending) return walk;
+  return { ...walk, sending: (sending ? withIds : withoutIds)(walk.sending, [assetId]) };
+}
+
 const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id, index) => b[index] === id);
 
 export function refreshSeen(walk: Walk, pages: Pages): Walk {
@@ -345,17 +361,23 @@ function matches(suspect: Suspect, query: SuspectQuery): boolean {
   return query.faces === "any" || suspect.face_count <= (query.faces === "none" ? 0 : 1);
 }
 
-// An accepted turn is an answer, and so is a dismissal made in this visit.
+// An accepted turn is an answer, and so is a dismissal made in this visit, from the moment it is sent.
 export function walkProgress(walk: Walk, query: SuspectQuery, total: number, pages: Pages, accepted: readonly AcceptedEntry[]): { answered: number; left: number } {
   const whole = [...pages.values()].reduce((sum, page) => sum + page.length, 0) === total;
   // Which cards are compared only the listing says.
   // While part of it is unread, a card seen in it counts too.
   // So the count left may be too high until then, and is never too low.
   const compared = (suspect: Suspect) => listedIndex(pages, suspect.asset_id) !== null || (!whole && walk.trail.some((entry) => entry.suspect.asset_id === suspect.asset_id));
-  const queued = accepted.filter((entry) => matches(entry.suspect, query) && (query.compared !== true || compared(entry.suspect))).length;
+  const turned = accepted.filter((entry) => matches(entry.suspect, query) && (query.compared !== true || compared(entry.suspect)));
+  const queued = turned.length;
   // A dismissal is shown before the read that drops its card lands.
-  const settled = [...pages.values()].flat().filter((suspect) => suspect.status !== "pending").length;
-  return { answered: queued + walk.dismissed.size, left: Math.max(0, total - queued - settled) };
+  const listed = [...pages.values()].flat();
+  const settled = listed.filter((suspect) => suspect.status !== "pending").length;
+  // One whose turn is accepted is counted with the turns until it is answered.
+  const queuedIds = new Set(turned.map((entry) => entry.suspect.asset_id));
+  const sending = new Set([...walk.sending].filter((id) => !queuedIds.has(id)));
+  const unsettled = listed.filter((suspect) => suspect.status === "pending" && sending.has(suspect.asset_id)).length;
+  return { answered: queued + new Set([...walk.dismissed, ...sending]).size, left: Math.max(0, total - queued - settled - unsettled) };
 }
 
 // The view with its point moved from the photo's own frame to the frame of the photo turned clockwise by `angle`.

@@ -66,6 +66,8 @@ export interface ReviewEntry {
   accepted: boolean;
   // Accepted by a bulk accept and not touched since, so the next bulk accept may drop it.
   bulk?: boolean;
+  // Accepted and then taken back, which counts as no pick until the user picks again.
+  takenBack?: boolean;
 }
 
 // An entry holding a turn to apply, which is the only kind that is ever accepted.
@@ -79,24 +81,36 @@ export const EMPTY_REVIEW: Review = new Map();
 // The angle a card shows: its picked turn, else its current picture.
 export const shownAngle = (entry: ReviewEntry | undefined): 0 | Turn => entry?.turn ?? 0;
 
+// The pick as the user sees it, which is none for a turn that was taken back.
+export const shownPick = (entry: ReviewEntry | undefined): ReviewEntry | undefined => (entry?.takenBack === true ? undefined : entry);
+
+// The turn picked or accepted on a pending photo, which D leaves alone.
+export function heldTurn(suspect: Suspect, entry: ReviewEntry | undefined): { turn: Turn; accepted: boolean } | null {
+  const held = shownPick(entry);
+  return held === undefined || held.turn === 0 || !canTurn(suspect) ? null : { turn: held.turn, accepted: held.accepted };
+}
+
+export const heldTurnHint = ({ turn, accepted }: { turn: Turn; accepted: boolean }): string =>
+  `Turn ${turn}° is ${accepted ? "accepted. Its button undoes it" : "picked. Enter accepts it"}, or pick 1.`;
+
 // Picks a turn, or with 0 the current picture, dropping any acceptance either way.
 // Picking the angle a card already shows keeps its acceptance, and makes a turn taken in bulk the user's own.
 export function pick(review: Review, suspect: Suspect, angle: 0 | Turn): Review {
   if (!canTurn(suspect)) return review;
   const entry = review.get(suspect.asset_id);
-  if (entry?.turn === angle) return entry.bulk === true ? new Map(review).set(suspect.asset_id, { ...entry, bulk: false }) : review;
+  if (entry?.turn === angle) return entry.bulk === true || entry.takenBack === true ? new Map(review).set(suspect.asset_id, { ...entry, bulk: false, takenBack: false }) : review;
   return new Map(review).set(suspect.asset_id, { suspect, turn: angle, accepted: false });
 }
 
 // Accepts the picked turn, or un-accepts an accepted one.
 // A card with no turn picked, or the current picture picked, cannot be accepted, since keeping it as is dismisses it.
 export function toggleAccept(review: Review, suspect: Suspect): Review {
-  const entry = review.get(suspect.asset_id);
+  const entry = shownPick(review.get(suspect.asset_id));
   if (entry === undefined || entry.turn === 0 || !canTurn(suspect)) return review;
   const next = new Map(review);
   // Accepting moves the entry last, so the accepted turns keep the order they were accepted in.
   next.delete(suspect.asset_id);
-  next.set(suspect.asset_id, { suspect, turn: entry.turn, accepted: !entry.accepted });
+  next.set(suspect.asset_id, { suspect, turn: entry.turn, accepted: !entry.accepted, ...(entry.accepted && { takenBack: true }) });
   return next;
 }
 
@@ -179,7 +193,8 @@ const dismissedStatus = (suspect: Suspect): string =>
   suspect.dismiss_answer === "upright" ? "Kept as is" : suspect.dismiss_answer === "unclear" ? "Can't tell" : "Dismissed";
 
 // `queued` is the number of turns accepted on every card, this one included when it is accepted.
-export function acceptPlan(suspect: Suspect, entry: ReviewEntry | undefined, queued: number): AcceptPlan {
+export function acceptPlan(suspect: Suspect, held: ReviewEntry | undefined, queued: number): AcceptPlan {
+  const entry = shownPick(held);
   if (suspect.status === "dismissed") return { label: "Restore", status: dismissedStatus(suspect), kind: "restore" };
   if (entry === undefined) return { label: "Accept", status: "Pick the upright option", kind: "none" };
   if (entry.turn === 0) return { label: "Keep as is", status: "Keep as is: dismisses this suspect", kind: "keep" };
@@ -210,7 +225,8 @@ export function describeSuspect(suspect: Suspect, entry: ReviewEntry | undefined
   if (confidence !== null) parts.push(`confidence ${confidence}`);
   parts.push(suspect.proposed_turn === null ? "no proposed turn" : `proposed turn ${suspect.proposed_turn}°`);
   for (const [turn, says] of otherTurns(suspect)) parts.push(`${says} turn ${turn}°`);
-  if (entry !== undefined) parts.push(entry.turn === 0 ? "picked the current picture" : `${entry.accepted ? "accepted" : "picked"} turn ${entry.turn}°`);
+  const held = shownPick(entry);
+  if (held !== undefined) parts.push(held.turn === 0 ? "picked the current picture" : `${held.accepted ? "accepted" : "picked"} turn ${held.turn}°`);
   parts.push(plural(suspect.face_count, "face", "faces"));
   if (suspect.edits.length > 0) parts.push(`edits: ${describeEdits(suspect.edits)}`);
   if (suspect.status !== "pending") parts.push(statusLabel(suspect.status).toLowerCase());
@@ -230,6 +246,15 @@ export const tileSize = (cardWidth: number): number => Math.floor((cardWidth - C
 // A card narrower than the usual one gives its buttons a second line.
 const actionsHeight = (cardWidth: number): number => (cardWidth < CARD_WIDTH ? 24 : 0);
 export const cardHeight = (cardWidth: number): number => CARD_PAD * 2 + tileSize(cardWidth) * 2 + TILE_GAP + CAPTION_HEIGHT + actionsHeight(cardWidth);
+
+// Marks picture 1 as the photo as it is, in a corner no other mark of that picture takes.
+export function CurrentMark() {
+  return (
+    <span data-testid="current-mark" className="absolute right-1 bottom-1 rounded bg-white px-1.5 py-px text-xs leading-4 font-semibold text-black ring-1 ring-black/60">
+      Current
+    </span>
+  );
+}
 
 const small =
   "rounded px-1.5 py-0.5 text-xs font-medium whitespace-nowrap focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50";
@@ -269,7 +294,7 @@ const acceptTitles: Record<AcceptPlan["kind"], string> = {
   keep: "Enter: keep this photo as is, which dismisses the suspect (D does too)",
   queue: "Enter: queue this turn for apply. Nothing is sent to Immich until you apply.",
   queued: "Enter: take this turn out of the queue",
-  restore: "Enter or D: return this suspect to pending",
+  restore: "Enter: return this suspect to pending",
 };
 
 const acceptTitle = (plan: AcceptPlan): string => acceptTitles[plan.kind];
@@ -323,7 +348,7 @@ export function suspectActions(suspect: Suspect, entry: ReviewEntry | undefined,
             kind: "accept",
             label: plan.label,
             title: busy ? SETTLING_TITLE : plan.kind !== "restore" && !turnable ? PENDING_ONLY_TITLE : acceptTitle(plan),
-            disabled: plan.kind === "restore" ? busy : !turnable || entry === undefined,
+            disabled: plan.kind === "restore" ? busy : !turnable || shownPick(entry) === undefined,
             pressed: plan.kind === "restore" ? undefined : accepted,
             run: () => on.onAccept(suspect),
           };
@@ -353,7 +378,7 @@ function refocus(event: React.MouseEvent<HTMLElement>): void {
 const SuspectCard = memo(function SuspectCard(props: Props) {
   const { suspect, index, width, entry, focused, selected, busy, externalUrl } = props;
   const tile = tileSize(width);
-  const shown = shownAngle(entry);
+  const shown = shownAngle(shownPick(entry));
   // A card whose dismiss or restore is still settling takes no turn.
   const turnable = canTurn(suspect) && !busy;
   const accepted = entry?.accepted === true;
@@ -404,7 +429,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
       )}
       <div className="grid grid-cols-2" style={{ gap: TILE_GAP }}>
         {ANGLES.map((angle) => {
-          const current = entry !== undefined && angle === shown;
+          const current = shownPick(entry) !== undefined && angle === shown;
           const proposed = angle !== 0 && angle === suspect.proposed_turn;
           const other = angle === 0 ? undefined : others.get(angle);
           return (
@@ -437,6 +462,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
                 {keyForAngle(angle)}
                 <span className="font-normal"> {angle === 0 ? "as is" : `${angle}°`}</span>
               </span>
+              {angle === 0 && <CurrentMark />}
               {proposed && (
                 <span data-testid="proposed-mark" className="absolute right-1 bottom-1 rounded bg-accent px-1.5 py-px text-xs leading-4 font-semibold text-on-accent">
                   Proposed

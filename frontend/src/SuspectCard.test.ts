@@ -166,7 +166,10 @@ describe("a bulk accept", () => {
 
   it("replaces the turns an earlier bulk accept took, and keeps one the user has touched since", () => {
     const low = acceptProposals(EMPTY_REVIEW, [a, b, suspect("c")]).review;
-    const touched = toggleAccept(toggleAccept(low, b), b);
+    const takenBack = toggleAccept(low, b);
+    // Taken back counts as no pick, so only a new pick can be accepted.
+    expect(toggleAccept(takenBack, b)).toBe(takenBack);
+    const touched = toggleAccept(pick(takenBack, b, low.get("b")!.turn), b);
     const result = acceptProposals(touched, [a, b]);
     expect(acceptedEntries(result.review).map((entry) => entry.suspect.asset_id)).toEqual(["b", "a"]);
     expect(result).toMatchObject({ accepted: 1, skipped: { picked: 1 } });
