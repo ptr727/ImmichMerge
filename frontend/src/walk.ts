@@ -54,6 +54,9 @@ export interface Walk {
   queued: ReadonlySet<string>;
   // The accepted turn a new pick dropped, by asset.
   dropped: ReadonlyMap<string, Turn>;
+  // The photos seen whose accepted turn a read dropped, which are offered again, and which drop of each was taken up.
+  reopen: ReadonlySet<string>;
+  offered: ReadonlyMap<string, number>;
   // The card the grid was given when the layout changed, so going back with the focus unmoved keeps the photo.
   parked: string | null;
 }
@@ -71,6 +74,8 @@ export const emptyWalk = (key: string): Walk => ({
   dismissed: new Set(),
   queued: new Set(),
   dropped: new Map(),
+  reopen: new Set(),
+  offered: new Map(),
   parked: null,
 });
 
@@ -101,8 +106,9 @@ export type Found = { kind: "found"; seen: Seen } | { kind: "load"; index: numbe
 // With "any", a seen one is taken where no other is left, so only a listing of nothing else finds none.
 export function search(walk: Walk, pages: Pages, total: number, open: (suspect: Suspect) => boolean, mode: SeekMode): Found {
   if (total === 0) return { kind: "none" };
-  const seen = new Set(walk.trail.map((entry) => entry.suspect.asset_id));
   const anchor = walk.trail[walk.at];
+  // A photo to be offered again counts as not seen.
+  const seen = new Set(walk.trail.map((entry) => entry.suspect.asset_id).filter((id) => id === anchor?.suspect.asset_id || !walk.reopen.has(id)));
   let start = walk.from ?? 0;
   if (walk.from === null && anchor !== undefined) {
     const listed = listedIndex(pages, anchor.suspect.asset_id);
@@ -183,11 +189,34 @@ export function stepNext(walk: Walk, open: (suspect: Suspect) => boolean, mode: 
   return walk.at < walk.trail.length - 1 ? { ...walk, at: walk.at + 1 } : { ...walk, seek: mode };
 }
 
-// After an answer a photo whose answer was not saved comes first.
+// After a retried answer, Next goes to the first photo with no answer, as it does after a run.
+export function stepToOpen(walk: Walk, open: (suspect: Suspect) => boolean): Walk {
+  const unanswered = walk.trail.findIndex((entry) => open(entry.suspect));
+  return unanswered >= 0 ? { ...walk, at: unanswered } : { ...walk, seek: "open", from: 0 };
+}
+
+// A read dropped this photo's accepted turn, so it is offered again where it was seen.
+export function reopenSeen(walk: Walk, assetId: string, drop: number): Walk {
+  if (placeIn(walk, assetId) < 0 || walk.offered.get(assetId) === drop) return walk;
+  const queued = new Set(walk.queued);
+  queued.delete(assetId);
+  return { ...walk, queued, reopen: new Set(walk.reopen).add(assetId), offered: new Map(walk.offered).set(assetId, drop) };
+}
+
+export function closeReopen(walk: Walk, assetId: string): Walk {
+  if (!walk.reopen.has(assetId)) return walk;
+  const reopen = new Set(walk.reopen);
+  reopen.delete(assetId);
+  return { ...walk, reopen };
+}
+
+// After an answer a photo whose answer was not saved comes first, and then one to be offered again.
 export function advance(walk: Walk, open: (suspect: Suspect) => boolean, mode: SeekMode): Walk {
   if (walk.seek !== null) return walk;
   const failed = walk.trail.findIndex((entry, index) => index !== walk.at && walk.errors.has(entry.suspect.asset_id));
   if (failed >= 0) return { ...walk, at: failed };
+  const again = walk.trail.findIndex((entry, index) => index !== walk.at && walk.reopen.has(entry.suspect.asset_id) && open(entry.suspect));
+  if (again >= 0) return { ...walk, at: again };
   const later = walk.trail.findIndex((entry, index) => index > walk.at && (mode === "any" || open(entry.suspect)));
   return later >= 0 ? { ...walk, at: later } : { ...walk, seek: mode };
 }
@@ -225,7 +254,7 @@ export function noteQueued(walk: Walk, assetId: string, queued: boolean): Walk {
   const next = new Set(walk.queued);
   if (queued) next.add(assetId);
   else next.delete(assetId);
-  return { ...walk, queued: next, dropped: without(walk.dropped, assetId) };
+  return { ...(queued ? closeReopen(walk, assetId) : walk), queued: next, dropped: without(walk.dropped, assetId) };
 }
 
 export const noteAgain = (walk: Walk, assetId: string): Walk => ({ ...walk, again: { id: assetId, saved: null } });
@@ -240,7 +269,7 @@ export function noteDismissed(walk: Walk, assetId: string, dismissed: boolean): 
   const next = new Set(walk.dismissed);
   if (dismissed) next.add(assetId);
   else next.delete(assetId);
-  return { ...walk, dismissed: next };
+  return { ...(dismissed ? closeReopen(walk, assetId) : walk), dismissed: next };
 }
 
 const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id, index) => b[index] === id);
@@ -298,7 +327,10 @@ function matches(suspect: Suspect, query: SuspectQuery): boolean {
 
 // An accepted turn is an answer, and so is a dismissal made in this visit.
 export function walkProgress(walk: Walk, query: SuspectQuery, total: number, pages: Pages, accepted: readonly AcceptedEntry[]): { answered: number; left: number } {
-  const queued = accepted.filter((entry) => matches(entry.suspect, query)).length;
+  const whole = [...pages.values()].reduce((sum, page) => sum + page.length, 0) === total;
+  // Which cards are compared only the listing says, so a part of it is filled in from the opinions.
+  const compared = (suspect: Suspect) => listedIndex(pages, suspect.asset_id) !== null || (!whole && ["clip", "rotation"].every((name) => suspect.opinions.some((opinion) => opinion.detector === name)));
+  const queued = accepted.filter((entry) => matches(entry.suspect, query) && (query.compared !== true || compared(entry.suspect))).length;
   // A dismissal is shown before the read that drops its card lands.
   const settled = [...pages.values()].flat().filter((suspect) => suspect.status !== "pending").length;
   return { answered: queued + walk.dismissed.size, left: Math.max(0, total - queued - settled) };

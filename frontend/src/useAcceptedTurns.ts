@@ -26,7 +26,20 @@ export interface AcceptedTurns {
   bulkFailed: string | null;
   dismissFailed: () => void;
   readError: string | null;
+  // The accepted turns a read took away, by asset, until the user acts on the card or closes the message.
+  dropped: ReadonlyMap<string, DroppedTurn>;
+  closeDropped: (assetId: string) => void;
 }
+
+export interface DroppedTurn {
+  turn: Turn;
+  // The edits the turn was accepted against.
+  fingerprint: string;
+  // Tells one drop from a later one of the same photo.
+  drop: number;
+}
+
+const NO_DROPS: ReadonlyMap<string, DroppedTurn> = new Map();
 
 const NO_FAILURES: ReadonlyMap<string, string> = new Map();
 
@@ -39,6 +52,8 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
   const [failed, setFailed] = useState(NO_FAILURES);
   const [bulkFailed, setBulkFailed] = useState<string | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
+  const [dropped, setDropped] = useState(NO_DROPS);
+  const drops = useRef(0);
   const reviewRef = useRef(review);
   // The accepted turns as the server last answered them, which a failed write puts back.
   const stored = useRef(new Map<string, AcceptedEntry>());
@@ -63,6 +78,18 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
     for (const id of assetIds) writes.current.set(id, { open: (writes.current.get(id)?.open ?? 0) + step, at: clock.current });
   }, []);
 
+  const closeDrops = useCallback((assetIds: readonly string[]) => {
+    setDropped((previous) => (assetIds.some((id) => previous.has(id)) ? new Map([...previous].filter(([id]) => !assetIds.includes(id))) : previous));
+  }, []);
+  const closeDropped = useCallback((assetId: string) => closeDrops([assetId]), [closeDrops]);
+  const noteDrops = useCallback((before: Review, after: Review, skip: (assetId: string) => boolean) => {
+    const lost = [...before].filter(([id, entry]) => entry.accepted && after.get(id)?.accepted !== true && !skip(id));
+    if (lost.length === 0) return;
+    drops.current += 1;
+    const drop = drops.current;
+    setDropped((previous) => new Map([...previous, ...lost.map(([id, entry]): [string, DroppedTurn] => [id, { turn: entry.turn as Turn, fingerprint: entry.suspect.edits_fingerprint, drop }])]));
+  }, []);
+
   const adopt = useCallback(
     (turns: readonly StoredTurn[], since: number) => {
       const newer = (id: string): boolean => {
@@ -77,6 +104,8 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
       const kept = [...before].filter(([id]) => newer(id));
       const next = new Map<string, ReviewEntry>([...picks, ...answered, ...kept]);
       stored.current = new Map([...answered, ...[...stored.current].filter(([id]) => newer(id))]);
+      // A removal whose answer was lost shows as gone here, and it was the user's own.
+      noteDrops(before, next, (id) => unsaved.current.get(id) === null);
       commit(next);
       // A write can be stored and its answer lost, which this read then shows.
       const landed = [...unsaved.current].filter(([id, turn]) => !newer(id) && (answered.get(id)?.turn ?? null) === turn).map(([id]) => id);
@@ -87,7 +116,7 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
       const gone = [...before.keys()].filter((id) => !next.has(id));
       if (gone.length > 0) onDropped(gone);
     },
-    [commit, onDropped],
+    [commit, onDropped, noteDrops],
   );
 
   const read = useCallback(async () => {
@@ -161,6 +190,7 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
       const after = change(before);
       if (after === before) return;
       commit(after);
+      closeDrops(assetIds);
       const removed: string[] = [];
       for (const id of assetIds) {
         const was = before.get(id);
@@ -170,7 +200,7 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
       }
       if (removed.length > 0) save(removed, () => removeTurns(removed), null);
     },
-    [commit, save],
+    [commit, save, closeDrops],
   );
 
   const match = useCallback(
@@ -178,11 +208,12 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
       const before = reviewRef.current;
       const after = reconcile(before, suspects);
       if (after === before) return;
+      noteDrops(before, after, () => false);
       commit(after);
       const gone = [...before.keys()].filter((id) => !after.has(id));
       if (gone.length > 0) onDropped(gone);
     },
-    [commit, onDropped],
+    [commit, onDropped, noteDrops],
   );
 
   const forget = useCallback(
@@ -190,9 +221,10 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
       mark(assetIds, 0);
       for (const id of assetIds) stored.current.delete(id);
       commit(drop(reviewRef.current, assetIds));
+      closeDrops(assetIds);
       onDropped(assetIds);
     },
-    [mark, commit, onDropped],
+    [mark, commit, onDropped, closeDrops],
   );
 
   const storeBulk = useCallback(
@@ -209,13 +241,16 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
       // A read still out may predate this answer.
       lastRead.current += 1;
       adopt(turns, clock.current);
+      // What the bulk accept itself took away or could not store is reported with its counts.
+      closeDrops(touched);
       const bulk = new Map(turns.map((turn) => [turn.suspect.asset_id, turn.bulk]));
       const states = taken.map((entry) => bulk.get(entry.suspect.asset_id));
       const count = (wanted: boolean | undefined): number => states.filter((state) => state === wanted).length;
       const { paired, changed, picked } = result.skipped;
-      return { ...result, accepted: count(true), skipped: { paired, changed: changed + count(undefined), picked: picked + count(false) } };
+      const passed = taken.filter((_, place) => states[place] === undefined).map((entry) => entry.suspect.asset_id);
+      return { ...result, accepted: count(true), passed, skipped: { paired, changed: changed + count(undefined), picked: picked + count(false) } };
     },
-    [send, adopt, read],
+    [send, adopt, read, closeDrops],
   );
 
   // Leaving the page would lose the writes not yet answered, so the browser asks first.
@@ -235,7 +270,7 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
     setBulkFailed(null);
   }, []);
   return useMemo(
-    () => ({ review, current, edit, match, forget, storeBulk, read, settled, failed, bulkFailed, dismissFailed, readError }),
-    [review, current, edit, match, forget, storeBulk, read, settled, failed, bulkFailed, dismissFailed, readError],
+    () => ({ review, current, edit, match, forget, storeBulk, read, settled, failed, bulkFailed, dismissFailed, readError, dropped, closeDropped }),
+    [review, current, edit, match, forget, storeBulk, read, settled, failed, bulkFailed, dismissFailed, readError, dropped, closeDropped],
   );
 }

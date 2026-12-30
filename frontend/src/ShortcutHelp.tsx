@@ -144,6 +144,11 @@ export default function ShortcutHelp({ onClose, browser = false, orientation = f
         </div>
         <KeyTable title={title} rows={rows} />
         {orientation && <p className="mt-3 text-muted">Enter accepts one card, and Accept all proposed turns takes many CLIP turns. Nothing is sent until you apply, and the confirmation shows each preview first.</p>}
+        {orientation && (
+          <p className="mt-2 text-muted">
+            A slightly tilted photo is upright, so keep it as it is. One with no clear way up, such as a floor or the sky, is Can&apos;t tell.
+          </p>
+        )}
         {orientation && <p className="mt-2 text-muted">D means upright here, and different on the Duplicates page.</p>}
         {browser && !orientation && <p className="mt-3 text-muted">Change person in the workbench header comes back here, to the same place.</p>}
       </div>

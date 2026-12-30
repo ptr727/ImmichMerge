@@ -141,6 +141,22 @@ function Toggle() {
 const card = (n: number) => document.querySelector<HTMLElement>(`[data-asset-id="${suspect(n).asset_id}"]`)!;
 const press = (n: number, key: string) => fireEvent.keyDown(card(n), { key });
 
+// The source and the faces are chosen in the Filters menu.
+function openFilters(): HTMLElement {
+  fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
+  return screen.getByRole("dialog", { name: "Filters" });
+}
+const closeFilters = () => fireEvent.click(within(screen.getByRole("dialog", { name: "Filters" })).getByRole("button", { name: "Close" }));
+function filterBy(name: string | RegExp) {
+  fireEvent.click(within(openFilters()).getByRole("radio", { name }));
+  closeFilters();
+}
+function openPanel() {
+  const button = screen.getByRole("button", { name: "Find photos" });
+  if (button.getAttribute("aria-expanded") === "false") fireEvent.click(button);
+}
+const failureText = () => screen.getByTestId("answer-failure").querySelector("span")!.textContent;
+
 beforeEach(() => {
   vi.stubGlobal(
     "ResizeObserver",
@@ -276,6 +292,7 @@ describe("OrientationPage", () => {
     serve([suspect(1), suspect(2, { source: "search", proposed_turn: null, confidence: null })]);
     render(<Harness />);
     await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("2 suspects"));
+    openFilters();
     expect(screen.getByRole("radio", { name: "Imported 1" })).toBeTruthy();
   });
 
@@ -283,6 +300,7 @@ describe("OrientationPage", () => {
     serve([suspect(1, { source: "search", proposed_turn: null, confidence: null })]);
     render(<Harness />);
     await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("1 suspect"));
+    openFilters();
     expect(screen.getByRole("radio", { name: "Search 1" })).toBeTruthy();
     expect(screen.queryByRole("radio", { name: /^Imported/ })).toBeNull();
   });
@@ -291,6 +309,7 @@ describe("OrientationPage", () => {
     serve([suspect(1)]);
     render(<Harness />);
     await waitFor(() => expect(screen.getByTestId("schedule-interval").textContent).toBe("every 6 hours"));
+    openPanel();
     expect(screen.getByRole("button", { name: "Scan now" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Scan duplicates" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Smart search" })).toBeTruthy();
@@ -301,20 +320,27 @@ describe("OrientationPage", () => {
     try {
       const server = serve([suspect(1)]);
       server.clip = { ...IDLE_CLIP, run: "run-1", state: "running", phase: "scoring", model_check: { answers: 20, median_cosine: 0.995, below_floor_share: 0 } };
+      // The 30 seconds are counted on a clock only the test moves, since a loaded machine adds real time to the fake one.
+      let now = Date.now();
+      vi.spyOn(Date, "now").mockImplementation(() => now);
+      const pass = async (ms: number) => {
+        now += ms;
+        await act(() => vi.advanceTimersByTimeAsync(ms));
+      };
       render(<Harness />);
       await waitFor(() => expect(screen.getByTestId("clip-state").textContent).toBe("running, scoring"));
       const reads = () => server.gets.filter((url) => url.searchParams.get("offset") === "0").length;
       await waitFor(() => expect(reads()).toBe(1));
-      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      await pass(10_000);
       expect(reads()).toBe(1);
       fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
       await waitFor(() => expect(reads()).toBe(2));
-      await act(() => vi.advanceTimersByTimeAsync(25_000));
+      await pass(25_000);
       expect(reads()).toBe(2);
-      await act(() => vi.advanceTimersByTimeAsync(6000));
+      await pass(6000);
       await waitFor(() => expect(reads()).toBe(3));
       server.clip = { ...server.clip, state: "finished", phase: "confirming" };
-      await act(() => vi.advanceTimersByTimeAsync(2100));
+      await pass(2100);
       await waitFor(() => expect(reads()).toBe(4));
     } finally {
       vi.useRealTimers();
@@ -326,7 +352,9 @@ describe("OrientationPage", () => {
     render(<Harness />);
     await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("2 suspects"));
     expect(server.gets[0].searchParams.get("status")).toBe("pending");
+    openFilters();
     expect(screen.getByRole("radio", { name: "Imported 2" })).toBeTruthy();
+    closeFilters();
     expect(screen.getByRole("radio", { name: "Dismissed 1" })).toBeTruthy();
     await waitFor(() => expect(card(1)).toBeTruthy());
     expect(within(card(1)).getAllByTestId("proposed-mark")).toHaveLength(1);
@@ -591,7 +619,7 @@ describe("OrientationPage", () => {
     server.refuse = true;
     press(1, "d");
     await waitFor(() =>
-      expect(screen.getByTestId("orientation-note").textContent).toBe(
+      expect(failureText()).toBe(
         "Photo 000001: Not changed: the photo or its pair partner changed while the request was out. Try again once the queue is read again.",
       ),
     );
@@ -606,7 +634,7 @@ describe("OrientationPage", () => {
     server.queue = server.queue.map((item) => (item.asset_id === suspect(1).asset_id ? { ...item, status: "fixed" } : item));
     server.refuse = true;
     press(1, "d");
-    await waitFor(() => expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000001: Not changed: it shows fixed now."));
+    await waitFor(() => expect(failureText()).toBe("Photo 000001: Not changed: it shows fixed now."));
     await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("1 suspect"));
     await waitFor(() => expect(document.activeElement).toBe(card(2)));
   });
@@ -645,7 +673,7 @@ describe("OrientationPage", () => {
     server.refuse = true;
     act(() => card(1).focus());
     press(1, "d");
-    await waitFor(() => expect(screen.getByTestId("orientation-note").textContent).toMatch(/^Photo 000001: Not changed/));
+    await waitFor(() => expect(failureText()).toMatch(/^Photo 000001: Not changed/));
     server.refuse = false;
     act(() => card(2).focus());
     press(2, "d");
@@ -702,6 +730,7 @@ describe("OrientationPage", () => {
     server.failReads = "Immich did not answer";
     render(<Harness />);
     await screen.findByText("Suspects unavailable");
+    openFilters();
     expect(screen.getByRole("button", { name: "Select visible" }).getAttribute("title")).toBe("The suspects have not been read");
   });
 
@@ -780,7 +809,7 @@ describe("OrientationPage", () => {
     render(<Harness onApply={onApply} />);
     await waitFor(() => expect(card(2)).toBeTruthy());
     const apply = () => screen.getByRole("button", { name: /^Apply \d+ accepted$/ });
-    expect((apply() as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: /^Apply \d+ accepted$/ })).toBeNull();
     press(2, "4");
     press(2, "Enter");
     press(1, "2");
@@ -903,7 +932,7 @@ describe("OrientationPage", () => {
       press(1, " ");
       press(2, " ");
       expect(screen.getByTestId("selected-count").textContent).toBe("2 selected");
-      fireEvent.click(screen.getByRole("radio", { name: /^CLIP/ }));
+      filterBy(/^CLIP/);
       await waitFor(() => expect(screen.getByTestId("selected-count").textContent).toBe("2 selected, 1 hidden by the filter"));
     });
 
@@ -912,7 +941,7 @@ describe("OrientationPage", () => {
       render(<Harness />);
       await waitFor(() => expect(card(4)).toBeTruthy());
       press(3, " ");
-      fireEvent.click(screen.getByRole("radio", { name: /^CLIP/ }));
+      filterBy(/^CLIP/);
       await waitFor(() => expect(card(1)).toBeNull());
       fireEvent.click(within(card(3)).getByText("CLIP"), { shiftKey: true });
       expect(selected()).toEqual([2, 3]);
@@ -922,7 +951,7 @@ describe("OrientationPage", () => {
       serve([suspect(1), suspect(2), suspect(3, { status: "dismissed" })]);
       render(<Harness />);
       await waitFor(() => expect(card(2)).toBeTruthy());
-      fireEvent.click(screen.getByRole("button", { name: "Select visible" }));
+      fireEvent.click(within(openFilters()).getByRole("button", { name: "Select visible" }));
       expect(selected()).toEqual([1, 2]);
       expect(screen.getByTestId("selected-count").textContent).toBe("2 selected");
       fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
@@ -935,8 +964,7 @@ describe("OrientationPage", () => {
       render(<Harness onApply={onApply} />);
       await waitFor(() => expect(card(4)).toBeTruthy());
       const some = () => screen.getByRole<HTMLButtonElement>("button", { name: /^Apply \d+ selected$/ });
-      expect(some().textContent).toBe("Apply 0 selected");
-      expect(some().disabled).toBe(true);
+      expect(screen.queryByRole("button", { name: /^Apply \d+ selected$/ })).toBeNull();
       accept(3, "2");
       accept(1, "4");
       accept(4, "3");
@@ -962,7 +990,7 @@ describe("OrientationPage", () => {
 
   describe("accepting in bulk", () => {
     const openBulk = async (threshold: string) => {
-      fireEvent.click(await screen.findByRole("radio", { name: /^CLIP/ }));
+      filterBy(/^CLIP/);
       fireEvent.click(await screen.findByRole("button", { name: /^Accept all proposed turns at or above/ }));
       const dialog = screen.getByRole("dialog", { name: "Accept all proposed turns at or above a confidence" });
       fireEvent.change(within(dialog).getByRole("spinbutton", { name: /Lowest confidence/ }), { target: { value: threshold } });
@@ -983,9 +1011,9 @@ describe("OrientationPage", () => {
       render(<Harness />);
       await waitFor(() => expect(card(1)).toBeTruthy());
       expect(screen.queryByRole("button", { name: /^Accept all proposed turns at or above/ })).toBeNull();
-      fireEvent.click(screen.getByRole("radio", { name: /^Duplicates/ }));
+      filterBy(/^Duplicates/);
       expect(screen.queryByRole("button", { name: /^Accept all proposed turns at or above/ })).toBeNull();
-      fireEvent.click(screen.getByRole("radio", { name: /^CLIP/ }));
+      filterBy(/^CLIP/);
       expect(screen.getByRole("button", { name: /^Accept all proposed turns at or above/ })).toBeTruthy();
     });
 
@@ -1024,7 +1052,7 @@ describe("OrientationPage", () => {
       serve([suspect(1, { source: "clip", confidence: 0.95 }), suspect(3, { source: "clip", confidence: 0.9 })]);
       const onApply = vi.fn();
       render(<Harness onApply={onApply} />);
-      fireEvent.click(await screen.findByRole("radio", { name: /^CLIP/ }));
+      filterBy(/^CLIP/);
       await waitFor(() => expect(card(1)).toBeTruthy());
       press(1, "1");
       const dialog = await openBulk("0.9");
@@ -1440,7 +1468,7 @@ describe("a run started elsewhere while the Orientation page is open", () => {
     const server = serve([suspect(1, { source: "clip" }), suspect(2, { source: "clip" }), suspect(3, { source: "clip", status: "fixed", undo: { change_id: 4 } })]);
     const view = render(<Harness {...props} />);
     fireEvent.click(within(await screen.findByRole("radiogroup", { name: "Status" })).getByRole("radio", { name: /^All/ }));
-    fireEvent.click(screen.getByRole("radio", { name: /^CLIP/ }));
+    filterBy(/^CLIP/);
     await waitFor(() => expect(card(3)).toBeTruthy());
     press(1, "2");
     press(1, "Enter");
@@ -1575,6 +1603,7 @@ describe("OrientationPage hover text", () => {
     render(<Harness />);
     await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("2 suspects"));
     const radio = (group: string, name: string | RegExp) => within(screen.getByRole("radiogroup", { name: group })).getByRole("radio", { name });
+    openFilters();
     expect(radio("View", "Fixed photos").getAttribute("title")).toBe("Show the photos already fixed, to detect their faces again");
     expect(radio("Source", "Imported 1").getAttribute("title")).toBe("Show only the suspects the imported source found. This filters the view only.");
     expect(radio("Status", /^Pending/).getAttribute("title")).toBe("Show only the pending suspects. This filters the view only.");
@@ -1586,6 +1615,7 @@ describe("OrientationPage hover text", () => {
     serve([suspect(1)]);
     render(<Harness />);
     await waitFor(() => expect(screen.getByTestId("schedule-interval").textContent).toBe("every 6 hours"));
+    openPanel();
     for (const name of ["Scan duplicates", "Smart search", "Start CLIP scan", "Scan now"]) {
       expect(titleOf(name)).toContain("dry run does not apply");
     }
@@ -1608,12 +1638,16 @@ describe("OrientationPage hover text", () => {
   it("says only a pending suspect can be turned on the tiles and the accept button of a fixed card, and names the empty bulk buttons", async () => {
     serve([suspect(1, { status: "fixed" })]);
     render(<Harness />);
-    await waitFor(() => expect(titleOf("Select visible")).toBe("The current filter shows no suspect"));
-    expect(titleOf("Clear selection")).toBe("No card is selected");
-    expect(titleOf("Clear")).toBe("No turn has been accepted yet");
+    await waitFor(() => expect(screen.getByTestId("suspect-count").textContent).toBe("0 suspects"));
+    openFilters();
+    expect(titleOf("Select visible")).toBe("The current filter shows no suspect");
+    closeFilters();
+    expect(screen.queryByRole("button", { name: "Clear selection" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Apply/ })).toBeNull();
     fireEvent.click(within(await screen.findByRole("radiogroup", { name: "Status" })).getByRole("radio", { name: /^All/ }));
     await waitFor(() => expect(card(1)).toBeTruthy());
     expect(within(card(1)).getByRole("button", { name: /^Turn 90° clockwise/ }).getAttribute("title")).toBe("Only a pending suspect can be turned");
+    openFilters();
     expect(titleOf("Select visible")).toContain("Select every suspect");
   });
 
@@ -2296,7 +2330,7 @@ describe("one photo at a time", () => {
     fireEvent.click(screen.getByRole("radio", { name: /^All \d/, checked: false }));
     await waitFor(() => expect(shown()).toBe(id(1)));
     await act(async () => fail());
-    await waitFor(() => expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000001: Dismiss failed: Immich is away"));
+    await waitFor(() => expect(failureText()).toBe("Photo 000001: Dismiss failed: Immich is away"));
     expect(screen.queryByTestId("answer-error")).toBeNull();
     expect(screen.queryByTestId("unsaved")).toBeNull();
   });
@@ -2334,7 +2368,8 @@ describe("one photo at a time", () => {
     fireEvent.click(screen.getByRole("button", { name: "other tab" }));
     await act(async () => fail());
     fireEvent.click(screen.getByRole("button", { name: "other tab" }));
-    expect((await screen.findByTestId("orientation-note")).textContent).toBe("Photo 000001: Dismiss failed: Immich is away");
+    await screen.findByTestId("answer-failure");
+    expect(failureText()).toBe("Photo 000001: Dismiss failed: Immich is away");
   });
 
   it.each([
@@ -2347,7 +2382,7 @@ describe("one photo at a time", () => {
     await waitFor(() => expect(shown()).toBe(id(2)));
     change();
     await act(async () => fail());
-    await waitFor(() => expect(screen.getByTestId("orientation-note").textContent).toBe("Photo 000001: Dismiss failed: Immich is away"));
+    await waitFor(() => expect(failureText()).toBe("Photo 000001: Dismiss failed: Immich is away"));
     expect(screen.queryByTestId("unsaved")).toBeNull();
   });
 
@@ -2356,8 +2391,9 @@ describe("one photo at a time", () => {
     fireEvent.click(screen.getByRole("button", { name: "toggle" }));
     await act(async () => fail());
     fireEvent.click(screen.getByRole("button", { name: "toggle" }));
-    expect((await screen.findByTestId("orientation-note")).textContent).toBe("Photo 000001: Dismiss failed: Immich is away");
-    expect(await screen.findByTestId("unsaved")).toBeTruthy();
+    expect((await screen.findByTestId("unsaved")).textContent).toContain("Photo 000001 was not saved. Dismiss failed: Immich is away");
+    // The view's own alert tells it, so the page does not tell it twice.
+    expect(screen.queryByTestId("answer-failure")).toBeNull();
   });
 
   it("leaves a dismiss that fails after the return to the photo's own alert", async () => {
@@ -2488,7 +2524,7 @@ describe("one photo at a time", () => {
     await open(queue(2));
     const view = screen.getByTestId("single-view");
     const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 5)));
-    fireEvent.click(screen.getByRole("button", { name: "Scans and filters" }));
+    fireEvent.click(screen.getByRole("button", { name: "Find photos" }));
     const opener = screen.getByRole("button", { name: /smart search/i });
     act(() => opener.focus());
     press1(opener);
@@ -2522,6 +2558,7 @@ describe("one photo at a time", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(screen.queryByTestId("unsaved")).toBeNull());
     expect(screen.queryByTestId("orientation-note")).toBeNull();
+    expect(screen.queryByTestId("answer-failure")).toBeNull();
   });
 
   it("takes back the alert of a turn the server stored but whose answer was lost", async () => {
@@ -2577,7 +2614,7 @@ describe("one photo at a time", () => {
     await open(queue(2));
     const view = screen.getByTestId("single-view");
     const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 5)));
-    for (const name of ["Refresh", "Scans and filters"]) {
+    for (const name of ["Refresh", "Find photos"]) {
       const control = screen.getByRole("button", { name });
       act(() => control.focus());
       press1(control);
@@ -2588,6 +2625,7 @@ describe("one photo at a time", () => {
       await settle();
       expect(document.activeElement).toBe(control);
     }
+    openPanel();
     const opener = screen.getByRole("button", { name: /smart search/i });
     act(() => opener.focus());
     press1(opener);

@@ -6,7 +6,7 @@ import { useSize, useZoomGestures } from "./hooks";
 import { CheckIcon, ChevronLeftIcon, ChevronRightIcon } from "./icons";
 import { fitRect } from "./logic";
 import { plural } from "./merge";
-import { buttonClass } from "./Modal";
+import { buttonClass, primaryClass } from "./Modal";
 import { SETTLE_MS } from "./ScanControls";
 import {
   ANGLES,
@@ -36,6 +36,7 @@ import {
   noteAgain,
   canStepBack,
   clearError,
+  closeReopen,
   currentSeen,
   fromTurned,
   listedIndex,
@@ -47,6 +48,7 @@ import {
   showSeen,
   stepBack,
   stepNext,
+  stepToOpen,
   toTurned,
   walkProgress,
   type Pages,
@@ -197,6 +199,9 @@ export interface OneAtATimeProps extends Omit<SuspectHandlers, "onAccept" | "onC
   onAccept: (suspect: Suspect) => boolean;
   onDismiss: (suspect: Suspect) => boolean;
   onCannotTell: (suspect: Suspect) => boolean;
+  // Takes every accepted turn out of the queue, and opens their apply confirmation.
+  onClearAccepted: () => void;
+  onApplyAccepted: () => void;
 }
 
 const SAVED_WAIT = "The answer was only just saved, so it waits a moment";
@@ -335,15 +340,20 @@ export default function OneAtATime(props: OneAtATimeProps) {
   };
 
   const earliest = !canStepBack(walk);
+  // A photo answered again after a failure may be followed by ones answered already.
+  const retried = id !== null && walk.again?.id === id;
   const nothingAhead =
-    walk.seek !== null ? !walk.ended || ahead === null || ahead.kind === "none" : total === null || (ran === null && walk.at >= walk.trail.length - 1 && ahead?.kind === "none");
+    walk.seek !== null
+      ? !walk.ended || ahead === null || ahead.kind === "none"
+      : total === null || (ran === null && walk.at >= walk.trail.length - 1 && ahead?.kind === "none" && !(retried && mode === "open" && walk.trail.some((item) => open(item.suspect))));
   // Stepping off a photo says its error was seen, so an answer no longer comes back to it.
-  const leave = (previous: Walk) => (id === null ? previous : { ...clearError(previous, id), again: null });
+  const leave = (previous: Walk) => (id === null ? previous : { ...closeReopen(clearError(previous, id), id), again: null });
   const back = () => {
     if (!earliest) setWalk((previous) => stepBack(leave(previous)));
   };
   const forward = () => {
-    if (!nothingAhead) setWalk((previous) => stepNext(leave(previous), isOpen, mode));
+    if (nothingAhead) return;
+    setWalk((previous) => (retried && mode === "open" ? stepToOpen(leave(previous), isOpen) : stepNext(leave(previous), isOpen, mode)));
   };
   const zoom = () => {
     if (suspect !== null) setView(toggleZoom);
@@ -629,15 +639,46 @@ export default function OneAtATime(props: OneAtATimeProps) {
           <button type="button" className={buttonClass} disabled={suspect === null} aria-keyshortcuts="Z" title="Toggle between the whole photo and zoomed (Z). The wheel zooms and a drag moves it." onClick={once(zoom)}>
             Zoom <Kbd>Z</Kbd>
           </button>
-          {progress !== null ? (
-            <Progress noun="Photos" done={progress.answered} left={progress.left} />
-          ) : (
-            position !== null && (
-              <span className="ml-auto tabular-nums" data-testid="answer-progress">
-                Photo {position} of {total}
+          <div className="ml-auto flex flex-col items-end gap-1">
+            {progress !== null ? (
+              <Progress noun="Photos" done={progress.answered} left={progress.left} />
+            ) : (
+              position !== null && (
+                <span className="tabular-nums" data-testid="answer-progress">
+                  Photo {position} of {total}
+                </span>
+              )
+            )}
+            {/* Kept in place while nothing is accepted, so no answer button moves when the first turn is. */}
+            <div className={`flex items-center gap-2 ${accepted.length === 0 ? "invisible" : ""}`} data-testid="accepted-bar">
+              <span data-testid="accepted-count" className="font-semibold tabular-nums">
+                {plural(accepted.length, "turn", "turns")} accepted
               </span>
-            )
-          )}
+              <button
+                type="button"
+                className={buttonClass}
+                disabled={accepted.length === 0}
+                title={accepted.length === 0 ? "No turn has been accepted yet" : "Take every accepted turn out of the queue"}
+                onClick={pressed(props.onClearAccepted)}
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                className={primaryClass}
+                disabled={accepted.length === 0 || runBlock !== null}
+                title={
+                  runBlock ??
+                  (accepted.length === 0
+                    ? "No turn has been accepted yet"
+                    : "Apply every accepted turn from every filter in Immich, after a confirmation that says whether dry run applies")
+                }
+                onClick={props.onApplyAccepted}
+              >
+                Apply {accepted.length} accepted
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>

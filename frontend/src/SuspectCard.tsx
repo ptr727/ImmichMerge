@@ -1,6 +1,7 @@
 // A suspect's card, and the review model its keys and controls change: the picked and accepted turns.
 import { memo } from "react";
-import { immichLink, suspectImageUrl } from "./api";
+import { immichLink, suspectImageUrl, suspectsUrl } from "./api";
+import type { Density } from "./CandidateGrid";
 import { CheckIcon } from "./icons";
 import { plural, shortId } from "./merge";
 import type { AssetEdit, FaceFilter, Suspect, SuspectQuery, SuspectSource, SuspectStatus, Turn } from "./types";
@@ -36,8 +37,10 @@ export function angleForKey(key: string): 0 | Turn | null {
 export const keyForAngle = (angle: 0 | Turn): string => String(ANGLES.indexOf(angle) + 1);
 
 export function queryKey(query: SuspectQuery): string {
-  return JSON.stringify([query.source, query.status, query.faces]);
+  return JSON.stringify([query.source, query.status, query.faces, query.compared === true]);
 }
+
+export const listingUrl = (query: SuspectQuery, offset: number, limit: number): string => `${suspectsUrl(query, offset, limit)}${query.compared === true ? "&compared=true" : ""}`;
 
 export function describeEdit(edit: AssetEdit): string {
   const { action, parameters } = edit;
@@ -134,6 +137,8 @@ export interface BulkResult {
   review: Review;
   accepted: number;
   skipped: BulkSkips;
+  // The photos whose turn the server passed over, once the turns are stored.
+  passed?: string[];
 }
 
 // Accepts the proposed turn of each suspect a bulk accept may take.
@@ -216,12 +221,15 @@ export function describeSuspect(suspect: Suspect, entry: ReviewEntry | undefined
 export const rotation = (angle: 0 | Turn): string => `rotate(${angle}deg)`;
 
 export const CARD_WIDTH = 296;
+export const SUSPECT_SIZES: Record<Density, number> = { small: 224, medium: CARD_WIDTH, large: 474 };
 export const CARD_PAD = 6;
 export const TILE_GAP = 4;
 export const CAPTION_HEIGHT = 92;
 
 export const tileSize = (cardWidth: number): number => Math.floor((cardWidth - CARD_PAD * 2 - TILE_GAP) / 2);
-export const cardHeight = (cardWidth: number): number => CARD_PAD * 2 + tileSize(cardWidth) * 2 + TILE_GAP + CAPTION_HEIGHT;
+// A card narrower than the usual one gives its buttons a second line.
+const actionsHeight = (cardWidth: number): number => (cardWidth < CARD_WIDTH ? 24 : 0);
+export const cardHeight = (cardWidth: number): number => CARD_PAD * 2 + tileSize(cardWidth) * 2 + TILE_GAP + CAPTION_HEIGHT + actionsHeight(cardWidth);
 
 const small =
   "rounded px-1.5 py-0.5 text-xs font-medium whitespace-nowrap focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50";
@@ -443,7 +451,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
           );
         })}
       </div>
-      <div className="mt-1.5 flex flex-col gap-1 text-xs leading-4" style={{ height: CAPTION_HEIGHT - 6 }}>
+      <div className="mt-1.5 flex flex-col gap-1 text-xs leading-4" style={{ height: CAPTION_HEIGHT + actionsHeight(width) - 6 }}>
         <div className="flex items-center justify-between gap-2">
           <span className="truncate">
             <span className="font-semibold">{sourceLabel(suspect.source)}</span>
@@ -467,7 +475,7 @@ const SuspectCard = memo(function SuspectCard(props: Props) {
             {plan.status}
           </div>
         )}
-        <div data-testid="card-actions" className="mt-auto flex items-center gap-1">
+        <div data-testid="card-actions" className={`mt-auto flex items-center gap-1 ${width < CARD_WIDTH ? "flex-wrap" : ""}`}>
           <button
             type="button"
             tabIndex={primary.kind === "accept" ? -1 : reachable}

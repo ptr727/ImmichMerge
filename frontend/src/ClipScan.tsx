@@ -44,6 +44,7 @@ export default function ClipScan({ onChanged }: Props) {
     <ScanControls
       id="clip"
       label="CLIP scan"
+      about="Finds turned photos from their smart search data, and proposes a turn."
       name="CLIP scan"
       titles={{
         start: "Run the CLIP scan, which adds the photos it finds turned to the suspects with a proposed turn. It changes nothing in Immich, so dry run does not apply.",
