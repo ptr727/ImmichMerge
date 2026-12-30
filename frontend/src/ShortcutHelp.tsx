@@ -72,16 +72,33 @@ const duplicatesKeys: [string, string][] = [
   ["Right", "Next pair, leaving an unanswered one waiting"],
   ["Z", "Toggle between the whole photos and zoomed"],
   ["Arrows", "While zoomed, move both photos instead"],
+  ["Esc", "Return to the grid, where the pair was opened from a card"],
   ["?", "Show this help"],
 ];
 
-function KeyTable({ title, rows }: { title: string; rows: [string, string][] }) {
+const duplicatesGridKeys: [string, string][] = [
+  ["Arrows", "Move focus between cards"],
+  ["S", "The focused card's two photos are the same photo, and the focus goes to the next unanswered card"],
+  ["D", "They are different photos, and the focus goes on"],
+  ["K", "Skip the pair, and the focus goes on"],
+  ["Z", "Open the focused card's pair in One at a time"],
+  ["?", "Show this help"],
+];
+
+const howToAnswer: [string, string][] = [
+  ["Same", "One press of the shutter, whatever was done to the file later. That covers a change of color, brightness, or contrast, a filter, black and white, a crop, a resize, and a turn."],
+  ["Different", "Two presses of the shutter, however alike the photos look. Burst shots and exposure brackets are the usual cases."],
+  ["To tell them apart", "Zoom and compare small details, such as hands, eyes, hair, leaves, water, and people in the background. If all of them line up, it is the same shot. If one moved, or the angle shifted, it is not."],
+  ["Skip", "When you cannot tell. A still scene may show no movement between two shots, and a wrong answer does more harm than a skip."],
+];
+
+function KeyTable({ title, rows, keyColumn }: { title: string; rows: [string, string][]; keyColumn: string }) {
   return (
     <table className="w-full text-sm" aria-label={title}>
       <tbody>
         {rows.map(([key, action]) => (
           <tr key={key} className="border-t border-line">
-            <th scope="row" className="w-56 py-1.5 pr-3 text-left align-top font-medium">
+            <th scope="row" className={`${keyColumn} py-1.5 pr-3 text-left align-top font-medium`}>
               <kbd className="rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-xs">{key}</kbd>
             </th>
             <td className="py-1.5 text-muted">{action}</td>
@@ -102,15 +119,17 @@ interface Props {
   single?: boolean;
   // The Duplicates page's keys, which win over `browser`.
   duplicates?: boolean;
+  // With `duplicates`, the keys of its grid.
+  grid?: boolean;
   // The keys of the workbench's view of a person's own faces.
   faces?: boolean;
 }
 
-export default function ShortcutHelp({ onClose, browser = false, orientation = false, single = false, duplicates = false, faces = false }: Props) {
+export default function ShortcutHelp({ onClose, browser = false, orientation = false, single = false, duplicates = false, grid = false, faces = false }: Props) {
   const [title, rows] = faces
     ? ["This person's faces", faceKeys]
     : duplicates
-    ? ["Duplicates", duplicatesKeys]
+    ? ["Duplicates", grid ? duplicatesGridKeys : duplicatesKeys]
     : orientation
       ? ["Orientation", single ? orientationSingleKeys : orientationKeys]
       : browser
@@ -127,7 +146,7 @@ export default function ShortcutHelp({ onClose, browser = false, orientation = f
         aria-labelledby="shortcut-title"
         tabIndex={-1}
         onClick={(event) => event.stopPropagation()}
-        className="w-full max-w-lg rounded-lg border border-line bg-panel p-5 shadow-2xl outline-none"
+        className="max-h-full w-full max-w-lg overflow-y-auto rounded-lg border border-line bg-panel p-5 shadow-2xl outline-none"
       >
         <div className="mb-3 flex items-center justify-between">
           <h2 id="shortcut-title" className="text-lg font-semibold">
@@ -142,7 +161,20 @@ export default function ShortcutHelp({ onClose, browser = false, orientation = f
             Close
           </button>
         </div>
-        <KeyTable title={title} rows={rows} />
+        <KeyTable title={title} rows={rows} keyColumn={duplicates ? "w-24 sm:w-56" : "w-56"} />
+        {duplicates && (
+          <>
+            <h3 className="mt-4 font-semibold">How to answer</h3>
+            <dl className="mt-1 space-y-2 text-sm">
+              {howToAnswer.map(([term, meaning]) => (
+                <div key={term}>
+                  <dt className="font-medium">{term}</dt>
+                  <dd className="text-muted">{meaning}</dd>
+                </div>
+              ))}
+            </dl>
+          </>
+        )}
         {orientation && <p className="mt-3 text-muted">Enter accepts one card, and Accept all proposed turns takes many CLIP turns. Nothing is sent until you apply, and the confirmation shows each preview first.</p>}
         {orientation && (
           <p className="mt-2 text-muted">

@@ -60,14 +60,14 @@ export function Progress({ noun, done, left, note = "" }: { noun: string; done: 
 
 export type Layout = "single" | "grid";
 
-export function LayoutSwitch({ value, onChange }: { value: Layout; onChange: (layout: Layout) => void }) {
+export function LayoutSwitch({ value, onChange, noun = "photo" }: { value: Layout; onChange: (layout: Layout) => void; noun?: string }) {
   return (
     <Segmented<Layout>
       label="Layout"
       value={value}
       onChange={onChange}
       options={[
-        { value: "single", label: "One at a time", title: "Show one photo large, with its answers under it" },
+        { value: "single", label: "One at a time", title: `Show one ${noun} large, with its answers under it` },
         { value: "grid", label: "Grid", title: "Show cards, several on a screen" },
       ]}
     />

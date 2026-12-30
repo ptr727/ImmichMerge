@@ -4,6 +4,9 @@ import {
   PASS_MAX,
   answered,
   canPass,
+  currentPair as shownOf,
+  dropped,
+  filled,
   passedCount,
   stepNext,
   currentPair,
@@ -158,5 +161,40 @@ describe("the strip's words", () => {
     expect(exportBlocked(doc())).toBe("There are no answers to export yet");
     expect(exportBlocked(doc({ skip: 1 }))).toContain("skip or was changed");
     expect(exportBlocked(doc({ same: 1, exportable: 1 }))).toBeNull();
+  });
+});
+
+describe("a save that lands after the page moved", () => {
+  const start = refilled(EMPTY_MEMORY, [pair(1), pair(2), pair(3)]);
+
+  it("leaves the pair on screen where the press was made elsewhere", () => {
+    const shown = answered(start, result(1, "same"), pair(1), false);
+    expect(shownOf(shown)?.first).toBe("a1");
+    expect(shown.back).toBe(1);
+    const other = answered(start, result(2, "same"), pair(2), false);
+    expect(shownOf(other)?.first).toBe("a1");
+    expect(other.queue.map((item) => item.first)).toEqual(["a1", "a3"]);
+  });
+
+  it("keeps an answer for a pair the queue no longer holds", () => {
+    expect(answered(start, result(7, "same"), pair(7), false).trail.map((entry) => entry.pair.first)).toEqual(["a7"]);
+  });
+
+  it("drops a pair off screen without a word on the one shown", () => {
+    const next = dropped(start, "a2:b2", false, true);
+    expect(next.queue.map((item) => item.first)).toEqual(["a1", "a3"]);
+    expect(next.gone).toBe(false);
+    expect(dropped(start, "a1:b1", false, true)).toBe(start);
+    expect(dropped(start, "a1:b1", false, false).queue.map((item) => item.first)).toEqual(["a2", "a3"]);
+  });
+
+  it("fills the grid to its size, at the end, without the answered pairs", () => {
+    const many = Array.from({ length: 25 }, (_, index) => pair(index + 1));
+    const first = filled(answered(start, result(1, "same")), many.slice(0, 3));
+    expect(first.batch.map((item) => item.first)).toEqual(["a2", "a3"]);
+    const full = filled(first, [pair(9), ...many]);
+    expect(full.batch).toHaveLength(20);
+    expect(full.batch.slice(0, 3).map((item) => item.first)).toEqual(["a2", "a3", "a9"]);
+    expect(filled(full, many)).toBe(full);
   });
 });

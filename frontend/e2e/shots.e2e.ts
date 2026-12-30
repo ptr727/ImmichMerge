@@ -632,6 +632,73 @@ for (const size of sizes) {
   }
 }
 
+const gridSizes = [sizes[0], sizes[1], { name: "390x844", width: 390, height: 844 }];
+
+for (const size of gridSizes) {
+  for (const theme of themes) {
+    test(`duplicates grid screenshots ${size.name} ${theme}`, async ({ page }) => {
+      test.skip(LARGE === "", "run.sh skips every screenshot without the large corpus");
+      await page.setViewportSize({ width: size.width, height: size.height });
+      await useTheme(page, theme);
+      const problems = watchImages(page);
+      const take = (state: string) => shot(page, size.name, theme, state);
+
+      const anchor = (await (await fetch(`${SMALL}/api/people?limit=1`)).json()) as { people: { id: string }[] };
+      const found = (await (await fetch(`${SMALL}/api/candidates?anchor=${anchor.people[0].id}`)).json()) as { candidates: { best_face: { asset_id: string } }[] };
+      const assets = [...new Set(found.candidates.map((candidate) => candidate.best_face.asset_id))];
+      const pairs = Array.from({ length: Math.floor(assets.length / 2) }, (_, at) => ({ first: assets[2 * at], second: assets[2 * at + 1], first_size: [4000, 3000], second_size: [2000, 1500] })).slice(0, 12);
+      const held = { run: "shot", state: "finished", done: pairs.length, total: pairs.length, queued: pairs.length, skipped: {}, error: null, started_at: null, ended_at: null, limit: 300, same: 0, different: 0, skip: 0, revised: 0, exportable: 0, waiting: pairs.length };
+      await page.route("**/api/duplicates", (route) => route.fulfill({ json: held }));
+      await page.route("**/api/duplicates/queue?**", (route) => route.fulfill({ json: { pairs } }));
+      await page.route("**/api/duplicates/answers", (route) => {
+        const sent = route.request().postDataJSON() as { first: string; second: string; answer: string };
+        if (sent.answer === "different") return route.fulfill({ status: 500, json: { detail: "the disk is full" } });
+        const verdicts = { signature: { outcome: "same", score: 0.99 }, alignment: { outcome: "unsure", score: 0.91 } };
+        const skipped = sent.answer === "skip";
+        return route.fulfill({ json: { ...sent, category: skipped ? null : "resized", verdicts: skipped ? null : verdicts } });
+      });
+
+      await page.goto(`${SMALL}/#/duplicates`);
+      await chooseLayout(page, "Grid");
+      const cards = page.locator("[data-card]");
+      await expect(cards).toHaveCount(pairs.length);
+      await expect(cards.first().getByRole("button", { name: /^Same/ })).toHaveAttribute("aria-disabled", "false");
+      await settle(page, problems);
+      await take("61-duplicates-grid");
+      await expect(cards.first()).toBeFocused();
+      await page.keyboard.press("s");
+      await expect(cards.nth(1)).toBeFocused();
+      await expect(cards.nth(1).getByRole("button", { name: /^Same/ })).toHaveAttribute("aria-disabled", "false");
+      await page.keyboard.press("d");
+      await expect(page.getByTestId("unsaved")).toBeVisible();
+      await expect(cards.first().getByTestId("card-answer")).toBeVisible();
+      await settle(page, problems);
+      await take("62-duplicates-grid-answered");
+      await expect(cards.first()).not.toContainText(/signature|alignment/);
+      for (const card of (await cards.all()).slice(1)) await card.getByRole("button", { name: /^Skip/ }).click();
+      await expect(cards.first().getByTestId("card-answer")).toContainText("alignment");
+      await cards.first().scrollIntoViewIfNeeded();
+      await settle(page, problems);
+      await take("67-duplicates-grid-shown");
+      await page.getByRole("radio", { name: "Small cards" }).click();
+      await settle(page, problems);
+      await take("63-duplicates-grid-small");
+      await page.getByRole("radio", { name: "Large cards" }).click();
+      await settle(page, problems);
+      await take("64-duplicates-grid-large");
+      await page.keyboard.press("?");
+      await page.getByRole("dialog", { name: "Keyboard shortcuts" }).waitFor();
+      await take("65-duplicates-grid-help");
+      await page.keyboard.press("Escape");
+      await chooseLayout(page, "One at a time");
+      await expect(page.getByTestId("pair")).toBeVisible();
+      await settle(page, problems);
+      await take("66-duplicates-grid-to-single");
+      expect(problems, "image problems during the run").toEqual([]);
+    });
+  }
+}
+
 for (const size of sizes) {
   for (const theme of themes) {
     test(`pipeline screenshots ${size.name} ${theme}`, async ({ page }) => {
