@@ -24,7 +24,7 @@ function serve(pairs: number, patch: Partial<DuplicatesDocument> = {}): Server {
   const queue = Array.from({ length: pairs }, (_, index) => pair(index + 1));
   const server: Server = {
     queue,
-    doc: { run: "r1", state: "finished", done: pairs, total: pairs, queued: pairs, skipped: {}, error: null, same: 0, different: 0, skip: 0, revised: 0, exportable: 0, waiting: pairs, ...patch },
+    doc: { run: "r1", state: "finished", done: pairs, total: pairs, queued: pairs, skipped: {}, error: null, started_at: null, ended_at: null, limit: 300, same: 0, different: 0, skip: 0, revised: 0, exportable: 0, waiting: pairs, ...patch },
     posts: [],
     refusal: null,
     unknown: new Set(),
@@ -600,15 +600,16 @@ describe("Duplicates page", () => {
     const server = serve(0, { state: "running" });
     server.refusal = "the server is busy";
     render(<DuplicatesPage externalUrl={null} />);
-    const stop = () => screen.getByRole("button", { name: "Stop" }) as HTMLButtonElement;
-    await waitFor(() => expect(stop().disabled).toBe(false));
+    const stop = () => screen.getByRole("button", { name: "Stop search" });
+    const off = () => stop().getAttribute("aria-disabled") === "true";
+    await waitFor(() => expect(off()).toBe(false));
     fireEvent.click(stop());
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Stopping the search failed: the server is busy"));
-    expect(stop().disabled).toBe(false);
+    expect(off()).toBe(false);
     server.refusal = null;
     fireEvent.click(stop());
     await waitFor(() => expect(screen.getByTestId("duplicates-state").textContent).toBe("Stopping"));
-    expect(stop().disabled).toBe(true);
+    expect(off()).toBe(true);
   });
 
   it.each([
@@ -638,7 +639,7 @@ describe("Duplicates page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Find pairs" }));
     await waitFor(() => expect(screen.getByTestId("duplicates-empty").textContent).toContain("The first one appears here as soon as it is queued."));
     expect(server.posts.map((post) => post.path)).toEqual(["/api/duplicates/find"]);
-    expect((screen.getByRole("button", { name: "Stop" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByRole("button", { name: "Stop search" })).toBeTruthy();
   });
 
   it("shows why a search failed, and the pairs it could not compare", async () => {

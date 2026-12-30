@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, messageOf } from "./api";
 import { usePollLoop } from "./hooks";
+import { sampled, secondsLeft, type Reading, type Samples } from "./timeLeft";
 
 export const SCAN_POLL_MS = 2000;
 export const SCAN_IDLE_POLL_MS = 60_000;
@@ -13,10 +14,14 @@ export interface ScanPollOptions<T> {
   isRunning: (data: T) => boolean;
   ended: (previous: T, next: T) => boolean;
   onChanged: (kind: ScanRefresh) => void;
+  observed?: (data: T) => void;
+  // Shows the reason of a start or a stop refused with 409, which is otherwise left to the next poll.
+  reportRefusals?: boolean;
 }
 
 export interface ScanPoll<T> {
   data: T | null;
+  readAt: number;
   error: string | null;
   actionError: string | null;
   acting: boolean;
@@ -29,9 +34,11 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
   const [actionError, setActionError] = useState<string | null>(null);
   const [pending, setPending] = useState(0);
   const [round, setRound] = useState(0);
+  const [readAt, setReadAt] = useState(0);
   const previous = useRef<T | null>(null);
   const runningSeen = useRef(false);
-  const errorStarts = useRef(false);
+  // The running state that ends an action's message, null until the first read after a refusal says it.
+  const errorEnds = useRef<boolean | null>(false);
   const startTaken = useRef(false);
   const latest = useRef(options);
   useEffect(() => {
@@ -39,15 +46,18 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
   });
 
   const observe = useCallback((next: T) => {
-    const { isRunning, ended, onChanged } = latest.current;
+    const { isRunning, ended, onChanged, observed } = latest.current;
     const running = isRunning(next);
     const over = previous.current === null ? startTaken.current && !running : ended(previous.current, next);
     if (over) onChanged("ended");
     else if (running) onChanged("running");
-    if (running === errorStarts.current) setActionError(null);
+    if (errorEnds.current === null) errorEnds.current = !running;
+    else if (running === errorEnds.current) setActionError(null);
     previous.current = next;
     runningSeen.current = running;
     setData(next);
+    setReadAt(Date.now());
+    observed?.(next);
   }, []);
 
   const delay = useCallback(() => (runningSeen.current ? SCAN_POLL_MS : SCAN_IDLE_POLL_MS), []);
@@ -80,6 +90,10 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
           const refused = failure instanceof ApiError && failure.status !== 409;
           if (starts && !refused) startTaken.current = true;
           if (failure instanceof ApiError && failure.status === 409) {
+            if (latest.current.reportRefusals === true) {
+              errorEnds.current = null;
+              setActionError(`${label} failed: ${messageOf(failure)}`);
+            }
             if (!starts) return failure;
             runningSeen.current = true;
             if (conflict !== undefined) {
@@ -87,7 +101,7 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
             }
             return null;
           }
-          errorStarts.current = starts;
+          errorEnds.current = starts;
           setActionError(`${label} failed: ${messageOf(failure)}`);
           return failure;
         },
@@ -98,7 +112,7 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
 
   const refresh = useCallback(() => setRound((previous) => previous + 1), []);
 
-  return { data, error, actionError, acting: pending > 0, act, refresh };
+  return { data, readAt, error, actionError, acting: pending > 0, act, refresh };
 }
 
 export interface ScanRunOptions<T> {
@@ -106,6 +120,8 @@ export interface ScanRunOptions<T> {
   stop: () => Promise<T>;
   stopLabel: string;
   onChanged?: (kind: ScanRefresh) => void;
+  reading?: (data: T) => Reading;
+  reportRefusals?: boolean;
 }
 
 export interface ScanRun<T> extends Omit<ScanPoll<T>, "act" | "acting"> {
@@ -114,15 +130,24 @@ export interface ScanRun<T> extends Omit<ScanPoll<T>, "act" | "acting"> {
   stopping: boolean;
   start: (call: () => Promise<T>, label: string) => void;
   stop: () => void;
+  secondsLeft: number | null;
 }
 
 const ignoreChange = () => undefined;
 
-export function useScanRun<T extends { state: string; run: string | null }>({ read, stop: request, stopLabel, onChanged = ignoreChange }: ScanRunOptions<T>): ScanRun<T> {
+export function useScanRun<T extends { state: string; run: string | null }>({ read, stop: request, stopLabel, onChanged = ignoreChange, reading, reportRefusals }: ScanRunOptions<T>): ScanRun<T> {
   const [stopSent, setStopSent] = useState(false);
   const [stoppedRun, setStoppedRun] = useState<string | null>(null);
+  const [samples, setSamples] = useState<Samples | null>(null);
+  const observed = (next: T) => {
+    const now = performance.now();
+    const read = next.state === "running" && reading !== undefined ? reading(next) : null;
+    setSamples((held) => sampled(held, read, now));
+  };
   const { act, acting, ...poll } = useScanPoll<T>({
     read,
+    observed,
+    reportRefusals,
     isRunning: (next) => next.state === "running",
     ended: (before, next) => next.state !== "running" && (before.state === "running" || next.run !== before.run),
     onChanged,
@@ -142,5 +167,5 @@ export function useScanRun<T extends { state: string; run: string | null }>({ re
     void act(call, stopLabel, false);
   };
   const stopping = running && ((acting && stopSent) || (stoppedRun !== null && poll.data?.run === stoppedRun));
-  return { ...poll, running, starting: acting && !stopSent, stopping, start, stop };
+  return { ...poll, running, starting: acting && !stopSent, stopping, start, stop, secondsLeft: secondsLeft(samples) };
 }

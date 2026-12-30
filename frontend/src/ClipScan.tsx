@@ -1,18 +1,23 @@
 import { readClipScan, startClipScan, stopClipScan } from "./api";
 import { queueChange } from "./merge";
 import ScanControls from "./ScanControls";
+import type { Reading } from "./timeLeft";
 import type { ClipScanState } from "./types";
 import { useScanRun, type ScanRefresh } from "./useScanPoll";
 
 export const CLIP_REMEDY = "Immich's remedy is running smart search again on all assets.";
 
 export function clipPhase(doc: ClipScanState): string {
-  return doc.phase === null ? doc.state : `${doc.state}, ${doc.phase}`;
+  return doc.state !== "running" || doc.phase === null ? doc.state : `${doc.state}, ${doc.phase}`;
 }
 
 export function clipCounts(doc: ClipScanState): string {
   const unscored = doc.unscored > 0 ? `, ${doc.unscored} unscored` : "";
   return `${queueChange(doc)}${unscored}`;
+}
+
+export function clipReading(doc: ClipScanState): Reading {
+  return { key: `${doc.run}|${doc.phase}`, done: doc.done, total: doc.total, cap: null };
 }
 
 export function belowFloorShare(doc: ClipScanState): number {
@@ -29,6 +34,8 @@ export default function ClipScan({ onChanged }: Props) {
     stop: stopClipScan,
     stopLabel: "Stopping the CLIP scan",
     onChanged,
+    reading: clipReading,
+    reportRefusals: true,
   });
   const { data: doc, start } = scan;
 
@@ -47,6 +54,8 @@ export default function ClipScan({ onChanged }: Props) {
       onStart={() => start(startClipScan, "Starting the CLIP scan")}
       phase={clipPhase}
       counts={clipCounts}
+      startedBy={(shown) => (shown.started_by === "schedule" ? "Started automatically" : null)}
+      moreSteps={(shown) => shown.phase !== "confirming"}
     >
       {doc?.classifier != null && (
         <span className="text-sm text-muted" data-testid="clip-classifier">

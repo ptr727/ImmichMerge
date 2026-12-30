@@ -31,7 +31,9 @@ import {
   passedCount,
   refilled,
   revisited,
+  searchCompared,
   searchPhase,
+  searchReading,
   skippedNote,
   stepBack,
   stepForward,
@@ -47,6 +49,7 @@ import { buttonClass } from "./Modal";
 import PhotoAnalysis from "./PhotoAnalysis";
 import ShortcutHelp from "./ShortcutHelp";
 import type { DuplicateChoice, DuplicateResult, DuplicatesDocument } from "./types";
+import ScanControls from "./ScanControls";
 import { useScanRun } from "./useScanPoll";
 import { FIT, panBy, placement, zoomAt, type Point, type View } from "./zoom";
 import ZoomPicture from "./ZoomPicture";
@@ -276,11 +279,14 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
   const { memory, change, saves, setSaves, busyRef } = session ?? own;
   const { saving, finished, failure } = saves;
   const [help, setHelp] = useState(false);
-  const { data: doc, error: pollError, actionError, running, starting, stopping, start, stop, refresh } = useScanRun<DuplicatesDocument>({
+  const scan = useScanRun<DuplicatesDocument>({
     read: readDuplicates,
     stop: stopDuplicates,
     stopLabel: "Stopping the search",
+    reading: searchReading,
+    reportRefusals: true,
   });
+  const { data: doc, running, starting, start, refresh } = scan;
 
   const pair = currentPair(memory);
   const key = pair === null ? "" : pairKey(pair);
@@ -463,82 +469,58 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
       <div className="space-y-1 border-b border-line bg-panel px-3 py-2 text-sm">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <h2 className="sr-only">Duplicates</h2>
-          <button
-            type="button"
-            className={buttonClass}
-            disabled={running || starting}
-            title={
-              starting
-                ? "The search is being started"
-                : running
-                  ? "A search is already running"
-                  : "Propose pairs of photos that may be copies. It reads Immich and changes nothing in it."
-            }
-            onClick={find}
-          >
-            Find pairs
-          </button>
-          <button
-            type="button"
-            className={buttonClass}
-            disabled={!running || stopping}
-            title={stopping ? "The stop was requested and the search is finishing its current step" : running ? "Stop the running search. The pairs it found stay." : "No search is running"}
-            onClick={stop}
-          >
-            Stop
-          </button>
-          <span role="status" className="text-muted" data-testid="duplicates-state">
-            {starting ? "Starting" : stopping ? "Stopping" : doc === null ? "" : searchPhase(doc)}
-          </span>
-          {running && doc !== null && doc.total > 0 && <progress aria-label="Pairs compared" value={doc.done} max={doc.total} className="w-40" />}
-          {doc !== null && (
-            <dl className="ml-auto flex flex-wrap gap-x-3 tabular-nums" data-testid="duplicates-counts">
-              {(
-                [
-                  ["Waiting", doc.waiting],
-                  ["Same", doc.same],
-                  ["Different", doc.different],
-                  ["Skipped", doc.skip],
-                  ["Revised", doc.revised],
-                ] as const
-              ).map(([name, count]) => (
-                <div key={name} className="flex gap-1">
-                  <dt className="text-muted">{name}</dt>
-                  <dd data-testid={`count-${name.toLowerCase()}`}>{count}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
-          {blocked === null ? (
-            <a href={DUPLICATES_EXPORT_URL} download className={buttonClass} title="Download the answered pairs as JSON Lines. Skipped and changed answers are left out.">
-              Export
-            </a>
-          ) : (
-            <button type="button" className={buttonClass} disabled title={blocked}>
-              Export
+          <ScanControls
+            id="duplicates"
+            label="Duplicate search"
+            name="search"
+            startLabel="Find pairs"
+            titles={{ start: "Propose pairs of photos that may be copies. It reads Immich and changes nothing in it.", stop: "Stop the running search. The pairs it found stay." }}
+            scan={scan}
+            onStart={find}
+            phase={searchPhase}
+            done={searchCompared}
+            counts={(shown) => `${shown.queued} queued`}
+            countsId="duplicates-queued"
+            progressLabel="Pairs compared"
+            className="min-w-0"
+          />
+          <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-2">
+            {doc !== null && (
+              <dl className="flex flex-wrap gap-x-3 tabular-nums" data-testid="duplicates-counts">
+                {(
+                  [
+                    ["Waiting", doc.waiting],
+                    ["Same", doc.same],
+                    ["Different", doc.different],
+                    ["Skipped", doc.skip],
+                    ["Revised", doc.revised],
+                  ] as const
+                ).map(([name, count]) => (
+                  <div key={name} className="flex gap-1">
+                    <dt className="text-muted">{name}</dt>
+                    <dd data-testid={`count-${name.toLowerCase()}`}>{count}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            {blocked === null ? (
+              <a href={DUPLICATES_EXPORT_URL} download className={buttonClass} title="Download the answered pairs as JSON Lines. Skipped and changed answers are left out.">
+                Export
+              </a>
+            ) : (
+              <button type="button" className={buttonClass} disabled title={blocked}>
+                Export
+              </button>
+            )}
+            <button type="button" className={buttonClass} title="Show the keyboard shortcuts (?)" onClick={() => setHelp(true)}>
+              Keys
             </button>
-          )}
-          <button type="button" className={buttonClass} title="Show the keyboard shortcuts (?)" onClick={() => setHelp(true)}>
-            Keys
-          </button>
+          </div>
         </div>
         {skipped !== "" && (
           <p className="text-muted" data-testid="duplicates-skipped">
             {skipped}
           </p>
-        )}
-        {doc?.error != null && (
-          <p role="alert" className="text-bad-fg" data-testid="duplicates-error">
-            {doc.error}
-          </p>
-        )}
-        {[actionError, pollError].map(
-          (message) =>
-            message !== null && (
-              <p key={message} role="alert" className="text-bad-fg">
-                {message}
-              </p>
-            ),
         )}
         {queueRead?.error != null && (
           <div className="flex flex-wrap items-center gap-3">

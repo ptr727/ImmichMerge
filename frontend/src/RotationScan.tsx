@@ -1,6 +1,7 @@
 import { readRotationScan, startRotationScan, stopRotationScan } from "./api";
 import { queueChange } from "./merge";
 import ScanControls from "./ScanControls";
+import type { Reading } from "./timeLeft";
 import type { RotationScanState } from "./types";
 import { useScanRun, type ScanRefresh } from "./useScanPoll";
 
@@ -16,6 +17,13 @@ export function rotationCounts(doc: RotationScanState): string {
   return `${queueChange(doc)}${unscored}`;
 }
 
+// The scan also ends at its limit of waiting proposals, which only the library's photos count toward.
+export function rotationReading(doc: RotationScanState): Reading {
+  const limited = doc.phase === "library" && doc.waiting !== null;
+  const cap = limited ? { room: Math.max(0, doc.limit - (doc.waiting ?? 0)), made: doc.added + doc.updated } : null;
+  return { key: `${doc.run}|${doc.phase}`, done: doc.done, total: doc.total, cap };
+}
+
 interface Props {
   onChanged: (kind: ScanRefresh) => void;
 }
@@ -26,6 +34,8 @@ export default function RotationScan({ onChanged }: Props) {
     stop: stopRotationScan,
     stopLabel: "Stopping the rotation scan",
     onChanged,
+    reading: rotationReading,
+    reportRefusals: true,
   });
   const { data: doc, start } = scan;
   const unavailable = doc?.unavailable ?? null;

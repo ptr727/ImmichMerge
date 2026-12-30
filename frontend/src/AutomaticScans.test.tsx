@@ -113,6 +113,10 @@ describe("AutomaticScans", () => {
       kept: 0,
       unscored: 0,
       error: null,
+      note: null,
+      started_at: null,
+      ended_at: null,
+      started_by: null,
       classifier: null,
       model_check: null,
     };
@@ -156,7 +160,7 @@ describe("AutomaticScans", () => {
     render(<AutomaticScans onChanged={onChanged} />);
     await waitFor(() => expect(screen.getByRole("button", { name: "Scan now" })).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: "Scan now" }));
-    await waitFor(() => expect((screen.getByRole("button", { name: "Scan now" }) as HTMLButtonElement).disabled).toBe(true));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Scan now" }).getAttribute("aria-disabled")).toBe("true"));
     expect(server.posts).toEqual(["/api/orientation/schedule/run"]);
     expect(screen.getByRole("status").textContent).toBe("A scan is running");
     const before = server.gets();
@@ -167,7 +171,7 @@ describe("AutomaticScans", () => {
     await waitFor(() => expect(screen.getByTestId("schedule-last")).toBeTruthy());
     expect(server.gets()).toBeGreaterThan(before);
     expect(onChanged.mock.calls.filter(([kind]) => kind === "ended")).toHaveLength(1);
-    expect((screen.getByRole("button", { name: "Scan now" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByRole("button", { name: "Scan now" }).getAttribute("aria-disabled")).toBe("false");
   });
 
   it("sends one POST for a double click on Scan now", async () => {
@@ -202,7 +206,7 @@ describe("AutomaticScans", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("shows a scan already running as running and polls, not as an error", async () => {
+  it("shows a scan already running as running and polls, and says why Scan now was refused", async () => {
     const server = serve(schedule());
     server.refuse("A scheduled scan is already running");
     const onChanged = vi.fn();
@@ -211,7 +215,7 @@ describe("AutomaticScans", () => {
     server.set(schedule({ running: true }));
     fireEvent.click(screen.getByRole("button", { name: "Scan now" }));
     await waitFor(() => expect(screen.getByRole("status").textContent).toBe("A scan is running"));
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toBe("Scan now failed: A scheduled scan is already running");
     server.set(schedule({ running: false, last: TICK }));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(SCHEDULE_POLL_MS + 10);
@@ -255,7 +259,7 @@ describe("AutomaticScans", () => {
     server.failGets(true);
     render(<AutomaticScans onChanged={vi.fn()} />);
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("The server answered HTTP 500"));
-    expect((screen.getByRole("button", { name: "Scan now" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByRole("button", { name: "Scan now" }).getAttribute("aria-disabled")).toBe("false");
     server.failGets(false);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(SCHEDULE_IDLE_POLL_MS + 10);

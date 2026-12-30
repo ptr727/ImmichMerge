@@ -1,3 +1,4 @@
+import type { Reading } from "./timeLeft";
 import type { DuplicatePair, DuplicateResult, DuplicatesDocument } from "./types";
 import { FIT, clampView, type View } from "./zoom";
 
@@ -105,13 +106,19 @@ export const panStep = (view: View, across: number, down: number): View =>
 
 export function searchPhase(doc: DuplicatesDocument): string {
   if (doc.state === "idle") return "";
-  const queued = `${doc.queued} queued`;
+  if (doc.state === "running") return doc.total > 0 ? "Comparing pairs" : "Choosing pairs";
+  return doc.state.charAt(0).toUpperCase() + doc.state.slice(1);
+}
+
+export function searchCompared(doc: DuplicatesDocument): string {
+  if (doc.total === 0) return "";
   const done = doc.done - Object.values(doc.skipped).reduce((sum, count) => sum + count, 0);
-  const compared = doc.total > 0 ? `${done} of ${doc.total} pairs compared, ${queued}` : "";
-  if (doc.state === "running") return compared === "" ? "Choosing pairs" : compared;
-  if (doc.state === "finished") return doc.total > 0 ? `Finished, ${done} pairs compared, ${queued}` : "Finished";
-  const ended = doc.state === "stopped" ? "Stopped" : "Failed";
-  return compared === "" ? ended : `${ended}, ${compared}`;
+  return doc.state === "finished" ? `${done} pairs compared` : `${done} of ${doc.total} pairs compared`;
+}
+
+// The search also ends once it has queued its limit of pairs.
+export function searchReading(doc: DuplicatesDocument): Reading {
+  return { key: `${doc.run}`, done: doc.done, total: doc.total, cap: { room: Math.max(0, doc.limit - doc.queued), made: doc.queued } };
 }
 
 export function skippedNote(skipped: Record<string, number>): string {

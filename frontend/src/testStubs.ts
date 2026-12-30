@@ -71,6 +71,8 @@ export const ANALYSIS_IDLE: PhotoAnalysisState = {
   skipped: 0,
   waiting_for: [],
   error: null,
+  started_at: null,
+  ended_at: null,
 };
 
 export const ROTATION_IDLE: RotationScanState = {
@@ -84,6 +86,9 @@ export const ROTATION_IDLE: RotationScanState = {
   kept: 0,
   unscored: 0,
   error: null,
+  note: null,
+  started_at: null,
+  ended_at: null,
   waiting: 0,
   limit: 300,
   unavailable: null,

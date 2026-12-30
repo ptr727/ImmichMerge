@@ -408,6 +408,10 @@ The Smart search action on the tab searches the whole library, so use it to find
 The Orientation tab shows the interval, the next run, and what the last scan did.
 Scan now runs one at once, also while the schedule is off.
 
+Each scan's row shows a spinner while it runs, with a progress bar where the total is known.
+It estimates the time left once the run has moved for long enough.
+Afterwards it says how the run ended and how long ago, until the tool restarts.
+
 ### What Each Source Finds
 
 - **Duplicates with swapped dimensions.**
@@ -432,8 +436,9 @@ Scan now runs one at once, also while the schedule is off.
   A photo with no clear up gets a low confidence or none.
   A mis-rotated photo whose stored embedding already looks upright is never checked further.
   It needs the admin key, the `smart_search` grant, and the tool's container on Immich's Docker network.
-  The Start CLIP scan and Stop CLIP scan buttons sit beside the duplicate scan and Smart search actions.
-  While a scan runs, the tab shows its phase, which is checking, training, scoring, or confirming, and how far it has got.
+  The CLIP scan has its own row, with one button that reads Start CLIP scan or Stop CLIP scan.
+  While a scan runs, the row shows its phase, which is checking, training, scoring, or confirming, and how far it has got.
+  It says Started automatically where an automatic scan started it.
   It also shows how many photos the scan added, updated, and kept, and how many it could not score.
   The grid refreshes about every 30 seconds while a scan runs, and once more when it ends.
   The tab shows the held-out accuracy of the classifier the scan used, and keeps showing the latest one after a restart.
@@ -447,7 +452,7 @@ Scan now runs one at once, also while the schedule is off.
 - **Rotation model.**
   On trial as a second detector, to be compared with the CLIP one.
   A ready-made model in the image looks at each photo's unedited thumbnail, without the admin key, smart search, or machine learning.
-  Start rotation scan and Stop rotation scan run it by hand, and no automatic scan runs it.
+  Its row's button, Start rotation scan or Stop rotation scan, runs it by hand, and no automatic scan runs it.
   It looks first at the photos already queued, then at the rest of your photos in a fixed random order.
   A turn it is confident of joins the queue, unless the photo is edited, fixed, or dismissed.
   Where it disagrees with a card's proposed turn, the card marks its turn as "Model says".
@@ -594,7 +599,7 @@ It queues only some of the pairs that every engine plainly agrees on, so more of
 So a search can leave out an edited copy that both its methods take for two different photos.
 It needs the database, with the `smart_search` grant from step 1, and it needs no admin key or machine-learning service.
 The search runs in the background, and each pair can be answered as soon as it is queued.
-A full search can take about half an hour, and Stop keeps what it has found.
+A full search can take about half an hour, and Stop search keeps what it has found.
 
 The page shows the two photos side by side with their sizes.
 It does not show what the tool made of the pair until you have answered, so your answer is your own.
@@ -625,7 +630,7 @@ A changed Same or Different is kept, but the export leaves it out, since you had
 Export downloads the answered pairs as JSON Lines, one line per pair with the two asset ids and the kind.
 Skipped and changed answers are not in it.
 
-The Photo analysis line at the top of the page looks once at every photo's preview and stores small measurements of it.
+The Photo analysis row at the top of the page looks once at every photo's preview and stores small measurements of it.
 Press Start photo analysis to run it in the background.
 It changes nothing in Immich, and a later run does only new or changed photos, and tries again those that failed.
 Nothing uses the measurements yet, and finding duplicates will.

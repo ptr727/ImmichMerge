@@ -19,6 +19,7 @@ function serve(initial: PhotoAnalysisState) {
 }
 
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
+const off = (element: HTMLElement) => element.getAttribute("aria-disabled") === "true";
 const text = (id: string) => screen.getByTestId(`analysis-${id}`).textContent;
 const says = (state: string) => waitFor(() => expect(text("state")).toBe(state));
 const running = (run: string, patch: Partial<PhotoAnalysisState> = {}): PhotoAnalysisState => ({ ...ANALYSIS_IDLE, run, state: "running", done: 3, total: 9, unchanged: 4, skipped: 1, ...patch });
@@ -38,8 +39,8 @@ describe("PhotoAnalysis", () => {
     expect(title).toContain("changes nothing in Immich");
     expect(title).toContain("Nothing uses the result yet");
     expect(screen.queryByTestId("analysis-progress")).toBeNull();
-    expect(button("Start photo analysis").disabled).toBe(false);
-    expect(button("Stop photo analysis").disabled).toBe(true);
+    expect(off(button("Start photo analysis"))).toBe(false);
+    expect(screen.queryByRole("button", { name: "Stop photo analysis" })).toBeNull();
   });
 
   it("starts a run and shows how far it is", async () => {
@@ -52,7 +53,7 @@ describe("PhotoAnalysis", () => {
     expect(text("done")).toBe("3 of 9");
     expect(text("counts")).toBe("4 already analyzed, 1 skipped");
     expect(server.calls).toContain("POST /api/analysis");
-    expect(button("Start photo analysis").disabled).toBe(true);
+    expect(button("Stop photo analysis")).toBeTruthy();
   });
 
   it("names the queues it waits for", async () => {
@@ -61,7 +62,7 @@ describe("PhotoAnalysis", () => {
     await says("Waiting for Immich: Thumbnails, Smart search");
     expect(text("done")).toBe("");
     expect(text("counts")).toBe("");
-    expect(button("Stop photo analysis").disabled).toBe(false);
+    await waitFor(() => expect(off(button("Stop photo analysis"))).toBe(false));
   });
 
   it.each([
@@ -90,13 +91,14 @@ describe("PhotoAnalysis", () => {
     render(<PhotoAnalysis />);
     await says("Running");
     server.document = { ...running("one"), state: "stopped" };
+    await waitFor(() => expect(off(button("Stop photo analysis"))).toBe(false));
     fireEvent.click(button("Stop photo analysis"));
     await says("Stopped");
     expect(server.calls).toContain("POST /api/analysis/stop");
     server.document = running("two", { done: 0 });
     fireEvent.click(button("Start photo analysis"));
     await says("Running");
-    expect(button("Stop photo analysis").disabled).toBe(false);
+    expect(button("Stop photo analysis")).toBeTruthy();
     expect(text("done")).toBe("0 of 9");
   });
 
