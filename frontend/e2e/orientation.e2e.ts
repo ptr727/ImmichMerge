@@ -889,16 +889,19 @@ test.describe("Orientation tab", () => {
     await openOrientation(page, SMALL);
     const size = page.getByRole("radiogroup", { name: "Card size" });
     // The focused card, since the others may leave the window with larger cards.
-    const width = async () => (await suspectCard(page, 6).boundingBox())!.width;
+    const width = async () => (await last.boundingBox())!.width;
+    // The last card of the queue, which larger cards push furthest down.
+    await suspectCards(page).last().focus();
+    const focused = await page.evaluate(() => document.activeElement?.getAttribute("data-asset-id"));
+    const last = page.locator(`[data-asset-id="${focused}"]`);
     const medium = await width();
-    await suspectCard(page, 6).focus();
     await size.getByRole("radio", { name: "Large cards" }).click();
     await expect.poll(width, { message: `medium was ${medium}` }).toBeGreaterThan(medium * 1.3);
-    await expect(suspectCard(page, 6)).toBeInViewport();
+    await expect(last).toBeInViewport();
     await page.reload();
     await suspectCards(page).first().waitFor();
     await expect(size.getByRole("radio", { name: "Large cards" })).toBeChecked();
-    expect(await width()).toBeGreaterThan(medium * 1.3);
+    expect((await suspectCards(page).first().boundingBox())!.width).toBeGreaterThan(medium * 1.3);
   });
 
   test("keeps the photos high on a small desktop: one line for the scans and one row of filters", async ({ page }) => {

@@ -760,8 +760,12 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   const sized = useRef(density);
   useLayoutEffect(() => {
     if (sized.current === density || scrollEl === null) return;
-    sized.current = density;
-    virtualizer.scrollToIndex(Math.max(0, focusRow), { align: "center" });
+    // A frame later, since the grid has its new height only then, and a scroll stops at the old one.
+    const frame = requestAnimationFrame(() => {
+      sized.current = density;
+      virtualizer.scrollToIndex(Math.max(0, focusRow), { align: "center" });
+    });
+    return () => cancelAnimationFrame(frame);
   }, [density, scrollEl, focusRow, virtualizer]);
 
   useEffect(() => {
