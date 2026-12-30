@@ -14,8 +14,12 @@ Find and merge similar people in Immich using face-embedding distance.
   - Undoing a merge leaves a face, name, birth date, or hidden flag that a later merge put on the same person. Before, it reversed those too.
   - Undoing a merge returns what that merge took. A later merge holds a face only until it is undone. A person that a later merge took, or that Immich refused and you then merged by hand, is not created again. A person that Immich emptied but failed to delete gets its faces back.
   - Adds a Duplicates page that records which proposed photo pairs are copies, and exports the answers. It changes nothing in Immich, and needs the `smart_search` grant.
+  - A search on that page favors likely edited copies, and queues up to 300 pairs. The page counts the pairs answered and left, and arrows go to the previous and next pair.
+  - Adds a photo analysis to the Duplicates page that stores small measurements of every photo in the background. Nothing uses them yet, and finding duplicates will.
+  - Adds a rotation scan to the Orientation tab, on trial as a second detector beside CLIP. A model in the image judges each photo without the admin key, smart search, or machine learning. You start it by hand, and it stops at 300 waiting proposals until you start it again. `scripts/rotation_score.py` compares both detectors with your answers.
   - No longer reports a write as refused when Immich answers it with a server error, since the change may still have been applied.
   - Keeps the Orientation tab's accepted turns on the server, so a reload no longer drops them and another browser shows them.
+  - Fixes the Orientation tab's automatic scans. Before, Immich refused their smart search on every run after the first one that finished it, and the CLIP scan that follows did not run.
   - Records each decision about turning a photo, merging people, dismissing a candidate, or a duplicate pair with what was proposed, and `GET /api/decisions` answers the record.
   - Adds `GET /api/export`, one JSON file of your stored answers and decision record with the photos, people, and faces they are about. `POST /api/replay/plan` answers the requests that repeat those answers in another library, and `scripts/replay.py` sends them. `scripts/replay_score.py` grades the tool's own proposals in another library against that export.
   - Adds a **Can't tell** button, key X, to the Orientation tab for a photo with no clear way up.
