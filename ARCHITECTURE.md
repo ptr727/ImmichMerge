@@ -299,6 +299,7 @@ One container, one process.
   A missing asset answers 404, never the page.
   The page keeps the first `tool.version` that its `GET /api/status` poll answers.
   While a later answer names another version, the header offers a reload, and the page never reloads itself.
+  A page left on the sign-in form through an upgrade was told no version, so it shows no notice after sign-in.
 - **State:** a SQLite database and a settings file in `/config`, plus a bounded image cache in `/cache`.
 
 ### Modules

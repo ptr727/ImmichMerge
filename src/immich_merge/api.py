@@ -108,9 +108,9 @@ FACE_SIZES = (160, 320)
 # Only raster types a browser displays safely are relayed, so a proxied image can never carry script.
 DISPLAYABLE_TYPES = ("image/jpeg", "image/png", "image/webp", "image/avif", "image/gif")
 FACE_CACHE_CONTROL = "no-cache"
+"""A face crop changes when its asset is edited in Immich, so a browser revalidates it against its ETag."""
 HASHED_CACHE_CONTROL = "public, max-age=31536000, immutable"
 HASHED_NAME = re.compile(r"-[A-Za-z0-9_-]{8}(\.[A-Za-z0-9]+)+$")
-"""A face crop changes when its asset is edited in Immich, so a browser revalidates it against its ETag."""
 
 
 DatabaseCheck = Callable[[str | None], DatabaseStatus]
@@ -1164,8 +1164,10 @@ def create_app(deps: Dependencies) -> FastAPI:
     if static_dir.is_dir():
         root = static_dir.resolve()
 
-        @app.get("/{path:path}", include_in_schema=False)
-        def spa(path: str) -> Response:
+        @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
+        def spa(request: Request, path: str) -> Response:
+            if request.method == "HEAD" and path.startswith(("api/", "img/", "healthz")):
+                raise HTTPException(status_code=405, detail="Method Not Allowed", headers={"Allow": "GET"})
             candidate = (static_dir / path).resolve()
             if path and candidate.is_file() and candidate.is_relative_to(root):
                 hashed = candidate.is_relative_to(root / "assets") and HASHED_NAME.search(candidate.name)

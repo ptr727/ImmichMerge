@@ -223,6 +223,43 @@ def test_a_missing_asset_is_not_answered_with_the_page(tmp_path: Path, path: str
     assert "immutable" not in response.headers.get("cache-control", "")
 
 
+@pytest.mark.parametrize(
+    ("path", "status", "cache_control"),
+    [
+        ("/", 200, "no-cache"),
+        ("/assets/index-d7tCEUNX.js", 200, "public, max-age=31536000, immutable"),
+        ("/assets/index-00000000.js", 404, None),
+    ],
+)
+def test_head_answers_as_get_without_the_body(
+    tmp_path: Path, path: str, status: int, cache_control: str | None
+) -> None:
+    static = tmp_path / "static"
+    (static / "assets").mkdir(parents=True)
+    (static / "index.html").write_text("<html>index</html>", encoding="utf-8")
+    (static / "assets" / "index-d7tCEUNX.js").write_text("script", encoding="utf-8")
+    client = make_client(tmp_path, [])
+    got, head = client.get(path), client.head(path)
+    for response in (got, head):
+        assert (response.status_code, response.headers.get("cache-control")) == (status, cache_control)
+    assert head.headers["content-length"] == got.headers["content-length"]
+    assert head.content == b""
+
+
+@pytest.mark.parametrize(
+    ("path", "get_status"),
+    [("/api/nothing", 200), ("/img/nothing", 200), ("/api/status", 200), ("/healthz", 200)],
+)
+def test_head_outside_the_page_is_refused(tmp_path: Path, path: str, get_status: int) -> None:
+    static = tmp_path / "static"
+    static.mkdir()
+    (static / "index.html").write_text("<html>index</html>", encoding="utf-8")
+    client = make_client(tmp_path, [])
+    assert client.get(path).status_code == get_status
+    head = client.head(path)
+    assert (head.status_code, head.headers["allow"]) == (405, "GET")
+
+
 @pytest.mark.parametrize("path", ["/healthz", "/api/status"])
 def test_no_static_dir_still_serves_api(tmp_path: Path, path: str) -> None:
     assert make_client(tmp_path, []).get(path).status_code == 200
