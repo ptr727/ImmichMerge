@@ -4425,7 +4425,7 @@ A live apply drops the cards it spent from it.
 The bar counts selected cards the filter hides apart from the shown ones, once the filtered listing is fully read.
 
 **Bulk accept** accepts the CLIP scan's proposed turns at or above a confidence the user sets, since a detector can propose thousands.
-Its control reads "Accept all proposed turns at or above...", sits beside that question.
+Its control reads "Accept all proposed turns at or above...", sits in the review area.
 Its confirm button names the typed threshold, for example "Accept all proposed turns at or above 85%".
 
 - **The CLIP source only.**
