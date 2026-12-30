@@ -1,7 +1,6 @@
 import { plural } from "./merge";
 
 export interface Reading {
-  // A new key or total starts the samples over, as another run or another phase does.
   key: string;
   done: number;
   total: number;
@@ -11,8 +10,9 @@ export interface Reading {
 
 interface Sample {
   at: number;
+  clock: number;
   done: number;
-  made: number;
+  made: number | null;
 }
 
 export interface Samples {
@@ -26,18 +26,20 @@ export const WINDOW_MS = 90_000;
 export const MIN_SPAN_MS = 20_000;
 export const MIN_ADVANCES = 3;
 export const STALL_MS = 30_000;
-// Polls this far apart say nothing about the rate between them, as after a computer slept.
 export const GAP_MS = 30_000;
+export const DRIFT_MS = 5000;
 export const CAP_MINIMUM = 5;
 
-export function sampled(held: Samples | null, reading: Reading | null, at: number): Samples | null {
+// `at` is a monotonic time and `clock` the wall clock, which alone advances while a computer sleeps.
+export function sampled(held: Samples | null, reading: Reading | null, at: number, clock: number): Samples | null {
   if (reading === null) return null;
   const { key, total, done, cap } = reading;
-  const sample = { at, done, made: cap?.made ?? 0 };
+  const sample = { at, clock, done, made: cap?.made ?? null };
   const last = held?.samples[held.samples.length - 1];
-  const goesOn = held !== null && last !== undefined && held.key === key && held.total === total && done >= last.done && at >= last.at && at - last.at <= GAP_MS;
+  const goesOn =
+    held !== null && last !== undefined && held.key === key && held.total === total && done >= last.done && at >= last.at && at - last.at <= GAP_MS && clock - last.clock <= GAP_MS && Math.abs(clock - last.clock - (at - last.at)) <= DRIFT_MS;
   const samples = goesOn ? [...held.samples.filter((each) => at - each.at <= WINDOW_MS), sample] : [sample];
-  return { key, total, room: cap?.room ?? null, samples };
+  return { key, total, room: cap?.room ?? (goesOn ? held.room : null), samples };
 }
 
 export function secondsLeft(held: Samples | null): number | null {
@@ -49,9 +51,16 @@ export function secondsLeft(held: Samples | null): number | null {
   const advances = samples.filter((each, index) => index > 0 && each.done > samples[index - 1].done);
   if (span < MIN_SPAN_MS || advances.length < MIN_ADVANCES || last.at - advances[advances.length - 1].at > STALL_MS) return null;
   const atEnd = (Math.max(0, held.total - last.done) * span) / (last.done - first.done);
+  return Math.min(atEnd, millisecondsToCap(held)) / 1000;
+}
+
+function millisecondsToCap({ room, samples }: Samples): number {
+  const counted = samples.flatMap(({ at, made }) => (made === null ? [] : [{ at, made }]));
+  if (room === null || counted.length === 0) return Infinity;
+  const first = counted[0];
+  const last = counted[counted.length - 1];
   const made = last.made - first.made;
-  const atCap = held.room !== null && made >= CAP_MINIMUM ? (held.room * span) / made : Infinity;
-  return Math.min(atEnd, atCap) / 1000;
+  return made >= CAP_MINIMUM ? (room * (last.at - first.at)) / made : Infinity;
 }
 
 export function aboutLeft(seconds: number): string {

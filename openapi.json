@@ -5499,6 +5499,25 @@
                 "title": "StatusChanged",
                 "type": "object"
             },
+            "StopBody": {
+                "additionalProperties": false,
+                "description": "The run to stop, as a read of it named it, or nothing to stop whichever runs.",
+                "properties": {
+                    "run": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Run"
+                    }
+                },
+                "title": "StopBody",
+                "type": "object"
+            },
             "StoreAnswer": {
                 "description": "The face store's state and counts.",
                 "properties": {
@@ -8116,7 +8135,7 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "$ref": "#/components/schemas/EmptyBody"
+                                "$ref": "#/components/schemas/StopBody"
                             }
                         }
                     },
@@ -8672,7 +8691,7 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "$ref": "#/components/schemas/EmptyBody"
+                                "$ref": "#/components/schemas/StopBody"
                             }
                         }
                     },

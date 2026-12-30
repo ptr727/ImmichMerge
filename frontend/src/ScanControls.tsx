@@ -4,7 +4,7 @@ import { buttonClass } from "./Modal";
 import { aboutLeft, agoText } from "./timeLeft";
 import type { useScanRun } from "./useScanPoll";
 
-// How long a button that changed to Stop takes no press, so a double click never stops what it started.
+// How long a button whose label changed takes no press, so a double click never undoes what it did.
 export const SETTLE_MS = 700;
 
 const waitingClass = "aria-disabled:cursor-not-allowed aria-disabled:opacity-60 aria-disabled:hover:bg-raised";
@@ -16,25 +16,23 @@ interface ScanButtonProps {
   title: string;
   // Why a press does nothing now. The button stays focusable, so it keeps the focus while it waits.
   waiting: string | null;
-  // Set while a press stops something.
   stops?: boolean;
-  settling?: string;
   onPress: () => void;
 }
 
-export function ScanButton({ text, other, title, waiting, stops = false, settling = "", onPress }: ScanButtonProps) {
-  const [was, setWas] = useState(false);
+export function ScanButton({ text, other, title, waiting, stops = false, onPress }: ScanButtonProps) {
+  const [was, setWas] = useState(stops);
   const [settles, setSettles] = useState(false);
   if (was !== stops) {
     setWas(stops);
-    setSettles(stops);
+    setSettles(true);
   }
   useEffect(() => {
     if (!settles) return;
     const timer = setTimeout(() => setSettles(false), SETTLE_MS);
     return () => clearTimeout(timer);
-  }, [settles]);
-  const reason = waiting ?? (settles ? settling : null);
+  }, [settles, was]);
+  const reason = waiting ?? (settles ? "This button has only just changed, so it waits a moment" : null);
   return (
     <button
       type="button"
@@ -71,7 +69,6 @@ interface ScanRowProps {
   children?: ReactNode;
 }
 
-// One line for one thing that can run: its name, its button, whether it runs, and what there is to say about it.
 export function ScanRow({ testId, label, labelTitle, button, running, className = "basis-full", children }: ScanRowProps) {
   return (
     <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 ${className}`} data-testid={testId}>
@@ -98,7 +95,6 @@ interface ScanDocument {
   done: number;
   total: number;
   error: string | null;
-  // Why a run that did not fail ended.
   note?: string | null;
   ended_at: string | null;
 }
@@ -121,9 +117,7 @@ interface Props<T extends ScanDocument> {
   phase: (doc: T) => string;
   done?: (doc: T) => string;
   counts: (doc: T) => string;
-  // Who started the run, where a person did not.
   startedBy?: (doc: T) => string | null;
-  // Set where the time left is for the current step alone.
   moreSteps?: (doc: T) => boolean;
   countsId?: string;
   progressLabel?: string;
@@ -155,7 +149,7 @@ export default function ScanControls<T extends ScanDocument>({
   className,
   children,
 }: Props<T>) {
-  const { data: doc, error: pollError, actionError, running, starting, stopping, stop, secondsLeft, readAt } = scan;
+  const { data: doc, error: pollError, actionError, note, running, starting, stopping, stop, secondsLeft, readAt } = scan;
   const shown = !starting && doc !== null && doc.state !== "idle" ? doc : null;
   const by = shown === null ? null : (startedBy?.(shown) ?? null);
   const stopLabel = `Stop ${name}`;
@@ -174,7 +168,6 @@ export default function ScanControls<T extends ScanDocument>({
           title={running ? titles.stop : titles.start}
           waiting={waiting}
           stops={running}
-          settling={`The ${name} has only just started, so Stop waits a moment`}
           onPress={running ? stop : onStart}
         />
       }
@@ -189,7 +182,7 @@ export default function ScanControls<T extends ScanDocument>({
       {shown !== null && (
         <span className="text-sm text-muted" data-testid={`${id}-progress`}>
           <span data-testid={`${id}-done`}>{done(shown)}</span>
-          {running && !stopping && secondsLeft !== null && (
+          {running && !stopping && pollError === null && secondsLeft !== null && (
             <span className="ml-2" data-testid={`${id}-left`}>
               {aboutLeft(secondsLeft)} left{moreSteps?.(shown) === true ? " in this step" : ""}
             </span>
@@ -214,6 +207,11 @@ export default function ScanControls<T extends ScanDocument>({
         <p role="alert" className="text-sm text-bad-fg" data-testid={`${id}-error`}>
           {shown.error}
         </p>
+      )}
+      {note !== null && (
+        <span className="text-sm" data-testid={`${id}-request-note`}>
+          {note}
+        </span>
       )}
       {actionError !== null && (
         <p role="alert" className="text-sm text-bad-fg" data-testid={`${id}-request-error`}>

@@ -126,8 +126,8 @@ class RotationScan(BackgroundScan[_Plan, ProposalProgress]):
             return str(error)
         return None
 
-    def stop(self) -> dict[str, Any]:
-        return self._described(super().stop())
+    def stop(self, run: str | None = None) -> dict[str, Any]:
+        return self._described(super().stop(run))
 
     def _configured(self) -> bool:
         return self._queue is not None

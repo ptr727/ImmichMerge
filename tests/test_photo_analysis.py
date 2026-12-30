@@ -448,7 +448,9 @@ def test_the_routes_start_read_and_stop_a_run_while_the_store_is_not_loaded(tmp_
         assert (started.status_code, started.json()["state"]) == (202, "running")
         assert client.post("/api/analysis", json={}).status_code == 409
         wait_for(lambda: client.get("/api/analysis").json()["waiting_for"] != [], what="the wait")
-        assert client.post("/api/analysis/stop", json={}).status_code == 200
+        other = client.post("/api/analysis/stop", json={"run": "0" * 32})
+        assert (other.status_code, other.json()["detail"]) == (409, "Another photo analysis is running")
+        assert client.post("/api/analysis/stop", json={"run": started.json()["run"]}).status_code == 200
         wait_for(lambda: client.get("/api/analysis").json()["state"] == "stopped", what="the stop")
         stub.queues = []
         assert client.post("/api/analysis", json={}).status_code == 202

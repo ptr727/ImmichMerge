@@ -26,7 +26,6 @@ from numpy.typing import NDArray
 from PIL import Image
 
 from immich_merge import state
-from immich_merge.background_scan import timestamp
 from immich_merge.clip_detector import normalize_rows
 from immich_merge.clip_scan import (
     FAILED,
@@ -410,7 +409,7 @@ class Duplicates:
             with self._guard:
                 if self._closed:
                     raise SuspectError(503, "The app is shutting down, so no duplicate search starts")
-                self._progress = _Progress(run=uuid.uuid4().hex, state=RUNNING, started_at=timestamp())
+                self._progress = _Progress(run=uuid.uuid4().hex, state=RUNNING, started_at=state.now())
                 if self._environment is None:
                     self._progress.state = FAILED
                     self._progress.error = self._unconfigured
@@ -430,11 +429,16 @@ class Duplicates:
                 self._lock.release()
         return self.document()
 
-    def stop(self) -> dict[str, Any]:
-        """Ask the search to stop after its current request. It raises `SuspectError` with 409 where none runs."""
+    def stop(self, run: str | None = None) -> dict[str, Any]:
+        """Ask the search to stop after its current request. It raises `SuspectError` with 409 where none runs.
+
+        A `run` that is given names the search to stop, and another one that runs meanwhile is refused with 409 too.
+        """
         with self._guard:
             if self._progress.state != RUNNING:
                 raise SuspectError(409, "No duplicate search is running")
+            if run is not None and run != self._progress.run:
+                raise SuspectError(409, "Another duplicate search is running")
             self._stop.set()
         return self.document()
 
@@ -524,7 +528,7 @@ class Duplicates:
             with self._guard:
                 self._progress.state = outcome
                 self._progress.error = message
-                self._progress.ended_at = timestamp()
+                self._progress.ended_at = state.now()
             self._lock.release()
 
     def _search(self, environment: DuplicateEnvironment, user: UserState, checkpoint: Checkpoint) -> None:

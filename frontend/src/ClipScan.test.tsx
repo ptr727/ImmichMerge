@@ -1,8 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ClipScan, { CLIP_REMEDY } from "./ClipScan";
+import { SETTLE_MS } from "./ScanControls";
 import type { ClipScanState } from "./types";
-import { SCAN_IDLE_POLL_MS as CLIP_IDLE_POLL_MS, SCAN_POLL_MS as CLIP_POLL_MS } from "./useScanPoll";
+import { ACTION_TIMEOUT_MS, SCAN_IDLE_POLL_MS as CLIP_IDLE_POLL_MS, SCAN_POLL_MS as CLIP_POLL_MS } from "./useScanPoll";
 
 function document(patch: Partial<ClipScanState> = {}): ClipScanState {
   return {
@@ -143,7 +144,7 @@ describe("ClipScan", () => {
     fireEvent.click(button("Start CLIP scan"));
     await waitFor(() => expect(screen.getByTestId("clip-state").textContent).toContain("running"));
     expect(button("Stop CLIP scan")).toBeTruthy();
-    expect(screen.getByTestId("clip-request-error").textContent).toBe("Starting the CLIP scan failed: A CLIP scan is already running");
+    expect(screen.queryByRole("alert")).toBeNull();
     server.set(document({ state: "running", phase: "scoring", done: 3, total: 9, model_check: PASSED }));
     await act(() => vi.advanceTimersByTimeAsync(CLIP_POLL_MS + 10));
     expect(screen.getByTestId("clip-progress").textContent).toContain("3 of 9");
@@ -167,12 +168,13 @@ describe("ClipScan", () => {
     await waitFor(() => expect(off(button("Stop CLIP scan"))).toBe(false));
     server.refuse(409, "No CLIP scan is running");
     fireEvent.click(button("Stop CLIP scan"));
-    await waitFor(() => expect(server.bodies).toEqual(["{}"]));
+    await waitFor(() => expect(server.bodies).toEqual(['{"run":"run-1"}']));
     server.set(document({ state: "running", phase: "checking" }));
     await act(() => vi.advanceTimersByTimeAsync(CLIP_POLL_MS + 10));
     expect(screen.getByTestId("clip-state").textContent).toBe("running, checking");
     expect(screen.getByTestId("clip-state").textContent).not.toBe("Stopping");
-    expect(screen.getByTestId("clip-request-error").textContent).toBe("Stopping the CLIP scan failed: No CLIP scan is running");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByTestId("clip-request-note")).toBeNull();
     expect(off(button("Stop CLIP scan"))).toBe(false);
   });
 
@@ -183,7 +185,7 @@ describe("ClipScan", () => {
     fireEvent.click(button("Stop CLIP scan"));
     await waitFor(() => expect(screen.getByTestId("clip-state").textContent).toBe("Stopping"));
     expect(server.calls).toContain("POST /api/orientation/clip/stop");
-    expect(server.bodies).toEqual(["{}"]);
+    expect(server.bodies).toEqual(['{"run":"run-1"}']);
     expect(off(button("Stop CLIP scan"))).toBe(true);
     await act(() => vi.advanceTimersByTimeAsync(CLIP_POLL_MS));
     expect(screen.getByTestId("clip-state").textContent).toBe("Stopping");
@@ -191,6 +193,7 @@ describe("ClipScan", () => {
     await act(() => vi.advanceTimersByTimeAsync(CLIP_POLL_MS));
     expect(screen.getByTestId("clip-state").textContent).not.toBe("Stopping");
     expect(screen.getByTestId("clip-state").textContent).toContain("stopped");
+    await act(() => vi.advanceTimersByTimeAsync(SETTLE_MS));
     expect(off(button("Start CLIP scan"))).toBe(false);
   });
 
@@ -243,7 +246,7 @@ describe("ClipScan", () => {
     await waitFor(() => expect(server.calls).toEqual(["GET /api/orientation/clip"]));
     server.holdPost();
     fireEvent.click(button("Start CLIP scan"));
-    await act(() => vi.advanceTimersByTimeAsync(CLIP_IDLE_POLL_MS * 2));
+    await act(() => vi.advanceTimersByTimeAsync(ACTION_TIMEOUT_MS - 1000));
     expect(server.calls).toEqual(["GET /api/orientation/clip", "POST /api/orientation/clip"]);
     await act(async () => server.landPost({ status: 503, detail: "The admin API key is missing" }));
     await waitFor(() => expect(screen.getByTestId("clip-request-error").textContent).toBe("Starting the CLIP scan failed: The admin API key is missing"));

@@ -9,7 +9,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException
 
-from immich_merge.api_models import EmptyBody
+from immich_merge.api_models import EmptyBody, StopBody
 from immich_merge.orientation import SuspectError
 from immich_merge.user_context import CurrentUser
 
@@ -33,7 +33,7 @@ def build_router() -> APIRouter:
         return run(user.analysis.start)
 
     @router.post("/stop")
-    def stop(user: CurrentUser, _body: EmptyBody) -> dict[str, Any]:
-        return run(user.analysis.stop)
+    def stop(user: CurrentUser, body: StopBody) -> dict[str, Any]:
+        return run(lambda: user.analysis.stop(body.run))
 
     return router

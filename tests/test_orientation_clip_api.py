@@ -115,7 +115,10 @@ def test_the_routes_start_read_and_stop_a_scan(tmp_path: Path) -> None:
     assert service.reached.wait(10)
     assert client.get("/api/orientation/clip").json()["phase"] == "checking"
     assert client.post("/api/orientation/clip", json={}).status_code == 409
-    stopped = client.post("/api/orientation/clip/stop", json={})
+    other = client.post("/api/orientation/clip/stop", json={"run": "0" * 32})
+    assert (other.status_code, other.json()["detail"]) == (409, "Another CLIP scan is running")
+    assert client.get("/api/orientation/clip").json()["state"] == "running"
+    stopped = client.post("/api/orientation/clip/stop", json={"run": started.json()["run"]})
     assert stopped.status_code == 200
     assert stopped.json()["state"] == "running"
     assert stopped.json()["run"] == started.json()["run"] is not None

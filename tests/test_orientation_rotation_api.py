@@ -88,7 +88,9 @@ def test_the_routes_start_read_and_stop_a_scan(tmp_path: Path) -> None:
     assert started.status_code == 202
     assert started.json()["state"] == "running"
     assert client.post("/api/orientation/rotation", json={}).status_code == 409
-    stopped = client.post("/api/orientation/rotation/stop", json={})
+    other = client.post("/api/orientation/rotation/stop", json={"run": "0" * 32})
+    assert (other.status_code, other.json()["detail"]) == (409, "Another rotation model scan is running")
+    stopped = client.post("/api/orientation/rotation/stop", json={"run": started.json()["run"]})
     assert stopped.status_code == 200
     assert stopped.json()["run"] == started.json()["run"] is not None
     model.release.set()

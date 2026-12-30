@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { analysisReading } from "./PhotoAnalysis";
 import { rotationReading } from "./RotationScan";
-import { aboutLeft, agoText, GAP_MS, sampled, secondsLeft, type Reading, type Samples } from "./timeLeft";
+import { aboutLeft, agoText, DRIFT_MS, GAP_MS, sampled, secondsLeft, type Reading, type Samples } from "./timeLeft";
 import { ANALYSIS_IDLE, ROTATION_IDLE } from "./testStubs";
 
 const reading = (done: number, patch: Partial<Reading> = {}): Reading => ({ key: "run|phase", done, total: 1000, cap: null, ...patch });
 
 function polls(count: number, at: (poll: number) => Reading | null, from: Samples | null = null, start = 0): Samples | null {
   let held = from;
-  for (let poll = 0; poll < count; poll += 1) held = sampled(held, at(poll), start + poll * 2000);
+  for (let poll = 0; poll < count; poll += 1) held = sampled(held, at(poll), start + poll * 2000, start + poll * 2000);
   return held;
 }
 
@@ -32,10 +32,10 @@ describe("the time left", () => {
   it("starts over for another phase, run, or total, and where done goes back", () => {
     const held = polls(20, steady(2));
     for (const next of [reading(40, { key: "run|other" }), reading(40, { total: 50 }), reading(0)]) {
-      expect(sampled(held, next, 40_000)?.samples).toHaveLength(1);
+      expect(sampled(held, next, 40_000, 40_000)?.samples).toHaveLength(1);
     }
-    expect(secondsLeft(sampled(held, reading(0), 40_000))).toBeNull();
-    expect(sampled(held, null, 40_000)).toBeNull();
+    expect(secondsLeft(sampled(held, reading(0), 40_000, 40_000))).toBeNull();
+    expect(sampled(held, null, 40_000, 40_000)).toBeNull();
   });
 
   it("stops saying it for a run that stalls", () => {
@@ -45,11 +45,20 @@ describe("the time left", () => {
     expect(secondsLeft(polls(5, () => reading(38), still, 70_000))).toBeNull();
   });
 
-  it("starts over where the clock jumps either way", () => {
+  it("starts over after a gap, and where the clock goes back", () => {
     const held = polls(20, steady(2));
-    expect(sampled(held, reading(40), 38_000 + GAP_MS + 1)?.samples).toHaveLength(1);
-    expect(sampled(held, reading(40), 1000)?.samples).toHaveLength(1);
-    expect(sampled(held, reading(40), 40_000)?.samples).toHaveLength(21);
+    const late = 38_000 + GAP_MS + 1;
+    expect(sampled(held, reading(40), late, late)?.samples).toHaveLength(1);
+    expect(sampled(held, reading(40), 1000, 1000)?.samples).toHaveLength(1);
+    expect(sampled(held, reading(40), 40_000, 40_000)?.samples).toHaveLength(21);
+  });
+
+  it("starts over after a sleep, which only the wall clock counts", () => {
+    const held = polls(20, steady(2));
+    expect(sampled(held, reading(40), 40_000, 3_600_000)?.samples).toHaveLength(1);
+    expect(sampled(held, reading(40), 40_000, 40_000 + DRIFT_MS + 1)?.samples).toHaveLength(1);
+    expect(sampled(held, reading(40), 40_000, 40_000 - DRIFT_MS - 1)?.samples).toHaveLength(1);
+    expect(sampled(held, reading(40), 40_000, 40_000 + DRIFT_MS)?.samples).toHaveLength(21);
   });
 
   it("says nothing for a total of zero", () => {
@@ -63,6 +72,11 @@ describe("the time left", () => {
     expect(secondsLeft(polls(11, capped(10_000, 1)))).toBe(980);
     expect(secondsLeft(polls(11, capped(1, 0.4)))).toBe(980);
     expect(secondsLeft(polls(11, capped(1, 0.5)))).toBe(4);
+  });
+
+  it.each([0, 5, 10])("leaves a poll without the limit, here poll %i, out of the limit's rate", (without) => {
+    const held = polls(11, (poll) => reading(poll * 2, { cap: poll === without ? null : { room: 10, made: 150 + poll } }));
+    expect(secondsLeft(held)).toBeCloseTo(20);
   });
 
   it("counts the rotation scan's limit only in the library", () => {

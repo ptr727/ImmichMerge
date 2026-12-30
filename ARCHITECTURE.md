@@ -2209,13 +2209,18 @@ A progress bar shows while the run has a total.
   Both labels share its width, so nothing beside it moves.
   It is never removed or natively disabled, so it keeps the focus.
   While it waits it is `aria-disabled`, and its title gives the reason.
-  It waits from a press until the answer shows the new state, and for 700 ms after it changes to Stop.
-  So a double click never stops the run it just started, and a held key does not repeat.
-  A refused start or stop shows its reason beside the row, and gives the button back.
+  It waits from a press until the answer shows the new state, and for 700 ms after its label changes.
+  So a double click never undoes its first click, and a held key does not repeat.
+- **A start or a stop** that gets no answer in 15 seconds is given up.
+  The row says that the server did not answer, reads the state again, and the button follows that read.
+  A stop names the run the row shows, so it never stops a later one.
+  A 409 shows as a plain note, and any other refusal as an alert, and both give the button back.
+  The note goes with the next read, except that of another run, which stays while a run is read.
 - **The time left** reads as "about 15 minutes left", from the polls of the last 90 seconds.
   It shows nothing before 20 seconds and three polls with progress.
   It starts over for another run, phase, or total, and after a gap of over 30 seconds between polls.
-  It goes away once a run makes no progress for 30 seconds.
+  It also starts over after a computer sleeps, which only the wall clock counts.
+  It goes away once a run makes no progress for 30 seconds, while a stop finishes, and while polls fail.
   A run with further steps to come says it is for this step.
   The rotation scan and the duplicate search can also end at a limit of what they add.
   The row takes the sooner end, and counts the limit only once it moved by 5 in the window.
@@ -3996,13 +4001,14 @@ The CLIP detector is named `clip`, and the rotation model `rotation`.
   `classifier` carries the model, version, and held-out accuracy of the classifier the scan used.
   `state` is `idle` before any scan since the process started, then `running`, `finished`, `stopped`, or `failed`.
   An `idle` document has no phase, zero counts, no error, no note, and no times or starter.
-  `started_at` and `ended_at` are ISO 8601 in UTC, and `started_by` is `schedule` or `person`.
   Its `classifier` is the most recently trained one in `state.db`, or `null`, so the tab shows the stored accuracy after a restart.
+  `started_at` and `ended_at` are ISO 8601 in UTC, and `started_by` is `schedule` or `person`.
   A scan that had nothing to do ends `finished`, with `note` naming why.
   That is nothing to score, or too few assets to check the model or to train.
   A scan that could not run ends `failed`, with `error` naming why.
   That covers a model mismatch, a model that could not be checked, accuracy below the floor, and a failure of Immich or the service.
-- `POST /api/orientation/clip/stop` takes the body `{}` and stops the scan after the current request.
+- `POST /api/orientation/clip/stop` takes the body `{}` or `{run}` and stops the scan after the current request.
+  A `run` names the scan to stop, and the route answers 409 where another one runs.
   It answers the state document, and 409 where no scan is running.
 - The scan is a background thread with a stop flag and a state document of its own, not a `merge` `Run`.
   A `Run` is bound to a `merge_journal` row and runs in `RunManager`'s one slot.
@@ -4667,7 +4673,7 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only.
 | Route | Answer |
 | --- | --- |
 | `POST /api/orientation/clip`, `GET /api/orientation/clip`, `POST /api/orientation/clip/stop` | Start, read, and stop the CLIP scan, as section 14, CLIP Detector, State and routes, states |
-| `POST /api/orientation/rotation`, `GET /api/orientation/rotation`, `POST /api/orientation/rotation/stop` | Start (202), read, and stop the rotation scan, each with a `{}` body where it posts. Each answers `{run, state, phase, done, total, added, updated, kept, unscored, error, note, started_at, ended_at, waiting, limit, unavailable}`, with `run`, `state`, and the times as the CLIP scan's. `phase` is `queued`, `library`, or `null`. `waiting` counts its proposals that wait, `null` where Immich's database cannot be read. `limit` is 300. `unavailable` says why the model file cannot be used, else `null`. A start answers 503 for a missing or unreadable model file, and 409 while a rotation scan runs. A stop answers 409 where none runs |
+| `POST /api/orientation/rotation`, `GET /api/orientation/rotation`, `POST /api/orientation/rotation/stop` | Start (202), read, and stop the rotation scan, each with a `{}` body where it posts. Each answers `{run, state, phase, done, total, added, updated, kept, unscored, error, note, started_at, ended_at, waiting, limit, unavailable}`, with `run`, `state`, and the times as the CLIP scan's. `phase` is `queued`, `library`, or `null`. `waiting` counts its proposals that wait, `null` where Immich's database cannot be read. `limit` is 300. A stop also takes `{run}`, the run to stop. `unavailable` says why the model file cannot be used, else `null`. A start answers 503 for a missing or unreadable model file, and 409 while a rotation scan runs. A stop answers 409 where none runs, or where another run than the named one does |
 | `GET /api/orientation/suspects?source=&status=&faces=&compared=&limit=&offset=` | `{total, counts, suspects}`, each suspect with its asset's size, edits in order, edit fingerprint, face count from `asset_face`, source, pair, proposed turn, confidence, status, and `opinions`. Each opinion is `{detector, turn, confidence}`, and only those judged against the live edits are listed. `paired` says whether either copy's row links a pair, and `proposal_current` whether the live edits are those the proposed turn was computed against. The status includes `fixed` and `partner fixed`. A suspect showing `fixed` also has `undo`: its fix's change id. Any other suspect has `undo` `null`. `dismiss_answer` is `upright` or `unclear` on a dismissed suspect whose record holds an answer, and `null` otherwise. `source` is `duplicates`, `clip`, `rotation`, `import`, `search`, or `flag`, `status` is one of the four statuses, and `faces` is `any` (the default), `at-most-one`, or `none`. `limit` is 1 to 500 with a default of 100. Suspects sort by source in that order, then by confidence descending with none last. `counts` holds each source's and each status's count over the whole queue. `compared=true` keeps only the pending cards the rotation comparison takes (Scoring the Rotation Model), and it is `false` by default. With a `status` other than `pending` it lists none. `counts.compared` is how many of those cards match `source`, `status`, and `faces`, whether or not `compared` is set. Only rows whose asset the owner-scoped read still admits are listed or counted, so a trashed photo leaves the grid until it is restored |
 | `POST /api/orientation/scan` | `{source: "duplicates"}` runs the duplicate scan and answers `{pairs, added, updated, kept, unscored, error}`. 409 while a scan runs |
 | `POST /api/orientation/search` | `{prompt, limit}` runs a smart search and answers `{results, rejected, added, updated, kept}`. A 400 from Immich answers 502 with its reason |
@@ -5031,13 +5037,13 @@ The routes follow the HTTP API rules in section 5, with JSON bodies only, and al
 | --- | --- |
 | `GET /api/duplicates` | `{run, state, done, total, queued, skipped, error, started_at, ended_at, limit, same, different, skip, revised, exportable, waiting}`. `state` is `idle`, `running`, `finished`, `stopped`, or `failed`. `done`, `total`, and `queued` are as under The Run, and `limit` is the most it queues. `skipped` counts failed pairs by reason, and `exportable` counts the answers the export would hold |
 | `POST /api/duplicates/find` | `{}` starts a search and answers 202 with that document. 409 while one runs |
-| `POST /api/duplicates/stop` | `{}` asks the search to stop and answers the document. 409 where none runs |
+| `POST /api/duplicates/stop` | `{}` or `{run}` asks the search to stop and answers the document. 409 where none runs, or where another run than `run` does |
 | `GET /api/duplicates/queue?limit=` | `{pairs}`, each `{first, second, first_size, second_size}`, `limit` 1 to 200 with a default of 20 |
 | `POST /api/duplicates/answers` | `{first, second, answer}` stores the answer, records it (section 5, Decision Record), and answers `{first, second, answer, category, verdicts}`, `category` and `verdicts` `null` for a skip. It takes the `ImmichMerge-Client` header. 404 for a pair the tool did not propose. Storing nothing, 503 while the database, Immich, or the key is not set, and 502 where the photos cannot be read |
 | `GET /api/duplicates/export` | A JSON Lines attachment of `{first, second, category}` for every answered pair but a skipped or revised one |
 | `GET /api/analysis` | `{run, state, done, total, unchanged, skipped, waiting_for, error, started_at, ended_at}`. `run` and `state` are as a search's. `total` counts the photos this run has to do, `unchanged` those already current, and `skipped` those that failed. `unchanged` is null until the run has read the library. `waiting_for` names the busy queues the run waits for, else it is empty. 503 while the database, Immich, or the key is not set |
 | `POST /api/analysis` | `{}` starts an analysis and answers 202 with that document. 409 while one runs, 503 while unconfigured |
-| `POST /api/analysis/stop` | `{}` asks the analysis to stop and answers the document. 409 where none runs |
+| `POST /api/analysis/stop` | `{}` or `{run}` asks the analysis to stop and answers the document. 409 where none runs, or where another run than `run` does |
 
 ## 16. Pipeline
 

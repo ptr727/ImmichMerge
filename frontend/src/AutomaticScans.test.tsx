@@ -121,6 +121,7 @@ describe("AutomaticScans", () => {
       model_check: null,
     };
     expect(line({ skipped: "The CLIP scan is not configured" })).toEqual(["CLIP scan skipped: The CLIP scan is not configured"]);
+    expect(line({ ...document, state: "finished", note: "Paused: 300 proposals wait" })).toEqual(["CLIP scan finished, 0 added, 0 updated, 0 kept: Paused: 300 proposals wait"]);
     const passed = { answers: 20, median_cosine: 0.995, below_floor_share: 0 };
     expect(line({ ...document, state: "finished", phase: "confirming", done: 9, total: 9, added: 3, updated: 2, kept: 1, unscored: 4, model_check: passed })).toEqual([
       "CLIP scan finished, 3 added, 2 updated, 1 kept, 4 unscored",
@@ -215,7 +216,7 @@ describe("AutomaticScans", () => {
     server.set(schedule({ running: true }));
     fireEvent.click(screen.getByRole("button", { name: "Scan now" }));
     await waitFor(() => expect(screen.getByRole("status").textContent).toBe("A scan is running"));
-    expect(screen.getByRole("alert").textContent).toBe("Scan now failed: A scheduled scan is already running");
+    expect(screen.queryByRole("alert")).toBeNull();
     server.set(schedule({ running: false, last: TICK }));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(SCHEDULE_POLL_MS + 10);

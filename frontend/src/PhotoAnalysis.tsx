@@ -27,7 +27,7 @@ export default function PhotoAnalysis() {
     stop: stopAnalysis,
     stopLabel: "Stopping the photo analysis",
     reading: analysisReading,
-    reportRefusals: true,
+    rowActions: true,
   });
 
   return (

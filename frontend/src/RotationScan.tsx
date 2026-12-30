@@ -35,7 +35,7 @@ export default function RotationScan({ onChanged }: Props) {
     stopLabel: "Stopping the rotation scan",
     onChanged,
     reading: rotationReading,
-    reportRefusals: true,
+    rowActions: true,
   });
   const { data: doc, start } = scan;
   const unavailable = doc?.unavailable ?? null;

@@ -406,7 +406,9 @@ def test_a_stop_ends_the_search_after_the_pair_in_hand(tmp_path: Path) -> None:
     with pytest.raises(SuspectError) as refused:
         library.search.find()
     assert refused.value.status == 409
-    library.search.stop()
+    with pytest.raises(SuspectError, match="Another duplicate search is running"):
+        library.search.stop("0" * 32)
+    library.search.stop(library.search.document()["run"])
     engine.release.set()
     library.search.join(10)
     document = library.search.document()

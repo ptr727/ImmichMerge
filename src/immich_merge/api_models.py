@@ -64,6 +64,14 @@ class EmptyBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class StopBody(BaseModel):
+    """The run to stop, as a read of it named it, or nothing to stop whichever runs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run: str | None = None
+
+
 class Refusal(TypedDict):
     """Why a request was refused or could not be answered."""
 

@@ -9,23 +9,18 @@ import dataclasses
 import threading
 import uuid
 from dataclasses import dataclass
-from datetime import UTC
 from typing import Any, Protocol
 
 import psycopg
 
-from immich_merge.orientation import ReadFailedError, SuspectError, utc_now
+from immich_merge import state
+from immich_merge.orientation import ReadFailedError, SuspectError
 
 IDLE = "idle"
 RUNNING = "running"
 FINISHED = "finished"
 STOPPED = "stopped"
 FAILED = "failed"
-
-
-def timestamp() -> str:
-    """Now, as a run's document holds its start and its end."""
-    return utc_now().astimezone(UTC).isoformat(timespec="seconds")
 
 
 class ScanEndedError(Exception):
@@ -82,7 +77,7 @@ class Progress:
         """Record how the run ended, and why."""
         self.state = outcome
         self.error = message
-        self.ended_at = timestamp()
+        self.ended_at = state.now()
 
 
 @dataclass
@@ -180,7 +175,7 @@ class BackgroundScan[P: Plan, S: Progress]:
             closed = self._closed
             if not closed:
                 run = self._started(uuid.uuid4().hex)
-                self._progress = dataclasses.replace(run, started_at=timestamp(), **started)
+                self._progress = dataclasses.replace(run, started_at=state.now(), **started)
                 self._current = handle
         if closed:
             self._lock.release()
@@ -206,15 +201,18 @@ class BackgroundScan[P: Plan, S: Progress]:
             raise
         return handle
 
-    def stop(self) -> dict[str, Any]:
+    def stop(self, run: str | None = None) -> dict[str, Any]:
         """Ask the scan to stop after its current request. It raises `SuspectError` with 409 where none runs.
 
+        A `run` that is given names the scan to stop, and another one that runs meanwhile is refused with 409 too.
         The answer is read before the guard is released, so it is always of the scan asked to stop.
         """
         with self._guard:
             handle = self._current
             if handle is None or handle.ended:
                 raise SuspectError(409, f"No {self.name} is running")
+            if run is not None and run != self._progress.run:
+                raise SuspectError(409, f"Another {self.name} is running")
             handle.stop.set()
             return self._snapshot()
 

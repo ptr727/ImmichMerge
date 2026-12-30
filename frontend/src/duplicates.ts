@@ -116,7 +116,6 @@ export function searchCompared(doc: DuplicatesDocument): string {
   return doc.state === "finished" ? `${done} pairs compared` : `${done} of ${doc.total} pairs compared`;
 }
 
-// The search also ends once it has queued its limit of pairs.
 export function searchReading(doc: DuplicatesDocument): Reading {
   return { key: `${doc.run}`, done: doc.done, total: doc.total, cap: { room: Math.max(0, doc.limit - doc.queued), made: doc.queued } };
 }

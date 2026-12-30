@@ -3,6 +3,7 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DuplicatesPage, { useDuplicatesSession } from "./DuplicatesPage";
 import { ANALYSIS_IDLE, sizeImage, sizedObserver } from "./testStubs";
+import { SCAN_POLL_MS } from "./useScanPoll";
 import type { DuplicateChoice, DuplicatePair, DuplicatesDocument } from "./types";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -610,6 +611,19 @@ describe("Duplicates page", () => {
     fireEvent.click(stop());
     await waitFor(() => expect(screen.getByTestId("duplicates-state").textContent).toBe("Stopping"));
     expect(off()).toBe(true);
+  });
+
+  it("says the time left until the search reaches its limit of queued pairs, where that comes first", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const server = serve(0, { state: "running", done: 0, total: 1000, queued: 0, limit: 30 });
+    render(<DuplicatesPage externalUrl={null} />);
+    await waitFor(() => expect(screen.getByTestId("duplicates-state").textContent).not.toBe(""));
+    for (let poll = 1; poll <= 15; poll += 1) {
+      server.doc = { ...server.doc, done: poll * 2, queued: poll };
+      await act(() => vi.advanceTimersByTimeAsync(SCAN_POLL_MS));
+    }
+    expect(screen.getByTestId("duplicates-left").textContent).toBe("less than a minute left");
+    vi.useRealTimers();
   });
 
   it.each([
