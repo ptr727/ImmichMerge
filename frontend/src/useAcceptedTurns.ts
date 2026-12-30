@@ -2,6 +2,7 @@
 // (ARCHITECTURE.md section 14, Review).
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { acceptBulkTurns, acceptTurn, messageOf, readTurns, removeTurns } from "./api";
+import { withoutKeys } from "./logic";
 import { EMPTY_REVIEW, acceptedEntries, drop, isAccepted, reconcile, type AcceptedEntry, type BulkResult, type Review, type ReviewEntry } from "./SuspectCard";
 import type { StoredTurn, Suspect, Turn } from "./types";
 
@@ -51,11 +52,9 @@ const NOT_RETRYING: ReadonlySet<string> = new Set();
 
 const NO_FAILURES: ReadonlyMap<string, string> = new Map();
 
-const without = (failed: ReadonlyMap<string, string>, assetIds: readonly string[]): ReadonlyMap<string, string> =>
-  assetIds.some((id) => failed.has(id)) ? new Map([...failed].filter(([id]) => !assetIds.includes(id))) : failed;
-
 // `onDropped` is told each asset whose entry was dropped by something other than the user's own change to its card.
-// `onSaved` is told each asset whose accepted turn a write of the user's was answered for, stored or not.
+// `onSaved` is told each asset a write of the user's was answered for, and whether that stored a turn.
+// One not stored is told once no write of the asset is open.
 export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => void, onSaved: (assetIds: readonly string[], stored: boolean) => void = ignore): AcceptedTurns {
   const [review, setReview] = useState<Review>(EMPTY_REVIEW);
   const [failed, setFailed] = useState(NO_FAILURES);
@@ -123,7 +122,7 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
       const landed = [...unsaved.current].filter(([id, turn]) => !newer(id) && (answered.get(id)?.turn ?? null) === turn).map(([id]) => id);
       if (landed.length > 0) {
         for (const id of landed) unsaved.current.delete(id);
-        setFailed((previous) => without(previous, landed));
+        setFailed((previous) => withoutKeys(previous, landed));
         onSaved(
           landed.filter((id) => answered.has(id)),
           true,
@@ -174,6 +173,8 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
       // A failure's message stays while its card is tried again, and goes once that is stored.
       setRetrying((previous) => new Set([...previous, ...assetIds]));
       const landed = () => setRetrying((previous) => new Set([...previous].filter((id) => !assetIds.includes(id))));
+      // A later write for the same card decides what it shows.
+      const closed = () => assetIds.filter((id) => writes.current.get(id)?.open === 0);
       send(assetIds, call).then(
         () => {
           for (const id of assetIds) {
@@ -181,12 +182,12 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
             else stored.current.set(id, entry);
           }
           landed();
-          setFailed((previous) => without(previous, assetIds));
+          setFailed((previous) => withoutKeys(previous, assetIds));
           if (entry !== null) onSaved(assetIds, true);
+          else onSaved(closed(), false);
         },
         (error: unknown) => {
-          // A later write for the same card decides what it shows.
-          const last = assetIds.filter((id) => writes.current.get(id)?.open === 0);
+          const last = closed();
           const next = new Map(reviewRef.current);
           for (const id of last) {
             const held = stored.current.get(id);
@@ -198,7 +199,7 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
           for (const id of last) unsaved.current.set(id, entry?.turn ?? null);
           setFailed((previous) => new Map([...previous, ...last.map((id): [string, string] => [id, messageOf(error)])]));
           landed();
-          if (entry !== null) onSaved(last, false);
+          onSaved(last, false);
           // The write may have been stored before its answer was lost, which only a read can tell.
           void read();
         },
@@ -247,7 +248,7 @@ export function useAcceptedTurns(onDropped: (assetIds: readonly string[]) => voi
         unsaved.current.delete(id);
       }
       // Its photo's answer is stored, so a turn that could not be saved is no longer wanted.
-      setFailed((previous) => without(previous, assetIds));
+      setFailed((previous) => withoutKeys(previous, assetIds));
       commit(drop(reviewRef.current, assetIds));
       closeDrops(assetIds);
       onDropped(assetIds);

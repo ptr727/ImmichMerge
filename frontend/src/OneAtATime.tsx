@@ -300,11 +300,9 @@ export default function OneAtATime(props: OneAtATimeProps) {
   const [hinted, setHinted] = useState<string | null>(null);
 
   // The photo Enter last answered, until another is shown.
-  const entered = useRef<string | null>(null);
-  useEffect(() => {
-    // No photo shows while the next one is looked for, which may turn out to be the same.
-    if (id !== null && entered.current !== id) entered.current = null;
-  }, [id]);
+  const [entered, setEntered] = useState<string | null>(null);
+  // No photo shows while the next one is looked for, which may turn out to be the same.
+  if (entered !== null && id !== null && entered !== id) setEntered(null);
 
   // A photo answered again after a failure may hold another answer, so the view stays on it.
   const goOn = (send: () => boolean, dismisses: boolean) => {
@@ -377,7 +375,10 @@ export default function OneAtATime(props: OneAtATimeProps) {
   // Stepping off a photo says its error was seen, so an answer no longer comes back to it.
   const leave = (previous: Walk) => (id === null ? previous : { ...closeReopen(clearError(previous, id), id), again: null });
   const back = () => {
-    if (!earliest) setWalk((previous) => stepBack(leave(previous)));
+    if (earliest) return;
+    // The photo gone back to may be the one Enter last answered, and Enter may then restore it.
+    setEntered(null);
+    setWalk((previous) => stepBack(leave(previous)));
   };
   const forward = () => {
     if (nothingAhead) return;
@@ -425,11 +426,11 @@ export default function OneAtATime(props: OneAtATimeProps) {
       const away = target === document.body ? outside.current : !root.current?.contains(target);
       if (away && (angle !== null || event.key === "Enter" || letter === "d" || letter === "x")) return;
       // An answer key never takes an answer back: D and X on a dismissed photo, and Enter pressed again before another photo.
-      const again = event.key === "Enter" ? entered.current === id : (letter === "d" || letter === "x") && suspect.status === "dismissed";
+      const again = event.key === "Enter" ? entered === id : (letter === "d" || letter === "x") && suspect.status === "dismissed";
       if (again && answered !== null && !settling) setTold(shownKey);
       else if (angle !== null) pick(angle);
       else if (event.key === "Enter") {
-        if (!settling && waiting === null) entered.current = id;
+        if (!settling && waiting === null) setEntered(id);
         accept();
       }
       else if (letter === "d") upright();

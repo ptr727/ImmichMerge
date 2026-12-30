@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AcceptedEntry } from "./SuspectCard";
 import type { Suspect, SuspectQuery } from "./types";
-import { advance, answered, arrive, closeReopen, emptyWalk, failAnswer, fromTurned, noteAgain, noteDismissed, noteQueued, removeSeen, reopenSeen, search, searchFailed, ranShown, showSeen, stepBack, stepNext, stepToOpen, toTurned, visitListed, walkProgress, type Failure, type Pages, type Walk } from "./walk";
+import { advance, answered, arrive, closeReopen, emptyWalk, failAnswer, fromTurned, noteAgain, noteDismissed, noteQueued, removeSeen, reopenSeen, retryAnswer, search, searchFailed, ranShown, showSeen, stepBack, stepNext, stepToOpen, toTurned, visitListed, walkProgress, type Failure, type Pages, type Walk } from "./walk";
 
 const suspect = (n: number, patch: Partial<Suspect> = {}): Suspect => ({
   asset_id: `a${n}`,
@@ -139,6 +139,14 @@ describe("the walk", () => {
     expect([ids(none), none.seek, none.from]).toEqual([[], "open", 0]);
     const back = stepBack(walk);
     expect([ids(back), back.at, back.ran]).toEqual([["a1", "a3"], 0, null]);
+  });
+
+  it("does not go back to a failed photo while it is tried again", () => {
+    const pages = listing(suspect(1), suspect(2), suspect(3));
+    const failed = failAnswer(walked(pages, 0, 1), "a1", no);
+    expect(advance(failed, open, "open").at).toBe(0);
+    const again = retryAnswer(failed, "a1", true);
+    expect(advance(again, open, "open").at).not.toBe(0);
   });
 });
 

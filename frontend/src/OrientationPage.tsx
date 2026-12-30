@@ -67,7 +67,7 @@ import type {
   Turn,
   UnpairResult,
 } from "./types";
-import { answered, clearError, currentSeen, emptyWalk, failAnswer, listedIndex, noteDismissed, noteQueued, patchSeen, removeSeen, reopenSeen, suspectAt, visitListed, type RunResult, type Walk, failureNow, retryAnswer } from "./walk";
+import { answered, clearError, currentSeen, emptyWalk, failAnswer, listedIndex, noteDismissed, noteGone, noteQueued, ranShown, patchSeen, removeSeen, reopenSeen, suspectAt, visitListed, type RunResult, type Walk, failureNow, retryAnswer } from "./walk";
 
 const AHEAD = 40;
 // The room under the grid's last row for the apply bar, which a wrapped bar or a message can raise up to the second figure.
@@ -1343,10 +1343,13 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
   const whole = total !== null && listed.length === total;
   const hiddenSelected = selected.size - listed.filter((item) => selected.has(item.asset_id)).length;
 
-  // A photo to be offered again that no loaded page holds is looked up, once for each read of the listing.
+  // A photo to be offered again, or to be gone back to, that no loaded page holds is looked up once for each read.
   const [found, setFound] = useState(NONE_FOUND);
   const lookable = single && total !== null && !whole && readVersion === version && (query.status === null || query.status === "pending");
-  const unknown = lookable ? [...walk.reopen].filter((id) => listedIndex(pages, id) === null).join() : "";
+  // Next goes back to a passed photo from one a run changed, or one answered again after a failure.
+  const goingBack = query.status === "pending" && (ranShown(walk) || (walk.again !== null && walk.again.id === currentSeen(walk)?.suspect.asset_id));
+  const passed = goingBack ? walk.trail.filter((entry) => entry.suspect.status === "pending").map((entry) => entry.suspect.asset_id) : [];
+  const unknown = lookable ? [...new Set([...walk.reopen, ...passed])].filter((id) => !walk.gone.has(id) && listedIndex(pages, id) === null).join() : "";
   const lookedUnder = useRef(query);
   useEffect(() => {
     lookedUnder.current = query;
@@ -1357,8 +1360,10 @@ export default function OrientationPage({ session, externalUrl, status, onApply,
     pendingAmong(unknown.split(","), lookedUnder.current, controller.signal).then(
       (held) => {
         if (controller.signal.aborted) return;
-        setFound({ version: readVersion, ids: new Set(held.map((suspect) => suspect.asset_id)) });
-        setWalk((previous) => held.reduce((next, suspect) => patchSeen(next, suspect.asset_id, suspect), previous));
+        const ids = new Set(held.map((suspect) => suspect.asset_id));
+        setFound({ version: readVersion, ids });
+        const missing = unknown.split(",").filter((id) => !ids.has(id));
+        setWalk((previous) => held.reduce((next, suspect) => patchSeen(next, suspect.asset_id, suspect), noteGone(previous, missing)));
       },
       // A photo nobody can say is pending is not offered.
       () => undefined,

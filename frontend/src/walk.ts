@@ -1,4 +1,5 @@
 // A photo is held by its asset id, never by its place, since a read moves the cards.
+import { withoutKeys } from "./logic";
 import { statusLabel, SUSPECTS_PAGE, type AcceptedEntry } from "./SuspectCard";
 import type { Suspect, SuspectQuery, SuspectStatus, Turn } from "./types";
 import type { View } from "./zoom";
@@ -70,6 +71,8 @@ export interface Walk {
   // The photos seen whose accepted turn a read dropped, which are offered again, and which drop of each was taken up.
   reopen: ReadonlySet<string>;
   offered: ReadonlyMap<string, number>;
+  // The photos a lookup of the pending ones did not find, until one is listed or dropped again.
+  gone: ReadonlySet<string>;
   // The card the grid was given when the layout changed, so going back with the focus unmoved keeps the photo.
   parked: string | null;
 }
@@ -89,6 +92,7 @@ export const emptyWalk = (key: string): Walk => ({
   dropped: new Map(),
   reopen: new Set(),
   offered: new Map(),
+  gone: new Set(),
   parked: null,
 });
 
@@ -213,7 +217,9 @@ export function reopenSeen(walk: Walk, assetId: string, drop: number): Walk {
   if (placeIn(walk, assetId) < 0 || walk.offered.get(assetId) === drop) return walk;
   const queued = new Set(walk.queued);
   queued.delete(assetId);
-  return { ...walk, queued, reopen: new Set(walk.reopen).add(assetId), offered: new Map(walk.offered).set(assetId, drop) };
+  const gone = new Set(walk.gone);
+  gone.delete(assetId);
+  return { ...walk, queued, gone, reopen: new Set(walk.reopen).add(assetId), offered: new Map(walk.offered).set(assetId, drop) };
 }
 
 export function closeReopen(walk: Walk, assetId: string): Walk {
@@ -221,6 +227,14 @@ export function closeReopen(walk: Walk, assetId: string): Walk {
   const reopen = new Set(walk.reopen);
   reopen.delete(assetId);
   return { ...walk, reopen };
+}
+
+// A photo a lookup did not find is not asked for again, and no longer waits to be offered.
+export function noteGone(walk: Walk, assetIds: readonly string[]): Walk {
+  if (assetIds.length === 0) return walk;
+  const reopen = new Set(walk.reopen);
+  for (const id of assetIds) reopen.delete(id);
+  return { ...walk, reopen, gone: new Set([...walk.gone, ...assetIds]) };
 }
 
 // After an answer a photo whose answer was not saved comes first, and then one to be offered again.
@@ -254,15 +268,8 @@ export function showSeen(walk: Walk, assetId: string): Walk {
   return at < 0 ? walk : left({ ...walk, at, seek: null, ended: false, from: null, again: null });
 }
 
-function without<T>(held: ReadonlyMap<string, T>, assetId: string): ReadonlyMap<string, T> {
-  if (!held.has(assetId)) return held;
-  const next = new Map(held);
-  next.delete(assetId);
-  return next;
-}
-
 export function clearError(walk: Walk, assetId: string): Walk {
-  return walk.errors.has(assetId) ? { ...walk, errors: without(walk.errors, assetId) } : walk;
+  return walk.errors.has(assetId) ? { ...walk, errors: withoutKeys(walk.errors, [assetId]) } : walk;
 }
 
 export const noteDropped = (walk: Walk, assetId: string, turn: Turn): Walk => ({ ...walk, dropped: new Map(walk.dropped).set(assetId, turn) });
@@ -271,7 +278,7 @@ export function noteQueued(walk: Walk, assetId: string, queued: boolean): Walk {
   const next = new Set(walk.queued);
   if (queued) next.add(assetId);
   else next.delete(assetId);
-  return { ...(queued ? closeReopen(walk, assetId) : walk), queued: next, dropped: without(walk.dropped, assetId) };
+  return { ...(queued ? closeReopen(walk, assetId) : walk), queued: next, dropped: withoutKeys(walk.dropped, [assetId]) };
 }
 
 export const noteAgain = (walk: Walk, assetId: string): Walk => ({ ...walk, again: { id: assetId, saved: null } });
@@ -301,6 +308,8 @@ export function refreshSeen(walk: Walk, pages: Pages): Walk {
     changed = true;
     return next;
   });
+  const gone = [...walk.gone].filter((id) => listedIndex(pages, id) === null);
+  if (gone.length < walk.gone.size) return { ...walk, trail, gone: new Set(gone) };
   return changed ? { ...walk, trail } : walk;
 }
 

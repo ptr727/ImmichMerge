@@ -78,16 +78,22 @@ function Menu({ query, setQuery, counts, select, onClose }: Props & { onClose: (
   useFocusTrap(dialog);
   useEffect(() => dialog.current?.querySelector<HTMLElement>("input:checked")?.focus(), []);
   // The menu hangs from its button's right side, or from its left where that would run it off the window.
-  // Checked after every render, since a filter set here widens the button and can wrap it to the row's start.
+  // It then keeps that place, since a filter set here changes the button's width and can move the button.
   useLayoutEffect(() => {
     const box = dialog.current;
     if (box === null) return;
-    box.style.left = "";
-    box.style.right = "";
-    if (box.getBoundingClientRect().left >= 0) return;
-    box.style.left = "0";
-    box.style.right = "auto";
-  });
+    const place = () => {
+      box.removeAttribute("style");
+      // A narrow window's menu already stands on the window.
+      if (getComputedStyle(box).position === "fixed") return;
+      if (box.getBoundingClientRect().left < 0) Object.assign(box.style, { left: "0", right: "auto" });
+      const { left, top } = box.getBoundingClientRect();
+      Object.assign(box.style, { position: "fixed", left: `${left}px`, top: `${top}px`, right: "auto", margin: "0" });
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, []);
   useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;

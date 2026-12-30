@@ -3276,4 +3276,139 @@ describe("what a read or a late reply may change", () => {
     expect(screen.getByTestId("orientation-note").textContent).toBe("This photo's turn is already accepted. Its button takes it back.");
     expect(screen.getByTestId("accepted-count").textContent).toBe("1 turn accepted");
   });
+
+  const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 30)));
+  const lookups = (server: Server) => server.gets.filter((url) => url.searchParams.get("limit") === "500").length;
+
+  // The next write of a turn answers 502, at once or when the returned call releases it.
+  function failNextTurn(store: boolean) {
+    const real = globalThis.fetch;
+    const failure = { ok: false, status: 502, json: () => Promise.resolve({ detail: "Lost" }), text: () => Promise.resolve('{"detail":"Lost"}') };
+    let release = () => {};
+    let taken = false;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (taken || init?.method !== "POST" || !url.startsWith("/api/orientation/turns")) return real(url, init);
+      taken = true;
+      if (store) return real(url, init).then(() => failure);
+      return new Promise((resolve) => (release = () => resolve(failure)));
+    });
+    return () => release();
+  }
+
+  it("goes on to a passed photo no loaded page holds, after an answer tried again", async () => {
+    const server = await single(many(150));
+    key("ArrowRight");
+    await waitFor(() => expect(shown()).toBe(id(2)));
+    server.refuse = true;
+    key("d");
+    await waitFor(() => expect(screen.getByTestId("unsaved")).toBeTruthy());
+    // Moved to the last page, which the view has not read.
+    server.queue = [...server.queue.slice(1), suspect(1)];
+    refreshNow();
+    fireEvent.click(screen.getByRole("button", { name: "Show that photo" }));
+    await waitFor(() => expect(shown()).toBe(id(2)));
+    server.refuse = false;
+    await settle();
+    key("d");
+    await waitFor(() => expect(screen.queryByTestId("answer-error")).toBeNull());
+    await waitFor(() => expect(lookups(server)).toBeGreaterThan(0));
+    await settle();
+    key("ArrowRight");
+    await waitFor(() => expect(shown()).toBe(id(1)));
+  });
+
+  it("looks a dropped photo up no more once a lookup finds it gone", async () => {
+    const server = await single(many(150));
+    key("2");
+    key("Enter");
+    await waitFor(() => expect(shown()).toBe(id(2)));
+    await waitFor(() => expect(server.turns.held).toHaveLength(1));
+    server.turns.held = [];
+    server.queue = [...server.queue.slice(1), suspect(1, { status: "fixed" })];
+    refreshNow();
+    await waitFor(() => expect(lookups(server)).toBe(1));
+    for (let read = 0; read < 3; read += 1) {
+      await settle();
+      refreshNow();
+    }
+    await settle();
+    expect(lookups(server)).toBe(1);
+  });
+
+  it("ends Trying again with the write it was about, where the turn was taken back meanwhile", async () => {
+    const server = await grid(many(2));
+    server.refuse = true;
+    press(1, "d");
+    await waitFor(() => expect(failures()).toHaveLength(1));
+    await settle();
+    const fail = failNextTurn(false);
+    press(1, "2");
+    press(1, "Enter");
+    await waitFor(() => expect(screen.getByTestId("retrying")).toBeTruthy());
+    press(1, "Enter");
+    await act(async () => fail());
+    await settle();
+    expect(screen.queryByTestId("retrying")).toBeNull();
+    expect(failures()).toHaveLength(1);
+  });
+
+  it("ends a failed answer once a read shows its turn stored", async () => {
+    const server = await grid(many(2));
+    server.refuse = true;
+    press(1, "d");
+    await waitFor(() => expect(failures()).toHaveLength(1));
+    await settle();
+    failNextTurn(true);
+    press(1, "2");
+    press(1, "Enter");
+    await waitFor(() => expect(failures()).toHaveLength(0));
+    expect(screen.getByTestId("accepted-count").textContent).toBe("1 turn accepted");
+  });
+
+  it("ends a failed restore once a restore saves it", async () => {
+    const server = serve([suspect(1, { status: "dismissed" })]);
+    render(<Harness />);
+    status(/^All/);
+    await waitFor(() => expect(card(1)?.dataset.status).toBe("dismissed"));
+    server.refuse = true;
+    press(1, "d");
+    await waitFor(() => expect(failures()).toHaveLength(1));
+    await settle();
+    server.refuse = false;
+    press(1, "d");
+    await waitFor(() => expect(failures()).toHaveLength(0));
+  });
+
+  it("keeps a failed answer where an unpair of its photo succeeds", async () => {
+    const server = await grid([suspect(1), suspect(2)]);
+    status(/^All/);
+    await waitFor(() => expect(card(2)).toBeTruthy());
+    server.refuse = true;
+    press(1, "d");
+    await waitFor(() => expect(failures()).toHaveLength(1));
+    await settle();
+    server.refuse = false;
+    server.queue = [suspect(1, { status: "partner fixed", paired: true, pair_asset_id: id(2) }), suspect(2)];
+    refreshNow();
+    await waitFor(() => expect(card(1).dataset.status).toBe("partner fixed"));
+    fireEvent.click(within(card(1)).getByRole("button", { name: "Unpair" }));
+    await waitFor(() => expect(card(1).dataset.status).toBe("pending"));
+    await settle();
+    expect(failures()).toHaveLength(1);
+  });
+
+  it("restores on Enter after Previous, where the photo was the last one Enter answered", async () => {
+    const server = await single(many(2));
+    key("d");
+    await waitFor(() => expect(shown()).toBe(id(2)));
+    key("1");
+    key("Enter");
+    await waitFor(() => expect(shown()).toBeNull());
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Previous photo" }));
+    await waitFor(() => expect(shown()).toBe(id(2)));
+    await settle();
+    key("Enter");
+    await waitFor(() => expect(server.posts.at(-1)?.url).toBe("/api/orientation/restore"));
+  });
 });

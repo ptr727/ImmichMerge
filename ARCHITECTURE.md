@@ -4331,8 +4331,11 @@ A restore or an unpair that succeeds ends only its own failure.
 The photos a bulk accept could not store share one message, which names them until each is saved or it is closed.
 Dropped turns share one message, with their count and the first names.
 It goes when closed, or once a read brings the turns back.
+A photo also leaves it when the user picks, accepts, or dismisses on that photo.
 The one-at-a-time view offers a dropped photo again only while a read lists it as pending.
 Where no loaded page holds it and part of the list is unread, the view reads the pending queue to tell.
+It reads for a photo passed without an answer too, while Next would go back to one from the photo on screen.
+A photo such a read does not find is not looked up again until a read lists it or drops its turn.
 A whole listing without it settles it.
 When the bar or a message goes, the focus goes to the focused card where it is in sight, and otherwise to the grid.
 Neither scrolls.

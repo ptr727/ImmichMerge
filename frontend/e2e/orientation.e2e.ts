@@ -1010,4 +1010,28 @@ test.describe("Orientation tab", () => {
       await dialog.getByRole("button", { name: "Close" }).click();
     }
   });
+
+  test("keeps the Filters menu where it opened while a filter in it is pressed", async ({ page }) => {
+    await page.route("**/api/orientation/suspects?**", async (route) => {
+      const answer = await route.fetch();
+      const page_ = await answer.json();
+      await route.fulfill({ json: { ...page_, counts: { ...page_.counts, compared: 1 } } });
+    });
+    await openOrientation(page, SMALL);
+    for (const width of [640, 1024, 1280]) {
+      await page.setViewportSize({ width, height: 720 });
+      await page.getByRole("button", { name: /^Filters/ }).click();
+      const dialog = page.getByRole("dialog", { name: "Filters" });
+      const compared = dialog.getByRole("switch", { name: /Both detectors judged it/ });
+      const opened = (await dialog.boundingBox())!;
+      for (const state of ["true", "false"]) {
+        await compared.click();
+        await expect(compared).toHaveAttribute("aria-checked", state);
+        const box = (await dialog.boundingBox())!;
+        expect([box.x, box.y], `at ${width}`).toEqual([opened.x, opened.y]);
+        expect(box.width, `at ${width}`).toBe(opened.width);
+      }
+      await dialog.getByRole("button", { name: "Close" }).click();
+    }
+  });
 });
