@@ -4366,7 +4366,11 @@ Picture 1 carries a **Current** mark.
 **Can't tell**, or X, dismisses a photo with no clear way up, and is recorded as `unclear`.
 A queued card drops that button to make room for Apply, and X still works there.
 In the grid, D or X on a dismissed suspect restores it, as X does in the workbench.
-One at a time, D and X restore nothing, and say that the photo is already answered.
+One at a time, D and X restore nothing, and a dismissed photo takes a new answer there.
+A picture pick, D, or X that differs from the stored answer replaces it, and one that equals it sends nothing and says so.
+A pick is recorded on going on or by Enter, and the stored answer stays on screen until then.
+The server takes an answer for a pending suspect alone, so the page restores the suspect and then answers it.
+Where the second step fails, the page says the photo is unanswered again.
 A dismissed card offers Restore in place of Accept, and Enter restores it too.
 A status line beside Accept says what it will do for the current pick, and the button's label follows the pick.
 A queued card reads, for example, "Turn 180° queued".
@@ -4424,7 +4428,7 @@ A save that fails leaves the view where it is, names the failed photo, and offer
 A failure that lands while the one-at-a-time view does not show that photo's walk is listed as a message, with its photo's name.
 That is so after a filter change, in the grid, and while another tab is open.
 A dismissal refused because the photo is dismissed already counts as stored only where the queue holds the same answer.
-Otherwise the page says which answer is stored, and that the photo is restored first.
+Otherwise the page says which answer is stored.
 A photo answered again after a failure stays on screen, since it may hold another answer.
 Once the answer is saved the facts row says so, and only the user's press leaves the photo.
 Enter would restore it by then, so for a moment after the reply each answer key is refused with the reason.

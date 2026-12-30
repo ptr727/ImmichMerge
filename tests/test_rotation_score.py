@@ -438,3 +438,36 @@ def test_the_compared_filter_lists_what_the_side_by_side_block_counts_once_answe
     assert listed["total"] == listed["counts"]["compared"] == len(found)
     assert [each["asset_id"] for each in left["suspects"]] == [ids["accepted"]]
     assert left["total"] == left["counts"]["compared"] == 1
+
+
+@pytest.mark.parametrize(
+    ("first", "then", "truth", "reason"),
+    [
+        ("upright", "unclear", None, "unclear"),
+        ("unclear", "upright", 0, None),
+        ("upright", "turn", 90, None),
+        ("unclear", "turn", 90, None),
+    ],
+)
+def test_a_corrected_answer_is_the_one_that_counts(
+    library: Library, first: str, then: str, truth: int | None, reason: str | None
+) -> None:
+    """The page corrects a dismissal as a restore and then the new answer, through these routes."""
+    each = asset_id(1)
+    library.stub.assets[each] = StubAsset()
+    mark = state.ChangeMark(0, frozenset())
+    state.add_suspects(library.user, [Proposal(each, "clip", None, 90, 0.9, UNEDITED)], set(), mark)
+
+    def send(path: str, body: dict[str, Any]) -> None:
+        assert library.client.post(f"/api/orientation/{path}", json=body).status_code == 200
+
+    send("dismiss", {"asset_ids": [each], "answer": first})
+    send("restore", {"asset_ids": [each]})
+    if then == "turn":
+        send("turns", {"asset_id": each, "turn": 90, "edits_fingerprint": UNEDITED})
+    else:
+        send("dismiss", {"asset_ids": [each], "answer": then})
+
+    records = [record for record in library.export()["decisions"] if record["kind"] == "turn"]
+    answer = script.read_answer(records)
+    assert (answer.truth, answer.missing) == (truth, reason)
