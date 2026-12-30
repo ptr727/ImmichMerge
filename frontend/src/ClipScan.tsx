@@ -35,7 +35,6 @@ export default function ClipScan({ onChanged }: Props) {
     stopLabel: "Stopping the CLIP scan",
     onChanged,
     reading: clipReading,
-    rowActions: true,
   });
   const { data: doc, start } = scan;
 

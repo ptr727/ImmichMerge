@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ClipScan, { CLIP_REMEDY } from "./ClipScan";
 import { SETTLE_MS } from "./ScanControls";
 import type { ClipScanState } from "./types";
-import { ACTION_TIMEOUT_MS, SCAN_IDLE_POLL_MS as CLIP_IDLE_POLL_MS, SCAN_POLL_MS as CLIP_POLL_MS } from "./useScanPoll";
+import { START_TIMEOUT_MS, SCAN_IDLE_POLL_MS as CLIP_IDLE_POLL_MS, SCAN_POLL_MS as CLIP_POLL_MS } from "./useScanPoll";
 
 function document(patch: Partial<ClipScanState> = {}): ClipScanState {
   return {
@@ -246,7 +246,7 @@ describe("ClipScan", () => {
     await waitFor(() => expect(server.calls).toEqual(["GET /api/orientation/clip"]));
     server.holdPost();
     fireEvent.click(button("Start CLIP scan"));
-    await act(() => vi.advanceTimersByTimeAsync(ACTION_TIMEOUT_MS - 1000));
+    await act(() => vi.advanceTimersByTimeAsync(START_TIMEOUT_MS - 1000));
     expect(server.calls).toEqual(["GET /api/orientation/clip", "POST /api/orientation/clip"]);
     await act(async () => server.landPost({ status: 503, detail: "The admin API key is missing" }));
     await waitFor(() => expect(screen.getByTestId("clip-request-error").textContent).toBe("Starting the CLIP scan failed: The admin API key is missing"));

@@ -46,11 +46,10 @@ export default function AutomaticScans({ onChanged }: Props) {
     isRunning: (next) => next.running,
     ended: (before, next) => (before.last?.finished_at ?? null) !== (next.last?.finished_at ?? null),
     onChanged,
-    rowActions: true,
   });
 
   const scanNow = () => {
-    void act((signal) => postJson<Schedule>(`${SCHEDULE_URL}/run`, {}, signal), "Scan now", true, (known) => ({ ...known, running: true }));
+    void act((signal) => postJson<Schedule>(`${SCHEDULE_URL}/run`, {}, signal), "Scan now", true, { conflict: (known) => ({ ...known, running: true }) });
   };
 
   const busy = schedule?.running === true || acting;

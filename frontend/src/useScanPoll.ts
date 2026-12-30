@@ -8,18 +8,21 @@ export const SCAN_IDLE_POLL_MS = 60_000;
 export const RUNNING_REFRESH_MS = 30_000;
 
 export const ACTION_TIMEOUT_MS = 15_000;
+// A start answers only after its checks, which try each machine learning URL in turn.
+export const START_TIMEOUT_MS = 60_000;
 
 export type ScanRefresh = "running" | "ended";
 
 type Call<T> = (signal?: AbortSignal) => Promise<T>;
 
-function bounded<T>(call: Call<T>): Promise<T> {
+function bounded<T>(call: Call<T>, limitMs: number, cancel?: AbortSignal): Promise<T> {
   const controller = new AbortController();
+  cancel?.addEventListener("abort", () => controller.abort());
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
       reject(new Error("the server did not answer"));
       controller.abort();
-    }, ACTION_TIMEOUT_MS);
+    }, limitMs);
     void call(controller.signal)
       .finally(() => clearTimeout(timer))
       .then(resolve, reject);
@@ -32,8 +35,16 @@ export interface ScanPollOptions<T> {
   ended: (previous: T, next: T) => boolean;
   onChanged: (kind: ScanRefresh) => void;
   observed?: (data: T) => void;
-  // For a row whose one button must never stick: bounds each request, and notes why a 409 refused it.
+  // A row's one button must never stick, so each request is bounded and a 409 is noted, which Groups turns off.
   rowActions?: boolean;
+}
+
+interface Action<T> {
+  // What a refusal as running already sets in the document, until the next read.
+  conflict?: (known: T) => T;
+  limitMs?: number;
+  // Whether a later read still shows what a 409 named, else the note goes with that read.
+  stands?: (next: T) => boolean;
 }
 
 export interface ScanPoll<T> {
@@ -44,7 +55,7 @@ export interface ScanPoll<T> {
   // Why a request was refused because of what runs, which the next read usually shows.
   note: string | null;
   acting: boolean;
-  act: (call: Call<T>, label: string, starts: boolean, conflict?: (known: T) => T) => Promise<unknown>;
+  act: (call: Call<T>, label: string, starts: boolean, action?: Action<T>) => Promise<unknown>;
   refresh: () => void;
 }
 
@@ -58,8 +69,7 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
   const previous = useRef<T | null>(null);
   const runningSeen = useRef(false);
   const errorEnds = useRef(false);
-  // Set while the note names a run that a read can still show running.
-  const noteStands = useRef(false);
+  const noteStands = useRef<((next: T) => boolean) | undefined>(undefined);
   const startTaken = useRef(false);
   const latest = useRef(options);
   useEffect(() => {
@@ -73,7 +83,7 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
     if (over) onChanged("ended");
     else if (running) onChanged("running");
     if (running === errorEnds.current) setActionError(null);
-    if (!running || !noteStands.current) setNote(null);
+    if (noteStands.current?.(next) !== true) setNote(null);
     previous.current = next;
     runningSeen.current = running;
     setData(next);
@@ -83,7 +93,10 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
 
   const delay = useCallback(() => (runningSeen.current ? SCAN_POLL_MS : SCAN_IDLE_POLL_MS), []);
 
-  const read = useCallback((_key: string, signal: AbortSignal) => latest.current.read(signal), []);
+  const read = useCallback((_key: string, signal: AbortSignal) => {
+    const { read, rowActions } = latest.current;
+    return rowActions === false ? read(signal) : bounded((own) => read(own ?? signal), ACTION_TIMEOUT_MS, signal);
+  }, []);
 
   const onAnswer = useCallback(
     (next: T) => {
@@ -96,11 +109,11 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
   const error = usePollLoop(pending > 0 ? null : `scan-${round}`, { read, onAnswer, onMissing: null, firstMs: 0, retryMs: delay });
 
   const act = useCallback(
-    (call: Call<T>, label: string, starts: boolean, conflict?: (known: T) => T): Promise<unknown> => {
+    (call: Call<T>, label: string, starts: boolean, { conflict, limitMs = ACTION_TIMEOUT_MS, stands }: Action<T> = {}): Promise<unknown> => {
       setActionError(null);
       setNote(null);
       setPending((count) => count + 1);
-      return (latest.current.rowActions === true ? bounded(call) : call()).then(
+      return (latest.current.rowActions === false ? call() : bounded(call, limitMs)).then(
         (next) => {
           if (starts) startTaken.current = true;
           observe(next);
@@ -112,8 +125,8 @@ export function useScanPoll<T>(options: ScanPollOptions<T>): ScanPoll<T> {
           const refused = failure instanceof ApiError && failure.status !== 409;
           if (starts && !refused) startTaken.current = true;
           if (failure instanceof ApiError && failure.status === 409) {
-            if (latest.current.rowActions === true) {
-              noteStands.current = !starts && failure.detail.startsWith("Another ");
+            if (latest.current.rowActions !== false) {
+              noteStands.current = stands;
               setNote(failure.detail);
             }
             if (!starts) return failure;
@@ -178,7 +191,7 @@ export function useScanRun<T extends { state: string; run: string | null }>({ re
   const running = poll.data?.state === "running";
   const start = (call: Call<T>, label: string) => {
     setStopSent(false);
-    void act(call, label, true);
+    void act(call, label, true, { limitMs: START_TIMEOUT_MS });
   };
   const stop = () => {
     setStopSent(true);
@@ -188,7 +201,7 @@ export function useScanRun<T extends { state: string; run: string | null }>({ re
       if (signal?.aborted !== true) setStoppedRun(accepted.run);
       return accepted;
     };
-    void act(call, stopLabel, false);
+    void act(call, stopLabel, false, { stands: (next) => next.state === "running" && next.run !== shownRun });
   };
   const stopping = running && ((acting && stopSent) || (stoppedRun !== null && poll.data?.run === stoppedRun));
   return { ...poll, running, starting: acting && !stopSent, stopping, start, stop, secondsLeft: secondsLeft(samples) };

@@ -2211,11 +2211,12 @@ A progress bar shows while the run has a total.
   While it waits it is `aria-disabled`, and its title gives the reason.
   It waits from a press until the answer shows the new state, and for 700 ms after its label changes.
   So a double click never undoes its first click, and a held key does not repeat.
-- **A start or a stop** that gets no answer in 15 seconds is given up.
+- **A start** that gets no answer in 60 seconds is given up, and a stop or Scan now in 15.
   The row says that the server did not answer, reads the state again, and the button follows that read.
   A stop names the run the row shows, so it never stops a later one.
   A 409 shows as a plain note, and any other refusal as an alert, and both give the button back.
-  The note goes with the next read, except that of another run, which stays while a run is read.
+  The note goes with the next read, except that of a refused stop, which stays while another run is read running.
+- **A read** that gets no answer in 15 seconds counts as a failed poll.
 - **The time left** reads as "about 15 minutes left", from the polls of the last 90 seconds.
   It shows nothing before 20 seconds and three polls with progress.
   It starts over for another run, phase, or total, and after a gap of over 30 seconds between polls.

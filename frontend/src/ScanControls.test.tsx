@@ -1,12 +1,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import AutomaticScans from "./AutomaticScans";
 import ClipScan from "./ClipScan";
+import DuplicatesPage from "./DuplicatesPage";
 import PhotoAnalysis from "./PhotoAnalysis";
 import RotationScan from "./RotationScan";
 import { SETTLE_MS } from "./ScanControls";
-import { ANALYSIS_IDLE, ROTATION_IDLE } from "./testStubs";
+import { ANALYSIS_IDLE, ROTATION_IDLE, sizedObserver } from "./testStubs";
 import type { ClipScanState } from "./types";
-import { ACTION_TIMEOUT_MS, SCAN_POLL_MS } from "./useScanPoll";
+import { ACTION_TIMEOUT_MS, SCAN_POLL_MS, START_TIMEOUT_MS } from "./useScanPoll";
 
 const IDLE: ClipScanState = {
   run: null,
@@ -43,6 +45,8 @@ function serve(initial: object) {
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
       if (init?.method !== "POST") {
+        if (url === "/api/analysis" && "queued" in server.document) return answer(200, ANALYSIS_IDLE);
+        if (url.startsWith("/api/duplicates/queue")) return answer(200, { pairs: [] });
         if (server.reads === "hung") return new Promise(() => undefined);
         return server.reads === "lost" ? Promise.reject(new TypeError("Failed to fetch")) : answer(200, server.document);
       }
@@ -63,6 +67,18 @@ function serve(initial: object) {
   return server;
 }
 
+const DUPLICATES = { run: null, state: "idle", done: 0, total: 0, queued: 0, skipped: {}, error: null, started_at: null, ended_at: null, limit: 300, same: 0, different: 0, skip: 0, revised: 0, exportable: 0, waiting: 0 };
+const SCHEDULE = { interval_hours: 6, next_run_at: null, running: false, last: null };
+
+// Every row that has a button: what it draws, the document it reads, its press, and how long that press may take.
+const ROWS = [
+  ["CLIP scan", () => <ClipScan onChanged={vi.fn()} />, IDLE, "Start CLIP scan", START_TIMEOUT_MS],
+  ["rotation scan", () => <RotationScan onChanged={vi.fn()} />, ROTATION_IDLE, "Start rotation scan", START_TIMEOUT_MS],
+  ["photo analysis", () => <PhotoAnalysis />, ANALYSIS_IDLE, "Start photo analysis", START_TIMEOUT_MS],
+  ["duplicate search", () => <DuplicatesPage externalUrl={null} />, DUPLICATES, "Find pairs", START_TIMEOUT_MS],
+  ["automatic scans", () => <AutomaticScans onChanged={vi.fn()} />, SCHEDULE, "Scan now", ACTION_TIMEOUT_MS],
+] as const;
+
 const button = () => screen.getByRole("button", { name: /(Start|Stop) CLIP scan/ });
 // The accessible name leaves out the other label, which the button holds unseen to keep its width.
 const named = (name: "Start CLIP scan" | "Stop CLIP scan") => screen.queryByRole("button", { name }) !== null;
@@ -71,6 +87,7 @@ const later = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.stubGlobal("ResizeObserver", sizedObserver(() => ({ width: 400, height: 300 })));
 });
 
 afterEach(() => {
@@ -178,12 +195,57 @@ describe("the scan row's button", () => {
     server.refusal = "hung";
     fireEvent.click(button());
     server.document = RUNNING;
-    await later(ACTION_TIMEOUT_MS);
+    await later(START_TIMEOUT_MS);
     await waitFor(() => expect(named("Stop CLIP scan")).toBe(true));
     expect(screen.getByTestId("clip-state").textContent).toBe("running, scoring");
     expect(screen.queryByTestId("clip-request-error")).toBeNull();
     await act(async () => server.late?.(IDLE));
     expect(screen.getByTestId("clip-state").textContent).toBe("running, scoring");
+  });
+
+  it.each(ROWS)("gives up a press on the %s row that gets no answer, and keeps saying so", async (_row, draw, document, name, limit) => {
+    const server = serve(document);
+    render(draw());
+    const own = await screen.findByRole("button", { name });
+    await waitFor(() => expect(own.getAttribute("aria-disabled")).toBe("false"));
+    server.refusal = "hung";
+    fireEvent.click(own);
+    await later(limit - 1000);
+    expect(own.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.queryByText(/did not answer/)).toBeNull();
+    await later(1000);
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("the server did not answer"));
+    expect(server.signals[0].aborted).toBe(true);
+    await later(SCAN_POLL_MS);
+    await later(SCAN_POLL_MS);
+    expect(own.getAttribute("aria-disabled")).toBe("false");
+    expect(screen.getByRole("alert").textContent).toContain("the server did not answer");
+  });
+
+  it.each(ROWS)("notes why a press on the %s row was refused with 409", async (_row, draw, document, name) => {
+    const server = serve(document);
+    render(draw());
+    const own = await screen.findByRole("button", { name });
+    await waitFor(() => expect(own.getAttribute("aria-disabled")).toBe("false"));
+    server.refusal = { status: 409, detail: "Something else is running" };
+    server.reads = "hung";
+    fireEvent.click(own);
+    await waitFor(() => expect(screen.getByText("Something else is running")).toBeTruthy());
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("fails a read that never answers, so the estimate goes and the error shows, and reads again", async () => {
+    const server = await running();
+    await timed(server, RUNNING);
+    expect(screen.queryByTestId("clip-left")).not.toBeNull();
+    server.reads = "hung";
+    await later(SCAN_POLL_MS);
+    await later(ACTION_TIMEOUT_MS);
+    expect(screen.getByTestId("clip-poll-error").textContent).toBe("the server did not answer");
+    expect(screen.queryByTestId("clip-left")).toBeNull();
+    server.reads = "answered";
+    await later(SCAN_POLL_MS);
+    expect(screen.queryByTestId("clip-poll-error")).toBeNull();
   });
 
   it("shows why a start was lost and gives the button back", async () => {
@@ -206,7 +268,7 @@ describe("the scan row's button", () => {
 
   it.each([
     ["Start CLIP scan", IDLE, "A CLIP scan is already running", RUNNING],
-    ["Stop CLIP scan", RUNNING, "No CLIP scan is running", { ...RUNNING, run: "two" }],
+    ["Stop CLIP scan", RUNNING, "No CLIP scan is running", { ...IDLE, run: "one", state: "finished" }],
   ] as const)("notes why a press of %s was refused, with no alert, until the next read", async (name, first, why, then) => {
     const server = serve(first);
     render(<ClipScan onChanged={vi.fn()} />);

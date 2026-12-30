@@ -284,7 +284,6 @@ export default function DuplicatesPage({ externalUrl, session }: Props) {
     stop: stopDuplicates,
     stopLabel: "Stopping the search",
     reading: searchReading,
-    rowActions: true,
   });
   const { data: doc, running, starting, start, refresh } = scan;
 
