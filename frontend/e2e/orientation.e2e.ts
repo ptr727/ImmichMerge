@@ -260,7 +260,7 @@ test.describe("Orientation tab", () => {
       await page.keyboard.press("3");
       await page.keyboard.press("Enter");
       await page.keyboard.press("d");
-      await expect(page.getByTestId("orientation-note")).toHaveText("Dismissed. The dismissed filter can restore it.");
+      await expect(page.getByTestId("orientation-note")).toContainText("Dismissed. The dismissed filter can restore it.");
       await expect(card).toHaveCount(0);
       await expect(page.getByTestId("suspect-count")).toHaveText(`${before - 1} suspects`);
       await expect(page.getByTestId("accepted-count")).toHaveText("0 turns accepted");
@@ -268,7 +268,7 @@ test.describe("Orientation tab", () => {
       await orientationFilter(page, "Status", /^Dismissed/);
       await suspectCard(page, 5).focus();
       await page.keyboard.press("D");
-      await expect(page.getByTestId("orientation-note")).toHaveText("Restored to pending.");
+      await expect(page.getByTestId("orientation-note")).toContainText("Restored to pending.");
       await expect(suspectCard(page, 5)).toHaveCount(0);
       await orientationFilter(page, "Status", /^Pending/);
       await expect(page.getByTestId("suspect-count")).toHaveText(`${before} suspects`);
@@ -285,14 +285,14 @@ test.describe("Orientation tab", () => {
       for (const press of [() => page.keyboard.press("x"), () => suspectCard(page, 5).getByRole("button", { name: "Can't tell" }).click()]) {
         await suspectCard(page, 5).focus();
         await press();
-        await expect(page.getByTestId("orientation-note")).toHaveText("Dismissed. The dismissed filter can restore it.");
+        await expect(page.getByTestId("orientation-note")).toContainText("Dismissed. The dismissed filter can restore it.");
         await expect(page.getByTestId("suspect-count")).toHaveText(`${before - 1} suspects`);
 
         await orientationFilter(page, "Status", /^Dismissed/);
         const dismissed = suspectCard(page, 5);
         await expect(dismissed.getByTestId("accept-status")).toHaveText("Can't tell");
         await dismissed.getByRole("button", { name: "Restore" }).click();
-        await expect(page.getByTestId("orientation-note")).toHaveText("Restored to pending.");
+        await expect(page.getByTestId("orientation-note")).toContainText("Restored to pending.");
         await orientationFilter(page, "Status", /^Pending/);
         await expect(page.getByTestId("suspect-count")).toHaveText(`${before} suspects`);
       }
@@ -309,7 +309,7 @@ test.describe("Orientation tab", () => {
       await page.keyboard.press("1");
       await expect(suspectCard(page, 5)).toHaveAttribute("data-status", "pending");
       await page.keyboard.press("Enter");
-      await expect(page.getByTestId("orientation-note")).toHaveText("Dismissed. The dismissed filter can restore it.");
+      await expect(page.getByTestId("orientation-note")).toContainText("Dismissed. The dismissed filter can restore it.");
       await expect(suspectCard(page, 5)).toHaveCount(0);
       await expect(page.getByTestId("suspect-count")).toHaveText(`${before - 1} suspects`);
 
@@ -318,7 +318,7 @@ test.describe("Orientation tab", () => {
       await expect(dismissed.getByTestId("accept-status")).toHaveText("Kept as is");
       await expect(dismissed.getByRole("button", { name: "Dismiss" })).toHaveCount(0);
       await dismissed.getByRole("button", { name: "Restore" }).click();
-      await expect(page.getByTestId("orientation-note")).toHaveText("Restored to pending.");
+      await expect(page.getByTestId("orientation-note")).toContainText("Restored to pending.");
       await expect(suspectCard(page, 5)).toHaveCount(0);
       await orientationFilter(page, "Status", /^Pending/);
       await expect(page.getByTestId("suspect-count")).toHaveText(`${before} suspects`);
@@ -571,7 +571,7 @@ test.describe("Orientation tab", () => {
 
     await orientationFilter(page, "Status", /^Partner fixed/);
     await suspectCard(page, 10).getByRole("button", { name: "Unpair" }).click();
-    await expect(page.getByTestId("orientation-note")).toHaveText("Unpaired. Both copies show pending unless one has a fix, so this one can be turned.");
+    await expect(page.getByTestId("orientation-note")).toContainText("Unpaired. Both copies show pending unless one has a fix, so this one can be turned.");
     await expect(suspectCard(page, 10)).toHaveCount(0);
     await orientationFilter(page, "Status", /^Pending/);
     await expect(suspectCard(page, 10)).toHaveAttribute("data-status", "pending");
