@@ -294,6 +294,9 @@ One container, one process.
 - **Frontend:** Vite, React, TypeScript, and Tailwind.
   TanStack Virtual draws the grid, and a superseded request is cancelled with an `AbortController`.
   The frontend is built to static files that the backend serves.
+  A file under `/assets` with a hash in its name is cached for a year, as `immutable`.
+  The page and every other static file carry `Cache-Control: no-cache`.
+  A missing asset answers 404, never the page.
 - **State:** a SQLite database and a settings file in `/config`, plus a bounded image cache in `/cache`.
 
 ### Modules

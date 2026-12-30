@@ -1,5 +1,6 @@
 """FastAPI application: health, status, pipeline, workbench, merge, orientation, duplicate and image routes, and UI."""
 
+import re
 import threading
 import time
 from collections.abc import Callable, Iterator, MutableMapping
@@ -12,7 +13,6 @@ from typing import Annotated, Any, Literal
 import psycopg
 from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, WithJsonSchema
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -108,6 +108,8 @@ FACE_SIZES = (160, 320)
 # Only raster types a browser displays safely are relayed, so a proxied image can never carry script.
 DISPLAYABLE_TYPES = ("image/jpeg", "image/png", "image/webp", "image/avif", "image/gif")
 FACE_CACHE_CONTROL = "no-cache"
+HASHED_CACHE_CONTROL = "public, max-age=31536000, immutable"
+HASHED_NAME = re.compile(r"-[A-Za-z0-9_-]{8}(\.[A-Za-z0-9]+)+$")
 """A face crop changes when its asset is edited in Immich, so a browser revalidates it against its ETag."""
 
 
@@ -1160,18 +1162,19 @@ def create_app(deps: Dependencies) -> FastAPI:
 
     static_dir = deps.env.static_dir
     if static_dir.is_dir():
-        index = static_dir / "index.html"
+        root = static_dir.resolve()
 
         @app.get("/{path:path}", include_in_schema=False)
         def spa(path: str) -> Response:
             candidate = (static_dir / path).resolve()
-            if path and candidate.is_file() and candidate.is_relative_to(static_dir.resolve()):
-                return FileResponse(candidate)
-            return FileResponse(index)
-
-        assets = static_dir / "assets"
-        if assets.is_dir():
-            app.mount("/assets", StaticFiles(directory=assets), name="assets")
+            if path and candidate.is_file() and candidate.is_relative_to(root):
+                hashed = candidate.is_relative_to(root / "assets") and HASHED_NAME.search(candidate.name)
+                return FileResponse(
+                    candidate, headers={"Cache-Control": HASHED_CACHE_CONTROL if hashed else "no-cache"}
+                )
+            if path == "assets" or path.startswith("assets/"):
+                raise HTTPException(status_code=404, detail="No such file")
+            return FileResponse(static_dir / "index.html", headers={"Cache-Control": "no-cache"})
 
     return app
 

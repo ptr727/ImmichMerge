@@ -160,6 +160,46 @@ def test_static_serving_refuses_traversal_outside_static_dir(tmp_path: Path) -> 
     assert "secret" not in response.text
 
 
+@pytest.mark.parametrize(
+    ("path", "cache_control"),
+    [
+        ("/", "no-cache"),
+        ("/index.html", "no-cache"),
+        ("/some/client/path", "no-cache"),
+        ("/icon.svg", "no-cache"),
+        ("/assets/plain.js", "no-cache"),
+        ("/assets/index-d7tCEUNX.js", "public, max-age=31536000, immutable"),
+        ("/assets/index-a_-4Bc9Z.js.map", "public, max-age=31536000, immutable"),
+    ],
+)
+def test_static_files_say_how_long_to_keep_them(tmp_path: Path, path: str, cache_control: str) -> None:
+    static = tmp_path / "static"
+    (static / "assets").mkdir(parents=True)
+    for name in (
+        "index.html",
+        "icon.svg",
+        "assets/plain.js",
+        "assets/index-d7tCEUNX.js",
+        "assets/index-a_-4Bc9Z.js.map",
+    ):
+        (static / name).write_text(name, encoding="utf-8")
+    response = make_client(tmp_path, []).get(path)
+    assert (response.status_code, response.headers["cache-control"]) == (200, cache_control)
+
+
+@pytest.mark.parametrize("path", ["/assets", "/assets/", "/assets/index-00000000.js"])
+@pytest.mark.parametrize("built", [True, False])
+def test_a_missing_asset_is_not_answered_with_the_page(tmp_path: Path, path: str, built: bool) -> None:
+    static = tmp_path / "static"
+    static.mkdir()
+    if built:
+        (static / "assets").mkdir()
+    (static / "index.html").write_text("<html>index</html>", encoding="utf-8")
+    response = make_client(tmp_path, []).get(path)
+    assert response.status_code == 404
+    assert "immutable" not in response.headers.get("cache-control", "")
+
+
 @pytest.mark.parametrize("path", ["/healthz", "/api/status"])
 def test_no_static_dir_still_serves_api(tmp_path: Path, path: str) -> None:
     assert make_client(tmp_path, []).get(path).status_code == 200
